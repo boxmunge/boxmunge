@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The reference preview uses a bounded same-origin, fixed observe adapter."""
+import io
 import json
 import socket
 import socketserver
 import threading
 from contextlib import contextmanager
+from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -91,6 +94,106 @@ def test_cross_origin_and_rebinding_refused_before_data(tmp_path, headers):
     with preview(tmp_path) as (path, server):
         status, _, body = fetch(path, server, "/api/status", headers=headers)
         assert status == 403 and b"cross-origin" in body
+
+
+def handler_request(target, headers, *, plugin="dashboard-starter", controls=False, method="GET"):
+    handler = object.__new__(dev.Handler)
+    handler.server = SimpleNamespace(
+        host="dashboard.example", origin="https://dashboard.example",
+        assets=Path(__file__).resolve().parents[1] / "plugins" / plugin,
+        fixture_controls=controls)
+    handler.path, handler.headers, handler.wfile = target, Message(), io.BytesIO()
+    handler.rfile, handler.command = io.BytesIO(b"{}"), method
+    handler.headers["Host"] = handler.server.host
+    for name, value in headers.items():
+        if name == "Host":
+            handler.headers.replace_header(name, value)
+        else:
+            handler.headers[name] = value
+    statuses, response_headers = [], {}
+    handler.send_response = statuses.append
+    handler.send_header = response_headers.__setitem__
+    handler.end_headers = lambda: None
+    getattr(handler, "do_" + method)()
+    assert len(statuses) == 1
+    return statuses[0], response_headers, handler.wfile.getvalue()
+
+
+@pytest.mark.parametrize("plugin", ["dashboard-starter", "badge"])
+@pytest.mark.parametrize("site", ["same-site", "cross-site", "same-origin", "none", "other"])
+def test_document_navigation_to_approval_return_serves_html(plugin, site):
+    status, headers, body = handler_request("/", {
+        "Sec-Fetch-Site": site, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+    }, plugin=plugin)
+    assert status == 200
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+    assert body == (Path(__file__).resolve().parents[1] / "plugins" / plugin / "index.html").read_bytes()
+
+
+@pytest.mark.parametrize("site", ["same-site", "cross-site"])
+def test_document_navigation_to_fixture_approval_serves_html(site):
+    status, headers, body = handler_request("/fixture-approve/" + "01J" + "A" * 23, {
+        "Sec-Fetch-Site": site, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+    }, controls=True)
+    assert status == 200 and headers["Content-Type"].startswith("text/html")
+    assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+    assert b"<title>" in body
+
+
+@pytest.mark.parametrize("site", ["same-site", "cross-site"])
+@pytest.mark.parametrize("target,mode,dest,extra", [
+    ("/api/catalog", "cors", "empty", {}),
+    ("/api/catalog", "same-origin", "empty", {}),
+    ("/api/catalog", "navigate", "document", {}),
+    ("/api/live", "navigate", "document", {}),
+    ("/api/job-stream?id=" + "01J" + "A" * 23, "navigate", "document", {}),
+    ("/app.js", "cors", "script", {}),
+    ("/app.js", "navigate", "document", {}),
+    ("/panels/jobs.js", "navigate", "document", {}),
+    ("/", "cors", "document", {}),
+    ("/", "navigate", "iframe", {}),
+    ("/", "", "", {}),
+    ("/", "navigate", "document", {"Host": "evil.example"}),
+    ("/", "navigate", "document", {"Origin": "https://auth.example"}),
+    ("/index.html", "navigate", "document", {}),
+    ("/fixture-approve/" + "01J" + "A" * 23, "navigate", "document", {}),
+])
+def test_document_navigation_keeps_other_requests_refused(site, target, mode, dest, extra):
+    status, headers, body = handler_request(target, {
+        "Sec-Fetch-Site": site, "Sec-Fetch-Mode": mode, "Sec-Fetch-Dest": dest, **extra,
+    })
+    assert status == 403 and headers["Content-Type"] == "application/json"
+    assert json.loads(body) == {"ok": False, "error": {"message":
+        "Open https://dashboard.example directly; cross-origin fixture access is refused."}}
+
+
+@pytest.mark.parametrize("target,expected,message", [
+    ("/", 405, "Controls are disabled. Use the explicit fixture controls demo or install the plugin behind the gate."),
+    ("/fixture-approve/" + "01J" + "A" * 23, 405,
+     "Controls are disabled. Use the explicit fixture controls demo or install the plugin behind the gate."),
+    ("/api/approval", 403, "Open this dashboard directly; cross-origin actions are refused."),
+])
+def test_document_navigation_does_not_allow_cross_site_post(target, expected, message):
+    status, headers, body = handler_request(target, {
+        "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+        "Origin": "https://dashboard.example", "Content-Type": "application/json", "Content-Length": "2",
+    }, controls=True, method="POST")
+    assert status == expected and headers["Content-Type"] == "application/json"
+    assert json.loads(body) == {"ok": False, "error": {"message": message}}
+
+
+def test_document_navigation_head_is_unsupported():
+    output = io.BytesIO()
+    request = SimpleNamespace(
+        makefile=lambda *args: io.BytesIO(
+            b"HEAD / HTTP/1.0\r\nHost: dashboard.example\r\nSec-Fetch-Site: cross-site\r\n"
+            b"Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n\r\n"),
+        settimeout=lambda timeout: None, sendall=output.write)
+    dev.Handler(request, ("127.0.0.1", 1), SimpleNamespace())
+    response, body = output.getvalue().split(b"\r\n\r\n", 1)
+    assert response.startswith(b"HTTP/1.0 501 Unsupported method ('HEAD')\r\n")
+    assert body == b""
 
 
 def test_preview_shutdown_interrupts_an_open_upstream_stream(tmp_path, monkeypatch):

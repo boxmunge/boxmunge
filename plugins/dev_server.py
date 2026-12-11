@@ -276,12 +276,12 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(5)
 
-    def _allowed(self) -> bool:
-        # Prevent cross-origin reads and DNS rebinding of the loopback tool.
+    def _allowed(self, *, document_navigation=False) -> bool:
+        # Require the configured host and origin even for document navigations.
         return (self.headers.get_all("Host") == [self.server.host]
                 and self.headers.get("Origin", self.server.origin) == self.server.origin
-                and self.headers.get("Sec-Fetch-Site", "same-origin") in
-                ("same-origin", "none"))
+                and (document_navigation or self.headers.get("Sec-Fetch-Site", "same-origin") in
+                     ("same-origin", "none")))
 
     def _send(self, status: int, body: bytes, content_type: str) -> None:
         if getattr(self.server, "fixture_controls", False) and content_type.startswith("text/html"):
@@ -345,7 +345,11 @@ class Handler(BaseHTTPRequestHandler):
         self._json(*self._request_api(method, target, params, lane=lane, **kwargs))
 
     def do_GET(self) -> None:
-        if not self._allowed():
+        shell = (self.path == "/" or getattr(self.server, "fixture_controls", False)
+                 and self.path.startswith("/fixture-approve/"))
+        document_navigation = (shell and self.headers.get("Sec-Fetch-Mode") == "navigate"
+                               and self.headers.get("Sec-Fetch-Dest") == "document")
+        if not self._allowed(document_navigation=document_navigation):
             self._json(403, {"ok": False, "error": {"message":
                 f"Open {self.server.origin} directly; cross-origin fixture access is refused."}})
             return
