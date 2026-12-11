@@ -1,0 +1,491 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Plugin-local editing preserves documents and uses bounded same-origin routes."""
+import copy
+import hashlib
+import io
+import json
+import os
+import random
+import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from email.message import Message
+from types import SimpleNamespace
+
+import pytest
+
+from plugins import dev_server as dev
+
+
+def document(identifier='shop'):
+    return {'format': 'boxmunge.layout/1', 'id': identifier, 'title': 'Shop',
+            'grid': {'columns': 12, 'density': 'regular'}, 'ext': {'vendor': [True, None, 3]},
+            'panels': [{'id': 'orders', 'type': 'stat', 'title': 'Orders',
+                        'at': {'x': 0, 'y': 0, 'w': 4, 'h': 1},
+                        'source': {'box': 'health.get'}, 'show': 'orders',
+                        'format': 'number', 'live': 'app.shop.changed', 'ext': {'keep': 'yes'}}]}
+
+
+def revision(raw):
+    return 'sha256:' + hashlib.sha256(raw).hexdigest()
+
+
+@pytest.fixture
+def storage(tmp_path):
+    from plugins.layout_store import LayoutStore
+    assets, overrides = tmp_path / 'assets', tmp_path / 'overrides'
+    (assets / 'layouts').mkdir(parents=True)
+    (assets / 'layouts/shop.json').write_text(json.dumps(document(), indent=4) + '\n')
+    return LayoutStore(assets, overrides)
+
+
+def record(storage, identifier='shop'):
+    return next(item for item in storage.list()['layouts'] if item['id'] == identifier)
+
+
+def test_list_preserves_loader_fields_and_hashes_exact_effective_bytes(storage):
+    item = record(storage)
+    assert item == {'id': 'shop', 'override': False, 'document': document(), 'error': None,
+                    'status': 'repo', 'differs': False,
+                    'revision': revision(storage.download('shop'))}
+    storage.overrides.mkdir()
+    raw = storage.download('shop')
+    (storage.overrides / 'shop.json').write_bytes(raw)
+    assert record(storage)['status'] == 'override'
+    assert record(storage)['differs'] is False
+    (storage.overrides / 'shop.json').write_bytes(raw + b' ')
+    assert record(storage)['differs'] is True
+    assert record(storage)['revision'] == revision(raw + b' ')
+    (storage.overrides / 'local.json').write_text(json.dumps(document('local')))
+    assert record(storage, 'local')['status'] == 'local-only'
+    assert record(storage, 'local')['differs'] is False
+
+
+def test_save_conflict_and_client_document_preserved(storage):
+    from plugins.layout_store import StoreError
+    before = record(storage)['revision']
+    edited = document()
+    edited['title'] = 'Edited'
+    edited['ext'] = {'entirely': 'client owned on plain save'}
+    result = storage.save('shop', edited, before)
+    raw = storage.download('shop')
+    assert result == {'revision': revision(raw)}
+    assert json.loads(raw) == edited
+    assert stat.S_IMODE((storage.overrides / 'shop.json').stat().st_mode) & ~0o644 == 0
+    with pytest.raises(StoreError) as error:
+        storage.save('shop', document(), before)
+    assert error.value.status == 409
+    assert error.value.error['revision'] == result['revision']
+    assert storage.download('shop') == raw
+
+
+@pytest.mark.parametrize('change', [
+    lambda value: value.update(id='different'),
+    lambda value: value.update(title='<script>'),
+    lambda value: value['panels'][0]['at'].update(w=13),
+    lambda value: value.update(grid=None),
+    lambda value: value['panels'][0].update(type=[]),
+    lambda value: value['panels'][0].update(ext={'bad': float('nan')}),
+])
+def test_invalid_layout_has_422_reasons_and_does_not_write(storage, change):
+    from plugins.layout_store import StoreError
+    edited = document()
+    change(edited)
+    with pytest.raises(StoreError) as error:
+        storage.save('shop', edited, record(storage)['revision'])
+    assert error.value.status == 422
+    assert error.value.error['reasons'] and all(isinstance(reason, str) for reason in error.value.error['reasons'])
+    assert not storage.overrides.exists()
+
+
+def test_size_limit_is_encoded_bytes(storage):
+    from plugins.layout_store import StoreError
+    edited = document('local')
+    edited['ext'] = {'chunks': ['é' * 7000] * 18}
+    storage.save('local', edited, None)
+    assert json.loads(storage.download('local')) == edited
+    edited['ext']['chunks'].append('é' * 7000)
+    with pytest.raises(StoreError) as error:
+        storage.save('local', edited, record(storage, 'local')['revision'])
+    assert error.value.status == 413
+    assert json.loads(storage.download('local'))['ext']['chunks'] == ['é' * 7000] * 18
+
+
+def test_exact_file_size_boundary(storage):
+    from plugins.layout_store import StoreError
+    edited = document('local')
+    edited['ext'] = {'chunks': ['x' * 16000] * 16, 'padding': ''}
+    raw = (json.dumps(edited, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
+    edited['ext']['padding'] = 'x' * (256 * 1024 - len(raw))
+    storage.save('local', edited, None)
+    assert len(storage.download('local')) == 256 * 1024
+    edited['ext']['padding'] += 'x'
+    with pytest.raises(StoreError) as error:
+        storage.save('local', edited, record(storage, 'local')['revision'])
+    assert error.value.status == 413
+
+
+def test_override_count_cap_allows_replacement_and_revert(storage):
+    from plugins.layout_store import StoreError
+    for index in range(64):
+        storage.save(f'local-{index}', document(f'local-{index}'), None)
+    with pytest.raises(StoreError) as error:
+        storage.duplicate('shop', 'extra', 'Extra')
+    assert error.value.status == 413
+    with pytest.raises(StoreError) as error:
+        storage.save('extra', document('extra'), None)
+    assert error.value.status == 413
+    storage.save('local-0', document('local-0'), record(storage, 'local-0')['revision'])
+    storage.revert('local-0', record(storage, 'local-0')['revision'])
+    storage.duplicate('shop', 'extra', 'Extra')
+    assert len(list(storage.overrides.glob('*.json'))) == 64
+
+
+def test_atomic_failure_before_rename_leaves_old_file_and_cleans_temp(storage, monkeypatch):
+    from plugins import layout_store
+    storage.save('shop', document(), record(storage)['revision'])
+    raw = storage.download('shop')
+    def fail(*args, **kwargs):
+        raise OSError('simulated rename failure')
+    monkeypatch.setattr(layout_store.os, 'replace', fail)
+    edited = document()
+    edited['title'] = 'Changed'
+    with pytest.raises(OSError, match='simulated rename failure'):
+        storage.save('shop', edited, revision(raw))
+    assert storage.download('shop') == raw
+    assert [path.name for path in storage.overrides.iterdir()] == ['shop.json']
+
+
+def test_write_fsyncs_file_before_replace_and_directory_after(storage, monkeypatch):
+    from plugins import layout_store
+    calls = []
+    sync, replace = os.fsync, os.replace
+    def fsync(fd):
+        calls.append('directory' if stat.S_ISDIR(os.fstat(fd).st_mode) else 'file')
+        return sync(fd)
+    def rename(*args, **kwargs):
+        calls.append('replace')
+        return replace(*args, **kwargs)
+    monkeypatch.setattr(layout_store.os, 'fsync', fsync)
+    monkeypatch.setattr(layout_store.os, 'replace', rename)
+    storage.save('shop', document(), record(storage)['revision'])
+    assert calls[-3:] == ['file', 'replace', 'directory']
+    calls.clear()
+    storage.revert('shop', record(storage)['revision'])
+    assert calls == ['directory']
+
+
+def test_concurrent_store_instances_have_one_winner(storage):
+    from plugins.layout_store import LayoutStore, StoreError
+    base = record(storage)['revision']
+    start = threading.Barrier(8)
+    def save(index):
+        other = LayoutStore(storage.assets, storage.overrides)
+        edited = document()
+        edited['title'] = f'Writer {index}'
+        start.wait(timeout=5)
+        try:
+            return other.save('shop', edited, base)
+        except StoreError as error:
+            assert error.status == 409
+            return error.status
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(save, range(8)))
+    assert sum(isinstance(result, dict) for result in results) == 1
+    assert results.count(409) == 7
+    assert record(storage)['revision'] == next(result['revision'] for result in results if isinstance(result, dict))
+
+
+def test_duplicate_copies_effective_layout_and_refuses_existing_ids(storage):
+    from plugins.layout_store import StoreError
+    result = storage.duplicate('shop', 'copy', 'Copy')
+    assert result == {'id': 'copy', 'revision': record(storage, 'copy')['revision']}
+    assert json.loads(storage.download('copy')) == {**document(), 'id': 'copy', 'title': 'Copy'}
+    edited = document()
+    edited['ext'] = {'edited': True}
+    storage.save('shop', edited, record(storage)['revision'])
+    storage.duplicate('shop', 'another', 'Another')
+    assert json.loads(storage.download('another'))['ext'] == {'edited': True}
+    for identifier in ('shop', 'copy'):
+        with pytest.raises(StoreError) as error:
+            storage.duplicate('shop', identifier, 'Duplicate')
+        assert error.value.status == 409
+
+
+def test_revert_both_kinds_and_stale_revert(storage):
+    from plugins.layout_store import StoreError
+    shipped = storage.download('shop')
+    storage.save('shop', {**document(), 'title': 'Override'}, revision(shipped))
+    with pytest.raises(StoreError) as error:
+        storage.revert('shop', revision(shipped))
+    assert error.value.status == 409
+    assert storage.revert('shop', record(storage)['revision']) == {'revision': revision(shipped)}
+    assert storage.download('shop') == shipped
+    assert record(storage)['status'] == 'repo'
+    storage.duplicate('shop', 'local', 'Local')
+    assert storage.revert('local', record(storage, 'local')['revision']) == {'revision': None}
+    assert not (storage.overrides / 'local.json').exists()
+    assert storage.revert('shop', revision(shipped)) == {'revision': revision(shipped)}
+
+
+def test_invalid_stored_json_remains_visible_and_can_be_repaired_or_reverted(storage):
+    storage.overrides.mkdir()
+    raw = b'{broken json'
+    (storage.overrides / 'shop.json').write_bytes(raw)
+    item = record(storage)
+    assert item['error'] and item['document'] is None
+    assert item['revision'] == revision(raw)
+    assert storage.download('shop') == raw
+    storage.save('shop', document(), item['revision'])
+    assert record(storage)['error'] is None
+    (storage.overrides / 'shop.json').write_bytes(raw)
+    storage.revert('shop', revision(raw))
+    assert record(storage)['status'] == 'repo'
+
+
+@pytest.mark.parametrize('identifier', ['../escape', 'shop.json', 'bad/id', '', 'UPPER', 'x\r\nHeader'])
+def test_ids_cannot_escape_the_store(storage, identifier):
+    from plugins.layout_store import StoreError
+    for operation in (lambda: storage.save(identifier, document(), None),
+                      lambda: storage.download(identifier),
+                      lambda: storage.revert(identifier, None),
+                      lambda: storage.duplicate('shop', identifier, 'Copy')):
+        with pytest.raises(StoreError) as error:
+            operation()
+        assert error.value.status == 400
+
+
+def test_links_are_not_followed(storage, tmp_path):
+    storage.overrides.mkdir()
+    outside = tmp_path / 'outside'
+    outside.write_text(json.dumps(document()))
+    (storage.overrides / 'shop.json').symlink_to(outside)
+    assert record(storage)['error'] and record(storage)['revision'] is None
+    with pytest.raises(OSError):
+        storage.download('shop')
+    assert outside.read_text() == json.dumps(document())
+
+
+class Lanes:
+    def __init__(self):
+        self.used = []
+    @contextmanager
+    def lane(self, name):
+        self.used.append(name)
+        yield
+
+
+def request(storage, method, target, body=None, headers=None, *, production=False, raw=None):
+    handler = object.__new__(dev.Handler)
+    handler.server = SimpleNamespace(assets=storage.assets, layout_overrides=storage.overrides,
+        host='dashboard.example', origin='https://dashboard.example', budget=Lanes(),
+        production=production, fixture_controls=False)
+    handler.path, handler.command = target, method
+    handler.headers = Message()
+    raw = json.dumps(body, ensure_ascii=False).encode() if raw is None and body is not None else raw or b''
+    defaults = {'Host': 'dashboard.example', 'Sec-Fetch-Site': 'same-origin'}
+    if method != 'GET':
+        defaults.update({'Origin': 'https://dashboard.example', 'Content-Type': 'application/json',
+                         'Content-Length': str(len(raw))})
+    defaults.update(headers or {})
+    for name, values in defaults.items():
+        for value in values if isinstance(values, list) else [values]:
+            if value is not None:
+                handler.headers[name] = value
+    handler.rfile, handler.wfile = io.BytesIO(raw), io.BytesIO()
+    statuses, response_headers = [], {}
+    handler.send_response = statuses.append
+    handler.send_header = response_headers.__setitem__
+    handler.end_headers = lambda: None
+    getattr(handler, 'do_' + method)()
+    assert len(statuses) == 1
+    return statuses[0], response_headers, handler.wfile.getvalue(), handler.server.budget.used
+
+
+def mutation(storage, method):
+    base = record(storage)['revision']
+    if method == 'PUT':
+        return '/api/layouts/shop', {'layout': {**document(), 'title': 'Saved'}, 'base_revision': base}
+    if method == 'DELETE':
+        return '/api/layouts/shop', {'base_revision': base}
+    return '/api/layouts/shop/duplicate', {'new_id': 'copy', 'title': 'Copy'}
+
+
+@pytest.mark.parametrize('production', [False, True])
+def test_route_contract_lanes_download_and_errors(storage, production):
+    status, _, raw, lanes = request(storage, 'GET', '/api/layouts', production=production)
+    assert status == 200 and lanes == ['read']
+    assert json.loads(raw) == {'ok': True, 'data': storage.list()}
+    for method in ('PUT', 'POST', 'DELETE'):
+        target, body = mutation(storage, method)
+        status, _, raw, lanes = request(storage, method, target, body, production=production)
+        assert status == 200 and lanes == ['control'], raw
+        assert json.loads(raw)['ok'] is True
+        expected = (record(storage, 'copy') if method == 'POST' else record(storage))['revision']
+        assert json.loads(raw)['data']['revision'] == expected
+    status, headers, raw, lanes = request(storage, 'GET', '/api/layouts/copy/download')
+    assert status == 200 and lanes == ['read']
+    assert headers['Content-Disposition'] == 'attachment; filename="copy.json"'
+    assert headers['Content-Type'] == 'application/json'
+    assert headers['Cache-Control'] == 'no-store' and headers['X-Content-Type-Options'] == 'nosniff'
+    assert raw == storage.download('copy')
+    assert request(storage, 'GET', '/api/layouts/missing/download')[0] == 404
+    status, _, raw, _ = request(storage, 'PUT', '/api/layouts/shop', {'layout': {}, 'base_revision': record(storage)['revision']})
+    assert status == 422 and json.loads(raw)['error']['reasons']
+    status, _, raw, _ = request(storage, 'DELETE', '/api/layouts/shop', {'base_revision': 'sha256:' + '0' * 64})
+    assert status == 409 and json.loads(raw)['error']['revision'] == record(storage)['revision']
+
+
+@pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])
+@pytest.mark.parametrize('headers,expected', [
+    ({'Host': 'evil.example'}, 403), ({'Host': None}, 403),
+    ({'Host': ['dashboard.example', 'dashboard.example']}, 403),
+    ({'Origin': None}, 403), ({'Origin': 'https://evil.example'}, 403),
+    ({'Origin': ['https://dashboard.example', 'https://dashboard.example']}, 403),
+    ({'Sec-Fetch-Site': 'same-site'}, 403), ({'Sec-Fetch-Site': 'cross-site'}, 403),
+    ({'Content-Type': None}, 400), ({'Content-Type': 'text/plain'}, 400),
+    ({'Content-Type': 'application/json; charset=utf-8'}, 400),
+    ({'Content-Type': ['application/json', 'application/json']}, 400),
+    ({'Content-Length': None}, 400), ({'Content-Length': '-1'}, 400),
+    ({'Content-Length': ['2', '2']}, 400), ({'Content-Length': '9999999'}, 400),
+    ({'Transfer-Encoding': 'chunked'}, 400), ({'Content-Length': '0'}, 400),
+    ({'Content-Length': '65536'}, 400),
+])
+def test_mutation_admission_refusals(storage, method, headers, expected):
+    target, body = mutation(storage, method)
+    status, _, raw, lanes = request(storage, method, target, body, headers)
+    assert status == expected, raw
+    assert json.loads(raw)['ok'] is False and json.loads(raw)['error']['message']
+    assert lanes == []
+    assert not storage.overrides.exists()
+
+
+@pytest.mark.parametrize('site', ['same-site', 'cross-site'])
+def test_download_has_no_document_navigation_exception(storage, site):
+    status, _, _, lanes = request(storage, 'GET', '/api/layouts/shop/download', headers={
+        'Sec-Fetch-Site': site, 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'})
+    assert status == 403 and lanes == []
+
+
+@pytest.mark.parametrize('raw', [b'[]', b'{', b'{"layout":{},"layout":{}}', b'{"layout":NaN}', b'\xff'])
+def test_bad_json_is_a_bounded_json_error(storage, raw):
+    status, _, response, _ = request(storage, 'PUT', '/api/layouts/shop', raw=raw)
+    assert status == 400 and json.loads(response)['ok'] is False
+
+
+@pytest.mark.parametrize('method,body', [
+    ('PUT', {'layout': document()}),
+    ('PUT', {'layout': document(), 'base_revision': None, 'extra': 1}),
+    ('PUT', {'layout': document(), 'base_revision': 'wrong'}),
+    ('PUT', {'layout': document(), 'base_revision': None, 'merge': 'true'}),
+    ('POST', {'new_id': 'copy'}),
+    ('POST', {'new_id': '../escape', 'title': 'Copy'}),
+    ('DELETE', {}),
+    ('DELETE', {'base_revision': None, 'extra': 1}),
+])
+def test_route_fields_refuse_missing_extra_and_wrong_types(storage, method, body):
+    target = '/api/layouts/shop/duplicate' if method == 'POST' else '/api/layouts/shop'
+    status, _, raw, lanes = request(storage, method, target, body)
+    assert status == 400 and json.loads(raw)['error']['message']
+    assert lanes == [] and not storage.overrides.exists()
+
+
+def test_large_valid_save_request_reaches_file_limit_and_does_not_use_old_post_cap(storage):
+    edited = document()
+    edited['ext'] = {'chunks': ['é' * 7000] * 18}
+    status, _, raw, lanes = request(storage, 'PUT', '/api/layouts/shop', {
+        'layout': edited, 'base_revision': record(storage)['revision']})
+    assert status == 200 and lanes == ['control'], raw
+    assert json.loads(storage.download('shop')) == edited
+
+
+@pytest.mark.parametrize('method,target', [
+    ('GET', '/api/layouts/shop'), ('POST', '/api/layouts/shop'),
+    ('PUT', '/api/layouts/shop/download'), ('DELETE', '/api/layouts/shop/duplicate'),
+])
+def test_wrong_methods_are_refused_without_writing(storage, method, target):
+    status, _, raw, lanes = request(storage, method, target, {})
+    assert status == 405 and json.loads(raw)['error']['message']
+    assert lanes == [] and not storage.overrides.exists()
+
+
+@pytest.mark.parametrize('method', ['GET', 'PUT', 'POST', 'DELETE'])
+def test_layout_routes_refuse_query_fields(storage, method):
+    target, body = ('/api/layouts/shop/download', None) if method == 'GET' else mutation(storage, method)
+    status, _, _, lanes = request(storage, method, target + '?path=elsewhere', body)
+    assert status == 400 and lanes == []
+
+
+@pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])
+def test_capacity_and_io_errors_use_existing_error_envelope(storage, method, monkeypatch):
+    from plugins.layout_store import LayoutStore
+    def busy(*args, **kwargs):
+        raise dev.Busy('Try again.')
+    monkeypatch.setattr(Lanes, 'lane', busy)
+    target, body = mutation(storage, method)
+    status, _, raw, _ = request(storage, method, target, body)
+    assert status == 503 and json.loads(raw) == {'ok': False, 'error': {'message': 'Try again.'}}
+    monkeypatch.undo()
+    def failed(*args, **kwargs):
+        raise OSError('Cannot access layouts.')
+    operation = {'PUT': 'save', 'POST': 'duplicate', 'DELETE': 'revert'}[method]
+    monkeypatch.setattr(LayoutStore, operation, failed)
+    status, _, raw, _ = request(storage, method, target, body)
+    assert status == 502 and json.loads(raw) == {'ok': False, 'error': {'message': 'Cannot access layouts.'}}
+
+
+def test_merge_owned_preserves_unknown_fields_order_and_supports_panel_membership():
+    from plugins.layout_store import merge_owned
+    stored = document()
+    stored['unknown'] = {'root': True}
+    stored['panels'][0]['unknown'] = {'panel': True}
+    second = {**copy.deepcopy(stored['panels'][0]), 'id': 'second'}
+    third = {**copy.deepcopy(second), 'id': 'removed'}
+    stored['panels'] += [second, third]
+    before = copy.deepcopy(stored)
+    edited = copy.deepcopy(stored)
+    edited['scope'] = 'project'
+    edited['ext'] = {'overwrite': True}
+    edited['panels'][0].update(title='New', action='project.pause', params={'project': 'shop'})
+    edited['panels'][0].pop('source')
+    edited['panels'][0].pop('show')
+    edited['panels'][0]['ext'] = {'overwrite': True}
+    edited['panels'][0]['unknown'] = 'overwrite'
+    edited['panels'] = [edited['panels'][1], edited['panels'][0], {**document()['panels'][0], 'id': 'new'}]
+    merged = merge_owned(stored, edited)
+    assert merged['ext'] == stored['ext'] and merged['unknown'] == stored['unknown']
+    assert 'scope' not in merged
+    assert [panel['id'] for panel in merged['panels']] == ['orders', 'second', 'new']
+    panel = merged['panels'][0]
+    assert panel['title'] == 'New' and panel['action'] == 'project.pause'
+    assert panel['params'] == {'project': 'shop'} and 'source' not in panel and 'show' not in panel
+    assert panel['ext'] == stored['panels'][0]['ext'] and panel['unknown'] == stored['panels'][0]['unknown']
+    assert stored == before
+
+
+def test_random_ext_round_trip_through_merge_route(storage):
+    rng = random.Random(131)
+    def tree(depth=0):
+        choices = [None, True, False, rng.randint(-10000, 10000), rng.random(), 'plain é text']
+        if depth < 4:
+            choices += [[tree(depth + 1) for _ in range(rng.randrange(4))],
+                        {f'field_{index}': tree(depth + 1) for index in range(rng.randrange(4))}]
+        return rng.choice(choices)
+    for index in range(60):
+        original = document()
+        original['ext'] = {'random': tree()}
+        original['panels'][0]['ext'] = {'random': tree()}
+        storage.save('shop', original, record(storage)['revision'])
+        edited = copy.deepcopy(original)
+        edited['title'] = f'Edited {index}'
+        edited['panels'][0]['at']['x'] = index % 4
+        edited['ext'] = {}
+        edited['panels'][0]['ext'] = {}
+        status, _, raw, _ = request(storage, 'PUT', '/api/layouts/shop', {
+            'layout': edited, 'base_revision': record(storage)['revision'], 'merge': True})
+        assert status == 200, raw
+        loaded = json.loads(storage.download('shop'))
+        assert loaded['ext'] == original['ext']
+        assert loaded['panels'][0]['ext'] == original['panels'][0]['ext']
+        assert loaded['title'] == edited['title'] and loaded['panels'][0]['at'] == edited['panels'][0]['at']
