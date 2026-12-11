@@ -39,8 +39,9 @@ class BackupSource:
 def backup_available(paths: BoxPaths, project: str) -> bool:
     """Whether the backup action accepts this project's backup configuration.
 
-    Unknown or ambiguous sources reach the backup core, which reports why
-    it cannot write a snapshot. Plugin data volumes need no dump command.
+    An unknown answer (source or plugin registrations) returns True so the
+    backup core can report the real problem. Ambiguous sources also reach
+    the core. Plugin data volumes need no dump command.
     """
     try:
         manifest = backup_source(paths, project).manifest
@@ -49,7 +50,10 @@ def backup_available(paths: BoxPaths, project: str) -> bool:
     if manifest is None or (manifest.get("backup") or {}).get("type", "none") != "none":
         return True
     from boxmunge.plugin_store import installed
-    plugin = installed(paths).get(project)
+    try:
+        plugin = installed(paths).get(project)
+    except StateError:
+        return True
     return plugin is not None and plugin.data_limit_bytes is not None
 
 
