@@ -249,6 +249,39 @@ def test_successful_rollback_reports_projects_it_did_not_restart(
         assert "Not started (" not in out.err
 
 
+@pytest.mark.parametrize("held, reason", [
+    (None, None), ("paused", "paused"), ("quarantined", "quarantined"),
+    ("monitor", "stopped by the health monitor"),
+])
+def test_late_deployed_project_gets_redeploy_advice_only_when_not_held(
+        paths, remapped, restart_box, rollback_cli, capsys, held, reason):
+    from boxmunge.commands.health_state import MONITOR_STOPPED
+
+    for c in rb.take_inventory(paths).containers:
+        c.running = c.compose_project == "soak"
+    if held:
+        record = {"paused": paths.project_paused_state,
+                  "monitor": paths.project_health_state,
+                  "quarantined": paths.project_quarantine_state}[held]("soak")
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"status": MONITOR_STOPPED} if held == "monitor" else {}))
+    paths.logs.mkdir(parents=True, exist_ok=True)
+    run, _ = rollback_cli
+    assert run() is None
+    out = capsys.readouterr()
+    records = [json.loads(line) for line in paths.log_file.read_text().splitlines()]
+    if held:
+        notice = f"left down: soak ({reason})"
+        assert notice in out.out
+        assert notice in [r["msg"] for r in records]
+        assert "prod-deploy soak" not in out.out + out.err
+        assert "Not started (" not in out.out
+    else:
+        assert "Not started (deployed after the migration began): soak." in out.out
+        assert "Start each with: prod-deploy soak --redeploy" in out.out
+    assert not any(p == "soak" for p, _ in restart_box[1])
+
+
 @pytest.mark.parametrize("window", ["quiesced", "mid-switch"])
 def test_abort_still_restarts_the_forward_services(paths, remapped, restart_box,
                                                   monkeypatch, window):
@@ -464,7 +497,8 @@ def test_platform_compose_failure_has_recovery_hint_and_can_resume(
     assert f"{missing}: failed:" in out.err
     assert "address already in use" in out.err
     assert f"docker logs {missing}-{missing}-1" in out.err
-    assert "free the port or fix the cause" in out.err.lower()
+    assert ("Fix the cause of the startup error (a port already in use is the usual one)"
+            in out.err)
     assert out.err.rstrip().endswith(
         "Then re-run: sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback")
     assert "Rolled back to the prior store" not in out.out + out.err
