@@ -26,20 +26,33 @@ def states(monkeypatch, *sequence):
 
     def docker(*args):
         calls.append(args)
-        return (seen.pop(0) if len(seen) > 1 else seen[0]).encode()
-    monkeypatch.setattr(gate_health, "docker", docker)
+        status, restarts = (seen.pop(0) if len(seen) > 1 else seen[0]).split()
+        restarting = str(status == "restarting").lower()
+        return f"{status} {restarting} {restarts} 2026-12-10T12:00:00Z\n"
+
+    def run(cmd, **kwargs):
+        if cmd[1] == "inspect":
+            return subprocess.CompletedProcess(cmd, 0, docker(*cmd[1:]), "")
+        return subprocess.CompletedProcess(cmd, 0, "")
+
+    monkeypatch.setattr(gate_health, "run_bounded", run)
     return calls
 
 
 def logs(monkeypatch, text, returncode=0):
-    monkeypatch.setattr(gate_health, "run_bounded", lambda cmd, **kw: subprocess.CompletedProcess(cmd, returncode, text))
+    run = gate_health.run_bounded
+    monkeypatch.setattr(gate_health, "run_bounded", lambda cmd, **kw:
+                        subprocess.CompletedProcess(cmd, returncode, text)
+                        if cmd[1] == "logs" else run(cmd, **kw))
 
 
 def test_a_gate_that_stays_up_passes_after_settling(paths, monkeypatch):
     clock = Clock()
     calls = states(monkeypatch, "created 0", "running 0")
     gate_health.wait_running(paths, clock=clock, sleep=clock.sleep)
-    assert calls[0] == ("inspect", "--format", "{{.State.Status}} {{.RestartCount}}", "boxmunge-gate")
+    assert calls[0] == ("inspect", "--format",
+                        "{{.State.Status}} {{.State.Restarting}} {{.RestartCount}} {{.State.StartedAt}}",
+                        "boxmunge-gate")
     assert gate_health.SETTLE <= clock.now <= gate_health.SETTLE + 2
 
 
