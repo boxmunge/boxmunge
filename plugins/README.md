@@ -1,5 +1,8 @@
 # Reference plugins
 
+Porting an existing frontend into its own plugin? See the
+[custom dashboard guide and 0.13.1 preview](../docs/plugins/CUSTOM_DASHBOARDS.md).
+
 `dashboard-starter/` shows project health, releases, CVE findings, app data and
 actions, and jobs with live server-sent events (SSE) for progress. `badge/` is the smallest example: one
 status read and a badge. Both use vanilla JavaScript, CSS and a Python standard
