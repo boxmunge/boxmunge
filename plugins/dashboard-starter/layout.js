@@ -28,7 +28,7 @@ window.BM = (() => {
   }
   async function backupReason(project, read = api) {
     const detail = await read("/api/project?" + new URLSearchParams({project}));
-    return detail.backup_type === "none" ? "This project's manifest sets backup: none" : null;
+    return detail.backup_available === false ? "This project's manifest sets backup: none" : null;
   }
   function register(type) {
     if (!type.name || !type.optionsSchema || !Array.isArray(type.sources) || typeof type.render !== "function" || types.has(type.name)) throw new Error("Invalid or duplicate panel module.");

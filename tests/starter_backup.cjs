@@ -11,7 +11,7 @@ class Element {
   addEventListener(name, callback) { this.listeners[name] = callback; }
 }
 const all = node => [node, ...node.children.flatMap(all)];
-async function scenario(backupType) {
+async function scenario(backupType, backupAvailable) {
   const elements = new Map(), paths = [];
   const document = {createElement: tag => new Element(tag), getElementById: id => {
     if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id);
@@ -20,7 +20,7 @@ async function scenario(backupType) {
     paths.push(path);
     if (path === '/api/ui') return {fixture: false, auth_origin: 'https://auth.example.com'};
     if (path === '/api/catalog') return {actions: ['project.backup', 'project.pause'].map(name => ({name, risk: 'high', summary: name, project_tiers: {shop: 'operate'}}))};
-    if (path.startsWith('/api/project?')) return {project: 'shop', ...(backupType === undefined ? {} : {backup_type: backupType})};
+    if (path.startsWith('/api/project?')) return {project: 'shop', backup_type: backupType, backup_available: backupAvailable};
     if (path.startsWith('/api/app-catalog?')) return {actions: [], data: []};
     throw new Error('Unexpected read: ' + path);
   };
@@ -42,7 +42,7 @@ async function scenario(backupType) {
   const backup = all(app).find(n => n.tagName === 'button' && n.textContent.startsWith('backup'));
   const pause = all(app).find(n => n.tagName === 'button' && n.textContent.startsWith('pause'));
   assert.ok(backup && pause);
-  const disabled = backupType === 'none';
+  const disabled = backupAvailable === false;
   for (const button of [backup, all(panel).find(n => n.tagName === 'button')]) {
     assert.equal(Boolean(button.disabled), disabled);
     if (disabled) assert.equal(button.title, "This project's manifest sets backup: none");
@@ -52,6 +52,6 @@ async function scenario(backupType) {
   assert.equal(paths.filter(p => p === '/api/project?project=shop').length, 1);
 }
 (async () => {
-  for (const type of ['none', 'custom', null, undefined]) await scenario(type);
-  console.log('Starter backup: manifest type controls both Backup buttons; shared project read passed');
+  for (const [type, available] of [['none', true], ['none', false], ['custom', true], [null, true], [undefined, undefined]]) await scenario(type, available);
+  console.log('Starter backup: action availability controls both Backup buttons; shared project read passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

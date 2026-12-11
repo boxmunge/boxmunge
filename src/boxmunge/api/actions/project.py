@@ -16,6 +16,7 @@ from boxmunge.api.schema import (
     BOOLEAN, INTEGER, NULLABLE_INTEGER, NULLABLE_STRING, STRING, arr, enum, nullable, obj,
 )
 from boxmunge.api.timefmt import NULLABLE_TIMESTAMP, TIMESTAMP, utc_timestamp
+from boxmunge.backup_source import backup_available
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.commands.inbox_cmd import collect_inbox
 from boxmunge.commands.status import HEALTH_STATES
@@ -23,7 +24,7 @@ from boxmunge.cve.autofix_record import read_autofixing, read_records
 from boxmunge.cve.quarantine import read_quarantine_state
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.git_target import recorded_target
-from boxmunge.manifest import load_manifest
+from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.pause import read_paused_state
 from boxmunge.project_registry import is_registered
 from boxmunge.paths import BoxPaths
@@ -39,8 +40,10 @@ INSTALL_VIEW = nullable(obj({"id": STRING, "source": enum(*SOURCES), "ref": STRI
 
 PROJECT_VIEW = obj({
     "project": STRING,
-    # The deployed manifest's backup label; null before a manifest exists.
+    # The deployed manifest's backup label; null when unavailable.
     "backup_type": NULLABLE_STRING,
+    # Whether the backup action accepts the backup configuration.
+    "backup_available": BOOLEAN,
     # The manifest's repository path (manifest.yml unless registered with
     # another); null for a project that is not a git project.
     "git_manifest": NULLABLE_STRING,
@@ -112,10 +115,16 @@ def _project_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
         raise StateError(f"Health state {paths.project_health_state(name)} has the status "
                          f"{health_status!r}; boxmunge writes one of {', '.join(HEALTH_STATES)}")
     deploy_file = paths.project_deploy_state(name)
+    backup_type = None
+    if deployed:
+        try:
+            backup_type = (load_manifest(paths.project_manifest(name)).get("backup") or {}).get("type", "none")
+        except ManifestError:
+            pass
     return {
         "project": name,
-        "backup_type": ((load_manifest(paths.project_manifest(name)).get("backup") or {}).get("type", "none")
-                        if deployed else None),
+        "backup_type": backup_type,
+        "backup_available": backup_available(paths, name),
         "git_manifest": (recorded_target(paths, name).manifest
                          if (project_dir / "repo").is_dir() else None),
         "lifecycle": _lifecycle(name, paths, has_dir=has_dir, deployed=deployed,

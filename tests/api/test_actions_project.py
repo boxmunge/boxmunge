@@ -55,6 +55,23 @@ def test_project_without_manifest_has_unknown_backup_type(fixture_paths):
     assert _call(fixture_paths, "project.get", {"project": "newapp"})["backup_type"] is None
 
 
+@pytest.mark.parametrize("damage", ["yaml", "mapping", "unreadable"])
+def test_bad_manifest_only_removes_backup_type(fixture_paths, damage):
+    before = _call(fixture_paths, "project.get", {"project": "blog"})
+    manifest = fixture_paths.project_manifest("blog")
+    if damage == "unreadable":
+        manifest.unlink()
+        manifest.mkdir()
+    else:
+        manifest.write_text("backup: [" if damage == "yaml" else "[]")
+    result = _call(fixture_paths, "project.get", {"project": "blog"})
+    assert result["backup_type"] is None
+    for key in ("backup_type", "backup_available"):
+        before.pop(key, None)
+        result.pop(key, None)
+    assert result == before
+
+
 def test_paused_quarantined_staged_and_pre_registered(fixture_paths) -> None:
     blog = _call(fixture_paths, "project.get", {"project": "blog"})
     assert blog["lifecycle"] == "paused"
