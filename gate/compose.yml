@@ -4,6 +4,10 @@ services:
     build:
       context: ..
       dockerfile: gate/Dockerfile
+      args:
+        # From .env, which bootstrap/gate-sources.sh writes beside this file on
+        # every install and restore; gate/Dockerfile checks its sources against it.
+        BOXMUNGE_GATE_SOURCES: "${BOXMUNGE_GATE_SOURCES:?missing from /opt/boxmunge/gate/.env, which the gate source install writes}"
     user: "65530:65530"
     read_only: true
     cap_drop: [ALL]
