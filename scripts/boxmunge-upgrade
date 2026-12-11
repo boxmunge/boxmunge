@@ -339,6 +339,7 @@ upgrade_to() {
         retire_unshipped_units "$tmp_download/boxmunge/systemd" "release $version" \
             || preflight_fail "$version" "$from_version" "preflight_failed: retire_units" "Could not retire units absent from $version; inspect systemctl before retrying"
         systemctl daemon-reload
+        rearm_active_timers "$SYSTEMD_UNIT_DIR"
     fi
     self_update_shim "$tmp_download/boxmunge"
     new_shim_sudoers "$tmp_download/previous-shim" "$version" "$from_version"
@@ -346,6 +347,10 @@ upgrade_to() {
     # 3c. System upgrade: re-run the bundle's install.sh if it changed (see
     # system_upgrade).
     system_upgrade "$tmp_download/boxmunge" "$version" "$from_version" "$tmp_download/previous-shim"
+    # Also cover installers from older bundles and an already elapsed timer
+    # when the fingerprint skips install.sh. The 0.13 installer does this
+    # itself as well, because this running process can still be 0.12.8.
+    rearm_active_timers "$SYSTEMD_UNIT_DIR"
 
     # 4. SWAP. Until probation is recorded, the marker is what keeps
     # check-probation from deleting the previous slot as an orphan after a
