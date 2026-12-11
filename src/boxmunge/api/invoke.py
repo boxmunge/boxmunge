@@ -128,7 +128,7 @@ class Invoker:
                 actual = max(tiers, key=lambda t: t.rank) if project_action else grant.tier_for(None)
                 if action.name != "appearance.set" and actual.rank < action.tier.rank:
                     continue
-                if not project_action and action.name not in {"job.get", "job.events", "sessions.end", "appearance.get", "appearance.set"} and grant.all_tier is None:
+                if not project_action and action.name not in {"job.get", "job.events", "sessions.end", "appearance.get", "appearance.set", "themes.list", "themes.asset"} and grant.all_tier is None:
                     continue
                 entry.update(project_tiers=projects, effective_tier=grant.tier_for(None).value)
                 if grant.all_tier is not None:

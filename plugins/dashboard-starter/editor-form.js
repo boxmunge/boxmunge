@@ -23,6 +23,8 @@ BM.editorForm = (() => {
     const numeric = ["integer", "number"].includes(schema.type);
     if (schema.type && !numeric && schema.type !== "string") throw new Error(S.fieldError(name, S.unsupported));
     input.type = numeric ? "number" : "text"; input.value = value ?? schema.default ?? "";
+    // Catalog pattern strings are inert constraint attributes: property assignment
+    // stores text without parsing HTML or executing script.
     for (const key of ["minimum", "maximum", "minLength", "maxLength", "pattern"]) if (schema[key] !== undefined) input[{minimum: "min", maximum: "max"}[key] || key] = schema[key];
     if (schema.type === "integer") input.step = "1";
     return () => {

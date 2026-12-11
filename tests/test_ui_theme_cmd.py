@@ -206,7 +206,11 @@ def installed_theme(paths, identity):
     dest = paths.root / "ui" / "themes" / identity
     dest.mkdir(parents=True, mode=0o755)
     index = dict(format="boxmunge.theme-index/1", id=identity,
-                 name="Custom theme", version="1.2.3", licence="MIT", assets={})
+                 name="Custom theme", version="1.2.3", licence="MIT", assets={
+                     name: {"size": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+                     for name in ("tokens.css", "fonts.css", "theme.css")})
+    for name in index["assets"]:
+        (dest / name).write_bytes(b"")
     (dest / "index.json").write_text(json.dumps(index))
     return dest
 
@@ -284,6 +288,8 @@ def test_unsafe_directory_listed_but_removal_refused(paths, tmp_path, monkeypatc
     elif problem == "mode":
         dest.chmod(0o777)
     else:
+        for asset in dest.iterdir():
+            asset.unlink()
         dest.rmdir()
         if problem == "symlink":
             dest.symlink_to(tmp_path, target_is_directory=True)

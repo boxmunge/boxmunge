@@ -21,6 +21,8 @@ REPO = Path(__file__).resolve().parents[2]
 API_SRC = REPO / "src" / "boxmunge" / "api"
 REGISTRY = build_registry()
 
+THEME_READS = {"themes.list", "themes.asset"}
+
 PHASE_A_ACTIONS = {
     "appearance.get", "platform.info", "status.get", "projects.list", "health.get",
     "project.get", "project.health", "inbox.list",
@@ -54,10 +56,10 @@ def _subschemas(schema: dict, path: str = "$"):
 
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
-        PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS
+        PHASE_A_ACTIONS | THEME_READS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS
         | GOVERN_HOST | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
-    assert {a.name for a in observe} == PHASE_A_ACTIONS | {"app.catalog", "app.data"}
+    assert {a.name for a in observe} == PHASE_A_ACTIONS | THEME_READS | {"app.catalog", "app.data"}
     assert not any(a.job or a.locks for a in observe if not a.name.startswith("app."))
     assert all(a.locks == () for a in observe if a.name.startswith("app."))
 
@@ -121,7 +123,7 @@ def test_no_plugin_or_assistant_reaches_govern_or_platform(kind, grant) -> None:
 
 def test_catalog_is_json(paths) -> None:
     catalog = make_invoker(paths).catalog(Principal.plugin("webui"))
-    assert {entry["name"] for entry in json.loads(json.dumps(catalog))} == PHASE_A_ACTIONS
+    assert {entry["name"] for entry in json.loads(json.dumps(catalog))} == PHASE_A_ACTIONS | THEME_READS
 
 
 def _forbidden_calls(path: Path) -> list[str]:

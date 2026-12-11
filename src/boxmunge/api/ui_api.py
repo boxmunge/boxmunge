@@ -138,6 +138,10 @@ class GateApiApp(ApiApp):
         self.service = service
 
     def _route(self, method, path, body):
+        from boxmunge.api.themes import route
+        themed = route(self, method, path, gate=True)
+        if themed is not None:
+            return themed
         if method != "POST" or not path.startswith("/v1/gate/"):
             raise ActionError(ErrorCode.FORBIDDEN, "The gate socket serves login, approval and appearance reads only.")
         try:

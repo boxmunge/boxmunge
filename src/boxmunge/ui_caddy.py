@@ -17,6 +17,7 @@ GATE_UPSTREAM = f"boxmunge-gate.{GATE_NETWORK}:8000"
 # their scripts load some only at run time. tests/test_gate_assets_routed.py
 # fails when the two lists differ.
 GATE_ASSET_PATHS = (
+    "/theme/tokens.css /theme/fonts.css /theme/fonts/*.woff2 "
     "/gate.js /gate.css /appearance.js /Geist.woff2 /GeistMono.woff2 "
     "/IBMPlexMono-Medium.woff2 /IBMPlexMono-Regular.woff2 /IBMPlexMono-SemiBold.woff2 "
     "/OFL-Geist.txt /OFL-IBMPlexMono.txt /fonts.css /icon-archive.svg /icon-auto.svg "

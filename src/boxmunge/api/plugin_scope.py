@@ -7,7 +7,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 
 
 def check(grant: PluginGrant, name: str, params: dict, paths, result_schemas, *, proc=PROC) -> None:
-    if name in {"appearance.get", "appearance.set"}:
+    if name in {"appearance.get", "appearance.set", "themes.list", "themes.asset"}:
         return
     if name == "sessions.end":
         from boxmunge.api.plugin_grants import require_session_end

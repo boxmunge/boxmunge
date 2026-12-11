@@ -25,9 +25,11 @@ from urllib.parse import urlencode, parse_qs, urlsplit
 if __package__:
     from plugins.routes import POST_ROUTES, post_route, query, parse
     from plugins.layout_store import layout_route
+    from plugins.theme_relay import theme_route
 else:
     from routes import POST_ROUTES, post_route, query, parse
     from layout_store import layout_route
+    from theme_relay import theme_route
 
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -47,6 +49,7 @@ ASSETS = {
     "/layout.js": ("layout.js", "text/javascript; charset=utf-8"),
     "/panels/chart.js": ("panels/chart.js", "text/javascript; charset=utf-8"),
     "/panels/sparkline.js": ("panels/sparkline.js", "text/javascript; charset=utf-8"),
+    "/appearance-strings.js": ("appearance-strings.js", "text/javascript; charset=utf-8"),
     "/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
 }
 ROUTES = {
@@ -364,6 +367,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             parsed = urlsplit(self.path)
+            if theme_route(self, UnixConnection, UpstreamError):
+                return
             if layout_route(self, "GET"):
                 return
             if parsed.path == "/api/appearance":
