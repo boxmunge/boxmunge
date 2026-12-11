@@ -26,6 +26,10 @@ window.BM = (() => {
     if (!response.ok || !value.ok) throw new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH.");
     return value.data;
   }
+  async function backupReason(project, read = api) {
+    const detail = await read("/api/project?" + new URLSearchParams({project}));
+    return detail.backup_type === "none" ? "This project's manifest sets backup: none" : null;
+  }
   function register(type) {
     if (!type.name || !type.optionsSchema || !Array.isArray(type.sources) || typeof type.render !== "function" || types.has(type.name)) throw new Error("Invalid or duplicate panel module.");
     types.set(type.name, Object.freeze(type));
@@ -118,5 +122,5 @@ window.BM = (() => {
       grid.replaceChildren(...stage.childNodes); grid.inert = false; grid.setAttribute("aria-busy", "false");
     }
   }
-  return {register, types, node, protectedText, get, api, resolve, renderLayout};
+  return {register, types, node, protectedText, get, api, backupReason, resolve, renderLayout};
 })();

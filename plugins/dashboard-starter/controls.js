@@ -102,7 +102,7 @@
   }
 
   const platform = new Set(["project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"]);
-  async function platformButtons(project, block, grants) {
+  async function platformButtons(project, block, grants, read) {
     const ui = await config;
     if (ui.fixture) return; // fixture workers only change synthetic app counters
     const result = await grants;
@@ -113,13 +113,17 @@
       button.dataset.risk = action.risk === "low" ? "session" : "passkey";
       const risk = node("span", button.dataset.risk); risk.className = "bm-btn__risk"; risk.dataset.risk = button.dataset.risk; button.append(risk);
       button.title = action.summary;
+      if (action.name === "project.backup") {
+        const reason = await BM.backupReason(project, read);
+        if (reason) { button.disabled = true; button.title = reason; section.append(node("p", reason)); }
+      }
       button.addEventListener("click", () => start({action: action.name, params: {project}, risk: action.risk, description: action.summary}));
       section.append(button);
     }
     block.append(section);
   }
 
-  window.appPanels = async (project, parent, isCurrent) => {
+  window.appPanels = async (project, parent, isCurrent, read = BM.api) => {
     const reads = [];
     const block = node("section");
     block.append(node("h3", "App data and actions"), node("p", "Reading the project's declared admin endpoints…"));
@@ -128,7 +132,7 @@
     try {
       await config;
       const grants = BM.get("/api/catalog").then((r) => r.json()); // one grant read per render
-      await platformButtons(project, platformBlock, grants).catch((error) => { platformBlock.append(node("p", error.message)); });
+      await platformButtons(project, platformBlock, grants, read).catch((error) => { platformBlock.append(node("p", error.message)); });
       const response = await BM.get(`/api/app-catalog?project=${encodeURIComponent(project)}`);
       const result = await response.json();
       if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");

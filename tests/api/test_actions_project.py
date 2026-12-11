@@ -35,6 +35,26 @@ def test_running_project(fixture_paths) -> None:
     assert shop["paused"] is None and shop["quarantine"] is None
 
 
+@pytest.mark.parametrize("backup", [None, {"type": "none"},
+                                  {"type": "custom", "service": "web",
+                                   "dump_command": "dump", "restore_command": "restore"}])
+def test_project_get_exposes_manifest_backup_type(fixture_paths, backup):
+    import yaml
+    path = fixture_paths.project_manifest("shop")
+    manifest = yaml.safe_load(path.read_text())
+    if backup is None:
+        manifest.pop("backup", None)
+    else:
+        manifest["backup"] = backup
+    path.write_text(yaml.safe_dump(manifest))
+    result = _call(fixture_paths, "project.get", {"project": "shop"})
+    assert result["backup_type"] == (backup or {}).get("type", "none")
+
+
+def test_project_without_manifest_has_unknown_backup_type(fixture_paths):
+    assert _call(fixture_paths, "project.get", {"project": "newapp"})["backup_type"] is None
+
+
 def test_paused_quarantined_staged_and_pre_registered(fixture_paths) -> None:
     blog = _call(fixture_paths, "project.get", {"project": "blog"})
     assert blog["lifecycle"] == "paused"
