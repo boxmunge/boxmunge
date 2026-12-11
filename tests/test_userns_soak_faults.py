@@ -18,11 +18,15 @@ def soaking(paths, monkeypatch):
         "old-db-id", "old-db", "pgapp", "db", "sha256:old", True,
         False, "", "", "", "")]
     j = Journal(FORWARD, "applied", 1048576, inventory=inv.to_json(),
+                crowdsec_active=True,
                 applied_at=datetime.now(timezone.utc).isoformat())
     save_journal(paths, j)
     monkeypatch.setattr(autocommit, "fresh_health", lambda paths: [])
     monkeypatch.setattr(soak_faults.subprocess, "run", Mock(return_value=Mock(returncode=0)))
     monkeypatch.setattr(compose_inventory, "running_inventory", lambda: compose_inventory.parse(""))
+    paths.project_dir("pgapp").mkdir()
+    monkeypatch.setattr(soak_faults, "resolve_deployed_config",
+                        lambda *args, **kwargs: {"services": {"db": {}}})
     def inspect(cmd, **kwargs):
         assert cmd[:3] == ["docker", "container", "inspect"]
         return Mock(stdout=json.dumps([{"Name": name, "State": {
@@ -31,11 +35,51 @@ def soaking(paths, monkeypatch):
     return j
 
 
+@pytest.mark.parametrize("services", [{}, {"renamed-db": {}}])
+def test_service_dropped_or_renamed_by_redeploy_is_exempt(paths, soaking, monkeypatch, services):
+    paths.project_compose_override("pgapp").touch()
+    def resolve(project_dir, files, project, *, all_profiles):
+        assert project_dir == paths.project_dir("pgapp")
+        assert files == ["compose.yml", "compose.boxmunge.yml"]
+        assert project == "pgapp" and all_profiles
+        return {"services": services}
+    monkeypatch.setattr(soak_faults, "resolve_deployed_config", resolve)
+    monkeypatch.setattr(compose_inventory, "running_inventory",
+                        lambda: pytest.fail("removed services need no running evidence"))
+    soak_ledger.finish_tick(paths, 0, [])
+    assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"] is None
+
+
+def test_removed_project_is_exempt(paths, soaking, monkeypatch):
+    paths.project_dir("pgapp").rmdir()
+    monkeypatch.setattr(soak_faults, "resolve_deployed_config",
+                        lambda *a, **kw: pytest.fail("removed projects have no Compose model"))
+    assert soak_faults.running_faults(paths, soaking) == []
+
+
+def test_unreadable_current_model_is_a_fault(paths, soaking, monkeypatch):
+    def fail(*args, **kwargs):
+        raise soak_faults.ComposeResolveError("cannot resolve deployed compose")
+    monkeypatch.setattr(soak_faults, "resolve_deployed_config", fail)
+    assert any("cannot resolve deployed compose" in reason
+               for reason in soak_faults.running_faults(paths, soaking))
+
+
 def test_stopped_migration_service_is_a_bad_tick_even_without_health_errors(paths, soaking):
     soak_ledger.finish_tick(paths, 0, [])
     doc = soak_ledger.read_private(paths, soak_ledger.LEDGER)
     assert doc["last_bad"]["what"] == ["pgapp/db not running (was running at migration)"]
     assert load_journal(paths).inventory == soaking.inventory
+
+
+@pytest.mark.parametrize("service", [{"profiles": ["optional"]}, {"deploy": {"replicas": 0}}])
+def test_still_defined_service_is_required_even_if_not_started_by_up(paths, soaking, monkeypatch, service):
+    def resolve(project_dir, files, project, *, all_profiles):
+        assert files == ["compose.yml"] and all_profiles
+        return {"services": {"db": service}}
+    monkeypatch.setattr(soak_faults, "resolve_deployed_config", resolve)
+    assert soak_faults.running_faults(paths, soaking) == [
+        "pgapp/db not running (was running at migration)"]
 
 
 def test_warning_project_status_still_records_a_stopped_service(paths, soaking, monkeypatch):
@@ -83,6 +127,35 @@ def test_stopped_crowdsec_marks_a_bad_tick_despite_warning_only_health(paths, so
     assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"]["what"] == [
         "crowdsec.service not running"]
     assert run.call_args.args[0] == ["systemctl", "is-active", "--quiet", "crowdsec.service"]
+
+
+def test_crowdsec_not_active_at_migration_is_not_required(paths, soaking, monkeypatch):
+    soaking.inventory["containers"] = []
+    soaking.crowdsec_active = False
+    save_journal(paths, soaking)
+    run = Mock(return_value=Mock(returncode=3))
+    monkeypatch.setattr(soak_faults.subprocess, "run", run)
+    soak_ledger.finish_tick(paths, 0, [])
+    assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"] is None
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_old_journal_uses_enabled_crowdsec_as_baseline(paths, soaking, monkeypatch, enabled):
+    soaking.inventory["containers"] = []
+    save_journal(paths, soaking)
+    doc = json.loads(paths.userns_journal.read_text())
+    del doc["crowdsec_active"]
+    paths.userns_journal.write_text(json.dumps(doc))
+    journal = load_journal(paths)
+    assert journal.crowdsec_active is None
+    run = Mock(side_effect=lambda cmd, **kw: Mock(
+        returncode=0 if cmd[1] == "is-enabled" and enabled else 3))
+    monkeypatch.setattr(soak_faults.subprocess, "run", run)
+    assert soak_faults.running_faults(paths, journal) == (
+        ["crowdsec.service not running"] if enabled else [])
+    assert [call.args[0][1] for call in run.call_args_list] == (
+        ["is-enabled", "is-active"] if enabled else ["is-enabled"])
 
 
 def test_missing_baseline_cannot_become_a_clean_tick(paths, soaking):

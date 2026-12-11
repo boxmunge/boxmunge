@@ -7,11 +7,34 @@ import subprocess
 from collections import Counter
 
 from boxmunge import compose_inventory
+from boxmunge.compose_resolve import ComposeResolveError, resolve_deployed_config
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.pause import is_paused
 from boxmunge.paths import BoxPaths
 from boxmunge.userns.inventory import Inventory
 from boxmunge.userns.journal import Journal
+
+
+def _still_defined(paths: BoxPaths, expected: Counter[tuple[str, str]]) -> Counter[tuple[str, str]]:
+    """Redeploys may remove services; only the current model defines them."""
+    defined = {}
+    for project in sorted({project for project, _ in expected}):
+        project_dir = paths.project_dir(project)
+        try:
+            project_dir.stat()
+        except FileNotFoundError:
+            continue  # The owner removed the project altogether.
+        files = ["compose.yml"]
+        if paths.project_compose_override(project).exists():
+            files.append("compose.boxmunge.yml")
+        model = resolve_deployed_config(project_dir, files, project, all_profiles=True)
+        services = model.get("services", {})
+        if not isinstance(services, dict) or not all(
+                isinstance(svc, dict) for svc in services.values()):
+            raise ValueError(f"{project}: deployed services are not a mapping of service mappings")
+        defined[project] = services
+    return Counter({key: count for key, count in expected.items()
+                    if key[1] in defined.get(key[0], {})})
 
 
 def _service_faults(expected: Counter[tuple[str, str]]) -> list[str]:
@@ -54,7 +77,7 @@ def _service_faults(expected: Counter[tuple[str, str]]) -> list[str]:
 
 
 def running_faults(paths: BoxPaths, journal: Journal) -> list[str]:
-    """Use the pre-switch inventory, never today's set, as the baseline.
+    """Use the pre-switch inventory as the baseline, excluding removed services.
 
     Missing or unreadable evidence is a bad tick too: an irreversible
     commit must not infer that an unknown service was already stopped.
@@ -66,15 +89,24 @@ def running_faults(paths: BoxPaths, journal: Journal) -> list[str]:
         expected = Counter((c.compose_project, c.service) for c in inv.containers
                            if c.running and c.compose_project in inv.projects and c.service
                            and not is_paused(c.compose_project, paths))
+        expected = _still_defined(paths, expected)
         if expected:
             bad.extend(_service_faults(expected))
-    except (DockerError, OSError, ValueError, TypeError, KeyError) as exc:
+    except (ComposeResolveError, DockerError, OSError, ValueError, TypeError, KeyError) as exc:
         bad.append(f"cannot verify migration-time running services: {exc}")
     try:
-        result = subprocess.run(["systemctl", "is-active", "--quiet", "crowdsec.service"],
-                                capture_output=True, text=True, check=False, timeout=10)
-        if result.returncode != 0:
-            bad.append("crowdsec.service not running")
+        required = journal.crowdsec_active
+        if required is None:
+            # Older journals did not snapshot active state. Enabled is the
+            # best available baseline, rather than requiring an absent unit.
+            required = subprocess.run(
+                ["systemctl", "is-enabled", "--quiet", "crowdsec.service"],
+                capture_output=True, text=True, check=False, timeout=10).returncode == 0
+        if required:
+            result = subprocess.run(["systemctl", "is-active", "--quiet", "crowdsec.service"],
+                                    capture_output=True, text=True, check=False, timeout=10)
+            if result.returncode != 0:
+                bad.append("crowdsec.service not running")
     except (OSError, subprocess.TimeoutExpired) as exc:
         bad.append(f"cannot verify crowdsec.service is running: {exc}")
     return bad

@@ -37,7 +37,7 @@ from boxmunge.userns.bringup import bring_up, left_down, quiesce, startable
 from boxmunge.userns.steps import (
     UPGRADE_NOTE, _backups, _final, disk_before_downtime, done_so_far,
 )
-from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
+from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, crowdsec_active, daemon_answers
 from boxmunge.userns.durable import NotDurable, barrier
 from boxmunge.userns.images import (
     IMAGES_DIR, load_all, pull_approved, pull_left_down, save_all,
@@ -126,6 +126,7 @@ def _phase0(paths: BoxPaths, j: Journal | None, timers: TimerControl,
         return Journal(FORWARD, "started", s, daemon_json=read_daemon_json(),
                        daemon_json_owner=daemon_json_owner(),
                        prior_store=prior_store(inv), inventory=inv.to_json(),
+                       crowdsec_active=crowdsec_active(),
                        timers=timers.state(), caddyfile_mode=caddyfile_mode(paths))
     j.inventory = inv.to_json()
     return j

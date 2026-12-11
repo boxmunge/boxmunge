@@ -39,6 +39,14 @@ def _systemctl(*args: str) -> subprocess.CompletedProcess:
                           timeout=300)
 
 
+def crowdsec_active() -> bool:
+    """Snapshot the soak requirement before migration stops any containers."""
+    try:
+        return _systemctl("is-active", "--quiet", "crowdsec.service").returncode == 0
+    except FileNotFoundError:
+        return False  # No systemd (the direct-dockerd integration environment).
+
+
 def daemon_answers() -> bool:
     try:
         _run(["docker", "info", "--format", "{{.ID}}"], capture=True, timeout=_INFO_TIMEOUT)

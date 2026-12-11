@@ -51,6 +51,8 @@ class Journal:
     # Persisted before quiesce. containers[].running is the migration-time
     # baseline for bring-up and the soak; resume retains it via with_running_from.
     inventory: dict[str, Any] = field(default_factory=dict)
+    # None: an older journal; the soak falls back to the unit's enabled state.
+    crowdsec_active: bool | None = field(default=None, kw_only=True)
     rollback_inventory: dict[str, Any] = field(default_factory=dict)
     items: dict[str, str] = field(default_factory=dict)
     timers: dict[str, bool] = field(default_factory=dict)
@@ -115,6 +117,7 @@ _TYPES: dict[str, tuple[type, ...]] = {
     "rollback_inventory": (dict,), "items": (dict,), "timers": (dict,), "image_map": (dict,),
     "setid": (dict,), "caddyfile_mode": (int, type(None)), "applied_at": (str, type(None)),
     "failed": (str, type(None)), "fresh_install": (bool,),
+    "crowdsec_active": (bool, type(None)),
 }
 
 

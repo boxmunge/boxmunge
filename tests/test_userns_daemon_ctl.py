@@ -19,6 +19,20 @@ def _systemctl(monkeypatch, rc_for):
     return calls
 
 
+@pytest.mark.parametrize("returncode", [0, 3, 4])
+def test_crowdsec_baseline_records_active_state(monkeypatch, returncode):
+    calls = _systemctl(monkeypatch, lambda args: returncode)
+    assert daemon_ctl.crowdsec_active() is (returncode == 0)
+    assert calls == [("is-active", "--quiet", "crowdsec.service")]
+
+
+def test_crowdsec_is_not_active_without_systemd(monkeypatch):
+    def missing(*args):
+        raise FileNotFoundError("systemctl")
+    monkeypatch.setattr(daemon_ctl, "_systemctl", missing)
+    assert daemon_ctl.crowdsec_active() is False
+
+
 def test_timers_are_read_disabled_and_only_enabled_ones_restored(monkeypatch) -> None:
     calls = _systemctl(monkeypatch, lambda a: 0 if a[-1] == "boxmunge-health.timer" else 3)
     timers = SystemdTimers()
