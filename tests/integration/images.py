@@ -27,15 +27,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 IMAGES = frozenset({
+    "docker:28.5.2-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac",
+    "python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
     "alpine:3.19.0",
     "alpine:3.20",
     "busybox:1.36",
     "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
     "caddy:2-alpine",
+    "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
     "crowdsecurity/crowdsec:v1.6.8",
     "debian:bookworm",
     "debian:bookworm-20240110-slim",
     "debian:trixie",
+    "debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6",
     "mysql:8.4",
     "nginx:1",
     "nginx:1.25",
@@ -53,6 +57,9 @@ IMAGES = frozenset({
 # Strings shaped like an image reference that are not one to pull: images
 # the tests build or tag themselves, compose and Docker syntax, user:group.
 NOT_IMAGES = frozenset({
+    "boxmunge.invalid/plugin:qualification-",  # unique locally built starter images
+    "boxmunge.invalid/gate:qualification-",  # unique locally built gate image
+    "boxmunge.invalid/gate:stale-",  # unique locally built gate image (staleness test)
     "boxmunge-remap:boxmunge-remap",   # user:group
     "boxmunge.invalid/projb/web:latest",  # built by the test
     "container:projb-db-1",            # network_mode
@@ -65,6 +72,8 @@ NOT_IMAGES = frozenset({
     "myapp-web:2",                     # built by the test
     "no-new-privileges:true", "no-new-privileges:true.",  # security_opt
     "ok:1048576", "ok:1114112", "ok:1245184",  # expected output
+    "plugin:dashboard",                # API principal name
+    "r:gz",                            # tarfile gzip-read mode, not a registry image
     "service:db",                      # network_mode
 })
 

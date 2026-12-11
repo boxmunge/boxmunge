@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "PyYAML>=6.0",
     "bcrypt>=4.0",
+    "cryptography>=50.0.2",
 ]
 
 [project.optional-dependencies]
@@ -26,7 +27,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-boxmunge = ["tui/*.tcss", "sshd/*.conf", "supply_chain/*.yml"]
+boxmunge = ["tui/*.tcss", "sshd/*.conf", "supply_chain/*.yml", "theme_tokens.json"]
 
 [tool.pytest.ini_options]
 markers = [

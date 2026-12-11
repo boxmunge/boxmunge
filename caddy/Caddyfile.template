@@ -2,4 +2,5 @@
     cert_issuer acme
 }
 
+import /etc/caddy/ui-sites/*.conf
 import /etc/caddy/sites/*.conf

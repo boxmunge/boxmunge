@@ -7,11 +7,11 @@ import json
 import pytest
 
 from boxmunge.api.dev.fixture_host import FixtureHost
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from tests.api.fakes import StubHost, make_invoker
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 
 
 def _call(paths, name, params, host=None):
@@ -33,6 +33,43 @@ def test_running_project(fixture_paths) -> None:
     assert len(shop["deploy"]["history"]) == 1
     assert shop["staging"] == {"active": False, "id": None, "ref": None, "state": None}
     assert shop["paused"] is None and shop["quarantine"] is None
+
+
+@pytest.mark.parametrize("backup", [None, {"type": "none"},
+                                  {"type": "custom", "service": "web",
+                                   "dump_command": "dump", "restore_command": "restore"}])
+def test_project_get_exposes_manifest_backup_type(fixture_paths, backup):
+    import yaml
+    path = fixture_paths.project_manifest("shop")
+    manifest = yaml.safe_load(path.read_text())
+    if backup is None:
+        manifest.pop("backup", None)
+    else:
+        manifest["backup"] = backup
+    path.write_text(yaml.safe_dump(manifest))
+    result = _call(fixture_paths, "project.get", {"project": "shop"})
+    assert result["backup_type"] == (backup or {}).get("type", "none")
+
+
+def test_project_without_manifest_has_unknown_backup_type(fixture_paths):
+    assert _call(fixture_paths, "project.get", {"project": "newapp"})["backup_type"] is None
+
+
+@pytest.mark.parametrize("damage", ["yaml", "mapping", "unreadable"])
+def test_bad_manifest_only_removes_backup_type(fixture_paths, damage):
+    before = _call(fixture_paths, "project.get", {"project": "blog"})
+    manifest = fixture_paths.project_manifest("blog")
+    if damage == "unreadable":
+        manifest.unlink()
+        manifest.mkdir()
+    else:
+        manifest.write_text("backup: [" if damage == "yaml" else "[]")
+    result = _call(fixture_paths, "project.get", {"project": "blog"})
+    assert result["backup_type"] is None
+    for key in ("backup_type", "backup_available"):
+        before.pop(key, None)
+        result.pop(key, None)
+    assert result == before
 
 
 def test_paused_quarantined_staged_and_pre_registered(fixture_paths) -> None:

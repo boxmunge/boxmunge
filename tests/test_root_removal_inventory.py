@@ -98,13 +98,15 @@ ALLOWED: dict[str, tuple[int, str]] = {
     "shell.py:handle_scp_upload": (1, _SHELL),
     "supply_chain/verify.py:verify_image": (1, "a private temporary home this process made "
                                                "with mkdtemp"),
-    "api/apid.py:run_dev": (1, "dev mode only (a fixture box, never a real one): the socket "
-                               "the caller named"),
     "api/server.py:UnixHTTPServer.server_bind": (2, _SOCKET),
     "api/server.py:prepare_socket_path": (1, _SOCKET),
 }
 
+_MANIFEST_CHECK = ("the author-run manifest checker (python -m boxmunge.plugin_manifest PATH / admin_manifest PATH) opens read-only the one file its caller names on the command line, on the caller's own machine; it writes nothing and never runs from a root service on a deploy-writable path")
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
+    "manifest_check.py:_read": (1, _MANIFEST_CHECK),
+    "api/ui_api.py:UiService._call": (1, "Sessions.touch refreshes a login session, not Path.touch; "
+                                       "Sessions._write uses atomic_write_text with refuse_link=True"),
     "build_local_images.py:contexts": (1, "mkdtemp makes unique 0700 disk scratch in the "
         "caller's ~/.cache/boxmunge-build (home from the user database, so root's is under /root, "
         "never deploy's tree), each component checked to be the caller's and writable by no one "
@@ -113,6 +115,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),
     "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
+    "ui_sites.py:_ensure_import": (1, _ROOT_CONF),  # the Caddyfile, in place
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
     "upgrade_state.py:ensure_upgrade_root": (1, _ROOT_PARENT),
@@ -164,6 +167,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
 }
 
 ANCHORS_ALLOWED: dict[str, tuple[int, str]] = {
+    "manifest_check.py:_read": (1, _MANIFEST_CHECK),
     "api/audit.py:AuditLog.append": (1, _AUDIT),
     "userns/switch.py:read_daemon_json": (1, _DAEMON_JSON),
     "fs_walk.py:open_dir_path": (2, "the walk's own start, and restart for an absolute link "

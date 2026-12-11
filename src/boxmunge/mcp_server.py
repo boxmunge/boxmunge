@@ -13,6 +13,7 @@ from typing import Any, BinaryIO, Callable
 from boxmunge.mcp_args import argument_problem
 from boxmunge.safe_text import clean, clean_json
 from boxmunge.mcp_tools import (
+    _get_paths,
     _tool_agent_help,
     _tool_backup,
     _tool_certs_retry,
@@ -534,7 +535,7 @@ def call_tool(name: str, arguments: dict | None) -> dict:
         return {"success": False, "exit_code": 1,
                 "data": {}, "messages": [f"Unknown tool: {name}"]}
     arguments = {} if arguments is None else arguments
-    problem = argument_problem(defn["inputSchema"], arguments)
+    problem = argument_problem(defn["inputSchema"], arguments, paths=_get_paths())
     if problem:
         return {"success": False, "exit_code": 2, "data": {},
                 "messages": [f"ERROR: {name}: {problem}. Call it again with "

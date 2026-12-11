@@ -1,8 +1,8 @@
 # boxmunge plugin API
 
 This is the contract between boxmunge and its plugins: a web UI, an assistant, or any service that
-runs on a box and reads or drives the platform. It covers what this release serves and, marked as
-**planned**, the parts that arrive in later releases, so you can design for them now.
+runs on a box and reads or drives the platform. Installed plugins use root-owned
+grants and private sockets. A separate local fixture mode supports laptop development.
 
 API version: **1.0**.
 
@@ -28,8 +28,8 @@ parameter schema, a result schema and a tier. Names are `<noun>.<verb>`.
 
 | Tier | Meaning |
 |---|---|
-| `observe` | Reads state; changes nothing |
-| `operate` | Runs or changes a project within its declared configuration (planned for plugins) |
+| `observe` | Reads state; `project.health` also runs smoke checks, as described below |
+| `operate` | Runs or changes a project within its declared configuration (subject to risk, session and pinned-plan checks) |
 | `govern` | Changes policy or secrets. Never available to plugins |
 | `platform` | Changes the platform itself. Never available to plugins |
 
@@ -39,26 +39,66 @@ connects through. Nothing you send can change it. An MCP session is `agent:mcp(<
 over the deploy shell, the deploy key is the operator (`operator:ssh`), so an agent using that
 key has the operator's authority, short of the supervisor-only actions.
 
-**Grant.** The highest tier your plugin may use, set when the operator installs it: `observe` or
-`operate`. The catalog lists only what your grant allows.
+**Grant.** The operator sets `observe` or `operate` for each project, with an optional
+all-project default. The catalog reports each effective project tier. Take operate
+only where the plugin actually runs actions.
+
+## Plugins display; projects do work
+
+Plugins have no outbound network access. Keep probes, scheduled collectors,
+analysis and long history in an ordinary project. That project owns its network
+connections, credentials and stored results. It publishes selected results as
+named admin data endpoints and exposes any controls as declared actions. The
+plugin reads those endpoints through apid and displays them.
+
+For example, an `uptime` project runs a worker that checks sites once a minute
+and stores recent results in its own database. Its private admin listener serves
+`GET /admin/checks` as JSON. The project declares:
+
+```yaml
+admin:
+  service: probe
+  data:
+    checks:
+      path: /admin/checks
+      max_bytes: 65536
+```
+
+The listener verifies signed requests with the app SDK. Give the dashboard an
+observe grant covering `uptime`. It discovers `checks` through `app.catalog` and
+reads it with `app.data`; it needs no network permission or copy of the probe's
+credentials. See the [worked panel example](plugins/BUILD_A_DASHBOARD.md#an-uptime-panel).
+
+An ordinary project may probe its own or a sibling's public HTTPS hostname
+through Caddy and TLS, just as an outside client does. Keep normal certificate
+verification enabled and point public DNS at the box. Put checks that must run
+from a different location in an external monitoring service; an on-box probe
+cannot prove that the box is reachable from the wider Internet.
 
 ## Transport
 
 HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is
-`/run/boxmunge/plugins/<plugin>/api.sock` (planned). In dev mode it is wherever you say.
+`/run/boxmunge/api.sock` inside the plugin container. In dev mode it is wherever you say.
 
-- Requests with a body must send `Content-Length`; chunked bodies are refused. The limit is 64 KiB.
-- Responses are always `application/json` and always carry `api_version`.
+- POST requests must send exactly one `Content-Length`; chunked bodies are refused. The limit is 64 KiB. GET requests must have no body.
+- A connection allows 30 requests per one-second window. Another request in that window gets HTTP `429` with code `invalid_params`, and the connection closes.
+- Responses use `application/json`, except SSE endpoints (`text/event-stream`). JSON envelopes and SSE data always carry `api_version`.
 - Keep-alive works; the server closes the connection after any malformed request.
-- The server serves at most 16 connections at once. One more gets `503 unavailable` and is
-  closed.
+- Each plugin transport serves at most 16 connections at once. One more gets `503 unavailable` and is
+  closed. The shared host service separately allows four ordinary requests per plugin UID,
+  with room for every active installed plugin to use its four requests concurrently. Eight
+  separate host slots serve job verification, app signing and SSH UI commands; deploy workers
+  may use six of them, leaving two available to root. Plugin traffic cannot take host slots.
 - A request (headers and body) must arrive whole within 30 seconds of the server starting to
   read it, or the connection is closed. A kept-alive connection that sits idle for that long is
   closed too, so a pooled socket can be gone when you next use it.
 
-Clients should keep a small connection pool (a handful of sockets, not one per request), and
-retry on `503` or on a connection reset or close, with a short backoff. Every observe action is
-safe to retry.
+Third-party plugins get four concurrent short requests to apid. Beyond that budget,
+apid returns HTTP `503` with error code `unavailable`. Keep a small connection pool.
+For reads only, retry on `503` after a short delay. Never retry an action automatically, including
+after a connection reset or close: its outcome may be unknown. The `503` message
+"This UID is not a registered active plugin" needs an operator to check `plugin list`
+because the calling UID has no active registration.
 
 Any language works. With curl: `curl --unix-socket ./api.sock http://boxmunge/v1/actions`. In
 Node, pass `socketPath` to `http.request`.
@@ -86,13 +126,24 @@ Failure:
 | Method and path | Served | Purpose |
 |---|---|---|
 | `GET /v1/actions` | yes | The catalog: every action your grant allows, with schemas |
+| `GET /v1/appearance` | yes | Box appearance, also available as `appearance.get`; no all-project coverage required |
 | `POST /v1/actions/<name>` | yes | Invoke. Body: `{"params": {...}}` |
 | `GET /v1/jobs/<id>` | yes | One job record (same as `job.get`) |
-| `GET /v1/jobs/<id>/events` | planned | Server-sent events for one job; `Last-Event-ID` resumes |
-| `GET /v1/events` | planned | Server-sent state changes for dashboards |
-| `POST /v1/approvals` | planned | Request an operator approval for one operate call |
+| `GET /v1/jobs/<id>/events` | yes | Server-sent events for one job; `Last-Event-ID` resumes |
+| `GET /v1/events` | yes | Status, health, recent-job snapshots and own approval state changes |
+| `POST /v1/approvals` | yes, installed plugins | Request an approval with a fresh live-session proof |
+| `GET /v1/approvals` | yes | Current states of this plugin’s own approvals for reconnect catch-up |
+| `GET /v1/approvals/<id>` | yes | One of this plugin’s own approval states |
+| `GET /v1/ui` | yes | Gate origin and UI mode |
+| `GET /v1/apps/PROJECT/catalog` | yes, plugins | [Private app catalog](#private-app-bridge) |
+| `GET /v1/apps/PROJECT/data/NAME` | yes, plugins | Private app read with optional `arguments` and `cursor` query fields |
+| `POST /v1/session` | yes, installed plugins | Current session with a fresh gate proof; see [security views](#opt-in-security-views) |
+| `GET /v1/security/sessions` | yes, opted-in plugins | Active sessions |
+| `GET /v1/security/passkeys` | yes, opted-in plugins | Passkey metadata |
+| `GET /v1/security/signins` | yes, opted-in plugins | Paged sign-in outcomes |
+| `GET /v1/security/audit` | yes, opted-in plugins | Paged action log; see [security views](#opt-in-security-views) |
 
-An endpoint that is not served yet answers `404 not_found`. Until the event streams arrive, poll
+An endpoint that is not served yet answers `404 not_found`. JSON clients can also poll
 `job.events` with `after` set to the last `seq` you saw.
 
 ### The catalog
@@ -106,8 +157,15 @@ An endpoint that is not served yet answers `404 not_found`. Until the event stre
                        "params": {...}, "result": {...}, "job": false}]}}
 ```
 
-`mode` is `dev` when the server is serving a fixture box. `job: true` marks an action that runs as
-a job (planned: every operate action is a job). Invoking one returns HTTP 202, and
+`mode` is `installed`, `dev` (observe-only fixture), or `dev-controls` (explicit test controls or local apps).
+For installed plugins and controls fixtures, grant metadata is on each entry in `data.actions`,
+not on `data` itself: `project_tiers` maps project names to tiers, `all_tier` is the optional
+all-project default, and `effective_tier` is the lowest tier held. Entries also carry trusted
+`risk` (`low` or `high`). For `app.action`, this entry conservatively says `high`;
+read the named action's actual risk from `app.catalog`.
+
+`job: true` marks an action that runs as a job. Project operate actions are jobs. The cosmetic `appearance.set` action
+is the inline exception described under "Box appearance". Invoking a job returns HTTP 202, and
 `data` is the job record (`id`, `action`, `state` `"queued"`, timestamps; see "Jobs"). For such an action the
 catalog's `result` schema describes the job record's `result` field once the job succeeds.
 
@@ -118,8 +176,9 @@ POST /v1/actions/project.get
 {"params": {"project": "shop"}}
 ```
 
-`params` is required; send `{}` for an action that takes none. The only other field allowed is
-`approval` (planned, operate calls only).
+`params` is required; send `{}` for an action that takes none. The other allowed fields are
+`approval` for high-risk jobs, or `session_proof` for session-only jobs. The plugin
+server passes the proof received from the gate; it must never put it in a page or log.
 
 Invoking a job action does not run it. Once the call is admitted, the server checks that the
 project exists (`not_found`), writes the accepted audit record naming the new job's id, and queues
@@ -131,6 +190,8 @@ audit log when the job ends. While a boxmunge upgrade is running, a new job is r
 already queued run after the upgrade, on the new code.
 
 ## Schemas
+
+`param_check` can require fields beyond a schema's `required` array: `supply_chain.pin` needs `service` and `reason`; `supply_chain.unpin` needs `service`; `supply_chain.untrust` needs `id`; `supply_chain.skip_cooldown` and `supply_chain.accept_drift` need `reason`. UIs must surface refusals rather than rely only on `required`.
 
 Parameter and result schemas use a small JSON Schema subset: `type`, `properties`, `required`,
 `additionalProperties`, `enum`, `pattern`, `minimum`, `maximum`, `minLength`, `maxLength`, `items`,
@@ -157,8 +218,9 @@ Parameter and result schemas use a small JSON Schema subset: `type`, `properties
 - `pattern` must match the **whole** string, as if written `^...$`. Anchor it yourself if you
   reuse it in JavaScript.
 - `true` and `false` are never integers: `{"tail": true}` is refused.
-- Every timestamp in a result is ISO 8601 in UTC with a trailing `Z`
-  (`2026-10-14T02:30:00Z`, with microseconds when the platform recorded them). Calendar dates,
+- Action result timestamps use ISO 8601 in UTC with a trailing `Z`
+  (`2026-10-14T02:30:00Z`, with microseconds when the platform recorded them).
+  Approval `expires` and session view times instead use Unix seconds. Calendar dates,
   such as a suppression's `until`, are `YYYY-MM-DD`.
 - Enum values are lowercase machine values (`failing`, not `FAILING`); a value that does not
   apply is `null`, never a placeholder such as `-`.
@@ -172,14 +234,20 @@ Parameter and result schemas use a small JSON Schema subset: `type`, `properties
 | `invalid_params` | 422 | Parameters or the request body fail validation; `details.violations` lists each |
 | `not_found` | 404 | Unknown action, endpoint, project, job, or snapshot |
 | `forbidden` | 403 | Your grant does not allow this action, or this server does not serve its tier |
-| `approval_required` | 401 | An operate call arrived without an approval (planned flow) |
+| `approval_required` | 401 | A high-risk operate call arrived without an approval |
 | `approval_invalid` | 401 | The approval sent cannot be used: unknown, expired, already used, or bound to another call |
 | `busy` | 409 | The project lock is held by another operation; retry shortly |
 | `conflict` | 409 | The project's state forbids it: not yet deployed, quarantined, paused, staged |
 | `stale_approval` | 409 | The project changed after the operator approved; request a new approval |
 | `governed_change` | 403 | A plugin deploy would change the project's policy; the operator deploys it over SSH |
 | `failed` | 500 | The action ran and failed, or box state could not be read; the message says why |
-| `unavailable` | 503 | A dependency is down (Docker, the audit log), a job action has no runner yet, an upgrade is running (new jobs wait for it), a job could not be queued, or the server has too many connections open; retry shortly |
+| `app_timeout` | 504 | App deadline exceeded; inspect state before repeating an action |
+| `app_unreachable` | 503 | Private app listener or identity unavailable |
+| `app_too_large` | 502 | App response exceeds its declared limit |
+| `app_bad_response` | 502 | App returned invalid HTTP, JSON or schema |
+| `app_rejected` | 502 | App refused the request or relay admission failed |
+| `app_not_declared` | 404 | App endpoint is not declared; read app.catalog |
+| `unavailable` | 503 | A dependency is down (Docker, the audit log), a job action has no runner yet, an upgrade is running (new jobs wait for it), a job could not be queued, or the server has too many connections open; retry shortly. A calling UID that is not an active registered plugin also gets `503`, which does not clear on retry |
 
 A request the HTTP layer cannot parse (an over-long header line, say) gets its HTTP status, such
 as 400 or 431, with the same JSON envelope and code `invalid_params`.
@@ -191,25 +259,30 @@ The catalog is the authority on parameters and result fields; this table is the 
 | Action | Parameters | Returns |
 |---|---|---|
 | `platform.info` | none | `api_version`, `server_version`, `build`, `min_client_version`, `schema_version`, `hostname` |
-| `status.get` | none | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
-| `projects.list` | none | `projects`: registered project names |
+| `appearance.get` | none | `theme`, `mode`: box appearance; observe access without all-project coverage |
+| `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
+| `projects.list` | none | `projects`: registered project names; requires an all-project default |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
-| `project.get` | `project` | `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
-| `project.health` | `project` | Runs the smoke checks now: `exit_code`, `status`, `smoke` |
+| `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
+| `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
-| `oplog.query` | `project`?, `component`?, `level`?, `since`? (`30m`, `6h`, `7d`), `tail`? (1-1000, default 50) | The newest `tail` matching `entries` of the operational log, oldest first, read across its daily archives; `detail` is compact JSON text or null |
+| `oplog.query` | `project`?, `component`? (`[a-z0-9_-]{1,64}`), `level`? (debug, info, warn, error; exact match), `since`? (`[0-9]{1,6}[mhd]`, e.g. `30m`, `6h`, `7d`, at most 3650 days), `tail`? (1-1000, default 50) | The newest `tail` matching `entries` of the operational log, oldest first, read across its daily archives; `detail` is compact JSON text or null |
 | `domains.list` | `project`? | `projects`: one per deployed or damaged project: `state` (deployed, damaged, unreadable), `problem` (why its domains are not all known, or null) and `domains` (`domain`, `environment` production or staging, `wildcard`) |
 | `domain.lookup` | `domain` | `domain` (normalised), `matches` (`project`, `environment`, `host`, `via` exact or wildcard; an exact host beats a wildcard) and `unreadable` (projects whose domains could not all be read); `not_found` when no project serves it; `conflict` for a wildcard answer while another project's domains cannot all be read |
 | `project.tls_log` | `project`, `domain`? (one of the project's), `since`? (`30m`, `6h`, `7d`; default `24h`, at most `90d`) | `entries` of Caddy's certificate log naming only the project's domains (`ts`, `level`, `logger`, `msg`, `domains`, `error`, `problem`, `attempt`, `retrying_in`, `remaining`, `challenge_type`; text naming another domain is withheld), newest 500 at most; `omitted` older matches, `filtered` other lines and `warning` (why some of its entries cannot be shown, or null); `conflict` for a `domain` reached only through a wildcard while another project's domains cannot all be read; `unavailable` when docker cannot read the log |
 | `security.summary` | none | Fleet CVE view: posture counts, quarantined and at-risk projects, suppressions, breaker holds, KEV catalog source and freshness, and `tier_counts` (services by protection tier, as `supply_chain.summary` `counts`; null when the host config cannot be used, listed in `unreadable` like a project or Caddy (`project` is `caddy`) whose supply-chain records cannot be read) |
 | `security.project` | `project` | `status` (normal, quarantined, at_risk_running), `findings` with dispositions, `quarantine`, `active_suppressions`, `off_services`, `patches` and `autofixing` (as `project.get`), and `supply_chain` (each service's protection tier, as `supply_chain.project`; null with `supply_chain_error` naming the file when they cannot be read, the rest unchanged) |
 | `supply_chain.summary` | none | `targets` (Caddy, then every deployed project, each as `supply_chain.project`), `counts` (declared services per tier, and `bases`: built services' bases per tier; null when the host config cannot be used) and `unreadable` (`target`, `error`: Caddy or a project whose records cannot be read, or null for the host config or the project registry) |
-| `supply_chain.project` | `project` | `target` and `services`: `service`, `ref`, `tier` (verified, pinned, cooldown, built, untrusted), `declared` (false for a service neither the manifest nor the compose files declare any more, which only the ledger or autofix records name; not counted), `why`, `soak` (none; soaking, a newer digest waiting out the cooldown; soaked, one the next container-update applies; pending, one waiting for a decision), `clears_at` (when the soaking or soaked digest may apply), `floating_tag`, `approved_digest`, `approved_how`, `last_failed` (the digest whose apply failed, not offered again), and `base_tiers` (`ref`, `tier`) for a built service |
-| `backups.list` | `project` | `snapshots`, newest first: `name`, `kind`, `taken_at`, `size` |
+| `supply_chain.project` | `project` | `target` and `services`: `service`, `ref`, `tier` (verified, pinned, cooldown, built, untrusted), `declared` (false for a service neither the manifest nor the compose files declare any more, which only the ledger or autofix records name; not counted), `why`, `soak` (none; soaking, a newer digest waiting out the cooldown; soaked, one the next container-update applies; pending, one waiting for a decision; moved_on, the floating tag now names another digest), `clears_at` (when the soaking or soaked digest may apply), `floating_tag`, `approved_digest`, `approved_how`, `last_failed` (the digest whose apply failed, not offered again), and `base_tiers` (`ref`, `tier`) for a built service |
+| `backups.list` | `project` | `snapshots`, newest first: `name`, `kind`, `taken_at`, `size`, `status` (signed, adopted, unsigned, future, untrusted, invalid, unknown) |
 | `inbox.list` | `project`? | `bundles` uploaded and not yet deployed |
 | `jobs.list` | `project`?, `limit`? (1-200, default 50) | `jobs`, newest first; `unreadable` (`id`, `problem`), present only when some job record cannot be read |
 | `job.get` | `id` | One job record |
 | `job.events` | `id`, `after`? (default 0) | `events` with `seq` greater than `after` |
+
+`projects.list` needs an all-project default and accepts no `project` parameter.
+With named-only grants, use the names in the catalog's `project_tiers`, or the
+authorized per-project fleet snapshot, then call `project.get` for a chosen name.
 
 `project.health` runs the project's smoke checks inside its containers each time it is called:
 it is an observe action, but not free of side effects, so call it when someone asks rather than
@@ -221,7 +294,7 @@ A job is the record of a long-running action. Its record has `id` (a ULID), `act
 `project`, `state` (`queued`, `running`, `succeeded`, `failed`), `params`, `worker`, `created_at`,
 `started_at`, `finished_at`, `error` (`{code, message}` or null) and `result` (the action's result
 once the job has succeeded, in the shape of that action's catalog `result` schema, as
-`x-result-of-action` declares; null until then, and always null in this release).
+`x-result-of-action` declares; null until then, and null when it fails).
 
 - `params` is the call's params as compact JSON text (keys sorted, no spaces), so
   `json.loads(job["params"])` gives the object back. It is a string because record schemas are
@@ -244,26 +317,27 @@ Events have `seq` (from 1), `ts` and `type`:
   `message`;
 - `state`: the job entered `state`.
 
-In this release no job can be started through the API, so jobs come from the fixture in dev mode.
+Installed operate calls publish jobs after authorization. Explicit fixture controls simulate app jobs for the local demo.
 
-## Operate actions and approvals (planned)
+## Operate actions and approvals
 
 Operate actions (stage, promote, unstage, deploy, rollback, pause, resume, backup, restore,
-certs retry, and the supply-chain pin, unpin and approve) will
-be served to plugins granted `operate`. Each runs as a job holding the project lock and does what
+certs retry, and the supply-chain pin, unpin and approve) are defined for callers granted `operate`. Plugin calls also need a complete pinned
+execution plan; availability is listed below. Each runs as a job holding the project lock and does what
 its CLI command does, without a dry run. These are defined:
 
 | Action | Parameters | Returns | CLI |
 |---|---|---|---|
-| `project.stage` | `project`, `ref`?, `no_pull`?, `dns_pending`?, `allow_security_regression`? | `ref` and `id` of the staged release | `stage` |
+| `project.stage` | `project`, `ref`?, `no_pull`?, `dns_pending`?, `public_staging`?, `allow_security_regression`? | `ref` and `id` of the staged release | `stage` |
 | `project.promote` | `project`, `no_pull`?, `dns_pending`?, `allow_security_regression`? | nothing | `promote` |
 | `project.unstage` | `project` | nothing | `unstage` |
 | `project.deploy` | `project`, `ref`?, `no_snapshot`?, `no_pull`?, `redeploy`?, `dns_pending`?, `accept_stale_kev`?, `allow_security_regression`? | nothing | `prod-deploy` |
 | `project.rollback` | `project`, `allow_security_regression`? | nothing | `rollback` |
 | `project.pause` | `project`, `reason`?, `no_snapshot`? | nothing | `pause` |
+| `project.rescan` | `project` | `project`, `complete`, `findings` count, `warnings` | `security scan` |
 | `project.resume` | `project`, `skip_security_checks`?, `no_start`? | nothing | `resume` |
 | `project.backup` | `project` | `snapshot`, the name of the snapshot it took | `backup` |
-| `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`? | nothing | `restore` |
+| `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`?, `allow_unsigned`?, `trust_key`? | nothing | `restore` |
 | `project.certs_retry` | `project`, `dns_pending`? | `hosts` (each `host`, `issued`, the `probe` of what Caddy serves on 127.0.0.1:443, `last_error`) and `all_issued` | `certs retry` |
 | `supply_chain.pin` | `project`, `service`, `reason` | nothing | `supply-chain pin` |
 | `supply_chain.unpin` | `project`, `service` | nothing | `supply-chain unpin` |
@@ -278,15 +352,17 @@ name on the box without a certificate; issued sites are untouched) and fails whe
 has no valid certificate after 2 minutes.
 
 `allow_security_regression` (the reason, logged and alerted), `accept_stale_kev`, `no_snapshot`
-(a later rollback would have no data to restore), `no_safety_snapshot` and
-`skip_security_checks` weaken a control, so they carry `x-tier: "govern"`: a caller without govern
+(a later rollback would have no data to restore), `no_safety_snapshot`,
+`skip_security_checks`, restore's `allow_unsigned` and `trust_key`, and stage's
+`public_staging` weaken a control, so they carry `x-tier: "govern"`: a caller without govern
 gets `forbidden`, naming the command the operator runs over SSH instead. `project.resume` refuses
 `no_start` with `skip_security_checks` as `invalid_params`, since it starts nothing. A backup that
 writes no snapshot (its backup type is `none`, the project is quarantined, or an open install
 leaves unclear what to dump) fails, saying which. A blank `reason` on `project.pause` is
 `invalid_params`.
 
-Four govern actions run as jobs the same way, and are not open to agents: `project.recover`
+Four govern actions are defined as jobs and are not open to agents; the two
+supervisor-only supply-chain actions run inline as explained below: `project.recover`
 (`project`; restarts the build the health monitor stopped, as `recover`),
 `project.abandon_install` (`project`; undoes an open install before its hook ran, as
 `prod-deploy --abandon`), `supply_chain.skip_cooldown` (`project`, `service`?, `reason`,
@@ -332,22 +408,48 @@ decisions from agents, the deploy shell and the API. Code already running as the
 has the deploy user's authority over the deploy-owned decision and ledger files, so it is outside
 this control.
 
-Each call will need the operator's fresh approval:
+High-risk calls need the operator's fresh approval:
 
-1. `POST /v1/approvals` with `{"action": "project.rollback", "params": {"project": "shop"}}`.
+1. `POST /v1/approvals` with `{"action": "project.pause", "params": {"project": "shop"}, "session_proof": "<fresh gate proof>"}`.
    The server resolves the call into a plan (the exact release and snapshot) and returns
    `{"approval_id", "approve_url"}`.
 2. Send the operator's browser to `approve_url`. The platform's own page shows the plan, and the
    operator confirms with a passkey. Your plugin never sees the credential.
-3. `POST /v1/actions/project.rollback` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
+3. Wait for the matching `approval` event on the existing `/v1/events` SSE stream.
+   Only this plugin's approvals are included. Each event has `approval_id`, `status` and `expires`;
+   status is `pending`, `approved`, `failed`, `expired` or `unavailable`.
+   Host change notifications deliver these updates; waiting needs no result polling.
+   After reconnect, a single `GET /v1/approvals` provides current states. Events may overlap
+   catch-up results, so handle them idempotently. Gate pages use COOP and send no popup messages.
+4. Once approved, `POST /v1/actions/project.pause` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
    You get a job back. Retrying the same call with the same approval returns the same job.
 
-An approval is good for one call, for two minutes, and only for exactly the parameters and plan the
-operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
+A plugin may have four unexpired approval records, including completed or failed ones.
+The box allows 128 unexpired approvals and 32 enrollments; enrollment links last ten minutes.
+Login starts are stateless and consume no slots in either store. Capacity refusals on approval
+requests use `approval_invalid`; wait for records to expire before requesting another.
+
+An approval expires two minutes after the request is created, including time
+spent preparing and confirming it. It is good for one call and only for exactly
+the parameters and plan the operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
 deploy that would change the project's policy is `governed_change`.
 
-Until then, an operate call from a plugin is refused, and the catalog does not list operate
-actions.
+Plugin execution supports pause, resume, backup, unstage, signed restore,
+re-scan, app actions and pinned deploy/stage/promote/rollback plans. Re-scan
+uses the normal project security checks and may enforce their quarantine policy.
+It refuses while another fleet scan holds the security lock.
+
+Release plans compare the full manifest, all raw Compose documents, the resolved
+model and Caddy settings. Unknown policy fields stay governed. Workers check the
+code, source hash/full Git SHA, policy fingerprint and image records under the
+project lock. The existing release core consumes the selected recorded digests.
+Admission does not pull or build images: a registry image absent from the local
+store needs an SSH pull or stage first. Unpinned build inputs, host pre_deploy
+hooks, explicit redeploy, open-install recovery and Git rollback without an
+isolated candidate tree stay on SSH. Existing SSH hook behavior is unchanged.
+Certificate and supply-chain changes also stay on SSH until their target plans
+are connected. Risk tiers never bypass these checks.
+
 
 ## Dev mode: build without a server
 
@@ -362,13 +464,18 @@ python3 -m venv .venv
 .venv/bin/boxmunge-apid --dev --root ~/bm-fixture --socket ./api.sock --plugin webui
 ```
 
+Conformance and repository tests also need the development dependencies in
+`requirements-dev.txt`; follow the [contributor setup](../CONTRIBUTING.md#development-setup).
+The [SDK instructions](../sdk/README.md#run-conformance-checks) separate Python-only vectors
+from checks requiring Node and Go.
+
 The fixture is a realistic box: `shop` running with a deploy history and findings, `blog` paused,
 `billing` quarantined for an actively exploited CVE, `wiki` failing its smoke check with a staged release,
 `newapp` registered but never deployed, plus backups, inbox bundles, an operational log, a health
 report and finished jobs with events. Timestamps are relative to when you made it; make a new one
 for fresh data.
 
-Dev mode serves only directories made by `--make-fixture`, only observe actions, and only as
+Ordinary dev mode serves only directories made by `--make-fixture`, only observe actions, and only as
 `plugin:<name>` with an observe grant. It writes the audit log into the fixture
 (`logs/audit.jsonl`), where refused calls show up.
 
@@ -397,3 +504,560 @@ curl -s --unix-socket $S -d '{"params": {"project": "shop\n"}}' \
 ```
 
 `curl -d` sends a POST with `Content-Length`, which is all the server needs.
+
+### Admission evidence and rollback
+
+Job records retain their existing format. Newly queued non-operator jobs have an immutable,
+versioned `<id>.admission.json` sidecar in `state/jobs/`, written and synced before publication.
+It binds the job id, action, canonical parameters, principal and plan. The worker refuses missing,
+unreadable or mismatched evidence before running anything, and rechecks admitted state under the
+project lock. An old agent job without evidence must be submitted again. Operator jobs keep their
+existing behavior. Retention removes evidence with its job and eventually removes orphan evidence.
+
+A 0.12 worker reads the unchanged job format and refuses plugin principals even when a sidecar is
+present. Downgrade therefore cannot turn a plugin job into an operator job.
+Plugin release execution still requires one of the supported pinned plans described above.
+
+### Passkeys and plugin lifecycle
+
+Plugins, the UI and app keys need a remapped box. Run
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` before installing plugins,
+running `ui setup` or provisioning app keys. The migration that 0.12.8 runs, and
+its rollback, refuse while any plugin, UI state or app key exists (an empty
+`config/ui-state` directory does not count); remove plugins with `plugin remove`,
+app keys with `ui app-keys remove`, and UI state with `ui teardown` on 0.13 or later
+first (a box back on 0.12 has no such commands: the supervisor removes each path the
+refusal names with `sudo rm -r <path>`).
+Removal works on a box that is not remapped yet.
+
+The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
+boxmunge-cli's supervisor transport. It checks DNS and any existing auth host
+before changing state, then probes anonymous registry access. A release installs
+`ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version
+(including `X.Y.Z-rc.N`), verified by digest against the `release.yml` identity
+of any release tag in `boxmunge/boxmunge` (the upgrade shim's pin), with issuer
+`https://token.actions.githubusercontent.com`. Development versions refuse and
+print the manual `plugin install` route. It wraps the existing setup, plugin
+install and enrollment steps, and a completed rerun makes no changes. After a
+platform upgrade, a rerun reinstalls the starter at the running version.
+
+Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for the image,
+plus `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for its signature (the
+egress table in `docs/on-server/SECURITY.md`). Enable checks all four first and
+names each one it cannot reach. An unavailable image (401/403/404) is reported
+separately from a connection failure;
+either refusal changes nothing. The release signature binds the image to its
+`ghcr.io` repository, so a copy in another registry does not verify.
+
+`ui setup --auth-host HOST` is the underlying host-key setup command. `ui enroll` creates a
+short-lived enrollment link over SSH. `ui passkeys list` and `ui passkeys remove`
+are the operator's recovery tools. The gate exposes narrow enrollment, login and
+approval pages. It never gets passkey-store write access or a signing key.
+Challenges are single-use. The verified credential counter and nightly digest
+are durable before an approval becomes usable. Only high-risk approvals enter
+that normal nightly digest; there is no per-action push or phone approval step.
+
+`plugin install` verifies a signed OCI image against the explicitly chosen
+publisher. Its closed manifest asks for project-specific observe/operate tiers:
+
+```yaml
+schema_version: 3
+project: dashboard
+plugin:
+  name: dashboard
+  api: ">=1.0,<2.0"
+  role: ui
+  routes: {host: ui}
+  grant:
+    operate: [shop]
+    observe: all
+services:
+  ui: {port: 8000, internal: true}
+```
+
+This is a complete plugin release manifest. `project` must equal `plugin.name`;
+the optional `services` block permits only the fixed `ui` value shown above.
+Serve HTTP on `0.0.0.0:8000` as the platform-assigned numeric UID. The platform
+supplies `BOXMUNGE_API_SOCKET` and `BOXMUNGE_UI_HOST`, a read-only root filesystem,
+persistent `/data` and a 16 MiB temporary `/tmp`. Validate locally with
+`python -m boxmunge.plugin_manifest plugins/dashboard-starter/manifest.yml` from
+the [repository development environment](#dev-mode-build-without-a-server).
+See the [starter manifest](../plugins/dashboard-starter/manifest.yml) and the
+[publishing recipe](plugins/PUBLISHING.md) before distributing an image.
+
+The release manifest is a closed object: only `project`, `plugin`, optional
+`schema_version` (integer `3`, also the default), and optional fixed `services` are accepted.
+The `plugin` object requires exactly `name`, `api`, `role`, `routes` and `grant`.
+`api` must be the exact string `>=1.0,<2.0`; `role` is `ui`, `assistant` or `service`.
+`routes` contains only `host`, a name subject to the same rules as a new plugin name.
+Without `plugin install --host`, it becomes `<routes.host>.<box hostname>`.
+Plugins cannot declare `admin` endpoints. The image manifest must be one regular
+file of at most 64 KiB. The box supports at most 128 installed plugin identities.
+
+The container has a 256 MiB memory limit, a limit of 64 tasks (including threads),
+and a 0.5-CPU quota.
+Its `/tmp` is `noexec`, `nosuid` and `nodev`. All capabilities are dropped and
+new privileges are disabled. Keep worker and thread counts within those bounds.
+
+Either tier may be omitted; at least one is required. Lists are nonempty and
+unique, with at most 256 named projects across both tiers. A named project under
+both tiers is an error; only one tier may be `all`.
+That default covers every other project, including projects added later. Assistant
+plugins can request only observe. The scalar grant and separate projects field
+are no longer accepted.
+
+Take operate only where the plugin actually runs actions. The operator can
+replace a request with `plugin install ... --operate shop --observe all`, or set
+it later with `plugin grants dashboard --operate shop --observe all`.
+Any operate install prints the complete grant and asks for confirmation; `--yes`
+confirms unattended use. `operate: all` also requires `--confirm-all-projects`.
+An observe default alone needs no operate confirmation.
+
+Updates take the pointwise lower tier on the intersection of the operator's
+kept grant and the new request. Named entries resolve against the other side's
+`all` default. A project present on only one side is dropped; an assistant update
+narrows operate entries to observe. Widening requires `--accept-requested-grant`
+and the normal operate/all confirmations. Explicit install overrides also obey
+that update rule. `plugin grants` is the operator's explicit grant change.
+
+Root registrations contain `grant: {shop: operate}` plus optional `all: observe`;
+the default is a separate field so a project literally named `all` remains
+unambiguous. A plugin principal has no fixed tier. Every authorization, approval,
+worker execution and backup request checks the current tier for its project.
+Requests with no project use the lowest tier held anywhere. Box-wide reads also
+need an `all` default; `status.get` and `jobs.list` can instead name one project.
+Job reads derive their project from the stored record. Named-scope SSE snapshots
+assemble authorized per-project reads and mark box health unavailable. App events
+need observe on their provider; narrowing access is checked before each batch.
+Each action catalog entry reports `project_tiers`, `all_tier` when present, and the
+no-project `effective_tier`. Read access never implies permission to use an
+app action shown by `app.catalog`; the starter disables its button on observe
+projects. A plugin with `observe: all` plus `security_view` can show sessions,
+but ending them also requires `operate: all` with no observe-only overrides.
+
+ Root-owned registration determines the live
+grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
+and `plugin heal` are SSH-only. The gate and plugins use private ingress
+networks, mapped numeric UIDs, systemd sockets and read-only root filesystems.
+The installer records socket units in upgrade slots and restores their wiring
+after a swap. Units ship inactive. Plugin install, `ui setup` and app-key provisioning refuse
+while an upgrade is in health probation, so the first opt-in cannot race an
+automatic rollback to a release without these features. Before forcing a
+downgrade below 0.13, run `sudo boxmunge-server plugin remove NAME` for each plugin,
+`sudo boxmunge-server ui app-keys remove PROJECT` for each app key, remove admin declarations
+and redeploy those projects, then `sudo boxmunge-server ui teardown --yes`. The shim refuses
+the downgrade while registrations, signing keys or active/enabled UI units remain. Teardown
+removes UI keys, passkeys and sessions. Reinstall/setup and re-enrollment are needed to enable
+these features again after returning to 0.13. Removed plugins lose their grant, route and socket;
+project/container teardown requires the private ownership record. A project without that record
+is left untouched and reported for supervisor inspection.
+
+Provision records the identity of the project directory it creates. A retained runtime directory
+alone cannot claim a project. Ordinary project registration, deployment and deletion refuse
+plugin-reserved names. A missing or mismatched ownership record requires supervisor inspection;
+heal never adopts such a project implicitly. Repairs report inactive or busy entries independently
+and continue with other plugins. Repair failures never roll back a platform upgrade. Every slot
+apply refreshes running API services and the enabled gate independently of plugin registrations.
+
+## Reference dashboards
+
+The [starter and badge](../plugins/README.md) run locally or as reviewed plugin
+images behind the gate. The starter has app panels, risk-based actions, a
+confirmation modal, an approval popup and live SSE snapshots/job progress.
+The [coding-agent guide](plugins/BUILD_A_DASHBOARD.md) walks through both sides.
+
+### Live event streams
+
+`GET /v1/jobs/<id>/events` sends SSE `job` messages with numeric `id: <seq>` and
+`data: {"api_version":"1.0","ok":true,"data":{"id":"<job>","event":{...}}}`.
+Reconnect with one `Last-Event-ID` header to receive only later events. Invalid, duplicate or
+ahead-of-log cursors are refused before streaming. A `complete` message carries the terminal job
+record, including any error; close your EventSource on it. The record is authoritative even if a
+worker died before writing its last state event. Corrupt sequence gaps/duplicates fail explicitly.
+
+`GET /v1/events` sends `snapshot` messages containing `data.status` (`status.get`), `data.health`
+(`health.get`) and `data.jobs` (`jobs.list`, newest 12). Changed fleet snapshots
+carry a content-hash ID only when no app-event subscription is attached. With
+app events, only app frames advance the opaque app resume ID; fleet snapshots
+and approval changes do not overwrite it.
+Snapshots are checked every five seconds. Every connection begins with a fresh snapshot; this stream is not a historical event journal,
+and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed.
+
+Both streams check authorization on every read, emit a heartbeat comment every 10 seconds,
+provide `retry: 2000` and a `reconnect` rotation message before closing after 60 seconds to bound connection lifetimes. EventSource
+reconnects automatically. At most four streams are open per daemon, within its 16-connection
+transport limit. The host service admits up to 512 streams separately from ordinary requests,
+and shares one state notification watcher among subscribers. Slow receivers are disconnected after two seconds
+blocked writing. Shutdown wakes streams immediately. Before HTTP 200, errors use the usual JSON
+status/envelope; after headers, `api_error` messages carry an error envelope and the stream closes.
+A browser should show disconnection/stale data and retry; it must not silently show old data as live.
+JSON `job.events` remains available.
+
+## Risk and the gate trust boundary
+
+The gate is trusted platform code. It controls the page on which the operator uses a passkey.
+A passkey proves that the operator touched their authenticator for a server challenge. It does
+not prove which words the browser displayed. Keep plugin HTML, scripts and styles off that origin.
+The gate uses its own static files and a strict Content-Security-Policy. Its container has a
+read-only root filesystem and no passkey store or admission signing key.
+
+Action definitions set risk. Plugins cannot lower it in request parameters. Restore, rollback,
+deploy, promote and pause require a fresh passkey. Resume, backup, stage, unstage and re-scan use
+the current login session. App actions require a fresh passkey unless the project's action
+declaration says `risk: low`. A missing or unknown app risk means high risk.
+
+A routine action needs a fresh, plugin-specific proof from the gate. Apid verifies its MAC
+(a message authentication code), expiry, one-use nonce and live session. Proofs last at most
+60 seconds. Using one does not extend the session. Sessions end after 12 idle hours or seven days,
+and removing their passkey revokes them. Audit records name the session used for routine actions.
+
+In an installed plugin backend, read the gate-injected
+`X-Boxmunge-Session-Proof` request header and forward its value as top-level
+`session_proof` when making that request's apid action, approval or session call.
+Treat it as a short-lived, single-use secret: do not return it to JavaScript,
+log it, cache it or reuse it for another call. The fixture injects this
+automatically, so verify forwarding separately in the installed adapter.
+See [`request_api` and its handler callers](../plugins/dev_server.py).
+
+These admission components now support signed plugin jobs. Workers check the signature, current
+grant revision, project scope and active passkey or session. The admission deadline applies
+when the worker first verifies its claimed job, before waiting for its project lock. A root-private
+receipt binds that acceptance to the signed admission and worker identity. Checks after the wait
+and before app signing still enforce revocations. An approved action keeps the same
+job id on retry; a terminal job is never started again. Actions whose release or image plan is
+incomplete for a given target refuse plugin execution and name the SSH command to use.
+
+## Private app bridge
+
+`app.catalog` takes `project` and returns named data endpoints and actions. Each
+action has a description, trusted `risk` and `params_schema` as JSON text.
+A project whose manifest has no `admin` block returns empty `data` and `actions`
+lists; naming one of its endpoints in `app.data` or `app.action` is `app_not_declared` (404).
+`app.data` takes `project`, `name`, optional `arguments` as a JSON object string,
+and an optional `cursor`. Its `json` result is a JSON string: parse it once to get the app's bounded data. Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
+
+`app.action` takes `project`, `name` and `arguments` as a JSON string. It is a
+plugin-only job. Arguments must match the manifest's closed object schema.
+The job result also has `json` as JSON text. Names select declared paths; no
+caller can supply a URL, HTTP header or signing identity. Convenience reads:
+`GET /v1/apps/PROJECT/catalog`, `GET /v1/apps/PROJECT/data/NAME`.
+
+Apid pins the live release, declaration, arguments, project UUID and key before
+approval. The worker holds the project lock and asks a separate private apid
+socket to recheck its PID, grant, admission and plan before signing. App private
+keys stay root-owned outside projects. Only public verification files and a
+private socket directory are mounted into the declared service. The platform sets
+`BOXMUNGE_ADMIN_SOCKET=/run/boxmunge-admin/admin.sock` and
+`BOXMUNGE_ADMIN_KEYS=/run/boxmunge-admin-keys/keys.json`. The socket directory is
+writable; the public-key directory is read-only. Provision with both numeric
+`--uid` and `--gid` before the first admin-enabled deployment; they must match
+the service user or deployment refuses. Explicit ids do not require an installed
+admin declaration. Staging gets no production admin socket. Root SSH commands provision, rotate and restore
+socket directories: `ui app-keys provision`, `ui app-keys rotate`, `ui app-keys heal`.
+
+Requests expire within 60 seconds. Apps must verify the Ed25519 signature and
+atomically claim its nonce in durable storage before acting. Python, Node and Go
+SDKs share the same conformance vectors. See [SDK instructions](../sdk/README.md) and the optional
+[sample endpoint](../sample-project/admin/README.md). Data timeouts are 100–15000 ms and action timeouts are 100–5000 ms;
+responses 1–1048576 bytes, and arguments at most 16384 bytes. Defaults are 2000 ms
+and 65536 bytes. Redirects, compressed responses and non-JSON replies fail.
+
+JSON nesting is limited to 16 levels for app arguments, replies and event data.
+Object member names must be unique, strings must be valid UTF-8, and numbers
+must be finite. Arguments additionally use integers within JavaScript's exact
+integer range, never floating-point numbers. Every argument object member name,
+including nested ones, must be nonempty visible ASCII (`!` through `~`).
+The 16 KiB argument limit applies before and after canonical JSON encoding. An
+SDK writer successfully encoding an event frame does not guarantee relay admission; refused frames produce a
+counted `dropped` marker.
+
+### Admin declaration
+
+Admin endpoint names match `[a-z][a-z0-9_]{0,62}`; declare at most 32 data
+endpoints and 32 actions. Named data paths must be distinct from one another,
+as must action paths. Paths are simple absolute paths of at most 256
+characters, with no query, escapes, duplicate slashes or parent-directory steps.
+Action descriptions are printable one-line strings of 1–200 characters.
+Parameter and response schemas use only the subset in [Schemas](#schemas).
+Unknown manifest fields are refused.
+
+| Declaration | Required fields | Optional fields |
+|---|---|---|
+| `admin` | `service` (an existing manifest service) | `socket` (only `admin.sock`), `data`, `actions`, `events` |
+| `admin.data.NAME` | `path` | `timeout_ms`, `max_bytes`, `response_schema`, `params_schema` |
+| `admin.actions.NAME` | `path`, `description`, `params_schema` | `timeout_ms`, `max_bytes`, `response_schema`, `risk`, `summary` |
+| `admin.events` | `path` | `max_event_bytes` (1–16384, default 4096), `max_rate` (1–50 per second, default 10) |
+
+`params_schema` must be a closed object without secret fields. Missing or
+unknown action risk means high; use `risk: low` only for an intended routine
+action. A summary is a printable template of 1–500 characters whose placeholders
+name required parameters. See [parameters and summaries](#declared-parameters-summaries-and-return-paths).
+
+Check a manifest without Docker before shipping it, from the repository
+environment with development dependencies installed. For the fixture created
+in [local testing](plugins/DEV_TESTING.md), after starting its controls:
+
+```sh
+python -m boxmunge.admin_manifest .cache/dev-box/projects/shop/manifest.yml
+```
+
+Replace the path with your app's complete manifest. This checks its admin
+contract and schema subset; deployment still performs the Compose and image
+checks.
+
+A durable claim is written before an action is sent. The same job is never sent
+again, including after a timeout or crash. Inspect job and app state over SSH
+before asking for a new action after an unknown outcome.
+
+`--dev --dev-controls` explicitly enables synthetic app counters and software
+approvals in a marked fixture directory. It is not authentication. Ordinary
+`--dev` stays observe-only. Installed APIs never expose the fixture approval route.
+
+
+### Host API identities and private UI state
+
+Each plugin API transport runs as the plugin's dedicated numeric host user, without Docker
+access or host capabilities. The host service maps its kernel peer identity to the current
+plugin registration and checks every request again. The transport cannot select another
+principal or supply an execution plan.
+
+Passkeys, browser sessions, the login MAC key and replay receipts, enrollment/approval records,
+admission claim receipts, the nightly approval digest and app delivery records are private to the root services under `config/ui-state/` (mode 0700; records mode 0600).
+Job workers ask the local host service to verify their admissions. SSH enrollment and key
+removal use that service too. Admissions expire after at most two minutes; a queued job whose
+admission expired before claim needs a new request. A claimed job may finish its bounded lock
+wait after that deadline, while live grant and credential checks remain in force. Receiver SDK replay storage records both request nonces
+and approval ids, shared durably by every app worker.
+
+If an earlier development build left UI records directly under `state/`, the services refuse
+to import them. As supervisor, move those copies aside, then run `ui enroll` and sign in again.
+The error names the files to move. Do this before enabling the UI services after an upgrade.
+
+Browser login begins on the plugin host. Its HttpOnly `__Host-boxmunge-login-nonce` cookie
+is bound into the root-MACed, two-minute stateless login challenge and exchange code; the
+exchange requires that binding. Login starts reserve no pending ceremony slots. Replay state
+is separate from approvals and grows only after a valid passkey assertion, with expired
+entries pruned. The gate still rate-limits login attempts per resolved client address (IPv6
+/64), including behind a configured trusted CDN. Signed-out top-level navigation redirects
+to login; older browsers without Fetch Metadata headers qualify when accepting text/html.
+Prefetch/prerender requests carrying Sec-Purpose receive 401 without replacing the nonce.
+The gate clears this nonce when it sets the session cookie. Plugin responses cannot set cookies
+or register service workers. SSH operators can inspect and revoke browser sessions with
+`ui sessions list` and `ui sessions revoke <id>`; listed IDs are hashes, never session cookies.
+
+Plugin-requested `project.backup` snapshots have kind `plugin`, with their own retention of three
+unpaired snapshots per project. They never count against or prune the five operator `manual`
+snapshots. Nightly and other safety snapshots keep their existing separate retention rules.
+The `backups.list` result reports the kind, and ordinary signed restore can select a plugin snapshot.
+
+
+### Persistent plugin storage and paged app data
+
+Every installed plugin receives its own persistent Docker volume at `/data`,
+writable by its mapped UID and mode 0700. It has no project files or secrets
+beside it. Removal retains this volume; `plugin remove NAME --purge` deletes
+it explicitly. Retained data is bound to the reviewed publisher, including
+across removal and reinstall. A different publisher requires operator inspection
+and deletion of that retained volume before installation. After inspecting or
+backing it up, use `docker volume rm boxmunge-plugin-NAME-data` over SSH;
+this also removes retained data after an earlier plain plugin removal.
+
+The default limit is 256 MiB. Operators may raise it at install with
+`--data-limit-mib N` (256–1048576 MiB); updates keep the previous limit when
+this flag is omitted. Boxmunge uses Docker's portable local volume driver,
+which provides no per-volume hard write quota. Health warns at 80% of allocated
+disk bytes and continues warning at the limit. New plugin API requests and
+starts then refuse with a message explaining how to free space or raise the
+limit. Each volume also permits at most **100,000 entries**, including files,
+directories, symlinks and the `/data` root; hard-linked names count separately.
+Health warns at 80,000 entries and continues warning above 100,000. Free entries
+to recover; raising the byte limit does not raise the entry limit.
+These plugin-controlled limits do not trigger release rollback during probation.
+
+Admission reads cached measurements while four shared background workers
+refresh them every 30 seconds. Volume inspection allows two five-second Docker
+calls; the usage helper allows another 30 seconds.
+After an apid restart or watch reset, a request with no sample waits on its own
+handler thread for up to 40 seconds for the first background measurement, then
+refuses if still unmeasured. A failed measurement wakes these waiters immediately
+and names its cause. Queueing or slow helper cleanup can exhaust the wait even
+when a measurement will eventually succeed. A sample more than 120 seconds old
+refuses at once.
+Requests continue using a valid last successful sample during refresh or
+temporary measurement errors. Many slow, very large volumes can delay other
+plugins' figures past the freshness bound; those plugins refuse requests until
+the next measurement. Setup and health measure directly.
+Ownership repair changes entries whose owner or group differs from the plugin UID,
+after checking the byte and entry limits. These periodic admission limits
+cannot stop an already running plugin from writing directly to `/data`; they
+are neither hard byte nor inode quotas. Operators must retain host disk and
+inode headroom.
+
+The plugin project's ordinary encrypted, signed backups include a tar archive
+of `/data`, made by the fixed platform helper without tools from the plugin
+image. Backups contain volume-relative paths. Live files should use
+application-level consistency (for example SQLite transactions/checkpoints).
+Removal retains project files and backups for inspection even with `--purge`.
+
+For large data reads, return one JSON object with your page data and an optional
+`next_cursor` string. Apid preserves the complete JSON and also returns
+`next_cursor` beside `json`. Send that exact value in the next `app.data`
+request's `cursor`, or in `GET /v1/apps/PROJECT/data/NAME?cursor=...` using normal
+query encoding. Cursors are opaque UTF-8 strings of at most 512 bytes, including
+empty strings; omit `next_cursor` to mark the final page. Apid signs the exact
+encoded query. The dashboard kit appends pages through **Load more**. Each page
+must fit the endpoint's `max_bytes` (64 KiB default, 1 MiB maximum). See the
+[sample history endpoint](../sample-project/admin/README.md).
+
+
+App notifications can be pushed through the existing plugin SSE stream. See
+[app event declarations, SDK writers, resume and measured delivery guarantees](plugins/APP_EVENTS.md).
+
+
+For a slow read, **page it, or declare a longer timeout** in the data endpoint's
+`timeout_ms` (2000 default, 15000 maximum). The timeout applies to the connect
+phase and the response phase separately, so a call can take up to about twice
+the declared value end to end. Long reads consume the same two
+concurrent app-read slots per plugin; a third read refuses promptly as busy.
+They do not hold the project lock during socket I/O. Action timeouts remain
+limited to 5000 ms. Set a realistic data deadline; pagination is usually better
+for long histories and large payloads.
+
+### App failures and listener health
+
+App relay failures have `error: {code, project, endpoint, message}`. Display the
+message directly. Codes are `app_timeout` (deadline), `app_unreachable` (private
+listener/identity unavailable), `app_too_large` (declared response limit),
+`app_bad_response` (invalid HTTP/JSON/schema), `app_rejected` (app refused the
+request or relay admission failed), and `app_not_declared` (missing declaration).
+Authorization, parameter and approval refusals keep the normal API codes.
+For forwarded JSON responses, the dashboard starter's proxy preserves apid's HTTP
+status: 202 for a job start and apid's own 4xx/5xx for errors, with `ok` matching
+the status. Adapter validation uses 400/403/405, adapter capacity uses 503, and
+upstream transport or envelope failures use 502. A refused SSE open becomes 502
+with a bounded message; after streaming begins, failures use `api_error`.
+Failed app jobs expose the same context through `job.get` and `jobs.list`;
+the stored job format remains compatible with earlier readers. Never retry an
+action automatically after an unknown outcome: inspect the job and app first.
+
+`check PROJECT --json` and `project.health` include an `admin` result when the
+manifest declares a listener. A dead or incorrectly owned listener warns with
+the SDK startup and key-provisioning remedy. The probe only opens and closes a
+checked private connection; it sends no endpoint request or action.
+
+### Declared parameters, summaries and return paths
+
+Data endpoints may declare the same closed, non-secret `params_schema` as actions.
+Send `arguments` as a JSON object string to `app.data` (also accepted by its GET
+convenience route). apid validates it before opening the listener and sends its
+canonical JSON as the signed `arguments` query parameter, alongside any opaque
+`cursor`. The complete encoded target is limited to 8192 bytes; use short filters
+and pagination for larger reads. The installed plugin transport additionally
+limits its complete request target to 2048 characters, so the GET convenience
+route may refuse earlier. Use `POST /v1/actions/app.data` with `arguments` and
+`cursor` inside `params` for longer filters; the resulting signed app target
+still has the 8192-byte limit. Omit arguments when no schema is declared.
+
+An action may declare `summary: "End session for {user} on {site}"`. Placeholders
+name required parameters; attributes, conversions and format specifications are
+refused. apid fills the pinned plan from validated values, using JSON quoting to
+make embedded newlines visible. The gate displays the summary beside description
+using `textContent`, so markup is escaped as text. The rendered summary is bounded
+to 4096 characters and the template to 500.
+
+`POST /v1/approvals` accepts optional `return_to`, a local path (optionally with
+query and fragment) beginning with one `/`, at most 2048 characters. Hostnames,
+schemes, backslashes, whitespace and non-ASCII characters are refused, including
+after percent decoding. apid binds the path to the requesting plugin's registered
+hostname in the approval record. After approval, the gate returns there only if
+that hostname is still current. Approval state still arrives on `/v1/events`;
+return navigation supplies no authorization. The starter sends its current path.
+
+### Opt-in security views
+
+`plugin install ... --security-view` or `plugin grants NAME --operate all
+--confirm-all-projects --security-view` explicitly grants the separate `security_view`
+permission. It grants **box-wide** reads of sessions, passkeys, sign-ins and the
+apid audit log, including records for projects outside the plugin's project
+grant. `plugin list` shows it. Omit it to keep security records private;
+`plugin grants ... --no-security-view` revokes it. Updates keep the operator's
+choice. This permission never permits passkey enrollment or removal: those stay
+SSH-only govern commands.
+
+| Endpoint | Result |
+| --- | --- |
+| `POST /v1/session` with `{session_proof}` | The requesting plugin's current operator session: `id`, `host`, `created`, `last_used`, `expires` (Unix seconds). No extra permission; fresh single-use gate proof required. |
+| `GET /v1/security/sessions` | Active sessions and expiry, never cookies or exchange codes. |
+| `GET /v1/security/passkeys` | Credential identifiers, labels, creation and last-use times; no public/private key material. |
+| `GET /v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
+| `GET /v1/security/audit` | The apid action log, already redacted at write time. |
+
+The four security endpoints require `security_view`. The two log views accept
+`limit` (1–200, default 50) and opaque `cursor`; they scan at most that many log
+records per page and stop scanning after 512 KiB, so a filtered sign-in page can
+be empty. `next_cursor` is null
+at the current end; `cursor` always marks the last complete line for later
+catch-up. A rotated/truncated log refuses its old cursor: restart without one.
+Incomplete appends are retried on the next request. A line over 256 KiB asks the
+operator to inspect it over SSH. The preview adapters expose `/api/session` and
+`/api/security/{sessions,passkeys,signins,audit}` at the plugin's own host.
+
+`sessions.end` takes `{id}` (a 64-character lowercase hex session hash) from the
+session listing and is always a high-risk operate job requiring `security_view`,
+`operate: all` with no observe-only overrides, and a fresh passkey approval.
+Use the normal
+approval/SSE flow, then invoke it with that approval id (`/api/session-end` in the
+browser adapter). Root verifies the worker identity, signed admission, current
+permission and credential before changing the private session store. No project
+lock applies to a gate session; the store has its own stable lock. Duplicate
+worker delivery is refused. Ending a session never removes its passkey.
+
+### Box appearance
+
+Apid's root side stores `{theme, mode}` as private box state. The built-in theme
+ids are `graphite` (default), `fathom`, `sodium` and `phosphor`, derived from the
+single shipped token source. Modes are `dark` (default when unset), `light`, and
+`auto`. Auto follows the browser's device colour preference; explicit dark or
+light does not. Each browser can override the mode locally and switch glass off.
+
+Every installed plugin can read `appearance.get` with `{}` or `GET /v1/appearance`
+at observe tier, including a plugin with only named-project coverage. Appearance
+does not disclose project data. Write with:
+
+```text
+POST /v1/actions/appearance.set
+{"params":{"theme":"fathom","mode":"dark"},"session_proof":"<gate proof>"}
+```
+
+Only a plugin with role `ui` may write, using its fresh live-session proof.
+This is an operate-tier, session-only action: it needs no passkey, project scope,
+or all-project grant. The synchronous response is HTTP 200 with the stored
+`{theme, mode}`; it creates no job. Apid checks the UI role, consumes the session
+proof, and records the accepted call and outcome in the usual action audit log.
+Unknown theme ids or modes are refused with the valid values in the message.
+
+The gate reads appearance directly from apid's root side. Plugin headers,
+responses and assets cannot supply its theme. The gate and starter ship their
+own local CSS, fonts and fixed icons, generated from the same built-in tokens.
+If an upgrade leaves an unknown stored theme id, the gate uses graphite and
+doctor and health report the unknown id. The stored value is retained for
+inspection. See [THEMES.md](plugins/THEMES.md) for tokens and the fixed markup.
+Unreadable appearance state fails the read with `failed` and
+`details: {"reason":"appearance_unreadable"}`. Doctor fails and health warns,
+naming the file and its repair: a root-owned 0600 file in a root-owned
+0700 directory. Damaged operator preferences do not trigger upgrade rollback.
+When a non-root caller cannot read the private state, health skips the check
+and doctor asks for a root check with an INFO row. Gate pages use graphite/dark
+for that specific error, keeping login, enrollment and approval available
+without hiding the state error.
+
+### Planned: project evidence reports
+
+`security.report_evidence` is **planned, not implemented in 0.13**. A project
+will report evidence about a client address over its own apid socket: signal
+type, count, time window and sanitised context. Each report will be signed and
+bound to its reporting project. Reports will be aggregated; individual reports
+will not be sent on the event stream, which can drop events on overflow.
+Projects will send evidence only and never issue bans. Boxmunge policy will
+decide the response and how far it reaches. No endpoint or action is available
+for this name in 0.13.

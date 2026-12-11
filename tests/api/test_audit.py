@@ -9,13 +9,13 @@ import stat
 import pytest
 
 from boxmunge.api.audit import REDACTED, AuditError, AuditLog, audit_record, redact
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.schema import STRING, arr, obj
 
 
 def test_records_append_as_json_lines(tmp_path) -> None:
     log = AuditLog(tmp_path / "audit.jsonl", create=True)
-    plugin = Principal.plugin("webui", Tier.OBSERVE)
+    plugin = Principal.plugin("webui")
     log.append(audit_record(plugin.id, "nope.nope", "refused", code="not_found", message="Unknown."))
     log.append(audit_record(Principal.operator().id, "secrets.set", "accepted",
                             params={"project": "shop"}))

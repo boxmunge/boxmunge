@@ -354,3 +354,19 @@ def test_runtime_actions_are_jobs_under_the_project_lock_naming_their_command() 
         action = REGISTRY.get(name)
         assert (action.job, action.locks) == (True, ("project",)), name
         assert action.tier is (Tier.GOVERN if name in GOVERN else Tier.OPERATE), name
+
+
+@pytest.mark.parametrize("plugin", [False, True])
+def test_backup_kind_is_derived_from_the_principal(paths, monkeypatch, plugin):
+    from types import SimpleNamespace
+    from dataclasses import replace
+    from boxmunge.backup import BackupKind
+    principal = Principal.plugin("dashboard") if plugin else Principal.operator()
+    context = replace(_ctx(paths), principal=principal)
+    kinds = []
+    def snapshot(project, paths, *, kind=BackupKind.MANUAL):
+        kinds.append(kind)
+        return SimpleNamespace(rc=0, snapshot=paths.project_backups(project) / "snapshot.tar.gz.age")
+    monkeypatch.setattr("boxmunge.api.actions.operate_runtime.snapshot_locked", snapshot)
+    REGISTRY.get("project.backup").handler({"project": NAME}, context)
+    assert kinds == [BackupKind.PLUGIN if plugin else BackupKind.MANUAL]

@@ -9,7 +9,8 @@ To rule out deadlock, a process only ever acquires them in this order
 (outermost first) and releases them in reverse:
 
 1. ``upgrade-root/upgrade.lock``: one platform upgrade at a time (upgrade
-   shim, ``auto-update``, ``check-probation``).
+   shim, ``auto-update``, ``check-probation``, and the supervisor's plugin
+   and UI commands). Root's alone (lock_file.root_lock).
 2. ``upgrade-root/container-update.lock``: one ``container-update`` run at
    a time. Root's alone (lock_file.open_root_lock), as only root runs it.
 3. ``state/<project>.lock`` (``project_lock``): every mutation of one
@@ -18,7 +19,7 @@ To rule out deadlock, a process only ever acquires them in this order
    project-delete, container-update, CVE scan and quarantine lift, and the
    health tick. Non-blocking. A process holds **at most one** project lock
    and never acquires a second project lock while holding one (save the
-   migration, item 5).
+   migration and the short plugin-admission exception, items 5–6).
 4. Short blocking locks, always innermost: ``state/.registry.lock``
    (``registry_lock``), ``state/.caddy.lock`` (inside ``caddy_reload``),
    ``state/secrets-locks/*.lock`` (one per
@@ -26,11 +27,19 @@ To rule out deadlock, a process only ever acquires them in this order
    (one per job, around each write or read of its record). None of them is held while
    acquiring any other lock, and none is held across slow work.
 5. The user-namespace migration (``boxmunge-server userns migrate|rollback``,
-   root, run by the upgrade shim under ``upgrade.lock``) is the one process
-   that holds every project lock at once, taken in name order. No other
-   process holds more than one, so this cannot deadlock. It never holds the
-   Caddy lock across its work (that lock is not re-entrant and caddy_reload
+   root, run by the upgrade shim under ``upgrade.lock``) holds every project
+   lock at once, taken in name order. Plugin installation also holds the
+   upgrade lock, so those multi-project operations cannot overlap. It never
+   holds the Caddy lock across its work (that lock is not re-entrant and caddy_reload
    takes it).
+6. Plugin install holds ``upgrade.lock``, ``config/plugins.lock`` and its
+   own plugin project lock, then briefly takes registered ``boxmunge*``
+   project locks in sorted order. Plugin names cannot use that namespace,
+   so its own lock is disjoint. It rechecks aliases and publishes the pending
+   plugin name before releasing the namespace locks; DNS, provisioning and
+   activation stay outside that short section. A busy lock refuses the
+   install for retry. Ordinary project operations hold only their own lock
+   and never acquire plugins.lock, so they cannot form the opposite order.
 
 Gating checks (paused, quarantined, monitor-stopped) that decide whether a
 project may be mutated are made *after* taking the project lock, so a
@@ -432,14 +441,20 @@ def registry_lock(paths: "BoxPaths") -> Iterator[None]:
 
 
 @contextmanager
-def exclusive_lock(lock_path: Path) -> Iterator[None]:
+def exclusive_lock(lock_path: Path, on_wait: Callable[[], None] | None = None) -> Iterator[None]:
     """Hold an exclusive flock on lock_path for the block. Blocking.
 
     For short critical sections only (a small file's read-modify-write),
-    so waiting is preferable to failing with "try again".
+    so waiting is preferable to failing with "try again". `on_wait` is
+    called once, before blocking, only when the lock is already held.
+    A shared lock file, which deploy may also take: a root-only lock (one in
+    upgrade-root/) is refused, and is taken with lock_file.root_lock.
     """
     with LockFile(lock_path) as lock:
-        lock.acquire(fcntl.LOCK_EX)
+        if on_wait is None or not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+            if on_wait is not None:
+                on_wait()
+            lock.acquire(fcntl.LOCK_EX)
         yield
 
 

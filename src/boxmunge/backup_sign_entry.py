@@ -12,7 +12,7 @@ surface small. Exactly one of:
     sign <project> <temp-name> <final-name> prints the sidecar for the temp
 
 It trusts nothing from its caller but the names, and checks those: the
-project's name (validate_stored_name, so the self-test's too); the temp's
+project's name (validate_storage_project_name, so the self-test's too); the temp's
 name (`.encrypt-<12 hex>.tmp`, as backup's mkstemp_beneath makes it); the
 final name, which must parse as this project's snapshot and not exist yet.
 projects/<p>/backups/ is reached by descriptors that follow no link, and the
@@ -69,7 +69,7 @@ from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_tree import lstat_beneath
 from boxmunge.fs_walk import descend, open_dir_path, running_as_root
 from boxmunge.log import log_file_only, log_operation, log_warning
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_stored_name
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_storage_project_name
 
 PROG = "boxmunge-backup-sign"
 COMPONENT = "backup-sign"
@@ -208,7 +208,7 @@ def _sign(paths: BoxPaths, names: list[str], projects_fd: int, max_size: int,
           who: Caller) -> bytes:
     project, temp, final = names
     try:
-        validate_stored_name(project)
+        validate_storage_project_name(project)
     except InvalidProjectName:
         raise Refused(SignerExit.REFUSED_INPUT, "bad-project",
                       "the project name is not a valid project name") from None

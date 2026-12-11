@@ -7,6 +7,14 @@ All paths are relative to a configurable root so tests can use a temp directory.
 import re
 from pathlib import Path
 
+# The self-test's canary project. No user project may have this name (the
+# self-test deletes whatever it finds under it): validate_project_name refuses
+# it even if a registry line names it, while BoxPaths (storage-level checks,
+# used by the self-test itself) accepts it.
+SELF_TEST_PROJECT = "boxmunge-selftest"
+
+PLUGIN_PROJECT_STAGE = ".boxmunge-plugin-provision"
+
 _VALID_PROJECT_NAME = re.compile(r'[a-z0-9][a-z0-9\-]{0,62}')
 
 # Staging runs as the compose project `<project>-staging`, so a project
@@ -20,12 +28,18 @@ STAGING_SUFFIX = "-staging"
 # `up --remove-orphans` would remove the platform's containers.
 RESERVED_PROJECT_NAMES: frozenset[str] = frozenset({"caddy", "system"})
 
-# The self-test's canary project. No user project may have this name (the
-# self-test deletes whatever it finds under it), so validate_project_name,
-# which admits projects, refuses it. Everything that stores or runs the
-# self-test's project like any other (paths, snapshots and their signatures,
-# compose) checks names with validate_stored_name, which accepts it.
-SELF_TEST_PROJECT = "boxmunge-selftest"
+# The platform names its own containers, networks, compose projects and Caddy
+# site files `boxmunge` or `boxmunge-<x>` (the gate, plugin UIs, the UI site
+# file). A project's routed services join boxmunge-proxy as
+# `<project>-<service>`, so a project in this name space could answer there
+# under a platform name. New registrations reserve the whole namespace;
+# already registered projects retain their names, checked for exact collisions.
+PLATFORM_NAME = "boxmunge"
+
+
+def is_platform_name(name: str) -> bool:
+    """True for `boxmunge` and every `boxmunge-<x>`."""
+    return name == PLATFORM_NAME or name.startswith(PLATFORM_NAME + "-")
 
 
 class InvalidProjectName(ValueError):
@@ -38,21 +52,37 @@ class InvalidProjectName(ValueError):
     """
 
 
-def validate_project_name(name: str) -> None:
-    """Validate a project name. Raises InvalidProjectName if invalid.
+def validate_project_name(name: str, *, paths=None) -> None:
+    """Validate public admission, allowing registered legacy platform names.
 
-    Project names must be lowercase alphanumeric with hyphens, 1-63 chars,
-    starting with a letter or digit. This prevents path traversal attacks.
-    fullmatch, not match: a `$` anchor would accept a trailing newline.
-    Names ending in STAGING_SUFFIX are reserved for staging environments,
-    and RESERVED_PROJECT_NAMES for the platform's own compose stacks.
+    Omitting paths validates a new name. A box's registry can grandfather
+    the platform prefix, but never traversal, reserved stacks or staging.
+    """
+    validate_storage_project_name(name)
+    if is_platform_name(name):
+        if paths is not None and name != SELF_TEST_PROJECT:
+            from boxmunge.project_registry import is_registered
+            if is_registered(name, paths):
+                return
+        raise InvalidProjectName(
+            f"Invalid project name: {name!r}. Names starting with "
+            f"'{PLATFORM_NAME}' are reserved for boxmunge's own containers and "
+            f"networks. Choose another name, for example {name[len(PLATFORM_NAME):].lstrip('-') or 'app'!r}."
+        )
+
+
+def validate_storage_project_name(name: str) -> None:
+    """Check path/snapshot syntax, including historical namespace names.
+
+    Storage references do not create registrations. Public admission uses
+    validate_project_name; new registrations always refuse platform names.
     """
     if not isinstance(name, str) or not _VALID_PROJECT_NAME.fullmatch(name):
         raise InvalidProjectName(
             f"Invalid project name: {name!r}. "
             f"Must be lowercase alphanumeric with hyphens, 1-63 chars."
         )
-    if name in RESERVED_PROJECT_NAMES or name == SELF_TEST_PROJECT:
+    if name in RESERVED_PROJECT_NAMES:
         raise InvalidProjectName(
             f"Invalid project name: {name!r}. It is reserved for a boxmunge "
             f"platform service. Choose another name."
@@ -66,28 +96,16 @@ def validate_project_name(name: str) -> None:
         )
 
 
-def validate_stored_name(name: str) -> None:
-    """Validate the name of a project whose storage or containers the
-    platform handles: any valid project name, or SELF_TEST_PROJECT. Raises
-    InvalidProjectName.
-
-    The one rule for paths, snapshots and their signatures, and compose
-    projects. Admission (creating, adding, receiving or deploying a project,
-    and a project named on the command line) uses validate_project_name,
-    which refuses the self-test's name.
-    """
-    if name != SELF_TEST_PROJECT:
-        validate_project_name(name)
-
-
 def _checked(name: str) -> str:
-    """Return *name* unchanged after validate_stored_name.
+    """Return *name* unchanged after validate_storage_project_name.
 
     Every BoxPaths method that turns a project name into a path calls this,
     so no caller (CLI, MCP, TUI, timers) can resolve a path outside its
     project by passing "", ".", ".." or a name containing "/".
     """
-    validate_stored_name(name)
+    # Historical projects and the shipped canary use storage helpers directly.
+    # Public admission separately checks registration for platform names.
+    validate_storage_project_name(name)
     return name
 
 
@@ -111,6 +129,9 @@ class BoxPaths:
         self.system_compose = self.system / "compose.yml"
         self.caddy = root / "caddy"
         self.caddy_sites = self.caddy / "sites"
+        # The UI's Caddy sites (sign-in and plugin dashboard hosts): root's
+        # alone, unlike caddy_sites, which deploy writes (boxmunge.ui_sites).
+        self.caddy_ui_sites = self.caddy / "ui-sites"
         self.caddyfile = self.caddy / "Caddyfile"
         self.projects = root / "projects"
         self.state = root / "state"
@@ -256,6 +277,9 @@ class BoxPaths:
 
     def job_lock(self, job_id: str) -> Path:
         """The flock every step of one job's publish, claim and finish holds."""
+        from boxmunge.ulid import JOB_ID_PATTERN
+        if not isinstance(job_id, str) or not re.fullmatch(JOB_ID_PATTERN, job_id):
+            raise ValueError("Job id must be a 26-character ULID.")
         return self.jobs_dir / f"{job_id}.lock"
 
     def container_update_target_state(self, name: str) -> Path:
@@ -268,6 +292,10 @@ class BoxPaths:
     def project_secrets_lock(self, name: str) -> Path:
         name = _checked(name)
         return self.secrets_locks / f"{name}.lock"
+
+    def project_entries(self):
+        """Candidate entries, excluding the platform's private publication area."""
+        return (entry for entry in self.projects.iterdir() if entry.name not in (PLUGIN_PROJECT_STAGE, SELF_TEST_PROJECT))
 
     def project_dir(self, name: str) -> Path:
         name = _checked(name)

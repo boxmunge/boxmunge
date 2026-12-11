@@ -41,7 +41,7 @@ from boxmunge.build_cache import (
     worker_caches,
 )
 from boxmunge.docker_run import DockerError, run
-from boxmunge.paths import BoxPaths, validate_project_name
+from boxmunge.paths import BoxPaths, validate_storage_project_name
 
 # moby/buildkit:v0.35.1-rootless (2026-11-19).
 BUILDKIT_IMAGE = "moby/buildkit@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be"
@@ -70,13 +70,15 @@ _COMPONENT = "build"
 
 
 def builder_name(project: str) -> str:
-    validate_project_name(project)
+    # Storage-level check: path-safe, and accepts registered projects that
+    # predate the reserved platform prefix. Admission happens earlier.
+    validate_storage_project_name(project)
     return f"boxmunge-{project}"
 
 
 def worker_name(project: str) -> str:
     """The worker container's name; also the cache volume's before 0.12.8."""
-    validate_project_name(project)
+    validate_storage_project_name(project)
     return f"boxmunge-build-{project}"
 
 

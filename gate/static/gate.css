@@ -1,0 +1,21 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+* { box-sizing: border-box; }
+body { margin: 0; }
+.bm { min-height: 100vh; padding: var(--bm-s5); background: var(--bm-bg); background-image: var(--bm-bg-image); color: var(--bm-text); font: var(--bm-w-regular) var(--bm-size-4)/var(--bm-lh) var(--bm-font-sans); letter-spacing: var(--bm-ui-track); text-shadow: var(--bm-text-glow); }
+.bm-gate { max-width: calc(var(--bm-size-7) * 20); margin: var(--bm-s7) auto; }
+.bm-panel { background: var(--bm-surface); border: var(--bm-bw) solid var(--bm-surface-border); border-radius: var(--bm-r-lg); box-shadow: var(--bm-elev-2); padding: var(--bm-s6); backdrop-filter: blur(var(--bm-glass-blur)) saturate(var(--bm-glass-sat)); }
+.bm h1 { font-size: var(--bm-size-6); font-weight: var(--bm-w-strong); line-height: var(--bm-lh-tight); letter-spacing: var(--bm-head-track); }
+.bm p { margin-block: var(--bm-s4); }
+.bm-code, .bm code { font-family: var(--bm-font-mono); }
+.bm-code { padding: var(--bm-s4); background: var(--bm-code-bg); border: var(--bm-bw) solid var(--bm-surface-border); border-radius: var(--bm-r-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bm-btn, .bm select { min-height: var(--bm-ctl-h); padding: var(--bm-s2) var(--bm-s4); border: var(--bm-bw) solid var(--bm-surface-border); border-radius: var(--bm-r-sm); font: inherit; }
+.bm-btn { background: var(--bm-accent); color: var(--bm-on-accent); font-weight: var(--bm-w-strong); text-transform: var(--bm-ui-case); cursor: pointer; transition: box-shadow var(--bm-dur-quick) var(--bm-ease-enter); }
+.bm-btn:hover { box-shadow: 0 0 var(--bm-glow-r) var(--bm-accent-glow); }
+.bm-btn:disabled { opacity: .6; cursor: wait; }
+.bm :focus-visible { outline: calc(var(--bm-bw) * 3) solid var(--bm-focus); outline-offset: var(--bm-s1); }
+.bm select { background: var(--bm-surface-solid); color: var(--bm-text); }
+.bm-appearance { margin-top: var(--bm-s6); color: var(--bm-text-2); font-size: var(--bm-size-3); }
+.bm-appearance label { display: flex; align-items: center; gap: var(--bm-s3); margin-top: var(--bm-s3); }
+.bm[data-glass="off"] .bm-panel { background: var(--bm-surface-solid); backdrop-filter: none; }
+@media (prefers-reduced-transparency: reduce) { .bm-panel { background: var(--bm-surface-solid); backdrop-filter: none; } }
+@media (prefers-reduced-motion: reduce) { .bm-btn { transition: none; } }

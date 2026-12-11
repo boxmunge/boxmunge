@@ -1,0 +1,260 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Audited plugin lifecycle. The backend supplies Docker, DNS and host wiring."""
+import os
+import sys
+from dataclasses import asdict
+
+from boxmunge.api.audit import AuditLog, audit_record
+from boxmunge.api.passkey_audit import outcome
+from boxmunge.fileutil import exclusive_lock, project_lock, registry_lock
+from boxmunge.paths import validate_project_name
+from boxmunge.plugin_manifest import release_manifest
+from boxmunge.plugin_publisher import for_version
+from boxmunge.plugin_heal_check import record_problem
+from boxmunge.plugin_grant_map import request, registration, intersection, declaration, describe
+from boxmunge.plugin_store import PluginStore, allocate_uid, require_stable_platform
+from boxmunge.ui_config import validate_host
+from boxmunge.ulid import generate_ulid
+
+
+class GrantNotConfirmed(ValueError):
+    """The operator did not confirm an operate grant; nothing was changed."""
+
+
+class InstallFailed(ValueError):
+    """An install failed after its registration was published (see retained)."""
+
+
+def retained(name, exc, withdrawn=None, *, set_up_auth=False):
+    """What a failed install leaves, and the two ways on. The registration
+    keeps its UID and data volume, so a retry is an update and nothing the
+    plugin stored is lost; removal is explicit. `withdrawn`: why stopping
+    the plugin failed, or None when it is stopped and unrouted."""
+    cause = str(exc) if isinstance(exc, (ValueError, OSError)) else f"{type(exc).__name__}: {exc}"
+    state = ("its container is stopped and its UI host answers 503" if withdrawn is None else
+             f"stopping it failed too ({withdrawn.rstrip('.')}), so its container may still run and "
+             f"its UI host may still reach it until it is removed")
+    return (f"{cause.rstrip('.')}. Plugin {name} stays registered as failed and its API refuses "
+            f"every call; {state}. Its UID, project files and data volume are kept. Fix the cause, "
+            f"then run the same plugin install again, which completes it as an update; or remove it "
+            f"with sudo boxmunge-server plugin remove {name} (add --purge to delete its data volume)."
+            + (" The auth host is now set up, so a retried plugin install must not pass --auth-host." if set_up_auth else ""))
+
+
+class PluginManager:
+    def __init__(self, paths, backend, *, store=None):
+        self.paths, self.backend = paths, backend
+        self.store = store or PluginStore(paths)
+        self.audit = AuditLog(paths.audit_log, create=False)
+
+    def install(self, source, version, publisher, *, host=None, confirm_all=False,
+                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None,
+                before_changes=None):
+        """`before_changes`, if given, runs once every check has passed and the
+        grant is confirmed, before the first registration or host change."""
+        require_stable_platform(self.paths)
+        # Stored: the stable publisher pin. Verified: that pin at this version's tag.
+        signer = for_version(publisher, version)
+        metadata = {"source": source, "version": version, "host": host}
+        with exclusive_lock(self.paths.config / "plugins.lock"):
+            self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
+            entries, name, published, set_up = {}, None, False, False
+            try:
+                self.store.initialize()
+                entries = self.store.entries()
+                artifact = self.backend.artifact(source, version, signer)
+                block = release_manifest(artifact["manifest"])
+                name = block["name"]
+                if artifact["manifest"].get("project") != name:
+                    raise ValueError("Plugin name differs from its project name. Ask its publisher to fix the manifest.")
+                previous = entries.get(name)
+                if previous and previous["release"]["publisher"] != asdict(publisher):
+                    raise ValueError("Plugin publisher differs from the installed pin. Remove and review the plugin before changing its publisher.")
+                from boxmunge.plugin_storage import DEFAULT_LIMIT, limit
+                data_limit_bytes = limit(data_limit_bytes if data_limit_bytes is not None else
+                                         (previous or {}).get("data_limit_bytes", DEFAULT_LIMIT))
+                if security_view is not None and type(security_view) is not bool:
+                    raise ValueError("security_view must be explicitly enabled or disabled.")
+                security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
+                override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
+                granted = request(override or block["grant"], role=block["role"])
+                if previous and not accept_requested_grant:
+                    granted = intersection(previous, granted)
+                registration(granted["grant"], granted.get("all"), role=block["role"])
+                print(f"Plugin {name}: {describe(granted)}" + ("; security_view" if security_view else ""))
+                if granted.get("all") == "operate" and not confirm_all:
+                    raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
+                has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
+                if has_operate and not confirm_operate and (confirm is None or not confirm("plugin install")):
+                    raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
+                ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
+                if any(record["host"] == ui_host for other, record in entries.items() if other != name):
+                    raise ValueError("UI host already belongs to another plugin. Choose a different --host.")
+                from boxmunge.platform_names import locked_platform_projects, require_plugin_names
+                require_plugin_names(self.paths, name, installed_plugins=entries)
+                self.backend.preflight(ui_host)
+                if before_changes is not None:
+                    before_changes()
+                    set_up = True
+                uid = previous["uid"] if previous else allocate_uid(entries)
+                with project_lock(name, self.paths):
+                    entry = {"revision": generate_ulid(), **granted,
+                        "host": ui_host, "uid": uid, "security_view": security_view, "phase": "installing", "data_limit_bytes": data_limit_bytes,
+                        "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
+                    with locked_platform_projects(self.paths), registry_lock(self.paths):
+                        require_plugin_names(self.paths, name, installed_plugins=entries)
+                        self.backend.check_provision(name, entry, artifact["manifest"])
+                        entries[name] = entry
+                        self.store.write(entries)  # pending names are visible to deploy admission
+                        published = True
+                    self.backend.provision(name, entry, artifact["manifest"])
+                    self.backend.activate(name, entry, entries)
+                    entry["phase"] = "active"
+                    self.store.write(entries)
+                    self.backend.refresh(name, entry)
+            except BaseException as exc:
+                if published:
+                    entries[name]["phase"] = "failed"
+                    self.store.write(entries)
+                outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "failed", metadata)
+                if published and isinstance(exc, Exception):
+                    raise InstallFailed(retained(name, exc, self._withdraw(name, entries),
+                                                 set_up_auth=set_up)) from exc
+                if published:
+                    reason = self._withdraw(name, entries)  # interrupted: best effort, then re-raise
+                    if reason is not None:
+                        print(f"WARNING: Plugin {name} could not be stopped after the interruption ({reason}); "
+                              f"run plugin install again or plugin remove {name} over SSH.", file=sys.stderr)
+                raise
+            outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
+            return {"name": name, **entry}
+
+    def _end_sessions(self, host):
+        """Sign out every browser session on a plugin host being removed."""
+        from boxmunge.api import root_state
+        from boxmunge.api.sessions import Sessions
+        if os.path.lexists(root_state.path(self.paths, "ui-sessions.json")):
+            # Removal needs no proof key: it only deletes session records.
+            Sessions(self.paths, bytes(32), credential_active=lambda _: True).end_host(host)
+
+    def _withdraw(self, name, entries):
+        """Stop and unroute a plugin whose install failed: None, or why not."""
+        try:
+            self.backend.withdraw(name, entries[name], entries)
+        except Exception as exc:  # reported in the install's error, which names the way out
+            return f"{type(exc).__name__}: {exc}"
+        return None
+
+    def grants(self, name, *, operate=None, observe=None, confirm_all=False, security_view=None):
+        # No paths: this is the plugin's own name, which install never grandfathers.
+        validate_project_name(name)
+        if security_view is not None and type(security_view) is not bool:
+            raise ValueError("security_view must be boolean.")
+        with exclusive_lock(self.paths.config / "plugins.lock"):
+            entries = self.store.entries()
+            if name not in entries or entries[name]["phase"] != "active":
+                raise ValueError("Plugin is not active. Inspect plugin list and complete its install first.")
+            role = entries[name]["release"]["role"]
+            raw = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
+            granted = request(raw, role=role) if raw else registration(entries[name]["grant"], entries[name].get("all"), role=role)
+            if not raw and security_view is None:
+                raise ValueError("Choose --operate, --observe or an explicit security-view change.")
+            if granted.get("all") == "operate" and not confirm_all:
+                raise ValueError("Operate on all projects needs --confirm-all-projects.")
+            print(f"Plugin {name}: {describe(granted)}")
+            metadata = {"plugin": name, **granted, "security_view": security_view}
+            self.audit.append(audit_record("operator:supervisor", "plugin.grants", "accepted", params=metadata))
+            try:
+                if security_view is not None:
+                    entries[name]["security_view"] = security_view
+                entries[name].pop("all", None)
+                entries[name].update(**granted, revision=generate_ulid())
+                self.store.write(entries)
+                self.backend.refresh(name, entries[name])
+            except BaseException:
+                outcome(self.audit, self.paths, "operator:supervisor", "plugin.grants", "failed", metadata)
+                raise
+            outcome(self.audit, self.paths, "operator:supervisor", "plugin.grants", "succeeded", metadata)
+
+    def remove(self, name, *, purge=False):
+        # No paths: this is the plugin's own name, which install never grandfathers.
+        validate_project_name(name)
+        with exclusive_lock(self.paths.config / "plugins.lock"), project_lock(name, self.paths):
+            entries = self.store.entries()
+            if name not in entries:
+                raise ValueError("Plugin is not installed. Use plugin list to find its name.")
+            purged = purge and "data_limit_bytes" in entries[name]
+            metadata = {"plugin": name, "purge": purge}
+            self.audit.append(audit_record("operator:supervisor", "plugin.remove", "accepted", params=metadata))
+            try:
+                entries[name].update(phase="removing", revision=generate_ulid())
+                self.store.write(entries)  # deny all new reads/jobs before teardown
+                self._end_sessions(entries[name]["host"])
+                self.backend.remove(name, entries[name], entries, **({"purge": True} if purge else {}))
+                del entries[name]
+                self.store.write(entries)
+            except BaseException:
+                outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "failed", metadata)
+                raise
+            outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "succeeded", metadata)
+            return purged
+
+    def heal(self, *, republish_ui=True):
+        problems = []
+        with exclusive_lock(self.paths.config / "plugins.lock"):
+            entries = self.store.entries()
+            # Heal routes active plugins only; every other registration keeps
+            # its host as a held site (an interrupted install shows as failed).
+            rendered = False
+            routing = {name: entry if entry["phase"] != "installing" else {**entry, "phase": "failed"}
+                       for name, entry in entries.items()}
+            for name, entry in entries.items():
+                if entry["phase"] != "active":
+                    problems.append(f"Plugin {name} is {entry['phase']}; complete its install or removal over SSH.")
+                    continue
+                metadata = {"plugin": name}
+                try:
+                    problem = record_problem(name, entry, self.backend.image_present)
+                except Exception as exc:  # one plugin's failed check never stops heal for the others
+                    problems.append(f"Plugin {name} was skipped: its record or image could not be checked "
+                                    f"({type(exc).__name__}: {exc}). Retry plugin heal over SSH once Docker answers.")
+                    continue
+                if problem:
+                    problems.append(problem)
+                    continue
+                try:
+                    self.audit.append(audit_record("operator:supervisor", "plugin.heal", "accepted", params=metadata))
+                    with project_lock(name, self.paths):
+                        if "data_limit_bytes" not in entry:
+                            from boxmunge.plugin_storage import DEFAULT_LIMIT
+                            entry["data_limit_bytes"] = DEFAULT_LIMIT
+                            self.store.write(entries)
+                        self.backend.provision(name, entry, {"plugin": {"name": name, "api": ">=1.0,<2.0",
+                            "role": entry["release"]["role"], "grant": declaration(entry),
+                            "routes": {"host": "ui"}}})
+                        self.backend.activate(name, entry, routing)
+                        rendered = True
+                    outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "succeeded", metadata)
+                except Exception as exc:
+                    try:
+                        outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "failed", metadata)
+                    except Exception:
+                        pass  # the aggregate report still names this plugin
+                    problems.append(f"Plugin {name} could not be healed: {type(exc).__name__}: {str(exc).rstrip('.')}. Retry plugin heal over SSH.")
+            if entries and not rendered:
+                try:  # no activation wrote them: still render held sites and the auth host
+                    self.backend.reroute(routing)
+                except Exception as exc:
+                    problems.append(f"The UI routes could not be written: {type(exc).__name__}: {exc}. "
+                                    "Retry plugin heal over SSH.")
+            if republish_ui:
+                from boxmunge.plugin_host import republish_ui_sites
+                try:
+                    republish_ui_sites(self.paths, routing)
+                except Exception as exc:
+                    problems.append(f"The UI sites could not be republished: {type(exc).__name__}: {exc}. "
+                                    "Retry plugin heal over SSH.")
+            if problems:
+                from boxmunge.plugin_report import report
+                report(self.paths, problems)
+        return problems

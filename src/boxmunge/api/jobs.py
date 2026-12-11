@@ -33,7 +33,7 @@ from boxmunge.fs_walk import open_dir_beneath
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 
-JOB_ID_PATTERN = "[0-9A-HJKMNP-TV-Z]{26}"
+from boxmunge.ulid import JOB_ID_PATTERN
 _JOB_ID_RE = re.compile(JOB_ID_PATTERN)
 JOB_STATES = ("queued", "running", "succeeded", "failed")
 TERMINAL_STATES = frozenset({"succeeded", "failed"})
@@ -102,6 +102,8 @@ class JobStore:
     def get(self, job_id: str) -> dict[str, Any] | None:
         """The job's record, or None if there is no such job. A record that
         cannot be read raises StateError naming the file."""
+        if not isinstance(job_id, str) or not _JOB_ID_RE.fullmatch(job_id):
+            return None
         found = None
         for directory in (self._queue, self._done):
             record = self._load(directory / f"{job_id}.json", job_id)
@@ -166,6 +168,8 @@ class JobStore:
         A final line with no newline yet, or only NULs (a worker killed
         mid-write, or a crash that left the file's end zero-filled), is
         not written yet and is left out; any other bad line is corrupt."""
+        if not isinstance(job_id, str) or not _JOB_ID_RE.fullmatch(job_id):
+            return []
         path = self._done / f"{job_id}.events.jsonl"
         text = _read(path, "job events")
         if text is None:

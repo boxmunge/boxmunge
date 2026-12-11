@@ -16,8 +16,8 @@ from tests.api.fakes import StubHost, make_invoker, read_audit
 
 PROJECT = {"type": "string", "pattern": "[a-z0-9][a-z0-9-]{0,62}"}
 OPERATOR = Principal.operator()
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
-WEBUI_OPERATE = Principal.plugin("webui", Tier.OPERATE)
+WEBUI = Principal.plugin("webui")
+WEBUI_OPERATE = Principal.plugin("webui")
 
 
 class Calls:
@@ -91,15 +91,15 @@ def test_an_oversized_unknown_name_is_audited_truncated(paths) -> None:
     assert len(paths.audit_log.read_bytes()) < 1024
 
 
-def test_grant_refusal_runs_nothing(paths) -> None:
+def test_plugin_without_a_grant_verifier_runs_nothing(paths) -> None:
     calls = Calls()
     invoker = make_invoker(paths, registry=_registry(
         _action("project.poke", Tier.OPERATE, handler=calls.handler())))
     with pytest.raises(ActionError) as excinfo:
         invoker.invoke("project.poke", {}, WEBUI)
-    assert excinfo.value.code is ErrorCode.FORBIDDEN
+    assert excinfo.value.code is ErrorCode.APPROVAL_REQUIRED
     assert calls.seen == []
-    _refused(paths, ErrorCode.FORBIDDEN)
+    _refused(paths, ErrorCode.APPROVAL_REQUIRED)
 
 
 def test_served_tiers_refuse_even_the_operator(paths) -> None:
@@ -273,7 +273,7 @@ def test_lost_outcome_record_is_logged_and_alerted(paths, monkeypatch) -> None:
 def test_catalog_follows_grant_and_served_tiers(paths) -> None:
     registry = _registry(*(_action(f"{t.value}.run", t) for t in Tier))
     everything = make_invoker(paths, registry=registry)
-    assert [e["name"] for e in everything.catalog(WEBUI_OPERATE)] == ["observe.run", "operate.run"]
+    assert [e["name"] for e in everything.catalog(WEBUI_OPERATE)] == ["observe.run"]
     observe_only = make_invoker(paths, registry=registry, served_tiers=frozenset({Tier.OBSERVE}))
     assert [e["name"] for e in observe_only.catalog(OPERATOR)] == ["observe.run"]
 

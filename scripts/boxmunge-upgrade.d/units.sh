@@ -28,14 +28,32 @@
 # shim's next check-probation removes it. A downgrade (force-target
 # 0.11.11) leaves it for good, inert (nothing on 0.11.11 writes the queue);
 # docs/on-server/ARCHITECTURE.md says how to tidy it.
+# 0.13 adds the plugin API sockets (boxmunge-apid-gate.socket,
+# boxmunge-apid-worker.socket, the boxmunge-apid@.socket template and its
+# numeric instances). 0.12.8 has no plugin code: rollback and heal retire
+# them (0.13 shim), the instances before their template.
 
 SYSTEMD_UNIT_DIR="${BOXMUNGE_SYSTEMD_DIR:-/etc/systemd/system}"
 
 slot_units() { echo "$BOXMUNGE_ROOT/env-$1/boxmunge-systemd"; }
 
+# Keep this helper identical in bootstrap/systemd-units.sh: that installer
+# must also work when the running shim is the released 0.12.8 bridge.
+# An elapsed timer is still active, but daemon-reload can leave it without
+# a next elapse. Restart every active timer, including unchanged ones. New,
+# inactive Persistent= timers wait for apply, which runs the new code.
+rearm_active_timers() {
+    local unit timers=()
+    for unit in "$1"/boxmunge-*.timer; do
+        [[ -f "$unit" ]] || continue
+        if systemctl is-active --quiet "${unit##*/}"; then timers+=("${unit##*/}"); fi
+    done
+    if [[ "${#timers[@]}" -gt 0 ]]; then systemctl restart "${timers[@]}"; fi
+}
+
 # The unit kinds a release ships: services, the timers that start most of
 # them, and the path unit that starts the job runner.
-UNIT_GLOBS=('boxmunge-*.service' 'boxmunge-*.timer' 'boxmunge-*.path')
+UNIT_GLOBS=('boxmunge-*.service' 'boxmunge-*.timer' 'boxmunge-*.path' 'boxmunge-*.socket')
 
 # units_in <dir>: the boxmunge unit files in <dir>, one per line.
 units_in() {
@@ -130,6 +148,267 @@ heal_slot_units() {
     restore_slot_units "$ACTIVE_SLOT" || true   # a refusal is logged; the check goes on
 }
 
+# Numeric socket instances have no files of their own. Retire them before
+# removing a template, otherwise they could keep serving the newer code.
+retire_apid_instances() {
+    local kind="$1" units candidate rest
+    units="$(systemctl list-units --all --plain --no-legend "boxmunge-apid@*.${kind}")" || return 1
+    while read -r candidate rest; do
+        [[ "$candidate" =~ ^boxmunge-apid@[0-9]+\.(socket|service)$ ]] || continue
+        if [[ "$kind" == socket ]]; then systemctl disable --now "$candidate" || return 1
+        else systemctl stop "$candidate" || return 1; fi
+    done <<< "$units"
+}
+
+# Used by both slot restoration and a forced return to an older bundle.
+retire_unshipped_units() {
+    local src="$1" label="$2" unit name ok=1
+    local damaged
+    damaged="$(record_damaged "$src")"
+    [[ -z "$damaged" ]] || { log "ERROR: refusing target units: $damaged"; return 1; }
+    # Disable triggers before stopping services and removing their unit files.
+    # Timers and path units are disabled
+    # first, so none starts a service again, then the services are stopped
+    # (one still running, the job runner say, would go on running the code
+    # of the release rolled back from), then all are removed.
+    local removed=()
+    while IFS= read -r unit; do
+        [[ -e "$src/${unit##*/}" ]] || removed+=("$unit")
+    done < <(units_in "$SYSTEMD_UNIT_DIR")
+    for unit in "${removed[@]+"${removed[@]}"}"; do
+        name="${unit##*/}"
+        [[ "$name" != *.service ]] || continue
+        if [[ "$name" == boxmunge-apid@.socket ]]; then
+            retire_apid_instances socket || { ok=0; log "ERROR: could not retire plugin socket instances"; }
+        fi
+        # A template may have enablement links, but is not a running unit.
+        # Its instances were stopped above; --now would try to stop @.socket.
+        if [[ "$name" == *@.socket ]]; then
+            systemctl disable "$name" || { ok=0; log "ERROR: could not disable $name"; }
+        else
+            systemctl disable --now "$name" || { ok=0; log "ERROR: could not disable $name"; }
+        fi
+    done
+    for unit in "${removed[@]+"${removed[@]}"}"; do
+        name="${unit##*/}"
+        [[ "$name" == *.service ]] || continue
+        if [[ "$name" == boxmunge-apid@.service ]]; then
+            retire_apid_instances service || { ok=0; log "ERROR: could not retire plugin API instances"; }
+        fi
+        [[ "$name" != *@.service ]] || continue
+        systemctl stop "$name" || { ok=0; log "ERROR: could not stop $name"; }
+    done
+    for unit in "${removed[@]+"${removed[@]}"}"; do
+        rm -f "$unit"
+        log "Removed ${unit##*/}: $label does not ship it"
+    done
+    [[ "$ok" -eq 1 ]]
+}
+
+# Gate source records omit runtime/, whose mapped keys belong to the box.
+# Restore before re-apply as well as before restarting a restored gate unit.
+restore_slot_gate() {
+    local src="$BOXMUNGE_ROOT/env-$1/boxmunge-gate" dest="$BOXMUNGE_ROOT/gate"
+    [[ -f "$(slot_units "$1")/boxmunge-gate.service" ]] || return 0
+    python3 -I - "$src" "$dest" restore replace <<'PYGATE'
+# BOXMUNGE_GATE_TRANSFER: kept identical in the installer and self-contained shim.
+import ctypes
+import errno
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+import tempfile
+
+src, dest, mode, seed = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4] == 'seed'
+required = {'__init__.py', '__main__.py', 'app.py', 'client.py', 'security.py',
+            'Dockerfile', 'Dockerfile.dockerignore', 'compose.yml'}
+assets = {'index.html', 'session.html', 'gate.js', 'session.js', 'gate.css'}
+image = sorted(name for name in required if name.endswith('.py'))  # gate/Dockerfile COPYs
+
+
+def directory(path, *, private_owner=True):
+    st = path.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o022 or (private_owner and st.st_uid != os.geteuid()):
+        raise ValueError(f'{path}: expected a trusted directory without other writers')
+    return st
+
+
+def regular(path, *, private_owner=True):
+    st = path.lstat()
+    if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_mode & 0o022
+            or (private_owner and st.st_uid != os.geteuid())):
+        raise ValueError(f'{path}: expected a trusted plain file without other writers')
+    return st
+
+
+def sources(path):
+    directory(path)
+    names = {entry.name for entry in path.iterdir()}
+    static_names = set()
+    if os.path.lexists(path / 'static'):
+        directory(path / 'static')
+        static_names = {entry.name for entry in (path / 'static').iterdir()}
+    missing = sorted(required - names) + ['static/' + name for name in sorted(assets - static_names)]
+    if missing:
+        hint = ('Reinstall the current complete 0.13 build first, then retry the upgrade.'
+                if mode == 'record' and seed else
+                'Restore the selected release\'s complete gate sources, then retry.')
+        raise ValueError(f'{path}: incomplete gate source record; missing: {", ".join(missing)}. {hint}')
+    selected = required | {name for name in names if name.endswith('.py')}
+    if mode == 'restore' and names != selected | {'static'}:
+        raise ValueError(f'{path}: unexpected entries in gate source record')
+    files = [path / name for name in sorted(selected)]
+    files += [path / 'static' / name for name in sorted(static_names)]
+    for file in files:
+        regular(file)
+    return files
+
+
+def copy_file(source, target, *, preserve_owner=False):
+    st = regular(source, private_owner=not preserve_owner)
+    shutil.copy2(source, target, follow_symlinks=False)
+    if preserve_owner:
+        copied = target.lstat()
+        if (copied.st_uid, copied.st_gid) != (st.st_uid, st.st_gid):
+            os.chown(target, st.st_uid, st.st_gid, follow_symlinks=False)
+    else:
+        target.chmod(0o644)
+
+
+def image_digest(tree):
+    # What gate/Dockerfile's check computes over /app/gate:
+    # find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum
+    names = image + ['static/' + entry.name for entry in (tree / 'static').iterdir()]
+    lines = ''.join(f'{hashlib.sha256((tree / name).read_bytes()).hexdigest()}  ./{name}\n'
+                    for name in sorted(names, key=os.fsencode))
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
+def publish(stage, files):
+    # BuildKit's context sync keeps a file whose size and mtime it already
+    # holds, so a published source always gets a fresh mtime. The build also
+    # checks its sources against this digest (compose.yml reads .env), and
+    # fails rather than run a stale image.
+    for file in files:
+        os.utime(stage / file)
+    env = stage / '.env'
+    env.write_text(f'BOXMUNGE_GATE_SOURCES={image_digest(stage)}\n')
+    env.chmod(0o644)
+
+
+def runtime(source, target):
+    # The upgrade lock excludes concurrent plugin provisioning. Preserve the
+    # mapped gate ownership and modes, without following runtime links.
+    st = directory(source, private_owner=False)
+    target.mkdir(mode=0o700)
+    for entry in source.iterdir():
+        if stat.S_ISDIR(entry.lstat().st_mode):
+            runtime(entry, target / entry.name)
+        else:
+            copy_file(entry, target / entry.name, preserve_owner=True)
+    current = target.stat()
+    if (current.st_uid, current.st_gid) != (st.st_uid, st.st_gid):
+        os.chown(target, st.st_uid, st.st_gid)
+    shutil.copystat(source, target, follow_symlinks=False)
+
+
+def exchange(left, right):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform.startswith('linux'):
+        call, at_cwd, flag = getattr(libc, 'renameat2', None), -100, 2
+    elif sys.platform == 'darwin':
+        call, at_cwd, flag = getattr(libc, 'renameatx_np', None), -2, 2
+    else:
+        call, at_cwd, flag = None, 0, 0
+    def unsupported(error):
+        return OSError(error,
+            f'the filesystem at {right.parent} does not support atomic directory exchange for gate sources. '
+            'As supervisor, move the boxmunge root to a filesystem supporting atomic directory exchange, '
+            'then retry the upgrade. No fallback was attempted', str(right))
+    if call is None:
+        raise unsupported(errno.ENOTSUP)
+    call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    call.restype = ctypes.c_int
+    if call(at_cwd, os.fsencode(left), at_cwd, os.fsencode(right), flag):
+        error = ctypes.get_errno()
+        if error in (errno.ENOTSUP, errno.EINVAL):
+            raise unsupported(error)
+        raise OSError(error, os.strerror(error), str(right))
+
+
+def sync_tree(path):
+    for folder, _, files in os.walk(path, topdown=False):
+        for name in [*files, '.']:
+            fd = os.open(os.path.join(folder, name), os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
+def sweep_stages():
+    # These reserved stage names are root's. rmtree never follows links;
+    # refuse an unexpected owner/type instead of deleting an unrelated tree.
+    for stale in sorted(dest.parent.glob(f'.{dest.name}.*')):
+        directory(stale)
+        try:
+            shutil.rmtree(stale)
+        except OSError as error:
+            raise OSError(f'cannot remove stale gate stage {stale}, which may contain runtime keys. '
+                          'As supervisor, inspect and remove that stage, then retry') from error
+
+
+def transfer():
+    sweep_stages()
+    exists = os.path.lexists(dest)
+    if exists:
+        directory(dest)
+    if mode == 'record' and seed and exists:
+        return  # Only the active slot's original seed is immutable.
+    files = sources(src)  # Validate the entire source set before creating scratch.
+    stage = Path(tempfile.mkdtemp(prefix=f'.{dest.name}.', dir=dest.parent))
+    published = False
+    try:
+        (stage / 'static').mkdir(mode=0o755)
+        for file in files:
+            copy_file(file, stage / file.relative_to(src))
+        if mode in ('restore', 'install'):
+            publish(stage, [file.relative_to(src) for file in files])
+        if mode in ('restore', 'install') and os.path.lexists(dest / 'runtime'):
+            runtime(dest / 'runtime', stage / 'runtime')
+        stage.chmod(0o755)
+        sync_tree(stage)
+        if exists:
+            exchange(stage, dest)  # The old complete tree moves to stage.
+        else:
+            os.replace(stage, dest)
+        published = True
+        fd = os.open(dest.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        if stage.exists():
+            try:
+                shutil.rmtree(stage)
+            except OSError as error:
+                what = 'old gate tree after successful publication' if published else 'failed gate stage'
+                print(f'WARNING: cannot remove {what} at {stage}: {error}. '
+                      'This directory may contain runtime keys. As supervisor, inspect and remove '
+                      'that directory before retrying the upgrade.', file=sys.stderr)
+
+
+try:
+    transfer()
+except (OSError, ValueError) as error:
+    sys.exit(f'ERROR: gate source transfer failed: {error}')
+PYGATE
+}
+
 # restore_slot_units <slot>: best effort, since a units failure must not undo
 # the rollback; each failure is logged loudly. The installer fingerprint
 # named the newer release's units, so it is dropped: the next upgrade runs
@@ -149,42 +428,41 @@ restore_slot_units() {
         bm_log error upgrade "systemd units record refused" "{\"slot\": \"$1\"}"
         return 1
     fi
-    # The units the slot does not ship: timers and path units are disabled
-    # first, so none starts a service again, then the services are stopped
-    # (one still running, the job runner say, would go on running the code
-    # of the release rolled back from), then all are removed.
-    local removed=()
-    while IFS= read -r unit; do
-        [[ -e "$src/${unit##*/}" ]] || removed+=("$unit")
-    done < <(units_in "$SYSTEMD_UNIT_DIR")
-    for unit in "${removed[@]+"${removed[@]}"}"; do
-        name="${unit##*/}"
-        [[ "$name" != *.service ]] || continue
-        systemctl disable --now "$name" || { ok=0; log "ERROR: could not disable $name"; }
-    done
-    for unit in "${removed[@]+"${removed[@]}"}"; do
-        name="${unit##*/}"
-        [[ "$name" == *.service ]] || continue
-        systemctl stop "$name" || { ok=0; log "ERROR: could not stop $name"; }
-    done
-    for unit in "${removed[@]+"${removed[@]}"}"; do
-        rm -f "$unit"
-        log "Removed ${unit##*/}: the release on slot $1 does not ship it"
-    done
-    # Timers and path units are enabled; a running one keeps the schedule or
-    # watch it loaded, so each whose file changes is restarted.
+    restore_slot_gate "$1" || return 1
+    retire_unshipped_units "$src" "the release on slot $1" || ok=0
+    # Timers are re-armed below, including unchanged elapsed timers. Path
+    # units keep the watch they loaded, so changed paths are restarted too.
     while IFS= read -r unit; do
         name="${unit##*/}"
-        [[ "$name" != *.service ]] || continue
+        [[ "$name" != *.service && "$name" != *.socket ]] || continue
         enabled+=("$name")
-        cmp -s "$unit" "$SYSTEMD_UNIT_DIR/$name" || changed+=("$name")
+        if [[ "$name" == *.path ]] && ! cmp -s "$unit" "$SYSTEMD_UNIT_DIR/$name"; then changed+=("$name"); fi
     done < <(units_in "$src")
     while IFS= read -r unit; do
         if [[ -f "$unit" ]]; then cp "$unit" "$SYSTEMD_UNIT_DIR/" || ok=0; fi
     done < <(units_in "$src")
     systemctl daemon-reload || ok=0
     systemctl enable --now "${enabled[@]}" || ok=0
+    rearm_active_timers "$SYSTEMD_UNIT_DIR" || ok=0
     if [[ "${#changed[@]}" -gt 0 ]]; then systemctl restart "${changed[@]}" || ok=0; fi
+    if [[ -f "$src/boxmunge-health.timer" ]]; then
+        # A rollback can restore the older boot-relative health timer. Run
+        # its safe job once to seed OnUnitActiveSec even long after boot.
+        # Queue under the shim lock; never replay backup/update/commit jobs.
+        systemctl start --no-block boxmunge-health.service || ok=0
+    fi
+    for unit in "$src"/boxmunge-apid*.service; do
+        [[ -f "$unit" ]] || continue
+        name="${unit##*/}"
+        if [[ "$name" == boxmunge-apid@.service ]]; then
+            systemctl try-restart 'boxmunge-apid@*.service' || ok=0
+        else
+            systemctl try-restart "$name" || ok=0
+        fi
+    done
+    if [[ -f "$src/boxmunge-gate.service" ]] && systemctl is-enabled --quiet boxmunge-gate.service; then
+        systemctl try-restart boxmunge-gate.service || ok=0
+    fi
     rm -f "$INSTALLER_HASH_FILE"
     if [[ "$ok" -eq 1 ]]; then
         log "Restored the systemd units of the release on slot $1"

@@ -66,7 +66,7 @@ def run_tls_log(paths: BoxPaths, project: str, *, domain: str | None, since: str
 def cmd_tls_log(args: list[str]) -> None:
     parsed = parse_args("tls-log", args, flags={"--json"}, options={"--domain", "--since"},
                         min_positional=1, max_positional=1)
-    project = require_project_name("tls-log", parsed.positional[0])
+    project = require_project_name("tls-log", parsed.positional[0], paths=BoxPaths())
     domain = parsed.get("--domain")
     if domain is not None:
         check_domain_argument("tls-log", domain)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -55,6 +56,40 @@ def test_health_warns_for_deployed_projects_without_a_record(paths) -> None:
     assert check.status == "warn" and "old" in check.detail and "new" not in check.detail
     write_users(paths, "old", {"web": ServiceUser(None, "image", "node")})
     assert check_service_users(paths).status == "ok"
+
+
+def test_health_ignores_plugins_which_run_as_their_allocated_uid(paths, monkeypatch) -> None:
+    _deployed(paths, "old", "badge")
+    monkeypatch.setattr("boxmunge.health_checks.service_users.installed",
+                        lambda _paths: {"badge": object()})
+    check = check_service_users(paths)
+    assert check.status == "warn" and "old" in check.detail and "badge" not in check.detail
+    write_users(paths, "old", {"web": ServiceUser(None, "image", "node")})
+    assert check_service_users(paths).status == "ok"
+    assert pending_declarations(paths) == ([], [])
+
+
+@pytest.mark.parametrize("problem", ["unreadable", "invalid"])
+def test_health_reports_bad_plugin_registrations(paths, monkeypatch, problem) -> None:
+    from boxmunge.api import plugin_grants
+    from boxmunge.api.plugin_grants import PluginGrants
+
+    registration = paths.config / "plugins.yml"
+    registration.write_text("plugins: [")
+    monkeypatch.setattr("boxmunge.plugin_store.PluginStore",
+                        lambda paths: PluginGrants(paths, owner=os.getuid()))
+    if problem == "unreadable":
+        def denied(*_args, **_kw):
+            raise PermissionError("permission denied")
+        monkeypatch.setattr(plugin_grants, "open_regular_nofollow", denied)
+
+    check = check_service_users(paths)
+
+    assert check.name == "service-users" and check.status == "warn"
+    assert str(registration) in check.detail
+    assert ("permission denied" if problem == "unreadable" else "while parsing") in check.detail
+    assert "readable, valid plugin registrations" in check.detail
+    assert "boxmunge health" in check.detail
 
 
 def test_doctor_lists_every_service_the_next_deploy_will_refuse(paths, monkeypatch) -> None:

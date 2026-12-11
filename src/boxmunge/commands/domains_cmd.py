@@ -80,7 +80,7 @@ def check_domain_argument(command: str, domain: str) -> str:
 
 def cmd_domains(args: list[str]) -> None:
     parsed = parse_args("domains", args, flags={"--json"}, max_positional=1)
-    project = (require_project_name("domains", parsed.positional[0])
+    project = (require_project_name("domains", parsed.positional[0], paths=BoxPaths())
                if parsed.positional else None)
     sys.exit(run_domains(BoxPaths(), project, as_json=parsed.has("--json")))
 

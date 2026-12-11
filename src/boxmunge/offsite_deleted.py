@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from boxmunge.fs_nofollow import mkdir_p_deploy, unlink_nofollow
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_storage_project_name
 from boxmunge.state import write_state
 
 DIRECTORY = "offsite-deleted"   # in state/backup
@@ -33,7 +33,7 @@ def _directory(paths: BoxPaths) -> Path:
 
 
 def deletion_record(paths: BoxPaths, project: str) -> Path:
-    validate_project_name(project)
+    validate_storage_project_name(project)
     return _directory(paths) / f"{project}{_SUFFIX}"
 
 
@@ -58,7 +58,7 @@ def recorded_deleted(paths: BoxPaths) -> set[str]:
         if project == entry:
             continue
         try:
-            validate_project_name(project)
+            validate_storage_project_name(project)
             if not stat.S_ISREG(os.lstat(directory / entry).st_mode):
                 continue
         except (InvalidProjectName, FileNotFoundError):

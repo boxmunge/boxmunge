@@ -94,6 +94,23 @@ def test_workflows_discovered() -> None:
     assert {"release.yml", "ci.yml", "publish-cli.yml"} <= names, names
 
 
+def test_ci_selects_an_exact_go_toolchain_before_running_the_sdk() -> None:
+    import yaml
+    steps = yaml.safe_load((REPO / '.github/workflows/ci.yml').read_text())['jobs']['unit']['steps']
+    setup = [(index, step) for index, step in enumerate(steps)
+             if step.get('uses', '').startswith('actions/setup-go@')]
+    assert len(setup) == 1, 'CI must install its own pinned Go toolchain'
+    index, step = setup[0]
+    assert re.fullmatch(r'actions/setup-go@[0-9a-f]{40}', step['uses'])
+    version = step['with']['go-version']
+    assert re.fullmatch(r'\d+\.\d+\.\d+', version), 'Go must use an exact version'
+    minimum = re.search(r'^go (\d+)\.(\d+)', (REPO / 'sdk/go/go.mod').read_text(), re.M).groups()
+    assert tuple(map(int, version.split('.')[:2])) >= tuple(map(int, minimum))
+    sdk_index, sdk = next((i, s) for i, s in enumerate(steps) if s.get('name') == 'Go app SDK')
+    assert index < sdk_index and not sdk.get('continue-on-error')
+    assert 'GOTOOLCHAIN=local' in sdk['run'] and 'exit 1' in sdk['run']
+
+
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
 def test_workflow_uses_hash_pinned_installs(workflow: Path) -> None:
     """Every workflow must install via --require-hashes from checked-in
@@ -233,7 +250,7 @@ def test_dependabot_waits_and_groups_minor_and_patch(update: dict) -> None:
     usually caught and yanked within days), and minor and patch updates
     arrive as one grouped pull request; majors stay separate."""
     assert update["cooldown"]["default-days"] >= 7, update
-    groups = list(update["groups"].values())
+    groups = [g for g in update["groups"].values() if "update-types" in g]
     assert [g["update-types"] for g in groups] == [["minor", "patch"]], update
 
 
@@ -262,7 +279,62 @@ DOCKERFILES_REQUIRING_DIGEST_PIN = [
     REPO / "sample-project" / "backend" / "Dockerfile",
     REPO / "tests" / "integration" / "fixture_project" / "Dockerfile",
     REPO / "buildkit" / "Dockerfile",
+    REPO / "buildkit-release" / "Dockerfile",
+    REPO / "plugins" / "dashboard-starter" / "Dockerfile",
+    REPO / "plugins" / "badge" / "Dockerfile",
 ]
+
+
+def _release_buildkit_ref() -> str:
+    (ref,) = FROM_LINE_RE.findall((REPO / "buildkit-release" / "Dockerfile").read_text())
+    return ref
+
+
+def test_the_release_starter_builder_runs_the_pinned_standard_buildkit() -> None:
+    """The release's docker-container builder runs the standard BuildKit image
+    pinned in buildkit-release/Dockerfile (which Dependabot watches), by digest."""
+    import yaml
+    steps = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())["jobs"]["publish"]["steps"]
+    run = next(s for s in steps if s.get("name") == "Publish signed dashboard starter")["run"]
+    images = re.findall(r"--driver-opt image=(\S+)", run)
+    ref = _release_buildkit_ref()
+    assert re.fullmatch(r"moby/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}", ref), ref
+    assert images == ["moby/buildkit@" + ref.split("@", 1)[1]]
+    assert "docker buildx create" in run and run.count("docker buildx create") == 1
+
+
+def test_the_release_buildkit_is_the_build_workers_version() -> None:
+    """Both BuildKit pins move together: the release builder's standard image
+    and the build worker's rootless one name the same BuildKit version."""
+    (worker,) = FROM_LINE_RE.findall((REPO / "buildkit" / "Dockerfile").read_text())
+    release = _release_buildkit_ref()
+    worker_tag = worker.split("@", 1)[0].split(":", 1)[1]
+    release_tag = release.split("@", 1)[0].split(":", 1)[1]
+    assert worker_tag == release_tag + "-rootless", (worker_tag, release_tag)
+    assert worker.split("@", 1)[1] != release.split("@", 1)[1]
+
+
+def test_dependabot_watches_every_digest_pinned_dockerfile() -> None:
+    (docker,) = [u for u in _dependabot_updates() if u["package-ecosystem"] == "docker"]
+    watched = {REPO / d.lstrip("/") / "Dockerfile" for d in docker["directories"]}
+    assert set(DOCKERFILES_REQUIRING_DIGEST_PIN) <= watched
+
+
+def test_dependabot_proposes_both_buildkit_pins_in_one_pull_request() -> None:
+    """The two BuildKit pins must stay on one version, so one dedicated group
+    spans both directories (group-by dependency-name; without it a group
+    opens one pull request per directory), and the general group leaves
+    BuildKit out."""
+    (docker,) = [u for u in _dependabot_updates() if u["package-ecosystem"] == "docker"]
+    assert {"/buildkit", "/buildkit-release"} <= set(docker["directories"])
+    names = list(docker["groups"])
+    buildkit = docker["groups"]["buildkit"]
+    assert buildkit["patterns"] == ["moby/buildkit"]
+    assert buildkit["group-by"] == "dependency-name"
+    assert "update-types" not in buildkit and "exclude-patterns" not in buildkit
+    assert names.index("buildkit") < names.index("images-minor-and-patch")  # first match wins
+    assert "moby/buildkit" in docker["groups"]["images-minor-and-patch"]["exclude-patterns"]
+
 
 FROM_LINE_RE = re.compile(r"^FROM\s+(\S+)", re.MULTILINE | re.IGNORECASE)
 

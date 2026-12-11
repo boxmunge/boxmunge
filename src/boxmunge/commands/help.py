@@ -77,6 +77,8 @@ Project operations:
   job run <action> [params]  Queue a job action and follow it (--detach: don't)
   job show <id>           One job's record (--events, --json)
   jobs                    Recent jobs (--running, --project P, --json)
+  ui                      Enroll, list and remove passkeys; configure the gate
+  plugin                  List plugins; install and manage them as supervisor
   console                 Open the boxmunge TUI
 
 Container security & CVE policy:
@@ -160,7 +162,8 @@ Operator only (as root, not in the deploy shell):
 Internal (run by the upgrade shim, a timer or the job runner, not by hand):
 stash, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
-_caddy-trust-apply, _crowdsec-apply, _kev-prime, _backup-key-ensure
+_caddy-trust-apply, _caddy-sites-check, _crowdsec-apply, _kev-prime,
+_backup-key-ensure
 
 Options (run 'help <command>' to see exactly which a command accepts):
   -h, --help              Show a command's usage; never runs the command

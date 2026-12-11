@@ -172,20 +172,31 @@ def test_bridge_howto_required_migration_preparation(tmp_path, capsys, as_json, 
     else:
         assert f"[{kind}] Docker user-namespace remapping" in out
         text = out
+    if state in ("local", "remote", "stopped"):
+        from boxmunge.userns.upgrade_notice import OUTAGE
+        assert OUTAGE in text
     if state == "remapped":
         assert "already remapped" in text
         assert "estimated downtime" not in text and "type exactly YES" not in text
     elif state == "stopped":
         assert "already remapped" not in text and "stopped part-way" in text
-        assert "resumes a stopped one before the release swap" in text
-        assert "boxmunge-upgrade userns-migrate (to resume)" in text
+        from boxmunge.userns.journal import interrupted_remedy
+        from boxmunge.userns.marker import SHIM
+        assert "upgrade refuses until it is recovered" in text
+        assert "Ask the supervisor" in text
+        assert interrupted_remedy(f"{SHIM} ") in text
+        assert "then re-run the upgrade" in text
+        assert "resumes a stopped one" not in text
     elif state == "rolling-back":
         assert "rollback is running or stopped part-way" in text
         assert "refuses until it is finished" in text and "already remapped" not in text
+        from boxmunge.userns.journal import interrupted_remedy
+        from boxmunge.userns.marker import SHIM
+        assert interrupted_remedy(f"{SHIM} ", rollback=True) in text
     else:
         assert "during this upgrade, before the release swap" in text
         assert ("estimated downtime as a range, on top of the usual restart (measured on "
-                "a small test box: about 95-180 s)") in text and "per site" not in text
+                "a small test box: about 95-180 s)") in text
         assert "three times" in text and "orphan volume archives" in text
         assert "10% headroom" in text
         if state == "local":

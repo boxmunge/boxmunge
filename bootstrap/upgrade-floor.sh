@@ -14,8 +14,8 @@
 # a re-run of this installer is how an interrupted first install is finished.
 set -euo pipefail
 
-UPGRADE_FLOOR="0.11.12"
-BRIDGE_RELEASE="0.11.12"
+UPGRADE_FLOOR="0.12.8"
+BRIDGE_RELEASE="0.12.8"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 RECORD="${BOXMUNGE_ROOT}/config/version"
 

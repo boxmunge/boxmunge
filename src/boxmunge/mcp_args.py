@@ -19,26 +19,27 @@ from typing import Any
 
 from boxmunge.domain_index import DOMAIN_PATTERN
 from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.state import StateError
 
 _TYPES: dict[str, type] = {"string": str, "integer": int, "boolean": bool, "array": list}
 
 
-def _project_problem(key: str, value: str) -> str | None:
+def _project_problem(key: str, value: str, *, paths=None) -> str | None:
     try:
-        validate_project_name(value)
-    except InvalidProjectName as e:
+        validate_project_name(value, paths=paths)
+    except (InvalidProjectName, StateError) as e:
         return str(e)
     return None
 
 
-def _domain_problem(key: str, value: str) -> str | None:
+def _domain_problem(key: str, value: str, *, paths=None) -> str | None:
     return None if re.fullmatch(DOMAIN_PATTERN, value) else f"{key} {value!r} is not a domain name"
 
 
 _FORMATS = {"project": _project_problem, "domain": _domain_problem}
 
 
-def _value_problem(key: str, spec: dict[str, Any], value: Any) -> str | None:
+def _value_problem(key: str, spec: dict[str, Any], value: Any, *, paths=None) -> str | None:
     kind = spec["type"]
     if not isinstance(value, _TYPES[kind]) or (kind == "integer" and isinstance(value, bool)):
         return f"{key} must be {kind}, got {type(value).__name__} {value!r}"
@@ -47,7 +48,7 @@ def _value_problem(key: str, spec: dict[str, Any], value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     if "format" in spec:
-        problem = _FORMATS[spec["format"]](key, value)
+        problem = _FORMATS[spec["format"]](key, value, paths=paths)
         if problem:
             return problem
     if value.startswith("-"):
@@ -55,8 +56,8 @@ def _value_problem(key: str, spec: dict[str, Any], value: Any) -> str | None:
     return None
 
 
-def argument_problem(schema: dict[str, Any], arguments: Any) -> str | None:
-    """Why `arguments` do not fit `schema`, or None if they do."""
+def argument_problem(schema: dict[str, Any], arguments: Any, *, paths=None) -> str | None:
+    """Why arguments do not fit; paths admits registered legacy project names."""
     if not isinstance(arguments, dict):
         return f"arguments must be an object, got {type(arguments).__name__}"
     properties = schema.get("properties") or {}
@@ -68,7 +69,7 @@ def argument_problem(schema: dict[str, Any], arguments: Any) -> str | None:
     if missing:
         return f"missing required argument(s): {', '.join(missing)}"
     for key, value in arguments.items():
-        problem = _value_problem(key, properties[key], value)
+        problem = _value_problem(key, properties[key], value, paths=paths)
         if problem:
             return problem
     return None

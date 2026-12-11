@@ -94,14 +94,14 @@ def test_the_self_test_runs_as_its_own_compose_project() -> None:
     assert compose_command(S, ["compose.yml"])[:4] == ["docker", "compose", "-p", S]
 
 
-def test_the_stored_rule_accepts_only_the_self_test_beyond_the_admission_rule(
+def test_the_storage_rule_accepts_the_self_test_and_refuses_unsafe_names(
         tmp_path: Path) -> None:
-    from boxmunge.paths import validate_stored_name
-    validate_stored_name(S)
+    from boxmunge.paths import validate_storage_project_name
+    validate_storage_project_name(S)
     BoxPaths(root=tmp_path).project_backups(S)
     for bad in ("", "..", "a/b", "caddy", "system", "shop-staging", f"{S}-staging", "UPPER"):
         with pytest.raises(InvalidProjectName):
-            validate_stored_name(bad)
+            validate_storage_project_name(bad)
 
 
 # -- never admitted as a project ------------------------------------------------

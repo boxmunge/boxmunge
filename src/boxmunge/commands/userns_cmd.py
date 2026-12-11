@@ -21,6 +21,7 @@ from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.paths import BoxPaths
+from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.userns import offset as uo
 from boxmunge.userns.daemon_config import DaemonConfigError
 from boxmunge.userns.images import IMAGES_DIR, ImageError
@@ -44,6 +45,10 @@ SHIM_LOCK_FD = 9
 # has its own code, which no refusal, error or crash exits with, so nothing
 # but this answer lets the shim skip the prompt (usernsbridge.sh).
 OFFSITE_NOT_NEEDED = 3
+# Completed rollback, with failed projects recorded in the journal. Unlike 1
+# (refused or interrupted), the prior store is restored and the marker cleared.
+# The shim preserves this code; keep it distinct from the off-site probe's 3.
+ROLLBACK_PROJECTS_FAILED = 4
 
 
 def _held_on(fd: int, path: Path) -> bool:
@@ -126,12 +131,19 @@ def _run(paths: BoxPaths, sub: str, *, upgrade_target: str | None = None) -> Non
                                       if failed else ""))
     elif sub == "rollback":
         j = rollback(paths, daemon=SystemdDaemon(), timers=SystemdTimers())
-        failed = sorted(k for k, v in j.items.items()
+        failed = sorted((k.split(":", 1)[1], v) for k, v in j.items.items()
                         if k.startswith(("rb-project:", "abort:")) and v.startswith("failed"))
-        print("Rolled back to the prior store." + (f" Not healthy, on the maintenance page: "
-                                                   f"{failed}" if failed else ""))
+        print(f"Rolled back to the prior store; {len(failed)} project(s) did not come back: "
+              + ", ".join(project for project, _ in failed) if failed
+              else "Rolled back to the prior store.")
         for line in left_alone(j):
             print(line)
+        for project, why in failed:
+            print(f"FAILED {project}: {why}. Inspect `boxmunge logs {project}`, fix the "
+                  f"reported error, then run `{redeploy_or_bare(paths, project)}`.",
+                  file=sys.stderr)
+        if failed:
+            sys.exit(ROLLBACK_PROJECTS_FAILED)
     else:
         commit(paths)
         print("Committed: the old root is deleted; rollback is no longer offered.")
@@ -143,7 +155,10 @@ def cmd_userns(args: list[str]) -> None:
     sub = args[0]
     allowed = ({"--how", "--target"} if sub == "offsite-ack" else
                {"--upgrade-target"} if sub == "migrate" else set())
-    parsed = parse_args("userns", args[1:], options=allowed)
+    parsed = parse_args("userns", args[1:], flags={"--auto"}, options=allowed)
+    automatic = parsed.has("--auto")
+    if automatic and sub != "commit":
+        usage_error("userns", "--auto is only valid with commit")
     if sub == "offsite-ack" and (parsed.get("--how") not in ("typed", "flag")
                                   or not parsed.get("--target")):
         usage_error("userns", "offsite-ack needs --how typed|flag and --target VERSION")
@@ -163,6 +178,9 @@ def cmd_userns(args: list[str]) -> None:
         if sub == "check":
             sys.exit(run_check(paths))
         require_upgrade_lock_held(paths)
+        if automatic:
+            from boxmunge.userns.autocommit import run_auto
+            sys.exit(run_auto(paths))
         from boxmunge.userns.daemon_ctl import ControlError
         try:
             _run(paths, sub, upgrade_target=parsed.get("--upgrade-target"))

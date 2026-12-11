@@ -138,7 +138,7 @@ def cmd_security_suppress(args: list[str], paths: BoxPaths) -> int:
     else:
         assert project is not None
         try:
-            validate_project_name(project)
+            validate_project_name(project, paths=paths)
         except ValueError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2

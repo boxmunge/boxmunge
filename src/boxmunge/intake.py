@@ -166,6 +166,14 @@ def validate_release_tree(
     except ManifestError as e:
         raise IntakeError(str(e)) from e
 
+    # Names remain exact admission boundaries for an installed release too:
+    # leniency tolerates old values, never another stack's names.
+    from boxmunge.platform_names import require_project_names
+    try:
+        require_project_names(paths, project_name, manifest)
+    except (ValueError, StateError) as e:
+        raise IntakeError(str(e)) from e
+
     try:
         check_project_identity(project_name, manifest.get("id", ""), paths)
     except ValueError as e:

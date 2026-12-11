@@ -59,9 +59,11 @@ updates:
         update-types: [minor, patch]
     ignore:
       # Its v4 installs cosign v3, which signs to a new bundle format by
-      # default. Releases are signed as .sig/.cert for the cosign v2 the boxes
-      # verify with (bootstrap/cosign.sh), so that move is made by hand, with
-      # the boxes' verifier in step.
+      # default, for blobs and images alike. Release files are signed as
+      # .sig/.cert, and the dashboard-starter image with a classic signature
+      # beside it in the registry, for the cosign v2 the boxes verify both with
+      # (bootstrap/cosign.sh), so that move is made by hand, with the boxes'
+      # verifier in step.
       - dependency-name: sigstore/cosign-installer
         update-types: [version-update:semver-major]
     open-pull-requests-limit: 5
@@ -76,16 +78,26 @@ updates:
       - "/sample-project/backend"
       - "/tests/integration/fixture_project"
       - "/buildkit"
+      - "/buildkit-release"
+      - "/plugins/dashboard-starter"
+      - "/plugins/badge"
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
     groups:
+      # The build worker's BuildKit (/buildkit) and the release starter's
+      # (/buildkit-release) must stay on one version
+      # (tests/test_release_pinning.py), so a bump proposes both pins in one
+      # pull request: group-by dependency-name makes the group span the
+      # directories instead of opening one pull request per directory. It is
+      # its own pull request: it is scanned and run through the build-worker
+      # tests before it merges, which must not hold up the other images.
+      buildkit:
+        patterns: ["moby/buildkit"]
+        group-by: dependency-name
       images-minor-and-patch:
         update-types: [minor, patch]
-        # The build worker's BuildKit gets its own pull request: it is scanned
-        # and run through the build-worker tests before it merges, which must
-        # not hold up the other images.
         exclude-patterns: ["moby/buildkit"]
     ignore:
       # Images run the Python the boxes run, Debian 13's 3.13; a newer

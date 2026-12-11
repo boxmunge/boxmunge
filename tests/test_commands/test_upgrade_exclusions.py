@@ -19,7 +19,7 @@ from tests.stage_helpers import V1, staging_docker_off
 @pytest.fixture(autouse=True)
 def _box_at_the_upgrade_floor(paths) -> None:
     """The dry run refuses a box that records no release, or one below the upgrade floor."""
-    paths.version_file.write_text("0.11.12\n")
+    paths.version_file.write_text("0.12.8\n")
 
 
 def _deployed(paths) -> None:

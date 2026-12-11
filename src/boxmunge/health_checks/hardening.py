@@ -22,7 +22,7 @@ BOXMUNGE_TIMERS = (
     "boxmunge-backup-sync.timer", "boxmunge-auto-update.timer",
     "boxmunge-maintenance.timer", "boxmunge-kev-watch.timer",
     "boxmunge-audit-rotate.timer", "boxmunge-docker-patch.timer",
-    "boxmunge-log-retention.timer",
+    "boxmunge-log-retention.timer", "boxmunge-userns-commit.timer",
 )
 # The path unit that starts the job runner, enabled with the timers.
 JOBS_PATH_UNIT = "boxmunge-jobs.path"
@@ -228,15 +228,55 @@ def check_systemd_timers() -> HealthCheck:
 
     Each one is the only thing that runs its job: without auto-update, for
     example, neither security releases nor the OS-update alert happen.
+    A timer can have no next elapse while its triggered service is running.
     """
     inactive = []
+    unscheduled = []
     for timer in BOXMUNGE_TIMERS:
         try:
             result = _run(["systemctl", "is-active", timer], timeout=5)
             if result.returncode != 0:
                 inactive.append(timer)
+                continue
         except (FileNotFoundError, subprocess.TimeoutExpired):
             inactive.append(timer)
+            continue
+        try:
+            shown = _run(["systemctl", "show", "-p",
+                          "NextElapseUSecRealtime,NextElapseUSecMonotonic,Unit", timer], timeout=5)
+            props = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+            if shown.returncode != 0:
+                why = shown.stderr.strip() or f"exit {shown.returncode}"
+                unscheduled.append(f"{timer}: cannot read next elapse or triggered unit ({why})")
+            elif all(props.get(key, "").strip() in ("", "0", "infinity", "n/a")
+                     for key in ("NextElapseUSecRealtime", "NextElapseUSecMonotonic")):
+                unit = props.get("Unit", "").strip()
+                if not unit:
+                    unscheduled.append(f"{timer} has no next elapse; cannot read triggered unit (Unit missing)")
+                    continue
+                service = _run(["systemctl", "show", "-p", "ActiveState", unit], timeout=5)
+                state = dict(line.split("=", 1) for line in service.stdout.splitlines()
+                             if "=" in line).get("ActiveState", "").strip()
+                if service.returncode != 0 or not state:
+                    why = service.stderr.strip() or f"exit {service.returncode}, ActiveState={state!r}"
+                    unscheduled.append(f"{timer} has no next elapse; cannot read {unit} ActiveState ({why})")
+                elif state not in ("activating", "active", "reloading"):
+                    unscheduled.append(f"{timer} has no next elapse ({unit} ActiveState={state}); "
+                                       f"run: systemctl restart {timer}")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            unscheduled.append(f"{timer}: cannot read timer or triggered unit state ({exc})")
+    if unscheduled:
+        return HealthCheck("timers", "error", "; ".join(unscheduled))
+    try:
+        failed = _run(["systemctl", "show", "--property=ActiveState", "--value",
+                       "boxmunge-userns-commit.service"], timeout=5)
+        if failed.returncode != 0:
+            inactive.append("boxmunge-userns-commit.service (status unavailable)")
+        elif failed.stdout.strip() == "failed":
+            return HealthCheck("timers", "error", "boxmunge-userns-commit.service failed; "
+                               "inspect: sudo journalctl -u boxmunge-userns-commit.service")
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        inactive.append("boxmunge-userns-commit.service (status unavailable)")
     if inactive:
         return HealthCheck(
             "timers", "warn", f"Inactive: {', '.join(inactive)}",

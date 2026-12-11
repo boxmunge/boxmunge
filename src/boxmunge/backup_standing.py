@@ -62,6 +62,10 @@ def backup_due(paths: BoxPaths, project: str) -> bool:
     try:
         if is_blocked(project, paths) is not None:
             return False
+        from boxmunge.plugin_store import installed
+        plugin = installed(paths).get(project)
+        if plugin is not None and plugin.data_limit_bytes is not None:
+            return True
         backup = load_manifest(paths.project_manifest(project)).get("backup") or {}
     except PROJECT_INPUT_ERRORS:
         return True

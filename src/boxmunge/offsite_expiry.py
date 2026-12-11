@@ -51,7 +51,7 @@ from boxmunge.backup import (
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.fs_tree import mkstemp_beneath
 from boxmunge.holds.offsite_mirror import OffsiteHolds
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_storage_project_name
 from boxmunge.retention_config import parse_age, setting_problems
 from boxmunge.system_container import RCLONE_CONFIG, SystemContainerError, SystemTools
 
@@ -131,7 +131,7 @@ def _snapshot_name(path: str) -> tuple[str, str] | None:
     if len(parts) != 3 or parts[1] != "backups":
         return None
     try:
-        validate_project_name(parts[0])
+        validate_storage_project_name(parts[0])
     except InvalidProjectName:
         return None
     return parts[0], parts[2]

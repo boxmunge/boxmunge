@@ -35,8 +35,8 @@ pytestmark = [pytest.mark.integration, skip_no_docker]
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 BASE = "python:3.13-slim"
-INSTALLED = "0.11.12"  # a release at the upgrade floor, running this tree's shim
-NEXT = "0.12.0"       # a breaking release after it: this tree, numbered so
+INSTALLED = "0.12.8"  # a release at the upgrade floor, running this tree's shim
+NEXT = "0.12.9"       # a breaking release after it: this tree, numbered so
 PREREQUISITES = ("bootstrap/upgrade-floor.sh", "bootstrap/python-floor.sh",
                   "bootstrap/compose-version.sh", "bootstrap/engine-version.sh")
 # The box's Docker CLI and Compose come from Docker's apt repository, as

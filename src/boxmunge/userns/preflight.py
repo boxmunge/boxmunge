@@ -10,6 +10,7 @@ everything it holds), the inverse shift scan.
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 from boxmunge.bind_sources import BindSourceError, read_record
@@ -74,6 +75,32 @@ def _project_state(paths: BoxPaths, p: str, r: Report) -> None:
         r.refusals.append(f"{p}: {e}")
 
 
+def _interrupted_recovery() -> str:
+    """Match the shim's refusal: an active/elapsed timer alone proves nothing."""
+    try:
+        timer = subprocess.run(
+            ["systemctl", "show", "-p", "NextElapseUSecRealtime,NextElapseUSecMonotonic",
+             "boxmunge-health.timer"], capture_output=True, text=True, timeout=5, check=False)
+        props = dict(line.split("=", 1) for line in timer.stdout.splitlines() if "=" in line)
+        scheduled = timer.returncode == 0 and any(
+            props.get(key, "").strip() not in ("", "0", "infinity", "n/a")
+            for key in ("NextElapseUSecRealtime", "NextElapseUSecMonotonic"))
+        if not scheduled and timer.returncode == 0:
+            service = subprocess.run(
+                ["systemctl", "show", "-p", "ActiveState", "boxmunge-health.service"],
+                capture_output=True, text=True, timeout=5, check=False)
+            scheduled = service.returncode == 0 and service.stdout.strip() in (
+                "ActiveState=active", "ActiveState=activating", "ActiveState=reloading")
+        if scheduled:
+            return "the health timer's check-probation finishes it within minutes"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return ("the health timer has no confirmed recovery scheduled; a supervisor with sudo "
+            "access (the deploy shell cannot do this) must run: "
+            "sudo systemctl restart boxmunge-health.timer; "
+            "then wait for check-probation to finish")
+
+
 def _lifecycle(paths: BoxPaths, inv: Inventory, r: Report, *, forward: bool) -> None:
     if forward and paths.probation.exists():
         r.refusals.append("an upgrade probation is open; migrate after it ends")
@@ -82,7 +109,7 @@ def _lifecycle(paths: BoxPaths, inv: Inventory, r: Report, *, forward: bool) -> 
                if os.path.lexists(m)]
     if forward and markers:
         r.refusals.append(f"an upgrade or its rollback was interrupted ({', '.join(map(str, markers))}); "
-                          f"the health timer's check-probation finishes it within minutes; "
+                          f"{_interrupted_recovery()}; "
                           f"migrate after that")
     try:
         if forward and not load_config(paths, strict=True).get("backup_remote"):
@@ -192,6 +219,8 @@ def _notes(paths: BoxPaths, inv: Inventory, r: Report, *, forward: bool) -> None
                    f"({carried // 10**6} MB of images, "
                    f"{r.files} files to shift, two daemon restarts, {len(inv.projects)} project "
                    f"starts and smokes)")
+    r.notes.append("during the daemon switch every container, including Caddy, stops; sites "
+                   "will be unreachable (connections refused) for about this window per site")
 
 
 def preflight(paths: BoxPaths, inv: Inventory, *, direction: str, offset: int,

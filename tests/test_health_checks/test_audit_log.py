@@ -7,12 +7,18 @@ from __future__ import annotations
 
 import errno
 import os
+from types import SimpleNamespace
 
 import pytest
 
 from boxmunge.api.audit_seal import seal
 from boxmunge.health_checks.audit_log import check_audit_log
 from tests.api.fake_attr import install
+
+
+@pytest.fixture(autouse=True)
+def enough_log_space(monkeypatch):
+    monkeypatch.setattr(os, "fstatvfs", lambda _: SimpleNamespace(f_bavail=1000000, f_frsize=4096, f_blocks=2000000))
 
 
 @pytest.fixture
@@ -123,3 +129,19 @@ def test_root_health_leaves_logs_closed_while_a_seal_or_rotation_runs(paths, att
         os.close(running)
     assert check_audit_log(paths).status == "warn"
     assert not os.path.lexists(paths.audit_logs_closed)
+
+
+def test_low_space_warns(paths, attr, monkeypatch):
+    seal(paths)
+    monkeypatch.setattr(os, "fstatvfs", lambda _: SimpleNamespace(f_bavail=100, f_frsize=4096, f_blocks=2000000))
+    assert "Low free space" in check_audit_log(paths).detail
+
+
+def test_recent_large_log_warns(paths, attr):
+    import json
+    from datetime import datetime, timezone
+    timestamp = datetime.now(timezone.utc).isoformat()
+    paths.audit_log.write_text((json.dumps({"ts": timestamp, "message": "x" * 2000}) + "\n") * 600)
+    seal(paths)
+    result = check_audit_log(paths)
+    assert result.status == "warn" and "Fast action log growth" in result.detail

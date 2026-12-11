@@ -248,3 +248,14 @@ def test_real_cdn_ranges_are_accepted() -> None:
     ranges = ["173.245.48.0/20", "103.21.244.0/22", "104.16.0.0/13", "172.64.0.0/13",
               "2400:cb00::/32", "2606:4700::/32", "2a06:98c0::/29", "2c0f:f248::/32"]
     assert cdn_problem({"trusted_proxies": ranges, "client_ip_header": "CF-Connecting-IP"}) is None
+
+
+def test_gate_on_a_cdn_trusted_box_forwards_the_resolved_client_address(box):
+    from boxmunge.ui_caddy import generate
+    _config(box, cdn=CDN)
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    assert "trusted_proxies_strict" in box.caddyfile.read_text()
+    assert "client_ip_headers X-Client-IP" in box.caddyfile.read_text()
+    site = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64, {})
+    assert site.count("header_up X-Real-IP {client_ip}") == 3
+    assert "header_up X-Real-IP {remote_host}" not in site

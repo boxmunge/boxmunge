@@ -14,14 +14,14 @@ import sys
 import pytest
 
 from boxmunge import caddy_runtime_log, cli
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.paths import BoxPaths
 from boxmunge.tls_log import CUT, TEXT_MAX, WITHHELD
 from tests.api.fakes import StubHost, make_invoker
 from tests.test_domain_index import deploy
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 
 
 def _line(ts: int, logger: str, msg: str, **fields) -> str:

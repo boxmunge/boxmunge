@@ -1,0 +1,464 @@
+# SPDX-License-Identifier: Apache-2.0
+import copy
+import os
+from dataclasses import replace
+
+import pytest
+
+from boxmunge.api.audit import AuditError
+from boxmunge.api.result import ActionError
+from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.plugin_lifecycle import InstallFailed, PluginManager
+from boxmunge.plugin_manifest import validate
+from boxmunge.plugin_overlay import generate
+from boxmunge.plugin_store import PluginStore
+from boxmunge.supply_chain.verify import Identity
+from tests.userns_helpers import ready_box
+
+IDENTITY = Identity("https://issuer.example.com", "^publisher$", "registry.example.com/plugins/dashboard")
+BLOCK = {'name': 'dashboard', 'api': '>=1.0,<2.0', 'role': 'ui', 'routes': {'host': 'ui'}, 'grant': {'operate': ['myapp']}}
+IMAGE = "registry.example.com/plugins/dashboard@sha256:" + "a" * 64
+
+
+class Backend:
+    def __init__(self):
+        self.calls, self.fail, self.block = [], None, copy.deepcopy(BLOCK)
+
+    def _call(self, step):
+        self.calls.append(step)
+        if self.fail == step:
+            raise OSError("injected " + step)
+
+    def artifact(self, *args):
+        self._call("artifact")
+        return {"image": IMAGE, "manifest": {"project": "dashboard", "plugin": self.block}}
+
+    def default_host(self, _):
+        return "ui.example.com"
+
+    def image_present(self, image):
+        # Heal's record check; deliberately not in `calls`, which lists lifecycle steps.
+        return image not in getattr(self, "missing_images", ())
+
+    def preflight(self, host):
+        self._call("preflight")
+
+    def check_provision(self, name, entry, manifest):
+        self._call("check_provision")
+
+    def provision(self, name, entry, manifest):
+        self._call("provision")
+        assert entry["phase"] == "installing" or entry["phase"] == "active"
+
+    def activate(self, name, entry, entries):
+        self._call("activate")
+
+    def refresh(self, name, entry):
+        self._call("refresh")
+
+    def reroute(self, entries):
+        self._call("reroute")
+
+    def withdraw(self, name, entry, entries):
+        assert entry["phase"] == "failed"
+        self._call("withdraw")
+
+    def remove(self, name, entry, entries):
+        assert entry["phase"] == "removing"
+        self._call("remove")
+
+
+@pytest.fixture
+def manager(paths, monkeypatch):
+    ready_box(paths, monkeypatch)
+    paths.audit_log.touch()
+    return PluginManager(paths, Backend(), store=PluginStore(paths, owner=os.getuid()))
+
+
+def install(manager, **kwargs):
+    kwargs.setdefault("confirm_operate", True)
+    return manager.install("registry.example.com/plugins/dashboard", "1.2.3", IDENTITY, **kwargs)
+
+
+def test_install_grant_change_remove_and_heal(manager):
+    result = install(manager)
+    assert result["uid"] == 62000 and result["phase"] == "active"
+    assert manager.store.get("dashboard").tier_for("myapp").value == "operate"
+    manager.heal()
+    manager.grants("dashboard", observe=["myapp"])
+    assert manager.store.get("dashboard").revision != result["revision"]
+    manager.remove("dashboard")
+    assert not manager.store.entries()
+    assert manager.backend.calls == ["artifact", "preflight", "check_provision", "provision", "activate", "refresh",
+        "provision", "activate", "refresh", "remove"]
+
+
+def test_registered_namespace_project_cannot_be_installed_as_a_plugin(manager, paths, monkeypatch):
+    name = "boxmunge-web"
+    (paths.state / "projects.txt").write_text(name + "\n")
+    validate_project_name(name, paths=paths)
+    manager.backend.block["name"] = name
+    original = manager.backend.artifact
+    def artifact(*args):
+        result = original(*args)
+        result["manifest"]["project"] = name
+        return result
+    monkeypatch.setattr(manager.backend, "artifact", artifact)
+    with pytest.raises(InvalidProjectName, match="reserved"):
+        install(manager)
+    assert manager.backend.calls == ["artifact"]
+    assert manager.store.entries() == {}
+
+
+@pytest.mark.parametrize("operation", ["grants", "remove", "storage", "network", "overlay"])
+def test_plugin_operations_do_not_grandfather_registered_project_names(manager, paths, operation):
+    from boxmunge.plugin_overlay import ingress_network
+    from boxmunge.plugin_storage import name as volume_name
+    name = "boxmunge-web"
+    (paths.state / "projects.txt").write_text(name + "\n")
+    validate_project_name(name, paths=paths)
+    calls = {"grants": lambda: manager.grants(name, observe=["myapp"]),
+             "remove": lambda: manager.remove(name), "storage": lambda: volume_name(name),
+             "network": lambda: ingress_network(name),
+             "overlay": lambda: generate(name, IMAGE, 62000, 227536)}
+    with pytest.raises(InvalidProjectName, match="reserved"):
+        calls[operation]()
+    assert manager.backend.calls == []
+    assert not manager.store.path.exists()
+
+
+@pytest.mark.parametrize("step", ["artifact", "preflight", "check_provision", "provision", "activate", "refresh"])
+def test_failed_install_never_leaves_an_active_grant(manager, step):
+    manager.backend.fail = step
+    with pytest.raises((OSError, ValueError), match="injected") as failed:
+        install(manager)
+    if "dashboard" in manager.store.entries():
+        assert manager.store.entries()["dashboard"]["phase"] == "failed"
+        # The message says what stays and how to go on.
+        assert isinstance(failed.value, InstallFailed) and isinstance(failed.value.__cause__, OSError)
+        assert str(failed.value).startswith(f"injected {step}. Plugin dashboard stays registered as failed")
+        assert "plugin install again" in str(failed.value) and "plugin remove dashboard" in str(failed.value)
+        with pytest.raises(ActionError, match="not active"):
+            manager.store.get("dashboard")
+    else:
+        assert type(failed.value) is OSError
+    manager.backend.fail = None
+    assert install(manager)["phase"] == "active"
+
+
+def test_audit_failure_happens_before_config_or_docker_changes(manager):
+    def fail(*args):
+        raise AuditError("audit disk full")
+    manager.audit.append = fail
+    with pytest.raises(AuditError):
+        install(manager)
+    assert not manager.backend.calls and not manager.store.path.exists()
+
+
+def test_failed_remove_revokes_first_and_can_be_retried(manager):
+    install(manager)
+    manager.backend.fail = "remove"
+    with pytest.raises(OSError):
+        manager.remove("dashboard")
+    assert manager.store.entries()["dashboard"]["phase"] == "removing"
+    with pytest.raises(ActionError):
+        manager.store.get("dashboard")
+    manager.backend.fail = None
+    manager.remove("dashboard")
+    assert manager.store.entries() == {}
+
+
+def test_all_projects_requires_explicit_operator_confirmation(manager):
+    manager.backend.block["grant"] = {"operate": "all"}
+    with pytest.raises(ValueError, match="confirm-all-projects"):
+        install(manager)
+    assert not manager.store.entries()
+    assert install(manager, confirm_all=True)["all"] == "operate"
+
+
+def test_upgrade_cannot_change_the_publisher_pin(manager):
+    install(manager)
+    with pytest.raises(ValueError, match="publisher differs"):
+        manager.install("registry.example.com/plugins/dashboard", "1.2.4", replace(IDENTITY, subject_regexp="^other$"))
+    assert manager.store.get("dashboard").release["version"] == "1.2.3"
+
+
+@pytest.mark.parametrize("grant", ["govern", "platform", [], None, 1])
+def test_no_plugin_grant_value_can_reach_privileged_actions(grant):
+    block = copy.deepcopy(BLOCK)
+    block["grant"] = grant
+    with pytest.raises(ValueError, match="observe or operate"):
+        validate(block)
+
+
+def test_assistant_cannot_be_upgraded_to_operate(manager):
+    manager.backend.block.update(role="assistant", grant={"observe": ["myapp"]})
+    install(manager)
+    with pytest.raises(ValueError, match="observe only"):
+        manager.grants("dashboard", operate=["myapp"])
+
+
+def test_generated_model_has_one_socket_mount_and_no_project_network():
+    doc = generate("dashboard", IMAGE, 62000, 165536 + 62000)
+    service = doc["services"]["ui"]
+    assert len(service["volumes"]) == 1
+    assert service["volumes"][0]["source"] == "/run/boxmunge/plugins/227536"
+    assert service["user"] == "62000:62000" and service["read_only"]
+    assert service["cap_drop"] == ["ALL"] and "ports" not in service
+    assert doc["networks"]["ingress"]["internal"]
+    assert all("proxy" not in name for name in doc["networks"])
+
+
+def test_probation_refuses_plugin_activation_before_any_host_or_registry_change(manager, paths):
+    from boxmunge.upgrade_state import write_probation
+    write_probation(paths, "0.13.0", "blue")
+    with pytest.raises(ValueError, match="probation"):
+        install(manager)
+    assert manager.backend.calls == []
+    assert not (paths.config / "plugins.yml").exists()
+
+
+@pytest.mark.parametrize("text", ["not JSON", "{}"])
+def test_unreadable_probation_does_not_allow_plugin_activation(manager, paths, text):
+    paths.probation.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    paths.probation.write_text(text)
+    with pytest.raises(ValueError, match="Cannot check upgrade probation"):
+        install(manager)
+    assert manager.backend.calls == []
+
+
+def test_update_keeps_the_operator_tier_and_intersects_scope(manager):
+    install(manager)
+    manager.grants("dashboard", observe=["myapp"])
+    manager.backend.block.update(grant={"operate": ["myapp", "other"]})
+    record = install(manager)
+    assert record["grant"] == {"myapp": "observe"}
+    record = install(manager, accept_requested_grant=True)
+    assert record["grant"] == {"myapp": "operate", "other": "operate"}
+    manager.backend.block.update(grant={"observe": ["other"]})
+    record = install(manager)
+    assert record["grant"] == {"other": "observe"}
+
+
+def test_operate_all_is_confirmed_and_a_named_update_narrows_it(manager):
+    manager.backend.block["grant"] = {"operate": "all"}
+    install(manager, confirm_all=True)
+    with pytest.raises(ValueError, match="confirm-all-projects"):
+        install(manager)
+    assert install(manager, confirm_all=True)["all"] == "operate"
+    manager.backend.block["grant"] = {"operate": ["myapp"]}
+    assert install(manager)["grant"] == {"myapp": "operate"}
+
+
+def test_assistant_role_change_narrows_the_kept_grant(manager):
+    install(manager)
+    manager.backend.block.update(role="assistant", grant={"observe": ["myapp"]})
+    assert install(manager)["grant"] == {"myapp": "observe"}
+
+
+def test_first_operate_install_prints_grant_and_requires_confirmation(manager, capsys):
+    with pytest.raises(ValueError, match="not confirmed"):
+        install(manager, confirm_operate=False)
+    assert "myapp: operate" in capsys.readouterr().out
+    assert not manager.store.entries()
+    assert "provision" not in manager.backend.calls
+
+
+def test_preconditions_run_before_a_registration_is_published(manager):
+    manager.backend.fail = "check_provision"
+    with pytest.raises(OSError):
+        install(manager)
+    assert not manager.store.entries()
+
+
+def test_heal_reports_inactive_and_busy_plugins_and_continues(manager, paths, monkeypatch):
+    from boxmunge.fileutil import project_lock
+    install(manager)
+    entries = manager.store.entries()
+    entries["inactive"] = {**copy.deepcopy(entries["dashboard"]), "phase": "failed", "host": "inactive.example.com", "uid": 62001}
+    entries["other"] = {**copy.deepcopy(entries["dashboard"]), "host": "other.example.com", "uid": 62002}
+    manager.store.write(entries)
+    calls = []
+    monkeypatch.setattr(manager.backend, "provision", lambda name, *args: calls.append(name))
+    with project_lock("dashboard", paths):
+        problems = manager.heal()
+    assert len(problems) == 2 and calls == ["other"]
+    assert any("inactive is failed" in problem for problem in problems)
+    assert any("dashboard" in problem for problem in problems)
+
+
+def test_refused_remove_keeps_revoked_registration_and_reports_failure(manager, paths, capsys):
+    install(manager)
+    manager.backend.fail = "remove"
+    with pytest.raises(OSError, match="injected remove"):
+        manager.remove("dashboard")
+    assert manager.store.entries()["dashboard"]["phase"] == "removing"
+    with pytest.raises(ActionError, match="not active"):
+        manager.store.get("dashboard")
+    assert "running container are gone" not in capsys.readouterr().out
+
+
+def test_data_limit_defaults_and_survives_update_unless_operator_changes_it(manager):
+    assert install(manager)["data_limit_bytes"] == 256 * 1024**2
+    assert install(manager, data_limit_bytes=512 * 1024**2)["data_limit_bytes"] == 512 * 1024**2
+    assert install(manager)["data_limit_bytes"] == 512 * 1024**2
+    with pytest.raises(ValueError, match="data limit"):
+        install(manager, data_limit_bytes=1)
+
+
+def test_remove_retains_data_by_default_and_only_passes_purge_explicitly(manager):
+    install(manager)
+    observed = []
+    manager.backend.remove = lambda name, entry, entries, **kwargs: observed.append(kwargs)
+    manager.remove("dashboard")
+    install(manager)
+    manager.remove("dashboard", purge=True)
+    assert observed == [{}, {"purge": True}]
+
+
+def test_security_view_is_explicit_kept_on_update_and_can_be_revoked(manager, monkeypatch, capsys):
+    from boxmunge.commands import plugin_cmd
+    install(manager)
+    assert not manager.store.get("dashboard").security_view
+    install(manager, security_view=True)
+    assert manager.store.get("dashboard").security_view
+    install(manager)
+    assert manager.store.get("dashboard").security_view
+    monkeypatch.setattr(plugin_cmd, "PluginStore", lambda paths: manager.store)
+    plugin_cmd.run(["list"], manager.paths)
+    assert "security_view" in capsys.readouterr().out
+    manager.grants("dashboard", observe=["myapp"], security_view=False)
+    assert not manager.store.get("dashboard").security_view
+
+
+def test_install_reserves_name_atomically_with_its_provision_check(manager):
+    import fcntl
+    from boxmunge.lock_file import LockFile
+    checks = []
+    original_check, original_write = manager.backend.check_provision, manager.store.write
+    def assert_locked(stage):
+        with LockFile(manager.paths.state / ".registry.lock") as contender:
+            assert not contender.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB), stage
+        checks.append(stage)
+    def check(*args):
+        assert_locked("provision check")
+        original_check(*args)
+    def write(entries):
+        if entries.get("dashboard", {}).get("phase") == "installing":
+            assert_locked("installing registration")
+        original_write(entries)
+    manager.backend.check_provision = check
+    manager.store.write = write
+    assert install(manager)["phase"] == "active"
+    assert checks == ["provision check", "installing registration"]
+
+
+def test_soak_keeps_plugin_heal_and_remove_available(manager):
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+    from tests.userns_helpers import S
+    install(manager)
+    save_journal(manager.paths, Journal(FORWARD, "applied", S,
+                                       applied_at="2026-12-10T00:00:00+00:00"))
+    assert manager.heal() == []
+    manager.remove("dashboard")
+    assert not manager.store.entries()
+
+
+@pytest.mark.parametrize("withdraw_fails", [False, True])
+def test_failed_activation_is_stopped_and_unrouted_and_says_so(manager, withdraw_fails):
+    manager.backend.fail = "activate"
+    if withdraw_fails:
+        def withdraw(*args):
+            raise ValueError("Docker compose failed.")
+        manager.backend.withdraw = withdraw
+    with pytest.raises(InstallFailed) as failed:
+        install(manager)
+    message = str(failed.value)
+    assert manager.store.entries()["dashboard"]["phase"] == "failed"
+    assert "Its UID, project files and data volume are kept" in message
+    if withdraw_fails:
+        assert "stopping it failed too (ValueError: Docker compose failed)" in message
+        assert "may still reach it" in message
+    else:
+        assert manager.backend.calls[-1] == "withdraw"
+        assert "its container is stopped and its UI host answers 503" in message
+
+
+def test_failure_messages_end_with_one_full_stop(manager):
+    def fail(*args):
+        raise OSError("disk full.")
+    manager.backend.activate = fail
+    with pytest.raises(InstallFailed) as failed:
+        install(manager)
+    message = str(failed.value)
+    assert message.startswith("disk full. Plugin dashboard") and message.endswith(").")
+    assert ".." not in message
+
+
+def test_a_failure_after_auth_setup_says_to_retry_without_auth_host(manager):
+    manager.backend.fail = "provision"
+    with pytest.raises(InstallFailed) as failed:
+        install(manager, before_changes=lambda: None)
+    assert str(failed.value).endswith("a retried plugin install must not pass --auth-host.")
+    manager.backend.fail = "provision"
+    with pytest.raises(InstallFailed) as again:
+        install(manager)
+    assert "--auth-host" not in str(again.value)
+
+
+def test_an_interrupted_install_is_still_stopped_and_unrouted(manager):
+    def interrupt(*args):
+        raise KeyboardInterrupt
+    manager.backend.activate = interrupt
+    with pytest.raises(KeyboardInterrupt):
+        install(manager)
+    assert manager.backend.calls[-1] == "withdraw"
+    assert manager.store.entries()["dashboard"]["phase"] == "failed"
+
+
+def test_remove_signs_out_every_session_on_the_plugin_host(manager, paths):
+    from boxmunge.api.sessions import Sessions
+    install(manager)
+    sessions = Sessions(paths, b"k" * 32, credential_active=lambda _: True)
+    mine = sessions.exchange(sessions.issue_code("cred", "ui.example.com", "0" * 64), "ui.example.com", "0" * 64)
+    other = sessions.exchange(sessions.issue_code("cred", "other.example.com", "0" * 64), "other.example.com", "0" * 64)
+    pending = sessions.issue_code("cred", "ui.example.com", "0" * 64)
+    manager.remove("dashboard")
+    hosts = [record["host"] for record in sessions._read()["sessions"].values()]
+    assert hosts == ["other.example.com"]
+    with pytest.raises(Exception):
+        sessions.touch(mine, "ui.example.com")
+    with pytest.raises(Exception):
+        sessions.exchange(pending, "ui.example.com", "0" * 64)
+    assert sessions.touch(other, "other.example.com")
+
+
+def test_heal_writes_the_ui_sites_even_when_every_active_plugin_fails(manager):
+    install(manager)
+    manager.backend.fail = "activate"
+    manager.heal()
+    assert manager.backend.calls[-2:] == ["activate", "reroute"]
+
+
+def test_heal_of_an_active_and_a_failed_plugin_keeps_the_held_site(manager, paths):
+    install(manager)
+    entries = manager.store.entries()
+    entries["broken"] = {**entries["dashboard"], "uid": 62001, "host": "broken.example.com", "phase": "failed"}
+    manager.store.write(entries)
+    seen = []
+    manager.backend.activate = lambda name, entry, routing: seen.append(
+        {n: e["phase"] for n, e in routing.items()})
+    manager.heal()
+    # The active plugin's activation writes the sites with the failed one held, not routed.
+    assert seen == [{"dashboard": "active", "broken": "failed"}]
+
+
+def test_an_interrupt_names_why_the_plugin_could_not_be_stopped(manager, capsys):
+    def interrupt(*args):
+        raise KeyboardInterrupt
+    def stuck(*args):
+        raise ValueError("docker is down")
+    manager.backend.activate, manager.backend.withdraw = interrupt, stuck
+    with pytest.raises(KeyboardInterrupt):
+        install(manager)
+    assert "could not be stopped after the interruption (ValueError: docker is down)" in capsys.readouterr().err

@@ -24,7 +24,7 @@ from boxmunge.api.server import ApiApp, ServerError, UnixHTTPServer, prepare_soc
 from tests.api.fakes import make_invoker, registry_results
 from tests.api.unix_http import call, raw_exchange, serving
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 OBSERVE_ONLY = frozenset({Tier.OBSERVE})
 
 
@@ -56,7 +56,7 @@ def test_catalog(served) -> None:
     data = body["data"]
     assert (data["principal"], data["mode"]) == ("plugin:webui", "dev")
     assert {entry["tier"] for entry in data["actions"]} == {"observe"}
-    assert set(data["actions"][0]) == {"name", "tier", "summary", "params", "result", "job"}
+    assert set(data["actions"][0]) == {"name", "tier", "summary", "params", "result", "job", "risk"}
 
 
 def test_invoke(served) -> None:
@@ -92,9 +92,9 @@ def test_job_route(served, fixture_paths) -> None:
     ("POST", "/v1/actions/nope.nope", {"params": {}}, 404, "not_found"),
     ("POST", "/v1/actions/project.get", {"params": {"project": "shop\n"}}, 422,
      "invalid_params"),
-    ("GET", "/v1/events", None, 404, "not_found"),
+    ("GET", "/v1/events/missing", None, 404, "not_found"),
     ("GET", "/v1/jobs/01JAAAAAAAAAAAAAAAAAAAAAA1/events", None, 404, "not_found"),
-    ("POST", "/v1/approvals", {"action": "project.rollback"}, 404, "not_found"),
+    ("POST", "/v1/approvals", {"action": "project.rollback"}, 503, "unavailable"),
     ("DELETE", "/v1/actions/status.get", None, 404, "not_found"),
 ])
 def test_errors_are_json_envelopes(served, method, path, body, status, code) -> None:
@@ -150,6 +150,45 @@ def test_bad_framing_is_refused_and_the_server_carries_on(
     assert got_status == status and message in got["error"]["message"]
     assert got["api_version"] == "1.0"
     assert call(served, "GET", "/v1/actions")[0] == 200
+
+
+@pytest.mark.parametrize("client_eof", [True, False], ids=["client-eof", "watchdog"])
+@pytest.mark.parametrize("request_bytes,status", [
+    (b"GET /v1/actions HTTP/1.1\r\n", 400),
+    (b"GET /v1/actions HTTP/1.1\r\nHost:", 400),
+    (b"GET /v1/actions HTTP/1.1\r\nHost: x\r\n", 400),
+    # The received bytes are valid JSON; only the length proves it is incomplete.
+    (b"POST /v1/actions/status.get HTTP/1.1\r\nHost: x\r\n"
+     b"Content-Length: 100\r\n\r\n{\"params\": {}}", 408),
+])
+def test_incomplete_requests_never_reach_the_app(
+        served, fixture_app, monkeypatch, client_eof, request_bytes, status) -> None:
+    monkeypatch.setattr(server_module, "REQUEST_TIMEOUT", 0.3)
+    monkeypatch.setattr(server_module._RequestHandler, "timeout", 5)
+    calls = []
+    handle = fixture_app.handle_connection
+
+    def record(*args):
+        calls.append(args)
+        return handle(*args)
+
+    monkeypatch.setattr(fixture_app, "handle_connection", record)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(str(served))
+        sock.sendall(request_bytes)
+        if client_eof:
+            sock.shutdown(socket.SHUT_WR)
+        chunks = []
+        while chunk := sock.recv(65536):
+            chunks.append(chunk)
+    head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+    assert int(head.split(b" ", 2)[1]) == status
+    assert b"Connection: close" in head
+    assert json.loads(body)["ok"] is False
+    assert calls == []
+    assert call(served, "GET", "/v1/actions")[0] == 200
+    assert call(served, "POST", "/v1/actions/status.get", {"params": {}})[0] == 200
 
 
 SMUGGLED = b"GET /v1/actions HTTP/1.1\r\nHost: x\r\n\r\n"
@@ -355,7 +394,7 @@ def test_a_handler_bug_is_a_500_and_the_server_carries_on(paths, sock_path) -> N
     with serving(app, sock_path):
         status, body = call(sock_path, "POST", "/v1/actions/test.boom", {"params": {}})
         assert status == 500 and body["error"]["code"] == "failed"
-        assert "internal error: RuntimeError: kaboom" in body["error"]["message"]
+        assert body["error"]["message"] == "The request could not be completed. Inspect the operational log over SSH."
         assert call(sock_path, "POST", "/v1/actions/test.fine", {"params": {}})[0] == 200
     assert "internal error serving POST /v1/actions/test.boom" in paths.log_file.read_text()
 
@@ -415,3 +454,32 @@ def test_drain_fails_loudly_when_a_request_will_not_finish(fixture_app, sock_pat
     server.server_close()
     stuck.close()
     _peer.close()
+
+
+def test_keep_alive_connection_has_a_request_rate_limit(served):
+    from tests.api.unix_http import UnixHTTPConnection
+    client = UnixHTTPConnection(served)
+    try:
+        statuses = []
+        for _ in range(40):
+            client.request("GET", "/v1/actions")
+            response = client.getresponse()
+            statuses.append(response.status)
+            response.read()
+            if response.status == 429:
+                break
+        assert statuses[-1] == 429 and len(statuses) == 31
+        other = UnixHTTPConnection(served)
+        try:
+            other.request("GET", "/v1/actions")
+            assert other.getresponse().status == 200
+        finally:
+            other.close()
+    finally:
+        client.close()
+
+
+def test_unparseable_targets_receive_the_fixed_error_response(fixture_app):
+    status, body = fixture_app.handle("GET", "http://[invalid", None)
+    assert status == 500
+    assert body["error"]["message"] == "The request could not be completed. Inspect the operational log over SSH."

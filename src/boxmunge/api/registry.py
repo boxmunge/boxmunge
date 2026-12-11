@@ -21,8 +21,9 @@ from typing import Any, Callable
 
 from boxmunge.api.context import ActionContext
 from boxmunge.api.param_tiers import tier_rule_problem
-from boxmunge.api.principal import Principal, Tier, refusal, supervisor_refusal
+from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supervisor_refusal
 from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.risk import Risk
 from boxmunge.api.schema import SchemaDefinitionError, check_schema, keyword_values
 
 ACTION_NAME_RE = re.compile(r"[a-z][a-z_]*\.[a-z][a-z_]*")
@@ -53,6 +54,17 @@ class Action:
     # already running as deploy.
     supervisor_only: bool = False
     param_check: ParamCheck | None = None
+    # Refuses a call the project's recorded state cannot serve: (params, paths) -> why, or None.
+    state_check: Callable[[dict[str, Any], Any], str | None] | None = None
+    resolve: Callable[[dict[str, Any], Any], dict[str, Any]] | None = None
+    risk: Risk | Callable[[dict[str, Any], Any], Risk] = Risk.HIGH
+    kinds: frozenset[PrincipalKind] | None = None
+
+    def risk_level(self, params, paths) -> Risk:
+        value = self.risk(params, paths) if callable(self.risk) else self.risk
+        if not isinstance(value, Risk):
+            raise ValueError("Action risk definition is invalid; inspect the apid log.")
+        return value
 
     def catalog_entry(self) -> dict[str, Any]:
         """The public description a caller sees in GET /v1/actions."""
@@ -63,6 +75,7 @@ class Action:
             "params": self.params,
             "result": self.result,
             "job": self.job,
+            "risk": self.risk.value if isinstance(self.risk, Risk) else "high",
         }
 
 
@@ -82,6 +95,10 @@ class Registry:
             raise RegistryError(f"{name}: registered twice")
         if not isinstance(action.tier, Tier):
             raise RegistryError(f"{name}: tier must be a Tier")
+        if not isinstance(action.risk, Risk) and not callable(action.risk):
+            raise RegistryError(f"{name}: risk must be a Risk")
+        if action.kinds is not None and (not action.kinds or any(not isinstance(k, PrincipalKind) for k in action.kinds)):
+            raise RegistryError(f"{name}: kinds must contain principal kinds")
         if not action.summary.strip():
             raise RegistryError(f"{name}: summary is empty")
         for label, schema in (("params", action.params), ("result", action.result)):
@@ -129,5 +146,6 @@ class Registry:
         return tuple(
             a for a in self.actions()
             if refusal(principal, a.tier, agent_allowed=a.agent_allowed) is None
+            and (a.kinds is None or principal.kind in a.kinds)
             and not (a.supervisor_only and supervisor_refusal(principal, a.name, {}))
         )

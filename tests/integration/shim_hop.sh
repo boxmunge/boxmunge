@@ -21,8 +21,9 @@
 #            one by hand and act on it (the floor check, the venv install, the
 #            shim install, deploy's sudo rule as the new shim writes it, and
 #            the version record) and runs bootstrap/systemd-units.sh.
-#            Then the installed shim must work, and deploy's rule must be the
-#            new shim's. `rollback` is `ok` whose `upgrade --apply` fails
+#            Then the shim left in place (after `fail`, the old one, which
+#            puts itself back) must work, and after `ok` deploy's rule must
+#            be the new shim's. `rollback` is `ok` whose `upgrade --apply` fails
 #            after the swap: the old shim rolls back, and must put the
 #            previous release's units back.
 # Network, signing, pip, systemctl and the venvs are stubbed: a venv is the
@@ -30,17 +31,21 @@
 # systemctl record their calls. Each release is served from /rel/v<version>/,
 # with upgrade-notes.json (no release in it is breaking, so no readiness
 # check runs) listed in its SHA256SUMS. The systemd units live in /tmp/units:
-# the box starts with the units of the previous release, this tree's minus
-# the ones 0.12 added, plus the timers 0.12 retired. visudo is the real one
-# (the image has sudo): every rule a shim writes must pass it.
+# the box starts with the units of 0.12.8, this tree's minus the ones 0.13
+# added (0.13 retires none). At the floor the box is already remapped (its
+# userns journal reads forward committed), so the 0.12.8 shim's userns bridge
+# step finds nothing to migrate and needs no off-site backup acknowledgement.
+# visudo is the real one (the image has sudo): every rule a shim writes must
+# pass it.
 # shellcheck disable=SC2016  # stub bodies are literal bash
 set -uo pipefail
 MODE="$1" OLD="$2" WAS="$3"
 NEW="$(/relvenv/bin/pip show boxmunge-server | sed -n 's/^Version: //p')"
 BRIDGE="$(/relvenv/bin/python -c 'from boxmunge.upgrade_floor import BRIDGE_RELEASE; print(BRIDGE_RELEASE)')"
 NEXT=99.0.0  # a release that does not exist
-# One below the first release that migrates the Docker daemon, so `run` gets
-# as far as the download; `run $NEXT` is deferred by the bridge instead.
+# One below the first release that migrates the Docker daemon, so `run` on a
+# box a failed hop left on the floor gets as far as the download; `run $NEXT`
+# is a release the bridge's userns step applies to.
 NEXT_BELOW=0.12.99
 R=/opt/boxmunge
 mkdir -p /stub/bin /rel /mockvenv/bin
@@ -77,7 +82,13 @@ case "$1 ${2:-}" in
         echo "$rel+abc1234" > /opt/boxmunge/config/version ;;
     "stash create") n="boxmunge-stash-$(date -u +%Y-%m-%dT%H%M%S).tar.gz"
         tar czf "/opt/boxmunge/stashes/$n" -T /dev/null; chmod 0600 "/opt/boxmunge/stashes/$n"
-        echo "Stash created: $n" ;;
+        echo "Stash created: $n"
+        echo "Stash digest: $(stat -c %s "/opt/boxmunge/stashes/$n") $(sha256sum "/opt/boxmunge/stashes/$n" | cut -d" " -f1)" ;;
+    # The real command answers 3 (no acknowledgement needed) on a remapped
+    # box, 0 on one with no off-site backup. Nothing else of userns may run.
+    "userns offsite-needed") grep -q "\"phase\": \"committed\"" /opt/boxmunge/upgrade-root/userns-migration.json 2>/dev/null \
+            && exit 3; exit 0 ;;
+    "userns "*) echo "shim_hop: unexpected boxmunge-server $*" >&2; exit 1 ;;
     "health --json") echo "{\"healthy\": true, \"exit_code\": 0, \"checks\": [{\"name\": \"docker\", \"status\": \"ok\", \"detail\": \"\"}]}" ;;
 esac; exit 0'
 # The blocklist is written as every release since 0.6.3 writes it.
@@ -120,23 +131,35 @@ release() {
     touch "$d/SHA256SUMS.sig" "$d/SHA256SUMS.cert"
 }
 I=/bundle/boxmunge/install.sh
+# found <what> <command...>: the command's output, which must not be empty,
+# or the fixture stops: a stand-in install.sh missing one of these steps of
+# the real one would fail later, far from here.
+found() {
+    local what="$1" out
+    shift
+    if ! out="$("$@")" || [[ -z "$out" ]]; then
+        echo "shim_hop: install.sh's $what was not found" >&2
+        exit 2
+    fi
+    printf '%s\n' "$out"
+}
 case "$MODE" in
     floor) printf '#!/usr/bin/env bash\ntouch /tmp/install-sh-ran\n' > /tmp/install.sh
            printf '#!/usr/bin/env bash\nexit 0\n' > /tmp/install-bridge.sh
            release "$BRIDGE" "/t/old_shims/boxmunge-upgrade-v$BRIDGE" /tmp/install-bridge.sh ;;
     fail) printf '#!/usr/bin/env bash\necho "apt-get update failed (simulated)"; exit 100\n' > /tmp/install.sh ;;
     ok|rollback) { printf '#!/usr/bin/env bash\nset -e\nSCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"\nBOXMUNGE_ROOT=/opt/boxmunge\n'
-          sed -n '/^FROM_UPGRADE_SHIM=0$/,/^fi$/p' "$I"
-          grep -F 'bootstrap/upgrade-floor.sh"' "$I"
-          sed -n '/^if \[\[ "${FROM_UPGRADE_SHIM}" -eq 0 \]\]; then$/,/^fi$/p' "$I"
-          grep -F 'bootstrap/install-shim.sh"' "$I"
+          found "FROM_UPGRADE_SHIM default" sed -n '/^FROM_UPGRADE_SHIM=0$/,/^fi$/p' "$I"
+          found "upgrade-floor.sh call" grep -F 'bootstrap/upgrade-floor.sh"' "$I"
+          found "fresh-install block" sed -n '/^if \[\[ "${FROM_UPGRADE_SHIM}" -eq 0 \]\]; then$/,/^fi$/p' "$I"
+          found "install-shim.sh call" grep -F 'bootstrap/install-shim.sh"' "$I"
           echo 'cp "$BOXMUNGE_SUDOERS_FILE" /tmp/sudoers-before-install-sh'
-          grep -Fx '"${BOXMUNGE_ROOT}/bin/boxmunge-upgrade" install-sudoers' "$I"
-          sed -n '/^INSTALLED_VERSION=/,/^fi$/p' "$I"
+          found "install-sudoers call" grep -Fx '"${BOXMUNGE_ROOT}/bin/boxmunge-upgrade" install-sudoers' "$I"
+          found "version record" sed -n '/^INSTALLED_VERSION=/,/^fi$/p' "$I"
           # The release's units, by the real bootstrap/systemd-units.sh, as
           # install.sh runs it: it records the units of both slots. The
           # systemctl calls read afterwards are those from the swap on.
-          grep -A1 '^BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_SLOT_UNITS=' "$I"
+          found "systemd-units.sh call" grep -F -A1 '(export BOXMUNGE_ROOT; BOXMUNGE_SLOT_UNITS=' "$I"
           echo ': > /tmp/systemctl.log'
           echo 'ls "$BOXMUNGE_SYSTEMD_DIR" | sort | paste -sd, - > /tmp/units-after-install-sh'
         } > /tmp/install.sh ;;
@@ -145,9 +168,8 @@ esac
 release "$NEW" /bundle/boxmunge/scripts/boxmunge-upgrade /tmp/install.sh
 
 # The box: <installed> live in slot a, with the old shim, and the deploy
-# user every box has. <installed> predates state/jobs/, so the new shim makes
-# its gate (deploy's) on first use. Releases before 0.10.1 kept docs/ as a
-# plain directory.
+# user every box has. At the floor, install made the jobs gate (deploy's) and
+# the box is remapped. Releases before 0.10.1 kept docs/ as a plain directory.
 useradd -m -s /bin/bash deploy
 mkdir -p "$R"/{upgrade-state,bin,state/deploy,config,projects,caddy/sites,env-a/boxmunge-docs}
 install -d -m 0770 "$R/stashes"
@@ -163,14 +185,25 @@ case "$WAS" in
     *) cp -R "$R/env-a/boxmunge-docs" "$R/.docs.seed"; ln -s .docs.seed "$R/docs" ;;
 esac
 install -m 0755 "$OLD" "$R/bin/boxmunge-upgrade"
+if [[ "$MODE" != floor ]]; then
+    install -d -m 0750 -o deploy -g deploy "$R/state/jobs" "$R/state/jobs/queue"
+    install -m 0660 -o deploy -g deploy /dev/null "$R/state/jobs/gate.lock"
+    install -d -m 0700 "$R/upgrade-root"
+    printf '{"version": 1, "direction": "forward", "phase": "committed", "offset": 100000, "items": {}}\n' \
+        > "$R/upgrade-root/userns-migration.json"
+    chmod 0600 "$R/upgrade-root/userns-migration.json"
+fi
 export PATH="/stub/bin:$PATH" BOXMUNGE_SUDOERS_FILE=/tmp/sudoers-boxmunge BOXMUNGE_SYSTEMD_DIR=/tmp/units
 mkdir -p "$BOXMUNGE_SYSTEMD_DIR"
 cp /bundle/boxmunge/systemd/boxmunge-* "$BOXMUNGE_SYSTEMD_DIR/"
-rm "$BOXMUNGE_SYSTEMD_DIR"/boxmunge-{maintenance,kev-watch,audit-rotate,docker-patch,log-retention}.{timer,service} "$BOXMUNGE_SYSTEMD_DIR/boxmunge-autofix.service" \
-    "$BOXMUNGE_SYSTEMD_DIR"/boxmunge-jobs.{path,service}
-for t in cve-scan container-update; do
-    printf '[Timer]\nOnCalendar=daily\nUnit=boxmunge-%s.service\n' "$t" > "$BOXMUNGE_SYSTEMD_DIR/boxmunge-$t.timer"
-done
+# These belong to 0.13, not the 0.12.8 the hop starts on.
+rm "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-apid* "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-app-admin.service \
+    "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-gate.service "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-userns-commit.{service,timer}
+# A pre-existing socket must survive even though the floor shim's snapshot
+# knows only service, timer and path files. The installer must complete that snapshot.
+if [[ "${MODE}" == rollback ]]; then
+    printf '[Socket]\nListenStream=/run/boxmunge-legacy.sock\n' > "${BOXMUNGE_SYSTEMD_DIR}/boxmunge-legacy.socket"
+fi
 units() { ls "$BOXMUNGE_SYSTEMD_DIR" | sort | paste -sd, -; }
 echo "UNITS_BEFORE=$(units)"
 
@@ -214,7 +247,7 @@ else
         # shellcheck disable=SC2086  # word-split the subcommand on purpose
         rc="$(shim /tmp/cmd.log $c)"
         name="${c%% *}"
-        [[ "$c" != "run $NEXT "* ]] || name=run-bridge
+        [[ "$c" != "run $NEXT "* ]] || name=run-next
         echo "CMD $name rc=$rc :: $(tr '\n' ' ' < /tmp/cmd.log | cut -c1-2000)"
     done
     # After the new shim's own commands: the units and the jobs gate as they

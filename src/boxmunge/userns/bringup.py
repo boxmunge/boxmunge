@@ -27,7 +27,7 @@ from boxmunge.compose_guard import (
     ComposeRefused, check_kept_files, compose_up_checked, compose_up_platform,
 )
 from boxmunge.data_helper import HELPER_IMAGE
-from boxmunge.docker import caddy_reload, compose_project_filter
+from boxmunge.docker import ReservedHostSites, caddy_reload, compose_project_filter
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.cve.quarantine import QuarantineError
@@ -197,7 +197,23 @@ def _platform(paths: BoxPaths, behind_page: list[str], journal: Journal, prefix:
         if journal.items.get(f"{prefix}:{p}") != "up":
             _maintenance(paths, p)
     compose_up_platform(paths.caddy, list(COMPOSE_FILES), "caddy", build=False)
-    caddy_reload(paths.caddy, paths.state)
+    _set_aside_reserved_host_sites(paths)
+    try:
+        caddy_reload(paths.caddy, paths.state)
+    except ReservedHostSites as e:  # Caddy is up on what it started with; never fail the migration here
+        from boxmunge.caddy_site_guard import report
+        report(paths, "error", f"After the migration started Caddy, its reload was refused: {e}")
+
+
+def _set_aside_reserved_host_sites(paths: BoxPaths) -> None:
+    """Starting Caddy loaded every site file outside caddy_reload_locked's
+    check, and before it started there was no Caddy on this daemon to read
+    them with. So once it runs, its own binary reads them: each file named as
+    serving a reserved host is set aside before the first reload, which then
+    loads the config without it. What cannot be named or checked is reported
+    (log, alert) and the migration goes on: Caddy must come back."""
+    from boxmunge.caddy_site_guard import problems, settle
+    settle(paths, problems(paths), "After the migration started Caddy")
 
 
 def _changed_since_deploy(paths: BoxPaths, projects: list[str], journal: Journal,

@@ -145,3 +145,24 @@ def test_a_rollback_to_a_release_with_a_new_manifest_error_warns(paths, tmp_path
         assert run_rollback("myapp", paths, yes=True) == 0
     assert _head(pdir) == bad
     assert "internal: true but has routes" in capsys.readouterr().out
+
+
+def test_a_git_rollback_to_a_reserved_host_changes_nothing(paths, tmp_path, monkeypatch, capsys) -> None:
+    import json
+    import os
+    from boxmunge import ui_config
+    from boxmunge.commands.rollback import rollback_locked
+    pdir, work = git_project(paths, tmp_path)
+    with staging_docker_off():
+        assert run_deploy("myapp", paths, ref=commit(work, {"VERSION": "B\n"}, "B")) == 0
+    b = _head(pdir)
+    state = read_state(paths.project_deploy_state("myapp"))
+    reader = ui_config.read
+    monkeypatch.setattr(ui_config, "read", lambda p, **kw: reader(p, owner=os.getuid()))
+    (paths.config / "ui.json").write_text(json.dumps({"version": 1, "auth_host": "myapp.example.com"}))
+    with staging_docker_off():
+        assert run_rollback("myapp", paths, yes=True) == 1   # the command, plan first
+        assert rollback_locked("myapp", paths) == 1          # the API's path, without the plan
+    assert capsys.readouterr().err.count("rollback myapp refused: myapp cannot serve myapp.example.com") == 2
+    assert _head(pdir) == b and load_txn(paths, "myapp") is None
+    assert read_state(paths.project_deploy_state("myapp")) == state

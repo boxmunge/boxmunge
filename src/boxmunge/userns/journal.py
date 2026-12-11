@@ -48,6 +48,8 @@ class Journal:
     daemon_json: str | None = None
     daemon_json_owner: list[int] | None = None  # [mode, uid, gid] of the original
     prior_store: dict[str, Any] = field(default_factory=dict)
+    # Persisted before quiesce. containers[].running is the migration-time
+    # baseline for bring-up and the soak; resume retains it via with_running_from.
     inventory: dict[str, Any] = field(default_factory=dict)
     rollback_inventory: dict[str, Any] = field(default_factory=dict)
     items: dict[str, str] = field(default_factory=dict)
@@ -106,6 +108,13 @@ def finish_hint(j: Journal | None, shim: str = "") -> str:
     before a command, for a reader who is not already running one."""
     return _HINTS[state(j)].format(shim=shim, phase=j.phase if j else "",
                                    offset=j.offset if j else 0)
+
+
+def interrupted_remedy(shim: str = "", *, rollback: bool = False) -> str:
+    """The recovery commands shared by health and upgrade readiness."""
+    if rollback:
+        return f"Finish it: {shim}userns-rollback"
+    return f"Resume: {shim}userns-migrate, or roll back: {shim}userns-rollback"
 
 
 _TYPES: dict[str, tuple[type, ...]] = {

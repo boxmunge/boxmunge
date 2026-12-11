@@ -17,6 +17,9 @@ there, the audit log included.
 from __future__ import annotations
 
 import os
+import json
+import time
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from boxmunge.api.audit_seal import (
@@ -69,7 +72,8 @@ def _check(paths: BoxPaths) -> HealthCheck:
     try:
         try:
             if is_append_only(fd):
-                return HealthCheck(NAME, "ok", "append-only")
+                warning = _capacity(fd)
+                return HealthCheck(NAME, "warn", warning) if warning else HealthCheck(NAME, "ok", "append-only")
             unreadable = ""
         except OSError as e:
             unreadable = f" (its attributes cannot be read: {e})"
@@ -86,3 +90,25 @@ def _check(paths: BoxPaths) -> HealthCheck:
                            f"({reason}), so deploy can rewrite the audit log on this host")
     return HealthCheck(NAME, "error", f"{paths.audit_log} is not append-only{unreadable}; "
                        f"{SET_AGAIN}")
+
+
+def _capacity(fd):
+    space = os.fstatvfs(fd)
+    free = space.f_bavail * space.f_frsize
+    if free < max(512 * 1024 * 1024, space.f_blocks * space.f_frsize * .05):
+        return "Low free space for logs; inspect retention and free disk space over SSH."
+    size = os.fstat(fd).st_size
+    window = 1024 * 1024
+    if size < window:
+        return None
+    os.lseek(fd, size - window, os.SEEK_SET)
+    tail = os.read(fd, window).splitlines()[1:]
+    for line in tail[:4]:
+        try:
+            timestamp = datetime.fromisoformat(json.loads(line)["ts"].replace("Z", "+00:00")).timestamp()
+        except (ValueError, KeyError, TypeError):
+            continue
+        if 0 <= time.time() - timestamp < 60:
+            return "Fast action log growth (over 1 MiB in a minute); inspect API clients and log retention over SSH."
+        break
+    return None

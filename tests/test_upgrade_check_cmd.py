@@ -206,14 +206,22 @@ def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, 
         assert f"[{kind}] Docker user-namespace remapping" in out
         assert out.splitlines()[-1].startswith("Result is PASS")
         text = out
+    if state in ("local", "remote", "stopped"):
+        from boxmunge.userns.upgrade_notice import OUTAGE
+        assert OUTAGE in text
     if state == "remapped":
         assert "already remapped" in text and "estimated downtime" not in text
     elif state in ("stopped", "rolling-back"):
         assert "stopped part-way" in text and "already remapped" not in text
+        from boxmunge.userns.journal import interrupted_remedy
+        from boxmunge.userns.marker import SHIM
+        assert interrupted_remedy(f"{SHIM} ", rollback=state == "rolling-back") in text
+        assert "upgrade refuses until" in text and "Ask the supervisor" in text
+        assert "then re-run the upgrade" in text and "resumes a stopped one" not in text
     else:
         assert "measured on a small test box: about 95-180 s" in text
         assert "estimated downtime as a range" in text
-        assert "per site" not in text and "three times" in text
+        assert "three times" in text
         assert "orphan volume archives" in text and "10% headroom" in text
         if state == "local":
             assert "type exactly YES" in text and "--accept-no-offsite-backup" in text

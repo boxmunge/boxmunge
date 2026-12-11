@@ -16,9 +16,14 @@ from boxmunge.docker_run import DockerError
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION
 from boxmunge.readiness import evaluate
 from boxmunge.readiness_contract import parse, to_json
+from boxmunge.userns.journal import (
+    FORWARD, FORWARD_PHASES, ROLLBACK, ROLLBACK_PHASES, Journal, interrupted_remedy,
+    save_journal,
+)
+from boxmunge.userns.marker import SHIM, set_marker
 from boxmunge.version import write_installed_version
 from tests.readiness_helpers import (
-    COMMAND, IMAGE, Recorder, add_project, findings, ids, make_box, open_install,
+    COMMAND, IMAGE, Recorder, add_project, findings, ids, make_box, open_install, tree_state,
 )
 
 
@@ -45,8 +50,87 @@ def test_a_clean_box_passes(box) -> None:
     add_project(box, "alpha")
     r = evaluate(box)
     assert r.result == "pass" and ids(r) == []
-    assert [p.name for p in r.projects] == ["alpha"] and r.installed == "0.11.12"
+    assert [p.name for p in r.projects] == ["alpha"] and r.installed == "0.12.8"
     assert parse(to_json(r)) == r
+
+
+@pytest.mark.parametrize("phase", FORWARD_PHASES[:FORWARD_PHASES.index("applied")])
+def test_interrupted_userns_journal_names_supervisor_recovery(
+        box, fake_containers, recorder, phase) -> None:
+    add_project(box, "shop")
+    fake_containers.images[IMAGE] = None  # empty remapped store, not a deploy failure
+    save_journal(box, Journal(FORWARD, phase, 1048576))
+    before = tree_state(box.root)
+    r = evaluate(box)
+    assert r.result == "blocked" and ids(r) == [(None, "box.userns")]
+    finding = _only(r, "box.userns")
+    assert phase in finding.message and "supervisor" in finding.message
+    assert interrupted_remedy(f"{SHIM} ") in finding.message
+    assert interrupted_remedy(f"{SHIM} ") in finding.remedy
+    assert "re-run the upgrade" in finding.remedy
+    assert not any(word in finding.message for word in ("prod-deploy", "project-delete",
+                                                       "force-target", "not on this box"))
+    assert recorder.docker() == []  # never ask the incomplete daemon, even if it is down
+    assert tree_state(box.root) == before
+    assert parse(to_json(r)) == r
+
+
+@pytest.mark.parametrize("finish, rollback", [
+    ("userns-migrate (to resume) or userns-rollback", False), ("userns-rollback", True),
+])
+def test_deploy_readiness_uses_public_marker_when_journal_is_private(
+        box, fake_containers, monkeypatch, recorder, finish, rollback) -> None:
+    from boxmunge import readiness
+    add_project(box, "shop")
+    fake_containers.images[IMAGE] = None
+    save_journal(box, Journal(FORWARD, "switched", 1048576))
+    set_marker(box, finish)
+    real_access = os.access
+    monkeypatch.setattr(readiness.os, "access", lambda path, mode: (
+        False if path == box.upgrade_root else real_access(path, mode)))
+    monkeypatch.setattr(readiness, "load_journal",
+                        lambda p: pytest.fail("deploy tried to read the root-only journal"))
+    before = tree_state(box.root)
+    r = evaluate(box)
+    finding = _only(r, "box.userns")
+    assert r.result == "blocked" and ids(r) == [(None, "box.userns")]
+    assert interrupted_remedy(f"{SHIM} ", rollback=rollback) in finding.message
+    assert "supervisor" in finding.message
+    if rollback:
+        assert "userns-migrate" not in finding.remedy
+    assert recorder.docker() == [] and tree_state(box.root) == before
+
+
+@pytest.mark.parametrize("phase", ROLLBACK_PHASES[:-1])
+def test_interrupted_userns_rollback_only_offers_rollback(box, phase) -> None:
+    save_journal(box, Journal(ROLLBACK, phase, 1048576))
+    finding = _only(evaluate(box), "box.userns")
+    assert phase in finding.message and "supervisor" in finding.remedy
+    assert "userns-rollback" in finding.remedy and "userns-migrate" not in finding.remedy
+
+
+def test_interrupted_userns_commit_only_offers_commit(box) -> None:
+    save_journal(box, Journal(FORWARD, "applied", 1048576, items={"commit-before": "1"}))
+    finding = _only(evaluate(box), "box.userns")
+    assert "userns-commit" in finding.remedy and "supervisor" in finding.remedy
+    assert "userns-migrate" not in finding.remedy and "userns-rollback" not in finding.remedy
+
+
+@pytest.mark.parametrize("direction, phase", [
+    (FORWARD, "applied"), (FORWARD, "committed"), (ROLLBACK, "rolled-back"),
+])
+def test_settled_userns_does_not_hide_normal_missing_images(
+        box, fake_containers, direction, phase) -> None:
+    add_project(box, "shop")
+    fake_containers.images[IMAGE] = None
+    save_journal(box, Journal(direction, phase, 1048576))
+    r = evaluate(box)
+    finding = _only(r, "project.image_missing")
+    assert finding.message == (f"service web starts from image {IMAGE}, which is not "
+                               "on this box, so the project cannot be started as deployed")
+    assert finding.remedy == ("`prod-deploy shop --redeploy` pulls or builds it again, or "
+                              "`project-delete shop` removes the project")
+    assert (None, "box.userns") not in ids(r)
 
 
 def test_a_pre_registered_project_is_not_listed(box) -> None:
@@ -62,7 +146,7 @@ def test_box_upgrade_floor(box) -> None:
     r = evaluate(box)
     finding = _only(r, "box.upgrade_floor")
     assert finding.severity == "block" and r.result == "blocked"
-    assert "0.10.4" in finding.message and "`upgrade --target 0.11.12`" in finding.remedy
+    assert "0.10.4" in finding.message and "`upgrade --target 0.12.8`" in finding.remedy
     assert "blocklist" not in finding.message  # the check leaves no blocklist entry
     assert r.installed == "0.10.4"
 
@@ -73,8 +157,8 @@ def test_box_upgrade_floor_without_a_version_record(box) -> None:
     finding = _only(r, "box.upgrade_floor")
     assert str(box.version_file) in finding.remedy
     assert finding.message == (f"{box.version_file} does not record the release this box "
-                               f"runs as one line like 0.11.12 (it is missing), and an "
-                               f"upgrade must start from 0.11.12 or later")
+                               f"runs as one line like 0.12.8 (it is missing), and an "
+                               f"upgrade must start from 0.12.8 or later")
     assert r.installed == "0.0.0" and r.result == "blocked"
 
 

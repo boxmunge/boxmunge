@@ -387,6 +387,7 @@ def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
                             user_compose: dict[str, Any],
                             users: dict[str, ServiceUser] | None = None, *,
                             installing: bool = False,
+                            users_unresolved: bool = False,
                             digests: Mapping[str, str] | None = None,
                             bases: Mapping[str, Mapping[str, str]] | None = None) -> str:
     """compose.boxmunge.yml's content for the release in the project dir
@@ -399,8 +400,14 @@ def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
     rather than the ledger's. An installing render must pass both (empty
     only for what runs no registry image and builds on no tracked base):
     without them it would run whatever the tags name now, and the next
-    restart would refuse it (supply_chain.start_check)."""
+    restart would refuse it (supply_chain.start_check). `users_unresolved`
+    is only for an installing scratch overlay before users are decided:
+    it reads no users record and visibly defers the admin socket owner
+    check. Render again with the decided users before using the release."""
     project_name = manifest["project"]
+    if users_unresolved and (not installing or users is not None):
+        raise ValueError("unresolved users are only allowed in an installing scratch render "
+                         "without decided users")
     if installing:
         if digests is None or bases is None:
             raise ValueError("a render of a release being installed must pass the digests "
@@ -411,13 +418,20 @@ def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
     else:
         digests, bases = recorded_digests(paths, project_name)
     try:
-        return generate_compose_override(
+        actual_users = ({} if users_unresolved else
+                        users if users is not None else recorded_users(paths, project_name))
+        rendered = generate_compose_override(
             manifest, env_files=production_env_files(paths, project_name) or None,
             user_compose=user_compose,
-            users=users if users is not None else recorded_users(paths, project_name),
+            users=actual_users,
             pins=() if installing else recorded_pins(paths, project_name),
             digests=digests, bases=bases,
         )
+        if "admin" in manifest:
+            from boxmunge.admin_overlay import add
+            return add(paths, manifest, rendered, actual_users,
+                       users_unresolved=users_unresolved)
+        return rendered
     except LedgerMismatch as e:
         if installing:
             raise

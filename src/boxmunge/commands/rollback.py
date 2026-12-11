@@ -227,6 +227,8 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
         print(f"ERROR: Cannot roll back {project_name}: {e}", file=sys.stderr)
         return 1
 
+    if _reserved_refused(paths, project_name, target):
+        return 1
     print(f"Rollback {project_name}:")
     print(f"  Code: {target.ref}" + (f" ({target.note})" if target.note else ""))
     if target.snapshot:
@@ -285,8 +287,19 @@ def rollback_locked(project_name: str, paths: BoxPaths,
         print("ERROR: Deploy state changed before the lock was acquired.",
               file=sys.stderr)
         return 1
+    if _reserved_refused(paths, project_name, target):
+        return 1
     clear_probation_if_active(paths, "rollback")
     return _run_rollback_inner(project_name, paths, target, txn)
+
+
+def _reserved_refused(paths: BoxPaths, project_name: str, target: RollbackTarget) -> bool:
+    from boxmunge.commands.rollback_git import reserved_refusal
+    reason = reserved_refusal(paths, project_name, target)
+    if reason is not None:
+        print(f"ERROR: rollback {project_name} refused: {reason}.\n  Nothing was changed.",
+              file=sys.stderr)
+    return reason is not None
 
 
 def _open_install(project_name: str, paths: BoxPaths) -> tuple[bool, InstallTxn | None]:
@@ -605,7 +618,7 @@ def cmd_rollback(args: list[str]) -> None:
         "rollback", args, flags={"--yes", OVERRIDE_FLAG}, options={REASON_OPTION},
         min_positional=1, max_positional=1,
     )
-    project = require_project_name("rollback", parsed.positional[0])
+    project = require_project_name("rollback", parsed.positional[0], paths=BoxPaths())
     yes = parsed.has("--yes")
 
     paths = BoxPaths()

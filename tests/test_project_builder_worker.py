@@ -71,10 +71,12 @@ class FakeDocker:
             case ['volume', 'create', '--label', label, name]:
                 self.volumes[name] = label.split('=', 1)[1]
             case ['create', '--name', name, '--label', label, *_]:
-                assert CACHE in self.volumes and f'src={CACHE},' in ' '.join(cmd)
+                assert f'{name}.cache' in self.volumes and f'src={name}.cache,' in ' '.join(cmd)
                 self.workers[name] = label.split('=', 1)[1]
-            case ['run', '--rm', *_]:
-                assert CACHE in self.volumes
+            case ['run', '--rm', *rest]:
+                mount = next(a for a in rest if a.startswith('type=volume,src='))
+                cache = mount.split('src=', 1)[1].split(',', 1)[0]
+                assert cache.endswith('.cache') and cache in self.volumes, cache
             case ['cp', src, dst]:
                 self.copied[dst] = Path(src).read_text()
             case ['rm', '--force', name]:
@@ -530,3 +532,40 @@ def test_a_failed_chown_keeps_a_warm_cache_that_was_already_the_workers(monkeypa
     with pytest.raises(DockerError, match='no space'):
         builders.ensure('shop')
     assert fake.volumes == {CACHE: OWNER}
+
+
+LEGACY = 'boxmunge-web'
+
+
+def test_a_registered_platform_prefixed_project_builds_and_is_removed(monkeypatch):
+    """Projects registered before the boxmunge prefix was reserved keep
+    their worker; admission already happened before the build."""
+    fake = FakeDocker(spec=None)
+    _use(monkeypatch, fake)
+    assert builders.ensure(LEGACY) == f'boxmunge-{LEGACY}'
+    assert f'boxmunge-build-{LEGACY}' in fake.workers
+    builders.remove(LEGACY)
+    assert fake.workers == {} and fake.volumes == {} and fake.builders == {}
+
+
+@pytest.mark.parametrize('bad', ['../x', 'caddy', 'shop-staging', ''])
+def test_worker_names_still_refuse_unsafe_names(bad):
+    from boxmunge.paths import InvalidProjectName
+    with pytest.raises(InvalidProjectName):
+        builders.worker_name(bad)
+    with pytest.raises(InvalidProjectName):
+        builders.builder_name(bad)
+
+
+def test_deleting_a_registered_platform_prefixed_project_removes_its_worker(monkeypatch, tmp_path):
+    """project-delete's teardown reaches the real builder removal (this file
+    is exempt from the suite-wide build stub) and reports no failure."""
+    from boxmunge.commands import project_delete_cmd as delete
+    from boxmunge.paths import BoxPaths
+    fake = FakeDocker(spec=None)
+    _use(monkeypatch, fake)
+    builders.ensure(LEGACY)
+    monkeypatch.setattr(delete, '_staging_down', lambda name, paths: None)
+    monkeypatch.setattr(delete, 'remove_built_images', lambda compose_project: None)
+    assert delete._teardown(LEGACY, BoxPaths(root=tmp_path)) == []
+    assert fake.workers == {} and fake.volumes == {} and fake.builders == {}

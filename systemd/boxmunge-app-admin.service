@@ -1,0 +1,14 @@
+[Unit]
+Description=Restore private per-project admin socket directories
+Before=docker.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/boxmunge/bin/boxmunge-server ui app-keys heal
+RemainAfterExit=yes
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

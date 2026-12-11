@@ -76,7 +76,7 @@ userns_run() {  # userns_run <check|migrate|rollback|commit>
         acquire_lock
         if [[ "$1" == "migrate" ]]; then
             if [[ -e "$(inflight_marker "$ACTIVE_SLOT")" || -e "$(rollback_marker a)" || -e "$(rollback_marker b)" ]]; then
-                die "Not migrating: an upgrade or rollback was interrupted; the health timer's check-probation finishes it within minutes. Retry after that."
+                die "Not migrating: an upgrade or rollback was interrupted; $(interrupted_recovery). Retry after that."
             fi
             if load_probation; then
                 die "Not migrating: $PROB_VERSION is on probation until $PROB_EXPIRES_AT. Migrate after it ends."
@@ -85,7 +85,14 @@ userns_run() {  # userns_run <check|migrate|rollback|commit>
         fi
     fi
     bm_log info userns "userns $1 started" "{}"
-    "$(active_venv)/bin/boxmunge-server" userns "$1"
+    local rc=0
+    "$(active_venv)/bin/boxmunge-server" userns "$1" || rc=$?
+    if [[ "$1" == rollback && "$rc" -eq 4 ]]; then
+        # userns_cmd.ROLLBACK_PROJECTS_FAILED: recovery completed. Preserve
+        # the status for the supervisor; only the listed projects need repair.
+        bm_log warn userns "userns rollback completed; some projects did not come back" "{}"
+    fi
+    return "$rc"
 }
 
 cmd_userns_migrate() {
@@ -100,4 +107,77 @@ cmd_userns_migrate() {
 }
 
 cmd_userns_rollback() { [[ $# -eq 0 ]] || die "Usage: boxmunge-upgrade userns-rollback"; userns_run rollback; }
-cmd_userns_commit() { [[ $# -eq 0 ]] || die "Usage: boxmunge-upgrade userns-commit"; userns_run commit; }
+cmd_userns_commit() {
+    if [[ "$#:${1:-}" == "1:--auto" ]]; then
+        load_active_slot
+        acquire_lock try || return 0
+        if [[ -e "$PROBATION_FILE" || -L "$PROBATION_FILE" || -e "$(inflight_marker a)" || -L "$(inflight_marker a)" || -e "$(inflight_marker b)" || -L "$(inflight_marker b)" || -e "$(rollback_marker a)" || -L "$(rollback_marker a)" || -e "$(rollback_marker b)" || -L "$(rollback_marker b)" ]]; then
+            return 0
+        fi
+        # As the manual commit, never beside running jobs; skip, not wait: the
+        # timer tries again within the hour.
+        take_jobs_gate skip
+        "$(active_venv)/bin/boxmunge-server" userns commit --auto
+    elif [[ $# -eq 0 ]]; then
+        userns_run commit
+    else
+        die "Usage: boxmunge-upgrade userns-commit [--auto]"
+    fi
+}
+
+# A release without the UI must never inherit active UI identities or units.
+plugins_guard_target() {
+    # The whole 0.13 line, including release candidates, understands the UI.
+    semver_lt "${1%%[-+]*}" 0.13.0 || return 0
+    local reason units unit_files name state rest
+    reason="$(BM_ROOT="$BOXMUNGE_ROOT" python3 -I -c '
+import os, re, stat
+root = os.environ["BM_ROOT"]
+try:
+    config = os.open(root + "/config", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    raise SystemExit(0)
+try:
+    st = os.fstat(config)
+    assert st.st_uid == os.geteuid() and not st.st_mode & 0o022, "config ownership/mode"
+    try:
+        fd = os.open("plugins.yml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=config)
+    except FileNotFoundError:
+        pass
+    else:
+        with os.fdopen(fd, "rb") as stream:
+            st = os.fstat(stream.fileno())
+            assert stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.geteuid() and not st.st_mode & 0o022 and st.st_size <= 131072
+            text = stream.read(131073)
+        if not re.fullmatch(rb"(?:plugins: \{\}\s+version: 1|version: 1\s+plugins: \{\})\s*", text):
+            print("plugin registrations remain")
+    try:
+        keys = os.open("app-keys", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=config)
+    except FileNotFoundError:
+        pass
+    else:
+        try:
+            st = os.fstat(keys)
+            assert st.st_uid == os.geteuid() and not st.st_mode & 0o022
+            if os.listdir(keys): print("app signing keys remain")
+        finally:
+            os.close(keys)
+finally:
+    os.close(config)
+' 2>&1)" || die "Cannot check UI state before downgrading: $reason. Inspect it as supervisor; no downgrade was started."
+    units="$(systemctl list-units --all --no-legend --no-pager --state=active,activating,reloading 'boxmunge-apid*' 'boxmunge-gate.service' 'boxmunge-app-admin.service')" \
+        || die "Cannot check active UI units; inspect systemctl before downgrading."
+    # An unmatched list-unit-files pattern returns 1 on Debian 13. Query
+    # the complete installed inventory, then filter names and enabled state.
+    unit_files="$(systemctl list-unit-files --no-legend --no-pager)" \
+        || die "Cannot check enabled UI units; inspect systemctl before downgrading."
+    while read -r name state rest; do
+        [[ "$name" == boxmunge-apid* || "$name" == boxmunge-gate.service || "$name" == boxmunge-app-admin.service ]] || continue
+        case "$state" in
+            enabled|enabled-runtime|linked|linked-runtime) units+=$'\n'"$name $state" ;;
+        esac
+    done <<< "$unit_files"
+    if [[ -n "$reason" || "$units" == *boxmunge-* ]]; then
+        die "Refusing $1 while UI features remain (${reason:-active or enabled UI units}). First run: sudo boxmunge-server plugin remove NAME for each plugin; sudo boxmunge-server ui app-keys remove PROJECT for each app key; remove admin from those manifests and redeploy; then sudo boxmunge-server ui teardown --yes. Retry force-target only after those commands succeed."
+    fi
+}

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+"""UI and plugin command help."""
+PLUGIN_USAGE = {
+    "plugin": """Usage: boxmunge plugin list [--json]
+       sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z
+           --publisher-issuer URL --publisher-subject '^EXPECTED$'
+           [--publisher-repository owner/repository] [--host ui.example.com]
+           [--auth-host auth.example.com]  # first UI setup only
+           [--operate myapp,other|all] [--observe myapp,other|all]
+           [--confirm-all-projects] [--security-view] [--data-limit-mib N]
+       sudo boxmunge-server plugin grants NAME [--operate myapp,other|all]
+           [--observe myapp,other|all] [--confirm-all-projects]
+           [--security-view|--no-security-view]
+       sudo boxmunge-server plugin remove NAME [--purge]
+       sudo boxmunge-server plugin heal
+
+Install a signed OCI image with /boxmunge/manifest.yml inside it. Publisher
+flags pin the identity you reviewed. Floating releases are refused. Set up
+ui first, or pass --auth-host on the first install. DNS must point at this box. Plugins get only their own socket mount
+and private ingress, plus a persistent /data volume (256 MiB admission limit by default).
+--security-view grants box-wide session, passkey, sign-in and audit reads, regardless of the project grant.
+Removal keeps /data unless --purge, and keeps project files/backups for inspection; heal restores host
+wiring from root-owned registrations after an interrupted install or upgrade.""",
+    "ui": """Usage: sudo boxmunge-server ui enable auth.example.com
+       boxmunge ui enroll [--label NAME] [--wait]
+       boxmunge ui enrollment ID
+       boxmunge ui passkeys list [--json]
+       boxmunge ui passkeys remove ID
+       sudo boxmunge-server ui app-keys provision PROJECT [--uid UID --gid GID]
+       sudo boxmunge-server ui app-keys rotate PROJECT [--uid UID --gid GID]
+       sudo boxmunge-server ui app-keys heal
+       sudo boxmunge-server ui setup --auth-host auth.example.com
+       sudo boxmunge-server ui auth-host set auth.example.com
+
+Enable the UI explicitly; it stays off until configured. enable checks DNS,
+sets the auth host, installs the starter published with the running release,
+and prints enrollment. Rerun it after an upgrade to move the starter to the
+running release. A development build has no published starter: enable refuses
+without changing state; use plugin install with a reviewed version and publisher.
+Enroll and recover passkeys over SSH. Links expire after ten minutes.
+--wait checks for completion for two minutes. Removing a key revokes its sessions
+and unused approvals. Changing the host requires removing all passkeys first;
+enroll them again afterwards. Setup creates keys once and never replaces them.""",
+}

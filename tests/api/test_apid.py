@@ -241,9 +241,13 @@ def _wait_until_gone(pid: int) -> None:
         time.sleep(0.05)
 
 
-def test_phase_a_installs_no_apid_service() -> None:
-    assert "apid" not in (REPO / "install.sh").read_text()
-    assert [p.name for p in (REPO / "systemd").iterdir() if "apid" in p.name] == []
+def test_apid_units_are_inert_until_explicit_ui_setup() -> None:
+    install = (REPO / "install.sh").read_text()
+    assert 'exec /opt/boxmunge/env-active/bin/boxmunge-apid "$@"' in install
+    assert not any("systemctl" in line and "apid" in line for line in install.splitlines())
+    assert {p.name for p in (REPO / "systemd").iterdir() if "apid" in p.name} == {
+        "boxmunge-apid@.service", "boxmunge-apid@.socket", "boxmunge-apid-gate.service",
+        "boxmunge-apid-gate.socket", "boxmunge-apid-worker.service", "boxmunge-apid-worker.socket"}
 
 
 def test_pyproject_declares_the_entry_point() -> None:
@@ -266,10 +270,28 @@ def _imports_of_the_api(path: Path) -> list[str]:
 
 # Modules outside boxmunge.api that route through it, each added deliberately.
 API_FRONTENDS = frozenset({
+    "userns/autocommit.py",  # records root's automatic commit in the action audit log
+    "admin_manifest.py",  # closed app schemas and trusted declared risk
+    "app_bridge.py",  # audited signing relay and pinned plans
+    "app_event_hub.py",  # root-managed read-only fanout; never invokes app actions
+    "app_event_parser.py",  # shared bounded API JSON parser for untrusted SSE bodies
+    "app_health.py",  # SSH health uses the existing read-only host API for private listener checks
+    "app_keys.py",  # SSH-only private key provisioning and audit
+    "commands/ui_app_keys.py",  # supervisor-only key recovery
+
+    "plugin_host.py",  # gate key copies for host provisioning; plugins receive no key files
+    "plugin_store.py",  # root-owned registrations shared with admission/worker readers
+    "plugin_lifecycle.py",  # operator-only lifecycle and grant changes are audited
+    "ui_teardown.py",  # supervisor-only retirement of gate state and units
+    "ui_config.py",  # operator-owned UI setup and audited key provisioning
+    "ui_enable.py",  # supervisor-only lifecycle wrapper catches API errors; enrollment uses ui_cmd
+    "commands/ui_cmd.py",  # SSH-only passkey enrollment and recovery
+    "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans
     "commands/retention_apply_cmd.py",  # retention-apply --purge-now: recorded in the audit log
     "holds/actions.py",  # hold start/renew/end: recorded in the audit log
     "commands/audit_cmd.py",  # _audit-seal / _audit-rotate: root seal and rotation of the audit log
     "health_checks/audit_log.py",  # the audit-log health check reads the seal's state
+    "health_checks/appearance.py",  # read-only warning for an unknown stored box appearance
     "health_checks/jobs_runner.py",  # the jobs-runner health check reads the job queue
     "commands/run_job_cmd.py",  # _run-job: the job worker, started by the job runner
     "commands/job_cmd.py",  # job run/show and jobs: the operator's job frontend (Invoker, JobStore)

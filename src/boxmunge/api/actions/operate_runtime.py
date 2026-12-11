@@ -19,7 +19,9 @@ from typing import Any
 
 from boxmunge.api.actions._operate import PROJECT, non_blank, operate_job, run_core
 from boxmunge.api.context import ActionContext
-from boxmunge.api.principal import Tier
+from boxmunge.api.principal import PrincipalKind, Tier
+from boxmunge.backup import BackupKind
+from boxmunge.backup_source import backup_available
 from boxmunge.api.registry import Action, Handler
 from boxmunge.api.schema import BOOLEAN, STRING, obj
 from boxmunge.commands.backup_cmd import snapshot_locked
@@ -28,6 +30,7 @@ from boxmunge.commands.pause_cmd import pause_locked
 from boxmunge.commands.recover_cmd import recover_locked
 from boxmunge.commands.restore import restore_locked
 from boxmunge.commands.resume_cmd import alert_smoke_failed, hand_to_deploy_locked, resume_locked
+from boxmunge.paths import BoxPaths
 from boxmunge.snapshot_trust import TrustOptions
 
 NO_RESULT = obj({})
@@ -75,8 +78,9 @@ def _resume(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     if after_release is None:
         raise RuntimeError("project.resume ran outside the job worker, which alone "
                            "sets after_release for the smoke alert")
+    kwargs = {"expected_images": ctx.plan["targets"]["images"]} if ctx.plan and "images" in ctx.plan["targets"] else {}
     rc, smoke_failure = resume_locked(project, ctx.paths,
-                                      params.get("skip_security_checks", False))
+                                      params.get("skip_security_checks", False), **kwargs)
     if smoke_failure is not None:
         # Pushover is a network call: it waits until the project lock is released.
         after_release(lambda: alert_smoke_failed(project, ctx.paths, smoke_failure))
@@ -92,7 +96,8 @@ def _resume_check(params: dict[str, Any]) -> str | None:
 
 def _backup(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     project = params["project"]
-    result = snapshot_locked(project, ctx.paths)
+    kwargs = {"kind": BackupKind.PLUGIN} if ctx.principal.kind is PrincipalKind.PLUGIN else {}
+    result = snapshot_locked(project, ctx.paths, **kwargs)
     run_core("backup", lambda: result.rc)
     if result.snapshot is None:
         if result.skipped is None:
@@ -102,11 +107,22 @@ def _backup(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     return {"snapshot": result.snapshot.name}
 
 
+def _backup_check(params: dict[str, Any], paths: BoxPaths) -> str | None:
+    """A project whose manifest sets backup: none has nothing to snapshot."""
+    project = params["project"]
+    if backup_available(paths, project):
+        return None
+    return (f"Project {project}'s manifest sets backup: none, so there is nothing to "
+            f"snapshot. Set backup.type, dump_command and service in its manifest.yml "
+            f"and deploy it to enable backups.")
+
+
 def _restore(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     trust = TrustOptions(allow_unsigned=params.get("allow_unsigned", False),
                          trust_key=params.get("trust_key"))
     run_core("restore", lambda: restore_locked(
-        params["project"], ctx.paths, params.get("snapshot"),
+        params["project"], ctx.paths,
+        ctx.plan["targets"]["snapshot"] if ctx.plan else params.get("snapshot"),
         safety_snapshot=not params.get("no_safety_snapshot", False), trust=trust))
     return {}
 
@@ -158,6 +174,7 @@ ACTIONS = (
     operate_job(
         "project.backup", "Take an encrypted snapshot of a project's data (backup).",
         params={}, result=obj({"snapshot": STRING}), handler=_backup, cli="backup",
+        state_check=_backup_check,
     ),
     operate_job(
         "project.restore", "Restore a project's data from a snapshot (restore).",

@@ -22,6 +22,7 @@ from boxmunge.backup_sign_entry import Refused, SignerExit
 from boxmunge.backup_signing import parse_sidecar, parse_statement, verify
 from boxmunge.backup_signing_key import ensure, read_record, trusted_keys
 from boxmunge.fileutil import project_lock
+from boxmunge.paths import SELF_TEST_PROJECT
 from boxmunge.root_record import read_json, write_json
 
 P, Q = "myapp", "other"
@@ -79,6 +80,20 @@ def test_the_upgrade_from_a_release_before_signing_adopts_each_snapshot(box) -> 
     assert stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
     assert sorted(os.listdir(box.project_backups(P))) == sorted([SNAP, LEGACY, SNAP + ".sig",
                                                                  LEGACY + ".sig"])
+    assert not box.adopt_pending.exists()
+
+
+def test_upgrade_skips_self_test_but_adopts_registered_namespace_snapshot(box) -> None:
+    legacy = "boxmunge-web"
+    (box.state / "projects.txt").write_text(legacy + "\n" + SELF_TEST_PROJECT + "\n")
+    snapshots = {}
+    for project in (legacy, SELF_TEST_PROJECT):
+        box.project_backups(project).mkdir(parents=True)
+        snapshots[project] = _snap(box, SNAP.replace(P, project), project=project)
+    lines = adopt_at_upgrade(box, OLD)
+    assert not _sig(snapshots[SELF_TEST_PROJECT]).exists()
+    assert _statement(box, snapshots[legacy]).scope == f"project:{legacy}"
+    assert f"Adopted 1 snapshot(s): {legacy} 1" in _text(lines)
     assert not box.adopt_pending.exists()
 
 
@@ -588,3 +603,20 @@ def test_the_retry_takes_the_project_with_the_newest_snapshot_first(box) -> None
         adopt_at_upgrade(box, OLD)   # both busy: recorded
     report = retry_pending(box)
     assert report is not None and [p for p, _n, _d in report.adopted] == [Q, P]
+
+
+def test_project_listing_uses_the_open_directory_and_excludes_internal_projects(box, monkeypatch):
+    from boxmunge.paths import BoxPaths, PLUGIN_PROJECT_STAGE, SELF_TEST_PROJECT
+    for name in (PLUGIN_PROJECT_STAGE, SELF_TEST_PROJECT):
+        (box.projects / name).mkdir()
+    monkeypatch.setattr(BoxPaths, "project_entries", lambda self: pytest.fail("path listing used"))
+    fd = os.open(box.projects, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        # Replacing the path must not change the directory whose entries are examined.
+        held = box.projects.with_name("held-projects")
+        box.projects.rename(held)
+        box.projects.mkdir()
+        (box.projects / "replacement").mkdir()
+        assert backup_adopt._project_names(fd) == [P, Q]
+    finally:
+        os.close(fd)

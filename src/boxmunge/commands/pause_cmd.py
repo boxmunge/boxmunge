@@ -228,7 +228,7 @@ def cmd_pause(args: list[str]) -> None:
         "pause", args, flags={"--yes", "--no-snapshot"}, options={"--reason"},
         min_positional=1, max_positional=1,
     )
-    project = require_project_name("pause", parsed.positional[0])
+    project = require_project_name("pause", parsed.positional[0], paths=BoxPaths())
     yes = parsed.has("--yes")
     reason = parsed.get("--reason")
 

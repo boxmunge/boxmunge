@@ -1,0 +1,10 @@
+FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+WORKDIR /app
+COPY plugins/dev_server.py plugins/routes.py plugins/server.py plugins/dashboard_layouts.py /app/plugins/
+COPY plugins/dashboard-starter/ /app/plugins/dashboard-starter/
+COPY plugins/dashboard-starter/manifest.yml /boxmunge/manifest.yml
+LABEL org.opencontainers.image.source="https://github.com/boxmunge/boxmunge"
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BOXMUNGE_STARTER=dashboard-starter
+USER 62000:62000
+EXPOSE 8000
+ENTRYPOINT ["python", "-m", "plugins.server"]

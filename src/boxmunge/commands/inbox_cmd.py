@@ -161,7 +161,7 @@ def cmd_inbox(args: list[str]) -> None:
                             max_positional=1)
         project = parsed.positional[0] if parsed.positional else None
         if project is not None:
-            require_project_name("inbox", project)
+            require_project_name("inbox", project, paths=BoxPaths())
         paths = BoxPaths()
         sys.exit(run_inbox_clean(paths, project_filter=project,
                                  yes=parsed.has("--yes")))
@@ -169,7 +169,7 @@ def cmd_inbox(args: list[str]) -> None:
     parsed = parse_args("inbox", args, flags={"--json"}, max_positional=1)
     project = parsed.positional[0] if parsed.positional else None
     if project is not None:
-        require_project_name("inbox", project)
+        require_project_name("inbox", project, paths=BoxPaths())
     paths = BoxPaths()
     if parsed.has("--json"):
         sys.exit(_run_inbox_list_json(paths, project_filter=project))

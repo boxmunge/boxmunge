@@ -335,6 +335,11 @@ resolve it by accepting the packaged version, boxmunge's block is gone: run
 `crowdsecurity/base-http-scenarios` as "tainted"; that is expected, and hub updates to those three
 scenarios do not reach the box. To lift a ban see "Locked out: CrowdSec banned your address".
 
+On a plugin's dashboard host, Caddy leaves out of its access log every request the gate's
+forward-auth has let through. A signed-in owner's dashboard gets the plugin API's ordinary 4xx
+answers (a missing item, a refused action), and those must never count toward a ban. Every request
+the gate refuses, and every request to the auth host, is still logged and seen by CrowdSec.
+
 ### CrowdSec and its servers
 
 CrowdSec detects and bans from this box's own logs; it does not need CrowdSec's servers to do
@@ -959,6 +964,11 @@ check myapp
 The deploy shell's `health` skips the `platform-files` and `backup-signing` checks, which need root: it shows under
 `sudo boxmunge-server health`.
 
+The `gate` check runs when UI setup has recorded `config/ui.json`. Without that
+record it skips, including during upgrade probation: the gate sources installed
+on every box do not require a running gate. With the UI configured, a missing,
+stopped or restarting `boxmunge-gate` is an error.
+
 Run health checks for every registered project:
 
 ```
@@ -1020,6 +1030,20 @@ commands only ask whether their own name is registered, and `project-add`, `proj
 `project-forget` keep the bad line as it is when they rewrite the file. Listings (`project-list`,
 `projects.list`) fail naming the line rather than list the registry with it left out. Correct or
 delete the line as root.
+
+Names `boxmunge` and `boxmunge-*` already in the registry remain manageable. New
+registrations in that namespace are refused. Health leaves its status unchanged and adds
+an optional migration recommendation for each existing registration. Upgrade readiness
+also recommends a planned move; for aliases, it blocks only an exact collision between a routed
+production or staging alias and an actual platform container name, naming the project,
+service and conflicting name. Follow the service-rename steps it prints, or the planned
+project migration in PROJECT_CONVENTIONS.md. Keep the old signed snapshots: they remain
+bound to the old project name. Nothing renames an existing project automatically.
+Deploy and stage recheck exact aliases, and plugin installation
+checks existing production and staging aliases before publishing the plugin. An ordinary
+project whose name equals a platform Compose project (such as `boxmunge-gate`) is refused
+at readiness, registration, deploy and stage. Move it to a different project name using the
+printed migration steps; do not run Compose down or project-delete on that shared name.
 
 An alert counts as sent only when Pushover accepts it. If it is not delivered, the health check logs why (an `error` entry when the config cannot be read or the Pushover request fails, a `warn` entry when Pushover is not configured) and tries again on the next 5-minute tick until it gets through. Without Pushover keys the `warn` entry is written at most once a day, because the retry would otherwise repeat it every tick; `health` reports the missing keys as the `alerts` warning for as long as they are missing. The same applies to the critical alert for a stopped project and to the RECOVERED notice. Find these entries with `log --component health`.
 
@@ -2406,6 +2430,10 @@ skipped project, so one that is skipped day after day shows up as stale in `heal
 Webhook POSTs and the `resume` smoke-failure alert are sent without holding the project lock, so a
 slow or unreachable endpoint cannot block other operations. A failed webhook delivery is logged as a
 warning (scheme and host only, never the URL path) and does not fail the command.
+Set a per-webhook `secret` to sign POSTs with HMAC-SHA256; see
+[WEBHOOKS.md](WEBHOOKS.md) for headers, receiver verification and migration. Existing unsigned
+entries keep delivering with an explicit configuration warning; invalid explicit secrets never
+fall back to unsigned delivery.
 
 A job (see [Jobs](#jobs)) does not fail at once on a held lock: it waits up to 2 minutes for it.
 
@@ -3159,7 +3187,7 @@ unless `health` also ran past its budget before the upgrade.
 | `host-config` | a setting in `boxmunge.yml` is of the wrong type or out of range (warning; the detail names each setting, never its value) | see [A wrong setting in boxmunge.yml](#a-wrong-setting-in-boxmungeyml) |
 | `container-updates` | the daily container update failed for a target (also when a service it updates has no container, so its running image is unknown, when the registry probe failed, or when a service runs a digest the box did not approve), or has not run for 48 hours | `log --component container-update`; the entry ends with the command's own error output. See [Container updates and the cooldown](#container-updates-and-the-cooldown) |
 | `backup-freshness` | a deployed project with a backup configured has no snapshot yet or none within 26 hours, its last scheduled backup failed, it has snapshots dated ahead of the clock (they stop pruning); with `backup_remote` set, no sync has copied its snapshots yet or one has waited over 26 hours for its copy, or the all-projects sync is failing; a backup record cannot be read, or `state/backup/` looks unwritable | the detail names the project and the cause; fix it, then `backup <project>` or `backup-sync`. See [When a backup fails or goes stale](#when-a-backup-fails-or-goes-stale) |
-| `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is (warning only) | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
+| `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is; or a userns migration acknowledged no off-site backup and `backup_remote` remains unset (standing warning) | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | the supervisor user runs `sudo boxmunge-server retention-apply` and reads what it prints. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-holds` | a preservation hold is open (the detail names each id, box or project, and its age; never its reason), one has gone 90 days since it was started or last renewed (`NOT RENEWED IN 90 DAYS`; root's health timer also sends a Pushover alert, priority 0, at most once a day per hold), or the holds record cannot be read, so the log retention run prunes nothing (alerted the same way). Warning only; run as deploy, the check is skipped (the record is root's) | renew the hold if it is still needed (`sudo boxmunge-server hold renew <id>`) or end it (`sudo boxmunge-server hold end <id>`); for an unreadable record, `sudo boxmunge-server hold list` names the problem. See [Preservation holds](#preservation-holds) |
 | `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
@@ -3167,7 +3195,7 @@ unless `health` also ran past its budget before the upgrade.
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
 | `platform-files` | something root runs is no longer root's alone: `/opt/boxmunge` itself, `bin/` or anything under it, or anything in the venv slots `env-a` and `env-b` (walked without following links) is owned by another user or writable by group or other; `env-active` is not root's link to `env-a` or `env-b`; or deploy's sudo rule, `/etc/sudoers.d/boxmunge-deploy`, is missing, a link, not root's mode 0440, or lacks its `Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path=...` line (warning, never an error, so it cannot roll an upgrade back; deploy's own `health` skips it, since only root can read the sudo rule) | boxmunge never makes these writable to anyone but root, so first find out what did. Then the supervisor user puts it back as the detail says: `sudo chown -R root:root <path>` and `sudo chmod -R go-w <path>` (for a single file, without `-R`), `sudo chmod 0440` for the sudo rule, or `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` to rewrite the rule |
 | `backup-signing` | the backup signer cannot sign, deploy's sudo rule lacks its entry, snapshots still wait to be adopted after an upgrade, or a project's newest snapshot has no signature file (a warning only, never an upgrade rollback; skipped in the deploy shell) | the detail names the fix; see "Health check: `backup-signing`" under [Signed backups](#signed-backups) |
-| `docker-userns` | Docker does not remap user namespaces yet, remaps them with another identity, or a source cannot be read on a box boxmunge has not remapped (warning; deploys go on); or the record or `daemon.json` claims boxmunge's remap and a source disagrees, or a remapped box's `caddy/Caddyfile` is not a world-readable regular file (error, alerted once a day) | see [User-namespace remapping](#user-namespace-remapping) |
+| `docker-userns` | During the soak, ok with its deadline and automatic commit if healthy; past 48 hours, warns with the reason automatic commit is blocked. Docker does not remap user namespaces yet, remaps them with another identity, or a source cannot be read on a box boxmunge has not remapped (warning; deploys go on); or the record or `daemon.json` claims boxmunge's remap and a source disagrees, or a remapped box's `caddy/Caddyfile` is not a world-readable regular file (error, alerted once a day) | see [User-namespace remapping](#user-namespace-remapping) |
 | `self-test` | a self-test left its directory and marker (`projects/boxmunge-selftest/.self-test-canary`) more than 30 minutes ago, because it was interrupted (warning only, never an error) | run `boxmunge self-test` as root: it clears the leftover directory, containers and state, then runs as usual |
 | `security-profiles` | a service runs with `profile: off` | review the reason in its manifest |
 | `service-users` | a deployed project's services have no recorded user yet (its next deploy decides them, and refuses an undeclared root registry image) | `doctor` lists the lines to add; see [Service Users After an Upgrade](#service-users-after-an-upgrade) |
@@ -3192,7 +3220,7 @@ unless `health` also ran past its budget before the upgrade.
 | `build-account` | the system account `boxmunge-build`, which every project's build worker runs as, is missing or unusable, so every build would fail; or, on a box that does not remap, another account's subordinate ids or id fall in the account's reserved block of build-step ids (warning) | do what the detail says; for a missing account, run the release's `install.sh` again (every upgrade does) |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
 | `docker-patching` | Docker is held for manual patching (`host_patching.docker: manual`) and an update is pending; the last window run failed or was rolled back; or an update has been pending for more than 2 nights (the window kept being deferred). The detail also names a newer Engine major when one is available | see [Docker patching](#docker-patching) |
-| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention) is inactive | the supervisor user runs `systemctl enable --now <timer>` |
+| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention, userns-commit) is inactive (warning); or `boxmunge-userns-commit.service` failed (error) | for an inactive timer, the supervisor user runs `systemctl enable --now <timer>`; for a failed commit, inspect `journalctl -u boxmunge-userns-commit.service`, fix the cause, then retry the service |
 
 Because an error during probation that was not there before the upgrade rolls it back, only three
 things report an error. One is a
@@ -3200,7 +3228,8 @@ platform component a probe saw broken: Docker not running (`docker info` fails) 
 missing, Caddy missing, stopped, restarting or from another compose project, the system container
 missing or wrong (a missing, stopped or restarting container only if a second probe 5 seconds later
 agrees), the backup key missing or unreadable, sshd's drop-in changed or widened, the
-firewall off or not installed, or the userns remap inconsistent. Another is a platform control
+firewall off or not installed, the userns remap inconsistent, or the automatic userns commit
+service failed. Another is a platform control
 install sets being off: the audit log missing, linked, or without its append-only attribute on a
 host that supports it (`audit-log`; a host recorded as unable to set the attribute, or a rotation
 in progress, warns). The third is a defect in the release's own code: a check whose module cannot be imported, or that hits a missing name or module
@@ -3219,11 +3248,55 @@ Everything else warns:
 
 ### User-namespace remapping
 
-Docker user-namespace remapping is required for upgrades to 0.13.0 and later. The 0.12.8
-bridge runs the migration with its own code, after the upgrade preflight and before the
-stash and release swap. Use `upgrade --target X.Y.Z` deliberately: automatic updates defer
-this migration. A remapped box skips it without resetting an existing soak or restarting
-projects again. Allow about 2-3 minutes per site on top of the usual upgrade restart.
+Docker user-namespace remapping is required from 0.13.0. Upgrade an existing box to
+0.12.8 first; its upgrade shim migrates Docker automatically during the upgrade to
+0.13.0, after the upgrade preflight and before the stash and release swap. Each site is
+unavailable for roughly one to two minutes while Docker switches storage (about 70-80 s
+on a test box), on top of the usual restart. Visitors may first get an empty 502,
+then no answer; the 503 maintenance page appears only near the end. A later 0.12.x
+bridge release may improve this. An already remapped box
+skips it without resetting an existing soak or restarting projects again. Auto-update does not cross into 0.13.x;
+run `upgrade-howto --version 0.13.0`, `upgrade-check --version 0.13.0`, then explicitly
+`upgrade --target 0.13.0`.
+
+If the box crashes or loses power while the migration is switching Docker storage,
+sites stay down until someone with sudo access runs the printed recovery command:
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` to resume, or
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback` to undo it. Then re-run the
+upgrade. Re-running the upgrade alone refuses and prints those commands; it does
+not resume the migration itself. Automatic resume is deferred to a later 0.12.x bridge.
+
+If the box crashes just after switching to the new release, the health timer
+finishes or rolls back the upgrade within minutes. If the upgrade instead prints
+`sudo systemctl restart boxmunge-health.timer` as the remedy, run it, then wait for
+the health timer to finish recovery.
+
+A platform rollback from 0.13 to 0.12.8 on a box with the UI enabled stops the UI
+and plugins. Their config and data are kept. 0.12.8 may print `REFUSED` lines for
+plugin projects; that is expected.
+
+Plugins, the UI and app keys need a remapped box. New plugin installations, UI setup
+and app-key provisioning or rotation wait until the migration is committed. During
+the 48-hour soak the refusal names the automatic commit time; existing runtime
+services keep working. The migration that 0.12.8 runs, and its rollback, refuse while
+any plugin, UI state or app key exists (the empty `config/ui-state` directory every
+0.13 install makes does not count, so a box back on 0.12 after a failed 0.13 probation
+can still roll back); remove plugins with `plugin remove`, app keys with
+`ui app-keys remove`, and UI state with `ui teardown` on 0.13 or later first (a box back on
+0.12 has no such commands: the supervisor removes each path the refusal names with
+`sudo rm -r <path>`). Those removals work
+on a box that is not remapped yet: `plugin remove` and `plugin grants` then say so and
+use the unshifted ids, once the journal and every remap source agree the box was never
+remapped (or was rolled back). `plugin install`, `plugin heal` and UI setup still
+refuse. During the soak nothing new can be set up, so nothing new blocks a rollback.
+
+The migration needs free space for image tarballs, their import, rollback tarballs
+and orphan archives, plus 10%; its preflight reports the actual need. With
+`backup_remote` configured, backups sync off-site before downtime. Without one,
+local pre-migration backups and the 48-hour rollback cannot protect against disk
+loss. Type the full `YES` at the prompt, or have the supervisor run the target
+command with `--accept-no-offsite-backup`. The generic `--yes` flag is not an
+acknowledgement. Health keeps an off-site warning until `backup_remote` is set.
 
 When Docker remaps user namespaces, container uid N is host uid S+N, where S is the start of the
 `boxmunge-remap` user's one range of 65536 ids in `/etc/subuid` and `/etc/subgid`. A container's
@@ -3244,7 +3317,8 @@ daemon (remapped, `overlay2` storage, data root ending in `/S.S`).
   and its ranges, writes `daemon.json` before Docker first starts, records S, and journals the
   migration as committed, so there is nothing to migrate. Before it changes anything, it refuses a
   host whose Docker already has containers or volumes, and a `daemon.json` it did not write.
-- **Not migrated:** a warning. Deploys go on as before.
+- **Not migrated:** upgrade through the 0.12.8 bridge before using 0.13.0; the upgrade migrates it.
+  New plugin, UI and app-key setup refuses until remapping is recorded and committed.
 - **A source cannot be read** (for example a `daemon.json` only root can read) on a box where neither
   the record nor `daemon.json` names `boxmunge-remap`: a warning naming the file. Deploys go on under
   the unremapped rules.
@@ -3412,14 +3486,41 @@ holds now, so projects, volumes and images created during the soak go back too; 
 `daemon.json` differs from the one the migration wrote (put your change into the original as well,
 or put the migration's file back), and gives the original back with its mode.
 
-After 48 hours with every project healthy, `userns-commit` deletes the old root's images and data
+`userns-rollback` exits 0 when recovery completes without failed projects. Exit 4
+also means recovery completed: the prior store is restored, timers are restored,
+the migration marker is cleared, and the journal records `rollback/rolled-back`.
+Its summary starts `Rolled back to the prior store; N project(s) did not come back:`
+and names the failed projects. Each failure includes its saved error, logs command
+and redeploy command; fix those projects individually. Deliberately held or deleted
+projects are reported as left down and do not cause exit 4. Exit 1 means recovery
+was refused or stopped before completion; follow the printed recovery instructions.
+The shim preserves these statuses. Repeating a completed rollback changes nothing:
+it reports the saved summary and failures again, exiting 4 while failed projects
+remain listed in that journal, even if they have since been repaired separately.
+It does not retry projects or refresh their recorded statuses.
+
+After a clean 48-hour soak, the hourly `boxmunge-userns-commit.timer` runs
+`boxmunge-upgrade userns-commit --auto`. It checks the five-minute health ledger
+(`upgrade-root/userns-soak.json`), requires a fresh complete health report and no recent errors,
+and waits while probation, an interrupted upgrade, running jobs or another lock holder is present.
+It also needs 48 hours of continuous coverage by that ledger: the ledger starts at the first
+health tick after the migration (on a box migrated by 0.12.8, the first tick under 0.13), and any
+silence of over an hour (the box powered off, the health timer stopped, the clock moved) starts
+the 48 hours again. A stale record, a short coverage window or a failed check prevents commit,
+names the reason in health, and alerts at most once a day. To commit sooner, check `health`, then
+run `sudo /opt/boxmunge/bin/boxmunge-upgrade userns-commit`.
+Unexpected failures leave the service failed and appear in health's `timers` row.
+Manual `userns-commit` remains available. Commit deletes the old root's images and data
 (on the system containerd: everything in the old daemon's `moby` namespace, which it then checks is
 empty); it refuses while a volume in the old root still holds data the migration did not carry, or
 while the remapped daemon is not on the old daemon's containerd beside its namespace (as
 `moby-<S>.<S>`), and there is
 no rollback once it has begun (a commit stopped part-way is finished by running it again; no upgrade
 runs meanwhile). An applied migration not committed after seven days is a daily warning. While the
-box is remapped, `force-target` refuses releases before 0.11.0.
+box is remapped, `force-target` refuses releases before 0.11.0. A platform probation
+rollback to 0.12.8 keeps Docker remapped and keeps the migration's start time; automatic commit
+then needs 48 hours of continuous health coverage after 0.13 is back. Docker 29
+containerd-store migrations use overlay2; build workers re-pull their image (about 250 MB).
 
 ### Alerts not configured
 
@@ -4725,3 +4826,189 @@ environment only. Do not `pip install` it by hand: that is unpinned.
 
 Note: `boxmunge` on PyPI is the *client* CLI. The server package is
 `boxmunge-server` and is installed from GitHub releases, not PyPI.
+
+### Job admission evidence
+
+New jobs submitted by a non-operator carry immutable admission evidence beside the job record,
+`state/jobs/<id>.admission.json`. It is synced before the job can run. A worker that cannot read or
+match it fails the job without executing its handler. Inspect the failure with `job show <id>`,
+then submit the action again over SSH; do not edit or reconstruct the evidence by hand. Old queued
+agent jobs without evidence fail closed after upgrade and need resubmission. Operator jobs keep
+their existing behavior. Job retention also removes old orphan evidence. On downgrade to 0.12,
+plugin job records keep their readable format but are refused by the old worker.
+
+## Enable the optional UI
+
+The UI is off by default: no gate, dashboard route or UI listener. To turn it on,
+use the supervisor account over SSH:
+
+```sh
+sudo boxmunge-server ui enable auth.example.com
+```
+
+From the client, use the same existing supervisor SSH/sudo route:
+
+```sh
+boxmunge ui enable auth.example.com --server box.example.com
+```
+
+The client defaults to SSH port 922 and account `supervisor`; use `--port` and
+`--user` for an existing account with passwordless sudo. The SSH host key must
+already be recorded, as it is after `server-setup`. This command does not grant
+the restricted deploy account any additional authority.
+
+`auth.example.com` is the passkey authentication host. The starter's separate UI
+host uses its manifest's existing default (`ui.<box-hostname>`); both need DNS
+pointing only at this box. Enable checks the authentication host first and gives
+the A/AAAA records to create if it is wrong. An existing different auth host is
+refused; it never rotates keys or changes an enrolled host implicitly. It
+reuses UI setup, signed plugin installation and
+one-time enrollment. A successful rerun reports what is already configured and
+changes nothing; use `ui enroll` for a fresh link.
+It prints the starter's grant and asks you to confirm it before it creates keys
+or changes anything, so run it from a terminal (`ssh -t`; the client adds `-t`
+when it has one). Without one, it stops and nothing is changed.
+
+The auth host and each plugin's UI host belong to the gate. Deploy, stage,
+promote and rollback refuse a release whose `hosts` (or their `staging.` names)
+include one, and refuse while `ui.json` or `plugins.yml` cannot be read. A
+project that already serves one is reported by `health` (`reserved-hosts`) and
+by the upgrade check (`project.reserved_host`); remove the host from its
+manifest, or move the auth host or plugin, before its next deploy.
+
+Releases install `ghcr.io/boxmunge/dashboard-starter:<version>`, where the version
+is the running boxmunge release, including `X.Y.Z-rc.N` candidates. The installer
+resolves the tag and verifies its digest was signed by this repository's
+`release.yml` run for exactly that release's tag (`refs/tags/v<version>`), so an
+older starter retagged as the running version is refused; it runs only that
+digest. The publisher pin it records is the one the upgrade shim uses for
+release signatures: issuer
+`https://token.actions.githubusercontent.com`, repository `boxmunge/boxmunge`, and
+subject regexp
+`^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$`.
+It accepts any release tag, so the recorded pin stays the same from one release
+to the next, and a later `ui enable` can update the starter; the version picks
+the image.
+Development versions have no starter pin: enable refuses without creating keys,
+lock files, routes or services and gives the manual `plugin install` route.
+
+**After a platform upgrade**, the starter keeps running the version it was
+installed at. Run `sudo boxmunge-server ui enable AUTH_HOST` again: it reinstalls
+the starter at the running release's version (a candidate's final release
+included), keeps its host, data and grant, and mints no enrollment link, since
+enrolled passkeys still work. Once the starter matches the running release, a
+rerun changes nothing.
+
+Before changing anything, enable checks the four hosts the install needs (the
+egress table in `docs/on-server/SECURITY.md`, "Egress"): on `ghcr.io` it fetches an
+anonymous pull token and the release manifest; for
+`pkg-containers.githubusercontent.com` (image layers), `rekor.sigstore.dev` and
+`tuf-repo-cdn.sigstore.dev` it sends an HTTPS `HEAD /`, which passes when the TLS
+certificate verifies and any HTTP status comes back. Each host that fails is named.
+A 401, 403 or 404 from `ghcr.io` means the image isn't available (it may be private
+or unpublished), rather than a network failure. On any probe failure, no auth host
+is changed and nothing is installed.
+The release signature binds the image to its `ghcr.io` repository, so a copy in
+another registry does not verify: a box with restricted egress needs those hosts.
+
+## UI passkeys
+
+After manual plugin installation, run `ui enroll --label phone --wait` over SSH.
+Open the private link it prints and register a passkey. The link works once and
+expires after ten minutes. Enable prints this same enrollment link when its
+starter installation can complete.
+`ui enrollment ID` checks completion. `ui passkeys list --json` lists keys;
+`ui passkeys remove ID` revokes a key and its sessions and unused approvals.
+To change the passkey host, remove every key first, run
+`sudo boxmunge-server ui auth-host set auth.example.com`, and enroll again.
+The new host needs valid DNS and HTTPS before browser enrollment can work.
+
+## Plugin installation
+
+`plugin list --json` shows each project's tier, the optional all-project default,
+security_view permission and install state. Changes need the
+supervisor account. For first setup, use `ui enable` as described above, or supply
+`--auth-host auth.example.com` on your manual publisher-pinned install, then
+enroll a passkey.
+Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
+`--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
+you reviewed. GitHub publishers also need `--publisher-repository owner/repository`.
+
+The subject is recorded as the plugin's publisher and must stay the same for every
+later install of it, so pin the publisher's release workflow at any release tag. The
+subject must then end in one of these tag patterns:
+`@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$`,
+`@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`,
+`@refs/tags/[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$` or
+`@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$`. Install binds verification to `--version`:
+the image must be signed by that workflow at exactly the tag of the version being
+installed (the pattern replaced by the literal tag), so an older release retagged as
+a newer version is refused, and `--version` must itself be a tag the pattern accepts.
+Everything before `@refs/tags/` must be literal, the issuer must be one literal
+`https://` URL, and the GitHub Actions issuer also needs `--publisher-repository`.
+
+A subject that is one exact signer (an anchored literal) is verified exactly as given.
+A single-tag pin (`...@refs/tags/1\.2\.3$`) verifies only that release: installing
+any other version under it is refused up front, naming the remedy (remove the plugin,
+deal with its retained `/data`, which stays bound to the old pin, and install again
+with a release-tag pattern). A keyless email or branch pin (`...@refs/heads/main$`)
+names no tag, so anything that signer ever signed verifies under any `--version`: it
+does not stop an older release retagged as a newer one. Prefer a release-tag pattern.
+Any other pattern is refused before anything changes, with the accepted forms. See
+`docs/plugins/PUBLISHING.md`.
+The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
+the image. The image then runs by digest with its own API socket directory and persistent `/data` volume mounted.
+
+For example, the release's own starter, installed by hand:
+
+```sh
+sudo boxmunge-server plugin install ghcr.io/boxmunge/dashboard-starter \
+  --version 0.13.0 \
+  --publisher-issuer https://token.actions.githubusercontent.com \
+  --publisher-subject '^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$' \
+  --publisher-repository boxmunge/boxmunge \
+  --auth-host auth.example.com
+```
+
+Use your running release's version in `--version` (a candidate's, for example
+`0.13.0-rc.1`, as it is). Keep the subject exactly as shown: it is the same pin
+`ui enable` stores, so a later `ui enable` can update the starter. Install still
+verifies the image against exactly `refs/tags/v<version>`. Omit `--auth-host` when it
+is already configured. Then run `ui enroll` over SSH.
+
+The default storage admission limit is 256 MiB; raise it with `--data-limit-mib N`.
+The portable local Docker driver has no hard write quota: health warns at 80%, and API requests
+and starts refuse at the limit. An already running plugin can still write files; keep host disk headroom.
+Project backups include `/data` through the platform helper, encrypted and signed as usual.
+The UI and auth hosts must have DNS records pointing to this box. `--host` sets the UI host.
+An operate default for all projects needs `--confirm-all-projects`. Any operate
+install prints the complete grant and prompts; `--yes` confirms unattended use.
+
+`sudo boxmunge-server plugin grants NAME --operate myapp --observe all`
+grants operate on myapp and observe elsewhere, and revokes earlier queued authority.
+Take operate only where the plugin runs actions. Use `--operate all --confirm-all-projects`
+only after reviewing that wider access. `--security-view` explicitly opts into session,
+passkey-label, sign-in and paged apid-log views; `--no-security-view` revokes that permission.
+Updates take the lower tier per project and cannot widen without `--accept-requested-grant`. Plugins can never receive govern or platform authority.
+`sudo boxmunge-server plugin remove NAME` revokes access before removing routes, sockets and
+containers. It retains `/data`; add `--purge` to delete that volume explicitly.
+Project files and backups remain for inspection in either case. Retained data is bound to its
+original publisher, so changing publisher after removal requires manual inspection and deletion
+of that volume. An install that fails after its pending registration is
+published stays unadmitted and visible in `plugin list`. Earlier validation
+failures create no new registration; fix the reported error and rerun install.
+Retry installation or removal for a listed failed entry.
+`sudo boxmunge-server plugin heal` rebuilds host
+wiring from the root-owned registrations after an interrupted install or platform upgrade.
+
+Plugin updates preserve the operator grant, intersected with the release request. Use
+`--accept-requested-grant` only after reviewing a wider request. The first operate install
+prints its tier and projects and asks for confirmation (`--yes` for an intentional unattended
+install). Heal reports each inactive, busy or failed plugin and continues; it cannot block a
+platform upgrade. Project ownership needs the private record created during provision.
+
+Before forcing a target below 0.13, remove plugins with `sudo boxmunge-server plugin remove NAME`,
+remove app keys with `sudo boxmunge-server ui app-keys remove PROJECT`, remove admin declarations
+and redeploy those projects, then run `sudo boxmunge-server ui teardown --yes`. Teardown removes
+UI keys, passkeys and sessions and stops the UI units; re-enrollment is needed if re-enabled later.
+The downgrade guard names these steps until the features are retired.

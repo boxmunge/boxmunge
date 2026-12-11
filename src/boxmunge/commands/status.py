@@ -129,7 +129,7 @@ class _SupplyChain:
         return tier_counts([target_json(name, rows)]), None
 
 
-def collect_status(paths: BoxPaths) -> StatusSnapshot:
+def collect_status(paths: BoxPaths, *, projects: tuple[str, ...] | None = None) -> StatusSnapshot:
     """Build the dashboard rows without printing anything.
 
     A project whose state files cannot be read gets an "error" row and an
@@ -139,8 +139,12 @@ def collect_status(paths: BoxPaths) -> StatusSnapshot:
     if not projects_dir.exists():
         return StatusSnapshot(projects_dir_exists=False)
 
-    deployed = project_dir_names(paths)
-    pre_registered = [p.name for p in project_dirs(paths) if p.name not in deployed]
+    if projects is None:
+        deployed = project_dir_names(paths)
+        pre_registered = [p.name for p in project_dirs(paths) if p.name not in deployed]
+    else:
+        deployed = sorted(p for p in projects if classify(p, paths) is not Inventory.AWAITING)
+        pre_registered = sorted(set(projects) - set(deployed))
 
     snapshot = StatusSnapshot(projects_dir_exists=True)
     supply_chain = _SupplyChain.load(paths)

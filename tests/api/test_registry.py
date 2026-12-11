@@ -68,7 +68,7 @@ def test_unknown_action_is_not_found() -> None:
     assert "GET /v1/actions" in excinfo.value.message
 
 
-def test_available_to_applies_the_grant() -> None:
+def test_available_to_applies_static_tiers_and_defers_plugin_project_tiers() -> None:
     registry = Registry()
     for tier in Tier:
         registry.register(_action(f"{tier.value}.run", tier))
@@ -76,8 +76,8 @@ def test_available_to_applies_the_grant() -> None:
     def names(principal: Principal) -> list[str]:
         return [a.name for a in registry.available_to(principal)]
 
-    assert names(Principal.plugin("webui", Tier.OBSERVE)) == ["observe.run"]
-    assert names(Principal.plugin("webui", Tier.OPERATE)) == ["observe.run", "operate.run"]
+    assert names(Principal.assistant("webui")) == ["observe.run"]
+    assert names(Principal.plugin("webui")) == ["observe.run", "operate.run"]
     assert names(Principal.operator()) == ["govern.run", "observe.run", "operate.run"]
 
 
@@ -86,7 +86,7 @@ def test_catalog_entry_exposes_only_the_public_fields() -> None:
     assert entry == {
         "name": "thing.get", "tier": "observe", "summary": "Read a thing.",
         "params": obj({"project": STRING}, optional=("project",)),
-        "result": obj({"ok": BOOLEAN}), "job": False,
+        "result": obj({"ok": BOOLEAN}), "job": False, "risk": "high",
     }
 
 
