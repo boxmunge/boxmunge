@@ -28,6 +28,36 @@ expect 0 "" "userns-migrate --check runs"
 [[ "$(calls)" == *"userns check"* ]] && pass "--check calls userns check" || fail "--check: $(calls)"
 drop_root
 
+# Completed recovery with failed projects has its own status. The supervisor
+# receives it unchanged, including on a retry of the completed journal.
+new_root a; journal rollback rolled-back
+mock_server a 'if [[ "$*" == "userns rollback" ]]; then
+    echo "Rolled back to the prior store; 1 project(s) did not come back: shop"
+    echo "FAILED shop: failed: smoke tests failed. Inspect boxmunge logs shop; run prod-deploy shop --redeploy." >&2
+    exit 4
+fi
+exit 0'
+saved_journal="$(cat "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json")"
+for attempt in first retry; do
+    run_shim userns-rollback
+    expect 4 "Rolled back to the prior store; 1 project(s) did not come back: shop" "$attempt completed rollback preserves exit 4"
+    [[ "$OUT" == *"FAILED shop:"*"prod-deploy shop --redeploy"* ]] \
+        && pass "$attempt reports the project remedy" || fail "$attempt lost project failure: $OUT"
+    [[ "$(cat "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json")" == "$saved_journal" ]] \
+        && pass "$attempt preserves the completed journal" || fail "$attempt rewrote journal"
+done
+drop_root
+
+for status in 1 7; do
+    new_root a
+    mock_server a "echo 'rollback stopped before completion' >&2; exit $status"
+    run_shim userns-rollback
+    expect "$status" "rollback stopped before completion" "incomplete rollback preserves exit $status"
+    [[ "$OUT" != *"Rolled back to the prior store"* ]] \
+        && pass "exit $status has no completion claim" || fail "exit $status claimed completion"
+    drop_root
+done
+
 new_root a; recording_server
 run_shim userns-migrate
 expect 0 "" "userns-migrate runs"

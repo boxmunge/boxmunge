@@ -38,6 +38,13 @@ sites stay down until someone with sudo access runs the printed recovery command
 upgrade. Re-running the upgrade alone refuses and prints those commands; it does
 not resume the migration itself. Automatic resume is deferred to a later 0.12.x bridge.
 
+`userns-rollback` exits 0 when complete without failed projects, or 4 when the
+prior store is restored but some projects failed to come back. Exit 4 is a completed
+rollback: timers are restored and project commands are available. Follow each
+project's printed logs and redeploy instructions. Exit 1 means refusal or incomplete
+recovery. Repeating a completed rollback only reports its saved result with the
+same status; it changes nothing and does not retry failed projects.
+
 If the box crashes just after switching to the new release, the health timer
 finishes or rolls back the upgrade within minutes. If the upgrade instead prints
 `sudo systemctl restart boxmunge-health.timer` as the remedy, run it, then wait for
