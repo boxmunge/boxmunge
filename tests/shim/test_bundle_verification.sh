@@ -54,6 +54,8 @@ release() {
         echo "${f%.txt}==1" > "$RELEASE/boxmunge/$f"
     done
     echo "1.5.0 ops" > "$RELEASE/boxmunge/on-server/OPERATIONS.md"
+    # A real bundle's entries all carry mtime 0 (scripts/build-bundle.py).
+    find "$RELEASE/boxmunge" -exec touch -t 197001010000 {} +
     tar czf "$RELEASE/$BUNDLE" -C "$RELEASE" boxmunge
     [[ "$1" != corrupt ]] || head -c 4096 /dev/urandom > "$RELEASE/$BUNDLE"
     local good
@@ -208,12 +210,15 @@ fetched() {  # fetched: fetch_release 1.5.0 read-only, as a readiness check does
     local dir rc=0
     dir="$(mktemp -d)"
     fetch_release 1.5.0 "$dir" readonly || rc=$?
-    echo "rc=$rc extracted=$([[ -d "$dir/boxmunge" ]] && echo yes || echo no)"
+    # The bundle's mtime-0 entries must not reach the box: BuildKit's context
+    # sync would treat a same-size edit at an unchanged mtime as unchanged.
+    echo "rc=$rc extracted=$([[ -d "$dir/boxmunge" ]] && echo yes || echo no)" \
+        "old=$(find "$dir/boxmunge" -mmin +60 | wc -l | tr -d ' ')"
     rm -rf "$dir"
 }
 out="$(with_shim_functions fetched 2>/dev/null)"
-[[ "$out" == "rc=0 extracted=yes" && "$(cat "$BOXMUNGE_ROOT/upgrade-root/cosign-failures.json")" == "$seed" ]] \
-    && pass "a readonly fetch_release verifies and extracts, leaving the cosign count" \
+[[ "$out" == "rc=0 extracted=yes old=0" && "$(cat "$BOXMUNGE_ROOT/upgrade-root/cosign-failures.json")" == "$seed" ]] \
+    && pass "a readonly fetch_release verifies and extracts with fresh mtimes, leaving the cosign count" \
     || fail "readonly fetch_release: $out, count now $(cat "$BOXMUNGE_ROOT/upgrade-root/cosign-failures.json")"
 out="$(with_shim_functions signed_sums 2>/dev/null)"
 [[ "$out" == rc=0 && "$(cat "$BOXMUNGE_ROOT/upgrade-root/cosign-failures.json")" == "{}" ]] \

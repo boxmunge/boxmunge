@@ -9,6 +9,7 @@ fails CI noisily.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -87,6 +88,18 @@ def test_the_bundle_is_named_in_semver(tmp_path: Path, pep440: str, semver: str)
     installer = (REPO_ROOT / "scripts" / "build-installer.sh").read_text()
     assert 'BUNDLE="dist/boxmunge-${VERSION}.tar.gz"' in installer
     assert "release_version.py pyproject pyproject.toml" in installer
+
+
+def test_the_box_extracts_the_bundle_with_fresh_mtimes() -> None:
+    """Every bundle entry has mtime 0 (build-bundle.py). BuildKit's context
+    sync skips a file whose size and mtime it already holds, so a box that
+    kept those mtimes would build a same-size edit's older content into its
+    images. Both on-box extractions take the extraction time instead (-m)."""
+    installer = (REPO_ROOT / "scripts" / "build-installer.sh").read_text()
+    assert "base64 -d | tar xzm -C" in installer
+    shim = (REPO_ROOT / "scripts" / "boxmunge-upgrade.d" / "release.sh").read_text()
+    extracts = re.findall(r"\btar x\w*", shim)
+    assert extracts == ["tar xzmf"], extracts
 
 
 def test_the_makefile_refuses_a_version_that_is_no_release(tmp_path: Path) -> None:
