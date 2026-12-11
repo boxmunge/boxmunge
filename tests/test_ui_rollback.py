@@ -10,6 +10,48 @@ import yaml
 from boxmunge import plugin_host, ui_rollback
 
 
+@pytest.mark.parametrize("network_config", ["", "    networks: []\n", "    networks: {}\n",
+                                           "    networks: [operator-net]\nnetworks:\n  operator-net: {}\n"])
+def test_rollback_without_ui_preserves_compose_bytes_and_mtime(paths, monkeypatch, network_config):
+    compose = paths.caddy / "compose.yml"
+    compose.parent.mkdir(parents=True, exist_ok=True)
+    original = ("# Preserve operator formatting\nservices:\n  caddy:\n    image: 'caddy:2-alpine'\n"
+                + network_config).encode()
+    compose.write_bytes(original)
+    os.utime(compose, ns=(1_000_000_000, 1_000_000_000))
+    before = compose.stat()
+    read = plugin_host._read_caddy
+    monkeypatch.setattr(plugin_host, "_read_caddy", lambda path: read(path, owner=os.getuid()))
+    monkeypatch.setattr(plugin_host, "docker", lambda *args: b"")
+
+    plugin_host.remove_ingress(paths)
+
+    assert compose.read_bytes() == original
+    assert compose.stat().st_mtime_ns == before.st_mtime_ns
+
+
+@pytest.mark.parametrize("mapping", [True, False])
+@pytest.mark.parametrize("attachments,definitions", [(True, True), (True, False), (False, True)])
+def test_rollback_removes_last_ui_network_keys(paths, monkeypatch, mapping, attachments, definitions):
+    network = "boxmunge-gate-ingress"
+    service = {"image": "caddy:2-alpine"}
+    if attachments:
+        service["networks"] = {network: {}} if mapping else [network]
+    original = {"services": {"caddy": service}}
+    if definitions:
+        original["networks"] = {network: {"external": True}}
+    compose = paths.caddy / "compose.yml"
+    compose.parent.mkdir(parents=True, exist_ok=True)
+    compose.write_text(yaml.safe_dump(original))
+    read = plugin_host._read_caddy
+    monkeypatch.setattr(plugin_host, "_read_caddy", lambda path: read(path, owner=os.getuid()))
+    monkeypatch.setattr(plugin_host, "docker", lambda *args: b"")
+
+    plugin_host.remove_ingress(paths)
+
+    assert yaml.safe_load(compose.read_text()) == {"services": {"caddy": {"image": "caddy:2-alpine"}}}
+
+
 @pytest.mark.parametrize("running", [True, False, None])
 @pytest.mark.parametrize("mapping", [True, False])
 def test_rollback_removes_saved_and_live_ui_networks(paths, monkeypatch, running, mapping):

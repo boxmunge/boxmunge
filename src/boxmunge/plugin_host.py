@@ -152,14 +152,21 @@ def remove_ingress(paths):
         compose = paths.caddy / "compose.yml"
         if os.path.lexists(compose):
             doc, original = _read_caddy(compose)
-            networks = doc["services"]["caddy"].get("networks", [])
-            doc["services"]["caddy"]["networks"] = (
-                {name: value for name, value in networks.items() if not ui_network(name)}
-                if isinstance(networks, dict) else [name for name in networks if not ui_network(name)])
-            doc["networks"] = {name: value for name, value in doc.get("networks", {}).items()
-                               if not ui_network(name)}
-            atomic_write_bytes(compose, yaml.safe_dump(doc).encode(), mode=stat.S_IMODE(original.st_mode),
-                               owner=(original.st_uid, original.st_gid), refuse_link=True)
+            changed = False
+            for model in (doc["services"]["caddy"], doc):
+                networks = model.get("networks", {})
+                remaining = (
+                    {name: value for name, value in networks.items() if not ui_network(name)}
+                    if isinstance(networks, dict) else [name for name in networks if not ui_network(name)])
+                if len(remaining) != len(networks):
+                    changed = True
+                    if remaining:
+                        model["networks"] = remaining
+                    else:
+                        del model["networks"]
+            if changed:
+                atomic_write_bytes(compose, yaml.safe_dump(doc).encode(), mode=stat.S_IMODE(original.st_mode),
+                                   owner=(original.st_uid, original.st_gid), refuse_link=True)
         containers = docker("ps", "-aq", "--filter", "name=^/boxmunge-caddy$").decode().split()
         for container in containers:
             attached = json.loads(docker("inspect", container, "--format", "{{json .NetworkSettings.Networks}}"))
