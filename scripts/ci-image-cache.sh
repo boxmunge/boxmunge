@@ -9,12 +9,12 @@ bash "$mirror" install
 if [ "$mode" = missing ]; then
     # Probe offline first: a proxy would revalidate cached tags on Docker Hub.
     bash "$mirror" serve mirror
-    python3 "$(dirname "$0")/ci-images.py retain http://127.0.0.1:47301 "$CI_IMAGE_MIRROR/digests.json"
+    python3 "$(dirname "$0")/ci-images.py" retain http://127.0.0.1:47301 "$CI_IMAGE_MIRROR/digests.json"
     bash "$mirror" stop
 fi
 bash "$mirror" serve proxy
 if [ "$mode" = missing ]; then
-    python3 "$(dirname "$0")/ci-images.py populate-missing http://127.0.0.1:47301 "$CI_IMAGE_MIRROR/digests.json"
+    python3 "$(dirname "$0")/ci-images.py" populate-missing http://127.0.0.1:47301 "$CI_IMAGE_MIRROR/digests.json"
 else
     bash "$mirror" populate
 fi
