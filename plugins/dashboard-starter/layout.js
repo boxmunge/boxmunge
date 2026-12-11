@@ -4,6 +4,7 @@ window.BM = (() => {
   const types = new Map();
   const readRoutes = {"status.get": "/api/status", "health.get": "/api/health", "jobs.list": "/api/jobs",
     "project.get": "/api/project", "security.project": "/api/security", "backups.list": "/api/backups", "app.catalog": "/api/app-catalog"};
+  const actionNames = ["app.action", "project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"];
   function node(tag, text, className = "") {
     const value = document.createElement(tag); value.className = className;
     if (text !== undefined) value.textContent = String(text);
@@ -61,8 +62,7 @@ window.BM = (() => {
     if (kind === "box" && !readRoutes[binding.box]) throw new Error(`Unknown apid read: ${binding.box}. Choose a published read name.`);
     if (kind === "action") {
       const name = typeof resolved.action === "string" ? resolved.action : "app.action";
-      const supported = ["app.action", "project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"];
-      if (!supported.includes(name)) throw new Error(`Unknown dashboard action: ${name}. Choose a supported apid action.`);
+      if (!actionNames.includes(name)) throw new Error(`Unknown dashboard action: ${name}. Choose a supported apid action.`);
       const action = context.catalog.actions.find(item => item.name === name);
       const tier = project ? action?.project_tiers?.[project] ?? action?.all_tier ?? (!action?.project_tiers ? action?.effective_tier : undefined) : action?.effective_tier;
       if (!action || !["operate", "govern"].includes(tier)) throw new Error(`Action ${name} is outside this plugin's grant.`);
@@ -104,11 +104,11 @@ window.BM = (() => {
     const reads = new Map(); // panels showing the same source share one read per render
     const shared = path => { if (!reads.has(path)) reads.set(path, api(path)); return reads.get(path); };
     await Promise.all([...record.document.panels].sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x).map(async spec => {
-      const panel = node("article", undefined, "bm-panel"); panel.dataset.kind = spec.type; panel.dataset.state = "loading";
+      const panel = node("article", undefined, "bm-panel"); panel.dataset.panelId = spec.id; panel.dataset.kind = spec.type; panel.dataset.state = "loading";
       panel.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
       panel.style.gridRow = `${spec.at.y + 1} / span ${spec.at.h}`;
       const header = node("div", undefined, "bm-panel__head"); header.append(node("h3", spec.title, "bm-panel__title"));
-      const body = node("div", "Loading…", "bm-panel__body"); panel.append(header, body); stage.append(panel);
+      const body = node("div", "Loading…", "bm-panel__body"); body.inert = !!context.editing && spec.type === "action"; panel.append(header, body); stage.append(panel);
       try {
         const resolved = resolve(spec, context);
         const value = await read(resolved.panel, context, shared);
@@ -122,5 +122,5 @@ window.BM = (() => {
       grid.replaceChildren(...stage.childNodes); grid.inert = false; grid.setAttribute("aria-busy", "false");
     }
   }
-  return {register, types, node, protectedText, get, api, backupReason, resolve, renderLayout};
+  return {register, types, readRoutes, actionNames, node, protectedText, get, api, backupReason, resolve, renderLayout};
 })();

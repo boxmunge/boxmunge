@@ -4,8 +4,19 @@
   const $ = id => document.getElementById(id);
   let records = [], snapshot = null, catalog = {actions: []}, active = "overview", selectedProject = null;
   let fleet = null, jobStream = null, generation = 0, selectedJob = null, sequence = 0;
-  let rendering = false, queued = false, renderingKey = "";
+  let rendering = false, queued = false, queuedForce = false, renderingKey = "";
   const recentEvents = new Map();
+  const editor = BM.createEditor?.({host: $("layout-editor"), grid: $("layout-grid"), container: document.querySelector(".bm-app"),
+    context: () => ({snapshot, catalog, project: selectedProject, projects: allowedProjects()}), render: () => render(true),
+    reload: async (id, keepEditing = false) => {
+      records = (await BM.api("/api/layouts")).layouts;
+      if (!records.some(record => record.id === id)) id = records[0]?.id;
+      active = id;
+      $("layout-picker").replaceChildren(...records.map(record => { const option = BM.node("option", record.document?.title || record.id); option.value = record.id; return option; }));
+      if (!keepEditing) ++generation;
+      await render(true);
+    }});
+  function navigate(next) { if (editor) editor.leave(next); else next(); }
   function error(value) { $("error").textContent = value.message; $("error").hidden = false; }
   function envelope(event) { const value = JSON.parse(event.data); if (!value.ok) throw new Error(value.error?.message || "Event stream failed."); return value.data; }
   function streamError(source, target, message, reconnect) {
@@ -41,27 +52,30 @@
     $("project-picker").replaceChildren(...names.map(project => { const option = BM.protectedText("option", project.project); option.value = project.project; return option; }));
     $("project-picker").value = selectedProject || "";
   }
-  async function render() {
-    const record = records.find(item => item.id === active);
+  async function render(force = false) {
+    let record = records.find(item => item.id === active);
     if (!record || !snapshot) return;
-    if ($("layout-grid").contains(document.activeElement) || $("confirm-action").open) return;
+    if (editor?.dragging || (!force && !editor?.editing && $("layout-grid").contains(document.activeElement)) || $("confirm-action").open) return;
+    if (editor) record = editor.viewRecord(record);
     const key = active + ":" + selectedProject;
-    if (rendering) { queued = true; if (key !== renderingKey) ++generation; return; }
+    if (rendering) { queued = true; queuedForce ||= force; if (key !== renderingKey) ++generation; return; }
     rendering = true; renderingKey = key;
     const current = ++generation;
     $("layout-title").textContent = record.document?.title || record.id;
-    $("layout-override").hidden = !record.override;
+    $("layout-override").hidden = !record.differs;
     $("project-picker-label").hidden = record.document?.scope !== "project";
     $("layout-picker").value = active;
     $("overview-tab").setAttribute("aria-current", active === "overview" ? "page" : "false");
     $("project-tab").setAttribute("aria-current", active === "project-ops" ? "page" : "false");
     try {
-      await BM.renderLayout(record, $("layout-grid"), {snapshot, catalog, project: selectedProject,
+      editor?.beforeRender();
+      await BM.renderLayout(record, $("layout-grid"), {editing: editor?.editing, snapshot, catalog, project: selectedProject,
         projects: allowedProjects(), current: () => current === generation,
         events: recentEvents.get(selectedProject) || [], openProject, openJob});
-    } finally { rendering = false; if (queued) { queued = false; render(); } }
+      if (current === generation) editor?.rendered();
+    } finally { rendering = false; if (queued) { const force = queuedForce; queued = queuedForce = false; render(force); } }
   }
-  function openProject(project) { selectedProject = project; active = "project-ops"; picker(); render(); }
+  function openProject(project) { navigate(() => { selectedProject = project; active = "project-ops"; picker(); render(); }); }
   function openJob(id, reset = true) {
     selectedJob = id; if (reset) sequence = 0;
     jobStream?.close(); $("events-panel").hidden = false; $("events-title").textContent = `Job ${id} · connecting`;
@@ -119,10 +133,10 @@
       else error(new Error("The event stream disconnected. Reconnecting automatically; inspect the plugin logs if it persists."));
     };
   }
-  $("layout-picker").addEventListener("change", () => { active = $("layout-picker").value; render(); });
-  $("project-picker").addEventListener("change", () => { selectedProject = $("project-picker").value; render(); });
-  $("overview-tab").addEventListener("click", () => { active = "overview"; render(); });
-  $("project-tab").addEventListener("click", () => { active = "project-ops"; render(); });
+  $("layout-picker").addEventListener("change", () => { const id = $("layout-picker").value; $("layout-picker").value = active; navigate(() => { active = id; render(); }); });
+  $("project-picker").addEventListener("change", () => { const project = $("project-picker").value; $("project-picker").value = selectedProject; navigate(() => { selectedProject = project; render(); }); });
+  $("overview-tab").addEventListener("click", () => navigate(() => { active = "overview"; render(); }));
+  $("project-tab").addEventListener("click", () => navigate(() => { active = "project-ops"; render(); }));
   $("refresh").addEventListener("click", connect);
   window.addEventListener("boxmunge-job", event => { openJob(event.detail); connect(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden) { fleet?.close(); jobStream?.close(); } else { connect(); if (selectedJob) openJob(selectedJob, false); } });

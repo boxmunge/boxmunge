@@ -204,7 +204,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs'])
+@pytest.mark.parametrize('script', ['starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -313,3 +313,18 @@ def test_component_css_has_no_token_blocks_or_reference_sheet_classes():
     html = (ASSETS / 'index.html').read_text()
     assert 'class="bm"' in html and 'data-theme="graphite" data-mode="dark"' in html
     assert 'id="confirm-plan" data-protected' in html
+
+
+def test_editor_assets_and_accessible_responsive_controls():
+    html = (ASSETS / 'index.html').read_text()
+    for name in ('editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'editor.css'):
+        assert dev_server.ASSETS['/' + name][0] == name
+        assert (ASSETS / name).is_file()
+        assert '/' + name in html
+    assert html.index('/editor.js') < html.index('/app.js')
+    css = (ASSETS / 'editor.css').read_text()
+    assert 'dialog:not([open])' in css
+    assert '@container bm (width < 720px)' in css
+    assert 'prefers-reduced-motion' in css and 'prefers-reduced-transparency' in css
+    assert 'data-glass="off"' in css and ':focus-visible' in css
+    assert 'touch-action:none' in css

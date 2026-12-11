@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Revision-checked layout overrides and their plugin-local browser routes."""
 import copy
+from functools import cache
 import hashlib
 import json
 import os
@@ -22,7 +23,22 @@ MAX_FILE = 256 * 1024
 MAX_FILES = 64
 MAX_BODY = MAX_FILE + 8192
 _LOCK = threading.RLock()
-PANEL_OWNED = ('at', 'title', 'type', 'source', 'action', 'params', 'show', 'format', 'live')
+
+
+@cache
+def owned_fields():
+    """Use the shipped schema as the editor's field ownership contract."""
+    path = Path(__file__).parent / 'dashboard-starter/layout.schema.json'
+    try:
+        schema = json.loads(path.read_text(encoding='utf-8'))
+        root = schema['properties']
+        panels = root['panels']['items']['properties']
+        if not isinstance(root, dict) or not root or not isinstance(panels, dict) or not panels:
+            raise ValueError('Root and panel properties must be non-empty objects.')
+        return (tuple(field for field in root if field not in {'format', 'id', 'scope', 'ext', 'panels'}),
+                tuple(field for field in panels if field not in {'id', 'ext'}))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StoreError(500, f'Cannot load editor ownership from layout schema {path}: {exc}') from exc
 
 
 class StoreError(Exception):
@@ -79,8 +95,9 @@ def merge_owned(stored, edited):
     """Keep stored metadata and surviving panel order; append newly added panels."""
     if not isinstance(stored, dict) or not isinstance(edited, dict) or not isinstance(edited.get('panels'), list):
         raise ValueError('Send a layout object with a panels array.')
+    root_owned, panel_owned = owned_fields()
     result = copy.deepcopy(stored)
-    for field in ('grid', 'title'):
+    for field in root_owned:
         if field in edited:
             result[field] = copy.deepcopy(edited[field])
         else:
@@ -97,7 +114,7 @@ def merge_owned(stored, edited):
     panels.extend(({'id': identifier}, panel) for identifier, panel in changed.items())
     result['panels'] = []
     for panel, edit in panels:
-        for field in PANEL_OWNED:
+        for field in panel_owned:
             if field in edit:
                 panel[field] = copy.deepcopy(edit[field])
             else:
