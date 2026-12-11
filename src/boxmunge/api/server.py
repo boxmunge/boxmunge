@@ -501,16 +501,22 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
             self.server_address = self.socket.getsockname()
 
     def process_request(self, request: Any, client_address: Any) -> None:
+        busy = None
         try:
             if hasattr(self.app, "acquire_connection"):
                 release = self.app.acquire_connection(request)
+                # A per-peer budget refused this caller; the server-wide
+                # count is not what is full, so do not report it.
+                busy = ActionError(ErrorCode.UNAVAILABLE,
+                    "This caller already has every connection apid admits for it at once; "
+                    "wait for one of its requests to finish, then retry.")
             else:
                 release = self._slots.release if self._slots.acquire(blocking=False) else None
         except ActionError as exc:
             self._refuse_busy(request, exc)
             return
         if release is None:
-            self._refuse_busy(request)
+            self._refuse_busy(request, busy)
             return
         with self._live_changed:
             self._connection_releases[request] = release

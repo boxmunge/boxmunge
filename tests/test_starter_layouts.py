@@ -162,7 +162,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_layouts.cjs', 'starter_appearance.cjs', 'starter_events.cjs'])
+@pytest.mark.parametrize('script', ['starter_layouts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -217,7 +217,7 @@ def relay_app_stream(monkeypatch, raw):
         def close(self): pass
     monkeypatch.setattr(dev_server, 'UnixConnection', Connection)
     handler = object.__new__(dev_server.Handler)
-    handler.server = SimpleNamespace(api_socket='unused', streams=set(), stream_lock=threading.Lock(), closing=threading.Event())
+    handler.server = SimpleNamespace(api_socket='unused', streams=set(), stream_lock=threading.Lock(), closing=threading.Event(), budget=dev_server.Budget())
     handler.headers = SimpleNamespace(get_all=lambda key: None)
     handler.wfile = io.BytesIO()
     handler.send_response = lambda *args: None

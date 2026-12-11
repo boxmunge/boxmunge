@@ -7,7 +7,7 @@ import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from plugins.dev_server import DevServer, Handler
+from plugins.dev_server import ACCEPT_SLOTS, Budget, DevServer, Handler
 
 
 class PluginServer(DevServer):
@@ -18,7 +18,8 @@ class PluginServer(DevServer):
             raise ValueError("Set BOXMUNGE_UI_HOST to the installed UI hostname.")
         self.assets, self.api_socket = assets, api_socket
         self.fixture_controls, self.production = False, True
-        self.slots = threading.BoundedSemaphore(12)
+        self.slots = threading.BoundedSemaphore(ACCEPT_SLOTS)
+        self.budget = Budget()
         self.streams, self.stream_lock = set(), threading.Lock()
         self.closing = threading.Event()
         self.host, self.origin = host, "https://" + host

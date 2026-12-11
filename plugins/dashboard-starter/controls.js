@@ -5,7 +5,7 @@
   let pending = null;
   let chosen = null;
   let busy = false;
-  const config = fetch("/api/ui", {cache: "no-store"}).then(async (r) => {
+  const config = BM.get("/api/ui").then(async (r) => {
     const body = await r.json();
     if (!body.ok) throw new Error(body.error?.message || "Controls are unavailable.");
     const ui = body.data;
@@ -102,11 +102,10 @@
   }
 
   const platform = new Set(["project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"]);
-  async function platformButtons(project, block) {
+  async function platformButtons(project, block, grants) {
     const ui = await config;
     if (ui.fixture) return; // fixture workers only change synthetic app counters
-    const response = await fetch("/api/catalog", {cache: "no-store"});
-    const result = await response.json();
+    const result = await grants;
     if (!result.ok) throw new Error(result.error?.message || "Platform actions are unavailable.");
     const section = node("div"); section.append(node("h4", "Platform actions"));
     for (const action of result.data.actions.filter((a) => platform.has(a.name) && projectTier(a, project) === "operate")) {
@@ -128,13 +127,13 @@
     const platformBlock = node("section"); parent.prepend(platformBlock);
     try {
       await config;
-      await platformButtons(project, platformBlock).catch((error) => { platformBlock.append(node("p", error.message)); });
-      const response = await fetch(`/api/app-catalog?project=${encodeURIComponent(project)}`, {cache: "no-store"});
+      const grants = BM.get("/api/catalog").then((r) => r.json()); // one grant read per render
+      await platformButtons(project, platformBlock, grants).catch((error) => { platformBlock.append(node("p", error.message)); });
+      const response = await BM.get(`/api/app-catalog?project=${encodeURIComponent(project)}`);
       const result = await response.json();
       if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");
       if (!isCurrent()) return;
-      const permissionResponse = await fetch("/api/catalog", {cache: "no-store"});
-      const permission = await permissionResponse.json();
+      const permission = await grants;
       if (!permission.ok) throw new Error(permission.error?.message || "Plugin grant is unavailable.");
       const canOperate = projectTier(permission.data.actions.find((a) => a.name === "app.action"), project) === "operate";
       block.replaceChildren(node("h3", "App data and actions"));
@@ -156,7 +155,7 @@
             const params = {project, name: item.name};
             if (cursor !== undefined) params.cursor = cursor;
             if (argumentsInput) params.arguments = JSON.stringify(JSON.parse(argumentsInput.value));
-            const response = await fetch(`/api/app-data?${new URLSearchParams(params)}`, {cache: "no-store"});
+            const response = await BM.get(`/api/app-data?${new URLSearchParams(params)}`);
             const body = await response.json();
             if (!body.ok) throw new Error(body.error?.message || "App data is unavailable.");
             if (!isCurrent()) return;

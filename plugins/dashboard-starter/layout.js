@@ -10,8 +10,18 @@ window.BM = (() => {
     return value;
   }
   function protectedText(tag, text, className = "") { const value = node(tag, text, className); value.dataset.protected = ""; return value; }
+  // A tab sends at most READS reads at once, the adapter's read lane; later
+  // reads wait here, so an open view never queues past the adapter's backlog.
+  const READS = 2, waiting = [];
+  let reading = 0;
+  async function get(path) {
+    if (reading < READS) reading++;
+    else await new Promise(resolve => waiting.push(resolve));
+    try { return await fetch(path, {cache: "no-store"}); }
+    finally { const next = waiting.shift(); if (next) next(); else reading--; }
+  }
   async function api(path) {
-    const response = await fetch(path, {cache: "no-store"});
+    const response = await get(path);
     const value = await response.json();
     if (!response.ok || !value.ok) throw new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH.");
     return value.data;
@@ -56,7 +66,7 @@ window.BM = (() => {
     }
     return {panel: resolved, type, project};
   }
-  async function read(panel, context) {
+  async function read(panel, context, api) {
     const source = panel.source;
     if (!source) return null;
     if (source.app) {
@@ -87,6 +97,8 @@ window.BM = (() => {
     grid.inert = true; grid.setAttribute("aria-busy", "true");
     grid.style.gridTemplateColumns = `repeat(${record.document.grid.columns}, minmax(0, 1fr))`;
     grid.dataset.density = record.document.grid.density;
+    const reads = new Map(); // panels showing the same source share one read per render
+    const shared = path => { if (!reads.has(path)) reads.set(path, api(path)); return reads.get(path); };
     await Promise.all(record.document.panels.map(async spec => {
       const panel = node("article", undefined, "bm-panel"); panel.dataset.kind = spec.type; panel.dataset.state = "loading";
       panel.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
@@ -95,10 +107,10 @@ window.BM = (() => {
       const body = node("div", "Loading…", "bm-panel__body"); panel.append(header, body); stage.append(panel);
       try {
         const resolved = resolve(spec, context);
-        const value = await read(resolved.panel, context);
+        const value = await read(resolved.panel, context, shared);
         if (context.current && !context.current()) return;
         body.replaceChildren();
-        await resolved.type.render(body, value, resolved.panel, {...context, node, protectedText, api});
+        await resolved.type.render(body, value, resolved.panel, {...context, node, protectedText, api: shared});
         delete panel.dataset.state;
       } catch (error) { broken(panel, error.message); }
     }));
@@ -106,5 +118,5 @@ window.BM = (() => {
       grid.replaceChildren(...stage.childNodes); grid.inert = false; grid.setAttribute("aria-busy", "false");
     }
   }
-  return {register, types, node, protectedText, api, resolve, renderLayout};
+  return {register, types, node, protectedText, get, api, resolve, renderLayout};
 })();

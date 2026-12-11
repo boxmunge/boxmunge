@@ -30,7 +30,8 @@ class UnixPreview(dev.DevServer):
 
     def __init__(self, path, assets, api):
         self.assets, self.api_socket = assets, api
-        self.slots = threading.BoundedSemaphore(12)
+        self.slots = threading.BoundedSemaphore(dev.ACCEPT_SLOTS)
+        self.budget = dev.Budget()
         self.streams, self.stream_lock = set(), threading.Lock()
         self.closing = threading.Event()
         self.host, self.origin = "127.0.0.1:47479", "http://127.0.0.1:47479"
