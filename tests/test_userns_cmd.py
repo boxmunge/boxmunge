@@ -238,7 +238,7 @@ def test_completed_rollback_repeats_saved_summary_without_changes(
         assert (paths.userns_journal.read_bytes(), paths.userns_journal.stat().st_mtime_ns) == before
     assert output[0] == output[1]
     if failed:
-        assert output[0].out.splitlines()[0] == (
+        assert output[0].err.splitlines()[0] == (
             "Rolled back to the prior store; 2 project(s) did not come back: alpha, zebra")
         for project in ("alpha", "zebra"):
             assert f"FAILED {project}:" in output[0].err
@@ -246,6 +246,22 @@ def test_completed_rollback_repeats_saved_summary_without_changes(
     else:
         assert output[0].out == "Rolled back to the prior store.\n"
         assert output[0].err == ""
+
+
+def test_rollback_failure_summary_precedes_details_in_combined_output(paths, monkeypatch):
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    from boxmunge.userns import rollback
+
+    j = Journal(ROLLBACK, "rolled-back", S, items={"rb-project:shop": "failed: smoke tests"})
+    monkeypatch.setattr(rollback, "rollback", lambda *a, **kw: j)
+    output = io.StringIO()
+    with redirect_stdout(output), redirect_stderr(output), pytest.raises(SystemExit) as error:
+        userns_cmd._run(paths, "rollback")
+    assert error.value.code == 4
+    lines = output.getvalue().splitlines()
+    assert lines[0] == "Rolled back to the prior store; 1 project(s) did not come back: shop"
+    assert lines[1].startswith("FAILED shop:")
 
 
 @pytest.mark.parametrize("needed, code", [(True, 0), (False, 3)])

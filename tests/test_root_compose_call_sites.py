@@ -129,7 +129,7 @@ def test_no_module_builds_its_own_compose_start_command() -> None:
 
 def test_platform_starts_are_container_update_and_the_migration() -> None:
     sites = [rel for rel, tree in _modules() for _ in _calls(tree, {"compose_up_platform"})]
-    assert sites == ["container_update_apply.py", "userns/bringup.py", "userns/bringup.py"]
+    assert sites == ["container_update_apply.py", "userns/bringup.py"]  # bringup starts both stacks through _platform_up
 
 
 def test_only_self_test_starts_the_canary_unchecked() -> None:
