@@ -24,13 +24,18 @@ from urllib.parse import urlencode, parse_qs, urlsplit
 
 if __package__:
     from plugins.routes import POST_ROUTES, post_route, query, parse
-    from plugins.dashboard_layouts import load_layouts
+    from plugins.layout_store import layout_route
 else:
     from routes import POST_ROUTES, post_route, query, parse
-    from dashboard_layouts import load_layouts
+    from layout_store import layout_route
 
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/editor-strings.js": ("editor-strings.js", "text/javascript; charset=utf-8"),
+    "/editor-grid.js": ("editor-grid.js", "text/javascript; charset=utf-8"),
+    "/editor-form.js": ("editor-form.js", "text/javascript; charset=utf-8"),
+    "/editor.js": ("editor.js", "text/javascript; charset=utf-8"),
+    "/editor.css": ("editor.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
     "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),
@@ -40,6 +45,8 @@ ASSETS = {
     "/themes.json": ("themes.json", "application/json"),
     "/layout.schema.json": ("layout.schema.json", "application/json"),
     "/layout.js": ("layout.js", "text/javascript; charset=utf-8"),
+    "/panels/chart.js": ("panels/chart.js", "text/javascript; charset=utf-8"),
+    "/panels/sparkline.js": ("panels/sparkline.js", "text/javascript; charset=utf-8"),
     "/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
 }
 ROUTES = {
@@ -283,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
                 and (document_navigation or self.headers.get("Sec-Fetch-Site", "same-origin") in
                      ("same-origin", "none")))
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _send(self, status: int, body: bytes, content_type: str, *, headers=None) -> None:
         if getattr(self.server, "fixture_controls", False) and content_type.startswith("text/html"):
             body = body.replace(b"<body>", b'<body><aside id="test-mode-banner" role="status">TEST MODE \xc2\xb7 Test operator \xc2\xb7 Local app actions may change dev data</aside>', 1)
         self.send_response(status)
@@ -292,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         if self.path.startswith("/fixture-approve/"):
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
@@ -355,11 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             parsed = urlsplit(self.path)
-            if parsed.path == "/api/layouts":
-                if parsed.query:
-                    raise ValueError("Layouts take no query fields.")
-                overrides = getattr(self.server, "layout_overrides", Path("/data/layouts") if getattr(self.server, "production", False) else self.server.assets / ".local-layouts")
-                self._json(200, {"ok": True, "data": load_layouts(self.server.assets, overrides)})
+            if layout_route(self, "GET"):
                 return
             if parsed.path == "/api/appearance":
                 if parsed.query:
@@ -535,6 +540,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def do_POST(self) -> None:
+        if self._layout_mutation("POST"):
+            return
         fixture = getattr(self.server, "fixture_controls", False)
         if self.path not in POST_ROUTES or not (fixture or getattr(self.server, "production", False)):
             self._discard_body()
@@ -569,6 +576,25 @@ class Handler(BaseHTTPRequestHandler):
             self._json(503, {"ok": False, "error": {"message": str(exc)}})
         except (UpstreamError, OSError) as exc:
             self._json(502, {"ok": False, "error": {"message": str(exc)}})
+
+    def _layout_mutation(self, method):
+        try:
+            return layout_route(self, method)
+        except Busy as exc:
+            self._json(503, {"ok": False, "error": {"message": str(exc)}})
+        except (UpstreamError, OSError) as exc:
+            self._json(502, {"ok": False, "error": {"message": str(exc)}})
+        return True
+
+    def do_PUT(self) -> None:
+        if not self._layout_mutation("PUT"):
+            self._discard_body()
+            self._json(405, {"ok": False, "error": {"message": "Unknown layout mutation route."}})
+
+    def do_DELETE(self) -> None:
+        if not self._layout_mutation("DELETE"):
+            self._discard_body()
+            self._json(405, {"ok": False, "error": {"message": "Unknown layout mutation route."}})
 
     def log_message(self, fmt: str, *args: object) -> None:
         # Do not echo browser-controlled targets or terminal control characters.

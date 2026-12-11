@@ -39,6 +39,48 @@ def test_q4_shape_and_shipped_layouts_are_valid():
     assert schema['properties']['panels']['items']['additionalProperties'] is False
 
 
+@pytest.mark.parametrize('kind', ['line', 'area', 'bar'])
+@pytest.mark.parametrize('minimum', ['zero', 'auto'])
+def test_chart_options_match_schema_and_validator(kind, minimum):
+    from jsonschema import Draft202012Validator
+    document = example()
+    document['panels'][0].update(type='chart', kind=kind, y=minimum)
+    Draft202012Validator(json.loads((ASSETS / 'layout.schema.json').read_text())).validate(document)
+    assert layouts.validate_layout(document) is document
+
+
+@pytest.mark.parametrize('panel_type', ['chart', 'sparkline'])
+@pytest.mark.parametrize('format', ['number', 'bytes', 'duration', 'percent', 'time', 'text'])
+def test_chart_formats_and_defaults(panel_type, format):
+    from jsonschema import Draft202012Validator
+    document = example()
+    document['panels'][0].update(type=panel_type, format=format)
+    assert layouts.validate_layout(document) is document
+    Draft202012Validator(json.loads((ASSETS / 'layout.schema.json').read_text())).validate(document)
+
+
+@pytest.mark.parametrize('panel_type, options', [
+    ('chart', {'kind': 'pie'}), ('chart', {'y': 'negative'}),
+    ('chart', {'kind': None}), ('chart', {'y': 0}),
+    ('sparkline', {'kind': 'line'}), ('sparkline', {'y': 'auto'}),
+    ('stat', {'kind': 'line'}), ('table', {'y': 'zero'}),
+    ('chart', {'format': 'currency'}), ('sparkline', {'format': 'currency'}),
+])
+def test_chart_options_rejected_by_schema_and_validator(panel_type, options):
+    from jsonschema import Draft202012Validator
+    document = example()
+    document['panels'][0].update(type=panel_type, **options)
+    with pytest.raises(ValueError):
+        layouts.validate_layout(document)
+    assert list(Draft202012Validator(json.loads((ASSETS / 'layout.schema.json').read_text())).iter_errors(document))
+
+
+def test_chart_assets_are_registered():
+    for panel_type in ('chart', 'sparkline'):
+        path = f'/panels/{panel_type}.js'
+        assert dev_server.ASSETS[path] == (path[1:], 'text/javascript; charset=utf-8')
+
+
 @pytest.mark.parametrize('mutate', [
     lambda doc: doc.update(url='https://example.com'),
     lambda doc: doc.update(title='<script>alert(1)</script>'),
@@ -162,7 +204,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_layouts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs'])
+@pytest.mark.parametrize('script', ['starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -252,7 +294,7 @@ def test_layout_and_static_routes_use_real_preview_and_local_font_csp(tmp_path):
         assert status == 200
         record = next(item for item in json.loads(raw)['data']['layouts'] if item['id'] == 'overview')
         assert record['override'] and record['document']['title'] == 'Shop operations'
-        for target in ('/layout.js', '/panels/stat.js', '/layouts/overview.json', '/layout.schema.json', '/themes.json', '/fonts.css', '/tokens.css', '/icons/ok.svg'):
+        for target in ('/layout.js', '/panels/stat.js', '/panels/chart.js', '/panels/sparkline.js', '/layouts/overview.json', '/layout.schema.json', '/themes.json', '/fonts.css', '/tokens.css', '/icons/ok.svg'):
             status, headers, raw = fetch(socket, server, target)
             assert status == 200, (target, raw)
             csp = dict(headers)['Content-Security-Policy']
@@ -271,3 +313,18 @@ def test_component_css_has_no_token_blocks_or_reference_sheet_classes():
     html = (ASSETS / 'index.html').read_text()
     assert 'class="bm"' in html and 'data-theme="graphite" data-mode="dark"' in html
     assert 'id="confirm-plan" data-protected' in html
+
+
+def test_editor_assets_and_accessible_responsive_controls():
+    html = (ASSETS / 'index.html').read_text()
+    for name in ('editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'editor.css'):
+        assert dev_server.ASSETS['/' + name][0] == name
+        assert (ASSETS / name).is_file()
+        assert '/' + name in html
+    assert html.index('/editor.js') < html.index('/app.js')
+    css = (ASSETS / 'editor.css').read_text()
+    assert 'dialog:not([open])' in css
+    assert '@container bm (width < 720px)' in css
+    assert 'prefers-reduced-motion' in css and 'prefers-reduced-transparency' in css
+    assert 'data-glass="off"' in css and ':focus-visible' in css
+    assert 'touch-action:none' in css
