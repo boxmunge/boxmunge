@@ -197,6 +197,7 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
+          overwrite: true
 
   integration:
     # Split into shards of whole test files that run in parallel, one runner
