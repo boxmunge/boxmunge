@@ -12,6 +12,7 @@ transfer_gate() {
 # BOXMUNGE_GATE_TRANSFER: kept identical in the installer and self-contained shim.
 import ctypes
 import errno
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -23,6 +24,7 @@ src, dest, mode, seed = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.a
 required = {'__init__.py', '__main__.py', 'app.py', 'client.py', 'security.py',
             'Dockerfile', 'Dockerfile.dockerignore', 'compose.yml'}
 assets = {'index.html', 'session.html', 'gate.js', 'session.js', 'gate.css'}
+image = sorted(name for name in required if name.endswith('.py'))  # gate/Dockerfile COPYs
 
 
 def directory(path, *, private_owner=True):
@@ -72,6 +74,27 @@ def copy_file(source, target, *, preserve_owner=False):
             os.chown(target, st.st_uid, st.st_gid, follow_symlinks=False)
     else:
         target.chmod(0o644)
+
+
+def image_digest(tree):
+    # What gate/Dockerfile's check computes over /app/gate:
+    # find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum
+    names = image + ['static/' + entry.name for entry in (tree / 'static').iterdir()]
+    lines = ''.join(f'{hashlib.sha256((tree / name).read_bytes()).hexdigest()}  ./{name}\n'
+                    for name in sorted(names, key=os.fsencode))
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
+def publish(stage, files):
+    # BuildKit's context sync keeps a file whose size and mtime it already
+    # holds, so a published source always gets a fresh mtime. The build also
+    # checks its sources against this digest (compose.yml reads .env), and
+    # fails rather than run a stale image.
+    for file in files:
+        os.utime(stage / file)
+    env = stage / '.env'
+    env.write_text(f'BOXMUNGE_GATE_SOURCES={image_digest(stage)}\n')
+    env.chmod(0o644)
 
 
 def runtime(source, target):
@@ -150,6 +173,8 @@ def transfer():
         (stage / 'static').mkdir(mode=0o755)
         for file in files:
             copy_file(file, stage / file.relative_to(src))
+        if mode in ('restore', 'install'):
+            publish(stage, [file.relative_to(src) for file in files])
         if mode in ('restore', 'install') and os.path.lexists(dest / 'runtime'):
             runtime(dest / 'runtime', stage / 'runtime')
         stage.chmod(0o755)

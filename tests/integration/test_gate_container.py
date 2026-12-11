@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge.ui_caddy import generate
+from tests.gate_build_helpers import gate_build_args
 from tests.integration.conftest import skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
@@ -35,7 +36,7 @@ def test_gate_image_readonly_and_private(tmp_path):
         file.write_bytes(body)
         file.chmod(0o644)  # disposable, non-secret test material
     try:
-        docker("build", "-q", "-t", image, "-f", "gate/Dockerfile", str(Path.cwd()), timeout=120)
+        docker("build", "-q", "-t", image, *gate_build_args(), "-f", "gate/Dockerfile", str(Path.cwd()), timeout=120)
         docker("run", "-d", "--name", container, "--network", "none", "--read-only", "--cap-drop", "ALL",
                "--security-opt", "no-new-privileges:true", "--pids-limit", "64", "--memory", "128m",
                # Only a stub apid's socket; the root filesystem stays read-only.
@@ -130,6 +131,19 @@ print('gate confinement passed')
     finally:
         subprocess.run(["docker", "rm", "-f", "-v", container], capture_output=True, timeout=15)
         subprocess.run(["docker", "image", "rm", image], capture_output=True, timeout=15)
+
+
+@pytest.mark.parametrize("args", [[], ["--build-arg", "BOXMUNGE_GATE_SOURCES=" + "0" * 64]],
+                         ids=["no digest", "other sources"])
+def test_the_gate_build_refuses_sources_other_than_the_installed_ones(args):
+    """What a stale BuildKit context looks like to the build: the copied
+    sources do not have the digest the install wrote to gate/.env."""
+    image = "boxmunge.invalid/gate:stale-" + uuid.uuid4().hex[:12]
+    result = subprocess.run(["docker", "build", "-q", "-t", image, *args, "-f", "gate/Dockerfile", str(Path.cwd())],
+                            capture_output=True, text=True, timeout=120)
+    subprocess.run(["docker", "image", "rm", image], capture_output=True, timeout=15)
+    assert result.returncode != 0
+    assert ("is not set" if not args else "Docker reused a stale build context") in result.stderr
 
 
 def test_generated_gate_caddy_config_is_valid():

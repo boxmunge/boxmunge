@@ -16,6 +16,7 @@ from boxmunge import ui_caddy
 from boxmunge.caddy import generate_caddy_config
 from boxmunge.docker_run import docker_env
 from boxmunge.plugin_overlay import ingress_network
+from tests.gate_build_helpers import gate_build_args
 from tests.integration.conftest import skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
@@ -140,7 +141,7 @@ def test_custom_plugin_sse_headers_and_project_own_sibling_https(tmp_path, monke
         (runtime / name).write_text(data)
         (runtime / name).chmod(0o644)
     try:
-        docker("build", "-q", "-t", image, "-f", "gate/Dockerfile", str(Path.cwd()), timeout=120)
+        docker("build", "-q", "-t", image, *gate_build_args(), "-f", "gate/Dockerfile", str(Path.cwd()), timeout=120)
         for network in (proxy, gate_net, plugin_net):
             docker("network", "create", *(("--internal",) if network != proxy else ()), network)
             networks.append(network)
