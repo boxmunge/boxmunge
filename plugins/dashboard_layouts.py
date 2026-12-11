@@ -60,7 +60,7 @@ def validate_layout(layout):
         raise ValueError("Layouts contain at most 64 panels.")
     seen = set()
     for panel in panels:
-        _object(panel, ("id", "type", "title", "at"), ("source", "action", "params", "show", "format", "live", "ext"))
+        _object(panel, ("id", "type", "title", "at"), ("source", "action", "params", "show", "format", "kind", "y", "live", "ext"))
         for key in ("id", "type"):
             _text(panel[key], IDENTIFIER)
         _text(panel["title"])
@@ -100,6 +100,12 @@ def validate_layout(layout):
             _text(panel["show"], re.compile(r"[a-zA-Z0-9_.-]{1,128}"))
         if "format" in panel and panel["format"] not in ("number", "bytes", "duration", "percent", "time", "text"):
             raise ValueError("Unknown value format.")
+        if any(key in panel for key in ("kind", "y")) and panel["type"] != "chart":
+            raise ValueError("Only chart panels accept kind and y options.")
+        if "kind" in panel and panel["kind"] not in ("line", "area", "bar"):
+            raise ValueError("Chart kind must be line, area or bar.")
+        if "y" in panel and panel["y"] not in ("zero", "auto"):
+            raise ValueError("Chart y minimum must be zero or auto.")
         if "live" in panel:
             _text(panel["live"], re.compile(r"[a-zA-Z0-9_.-]{1,128}"))
         if "ext" in panel and not isinstance(panel["ext"], dict):

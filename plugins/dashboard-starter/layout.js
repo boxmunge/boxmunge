@@ -103,7 +103,7 @@ window.BM = (() => {
     grid.dataset.density = record.document.grid.density;
     const reads = new Map(); // panels showing the same source share one read per render
     const shared = path => { if (!reads.has(path)) reads.set(path, api(path)); return reads.get(path); };
-    await Promise.all(record.document.panels.map(async spec => {
+    await Promise.all([...record.document.panels].sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x).map(async spec => {
       const panel = node("article", undefined, "bm-panel"); panel.dataset.kind = spec.type; panel.dataset.state = "loading";
       panel.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
       panel.style.gridRow = `${spec.at.y + 1} / span ${spec.at.h}`;
