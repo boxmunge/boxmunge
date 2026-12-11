@@ -1,6 +1,6 @@
 # Custom dashboard plugins
 
-> Preview for 0.13.1. Close to final; details may still move before 0.13.1 ships.
+> Preview. Only sections marked 'available in 0.13' are stable; everything under section 4 may change.
 
 You can build and install a fully custom dashboard plugin with 0.13 today.
 The visual editor and custom-theme installation are later work. They do not
@@ -11,7 +11,7 @@ The [plugin API](../PLUGIN_API.md) remains the authority for installed behaviour
 Items previously described as 0.13.x are previewed here for 0.13.1; their exact
 release placement remains open where stated.
 
-## 1. Which path to take
+## 1. Which path to take: available in 0.13
 
 | Path | Choose it when | What you own |
 |---|---|---|
@@ -31,7 +31,7 @@ Use them if you want the future designer to understand your panels.
 
 See [Build a dashboard](BUILD_A_DASHBOARD.md) for the starter walkthrough.
 
-## 2. Building a fully custom dashboard plugin
+## 2. Building a fully custom dashboard plugin: available in 0.13
 
 ### Manifest and runtime: available in 0.13
 
@@ -118,9 +118,11 @@ This consumes the proof too. Make a separate browser request for another
 operation. Do not invent multiple operators or roles: 0.13 has one operator
 with several possible passkeys.
 
-Protect backend mutations with exact Host and Origin checks, same-origin
-request checks and closed, bounded JSON bodies. Keep CSRF protection when
-adding a local save route. The gate's own forms use its browser-bound CSRF
+Protect backend mutations and data routes with exact Host and Origin checks,
+same-origin request checks and closed, bounded JSON bodies. The HTML page itself
+must still open from a top-level navigation; see the approval flow below.
+Keep CSRF protection when adding a local save route. The gate's own forms use
+its browser-bound CSRF
 token; that token is not an app credential or an apid session proof.
 
 ### Calling project actions: available in 0.13
@@ -129,6 +131,10 @@ Read `GET /v1/actions` for action names, parameter schemas, risk and effective
 project tiers. Check both the HTTP status and the envelope's `ok`. Ignore
 unknown result fields, display unknown enum values as Other, and treat unknown
 error codes as failed. Do not infer permission from a visible button.
+
+`project.get` carries both `backup_type` (the manifest label) and
+`backup_available` (whether the backup action accepts the configuration).
+Disable backup buttons when `backup_available` is `false`.
 
 | Action family | Admission |
 |---|---|
@@ -141,6 +147,13 @@ For a high-risk call:
 1. Show a confirmation in your UI. On the operator's click, open a popup and
    request `POST /v1/approvals` with `action`, identical `params`, and the fresh
    `session_proof`. Optional `return_to` is a local path on your plugin host.
+   After approval, the gate navigates the popup to `return_to` on your plugin
+   host. The browser sends that navigation as `Sec-Fetch-Site: same-site`
+   (it starts on the gate's host). The page at `return_to` must accept a
+   top-level GET document navigation (`Sec-Fetch-Mode: navigate`,
+   `Sec-Fetch-Dest: document`) from another site, or it gets a 403.
+   Keep strict same-origin checks on your API, stream, asset and mutation
+   routes, and keep `frame-ancestors 'none'` on the page.
 2. Check the returned `approve_url` against the exact `auth_origin` from
    `GET /v1/ui` and `/approve/<approval_id>`. Navigate to the trusted gate.
 3. Wait for that approval ID to become `approved` on `GET /v1/events`.
@@ -244,13 +257,97 @@ in the starter; a custom frontend implements its own application of them.
 The gate never loads your plugin's CSS or JavaScript. Custom-theme installation
 is preview work, described below.
 
-### Limits to design around in 0.13
+### Layout JSON: available in 0.13
+
+**Decided and already available in 0.13.** The format is
+`boxmunge.layout/1`, with the starter's published `layout.schema.json`.
+Overview and Project operations already render from files. A matching
+`/data/layouts/<id>.json` overrides a shipped file; loading never rewrites it.
+Invalid overrides remain visible as errors instead of falling back silently.
+
+| Field | Shape |
+|---|---|
+| Root | Required `format`, `id`, `title`, `grid`, `panels`; optional `scope: "project"` and object `ext`. The ID matches the filename. |
+| `grid` | `columns` integer 1–12; `density` is `compact` or `regular`. |
+| Panel | Required `id`, `type`, `title`, `at: {x,y,w,h}` and exactly one `source` or `action`. IDs are unique. |
+| Position | Zero-based `x`, `y`; positive `w`, `h`. Width fits the columns; `y` is 0–255 and `h` is 1–64. |
+| Source | `{box: "project.get", project: "@scope"}` or `{app: "shop", data: "summary"}`. Box `project` is optional when the read needs none. |
+| Action | Platform action string with `params`, or `{app: "shop", name: "refresh_cache"}` with app arguments in `params`. |
+| Display | Optional `show` field path; `format`: `number`, `bytes`, `duration`, `percent`, `time` or `text`. The panel module must support the option. |
+| Live/extension | Optional `live` event name and object `ext`. `live` refreshes the layout in the current starter. |
+
+For example, a project-scoped layout can show one app value and a platform
+backup button:
+
+```json
+{
+  "format": "boxmunge.layout/1",
+  "id": "site-ops",
+  "title": "Site operations",
+  "scope": "project",
+  "grid": {"columns": 12, "density": "regular"},
+  "panels": [
+    {
+      "id": "orders", "type": "stat", "title": "Orders today",
+      "at": {"x": 0, "y": 0, "w": 6, "h": 1},
+      "source": {"app": "@scope", "data": "summary"},
+      "show": "orders_today", "format": "number",
+      "live": "snapshot", "ext": {"team": "operations"}
+    },
+    {
+      "id": "backup", "type": "action", "title": "Back up project",
+      "at": {"x": 6, "y": 0, "w": 6, "h": 1},
+      "action": "project.backup", "params": {"project": "@scope"}
+    }
+  ]
+}
+```
+
+The chosen project must declare `summary` returning `orders_today`. Its backup
+action also needs operate access, and `project.get` must report
+`backup_available: true`. `backup_available` uses the same rule the action
+checks: a manifest with `backup: {type: none}` is unavailable unless the project
+is a plugin with a data volume. `backup_type` is the manifest label only.
+Disable the button when `backup_available` is `false`. The picker contains
+only granted projects. `@scope` is substituted in box source projects, app
+sources/actions and platform `params.project` before permission checks. It is
+not substituted in titles, `ext`, literal app arguments or `live` event names.
+
+Layouts are data. Titles render as text. No URLs, markup, CSS or scripts are
+allowed, including in metadata. Files are at most 256 KiB and contain at most
+64 panels; duplicate fields, unsafe links and positions outside the grid are
+refused. Unknown types and refused sources/actions show a broken panel with
+a remedy. A layout cannot widen a grant or choose an action's risk.
+
+The current renderer supports `health-strip`, `status-grid`, `timeline`, `table`,
+`feed`, `stat`, `heading`, `action` and `app-panels`. Each module registers
+`name`, `optionsSchema`, accepted `sources` (`box`, `app`, `action`) and a fixed
+`render` function. A module must be loaded by the frontend to register it.
+A heading still needs a source binding. The planned panel catalogue includes
+`sparkline` and `chart` (line, area, bar); their option schemas remain open.
+
+The schema does not make every API read or parameter available as a layout
+binding. The starter maps a fixed set of box reads. Simple app source bindings
+carry only `app` and `data`; use the existing app-panels controls or your custom
+adapter for parameterised reads and Load more pagination. Do not assume that
+the generic `table` renderer implements those controls.
+
+**Code now:** use this format unchanged, validate files, keep stable panel IDs
+and preserve `ext` as JSON data. Keep custom panel code separate from layout
+data. For narrow screens, the design calls for full-width stacking in `y`,
+then `x` reading order, with no separate mobile positions. The current renderer
+stacks in file order; this is a known starter bug. Keep your panel array in
+`y`, then `x` order today. The settled browser baseline is 2023 browsers:
+Chrome/Edge 111, Safari 16.4 and Firefox 113. The reference narrow-container
+breakpoint is 720px.
+
+### Limits to design around: available in 0.13
 
 | Resource | Current limit or rule |
 |---|---|
 | Plugin runtime | No outbound network, app connection, Docker socket or project secrets. Container: 256 MiB memory, 0.5 CPU and a PID limit of 64. |
 | Writable storage | Persistent `/data`, 256 MiB default; operator can raise it. At most 100,000 entries. These are measured admission limits, not hard disk or inode quotas. `/tmp` is a bounded 16 MiB tmpfs. |
-| API concurrency | Four short requests per plugin; four SSE streams per plugin daemon. Queue reads and keep a small connection pool. Two concurrent app reads (catalog or data) per plugin. |
+| API concurrency | Four concurrent API connections per plugin; a fifth is refused at once (503, or occasionally a closed connection). Apid does not queue it. Queue in your backend and reserve capacity for controls: the starter splits two read and two control connections so a burst of reads cannot block a button. Retry refused reads after a short delay; never retry mutations automatically. Four SSE streams per plugin daemon. Two concurrent app reads (catalog or data) per plugin. |
 | API request body | 64 KiB, with Content-Length; no chunked requests. |
 | App contract | At most 32 data endpoints and 32 actions. Arguments up to 16 KiB; schemas are closed and contain no secret fields. |
 | App replies | JSON, 64 KiB default, up to 1 MiB per reply or page. No redirects or compressed responses. |
@@ -263,7 +360,7 @@ Keep large collections in app storage and page them through `app.data`.
 Display API error messages and preserve failures visibly. Retry reads with
 care; do not automatically repeat mutations.
 
-## 3. Porting an existing admin dashboard
+## 3. Porting an existing admin dashboard: available in 0.13
 
 Use this checklist for an existing operations dashboard for a family of sites.
 
@@ -317,9 +414,9 @@ Do not add `shareable` fields from early previews. Project-to-project reads
 are not part of the current admin declaration. A multi-project plugin reads
 each authorised project through apid; it does not need that future feature.
 
-## 4. The 0.13.1 customisation items
+## 4. Customisation items: 0.13.1 preview
 
-### Design mode and layout editing
+### Design mode and layout editing: 0.13.1 preview
 
 **Decided design; implementation deferred.** The editor belongs in the starter
 dashboard, with an Edit layout toggle, a 12-column drag/resize grid, a tray of
@@ -346,84 +443,7 @@ its own protected save route, without presenting that route as a platform API.
 Using the starter format and panel metadata makes later editor adoption easier;
 a fully custom frontend can also keep its own layout system.
 
-### Layout JSON
-
-**Decided and already available in 0.13.** The format is
-`boxmunge.layout/1`, with the starter's published `layout.schema.json`.
-Overview and Project operations already render from files. A matching
-`/data/layouts/<id>.json` overrides a shipped file; loading never rewrites it.
-Invalid overrides remain visible as errors instead of falling back silently.
-
-| Field | Shape |
-|---|---|
-| Root | Required `format`, `id`, `title`, `grid`, `panels`; optional `scope: "project"` and object `ext`. The ID matches the filename. |
-| `grid` | `columns` integer 1–12; `density` is `compact` or `regular`. |
-| Panel | Required `id`, `type`, `title`, `at: {x,y,w,h}` and exactly one `source` or `action`. IDs are unique. |
-| Position | Zero-based `x`, `y`; positive `w`, `h`. Width fits the columns; `y` is 0–255 and `h` is 1–64. |
-| Source | `{box: "project.get", project: "@scope"}` or `{app: "shop", data: "summary"}`. Box `project` is optional when the read needs none. |
-| Action | Platform action string with `params`, or `{app: "shop", name: "refresh_cache"}` with app arguments in `params`. |
-| Display | Optional `show` field path; `format`: `number`, `bytes`, `duration`, `percent`, `time` or `text`. The panel module must support the option. |
-| Live/extension | Optional `live` event name and object `ext`. `live` refreshes the layout in the current starter. |
-
-For example, a project-scoped layout can show one app value and a platform
-backup button:
-
-```json
-{
-  "format": "boxmunge.layout/1",
-  "id": "site-ops",
-  "title": "Site operations",
-  "scope": "project",
-  "grid": {"columns": 12, "density": "regular"},
-  "panels": [
-    {
-      "id": "orders", "type": "stat", "title": "Orders today",
-      "at": {"x": 0, "y": 0, "w": 6, "h": 1},
-      "source": {"app": "@scope", "data": "summary"},
-      "show": "orders_today", "format": "number",
-      "live": "snapshot", "ext": {"team": "operations"}
-    },
-    {
-      "id": "backup", "type": "action", "title": "Back up project",
-      "at": {"x": 6, "y": 0, "w": 6, "h": 1},
-      "action": "project.backup", "params": {"project": "@scope"}
-    }
-  ]
-}
-```
-
-The chosen project must declare `summary` returning `orders_today`. Its backup
-action also needs operate access and a configured backup. The picker contains
-only granted projects. `@scope` is substituted in box source projects, app
-sources/actions and platform `params.project` before permission checks. It is
-not substituted in titles, `ext`, literal app arguments or `live` event names.
-
-Layouts are data. Titles render as text. No URLs, markup, CSS or scripts are
-allowed, including in metadata. Files are at most 256 KiB and contain at most
-64 panels; duplicate fields, unsafe links and positions outside the grid are
-refused. Unknown types and refused sources/actions show a broken panel with
-a remedy. A layout cannot widen a grant or choose an action's risk.
-
-The current renderer supports `health-strip`, `status-grid`, `timeline`, `table`,
-`feed`, `stat`, `heading`, `action` and `app-panels`. Each module registers
-`name`, `optionsSchema`, accepted `sources` (`box`, `app`, `action`) and a fixed
-`render` function. A module must be loaded by the frontend to register it.
-A heading still needs a source binding. Chart and sparkline were proposed;
-their final catalogue and options remain open.
-
-The schema does not make every API read or parameter available as a layout
-binding. The starter maps a fixed set of box reads. Simple app source bindings
-carry only `app` and `data`; use the existing app-panels controls or your custom
-adapter for parameterised reads and Load more pagination. Do not assume that
-the generic `table` renderer implements those controls.
-
-**Code now:** use this format unchanged, validate files, keep stable panel IDs
-and preserve `ext` as JSON data. Keep custom panel code separate from layout
-data. For narrow screens, the design calls for full-width stacking in `y`,
-then `x` reading order, with no separate mobile positions. The current renderer
-stacks in file order; keep your panel array in `y`, then `x` order today.
-
-### Themes and custom-theme installation
+### Themes and custom-theme installation: 0.13.1 preview
 
 **Decided:** one fixed markup/JavaScript structure for shared themes, token
 values for dark and light, optional dashboard CSS, and local fonts/textures.
@@ -478,36 +498,44 @@ licences. Mark action labels, risk, project names and parameter values with
 Do not make the gate depend on plugin-provided assets. A custom frontend can
 style its own pages today, but that does not install a box-wide theme.
 
-### Other deferred work and release boundaries
+### Other deferred work and release boundaries: 0.13.1 preview
 
 | Item | Status and shape | How to code now |
 |---|---|---|
-| Additional panels | Final catalogue/options open; chart line/area/bar and sparkline are candidates. Registration metadata is already present. | Load and register your own fixed modules; declare supported options and source kinds. |
+| Additional panels | The planned catalogue includes `sparkline` and `chart` (line, area, bar); option schemas remain open. Registration metadata is already present. | Load and register your own fixed modules; declare supported options and source kinds. |
 | Layout file retrieval over SSH | Optional later command, not specified or promised for 0.13.1. | Keep files portable; use the existing operator file workflow. |
 | Always-on status wall | Backlog, needs a new long-lived view-only session kind and separate layout. No token format is decided. | Use normal interactive sessions; do not extend proof or session lifetimes yourself. |
 | Project-to-project reads | Early heads-up proposal; no supported `shareable` or consumer declaration in 0.13, and no settled 0.13.1 contract here. | Read each project through your plugin's grants, or keep aggregation in app code. |
 
-## 5. Open questions
+## 5. Open questions: 0.13.1 preview
 
-- Which deferred 0.13.x pieces will ship in 0.13.1? The notes do not commit
-  every item to that exact release.
-- What are the editor's save, duplicate, download and revert routes, bodies
-  and concurrent-edit behaviour? Which fields does it own, and how will
-  preservation of extensions be tested?
-- What are the final chart/sparkline panel types and option schemas? Will
-  simple layout sources gain parameter and pagination bindings?
-- What is the final theme package schema: ID rules, name/version/licence
-  fields and the envelope for tokens and fonts?
-- What are the exact per-token bounds, colour syntaxes, gradient limits,
-  easing bounds, animation names and blend-mode allowlists? How will the CSS
-  checker parse and reject unsafe rules?
-- How will each UI plugin receive installed theme CSS and local assets
-  read-only, and discover custom theme IDs?
-- What exact browser versions and final narrow-container breakpoint are
-  supported? The design baseline is 2023 browsers; 720px is the reference
-  breakpoint. Sorting panels for mobile reading order remains an implementation gap.
-- Will optional SSH layout retrieval, project-to-project reads or status-wall
-  sessions be scheduled? Their interfaces are not decided here.
+- **Q1 — decided:** every deferred customisation piece in this section ships in
+  0.13.1: the layout editor, theme packages, chart and sparkline panels, the
+  token limits and the CSS checker, and theme delivery to UI plugins.
+- **Q2 — planned (may still change):** the editor's routes are plugin-local.
+  `GET /api/layouts` gains status, differs and revision fields. `PUT
+  /api/layouts/<id>` takes `{layout, base_revision}` and answers 200, 409 on a
+  conflicting save, or 422 with reasons. There are also `POST …/duplicate` and
+  `GET …/download`, and `DELETE` reverts (with `base_revision`). `ext` and panel
+  order are preserved.
+- **Q3 — partly settled:** the catalogue includes `stat`, `sparkline` and `chart`
+  (line, area, bar). Chart and sparkline option schemas are still open.
+- **Q4 — planned (may still change):** a theme package is a `theme.json` with
+  `id`, `name`, `version`, an SPDX licence, `fonts[]` and `tokens` for `dark` and
+  `light`, plus optional `theme.css` and `woff2` fonts within size caps. It is
+  managed with `boxmunge ui theme install|list|remove`, and removing the
+  selected theme is refused.
+- **Q5 — planned (may still change):** per-token bounds live in one limits file.
+  The CSS checker refuses anything it cannot parse, and contrast is checked at
+  WCAG AA in both modes.
+- **Q6 — planned (may still change):** installed themes are served read-only by
+  the platform API, with an asset allowlist, and the starter proxies them
+  same-origin. The gate uses theme tokens and fonts only, never theme CSS.
+- **Q7 — settled:** the 2023 browser baseline is Chrome/Edge 111, Safari 16.4
+  and Firefox 113, and 720px is the reference container breakpoint. Mobile `y`,
+  then `x`, sorting is a known starter bug, not an open design question.
+- **Q8 — decided:** SSH layout retrieval, project-to-project reads and
+  status-wall sessions are not in 0.13.1. Their interfaces are not decided.
 
 Build against the current manifest, gate, API, app-signing and event contracts
 now. Keep editor storage and theme delivery behind small interfaces so the
