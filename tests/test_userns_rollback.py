@@ -282,6 +282,20 @@ def test_late_deployed_project_gets_redeploy_advice_only_when_not_held(
     assert not any(p == "soak" for p, _ in restart_box[1])
 
 
+def test_unregistered_running_stack_name_does_not_break_the_late_notice(
+        paths, remapped, restart_box, rollback_cli, capsys, monkeypatch):
+    inv = rb.take_inventory(paths)
+    odd = next(c for c in inv.containers if c.compose_project == "soak")
+    odd.compose_project = "Hand_Run.Stack"
+    odd.running = True
+    monkeypatch.setattr(rb, "take_inventory", lambda p, *a, **k: inv)
+    run, _ = rollback_cli
+    assert run() is None
+    out = capsys.readouterr()
+    assert "Traceback" not in out.err
+    assert "left down: Hand_Run.Stack (a compose stack that is no boxmunge project" in out.out
+
+
 @pytest.mark.parametrize("window", ["quiesced", "mid-switch"])
 def test_abort_still_restarts_the_forward_services(paths, remapped, restart_box,
                                                   monkeypatch, window):
