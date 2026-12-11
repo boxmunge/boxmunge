@@ -28,11 +28,15 @@ def mounts(paths, manifest, *, keys=None):
     return definition["service"], binding, values
 
 
-def add(paths, manifest, text, users):
+def add(paths, manifest, text, users, *, users_unresolved=False):
     service, binding, volumes = mounts(paths, manifest)
-    owner = users.get(service).owner_ids() if service in users else None
-    if owner != (binding["uid"], binding["gid"]):
-        raise BindSourceError("Admin service UID/GID does not match its provisioned socket. Run ui app-keys provision PROJECT --uid UID --gid GID over SSH, then redeploy.")
+    if users_unresolved:
+        print("  Admin socket UID/GID check deferred: scratch render before service users "
+              "are decided.")
+    else:
+        owner = users.get(service).owner_ids() if service in users else None
+        if owner != (binding["uid"], binding["gid"]):
+            raise BindSourceError("Admin service UID/GID does not match its provisioned socket. Run ui app-keys provision PROJECT --uid UID --gid GID over SSH, then redeploy.")
     doc = yaml.safe_load(text)
     target = doc.setdefault("services", {}).setdefault(service, {})
     target.setdefault("volumes", []).extend(volumes)
