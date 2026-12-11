@@ -1,6 +1,7 @@
 """Tests for hardening health checks (unit tests with mocked subprocess)."""
 
 from unittest.mock import MagicMock, patch
+import subprocess
 
 import pytest
 
@@ -234,7 +235,7 @@ class TestCheckTimers:
         shown = [c.args[0] for c in mock_run.call_args_list
                  if c.args[0][1] == "show" and c.args[0][-1].endswith(".timer")]
         assert {cmd[-1] for cmd in shown} == shipped
-        assert all(cmd[3] == "NextElapseUSecRealtime,NextElapseUSecMonotonic" for cmd in shown)
+        assert all(cmd[3] == "NextElapseUSecRealtime,NextElapseUSecMonotonic,Unit" for cmd in shown)
 
 
 def test_failed_userns_commit_service_makes_timers_an_error(monkeypatch):
@@ -249,20 +250,25 @@ def test_failed_userns_commit_service_makes_timers_an_error(monkeypatch):
 def test_unreadable_userns_commit_service_status_warns(monkeypatch):
     from boxmunge.health_checks import hardening
     def run(args, timeout):
-        return MagicMock(returncode=1 if args[1] == "show" else 0, stdout="")
+        if args[-1] == "boxmunge-userns-commit.service":
+            return MagicMock(returncode=1, stdout="")
+        return MagicMock(returncode=0, stdout="NextElapseUSecMonotonic=5min\n")
     monkeypatch.setattr(hardening, "_run", run)
     check = check_systemd_timers()
     assert check.status == "warn" and "status unavailable" in check.detail
 
 
 @pytest.mark.parametrize("shown", ["", "NextElapseUSecRealtime=0\nNextElapseUSecMonotonic=0\n",
-                                   "NextElapseUSecRealtime=\nNextElapseUSecMonotonic=infinity\n"])
+                                   "NextElapseUSecRealtime=\nNextElapseUSecMonotonic=infinity\n",
+                                   "NextElapseUSecRealtime=n/a\nNextElapseUSecMonotonic=n/a\n"])
 def test_active_enabled_timer_without_next_elapse_is_an_error(monkeypatch, shown):
     from boxmunge.health_checks import hardening
 
     def run(args, timeout):
         if args[-1] == "boxmunge-health.timer" and args[1] == "show":
-            return MagicMock(returncode=0, stdout=shown)
+            return MagicMock(returncode=0, stdout=shown + "Unit=boxmunge-health.service\n")
+        if args[-1] == "boxmunge-health.service":
+            return MagicMock(returncode=0, stdout="ActiveState=inactive\n")
         return MagicMock(returncode=0, stdout="NextElapseUSecRealtime=Fri 2026-12-11 12:00:00 UTC\n")
 
     monkeypatch.setattr(hardening, "_run", run)
@@ -276,8 +282,68 @@ def test_disabled_active_timer_still_needs_a_next_elapse(monkeypatch):
     from boxmunge.health_checks import hardening
 
     def run(args, timeout):
-        return MagicMock(returncode=3 if args[1] == "is-enabled" else 0, stdout="")
+        if args[-1].endswith(".service"):
+            return MagicMock(returncode=0, stdout="ActiveState=inactive\n")
+        return MagicMock(returncode=3 if args[1] == "is-enabled" else 0,
+                         stdout="Unit=boxmunge-health.service\n")
 
     monkeypatch.setattr(hardening, "_run", run)
     check = check_systemd_timers()
     assert check.status == "error" and "has no next elapse" in check.detail
+
+
+@pytest.mark.parametrize("timer", ["boxmunge-health.timer", "boxmunge-maintenance.timer"])
+@pytest.mark.parametrize("state", ["activating", "active", "reloading", "inactive", "failed"])
+@pytest.mark.parametrize("elapse", ["", "infinity", "0", "n/a"])
+def test_timer_without_next_elapse_checks_its_triggered_service(monkeypatch, timer, state, elapse):
+    from boxmunge.health_checks import hardening
+
+    # Use a different name to prove we read Unit rather than infer the service.
+    unit = "custom-job.service"
+    def run(args, timeout):
+        if args[1] == "show" and args[-1] == timer:
+            assert "Unit" in args[3].split(",")
+            return MagicMock(returncode=0, stdout=f"NextElapseUSecRealtime={elapse}\n"
+                             f"NextElapseUSecMonotonic={elapse}\nUnit={unit}\n")
+        if args[-1] == unit:
+            assert args == ["systemctl", "show", "-p", "ActiveState", unit]
+            return MagicMock(returncode=0, stdout=f"ActiveState={state}\n")
+        return MagicMock(returncode=0, stdout="NextElapseUSecMonotonic=5min\n")
+
+    monkeypatch.setattr(hardening, "_run", run)
+    check = check_systemd_timers()
+    assert check.status == ("ok" if state in ("activating", "active", "reloading") else "error")
+    if check.status == "error":
+        assert f"{unit} ActiveState={state}" in check.detail
+
+
+@pytest.mark.parametrize("failure,reason", [
+    ("unit", "Unit missing"),
+    ("missing-state", "ActiveState=''"),
+    ("exit", "Failed to connect to bus"),
+    ("timeout", "timed out"),
+    ("oserror", "cannot execute systemctl"),
+    ("timer-exit", "Failed to query timer"),
+])
+def test_unscheduled_timer_state_query_fails_closed(monkeypatch, failure, reason):
+    from boxmunge.health_checks import hardening
+
+    def run(args, timeout):
+        if args[1] == "show" and args[-1] == "boxmunge-health.timer":
+            if failure == "timer-exit":
+                return MagicMock(returncode=1, stdout="", stderr=reason)
+            return MagicMock(returncode=0, stdout="NextElapseUSecRealtime=n/a\n" +
+                             ("" if failure == "unit" else "Unit=boxmunge-health.service\n"))
+        if args[-1] == "boxmunge-health.service":
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired(args, timeout)
+            if failure == "oserror":
+                raise OSError(reason)
+            return MagicMock(returncode=1 if failure == "exit" else 0,
+                             stdout="", stderr=reason if failure == "exit" else "")
+        return MagicMock(returncode=0, stdout="NextElapseUSecMonotonic=5min\n")
+
+    monkeypatch.setattr(hardening, "_run", run)
+    check = check_systemd_timers()
+    assert check.status == "error"
+    assert "boxmunge-health.timer" in check.detail and reason in check.detail

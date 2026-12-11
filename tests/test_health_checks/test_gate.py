@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """A configured UI needs a running gate, including during probation."""
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import subprocess
 
 import pytest
 
 from boxmunge import gate_health
-from boxmunge.commands.health_cmd import HealthReport, _checks, run_guarded
+from boxmunge.commands.health_cmd import HealthCheck, HealthReport, _checks, run_guarded
 from boxmunge.platform_services import restart as restart_services
 
 
@@ -82,9 +83,15 @@ def test_not_running(paths, docker, status):
     assert status in check.detail
 
 
-@pytest.mark.parametrize("signal", ["config/ui.json", "gate/compose.yml", "gate/runtime"])
+@pytest.mark.parametrize("signal", ["regular", "dangling-link", "directory"])
 def test_missing_with_ui(paths, docker, signal):
-    configured(paths, signal)
+    record = paths.config / "ui.json"
+    if signal == "regular":
+        configured(paths)
+    elif signal == "dangling-link":
+        record.symlink_to(paths.config / "missing-ui.json")
+    else:
+        record.mkdir()
     docker(inspect_code=1, inspect_stderr="Error: No such object: boxmunge-gate")
     check = gate_check(paths)
     assert check.status == "error"
@@ -92,10 +99,36 @@ def test_missing_with_ui(paths, docker, signal):
     assert "Permission denied" in check.detail
 
 
-def test_no_ui_skips_docker(paths, docker):
+@pytest.mark.parametrize("signal", [None, "gate/compose.yml", "gate/runtime"])
+def test_no_ui_skips_docker(paths, docker, signal):
+    if signal:
+        configured(paths, signal)
     calls = docker(inspect_error=AssertionError("Docker must not be called"))
-    assert gate_check(paths).status in {"ok", "skip"}
+    report = HealthReport([gate_check(paths)])
+    assert report.exit_code == 0
+    assert "ERR" not in report.format_text()
     assert calls == []
+
+
+@pytest.mark.parametrize("ui", [False, True])
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_upgrade_new_health_errors_with_installer_gate_sources(paths, docker, ui, preexisting):
+    configured(paths, "gate/compose.yml")
+    if ui:
+        configured(paths)
+    docker(inspect_code=1, inspect_stderr="Error: No such object: boxmunge-gate")
+    checks = [gate_check(paths)]
+    if preexisting:
+        checks.append(HealthCheck("ufw", "error", "pre-existing firewall fault"))
+    report = HealthReport(checks)
+    source = Path("scripts/boxmunge-upgrade.d/health.sh").resolve()
+    result = subprocess.run(
+        ["bash", "-c", 'source "$1"; health_judge "$2" "$3" "$4"', "health-test",
+         str(source), str(report.exit_code), report.format_json(),
+         "report ufw" if preexisting else "report"],
+        capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ("failed gate" if ui else "ok ufw" if preexisting else "ok")
 
 
 @pytest.mark.parametrize("error, code, stderr, detail", [

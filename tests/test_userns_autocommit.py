@@ -205,6 +205,51 @@ def test_ledger_does_not_refresh_without_a_valid_report(paths, ready, monkeypatc
     assert ledger.read_private(paths, ledger.LEDGER)["last_bad"]["what"]
 
 
+@pytest.mark.parametrize("state", ["activating", "inactive"])
+def test_finish_tick_inside_health_service_preserves_soak_coverage(paths, monkeypatch, state):
+    from boxmunge.health_checks import hardening
+
+    save_journal(paths, Journal(FORWARD, "applied", 1048576, applied_at=START.isoformat()))
+    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda paths, journal: [])
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(ledger, "datetime", Clock)
+    first = NOW - timedelta(minutes=5)
+    ledger.record_tick(paths, [], now=first)
+
+    def systemctl(args, timeout):
+        if args[1] == "show" and args[-1] == "boxmunge-health.timer":
+            return Mock(returncode=0, stdout="NextElapseUSecRealtime=n/a\n"
+                        "NextElapseUSecMonotonic=0\nUnit=boxmunge-health.service\n")
+        if args[-1] == "boxmunge-health.service":
+            return Mock(returncode=0, stdout=f"ActiveState={state}\n")
+        return Mock(returncode=0, stdout="NextElapseUSecMonotonic=5min\n")
+
+    def health_stub(args, **kwargs):
+        assert args == [str(paths.root / "bin" / "boxmunge-server"), "health", "--json"]
+        check = hardening.check_systemd_timers()
+        return report([("docker-userns", "ok", "remapped"),
+                       (check.name, check.status, check.detail)])
+
+    monkeypatch.setattr(hardening, "_run", systemctl)
+    monkeypatch.setattr(auto.subprocess, "run", health_stub)
+    ledger.finish_tick(paths, 0, [])
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    assert doc["last_tick"] == NOW.isoformat()
+    if state == "activating":
+        assert doc["first_tick"] == first.isoformat()
+        assert doc["last_bad"] is None
+        assert "last_reset" not in doc
+        assert ledger.reset_detail(paths, START.isoformat()) == ""
+    else:
+        assert doc["first_tick"] == NOW.isoformat()
+        assert "boxmunge-health.timer has no next elapse" in doc["last_reset"]["what"][0]
+
+
 def test_shipped_timer_and_service_contract():
     repo = Path(__file__).parents[1]
     timer = (repo / "systemd/boxmunge-userns-commit.timer").read_text()

@@ -152,15 +152,28 @@ for u in boxmunge-health.timer boxmunge-health.service; do
     unit "$BOXMUNGE_ROOT/env-a/boxmunge-systemd/$u" "old $u"
     unit "$BOXMUNGE_SYSTEMD_DIR/$u" "old $u"
 done
-for u in boxmunge-apid-gate.socket boxmunge-apid-worker.socket boxmunge-apid@.socket; do
+for u in boxmunge-apid-gate.socket boxmunge-apid-worker.socket boxmunge-apid@.socket boxmunge-apid@.service; do
     unit "$BOXMUNGE_SYSTEMD_DIR/$u" "new $u"
 done
 instances="$(mktemp -d)"
 cat > "$instances/systemctl" <<EOF
 #!/usr/bin/env bash
-if [[ "\$1" == list-units && "\${*: -1}" == "boxmunge-apid@*.socket" ]]; then
+if [[ "\$1" == list-units && "\${*: -1}" == boxmunge-apid@* ]]; then
     echo "systemctl \$*" >> "\$BOXMUNGE_ROOT/calls"
-    printf 'boxmunge-apid@62001.socket loaded active listening Plugin API socket\n'
+    if [[ "\${*: -1}" == *.socket ]]; then
+        printf 'boxmunge-apid@62001.socket loaded active listening Plugin API socket\n'
+    else
+        printf 'boxmunge-apid@62001.service loaded active running Plugin API service\n'
+    fi
+    exit 0
+fi
+# Match real systemd: a template is not an instance and cannot be stopped.
+if [[ "\$1" == stop || "\$*" == 'disable --now '* ]]; then
+    for arg in "\$@"; do [[ "\$arg" != *@.* ]] || exit 1; done
+fi
+# The restored health timer seeds its recurrence with this safe job.
+if [[ "\$*" == 'start --no-block boxmunge-health.service' ]]; then
+    echo "systemctl \$*" >> "\$BOXMUNGE_ROOT/calls"
     exit 0
 fi
 exec "$SYSTEMD_RUN_STUB/systemctl" "\$@"
@@ -172,11 +185,37 @@ installed="$(cd "$BOXMUNGE_SYSTEMD_DIR" && ls | sort | tr '\n' ' ')"
 [[ "$installed" == "boxmunge-health.service boxmunge-health.timer " ]] \
     && pass "the socket unit files are removed" || fail "installed after heal: $installed"
 calls="$(cat "$BOXMUNGE_ROOT/calls")"
-for u in boxmunge-apid-gate.socket boxmunge-apid-worker.socket boxmunge-apid@62001.socket boxmunge-apid@.socket; do
+for u in boxmunge-apid-gate.socket boxmunge-apid-worker.socket boxmunge-apid@62001.socket; do
     [[ "$calls" == *"systemctl disable --now $u"* ]] && pass "$u disabled --now" || fail "$u not disabled: $calls"
 done
-[[ "$calls" == *"systemctl disable --now boxmunge-apid@62001.socket"*"systemctl disable --now boxmunge-apid@.socket"* ]] \
+[[ "$calls" == *"systemctl disable --now boxmunge-apid@62001.socket"*"systemctl disable boxmunge-apid@.socket"* ]] \
     && pass "the numeric instance is retired before its template" || fail "order: $calls"
+[[ "$calls" == *"systemctl stop boxmunge-apid@62001.service"* ]] \
+    && pass "the numeric API service is stopped" || fail "service not stopped: $calls"
+[[ "$calls" != *"systemctl stop boxmunge-apid@.service"* && "$calls" != *"systemctl disable --now boxmunge-apid@.socket"* ]] \
+    && pass "templates are never stopped by their template names" || fail "template stopped: $calls"
+[[ "$OUT" == *"Restored the systemd units of the release on slot a"* && "$OUT" != *"did not finish"* ]] \
+    && pass "restoring template units completes" || fail "incomplete restore: $OUT"
+drop_root
+
+# When the restored release keeps the API templates, active instances keep
+# their sockets and are restarted on the restored code after daemon-reload.
+new_root a
+old="$BOXMUNGE_ROOT/env-a/boxmunge-systemd"
+mkdir -p "$old"
+for u in boxmunge-health.timer boxmunge-health.service boxmunge-apid@.socket boxmunge-apid@.service; do
+    unit "$old/$u" "old $u"
+    unit "$BOXMUNGE_SYSTEMD_DIR/$u" "new $u"
+done
+PATH="$instances:$PATH" run_shim check-probation
+expect 0 "Restored the systemd units" "restore retains API templates for a UI-aware release"
+calls="$(cat "$BOXMUNGE_ROOT/calls")"
+[[ "$calls" == *"systemctl daemon-reload"*"systemctl try-restart boxmunge-apid@*.service"* ]] \
+    && pass "running API instances restart after the restored units are loaded" || fail "restart order: $calls"
+[[ "$calls" != *"systemctl stop boxmunge-apid@.service"* && "$calls" != *"systemctl disable --now boxmunge-apid@.socket"* ]] \
+    && pass "retained templates are never stopped" || fail "template stopped: $calls"
+[[ "$(cat "$BOXMUNGE_SYSTEMD_DIR/boxmunge-apid@.service")" == *"old boxmunge-apid@.service"* ]] \
+    && pass "API instances restart with the restored service template" || fail "template not restored"
 rm -rf "$instances"
 drop_root
 

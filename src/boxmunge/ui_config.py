@@ -17,6 +17,15 @@ from boxmunge.state import StateError
 HOST = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}")
 
 
+def configured(paths):
+    """Setup records UI configuration here; installer-shipped sources do not.
+
+    Even an unreadable or linked record counts: broken configuration must
+    not make an existing UI look absent.
+    """
+    return os.path.lexists(paths.config / "ui.json")
+
+
 def validate_host(host):
     if not isinstance(host, str) or not HOST.fullmatch(host):
         raise ValueError("Use a lowercase public hostname, such as auth.example.com, without a port or path.")
@@ -71,7 +80,7 @@ def require_unserved(paths, host):
 def setup(paths, host):
     check_setup_caller(paths, host)
     with exclusive_lock(paths.config / "ui-setup.lock"):
-        if os.path.lexists(paths.config / "ui.json"):
+        if configured(paths):
             raise StateError("UI is already configured. Use ui auth-host set to change its passkey host.")
         require_unserved(paths, host)
         private = Ed25519PrivateKey.generate()

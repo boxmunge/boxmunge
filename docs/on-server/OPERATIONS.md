@@ -964,6 +964,11 @@ check myapp
 The deploy shell's `health` skips the `platform-files` and `backup-signing` checks, which need root: it shows under
 `sudo boxmunge-server health`.
 
+The `gate` check runs when UI setup has recorded `config/ui.json`. Without that
+record it skips, including during upgrade probation: the gate sources installed
+on every box do not require a running gate. With the UI configured, a missing,
+stopped or restarting `boxmunge-gate` is an error.
+
 Run health checks for every registered project:
 
 ```
