@@ -152,6 +152,45 @@ def test_bad_framing_is_refused_and_the_server_carries_on(
     assert call(served, "GET", "/v1/actions")[0] == 200
 
 
+@pytest.mark.parametrize("client_eof", [True, False], ids=["client-eof", "watchdog"])
+@pytest.mark.parametrize("request_bytes,status", [
+    (b"GET /v1/actions HTTP/1.1\r\n", 400),
+    (b"GET /v1/actions HTTP/1.1\r\nHost:", 400),
+    (b"GET /v1/actions HTTP/1.1\r\nHost: x\r\n", 400),
+    # The received bytes are valid JSON; only the length proves it is incomplete.
+    (b"POST /v1/actions/status.get HTTP/1.1\r\nHost: x\r\n"
+     b"Content-Length: 100\r\n\r\n{\"params\": {}}", 408),
+])
+def test_incomplete_requests_never_reach_the_app(
+        served, fixture_app, monkeypatch, client_eof, request_bytes, status) -> None:
+    monkeypatch.setattr(server_module, "REQUEST_TIMEOUT", 0.3)
+    monkeypatch.setattr(server_module._RequestHandler, "timeout", 5)
+    calls = []
+    handle = fixture_app.handle_connection
+
+    def record(*args):
+        calls.append(args)
+        return handle(*args)
+
+    monkeypatch.setattr(fixture_app, "handle_connection", record)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(str(served))
+        sock.sendall(request_bytes)
+        if client_eof:
+            sock.shutdown(socket.SHUT_WR)
+        chunks = []
+        while chunk := sock.recv(65536):
+            chunks.append(chunk)
+    head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+    assert int(head.split(b" ", 2)[1]) == status
+    assert b"Connection: close" in head
+    assert json.loads(body)["ok"] is False
+    assert calls == []
+    assert call(served, "GET", "/v1/actions")[0] == 200
+    assert call(served, "POST", "/v1/actions/status.get", {"params": {}})[0] == 200
+
+
 SMUGGLED = b"GET /v1/actions HTTP/1.1\r\nHost: x\r\n\r\n"
 
 
