@@ -51,6 +51,17 @@ Once you are on 0.11.6, upgrade to 0.11.12 (`sudo /opt/boxmunge/bin/boxmunge-upg
 0.11.12`, or let auto-update install it: it is a break-fix release). From 0.12 on, a release
 installs only over 0.11.12 or later. Then `upgrade` takes you the rest of the way.
 
+For the later upgrade from 0.12 to 0.13, see
+[User-namespace remapping](OPERATIONS.md#user-namespace-remapping). An interrupted migration
+requires the supervisor to run `userns-migrate` to resume, or `userns-rollback` to undo it,
+before re-running the upgrade. An interrupted rollback must be finished with `userns-rollback`.
+`userns-rollback` exits 0 when complete without failed projects, or 4 when the
+prior store is restored but some projects failed to come back. Exit 4 is a completed
+rollback: timers are restored and project commands are available. Follow each
+project's printed logs and redeploy instructions. Exit 1 means refusal or incomplete
+recovery. Repeating a completed rollback only reports its saved result with the
+same status; it changes nothing and does not retry failed projects.
+
 **0.7.0 to 0.9.1:** 0.11.6 is also the only 0.11 release you can install. The upgrader those
 releases installed checks every new release in a way that 0.9.1 to 0.11.5 fail
 (`Pre-flight FAILED: import test`). 0.11.6 passes that check.

@@ -41,6 +41,14 @@ def test_scan_runs_before_container_update_in_one_unit() -> None:
     assert service["TimeoutStartSec"] == "5h"
 
 
+def test_every_timer_can_schedule_again_when_restarted_after_boot() -> None:
+    """Boot-relative deadlines alone can be in the past after migration.
+    A calendar or activation-relative deadline gives the restart a NEXT."""
+    for path in sorted(UNITS.glob("boxmunge-*.timer")):
+        timer = _unit(path.name)["Timer"]
+        assert timer.get("OnCalendar") or timer.get("OnActiveSec"), path.name
+
+
 def test_maintenance_starts_30min_after_backup() -> None:
     backup, _ = _window("boxmunge-backup.timer")
     earliest, _ = _window("boxmunge-maintenance.timer")

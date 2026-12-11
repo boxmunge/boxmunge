@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from boxmunge.config import ConfigError, load_config
 from boxmunge.paths import BoxPaths
 from boxmunge.release_version import semver_precedence
+from boxmunge.userns.journal import interrupted_remedy
 from boxmunge.userns.marker import SHIM, migration_in_progress
 from boxmunge.userns.offset import RemapError, recorded_offset
 
@@ -32,13 +33,14 @@ def bridge_notice(paths: BoxPaths, target: str) -> Notice | None:
         finish = migration_in_progress(paths)
         if finish is not None and finish.startswith("userns-migrate"):
             return Notice("required", (
-                "A Docker user-namespace migration is running or stopped part-way. This "
-                "upgrade resumes a stopped one before the release swap; or finish it first: "
-                f"{SHIM} userns-migrate (to resume), or undo it: {SHIM} userns-rollback."))
+                "A Docker user-namespace migration is running or stopped part-way. The "
+                "upgrade refuses until it is recovered. Ask the supervisor to recover it. "
+                + interrupted_remedy(f"{SHIM} ") + ", then re-run the upgrade."))
         if finish is not None:
             return Notice("required", (
                 "A Docker user-namespace rollback is running or stopped part-way, and the "
-                f"upgrade refuses until it is finished: {SHIM} {finish}."))
+                "upgrade refuses until it is finished. Ask the supervisor to recover it. "
+                + interrupted_remedy(f"{SHIM} ", rollback=True) + ", then re-run the upgrade."))
         if recorded_offset(paths) is not None:
             return Notice("fact", "already remapped; nothing to migrate (the usual upgrade "
                                   "restart only).")

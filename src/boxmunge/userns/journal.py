@@ -108,6 +108,13 @@ def finish_hint(j: Journal | None, shim: str = "") -> str:
                                    offset=j.offset if j else 0)
 
 
+def interrupted_remedy(shim: str = "", *, rollback: bool = False) -> str:
+    """The recovery commands shared by health and upgrade readiness."""
+    if rollback:
+        return f"Finish it: {shim}userns-rollback"
+    return f"Resume: {shim}userns-migrate, or roll back: {shim}userns-rollback"
+
+
 _TYPES: dict[str, tuple[type, ...]] = {
     "daemon_json": (str, type(None)), "daemon_json_owner": (list, type(None)), "prior_store": (dict,), "inventory": (dict,),
     "rollback_inventory": (dict,), "items": (dict,), "timers": (dict,), "image_map": (dict,),
