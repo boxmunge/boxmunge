@@ -7,7 +7,7 @@ import shlex
 from boxmunge import ui_config
 from boxmunge.api.result import ActionError
 from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
-from boxmunge.fileutil import exclusive_lock
+from boxmunge.lock_file import root_lock
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import GrantNotConfirmed, PluginManager
 from boxmunge.plugin_store import PluginStore, require_stable_platform
@@ -192,7 +192,7 @@ def enable(paths, host):
     _registry(pin)
     # Repeat under the lock so probation cannot start between the first check
     # and activation.
-    with exclusive_lock(paths.upgrade_lock):
+    with root_lock(paths, paths.upgrade_lock):
         config = _auth_host(paths, host)
         existing = starter_state()
         if config and current(existing):

@@ -28,7 +28,7 @@ def root(monkeypatch):
     as_root = SimpleNamespace(**{**vars(os), "geteuid": lambda: 0})
     for module in (plugin_cmd, plugin_backend):
         monkeypatch.setattr(module, "os", as_root)
-    monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(plugin_cmd, "root_lock", lambda *a, **kw: nullcontext())
     monkeypatch.setattr(plugin_backend, "read", lambda paths: {"auth_host": "auth.example.com"})
     monkeypatch.setattr(plugin_cmd, "PluginManager", Manager)
 

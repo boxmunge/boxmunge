@@ -7,8 +7,9 @@ import os
 import stat
 from datetime import datetime, timedelta, timezone
 
-from boxmunge.fileutil import atomic_write_bytes, exclusive_lock
+from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.lock_file import root_lock
 from boxmunge.userns.journal import JournalError, State, _checked_dir, load_journal, state
 
 LEDGER = "userns-soak.json"
@@ -117,7 +118,7 @@ def record_tick(paths, what: list[str], *, now: datetime | None = None) -> None:
     if state(journal) not in (State.APPLIED, State.COMMITTING):
         return
     _checked_dir(paths, create=True)
-    with exclusive_lock(paths.upgrade_root / "userns-soak.lock"):
+    with root_lock(paths, paths.upgrade_root / "userns-soak.lock"):
         # Read the clock under the lock: two check-alls at once must not
         # record an earlier tick after a later one.
         now = given or datetime.now(timezone.utc)

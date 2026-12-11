@@ -59,8 +59,10 @@ def test_new_setup_refuses_before_locks_or_writes(paths, monkeypatch, setup_call
     before = snapshot(paths)
     def no_lock(*args, **kwargs):
         pytest.fail("setup reached a lock before refusing")
-    for module in (plugin_cmd, ui_config, ui_enable, ui_app_keys):
-        monkeypatch.setattr(module, "exclusive_lock", no_lock)
+    for module in (plugin_cmd, ui_enable, ui_app_keys):
+        monkeypatch.setattr(module, "root_lock", no_lock)
+    monkeypatch.setattr(ui_config, "exclusive_lock", no_lock)
+    monkeypatch.setattr("boxmunge.lock_file.root_lock", no_lock)
     monkeypatch.setattr("boxmunge.fileutil.exclusive_lock", no_lock)
     monkeypatch.setattr(app_keys, "project_lock", no_lock)
     with pytest.raises(RemapError) as refused:

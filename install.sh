@@ -320,6 +320,13 @@ rm -rf "${SCRIPT_DIR}/build" "${SCRIPT_DIR}/src/"*.egg-info
 # pull of the approved digest, say) is noted.
 # shellcheck source=bootstrap/release-venv.sh
 source "${SCRIPT_DIR}/bootstrap/release-venv.sh"
+
+# upgrade-root/upgrade.lock, root's 0600, before anything else can make it
+# (the upgrade shim refuses one that is not root's). A lock a 0.13
+# pre-release handed to deploy is given back to root while nobody holds it,
+# with a line in the operational log (boxmunge.root_lock_heal).
+LOCK_VENV="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")"
+"${LOCK_VENV}/bin/python" -P -m boxmunge.root_lock_heal "${BOXMUNGE_ROOT}"
 CADDY_UP="docker compose -f ${BOXMUNGE_ROOT}/caddy/compose.yml -f ${BOXMUNGE_ROOT}/caddy/compose.override.yml up -d"
 refresh_caddy() {
     local venv

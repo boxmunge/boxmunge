@@ -12,6 +12,7 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
 ROOT_LOCK="upgrade-root/upgrade.lock"
+ROOT_LOCKS=("$ROOT_LOCK")
 
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
@@ -36,7 +37,7 @@ expect 0 "" "check-probation runs with no lock files yet"
 drop_root
 
 # The lock held: another upgrade is running.
-for held in "$ROOT_LOCK"; do
+for held in "${ROOT_LOCKS[@]}"; do
     new_root a
     hold "$BOXMUNGE_ROOT/$held"
     PATH="$FAILVISUDO:$PATH" run_shim target 1.2.3
@@ -53,7 +54,7 @@ done
 # readiness check holds it for up to ten minutes, and must not hold off an
 # update. One released meanwhile lets it go ahead; one held past the wait is
 # an error in the operational log, naming how to find the holder.
-for held in "$ROOT_LOCK"; do
+for held in "${ROOT_LOCKS[@]}"; do
     new_root a
     mark_remapped
     hold "$BOXMUNGE_ROOT/$held"
@@ -122,16 +123,47 @@ expect 0 "" "check-probation runs once the lock is free"
 drop_root
 
 # A lock file that is not root's is refused, never locked: only root runs
-# upgrades. Needs root (to make a file another user owns).
+# upgrades. The refusal names the supervisor's command that gives it back
+# (0.13 pre-releases handed it to deploy), so a stuck box recovers by hand.
+# Not root, the test makes the shim's python see another euid instead.
+GIVE_BACK="sudo chown root:root %s && sudo chmod 0600 %s"
+new_root a
+mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
+: > "$BOXMUNGE_ROOT/$ROOT_LOCK"
 if [[ "$(id -u)" -eq 0 ]]; then
-    new_root a
-    mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
-    : > "$BOXMUNGE_ROOT/$ROOT_LOCK"
     chown nobody "$BOXMUNGE_ROOT/$ROOT_LOCK"
     run_shim check-probation
-    expect 1 "$ROOT_LOCK is not root's" "a lock file that is not root's is refused"
-    drop_root
+else
+    FAKE_EUID="$(mktemp -d)"
+    printf 'import os\nos.geteuid = lambda: %s\n' "$(($(id -u) + 1))" > "$FAKE_EUID/sitecustomize.py"
+    RC=0
+    OUT="$(PYTHONPATH="$FAKE_EUID" bash "$SHIM" check-probation 2>&1)" || RC=$?
+    rm -rf "$FAKE_EUID"
 fi
+# shellcheck disable=SC2059  # the format is the command's own text
+expect 1 "$ROOT_LOCK is not root's (uid $(stat -c %u "$BOXMUNGE_ROOT/$ROOT_LOCK" 2>/dev/null || stat -f %u "$BOXMUNGE_ROOT/$ROOT_LOCK") owns it); refusing to use it as root. Give it back to root as the supervisor, then re-run: $(printf "$GIVE_BACK" "$BOXMUNGE_ROOT/$ROOT_LOCK" "$BOXMUNGE_ROOT/$ROOT_LOCK")" \
+    "a lock file that is not root's is refused, naming the command that gives it back"
+drop_root
+
+# A fresh install, then at once an upgrade: install.sh makes the lock root's
+# 0600 (boxmunge.root_lock_heal), a supervisor plugin or UI command takes it
+# (lock_file.root_lock), and the upgrade that follows is accepted.
+new_root a
+env PYTHONPATH="$REPO_DIR/src" python3 -P -m boxmunge.root_lock_heal "$BOXMUNGE_ROOT" \
+    && pass "install makes upgrade.lock" || fail "install's lock step failed"
+env PYTHONPATH="$REPO_DIR/src" python3 -P -c 'import sys
+from pathlib import Path
+from boxmunge.lock_file import root_lock
+from boxmunge.paths import BoxPaths
+paths = BoxPaths(Path(sys.argv[1]))
+with root_lock(paths, paths.upgrade_lock):
+    pass' "$BOXMUNGE_ROOT" && pass "a supervisor command takes upgrade.lock" || fail "the command could not take it"
+[[ "$(mode_of "$BOXMUNGE_ROOT/$ROOT_LOCK")" == 600 ]] && pass "upgrade.lock is still 0600 after it" \
+    || fail "upgrade.lock is $(mode_of "$BOXMUNGE_ROOT/$ROOT_LOCK")"
+PATH="$FAILVISUDO:$PATH" run_shim target 1.2.3
+expect 1 "failed visudo" "the upgrade right after the install takes upgrade.lock"
+[[ "$OUT" != *"not root's"* ]] && pass "the upgrade does not refuse the install's lock" || fail "refused: $OUT"
+drop_root
 
 # --- a caller that stops reading does not keep the lock held ---------------
 # auto, target and repair-deps run apart from the caller's stderr: with it a

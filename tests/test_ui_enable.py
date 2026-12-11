@@ -214,21 +214,21 @@ def test_different_existing_auth_host_is_not_changed(box, published):
 
 
 def test_fresh_enable_uses_existing_setup_install_and_one_time_enrollment(box, published, capsys, monkeypatch):
-    from boxmunge import fileutil
-    real_lock, attempts, held = fileutil.exclusive_lock, [], []
+    from boxmunge import lock_file
+    real_lock, attempts, held = lock_file.root_lock, [], []
     @contextmanager
-    def once(path):
+    def once(paths, path, on_wait=None):
         assert path not in held, 'nested upgrade lock would deadlock'
         if path == box.upgrade_lock:
             attempts.append(path)
-        with real_lock(path):
+        with real_lock(paths, path, on_wait=on_wait):
             held.append(path)
             try:
                 yield
             finally:
                 held.remove(path)
-    monkeypatch.setattr(fileutil, 'exclusive_lock', once)
-    monkeypatch.setattr(ui_enable, 'exclusive_lock', once)
+    monkeypatch.setattr(lock_file, 'root_lock', once)
+    monkeypatch.setattr(ui_enable, 'root_lock', once)
     backend, services = published
     ui_cmd.run(["enable", HOST], box)
     assert ui_config.read(box)["auth_host"] == HOST
@@ -252,7 +252,7 @@ def test_successful_rerun_changes_nothing_and_does_not_mint_another_link(box, pu
     capsys.readouterr()
     before = tree_state(box.root)
     calls = list(published[0].calls)
-    monkeypatch.setattr(ui_enable, "exclusive_lock", lambda *a: pytest.fail("successful rerun opened a write lock"))
+    monkeypatch.setattr(ui_enable, "root_lock", lambda *a: pytest.fail("successful rerun opened a write lock"))
     ui_cmd.run(["enable", HOST], box)
     output = capsys.readouterr().out
     assert "already configured" in output and "already installed" in output

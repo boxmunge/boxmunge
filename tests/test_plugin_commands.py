@@ -16,7 +16,7 @@ manager = manager_fixture
 def test_heal_exit_status_reports_unresolved_plugins(paths, monkeypatch, capsys, problems):
     monkeypatch.setattr(plugin_cmd, "BoxPaths", lambda: paths)
     monkeypatch.setattr(plugin_cmd.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a: nullcontext())
+    monkeypatch.setattr(plugin_cmd, "root_lock", lambda *a: nullcontext())
     monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a: SimpleNamespace(heal=lambda: problems))
     if problems:
@@ -37,7 +37,7 @@ def test_remove_reports_whether_a_registered_volume_was_purged(paths, monkeypatc
         observed.append((name, kwargs))
         return purged
     monkeypatch.setattr(plugin_cmd.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a: nullcontext())
+    monkeypatch.setattr(plugin_cmd, "root_lock", lambda *a: nullcontext())
     monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a: SimpleNamespace(remove=remove))
     plugin_cmd.run(["remove", "dashboard", *(["--purge"] if purge else [])], paths)
@@ -76,7 +76,7 @@ def test_install_auth_host_is_set_up_only_after_the_grant_is_confirmed(box, monk
     from tests.test_plugin_lifecycle import Backend
     from tests.test_ui_enable import REAL_CONFIRM
     monkeypatch.setattr(plugin_cmd, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0}))
-    monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a: nullcontext())
+    monkeypatch.setattr(plugin_cmd, "root_lock", lambda *a: nullcontext())
     seen = {}
     monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda p, **kw: seen.update(kw) or Backend())
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda p, b: PluginManager(
