@@ -26,6 +26,9 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        boxmunge ui enrollment ID
        boxmunge ui passkeys list [--json]
        boxmunge ui passkeys remove ID
+       sudo boxmunge-server ui theme install DIR [--yes]
+       boxmunge-server ui theme list
+       sudo boxmunge-server ui theme remove ID
        sudo boxmunge-server ui app-keys provision PROJECT [--uid UID --gid GID]
        sudo boxmunge-server ui app-keys rotate PROJECT [--uid UID --gid GID]
        sudo boxmunge-server ui app-keys heal

@@ -40,7 +40,7 @@ def setup_locked(paths, host):
 
 def run(args, paths):
     if not args:
-        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys, or auth-host.")
+        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys, theme, or auth-host.")
     from boxmunge.api import root_state
     from boxmunge.api.local_rpc import Operator
     remote = os.geteuid() != root_state.OWNER
@@ -91,6 +91,9 @@ def run(args, paths):
             from boxmunge.platform_services import restart
             restart(paths)
         print("Auth host changed. Every passkey must be enrolled again with ui enroll.")
+    elif args[:1] == ["theme"]:
+        from boxmunge.commands.ui_theme import run_theme
+        run_theme(args[1:], paths)
     elif args[:1] == ["app-keys"]:
         from boxmunge.commands.ui_app_keys import run_app_keys
         run_app_keys(args[1:], paths)
@@ -142,4 +145,4 @@ def run(args, paths):
             print("Passkey enrolled." if record["status"] == "approved" else
                   "Passkey not enrolled yet. Complete the browser step or run ui enroll again.")
     else:
-        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys list/remove, sessions list/revoke, or auth-host set.")
+        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys list/remove, sessions list/revoke, theme install/list/remove, or auth-host set.")

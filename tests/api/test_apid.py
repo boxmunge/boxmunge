@@ -286,6 +286,7 @@ API_FRONTENDS = frozenset({
     "ui_config.py",  # operator-owned UI setup and audited key provisioning
     "ui_enable.py",  # supervisor-only lifecycle wrapper catches API errors; enrollment uses ui_cmd
     "commands/ui_cmd.py",  # SSH-only passkey enrollment and recovery
+    "commands/ui_theme.py",  # operator-only theme removal reads the appearance selection under its lock
     "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans
     "commands/retention_apply_cmd.py",  # retention-apply --purge-now: recorded in the audit log
     "holds/actions.py",  # hold start/renew/end: recorded in the audit log
