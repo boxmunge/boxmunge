@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """SSH theme package commands."""
 
+from contextlib import contextmanager
+
+from boxmunge.api import appearance, root_state
+from boxmunge.commands.confirm import confirm
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.theme_package import validate_package
 from boxmunge import theme_store
@@ -22,14 +26,8 @@ def run_theme(args, paths):
         )
         package = validate_package(parsed.positional[0])
         print(WARNING)
-        if not parsed.has("--yes"):
-            try:
-                answer = input("Type yes to install this theme: ")
-            except EOFError:
-                answer = ""
-            if answer != "yes":
-                print("Theme installation cancelled.")
-                return
+        if not parsed.has("--yes") and not confirm("ui theme install"):
+            return
         theme_store.install(paths, package)
         print(
             f"Installed theme {package.metadata['id']} {package.metadata['version']}."
@@ -52,7 +50,13 @@ def run_theme(args, paths):
             raise SystemExit(1)
     elif command == "remove":
         parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1)
-        theme_store.remove(paths, parsed.positional[0])
+
+        @contextmanager
+        def selection_locked():
+            with root_state.lock(root_state.path(paths, "appearance.lock")):
+                yield appearance.stored(paths).get("theme")
+
+        theme_store.remove(paths, parsed.positional[0], selection_locked)
         print(f"Removed theme {parsed.positional[0]}.")
     else:
         usage_error("ui", "Choose theme install <dir>, list, or remove <id>.")

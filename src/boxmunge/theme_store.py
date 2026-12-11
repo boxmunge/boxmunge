@@ -80,8 +80,8 @@ def _locked(ui):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != OWNER or info.st_nlink != 1:
             raise ValueError("theme lock must be a plain root-owned file")
         exact_mode(fd, ".themes.lock", 0o600)
-        # Take the themes lock before the appearance lock. appearance.set must
-        # use this same order when it accepts custom IDs, never the reverse.
+        # Take the themes lock before the appearance lock held by selection_locked.
+        # appearance.set must use this same order for custom IDs, never the reverse.
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
@@ -255,19 +255,17 @@ def listing(paths):
         raise
 
 
-def remove(paths, identity):
+def remove(paths, identity, selection_locked):
     if os.geteuid() != OWNER:
         raise PermissionError(
             "Theme removal needs sudo boxmunge-server ui theme remove."
         )
     if not valid_id(identity):
         raise ValueError("invalid custom theme id")
-    from boxmunge.api import appearance, root_state
-
     with _root(paths) as (ui, parent), _locked(ui):
         _sweep(parent)
-        with root_state.lock(root_state.path(paths, "appearance.lock")):
-            if appearance.stored(paths).get("theme") == identity:
+        with selection_locked() as selected:
+            if selected == identity:
                 raise ValueError(
                     f"Theme {identity} is selected by appearance; select another theme before removing it."
                 )

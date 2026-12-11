@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
+from contextlib import contextmanager
 import hashlib
+import io
 import json
 import os
 import stat
@@ -48,10 +50,11 @@ def test_install_list_replace_remove(tmp_path, paths, capsys):
 
 
 @pytest.mark.parametrize(
-    "answer,installed", [("yes", True), ("y", False), ("YES", False), ("no", False)]
+    "answer,installed", [("yes", False), ("y", True), ("Y", True), ("no", False)]
 )
-def test_typed_confirmation(tmp_path, paths, monkeypatch, capsys, answer, installed):
+def test_terminal_confirmation(tmp_path, paths, monkeypatch, capsys, answer, installed):
     root, _ = package(tmp_path)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda _: answer)
     run_theme(["install", str(root)], paths)
     assert (paths.root / "ui/themes/custom-theme").exists() == installed
@@ -74,9 +77,10 @@ def test_install_uses_checked_snapshot(tmp_path, paths, monkeypatch):
 
     def confirm(_):
         (root / "theme.css").write_text("evil")
-        return "yes"
+        assert _ == "ui theme install"
+        return True
 
-    monkeypatch.setattr("builtins.input", confirm)
+    monkeypatch.setattr("boxmunge.commands.ui_theme.confirm", confirm)
     run_theme(["install", str(root)], paths)
     assert (paths.root / "ui/themes/custom-theme/theme.css").read_bytes() == b""
 
@@ -86,7 +90,7 @@ def test_invalid_never_prompts(tmp_path, paths, monkeypatch):
     doc["id"] = "graphite"
     save(root, doc)
     monkeypatch.setattr(
-        "builtins.input", lambda _: pytest.fail("prompt before validation")
+        "boxmunge.commands.ui_theme.confirm", lambda _: pytest.fail("prompt before validation")
     )
     with pytest.raises(ValueError):
         run_theme(["install", str(root)], paths)
@@ -255,7 +259,7 @@ def test_remove_broken_index_never_follows_nested_links(paths, tmp_path, monkeyp
     (outside / "keep").write_text("untouched")
     (bad / "linked-dir").symlink_to(outside, target_is_directory=True)
     (bad / "linked-file").symlink_to(outside / "keep")
-    theme_store.remove(paths, "aa-broken")
+    run_theme(["remove", "aa-broken"], paths)
     assert not bad.exists()
     assert (outside / "keep").read_text() == "untouched"
 
@@ -288,7 +292,7 @@ def test_unsafe_directory_listed_but_removal_refused(paths, tmp_path, monkeypatc
     with pytest.raises((ValueError, OSError), match=(
         "root-owned" if problem in {"owner", "mode"} else "directory|symbolic"
     )):
-        theme_store.remove(paths, "aa-broken")
+        run_theme(["remove", "aa-broken"], paths)
     assert dest.exists()
     records = theme_store.listing(paths)
     assert records[0]["id"] == "aa-broken"
@@ -301,7 +305,7 @@ def test_selected_broken_theme_checked_before_directory(paths, monkeypatch):
     dest.chmod(0o777)
     monkeypatch.setattr("boxmunge.api.appearance.stored", lambda _: {"theme": "aa-broken"})
     with pytest.raises(ValueError, match="selected"):
-        theme_store.remove(paths, "aa-broken")
+        run_theme(["remove", "aa-broken"], paths)
     assert dest.is_dir()
     records = theme_store.listing(paths)
     assert records[0]["id"] == "aa-broken"
@@ -352,10 +356,63 @@ def test_mutations_sweep_only_exact_owned_staging_dirs(paths, tmp_path, monkeypa
         root, _ = package(tmp_path)
         run_theme(["install", str(root), "--yes"], paths)
     else:
-        theme_store.remove(paths, "custom-theme")
+        run_theme(["remove", "custom-theme"], paths)
     assert not stale.exists()
     assert all(path.is_dir() for path in preserved)
     assert link.is_symlink()
     assert plain.read_text() == "keep"
     assert unowned.is_dir()
     assert (outside / "keep").read_text() == "untouched"
+
+
+def test_nonterminal_install_refuses_without_reading(tmp_path, paths, monkeypatch, capsys):
+    root, _ = package(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("yes\n"))
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("read without terminal"))
+    run_theme(["install", str(root)], paths)
+    output = capsys.readouterr()
+    assert "dashboard CSS" in output.out
+    assert "--yes" in output.err
+    assert "Nothing was changed" in output.err
+    assert not (paths.root / "ui").exists()
+
+
+def test_remove_requires_selection_factory(paths):
+    with pytest.raises(TypeError, match="selection_locked"):
+        theme_store.remove(paths, "custom-theme")
+
+
+def test_remove_holds_themes_then_injected_selection_lock(paths, monkeypatch):
+    dest = installed_theme(paths, "custom-theme")
+    held = []
+    real_locked = theme_store._locked
+    real_rename = theme_store.rename_noreplace
+
+    @contextmanager
+    def themes_locked(ui):
+        with real_locked(ui):
+            held.append("themes")
+            try:
+                yield
+            finally:
+                assert held.pop() == "themes"
+
+    @contextmanager
+    def selection_locked():
+        assert held == ["themes"]
+        held.append("appearance")
+        try:
+            yield "other-theme"
+            assert not dest.exists()
+        finally:
+            assert held.pop() == "appearance"
+
+    def rename(*args):
+        assert held == ["themes", "appearance"]
+        return real_rename(*args)
+
+    monkeypatch.setattr(theme_store, "_locked", themes_locked)
+    monkeypatch.setattr(theme_store, "rename_noreplace", rename)
+    theme_store.remove(paths, "custom-theme", selection_locked)
+    assert held == []
+    assert not dest.exists()
