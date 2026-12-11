@@ -239,8 +239,10 @@ class DevServer(ThreadingHTTPServer):
     def process_request(self, request, address):
         if not self.slots.acquire(timeout=ACCEPT_WAIT):
             try:
-                request.settimeout(1)
-                request.sendall(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                request.setblocking(False)
+                request.send(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
             finally:
                 self.shutdown_request(request)
             return

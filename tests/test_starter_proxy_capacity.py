@@ -14,6 +14,29 @@ from plugins import dev_server as dev
 from plugins.server import PluginServer
 
 
+def test_refusal_never_waits_for_a_client_that_does_not_read(monkeypatch):
+    server = object.__new__(dev.DevServer)
+    server.slots = threading.BoundedSemaphore(1)
+    server.slots.acquire()
+    monkeypatch.setattr(dev, "ACCEPT_WAIT", 0)
+    request, peer = socket.socketpair()
+    try:
+        request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024)
+        request.setblocking(False)
+        while True:
+            try:
+                request.send(b"x" * 4096)
+            except BlockingIOError:
+                break
+        started = time.monotonic()
+        server.process_request(request, ("127.0.0.1", 0))
+        assert time.monotonic() - started < .25
+        assert request.fileno() == -1
+    finally:
+        request.close()
+        peer.close()
+
+
 @pytest.mark.parametrize("installed", [False, True], ids=["preview", "installed"])
 def test_cold_load_thirty_static_gets_all_succeed(tmp_path, monkeypatch, installed):
     assets = Path(__file__).resolve().parents[1] / "plugins" / "dashboard-starter"
