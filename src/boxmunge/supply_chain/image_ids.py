@@ -6,8 +6,8 @@ from boxmunge.paths import BoxPaths
 
 def log_refresh(paths: BoxPaths, project: str, service: str, digest: str,
                 old_id: str | None, new_id: str) -> None:
-    if old_id == new_id:
-        return
+    if old_id is None or old_id == new_id:
+        return  # nothing recorded before, or nothing changed: no refresh to report
     log_operation(
         "supply-chain", f"{project}/{service}: registry digest {digest} unchanged; "
         f"refreshed local image_id from {old_id} to {new_id}", paths, project=project,
