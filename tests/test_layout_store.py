@@ -244,6 +244,41 @@ def test_invalid_stored_json_remains_visible_and_can_be_repaired_or_reverted(sto
     assert record(storage)['status'] == 'repo'
 
 
+@pytest.mark.parametrize('kind', ['oversize', 'symlink', 'hardlink', 'fifo'])
+def test_revert_removes_unreadable_override_without_touching_other_links(storage, tmp_path, kind):
+    from plugins.layout_store import MAX_FILE
+    shipped = storage.download('shop')
+    storage.overrides.mkdir()
+    override = storage.overrides / 'shop.json'
+    outside = tmp_path / 'outside.json'
+    outside.write_bytes(b'Keep these bytes.')
+    if kind == 'oversize':
+        override.write_bytes(b'x' * (MAX_FILE + 1))
+    elif kind == 'symlink':
+        override.symlink_to(outside)
+    elif kind == 'hardlink':
+        os.link(outside, override)
+    else:
+        os.mkfifo(override)
+    assert storage.revert('shop', None) == {'revision': revision(shipped)}
+    assert not os.path.lexists(override)
+    assert outside.read_bytes() == b'Keep these bytes.'
+    assert storage.download('shop') == shipped
+    assert record(storage)['status'] == 'repo'
+
+
+def test_revert_refuses_directory_with_clear_message(storage):
+    from plugins.layout_store import StoreError
+    override = storage.overrides / 'shop.json'
+    override.mkdir(parents=True)
+    child = override / 'keep'
+    child.write_bytes(b'Keep this tree.')
+    with pytest.raises(StoreError, match='directory') as error:
+        storage.revert('shop', None)
+    assert error.value.status == 400
+    assert child.read_bytes() == b'Keep this tree.'
+
+
 @pytest.mark.parametrize('identifier', ['../escape', 'shop.json', 'bad/id', '', 'UPPER', 'x\r\nHeader'])
 def test_ids_cannot_escape_the_store(storage, identifier):
     from plugins.layout_store import StoreError
@@ -278,6 +313,7 @@ class Lanes:
 
 def request(storage, method, target, body=None, headers=None, *, production=False, raw=None):
     handler = object.__new__(dev.Handler)
+    handler.close_connection = False
     handler.server = SimpleNamespace(assets=storage.assets, layout_overrides=storage.overrides,
         host='dashboard.example', origin='https://dashboard.example', budget=Lanes(),
         production=production, fixture_controls=False)
@@ -415,6 +451,35 @@ def test_layout_routes_refuse_query_fields(storage, method):
     target, body = ('/api/layouts/shop/download', None) if method == 'GET' else mutation(storage, method)
     status, _, _, lanes = request(storage, method, target + '?path=elsewhere', body)
     assert status == 400 and lanes == []
+
+
+@pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])
+@pytest.mark.parametrize('refusal', ['unknown', 'bad-id', 'query', 'method', 'origin'])
+def test_early_mutation_refusals_close_without_reading_body(storage, monkeypatch, method, refusal):
+    target, body = mutation(storage, method)
+    headers, expected = {}, 404
+    if refusal == 'unknown':
+        target = '/api/layouts/shop/unknown'
+    elif refusal == 'bad-id':
+        target = '/api/layouts/UPPER'
+    elif refusal == 'query':
+        target += '?path=elsewhere'
+        expected = 400
+    elif refusal == 'method':
+        target = '/api/layouts/shop/download'
+        expected = 405
+    else:
+        headers = {'Origin': 'https://evil.example'}
+        expected = 403
+    send = dev.Handler._json
+    def refused(handler, status, response):
+        assert handler.close_connection is True
+        assert handler.rfile.tell() == 0
+        return send(handler, status, response)
+    monkeypatch.setattr(dev.Handler, '_json', refused)
+    status, _, raw, lanes = request(storage, method, target, body, headers)
+    assert status == expected and json.loads(raw)['ok'] is False
+    assert lanes == [] and not storage.overrides.exists()
 
 
 @pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])

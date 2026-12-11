@@ -230,21 +230,34 @@ class LayoutStore:
 
     def revert(self, identifier, base_revision):
         _identifier(identifier)
+        _base_revision(base_revision)
         with _LOCK:
-            current = self._check(identifier, base_revision)
-            if current is None:
-                raise StoreError(404, 'Layout not found.')
-            # Read the shipped revision before deleting an override.
-            shipped = _raw(self.repo, identifier)
             try:
                 directory = os.open(self.overrides, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             except FileNotFoundError:
-                return {'revision': _revision(shipped)}
+                current = self._check(identifier, base_revision)
+                if current is None:
+                    raise StoreError(404, 'Layout not found.')
+                return {'revision': _revision(current)}
             try:
+                try:
+                    info = os.stat(identifier + '.json', dir_fd=directory, follow_symlinks=False)
+                except FileNotFoundError:
+                    info = None
+                if info is not None and stat.S_ISDIR(info.st_mode):
+                    raise StoreError(400, 'Cannot revert a directory; remove the layout directory manually.')
+                if info is None or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= MAX_FILE):
+                    current = self._check(identifier, base_revision)
+                    if current is None:
+                        raise StoreError(404, 'Layout not found.')
+                # Rejected file states are unlinked without opening or reading them.
+                shipped = _raw(self.repo, identifier)
                 try:
                     os.unlink(identifier + '.json', dir_fd=directory)
                 except FileNotFoundError:
                     return {'revision': _revision(shipped)}
+                except IsADirectoryError:
+                    raise StoreError(400, 'Cannot revert a directory; remove the layout directory manually.') from None
                 os.fsync(directory)
             finally:
                 os.close(directory)
@@ -277,9 +290,12 @@ def layout_route(handler, method):
     parsed = urlsplit(handler.path)
     if parsed.path != '/api/layouts' and not parsed.path.startswith('/api/layouts/'):
         return False
+    keep_closed = getattr(handler, 'close_connection', False)
+    if method != 'GET':
+        # Every exit before a complete body closes without draining the request.
+        handler.close_connection = True
     try:
         if method != 'GET' and (not handler._allowed() or handler.headers.get_all('Origin') != [handler.server.origin]):
-            handler._discard_body()
             raise StoreError(403, 'Open this dashboard directly; cross-origin actions are refused.')
         if parsed.query:
             raise ValueError('Layouts take no query fields.')
@@ -291,10 +307,10 @@ def layout_route(handler, method):
         else:
             raise StoreError(404, 'Unknown layout route.')
         if method not in ({'GET'} if operation in ('list', 'download') else {'POST'} if operation == 'duplicate' else {'PUT', 'DELETE'}):
-            if method != 'GET':
-                handler._discard_body()
             raise StoreError(405, 'Method is not allowed for this layout route.')
         body = _body(handler) if method != 'GET' else None
+        if method != 'GET':
+            handler.close_connection = keep_closed
         if method == 'PUT':
             _fields(body, ('layout', 'base_revision'), ('merge',))
             if 'merge' in body and type(body['merge']) is not bool:
