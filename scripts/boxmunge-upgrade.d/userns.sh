@@ -85,7 +85,14 @@ userns_run() {  # userns_run <check|migrate|rollback|commit>
         fi
     fi
     bm_log info userns "userns $1 started" "{}"
-    "$(active_venv)/bin/boxmunge-server" userns "$1"
+    local rc=0
+    "$(active_venv)/bin/boxmunge-server" userns "$1" || rc=$?
+    if [[ "$1" == rollback && "$rc" -eq 4 ]]; then
+        # userns_cmd.ROLLBACK_PROJECTS_FAILED: recovery completed. Preserve
+        # the status for the supervisor; only the listed projects need repair.
+        bm_log warn userns "userns rollback completed; some projects did not come back" "{}"
+    fi
+    return "$rc"
 }
 
 cmd_userns_migrate() {

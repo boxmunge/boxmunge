@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -200,10 +201,51 @@ def test_ui_refusal_precedes_any_migration_or_rollback_change(paths, monkeypatch
     from boxmunge.userns import engine, rollback
     (paths.config / "ui.json").write_text("{}")
     monkeypatch.setattr(engine, "load_journal", lambda p: pytest.fail("loaded"))
-    monkeypatch.setattr(rollback, "load_journal", lambda p: pytest.fail("loaded"))
     action = engine.migrate if command == "migrate" else rollback.rollback
     with pytest.raises(userns_cmd.PreflightRefused, match="ui teardown"):
         action(paths, daemon=None, timers=None)
+
+
+@pytest.mark.parametrize("prefix", ["abort", "rb-project"])
+@pytest.mark.parametrize("failed", [False, True])
+def test_completed_rollback_repeats_saved_summary_without_changes(
+        paths, monkeypatch, capsys, prefix, failed):
+    from boxmunge.userns import rollback
+
+    items = ({f"{prefix}:zebra": "failed: smoke tests failed",
+              f"{prefix}:alpha": "failed: compose refused"} if failed else {})
+    save_journal(paths, Journal(ROLLBACK, "rolled-back", S, items=items))
+    # Even a legacy receipt without inventory or UI installed since completion
+    # must be reportable without running preflight or acquiring project locks.
+    def unexpected(*a, **kw):
+        pytest.fail("completed rollback repeated recovery work")
+    monkeypatch.setattr(rollback, "require_no_ui_state", unexpected)
+    monkeypatch.setattr(rollback, "project_locks", unexpected)
+    monkeypatch.setattr(rollback, "save_journal", unexpected)
+    monkeypatch.setattr(userns_cmd, "os", SimpleNamespace(geteuid=lambda: 0))
+    monkeypatch.setattr(userns_cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setattr(userns_cmd, "require_upgrade_lock_held", lambda p: None)
+    before = paths.userns_journal.read_bytes(), paths.userns_journal.stat().st_mtime_ns
+    output = []
+    for _ in range(2):
+        if failed:
+            with pytest.raises(SystemExit) as e:
+                userns_cmd.cmd_userns(["rollback"])
+            assert e.value.code == 4
+        else:
+            assert userns_cmd.cmd_userns(["rollback"]) is None
+        output.append(capsys.readouterr())
+        assert (paths.userns_journal.read_bytes(), paths.userns_journal.stat().st_mtime_ns) == before
+    assert output[0] == output[1]
+    if failed:
+        assert output[0].out.splitlines()[0] == (
+            "Rolled back to the prior store; 2 project(s) did not come back: alpha, zebra")
+        for project in ("alpha", "zebra"):
+            assert f"FAILED {project}:" in output[0].err
+            assert f"prod-deploy {project} --redeploy" in output[0].err
+    else:
+        assert output[0].out == "Rolled back to the prior store.\n"
+        assert output[0].err == ""
 
 
 @pytest.mark.parametrize("needed, code", [(True, 0), (False, 3)])

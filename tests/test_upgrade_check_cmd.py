@@ -213,6 +213,11 @@ def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, 
         assert "already remapped" in text and "estimated downtime" not in text
     elif state in ("stopped", "rolling-back"):
         assert "stopped part-way" in text and "already remapped" not in text
+        from boxmunge.userns.journal import interrupted_remedy
+        from boxmunge.userns.marker import SHIM
+        assert interrupted_remedy(f"{SHIM} ", rollback=state == "rolling-back") in text
+        assert "upgrade refuses until" in text and "Ask the supervisor" in text
+        assert "then re-run the upgrade" in text and "resumes a stopped one" not in text
     else:
         assert "measured on a small test box: about 95-180 s" in text
         assert "estimated downtime as a range" in text
