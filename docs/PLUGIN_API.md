@@ -700,6 +700,8 @@ incomplete for a given target refuse plugin execution and name the SSH command t
 
 `app.catalog` takes `project` and returns named data endpoints and actions. Each
 action has a description, trusted `risk` and `params_schema` as JSON text.
+A project whose manifest has no `admin` block returns empty `data` and `actions`
+lists; naming one of its endpoints in `app.data` or `app.action` is `app_not_declared` (404).
 `app.data` takes `project`, `name` and an optional `cursor`. Its `json` result is a JSON string: parse
 it once to get the app's bounded data. Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
 
@@ -889,6 +891,8 @@ listener/identity unavailable), `app_too_large` (declared response limit),
 `app_bad_response` (invalid HTTP/JSON/schema), `app_rejected` (app refused the
 request or relay admission failed), and `app_not_declared` (missing declaration).
 Authorization, parameter and approval refusals keep the normal API codes.
+The dashboard starter's proxy relays apid's HTTP status unchanged on every route: 202 for a job
+start, and apid's own 4xx/5xx for errors, with the envelope's `ok` matching the status.
 Failed app jobs expose the same context through `job.get` and `jobs.list`;
 the stored job format remains compatible with earlier readers. Never retry an
 action automatically after an unknown outcome: inspect the job and app first.

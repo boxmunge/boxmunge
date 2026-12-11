@@ -58,18 +58,23 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
                 "        request_header -X-Gate-Proxy",
                 "        handle /__boxmunge/* {", "            request_body {", "                max_size 16KB", "            }", "            reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 16)
-            lines += ["            }", "        }", "        handle {",
-                "            forward_auth " + GATE_UPSTREAM.replace(":8000", ":8001") + " {", "                uri /forward-auth",
-                "                copy_headers X-Boxmunge-Session-Proof"]
-            lines += _proxy_headers(proxy_token, 16)
-            lines += ["            }", "            @service_worker header Service-Worker script",
-                '            respond @service_worker "Service workers are unavailable on this dashboard." 403',
-                f"            reverse_proxy {plugin_upstream(name)} {{",
-                "                flush_interval -1", "                stream_timeout 0",
-                "                transport http {", "                    read_timeout 0", "                }",
-                "                header_up -Cookie", "                header_up -Authorization",
-                "                header_up -X-Gate-Proxy", "                header_down -Set-Cookie",
-                "                header_down -Service-Worker-Allowed", "            }", "        }", "    }"]
+            # A literal route, so log_skip runs only once forward_auth has let
+            # the request through: a signed-in owner's own requests (whose
+            # 4xx are the plugin API's ordinary answers) stay out of the
+            # access log CrowdSec reads, and every refused one is logged.
+            lines += ["            }", "        }", "        handle {", "            route {",
+                "                forward_auth " + GATE_UPSTREAM.replace(":8000", ":8001") + " {", "                    uri /forward-auth",
+                "                    copy_headers X-Boxmunge-Session-Proof"]
+            lines += _proxy_headers(proxy_token, 20)
+            lines += ["                }", "                log_skip",
+                "                @service_worker header Service-Worker script",
+                '                respond @service_worker "Service workers are unavailable on this dashboard." 403',
+                f"                reverse_proxy {plugin_upstream(name)} {{",
+                "                    flush_interval -1", "                    stream_timeout 0",
+                "                    transport http {", "                        read_timeout 0", "                    }",
+                "                    header_up -Cookie", "                    header_up -Authorization",
+                "                    header_up -X-Gate-Proxy", "                    header_down -Set-Cookie",
+                "                    header_down -Service-Worker-Allowed", "                }", "            }", "        }", "    }"]
         sites.append("\n".join([*lines, "}", ""]))
     return "\n".join(sites)
 

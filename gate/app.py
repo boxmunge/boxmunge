@@ -7,6 +7,7 @@ import html
 import hashlib
 import json
 import logging
+import os
 import secrets
 import socket
 import threading
@@ -26,6 +27,31 @@ GENERATED_ASSETS = frozenset(json.loads((ASSETS / "assets.json").read_text()))
 APPEARANCE_TTL = 5.0
 APPEARANCE_WAIT_TIMEOUT = 1.0
 DEFAULT_APPEARANCE = {"theme": "graphite", "mode": "dark"}
+# Apid side: boxmunge-apid --gate serves only this container, MAX_CONNECTIONS
+# (16) at once, under TasksMax=32. Forward-auth and ceremonies get 8 each so
+# together they never exceed apid's 16, and neither class can starve the other.
+# Raising these would need apid's bound and its TasksMax raised in step.
+APID_SLOTS = 8
+# A page load fans out (the dashboard starter: 16 assets, one session.check
+# each). Overflow queues for a free slot instead of failing: a check takes
+# milliseconds, so the queue drains in well under this wait. Only a stalled
+# apid or a flood runs the wait out, and then the browser gets a 503.
+APID_SLOT_WAIT = 3.0
+# Accepted connections per listener. Each in-flight request is one handler
+# thread (deadlines share one reaper thread), so both listeners plus the main,
+# forward and reaper threads fit the container's pids_limit of 64 with room:
+# 3 + 32 + 16 = 51. The forward-auth listener takes two full page fan-outs at
+# once; the login listener serves one person's ceremonies and pages.
+FORWARD_CONNECTIONS = 32
+MAIN_CONNECTIONS = 16
+# Past the bound, the accept loop waits for a slot and the kernel backlog
+# holds new connections, so a burst is served late rather than dropped. Only
+# a bound still full after this wait closes the connection.
+ACCEPT_WAIT = 2.0
+# Access records are written in one os.write of at most PIPE_BUF bytes, which
+# a pipe (the container's stdout) appends atomically: lines never interleave.
+ACCESS_LOG_FD = 1
+ACCESS_LOG_MAX = 4096
 
 
 def accepts_html(value):
@@ -58,8 +84,8 @@ class Gate:
         self.limits = Limits()
         # Both listeners share the 16-slot apid-gate socket. Bound each class
         # before opening a connection, preserving capacity in both directions.
-        self.auth_slots = threading.BoundedSemaphore(8)
-        self.ceremony_slots = threading.BoundedSemaphore(8)
+        self.auth_slots = threading.BoundedSemaphore(APID_SLOTS)
+        self.ceremony_slots = threading.BoundedSemaphore(APID_SLOTS)
         self._appearance_lock = threading.Lock()
         self._appearance_value, self._appearance_until = None, 0.0
         self._appearance_pending = None
@@ -67,7 +93,7 @@ class Gate:
 
     def _apid(self, operation, params):
         slots = self.auth_slots if operation == "session.check" else self.ceremony_slots
-        if not slots.acquire(blocking=False):
+        if not slots.acquire(timeout=APID_SLOT_WAIT):
             raise UpstreamBusy("Gate request capacity is busy. Retry shortly.")
         try:
             return self.apid(operation, params)
@@ -82,7 +108,7 @@ class Gate:
 
     def _cached_appearance(self):
         # Anonymous loads share at most one ceremony allocation, leaving the
-        # other seven available and preserving the shared 16-connection bound.
+        # rest available and preserving the shared 16-connection bound.
         with self._appearance_lock:
             if self._appearance_value is not None and time.monotonic() < self._appearance_until:
                 return dict(self._appearance_value)
@@ -251,13 +277,83 @@ class Gate:
         return 404, {}, b"No gate page here. Open /login."
 
 
+class Deadlines:
+    """One reaper thread for every request deadline, not a Timer per request."""
+
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._due = {}
+        self._thread = None
+
+    def arm(self, seconds, action):
+        token = object()
+        with self._changed:
+            self._due[token] = (time.monotonic() + seconds, action)
+            if self._thread is None:
+                reaper = threading.Thread(target=self._run, name="gate-deadlines", daemon=True)
+                try:
+                    reaper.start()
+                except BaseException:
+                    del self._due[token]
+                    raise
+                self._thread = reaper
+            self._changed.notify()
+        return token
+
+    def cancel(self, token):
+        with self._changed:
+            self._due.pop(token, None)
+
+    def _run(self):
+        while True:
+            with self._changed:
+                now = time.monotonic()
+                expired = [token for token, (due, _) in self._due.items() if due <= now]
+                actions = [self._due.pop(token)[1] for token in expired]
+                if not actions:
+                    soonest = min((due for due, _ in self._due.values()), default=None)
+                    self._changed.wait(None if soonest is None else soonest - now)
+                    continue
+            for action in actions:
+                try:
+                    action()
+                except Exception:  # one broken deadline must not disarm the rest
+                    logging.getLogger(__name__).exception("Gate deadline action failed.")
+
+
+DEADLINES = Deadlines()
+
+
+def access_log(status, headers, method, path):
+    # Caddy access-log shape for CrowdSec. Query strings hold login codes;
+    # never log them, cookies, assertions, proofs or forwarded secrets.
+    request = {"remote_ip": headers.get("X-Real-IP", "unknown")[:64], "method": method[:16],
+               "host": headers.get("Host", "")[:256], "uri": urlsplit(path).path[:2048]}
+    def encode():
+        return (json.dumps({"logger": "http.log.access.gate", "ts": time.time(), "status": status,
+                            "request": request}) + "\n").encode()
+    line = encode()
+    # JSON escaping can grow a field up to sixfold. Shorten the longest
+    # fields until the record fits, so every request is still logged.
+    while len(line) > ACCESS_LOG_MAX:
+        key = max(("uri", "host"), key=lambda name: len(request[name]))
+        request[key] = request[key][:len(request[key]) // 2]
+        line = encode()
+    if os.write(ACCESS_LOG_FD, line) != len(line):
+        raise OSError("Gate access record was written partially.")
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # The kernel queue that holds a burst while the accept loop waits. The
+    # stdlib default of 5 drops (Linux: delays a second; BSD: resets) most
+    # of a 16-asset page load arriving at once.
+    request_queue_size = 128
 
     def __init__(self, address, gate, *, forward_only=False):
-        self.gate, self.slots = gate, threading.BoundedSemaphore(16)
+        self.gate, self.forward_only = gate, forward_only
+        self.slots = threading.BoundedSemaphore(FORWARD_CONNECTIONS if forward_only else MAIN_CONNECTIONS)
         self.body_slots = threading.BoundedSemaphore(4)
-        self.forward_only = forward_only
         super().__init__(address, Handler)
 
     def server_bind(self):
@@ -267,7 +363,7 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = "boxmunge-gate", self.server_address[1]
 
     def process_request(self, request, address):
-        if not self.slots.acquire(blocking=False):
+        if not self.slots.acquire(timeout=ACCEPT_WAIT):
             request.close()
             return
         try:
@@ -289,13 +385,11 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def handle_one_request(self):
-        watchdog = threading.Timer(15, self._expire)
-        watchdog.daemon = True
-        watchdog.start()
+        watchdog = DEADLINES.arm(15, self._expire)
         try:
             super().handle_one_request()
         finally:
-            watchdog.cancel()
+            DEADLINES.cancel(watchdog)
 
     def _expire(self):
         try:
@@ -325,13 +419,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.server.body_slots.acquire(blocking=False):
                     self.send_error(503, "Gate body capacity is busy; retry shortly.")
                     return
-                timer = threading.Timer(2, self._expire)
-                timer.daemon = True
-                timer.start()
+                timer = DEADLINES.arm(2, self._expire)
                 try:
                     raw = self.rfile.read(length)
                 finally:
-                    timer.cancel()
+                    DEADLINES.cancel(timer)
                     self.server.body_slots.release()
             else:
                 raw = b""
@@ -356,12 +448,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(payload)
-        # Caddy access-log shape for CrowdSec. Query strings hold login codes;
-        # never log them, cookies, assertions, proofs or forwarded secrets.
-        print(json.dumps({"logger": "http.log.access.gate", "ts": time.time(), "status": status,
-            "request": {"remote_ip": self.headers.get("X-Real-IP", "unknown"),
-                        "method": self.command, "host": self.headers.get("Host", ""),
-                        "uri": urlsplit(self.path).path}}), flush=True)
+        access_log(status, self.headers, self.command, self.path)
 
     def log_message(self, *_):
         pass  # access log above deliberately excludes query strings

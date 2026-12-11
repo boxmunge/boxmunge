@@ -135,6 +135,7 @@ def test_fixed_appearance_and_parameterized_platform_routes():
 def test_appearance_adapter_forwards_existing_session_proof_without_approval(monkeypatch):
     sent = []
     class Response(io.BytesIO):
+        status = 200
         def getheader(self, name, default=''):
             return 'application/json'
     class Connection:

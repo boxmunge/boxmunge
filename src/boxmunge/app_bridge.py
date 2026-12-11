@@ -23,16 +23,25 @@ from boxmunge.state import StateError
 from boxmunge.userns.offset import RemapError
 
 
-def definition(paths, project):
+def clause(exc):
+    """Exception text ready to be followed by our own full stop."""
+    return str(exc).rstrip(". ")
+
+
+def definition(paths, project, *, absent_is_empty=False):
+    """The project's admin contract. A manifest without an admin block declares
+    nothing: with absent_is_empty that is an empty contract, otherwise an error."""
     from boxmunge.api.actions._common import existing_project
     existing_project(paths, project)
     try:
         manifest = load_manifest(paths.project_manifest(project))
         if manifest.get("project") != project:
             raise ValueError("Manifest project does not match the registered name")
+        if absent_is_empty and manifest.get("admin") is None:
+            return {"data": {}, "actions": {}}
         return contract(manifest)
     except (ValueError, TypeError, ManifestError, KeyError) as exc:
-        raise AppError(ErrorCode.APP_NOT_DECLARED, project, "catalog", f"App admin declaration is unavailable: {exc}. Run validate {project} over SSH and fix its manifest.") from exc
+        raise AppError(ErrorCode.APP_NOT_DECLARED, project, "catalog", f"App admin declaration is unavailable: {clause(exc)}. Run validate {project} over SSH and fix its manifest.") from exc
 
 
 def endpoint(paths, params, kind):
@@ -74,7 +83,7 @@ def relay_errors(function):
             raise AppError(exc.code, project, name, exc.message) from exc
         except (OSError, StateError, RemapError) as exc:
             raise AppError(ErrorCode.APP_UNREACHABLE, project, name,
-                           f"The private app listener is unavailable: {exc}. Inspect logs {project} over SSH.") from exc
+                           f"The private app listener is unavailable: {clause(exc)}. Inspect logs {project} over SSH.") from exc
     return wrapped
 
 
@@ -127,7 +136,7 @@ class AppRelay:
 
     @relay_errors
     def catalog(self, project):
-        declared = definition(self.paths, project)
+        declared = definition(self.paths, project, absent_is_empty=True)
         result = {"project": project, "data": [{"name": name, **({"params_schema": canonical(item["params_schema"])}
                           if "params_schema" in item else {})} for name, item in declared["data"].items()],
             "actions": [{"name": name, "description": value["description"], "risk": value["risk"],
@@ -173,7 +182,7 @@ class AppRelay:
         try:
             self.audit.append(audit_record(principal, "app.relay", "accepted", params=metadata, job=job_id))
         except AuditError as exc:
-            raise AppError(ErrorCode.APP_REJECTED, project, params["name"], f"Audit log cannot be written: {exc}. No app request was sent; inspect audit-seal over SSH.") from exc
+            raise AppError(ErrorCode.APP_REJECTED, project, params["name"], f"Audit log cannot be written: {clause(exc)}. No app request was sent; inspect audit-seal over SSH.") from exc
         try:
             key = self.keys.signer(project)
             body = target["body"].encode()
@@ -209,10 +218,10 @@ class AppRelay:
                       if exc.may_have_run else
                       " Check the private admin service logs for the refusal reason or response failure." if exc.request_started else
                       " No request was delivered. Check the SDK listener and app socket directory.")
-            raise AppError(ErrorCode(exc.code), project, params["name"], f"{exc}{advice} Run logs {project} over SSH.") from exc
+            raise AppError(ErrorCode(exc.code), project, params["name"], f"{clause(exc)}.{advice} Run logs {project} over SSH.") from exc
         except (ValueError, UnicodeError, RecursionError) as exc:
             outcome(self.audit, self.paths, principal, "app.relay", "failed", metadata)
-            raise AppError(ErrorCode.APP_BAD_RESPONSE, project, params["name"], f"App returned invalid JSON: {exc}. Inspect logs {project} over SSH. "
+            raise AppError(ErrorCode.APP_BAD_RESPONSE, project, params["name"], f"App returned invalid JSON: {clause(exc)}. Inspect logs {project} over SSH. "
                               "For an action, inspect the app's state before asking again.") from exc
         except BaseException:
             outcome(self.audit, self.paths, principal, "app.relay", "failed", metadata)
