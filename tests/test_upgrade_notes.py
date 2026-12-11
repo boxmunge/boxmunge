@@ -407,6 +407,6 @@ def test_0_13_notes_require_remapping_and_candidate_is_breaking():
     notes = un.load_notes_dir(REPO / "upgrade-notes")["0.13.0"]
     required = [e for e in notes.entries if e.kind == "required"]
     assert len(required) == 1 and required[0].scope == "box" and required[0].when == "before"
-    for phrase in ("upgrade migrates Docker", "2-3 minutes", "on top of the usual restart",
-                   "busy hosts", "Free space", "backup_remote", "YES", "--accept-no-offsite-backup"):
+    for phrase in ("upgrade migrates Docker", "one to two minutes", "on top of the usual restart",
+                   "empty 502", "Free space", "backup_remote", "YES", "--accept-no-offsite-backup"):
         assert phrase in required[0].change

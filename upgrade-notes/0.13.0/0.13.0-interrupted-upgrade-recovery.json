@@ -1,0 +1,12 @@
+{
+  "id": "0.13.0-interrupted-upgrade-recovery",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Recovery depends on when the upgrade was interrupted",
+  "change": "If the box crashes or loses power while the migration switches Docker storage, sites stay down until someone with sudo runs the printed command: sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate to resume, or sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback to undo. Then re-run the upgrade. Re-running the upgrade alone refuses and prints those commands; it does not resume by itself. Automatic resume is deferred to a later 0.12.x bridge. If the box crashes just after switching to the new release, the health timer finishes or rolls back the upgrade within minutes. If the upgrade instead prints sudo systemctl restart boxmunge-health.timer as the remedy, run it and wait for recovery.",
+  "verify": "After recovery, run upgrade-check --version 0.13.0 before retrying. After a release switch, health and version show whether the new release finished or rolled back.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

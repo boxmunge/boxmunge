@@ -3250,11 +3250,30 @@ Everything else warns:
 
 Docker user-namespace remapping is required from 0.13.0. Upgrade an existing box to
 0.12.8 first; its upgrade shim migrates Docker automatically during the upgrade to
-0.13.0, after the upgrade preflight and before the stash and release swap. Allow about 2-3 minutes of downtime per site on
-top of the usual restart (busy hosts up to about 3 minutes). An already remapped box
+0.13.0, after the upgrade preflight and before the stash and release swap. Each site is
+unavailable for roughly one to two minutes while Docker switches storage (about 70-80 s
+on the reference box), on top of the usual restart. Visitors may first get an empty 502,
+then no answer; the 503 maintenance page appears only near the end. A later 0.12.x
+bridge release may improve this. An already remapped box
 skips it without resetting an existing soak or restarting projects again. Auto-update does not cross into 0.13.x;
 run `upgrade-howto --version 0.13.0`, `upgrade-check --version 0.13.0`, then explicitly
 `upgrade --target 0.13.0`.
+
+If the box crashes or loses power while the migration is switching Docker storage,
+sites stay down until someone with sudo access runs the printed recovery command:
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` to resume, or
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback` to undo it. Then re-run the
+upgrade. Re-running the upgrade alone refuses and prints those commands; it does
+not resume the migration itself. Automatic resume is deferred to a later 0.12.x bridge.
+
+If the box crashes just after switching to the new release, the health timer
+finishes or rolls back the upgrade within minutes. If the upgrade instead prints
+`sudo systemctl restart boxmunge-health.timer` as the remedy, run it, then wait for
+the health timer to finish recovery.
+
+A platform rollback from 0.13 to 0.12.8 on a box with the UI enabled stops the UI
+and plugins. Their config and data are kept. 0.12.8 may print `REFUSED` lines for
+plugin projects; that is expected.
 
 Plugins, the UI and app keys need a remapped box. New plugin installations, UI setup
 and app-key provisioning or rotation wait until the migration is committed. During

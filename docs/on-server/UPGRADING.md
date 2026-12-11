@@ -5,12 +5,14 @@ first (`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.12.8`). A 0.12.7 box is
 refused before the 0.13 upgrade changes it, naming that bridge. Auto-update never
 crosses from 0.12.x into 0.13.x automatically.
 
-On 0.12.8 run `upgrade-howto --version 0.13.0`, then
-`upgrade-check --version 0.13.0`. Follow their `[required]` migration item before
-explicitly running `upgrade --target 0.13.0`. The bridge shim migrates Docker during
-the upgrade, before switching releases. Allow about 2-3 minutes of downtime per site
-on top of the usual restart (busy hosts up to about 3 minutes). An already remapped
-box needs no migration or additional downtime.
+On 0.12.8 run `upgrade-howto --version 0.13.0`, then `upgrade-check --version 0.13.0`.
+Follow their `[required]` migration item before explicitly running `upgrade --target
+0.13.0`. The bridge shim migrates Docker during the upgrade, before switching releases.
+Each site is unavailable for roughly one to two minutes while Docker switches storage
+(about 70-80 s on the reference box), on top of the usual restart. Visitors may first
+get an empty 502, then no answer; the 503 maintenance page appears only near the end. A
+later 0.12.x bridge release may improve this. An already remapped box needs no migration
+or additional downtime.
 
 Free space must cover image tarballs, their import, rollback tarballs and orphan
 archives, plus 10%; the migration preflight reports the actual need. With
@@ -28,6 +30,22 @@ run `userns-rollback`. A platform probation rollback to 0.12.8 keeps the box rem
 New plugin, UI and app-key setup waits for commit and the end of probation. Fresh
 installations are already remapped and need no migration. See OPERATIONS.md,
 “User-namespace remapping”, for recovery and manual commands.
+
+If the box crashes or loses power while the migration is switching Docker storage,
+sites stay down until someone with sudo access runs the printed recovery command:
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` to resume, or
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback` to undo it. Then re-run the
+upgrade. Re-running the upgrade alone refuses and prints those commands; it does
+not resume the migration itself. Automatic resume is deferred to a later 0.12.x bridge.
+
+If the box crashes just after switching to the new release, the health timer
+finishes or rolls back the upgrade within minutes. If the upgrade instead prints
+`sudo systemctl restart boxmunge-health.timer` as the remedy, run it, then wait for
+the health timer to finish recovery.
+
+A platform rollback from 0.13 to 0.12.8 on a box with the UI enabled stops the UI
+and plugins. Their config and data are kept. 0.12.8 may print `REFUSED` lines for
+plugin projects; that is expected.
 
 # Upgrading from 0.9 or 0.10
 
