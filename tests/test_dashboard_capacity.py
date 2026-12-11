@@ -188,10 +188,20 @@ def test_per_peer_refusal_names_the_callers_budget_not_the_server_cap():
             deadline = time.monotonic() + 5
             while host.admitted < app_worker.PEER_CONNECTIONS and time.monotonic() < deadline:
                 time.sleep(0.01)
-            from tests.api.unix_http import call
-            status, body = call(path, "GET", "/v1/actions")
+            # apid refuses at accept, before reading a request, so a client
+            # that writes first can race the close (EPIPE). Read the refusal
+            # without writing, as a refused caller sees it.
+            extra = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            extra.settimeout(5)
+            extra.connect(str(path))
+            raw = b""
+            while chunk := extra.recv(65536):
+                raw += chunk
+            extra.close()
             for peer in held:
                 peer.close()
-        assert status == 503
-        assert "This caller already has every connection" in body["error"]["message"]
-        assert "already serving" not in body["error"]["message"]
+        head, _, payload = raw.partition(b"\r\n\r\n")
+        assert head.split(b" ", 2)[1] == b"503"
+        message = json.loads(payload)["error"]["message"]
+        assert "This caller already has every connection" in message
+        assert "already serving" not in message
