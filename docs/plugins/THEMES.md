@@ -36,7 +36,7 @@ Each built-in theme has a dark and a light variant. The theme ids are the values
 | `graphite` (default) | Cool grey glass on a near-black ground, with a pale ice accent and soft light in two corners. Glows are used only for live and needs-attention states. Light variant: frosted white panels on cool grey, deep blue accent. |
 | `fathom` | Deep teal ground with an aurora-green accent. Same glass, layout, density and motion as Graphite, but colder and more saturated. Light variant: pale sea-glass panels on a mint-grey ground, dark green accent. |
 | `sodium` | Warm charcoal with an amber accent, brown-black gradients, cream text and a lemon warning colour that stays distinct from the accent. Light variant: warm paper tones, burnt-orange accent. |
-| `phosphor` | A green-screen terminal on the same markup: one monospace family, square corners, no glass, tighter spacing (density 0.8). Faint scanlines and a text glow stop under reduced motion. Light variant: green-bar line-printer paper. |
+| `phosphor` | A green-screen terminal on the same markup: one monospace family, square corners, no glass, tighter spacing (density 0.8). Under reduced motion, only the animation (flicker) stops; the scanline overlay and text glow stay. Light variant: green-bar line-printer paper. |
 
 Modes, set with `data-mode`:
 
@@ -169,7 +169,7 @@ Derived spacing. Do not set these; they follow from `--bm-density`.
 
 ## 4. Markup contract
 
-All dashboard and gate markup lives inside one root element:
+Dashboard markup lives inside one root element:
 
 ```html
 <div class="bm" data-theme="graphite" data-mode="dark">
@@ -177,7 +177,7 @@ All dashboard and gate markup lives inside one root element:
 </div>
 ```
 
-The sign-in gate uses `.bm-gate` in place of `.bm-app`. Both establish a container named `bm` (`container: bm / inline-size`), and narrow-width rules respond to that container's width, not the viewport. The reference breakpoint is 720px of container width; its exact final value may change.
+The dashboard's `.bm-app` establishes a container named `bm` (`container: bm / inline-size`), and narrow-width rules respond to that container's width, not the viewport. The reference breakpoint is 720px of container width; its exact final value may change. The shipped gate uses a `.bm` root with `.bm-gate` and `.bm-panel`, but does not establish a named container. Full gate adoption of the theme markup contract is planned for a later 0.13.x (section 5).
 
 ### 4.1 Component classes
 
@@ -193,7 +193,7 @@ These are the stable class names in the reference stylesheet. Elements named wit
 | Controls | `.bm-btn` (with `__risk`), `.bm-btnrow`, `.bm-btnwrap`, `.bm-iconbtn`, `.bm-linkbtn`, `.bm-input`, `.bm-select`, `.bm-field`, `.bm-switch`, `.bm-seg`, `.bm-check`, `.bm-checks` |
 | Overlays | `.bm-dialog` (with `__foot`), `.bm-drawer`, `.bm-scrim`, `.bm-toast` (with `__title`, `__line`, `__meta`), `.bm-toasts`, `.bm-tip`, `.bm-testmode` |
 | Layout editing | `.bm-editbar`, `.bm-tray` (with `__item`), `.bm-handle`, `.bm-resize`, `.bm-guides`, `.bm-editing` |
-| Gate | `.bm-gate` (with `__card`, `__top`, `__main`, `__foot`, `__stack`), `.bm-approve` (with `__eyebrow`, `__action`, `__summary`, `__desc`, `__params`) |
+| Gate (planned for 0.13.x) | `.bm-gate` with `__card`, `__top`, `__main`, `__foot`, `__stack`, and `.bm-approve` with `__eyebrow`, `__action`, `__summary`, `__desc`, `__params`. Only the `.bm-gate` wrapper ships in 0.13.0; see section 5. |
 | Type and utility | `.bm-h1` to `.bm-h4`, `.bm-label`, `.bm-mono`, `.bm-num`, `.bm-small`, `.bm-xs`, `.bm-sr`, `.bm-ico`, `.bm-tone-ok`, `.bm-tone-warn`, `.bm-tone-danger`, `.bm-tone-info`, `.bm-tone-stale`, `.bm-tone-accent` |
 
 The public helpers are `.bm-c3`, `.bm-c4`, `.bm-c5`, `.bm-c6`, `.bm-c7`, `.bm-c8`, `.bm-c12` (column spans), `.bm-r2` (two rows), and `.bm-t2`, `.bm-t3` (secondary and tertiary text). Layout rendering assigns bounded grid positions directly; these helpers are available to fixed component markup. Sheet-only `.bm-spec`, `.bm-sheet-h`, `.bm-swatch*`, `.bm-preview*` and `.bm-designwrap` rules are not shipped. Layout editing components are reserved for 0.13.x; there is no layout editor in 0.13.0.
@@ -215,7 +215,7 @@ State is carried in `data-*` attributes. Style these rather than inventing class
 | `data-attn` | panels, tiles | `warn`, `danger` (absent when no attention is needed) |
 | `data-tone` | deltas, feed items, hero | `ok`, `warn`, `danger`, `stale`, `neutral` (valid values depend on the component) |
 | `data-variant` | buttons | `primary`, `danger`, `ghost` (absent for the default button) |
-| `data-size` | buttons, icon buttons, gate card | `sm`, `lg`; gate card also `wide` |
+| `data-size` | buttons, icon buttons, planned gate card (0.13.x) | `sm`, `lg`; planned gate card also `wide` |
 | `data-series` | chart elements | `1` to `6` |
 | `data-selected` | panels in layout editing | present or absent |
 | `data-live` | hero | present or absent |
@@ -255,6 +255,16 @@ stylesheet. It never loads a plugin's CSS. The stylesheet uses the tokens in
 section 3 alongside fixed component rules.
 Custom token delivery is planned for 0.13.x; custom dashboard CSS will not be
 loaded by the gate.
+
+The shipped `gate/static/index.html` places a `.bm-panel` inside a centered,
+width-limited `.bm-gate`. It uses a heading, paragraphs, a `.bm-code` approval
+plan, a `.bm-btn` passkey button and `.bm-appearance` browser controls.
+`gate/static/gate.css` styles these directly with tokens; it does not define
+a named `bm` container, the `bm-gate__*` components or `.bm-approve` components.
+The panel uses `--bm-surface` with backdrop blur. It switches to
+`--bm-surface-solid` for root `data-glass="off"` or reduced transparency,
+but has no solid fallback for browsers without `backdrop-filter` support.
+Full gate adoption of the theme markup contract is planned for a later 0.13.x.
 
 In 0.13.0, the checked-in `src/boxmunge/theme_tokens.json` is the source for all four built-ins. `scripts/generate-ui-assets.py` emits the token CSS, theme metadata, bundled font CSS and stripped icons. Run it with `--check` to verify generated output. Custom token validation and theme installation described below are 0.13.x work, not an install interface in 0.13.0.
 
@@ -315,11 +325,11 @@ A theme must meet these in both its dark and light variants.
 - Focus is visible on every interactive element, with at least 3:1 contrast against its surroundings (`--bm-focus`).
 - Colour is never the only signal. Status, risk and severity always carry an icon, label or shape, and a theme must not hide them.
 - Reduced motion (`prefers-reduced-motion: reduce` or `data-motion="reduced"`) makes everything instant or a simple fade. The reference stylesheet turns off all animation and keeps only short opacity transitions; custom CSS must not re-enable animation under these conditions.
-- Glass degrades to a solid tinted surface. When glass is off (`data-glass="off"`, `prefers-reduced-transparency`, or no `backdrop-filter` support), surfaces use `--bm-surface-solid`, so choose a solid colour that works as a standalone panel colour. Glass is on by default; users can switch it off in the dashboard's Appearance setting.
+- Dashboard glass degrades to a solid tinted surface. When glass is off (`data-glass="off"`, `prefers-reduced-transparency`, or no `backdrop-filter` support), dashboard surfaces use `--bm-surface-solid`, so choose a solid colour that works as a standalone panel colour. The shipped gate handles glass off and reduced transparency, but has no solid fallback for missing `backdrop-filter` support (section 5). Glass is on by default; users can switch it off in the dashboard's Appearance setting.
 
 ## 8. Browser baseline
 
-The baseline is browsers from 2023 onward. The stylesheet uses `color-mix()` and container queries, and passkey sign-in already needs a modern browser. Layouts respond to the width of the `.bm-app` or `.bm-gate` container, not the viewport, so use `@container bm (...)` rather than `@media (max-width: ...)` for width rules. Minimum browser versions will be listed in the release notes (TBD).
+The baseline is browsers from 2023 onward. The dashboard stylesheet uses `color-mix()` and container queries, and passkey sign-in already needs a modern browser. Dashboard layouts respond to the width of the `.bm-app` container, not the viewport, so use `@container bm (...)` rather than `@media (max-width: ...)` for dashboard width rules. The shipped gate has no named container or container queries (section 5). Minimum browser versions will be listed in the release notes (TBD).
 
 ## 9. Theme package and installation
 

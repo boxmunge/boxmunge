@@ -191,6 +191,8 @@ already queued run after the upgrade, on the new code.
 
 ## Schemas
 
+`param_check` can require fields beyond a schema's `required` array: `supply_chain.pin` needs `service` and `reason`; `supply_chain.unpin` needs `service`; `supply_chain.untrust` needs `id`; `supply_chain.skip_cooldown` and `supply_chain.accept_drift` need `reason`. UIs must surface refusals rather than rely only on `required`.
+
 Parameter and result schemas use a small JSON Schema subset: `type`, `properties`, `required`,
 `additionalProperties`, `enum`, `pattern`, `minimum`, `maximum`, `minLength`, `maxLength`, `items`,
 `const`, plus the annotations `description` and `secret`, and two keywords of boxmunge's own:
@@ -913,7 +915,9 @@ App notifications can be pushed through the existing plugin SSE stream. See
 
 
 For a slow read, **page it, or declare a longer timeout** in the data endpoint's
-`timeout_ms` (2000 default, 15000 maximum). Long reads consume the same two
+`timeout_ms` (2000 default, 15000 maximum). The timeout applies to the connect
+phase and the response phase separately, so a call can take up to about twice
+the declared value end to end. Long reads consume the same two
 concurrent app-read slots per plugin; a third read refuses promptly as busy.
 They do not hold the project lock during socket I/O. Action timeouts remain
 limited to 5000 ms. Set a realistic data deadline; pagination is usually better

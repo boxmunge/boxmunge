@@ -331,7 +331,9 @@ App notifications can be pushed through the existing plugin SSE stream. See
 
 
 For slow app data, page it, or declare a longer `timeout_ms` on that data
-endpoint (2000 ms default, up to 15000 ms). The two-read limit per plugin still
+endpoint (2000 ms default, up to 15000 ms). The timeout applies to the connect
+phase and the response phase separately, so a call can take up to about twice
+the declared value end to end. The two-read limit per plugin still
 applies while a long read is running. Render a loading state and keep page
 sizes bounded; action deadlines remain at most 5000 ms.
 
