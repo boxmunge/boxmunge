@@ -130,6 +130,7 @@
 .bm-chart [data-series="3"] .line,.bm-chart .line[data-series="3"]{stroke-dasharray:1.5 3}
 .bm-chart .area{fill:currentColor;opacity:.12;stroke:none}
 .bm-chart .bar{fill:currentColor;opacity:.88}
+.bm-chart__point{fill:currentColor}
 .bm-chart .bar[data-series="2"]{opacity:.55}
 .bm-chart__cursor{position:absolute;top:0;bottom:0;width:0;border-left:var(--bm-bw) dashed var(--bm-text-3)}
 .bm-chart__pt{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--bm-surface-solid);border:2px solid currentColor;transform:translate(-50%,-50%);box-shadow:0 0 10px currentColor}

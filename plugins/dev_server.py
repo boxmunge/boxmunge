@@ -40,6 +40,8 @@ ASSETS = {
     "/themes.json": ("themes.json", "application/json"),
     "/layout.schema.json": ("layout.schema.json", "application/json"),
     "/layout.js": ("layout.js", "text/javascript; charset=utf-8"),
+    "/panels/chart.js": ("panels/chart.js", "text/javascript; charset=utf-8"),
+    "/panels/sparkline.js": ("panels/sparkline.js", "text/javascript; charset=utf-8"),
     "/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
 }
 ROUTES = {
