@@ -16,6 +16,7 @@ import socket
 import stat
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -66,6 +67,7 @@ MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
 LANE_WAIT = 15.0
 # Browser connections: queued reads and open streams cannot take the last six.
 ACCEPT_SLOTS = READ_BACKLOG + MAX_STREAMS + 6
+ACCEPT_WAIT = 2.0
 
 
 class UpstreamError(Exception):
@@ -219,6 +221,8 @@ def browser_app_frame(name, data):
 
 
 class DevServer(ThreadingHTTPServer):
+    request_queue_size = 128
+
     def __init__(self, port: int, assets: Path, api_socket: Path, *, controls=False, dev_gate_origin=None) -> None:
         self.assets, self.api_socket = assets, api_socket
         self.fixture_controls, self.production = controls, False
@@ -233,7 +237,7 @@ class DevServer(ThreadingHTTPServer):
         self.origin = f"http://{self.host}"
 
     def process_request(self, request, address):
-        if not self.slots.acquire(blocking=False):
+        if not self.slots.acquire(timeout=ACCEPT_WAIT):
             try:
                 request.settimeout(1)
                 request.sendall(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
@@ -322,8 +326,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _request_api(self, method, target, params=None, *, lane, **kwargs):
         with self.server.budget.lane(lane):
-            return relay_api(self.server.api_socket, method, target, params,
-                             production=getattr(self.server, "production", False), **kwargs)
+            result = relay_api(self.server.api_socket, method, target, params,
+                               production=getattr(self.server, "production", False), **kwargs)
+            status, document = result
+            error = document.get("error")
+            path = urlsplit(target).path
+            if (lane == "read" and method == "GET" and status == 503
+                    and path != "/v1/approvals" and not path.startswith(("/v1/approvals/", "/v1/actions/"))
+                    and isinstance(error, dict) and error.get("code") == "unavailable"):
+                time.sleep(0.05)
+                result = relay_api(self.server.api_socket, method, target, params,
+                                   production=getattr(self.server, "production", False), **kwargs)
+            return result
 
     def _relay(self, method, target, params=None, *, lane, **kwargs):
         self._json(*self._request_api(method, target, params, lane=lane, **kwargs))
