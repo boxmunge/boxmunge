@@ -3,7 +3,9 @@
 A local image tag is a build check. Installation needs a canonical registry
 repository, an explicit release version, a digest and a publisher identity.
 The image must contain a [complete release manifest](BUILD_A_DASHBOARD.md#install-a-reviewed-image)
-at `/boxmunge/manifest.yml`.
+at `/boxmunge/manifest.yml`, as a regular file of at most 64 KiB. Unknown release
+fields, hooks and ordinary project settings are refused; use only the plugin
+release fields in the linked example.
 
 This example assumes a GitHub source repository `owner/dashboard`, a public
 GHCR package `ghcr.io/owner/dashboard`, and the starter's repository layout.

@@ -8,11 +8,13 @@ state hash must never be mistaken for pinning images or a release target.
 from __future__ import annotations
 
 import hashlib
+import traceback
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from boxmunge import fs_nofollow
+from boxmunge.log import log_error
 from boxmunge.api.admission import canonical
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.api.result import ActionError, ErrorCode
@@ -126,6 +128,9 @@ def revalidate(name: str, params: dict[str, Any], paths: BoxPaths,
     try:
         current = resolver(params, paths) if resolver else resolve(name, params, paths)
     except Exception as exc:
+        log_error("api-plans", f"{name} revalidation failed: {type(exc).__name__}: {exc}",
+                  paths, project=params.get("project"),
+                  detail={"traceback": traceback.format_exc()})
         raise ActionError(ErrorCode.STALE_APPROVAL,
                           "The approved target cannot be resolved now. Nothing was run. "
                           "Inspect the project and request a new approval.") from exc

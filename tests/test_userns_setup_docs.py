@@ -28,7 +28,8 @@ def test_operations_and_upgrading_explain_required_remapping_and_automatic_commi
     upgrading = Path('docs/on-server/UPGRADING.md').read_text().split(
         '# Upgrading from 0.9 or 0.10', 1)[0]
     for text in (operations, upgrading):
-        for phrase in ('required from 0.13.0', '0.12.8', '2-3 minutes',
+        text = ' '.join(text.split())
+        for phrase in ('required from 0.13.0', '0.12.8', 'one to two minutes',
                        'usual restart', '48-hour', '--accept-no-offsite-backup',
                        '`YES`', 'rollback'):
             assert phrase in text
@@ -37,10 +38,31 @@ def test_operations_and_upgrading_explain_required_remapping_and_automatic_commi
     assert 'wait until the migration is committed' in operations
 
 
-def test_upgrade_note_and_typed_prompt_share_the_outage_sentence():
+def test_upgrade_docs_explain_outage_and_recovery():
     import json
     from pathlib import Path
-    from boxmunge.userns.upgrade_notice import OUTAGE
     note = json.loads(Path('upgrade-notes/0.13.0/0.13.0-required-userns.json').read_text())
-    assert OUTAGE in note['change']
-    assert OUTAGE in Path('scripts/boxmunge-upgrade.d/usernsbridge.sh').read_text()
+    for text in (note['change'], Path('docs/on-server/UPGRADING.md').read_text(),
+                 Path('docs/on-server/OPERATIONS.md').read_text()):
+        text = ' '.join(text.split())
+        for phrase in ('one to two minutes', '70-80 s', 'empty 502', 'then no answer',
+                       '503 maintenance page appears only near the end', 'later 0.12.x bridge'):
+            assert phrase in text
+    recovery = json.loads(Path(
+        'upgrade-notes/0.13.0/0.13.0-interrupted-upgrade-recovery.json').read_text())
+    rollback = json.loads(Path(
+        'upgrade-notes/0.13.0/0.13.0-rollback-ui-stops.json').read_text())
+    for text in (recovery['change'], Path('docs/on-server/UPGRADING.md').read_text(),
+                 Path('docs/on-server/OPERATIONS.md').read_text()):
+        text = ' '.join(text.split())
+        for phrase in ('sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate',
+                       'sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback',
+                       'Re-running the upgrade alone refuses',
+                       'sudo systemctl restart boxmunge-health.timer', 'within minutes'):
+            assert phrase in text
+    for text in (rollback['change'], Path('docs/on-server/UPGRADING.md').read_text(),
+                 Path('docs/on-server/OPERATIONS.md').read_text()):
+        text = ' '.join(text.split()).replace('`', '')
+        for phrase in ('0.13 to 0.12.8', 'stops the UI and plugins',
+                       'Their config and data are kept', 'REFUSED', 'expected'):
+            assert phrase in text

@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import socket
 import threading
@@ -26,6 +27,8 @@ ASSETS = Path(__file__).parent / "static"
 GENERATED_ASSETS = frozenset(json.loads((ASSETS / "assets.json").read_text()))
 APPEARANCE_TTL = 5.0
 APPEARANCE_WAIT_TIMEOUT = 1.0
+BUILTIN_THEMES = frozenset(json.loads((ASSETS / "themes.json").read_text())["themes"])
+THEME_ASSET_PATHS = frozenset({"/theme/tokens.css", "/theme/fonts.css", "/theme/fonts/*.woff2"})
 DEFAULT_APPEARANCE = {"theme": "graphite", "mode": "dark"}
 # Apid side: boxmunge-apid --gate serves only this container, MAX_CONNECTIONS
 # (16) at once, under TasksMax=32. Forward-auth and ceremonies get 8 each so
@@ -90,6 +93,8 @@ class Gate:
         self._appearance_value, self._appearance_until = None, 0.0
         self._appearance_pending = None
         self._appearance_stalled = False
+        self._theme_assets = {}
+        self._theme_failure = None
 
     def _apid(self, operation, params):
         slots = self.auth_slots if operation == "session.check" else self.ceremony_slots
@@ -134,6 +139,7 @@ class Gate:
                     logging.getLogger(__name__).warning(
                         "Appearance refresh stalled; serving the last known-good value or initial default.")
                 return dict(value if value is not None else DEFAULT_APPEARANCE)
+        assets = {}
         try:
             result = self._apid("appearance.get", {})
             remedy = "Inspect the apid service and matching gate release."
@@ -146,6 +152,34 @@ class Gate:
             for field, item in value.items():
                 if not isinstance(item, str):
                     raise GateContractError(f"Apid appearance field {field!r} must be a string. {remedy}")
+            if value["theme"] not in BUILTIN_THEMES:
+                identity = value["theme"]
+                try:
+                    assets = self._load_theme(identity)
+                    self._theme_failure = None
+                except (OSError, UpstreamBusy) as exc:
+                    with self._appearance_lock:
+                        previous = self._appearance_value
+                        keep = previous is not None and previous["theme"] == identity
+                        if keep:
+                            assets = self._theme_assets
+                    action = "serving the last known-good theme" if keep else "showing the default"
+                    if self._theme_failure != (identity, "transient"):
+                        logging.getLogger(__name__).warning(
+                            "Theme %r refresh unavailable; %s. Run sudo boxmunge-server health: %s",
+                            identity, action, exc)
+                    self._theme_failure = (identity, "transient")
+                    if not keep:
+                        value["theme"] = DEFAULT_APPEARANCE["theme"]
+                except ValueError as exc:
+                    if self._theme_failure != (identity, "broken"):
+                        logging.getLogger(__name__).warning(
+                            "Theme %r could not be loaded; showing the default. Run sudo boxmunge-server ui theme list: %s",
+                            identity, exc)
+                    self._theme_failure = (identity, "broken")
+                    value["theme"] = DEFAULT_APPEARANCE["theme"]
+            else:
+                self._theme_failure = None
         except BaseException as exc:
             with self._appearance_lock:
                 self._appearance_pending = None
@@ -153,11 +187,31 @@ class Gate:
             raise
         else:
             with self._appearance_lock:
+                self._theme_assets = assets
                 self._appearance_value = value
                 self._appearance_until = time.monotonic() + APPEARANCE_TTL
                 self._appearance_pending = None
             pending.set_result(value)
             return dict(value)
+
+    def _load_theme(self, identity):
+        catalog = self._apid("themes.list", {})
+        if (not isinstance(catalog, dict) or not isinstance(catalog.get("themes"), list)
+                or any(not isinstance(r, dict) or not isinstance(r.get("id"), str) for r in catalog["themes"])):
+            raise ValueError("Invalid theme catalog from apid")
+        record = next((r for r in catalog["themes"] if r["id"] == identity), None)
+        if record is None or record.get("error") or record.get("builtin"):
+            raise ValueError("Selected custom theme is missing or broken")
+        assets = {}
+        for name in ("tokens.css", "fonts.css"):
+            assets["/theme/" + name] = self._apid("themes.asset", {"id": identity, "asset": name})
+        fonts = assets["/theme/fonts.css"][0].decode("utf-8")
+        names = re.findall(r'url\("(fonts/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.woff2)"\)', fonts)
+        if len(names) > 8 or fonts.count("url(") != len(names):
+            raise ValueError("Invalid compiled theme font references")
+        for name in set(names):
+            assets["/theme/" + name] = self._apid("themes.asset", {"id": identity, "asset": name})
+        return assets
 
     def page(self):
         value = self.appearance()
@@ -165,6 +219,9 @@ class Gate:
         marker = 'data-theme="graphite" data-mode="dark"'
         if page.count(marker) != 1:
             raise GateContractError("Gate page needs exactly one appearance marker. Restore gate/static/index.html from this release.")
+        if value["theme"] not in BUILTIN_THEMES:
+            page = page.replace('</head>', '<link rel="stylesheet" href="/theme/tokens.css">'
+                                '<link rel="stylesheet" href="/theme/fonts.css"></head>')
         return page.replace(marker,
             'data-theme="' + html.escape(value["theme"], quote=True) + '" data-mode="' +
             html.escape(value["mode"], quote=True) + '"').encode()
@@ -244,6 +301,14 @@ class Gate:
             return 200, {"Set-Cookie": cookie(CSRF_COOKIE, token)}, json.dumps({"csrf": token}).encode()
         if host != self.auth_host:
             return 404, {}, b"No gate page here. Open the login page."
+        if method == "GET" and path.startswith("/theme/"):
+            self.appearance()
+            with self._appearance_lock:
+                asset = self._theme_assets.get(path)
+            if asset is None:
+                return 404, {}, b"Unknown selected theme asset."
+            raw, mime = asset
+            return 200, {"Content-Type": mime}, raw
         if method == "GET" and (path in ("/gate.js", "/gate.css", "/appearance.js") or path[1:] in GENERATED_ASSETS):
             name = path[1:]
             if "/" in name or name.startswith("."):

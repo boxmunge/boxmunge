@@ -37,6 +37,20 @@ SYSTEMD_UNIT_DIR="${BOXMUNGE_SYSTEMD_DIR:-/etc/systemd/system}"
 
 slot_units() { echo "$BOXMUNGE_ROOT/env-$1/boxmunge-systemd"; }
 
+# Keep this helper identical in bootstrap/systemd-units.sh: that installer
+# must also work when the running shim is the released 0.12.8 bridge.
+# An elapsed timer is still active, but daemon-reload can leave it without
+# a next elapse. Restart every active timer, including unchanged ones. New,
+# inactive Persistent= timers wait for apply, which runs the new code.
+rearm_active_timers() {
+    local unit timers=()
+    for unit in "$1"/boxmunge-*.timer; do
+        [[ -f "$unit" ]] || continue
+        if systemctl is-active --quiet "${unit##*/}"; then timers+=("${unit##*/}"); fi
+    done
+    if [[ "${#timers[@]}" -gt 0 ]]; then systemctl restart "${timers[@]}"; fi
+}
+
 # The unit kinds a release ships: services, the timers that start most of
 # them, and the path unit that starts the job runner.
 UNIT_GLOBS=('boxmunge-*.service' 'boxmunge-*.timer' 'boxmunge-*.path' 'boxmunge-*.socket')
@@ -416,19 +430,20 @@ restore_slot_units() {
     fi
     restore_slot_gate "$1" || return 1
     retire_unshipped_units "$src" "the release on slot $1" || ok=0
-    # Timers and path units are enabled; a running one keeps the schedule or
-    # watch it loaded, so each whose file changes is restarted.
+    # Timers are re-armed below, including unchanged elapsed timers. Path
+    # units keep the watch they loaded, so changed paths are restarted too.
     while IFS= read -r unit; do
         name="${unit##*/}"
         [[ "$name" != *.service && "$name" != *.socket ]] || continue
         enabled+=("$name")
-        cmp -s "$unit" "$SYSTEMD_UNIT_DIR/$name" || changed+=("$name")
+        if [[ "$name" == *.path ]] && ! cmp -s "$unit" "$SYSTEMD_UNIT_DIR/$name"; then changed+=("$name"); fi
     done < <(units_in "$src")
     while IFS= read -r unit; do
         if [[ -f "$unit" ]]; then cp "$unit" "$SYSTEMD_UNIT_DIR/" || ok=0; fi
     done < <(units_in "$src")
     systemctl daemon-reload || ok=0
     systemctl enable --now "${enabled[@]}" || ok=0
+    rearm_active_timers "$SYSTEMD_UNIT_DIR" || ok=0
     if [[ "${#changed[@]}" -gt 0 ]]; then systemctl restart "${changed[@]}" || ok=0; fi
     if [[ -f "$src/boxmunge-health.timer" ]]; then
         # A rollback can restore the older boot-relative health timer. Run

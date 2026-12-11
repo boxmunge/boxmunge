@@ -3,8 +3,8 @@
 code, after every project restart; and a project another operation holds is
 waited for, then reported loudly, not only logged.
 
-Under the upgrade shim, bootstrap/systemd-units.sh only enables the timers
-(tests/test_systemd_units_script.py): started before the swap, a new
+Under the upgrade shim, bootstrap/systemd-units.sh re-arms active timers
+and only enables new inactive timers (tests/test_systemd_units_script.py): a new
 Persistent= timer fired at once on the previous release's code, and its
 maintenance run held project locks the apply then skipped."""
 from __future__ import annotations

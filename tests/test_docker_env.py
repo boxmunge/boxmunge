@@ -54,6 +54,7 @@ NOT_DOCKER = {
     ("commands/autofix_queue_cmd.py", "start_autofix_unit", "systemctl"): "starts the autofix unit without waiting",
     ("commands/auto_update_cmd.py", "run_auto_update", "?"): "execs the upgrade shim, whose boxmunge-server scrubs its own docker calls",
     ("userns/soak_faults.py", "running_faults", "systemctl"): "reads whether crowdsec.service is enabled and active for the userns soak; never talks to Docker",
+    ("userns/preflight.py", "_interrupted_recovery", "systemctl"): "reads whether boxmunge-health.timer has a next elapse, so the interrupted-upgrade refusal only promises recovery that is scheduled; never talks to Docker",
     ("cdn_trust.py", "apply", "systemctl"):"reloads CrowdSec after its allowlist changes; never talks to Docker",
     ("crowdsec_policy.py", "apply", "systemctl"): "reloads CrowdSec after its policy changes; never talks to Docker",
     ("commands/unban_cmd.py", "_cscli", "?"): "runs cscli (CrowdSec's CLI) as root; never talks to Docker",
