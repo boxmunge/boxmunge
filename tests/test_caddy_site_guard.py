@@ -16,7 +16,7 @@ from tests.test_ui_enable import box  # noqa: F401 (pytest fixture, requested by
 
 AUTH = Holder("this box's passkey sign-in host (auth_host in ui.json)", "passkey sign-in", "-")
 REAL_ADAPT = guard.adapt
-DASH = Holder("plugin dashboard's UI host (plugins.yml)", "the dashboard dashboard", "-")
+DASH = Holder("plugin dashboard's UI host (plugins.yml)", "the dashboard plugin's UI", "-")
 
 
 def _route(host, *, path=None, nested=None):

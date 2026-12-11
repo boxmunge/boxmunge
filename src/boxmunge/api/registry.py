@@ -54,6 +54,8 @@ class Action:
     # already running as deploy.
     supervisor_only: bool = False
     param_check: ParamCheck | None = None
+    # Refuses a call the project's recorded state cannot serve: (params, paths) -> why, or None.
+    state_check: Callable[[dict[str, Any], Any], str | None] | None = None
     resolve: Callable[[dict[str, Any], Any], dict[str, Any]] | None = None
     risk: Risk | Callable[[dict[str, Any], Any], Risk] = Risk.HIGH
     kinds: frozenset[PrincipalKind] | None = None

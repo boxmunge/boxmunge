@@ -63,7 +63,7 @@ def held(paths: BoxPaths) -> dict[str, Holder]:
                 f"hosts until they can be read") from e
         for name, grant in sorted(grants.items()):
             holders.setdefault(normalise(grant.host), Holder(
-                f"plugin {name}'s UI host (plugins.yml)", f"the {name} dashboard",
+                f"plugin {name}'s UI host (plugins.yml)", f"the {name} plugin's UI",
                 f"give the plugin another host first (plugin install with its current version, "
                 f"publisher and --host OTHER_HOST), or remove it with sudo boxmunge-server "
                 f"plugin remove {name}"))
