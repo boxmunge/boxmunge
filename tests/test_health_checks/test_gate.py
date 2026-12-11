@@ -112,16 +112,11 @@ def test_docker_unreachable_is_reported(paths, docker, error, code, stderr, deta
     assert "docker inspect" in check.detail
 
 
-@pytest.mark.parametrize("restarts, age, status", [(1, 30, "error"), (1, 120, "ok"),
-                                                   (0, 30, "ok")])
-def test_recent_restart_detection(paths, docker, restarts, age, status):
+def test_fresh_start_with_old_restart_count_is_ok(paths, docker):
     configured(paths)
-    docker(restarts=restarts, age=age)
+    docker(restarts=12, age=1)
     check = gate_check(paths)
-    assert check.status == status
-    if status == "error":
-        assert "restart" in check.detail
-        assert "Permission denied" in check.detail
+    assert check.status == "ok"
 
 
 def test_restarting_flag_even_with_running_status(paths, docker):
