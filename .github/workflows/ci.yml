@@ -2,6 +2,10 @@ name: CI
 
 # Runs on every pull request and on every push to main. main's ruleset
 # requires the ci-ok job, which passes only when every other job did.
+# ci-image-cache.yml warms shared image caches on main/feat/**/release/**
+# pushes and weekly. PRs restore them but never save image caches; a miss
+# is completed once and passed to this run's Docker jobs as a one-day artifact.
+# Docker Hub credentials are used only on push/schedule events.
 #
 # Security notes for maintainers reviewing changes to this file:
 # - Trigger is `pull_request`, never `pull_request_target`: fork PRs run with a
@@ -18,7 +22,7 @@ permissions:
 
 env:
   # CI's Docker Hub images: the registry storage and digest record the
-  # images job caches and the Docker jobs restore (scripts/ci-image-mirror.sh).
+  # cache workflow saves and the Docker jobs restore (scripts/ci-image-mirror.sh).
   CI_IMAGE_MIRROR: /home/runner/ci-image-mirror
 
 concurrency:
@@ -129,20 +133,17 @@ jobs:
         run: cd services/version-check && python -m pytest tests -q
 
   images:
-    # Docker Hub caps CI's pulls, and every Docker job pulled the same images.
-    # This job fetches each image the Docker jobs use (scripts/ci-images.py
-    # list) from Docker Hub once, through a pull-through registry, and caches
-    # that registry's storage under a key of the list and the week. Every
-    # Docker job needs it, restores the entry, and serves it to its daemons as
-    # their Docker Hub mirror: real pulls, with Docker Hub's digests, and
-    # none from Docker Hub. On a hit this job downloads nothing. An entry a
-    # pull request saves serves that pull request only; main's serves all.
+    # Restore the current list/week, then an older week, then any image list.
+    # On a miss, reuse verified local images and fetch only missing ones.
+    # The cache-only workflow owns shared saves; this run uses an artifact
+    # for a completed fallback, including on PRs which cannot save caches.
     # Skipped by the Docker jobs' scope rule, as they are.
     runs-on: ubuntu-latest
     # A cold fetch takes minutes; a stalled Docker Hub must not hold the run.
     timeout-minutes: 20
     outputs:
       key: ${{ steps.key.outputs.key }}
+      artifact: ${{ steps.cache.outputs.cache-hit != 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,7 +169,10 @@ jobs:
       - name: The cache key of the image list
         id: key
         if: steps.scope.outputs.relevant == 'true'
-        run: echo "key=$(python3 scripts/ci-images.py key)" >> "$GITHUB_OUTPUT"
+        run: |
+          key=$(python3 scripts/ci-images.py key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "prefix=${key%-*}-" >> "$GITHUB_OUTPUT"
       - name: Is the image list cached?
         id: cache
         if: steps.scope.outputs.relevant == 'true'
@@ -178,36 +182,21 @@ jobs:
             ${{ env.CI_IMAGE_MIRROR }}/storage
             ${{ env.CI_IMAGE_MIRROR }}/digests.json
           key: ${{ steps.key.outputs.key }}
-          lookup-only: true
-      - name: Start a pull-through registry to Docker Hub (on 127.0.0.1)
+          restore-keys: |
+            ${{ steps.key.outputs.prefix }}
+            ci-images-
+      - name: Complete and verify the restored mirror without credentials
         if: steps.scope.outputs.relevant == 'true' && steps.cache.outputs.cache-hit != 'true'
-        env:
-          # Only the registry gets them (this step starts it in the
-          # background); empty on a fork's pull request: it pulls anonymously.
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          bash scripts/ci-image-mirror.sh install
-          bash scripts/ci-image-mirror.sh serve proxy
-      - name: Fetch every image from Docker Hub once, through it
+        run: bash scripts/ci-image-cache.sh missing
+      - name: Share the completed mirror with this run's Docker jobs
         if: steps.scope.outputs.relevant == 'true' && steps.cache.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/ci-image-mirror.sh populate
-          bash scripts/ci-image-mirror.sh stop
-          du -sh "$CI_IMAGE_MIRROR/storage"
-      - name: The storage alone serves every image whole, under the recorded digests
-        if: steps.scope.outputs.relevant == 'true' && steps.cache.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/ci-image-mirror.sh serve mirror
-          bash scripts/ci-image-mirror.sh verify
-      - name: Cache it
-        if: steps.scope.outputs.relevant == 'true' && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: |
-            ${{ env.CI_IMAGE_MIRROR }}/storage
-            ${{ env.CI_IMAGE_MIRROR }}/digests.json
-          key: ${{ steps.key.outputs.key }}
+          name: ci-image-mirror
+          path: ${{ runner.temp }}/ci-image-mirror.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
 
   integration:
     # Split into shards of whole test files that run in parallel, one runner
@@ -254,8 +243,8 @@ jobs:
           bash scripts/ci-scope.sh --outside "$BASE" cli/ services/version-check/ \
             docs/DEVELOPMENT.md docs/PLUGIN_API.md README.md CONTRIBUTING.md \
             CODE_OF_CONDUCT.md SECURITY.md INSTALL.md
-      - name: Restore CI's Docker Hub images (the images job's cache)
-        if: steps.scope.outputs.relevant == 'true'
+      - name: Restore CI's Docker Hub images (an exact shared cache hit)
+        if: steps.scope.outputs.relevant == 'true' && needs.images.outputs.artifact != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -263,6 +252,17 @@ jobs:
             ${{ env.CI_IMAGE_MIRROR }}/digests.json
           key: ${{ needs.images.outputs.key }}
           fail-on-cache-miss: true
+      - name: Download this run's completed mirror
+        if: steps.scope.outputs.relevant == 'true' && needs.images.outputs.artifact == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-image-mirror
+          path: ${{ runner.temp }}
+      - name: Unpack this run's completed mirror
+        if: steps.scope.outputs.relevant == 'true' && needs.images.outputs.artifact == 'true'
+        run: |
+          mkdir -p "$CI_IMAGE_MIRROR"
+          tar -xf "$RUNNER_TEMP/ci-image-mirror.tar" -C "$CI_IMAGE_MIRROR"
       - name: Docker pulls docker.io images from them alone
         if: steps.scope.outputs.relevant == 'true'
         # canary: a pull by digest and one by tag reach the mirror and keep
@@ -371,10 +371,8 @@ jobs:
     # waiting forever on every other PR.
     runs-on: ubuntu-24.04-arm
     env:
-      # 'true' when the repository has Docker Hub credentials (a fork's pull
-      # request gets no secrets): pulls then count against that account, not
-      # the runner's shared address. Without them the login step skips.
-      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+      # Credentials are available only on pushes, never on pull requests.
+      DOCKERHUB_LOGIN: ${{ github.event_name == 'push' && secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -481,8 +479,8 @@ jobs:
           bash scripts/ci-scope.sh --outside "$BASE" cli/ services/version-check/ \
             docs/DEVELOPMENT.md docs/PLUGIN_API.md README.md CONTRIBUTING.md \
             CODE_OF_CONDUCT.md SECURITY.md INSTALL.md
-      - name: Restore CI's Docker Hub images (the images job's cache)
-        if: steps.scope.outputs.relevant == 'true'
+      - name: Restore CI's Docker Hub images (an exact shared cache hit)
+        if: steps.scope.outputs.relevant == 'true' && needs.images.outputs.artifact != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -490,6 +488,17 @@ jobs:
             ${{ env.CI_IMAGE_MIRROR }}/digests.json
           key: ${{ needs.images.outputs.key }}
           fail-on-cache-miss: true
+      - name: Download this run's completed mirror
+        if: steps.scope.outputs.relevant == 'true' && needs.images.outputs.artifact == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-image-mirror
+          path: ${{ runner.temp }}
+      - name: Unpack this run's completed mirror
+        if: steps.scope.outputs.relevant == 'true' && needs.images.outputs.artifact == 'true'
+        run: |
+          mkdir -p "$CI_IMAGE_MIRROR"
+          tar -xf "$RUNNER_TEMP/ci-image-mirror.tar" -C "$CI_IMAGE_MIRROR"
       - name: Docker pulls docker.io images from them alone
         if: steps.scope.outputs.relevant == 'true'
         # canary: a pull by digest and one by tag reach the mirror and keep

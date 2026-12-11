@@ -158,10 +158,14 @@ def _gated(step: dict) -> bool:
     uses = step.get("uses", "")
     if uses.startswith("docker/login-action@"):
         return cond == f"{GATE} && env.DOCKERHUB_LOGIN == 'true'"
+    if uses.startswith("actions/upload-artifact@") and step.get("with", {}).get("name") == "ci-image-mirror":
+        return cond == f"{GATE} && {MISS}"
     if uses.startswith("actions/upload-artifact@") or "ci-image-mirror.sh misses" in step.get(
             "run", ""):
         return cond == f"${{{{ !cancelled() && {GATE} }}}}"
-    return cond in (GATE, f"{GATE} && {MISS}")
+    return cond in (GATE, f"{GATE} && {MISS}",
+                    f"{GATE} && needs.images.outputs.artifact == 'true'",
+                    f"{GATE} && needs.images.outputs.artifact != 'true'")
 
 
 def test_the_arm64_job_always_runs_and_gates_its_steps() -> None:
@@ -247,31 +251,58 @@ def _cache_steps(steps: list[dict], action: str) -> list[dict]:
     return [s for s in steps if s.get("uses", "").startswith(f"actions/cache/{action}@")]
 
 
-def test_the_docker_jobs_restore_the_images_job_cache_or_fail() -> None:
-    """Every Docker job but arm64 runs after the images job and restores the
-    very entry it saved (same key, same paths), failing on a miss rather than
-    pulling from Docker Hub; only the images job fetches, only on a miss."""
+def test_the_docker_jobs_use_shared_cache_or_this_runs_completed_mirror() -> None:
+    """PR misses must reach all shards without creating a PR-scoped cache."""
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
-    lookup, = _cache_steps(jobs["images"]["steps"], "restore")
-    save, = _cache_steps(jobs["images"]["steps"], "save")
-    assert lookup["with"]["lookup-only"] is True and save["if"] == f"{GATE} && {MISS}"
-    assert lookup["with"]["key"] == save["with"]["key"] == "${{ steps.key.outputs.key }}"
+    steps = jobs["images"]["steps"]
+    restore, = _cache_steps(steps, "restore")
+    assert not _cache_steps(steps, "save")
+    assert "lookup-only" not in restore["with"]
+    assert restore["with"]["restore-keys"].splitlines() == [
+        "${{ steps.key.outputs.prefix }}", "ci-images-"]
+    assert not any("secrets." in json.dumps(s) for s in steps)
+    upload, = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
+    assert upload["if"] == f"{GATE} && {MISS}"
+    assert upload["with"]["retention-days"] == 1
     assert jobs["images"]["outputs"]["key"] == "${{ steps.key.outputs.key }}"
-    secret_steps = [s for s in jobs["images"]["steps"] if "secrets." in json.dumps(s)]
-    assert [s["run"].split() for s in secret_steps] == [
-        ["bash", "scripts/ci-image-mirror.sh", "install",
-         "bash", "scripts/ci-image-mirror.sh", "serve", "proxy"]]
+    assert jobs["images"]["outputs"]["artifact"] == "${{ steps.cache.outputs.cache-hit != 'true' }}"
     for job in ("integration", "userns-dind"):
         assert jobs[job]["needs"] == "images" and "env" not in jobs[job]
-        restore, = _cache_steps(jobs[job]["steps"], "restore")
-        assert restore["with"] == {"path": save["with"]["path"],
-                                   "key": "${{ needs.images.outputs.key }}",
-                                   "fail-on-cache-miss": True}
+        cached, = _cache_steps(jobs[job]["steps"], "restore")
+        assert cached["with"] == {"path": restore["with"]["path"],
+                                  "key": "${{ needs.images.outputs.key }}",
+                                  "fail-on-cache-miss": True}
+        assert cached["if"] == f"{GATE} && needs.images.outputs.artifact != 'true'"
+        download, = [s for s in jobs[job]["steps"]
+                     if s.get("uses", "").startswith("actions/download-artifact@")]
+        assert download["with"]["name"] == upload["with"]["name"]
+        assert download["if"] == f"{GATE} && needs.images.outputs.artifact == 'true'"
         runs = [s.get("run", "") for s in jobs[job]["steps"]]
         assert any("ci-image-mirror.sh use" in r and "ci-image-mirror.sh canary" in r
                    for r in runs)
-        assert "ci-image-mirror.sh misses" in runs[-2]  # before the report's upload
+        assert "ci-image-mirror.sh misses" in runs[-2]
         assert all("login-action" not in s.get("uses", "") for s in jobs[job]["steps"])
+
+
+def test_only_the_cache_workflow_saves_and_only_trusted_events_use_credentials() -> None:
+    workflow = yaml.safe_load((REPO / ".github/workflows/ci-image-cache.yml").read_text())
+    events = workflow[True]
+    assert set(events) == {"push", "schedule", "workflow_dispatch"}
+    assert events["push"]["branches"] == ["main", "feat/**", "release/**"]
+    assert events["schedule"]
+    assert set(workflow["jobs"]) == {"images"}
+    steps = workflow["jobs"]["images"]["steps"]
+    restore, = _cache_steps(steps, "restore")
+    save, = _cache_steps(steps, "save")
+    assert save["if"] == MISS
+    assert save["with"]["key"] == restore["with"]["key"]
+    assert save["with"]["path"] == restore["with"]["path"]
+    refresh, = [s for s in steps if "secrets." in json.dumps(s)]
+    assert refresh["if"] == MISS
+    for value in refresh["env"].values():
+        assert "github.event_name == 'push' || github.event_name == 'schedule'" in value
+    ci = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())
+    assert "github.event_name == 'push' &&" in ci["jobs"]["arm64"]["env"]["DOCKERHUB_LOGIN"]
 
 
 # Where a file the Docker tiers read names a skippable path, and why that is
