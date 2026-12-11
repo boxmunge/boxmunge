@@ -3249,7 +3249,7 @@ Everything else warns:
 ### User-namespace remapping
 
 Docker user-namespace remapping is required from 0.13.0. Upgrade an existing box to
-0.12.8 first; its upgrade shim migrates Docker automatically during the upgrade to
+0.12.9 first; its upgrade shim migrates Docker automatically during the upgrade to
 0.13.0, after the upgrade preflight and before the stash and release swap. Each site is
 unavailable for roughly one to two minutes while Docker switches storage (about 70-80 s
 on a test box), on top of the usual restart. Visitors may first get an empty 502,
@@ -3271,14 +3271,14 @@ finishes or rolls back the upgrade within minutes. If the upgrade instead prints
 `sudo systemctl restart boxmunge-health.timer` as the remedy, run it, then wait for
 the health timer to finish recovery.
 
-A platform rollback from 0.13 to 0.12.8 on a box with the UI enabled stops the UI
-and plugins. Their config and data are kept. 0.12.8 may print `REFUSED` lines for
+A platform rollback from 0.13 to 0.12.9 on a box with the UI enabled stops the UI
+and plugins. Their config and data are kept. 0.12.9 may print `REFUSED` lines for
 plugin projects; that is expected.
 
 Plugins, the UI and app keys need a remapped box. New plugin installations, UI setup
 and app-key provisioning or rotation wait until the migration is committed. During
 the 48-hour soak the refusal names the automatic commit time; existing runtime
-services keep working. The migration that 0.12.8 runs, and its rollback, refuse while
+services keep working. The migration that 0.12.9 runs, and its rollback, refuse while
 any plugin, UI state or app key exists (the empty `config/ui-state` directory every
 0.13 install makes does not count, so a box back on 0.12 after a failed 0.13 probation
 can still roll back); remove plugins with `plugin remove`, app keys with
@@ -3317,7 +3317,7 @@ daemon (remapped, `overlay2` storage, data root ending in `/S.S`).
   and its ranges, writes `daemon.json` before Docker first starts, records S, and journals the
   migration as committed, so there is nothing to migrate. Before it changes anything, it refuses a
   host whose Docker already has containers or volumes, and a `daemon.json` it did not write.
-- **Not migrated:** upgrade through the 0.12.8 bridge before using 0.13.0; the upgrade migrates it.
+- **Not migrated:** upgrade through the 0.12.9 bridge before using 0.13.0; the upgrade migrates it.
   New plugin, UI and app-key setup refuses until remapping is recorded and committed.
 - **A source cannot be read** (for example a `daemon.json` only root can read) on a box where neither
   the record nor `daemon.json` names `boxmunge-remap`: a warning naming the file. Deploys go on under
@@ -3504,7 +3504,7 @@ After a clean 48-hour soak, the hourly `boxmunge-userns-commit.timer` runs
 (`upgrade-root/userns-soak.json`), requires a fresh complete health report and no recent errors,
 and waits while probation, an interrupted upgrade, running jobs or another lock holder is present.
 It also needs 48 hours of continuous coverage by that ledger: the ledger starts at the first
-health tick after the migration (on a box migrated by 0.12.8, the first tick under 0.13), and any
+health tick after the migration (on a box migrated by 0.12.9, the first tick under 0.13), and any
 silence of over an hour (the box powered off, the health timer stopped, the clock moved) starts
 the 48 hours again. A stale record, a short coverage window or a failed check prevents commit,
 names the reason in health, and alerts at most once a day. To commit sooner, check `health`, then
@@ -3518,7 +3518,7 @@ while the remapped daemon is not on the old daemon's containerd beside its names
 no rollback once it has begun (a commit stopped part-way is finished by running it again; no upgrade
 runs meanwhile). An applied migration not committed after seven days is a daily warning. While the
 box is remapped, `force-target` refuses releases before 0.11.0. A platform probation
-rollback to 0.12.8 keeps Docker remapped and keeps the migration's start time; automatic commit
+rollback to 0.12.9 keeps Docker remapped and keeps the migration's start time; automatic commit
 then needs 48 hours of continuous health coverage after 0.13 is back. Docker 29
 containerd-store migrations use overlay2; build workers re-pull their image (about 250 MB).
 
@@ -4138,7 +4138,7 @@ self-test
 
 ## Upgrading the Platform
 
-An upgrade from the 0.12.8 bridge to 0.13.0 or later first migrates Docker to user-namespace
+An upgrade from the 0.12.9 bridge to 0.13.0 or later first migrates Docker to user-namespace
 remapping, unless the box is already remapped. `upgrade-howto --version X.Y.Z` and
 `upgrade-check --version X.Y.Z` show the required preparation, space need and backup state.
 Run `upgrade --target X.Y.Z` with a terminal for the no-off-site-backup acknowledgement,

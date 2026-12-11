@@ -183,7 +183,7 @@ def test_cmd_usage_errors_exit_2(args: list[str]) -> None:
 @pytest.mark.parametrize("as_json", [False, True])
 @pytest.mark.parametrize("state", ["local", "remote", "remapped", "stopped", "rolling-back"])
 def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, state) -> None:
-    paths = _box(tmp_path, version="0.12.8")
+    paths = _box(tmp_path, version="0.12.9")
     with paths.config_file.open("a") as f:
         if state == "remote":
             f.write("backup_remote: archive:box\n")
@@ -193,8 +193,8 @@ def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, 
         paths.userns_marker.write_text("userns-migrate (to resume) or userns-rollback\n"
                                        if state == "stopped" else "userns-rollback\n")
     kind = "fact" if state == "remapped" else "required"
-    answer = k3(installed="0.12.8", target="0.13.0",
-                readiness={**readiness(release="0.13.0"), "installed": "0.12.8"})
+    answer = k3(installed="0.12.9", target="0.13.0",
+                readiness={**readiness(release="0.13.0"), "installed": "0.12.9"})
     with patch(RUN, return_value=_shim(answer, 0)):
         assert run_upgrade_check(paths, "0.13.0", as_json=as_json) == 0
     out = capsys.readouterr().out
