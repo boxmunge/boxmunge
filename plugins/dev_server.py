@@ -31,6 +31,11 @@ else:
 
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/editor-strings.js": ("editor-strings.js", "text/javascript; charset=utf-8"),
+    "/editor-grid.js": ("editor-grid.js", "text/javascript; charset=utf-8"),
+    "/editor-form.js": ("editor-form.js", "text/javascript; charset=utf-8"),
+    "/editor.js": ("editor.js", "text/javascript; charset=utf-8"),
+    "/editor.css": ("editor.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
     "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),

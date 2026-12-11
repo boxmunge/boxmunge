@@ -22,6 +22,11 @@
   <script src="/panels/app-panels.js" defer></script>
   <script src="/controls.js" defer></script>
   <script src="/appearance.js" defer></script>
+  <link rel="stylesheet" href="/editor.css">
+  <script src="/editor-strings.js" defer></script>
+  <script src="/editor-grid.js" defer></script>
+  <script src="/editor-form.js" defer></script>
+  <script src="/editor.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -48,6 +53,7 @@
         </div>
       </section>
       <div class="bm-pagehead"><h2 id="layout-title" class="bm-h2">Overview</h2><div class="bm-pagehead__end"><span class="bm-diff" id="layout-override" hidden>Differs from repo</span><label class="bm-field">Layout<select class="bm-select" id="layout-picker"></select></label><label class="bm-field" id="project-picker-label" hidden>Project<select class="bm-select" id="project-picker" data-protected></select></label></div></div>
+      <section id="layout-editor"></section>
       <p id="error" class="bm-error" role="alert" hidden></p>
       <p id="action-status" role="status" aria-live="polite"></p>
       <div id="live-stream-error" class="bm-error" role="alert" hidden></div>

@@ -7,6 +7,8 @@ import json
 import os
 import random
 import stat
+import subprocess
+from pathlib import Path
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -554,3 +556,76 @@ def test_random_ext_round_trip_through_merge_route(storage):
         assert loaded['ext'] == original['ext']
         assert loaded['panels'][0]['ext'] == original['panels'][0]['ext']
         assert loaded['title'] == edited['title'] and loaded['panels'][0]['at'] == edited['panels'][0]['at']
+
+
+@pytest.mark.parametrize('new_panel', [False, True])
+def test_merge_route_stores_chart_options(storage, new_panel):
+    edited = document()
+    panel = copy.deepcopy(edited['panels'][0])
+    if new_panel:
+        panel['id'] = 'chart'
+        edited['panels'].append(panel)
+    panel.update(type='chart', kind='bar', y='auto')
+    if not new_panel:
+        edited['panels'][0] = panel
+    status, _, raw, _ = request(storage, 'PUT', '/api/layouts/shop', {
+        'layout': edited, 'base_revision': record(storage)['revision'], 'merge': True})
+    assert status == 200, raw
+    saved = json.loads(storage.download('shop'))['panels'][-1]
+    assert saved['kind'] == 'bar' and saved['y'] == 'auto'
+
+
+def test_merge_clearing_chart_options_removes_them(storage):
+    original = document()
+    original['panels'][0].update(type='chart', kind='area', y='auto')
+    storage.save('shop', original, record(storage)['revision'])
+    edited = copy.deepcopy(original)
+    del edited['panels'][0]['kind']
+    del edited['panels'][0]['y']
+    status, _, raw, _ = request(storage, 'PUT', '/api/layouts/shop', {
+        'layout': edited, 'base_revision': record(storage)['revision'], 'merge': True})
+    assert status == 200, raw
+    saved = json.loads(storage.download('shop'))['panels'][0]
+    assert 'kind' not in saved and 'y' not in saved
+
+
+def test_owned_fields_follow_schema():
+    from plugins import layout_store
+    schema = json.loads((Path(dev.__file__).parent / 'dashboard-starter/layout.schema.json').read_text())
+    root_owned, panel_owned = layout_store.owned_fields()
+    assert set(panel_owned) == schema['properties']['panels']['items']['properties'].keys() - {'id', 'ext'}
+    assert set(root_owned) == schema['properties'].keys() - {'format', 'id', 'scope', 'ext', 'panels'}
+
+
+@pytest.mark.parametrize('schema', [None, {}, {'properties': {}},
+    {'properties': {'panels': {'items': {'properties': {}}}}}])
+def test_owned_fields_require_readable_schema_with_properties(monkeypatch, schema):
+    from plugins import layout_store
+    original = Path.read_text
+    def read(path, *args, **kwargs):
+        if path.name == 'layout.schema.json':
+            if schema is None:
+                raise OSError('Schema unavailable')
+            return json.dumps(schema)
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', read)
+    layout_store.owned_fields.cache_clear()
+    try:
+        with pytest.raises(layout_store.StoreError, match='layout schema') as error:
+            layout_store.owned_fields()
+        assert error.value.status == 500
+    finally:
+        layout_store.owned_fields.cache_clear()
+
+
+def test_chart_editor_options_round_trip_to_store(storage):
+    result = subprocess.run(['node', 'tests/starter_editor.cjs', '--chart-save'],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(next(line.removeprefix('CHART_SAVE ') for line in result.stdout.splitlines()
+                              if line.startswith('CHART_SAVE ')))
+    payload['base_revision'] = record(storage)['revision']
+    status, _, raw, _ = request(storage, 'PUT', '/api/layouts/shop', payload)
+    assert status == 200, raw
+    panel = next(panel for panel in json.loads(storage.download('shop'))['panels'] if panel['type'] == 'chart')
+    assert panel['kind'] == 'area' and panel['y'] == 'auto'
