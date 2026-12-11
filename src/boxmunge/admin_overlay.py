@@ -18,7 +18,7 @@ def mounts(paths, manifest, *, keys=None):
     definition = contract(manifest)
     project = manifest["project"]
     keys = keys or AppKeys(paths)
-    binding = keys.binding(project)
+    binding = keys.published(project)
     values = [
         {"type": "bind", "source": str(keys.socket_dir(project)), "target": SOCKET_TARGET,
          "read_only": False, "bind": {"create_host_path": False}},
