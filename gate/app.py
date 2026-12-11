@@ -290,8 +290,13 @@ class Deadlines:
         with self._changed:
             self._due[token] = (time.monotonic() + seconds, action)
             if self._thread is None:
-                self._thread = threading.Thread(target=self._run, name="gate-deadlines", daemon=True)
-                self._thread.start()
+                reaper = threading.Thread(target=self._run, name="gate-deadlines", daemon=True)
+                try:
+                    reaper.start()
+                except BaseException:
+                    del self._due[token]
+                    raise
+                self._thread = reaper
             self._changed.notify()
         return token
 

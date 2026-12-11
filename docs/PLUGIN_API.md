@@ -891,6 +891,8 @@ listener/identity unavailable), `app_too_large` (declared response limit),
 `app_bad_response` (invalid HTTP/JSON/schema), `app_rejected` (app refused the
 request or relay admission failed), and `app_not_declared` (missing declaration).
 Authorization, parameter and approval refusals keep the normal API codes.
+The dashboard starter's proxy relays apid's HTTP status unchanged on every route: 202 for a job
+start, and apid's own 4xx/5xx for errors, with the envelope's `ok` matching the status.
 Failed app jobs expose the same context through `job.get` and `jobs.list`;
 the stored job format remains compatible with earlier readers. Never retry an
 action automatically after an unknown outcome: inspect the job and app first.
