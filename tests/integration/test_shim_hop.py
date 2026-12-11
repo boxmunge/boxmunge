@@ -19,8 +19,9 @@ bundle's shim must be one self-contained file; the new shim, once installed,
 must wait for the old shim's upgrade and honour the probation it starts. A
 hop whose apply fails after the swap is rolled back by the old shim, which
 must take away the units this release added and put back the ones it
-retired. The floor is 0.12.8: its shim also migrates Docker user namespaces
-before the slot switch to 0.13, which the hop's box, already remapped (as
+retired. The floor is 0.12.9. This historical 0.12.8 shim also migrates
+Docker user namespaces before the slot switch to 0.13, which the hop's box,
+already remapped (as
 the 0.12.8 shim's `userns-migrate` leaves one), passes through: the shim
 asks the live release whether an off-site backup acknowledgement is needed
 and finds nothing left to migrate.
@@ -32,9 +33,9 @@ bundle (its SHA256SUMS checked); v0.11.10 and v0.11.0, each tag's
 every release from v0.9.2 to v0.10.0 shipped, so also that of a box on
 v0.9.16); v0.9.1 (the shim of every release from v0.7.0 to v0.9.1, whose
 import test reads `boxmunge.__version__`); and v0.6.3 (the same import test,
-and it never runs install.sh). At the floor: v0.12.8, extracted from the
-published release bundle (its SHA256SUMS checked), the shim of the floor and
-bridge release, which every box below the floor arrives with.
+and it never runs install.sh); and v0.12.8, extracted from the published
+release bundle (its SHA256SUMS checked). At the 0.12.9 floor, the hop uses
+that historical v0.12.8 shim as a stand-in; it does not test 0.12.9 recovery.
 
 The bridge release here is a stand-in that ships the real v0.12.8 shim: its
 own pre-flight is not run, so a box below 0.12.8's own floor (0.11.11) is
@@ -149,6 +150,7 @@ def test_bundle_ships_one_self_contained_shim(bundle: Path) -> None:
 
 
 @pytest.mark.parametrize(("old_shim", "installed", "stopped_at"), [
+    ("boxmunge-upgrade-v0.12.8", "0.12.8", "dry-run upgrade"),
     ("boxmunge-upgrade-v0.11.12", "0.11.12", "dry-run upgrade"),
     ("boxmunge-upgrade-v0.11.10", "0.11.10", "dry-run upgrade"),
     ("boxmunge-upgrade-v0.11.0", "0.11.0", "dry-run upgrade"),
@@ -189,7 +191,8 @@ def test_below_the_floor_the_release_is_refused_and_the_bridge_release_still_ins
     assert facts["clear_rc"] == "0" and facts["CLEARED_BLOCKLIST"] == "none", log
 
 
-FLOOR_SHIM = ("boxmunge-upgrade-v0.12.8", "0.12.8")
+# Keep the published shim fixture; only the recorded release models the new floor.
+FLOOR_SHIM = ("boxmunge-upgrade-v0.12.8", BRIDGE_RELEASE)
 # The units this release adds to 0.12.8's, and the ones it retires (none);
 # shim_hop.sh's box starts with 0.12.8's.
 ADDED = ("boxmunge-apid-gate.service", "boxmunge-apid-gate.socket",

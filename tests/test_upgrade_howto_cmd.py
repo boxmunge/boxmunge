@@ -151,7 +151,7 @@ def test_cmd_usage_errors_exit_2(args: list[str]) -> None:
 @pytest.mark.parametrize("as_json", [False, True])
 @pytest.mark.parametrize("state", ["local", "remote", "remapped", "stopped", "rolling-back"])
 def test_bridge_howto_required_migration_preparation(tmp_path, capsys, as_json, state) -> None:
-    paths = _box(tmp_path, version="0.12.8")
+    paths = _box(tmp_path, version="0.12.9")
     with paths.config_file.open("a") as f:
         if state == "remote":
             f.write("backup_remote: archive:box\n")

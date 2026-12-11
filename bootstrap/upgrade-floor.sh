@@ -14,8 +14,9 @@
 # a re-run of this installer is how an interrupted first install is finished.
 set -euo pipefail
 
-UPGRADE_FLOOR="0.12.8"
-BRIDGE_RELEASE="0.12.8"
+# 0.12.9 runs the migration and rollback with recovery and timer fixes.
+UPGRADE_FLOOR="0.12.9"
+BRIDGE_RELEASE="0.12.9"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 RECORD="${BOXMUNGE_ROOT}/config/version"
 
