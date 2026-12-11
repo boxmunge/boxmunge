@@ -51,7 +51,7 @@ def write_private(paths, name: str, doc: dict) -> None:
                        mode=0o600, owner=(os.geteuid(), os.getegid()), refuse_link=True)
 
 
-def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
+def ledger_reason(paths, applied_at: str, now: datetime, *, require_coverage: bool = True) -> str | None:
     """Why coverage is insufficient, or None. All uncertain records fail closed."""
     try:
         doc = read_private(paths, LEDGER)
@@ -81,7 +81,7 @@ def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
                 raise ValueError("last_bad timestamp is inconsistent")
             if now - when <= timedelta(hours=24):
                 return "unhealthy within the last 24 hours: " + "; ".join(bad["what"])
-        if now - first < COVERAGE:
+        if require_coverage and now - first < COVERAGE:
             return (f"the health record covers only since {first.isoformat()} (it began late or "
                     f"restarted after a gap of over an hour); automatic commit waits for 48 hours "
                     f"of continuous coverage, until {(first + COVERAGE).isoformat()}. To commit "
@@ -156,7 +156,9 @@ def finish_tick(paths, result: int, failed: list[str]) -> None:
     if state(journal) not in (State.APPLIED, State.COMMITTING):
         return
     from boxmunge.userns.autocommit import fresh_health
+    from boxmunge.userns.soak_faults import running_faults
     bad = fresh_health(paths)
+    bad.extend(running_faults(journal))
     if result:
         bad.append("check-all: " + (", ".join(failed) if failed else f"status {result}"))
     record_tick(paths, bad)

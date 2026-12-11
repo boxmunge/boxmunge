@@ -16,6 +16,7 @@ TICK = timedelta(minutes=5)
 
 @pytest.fixture
 def box(paths, monkeypatch):
+    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda journal: [])
     save_journal(paths, Journal(FORWARD, "applied", 1048576, applied_at=APPLIED.isoformat()))
     monkeypatch.setattr(auto, "fresh_health", lambda paths: [])
     alerts = Mock(return_value=True)
@@ -44,9 +45,8 @@ def test_late_first_tick_commits_after_48_hours_of_coverage(paths, box):
     last = tick_through(paths, first, first + timedelta(hours=47))
     auto.run_auto(paths, now=last)
     assert load_journal(paths).phase == "applied"
-    reason = box.call_args.args[2]
-    assert "covers only since" in reason
-    assert "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-commit" in reason
+    box.assert_not_called()
+    assert auto.BLOCKED_ITEM not in load_journal(paths).items
     last = tick_through(paths, last + TICK, first + timedelta(hours=48, minutes=5))
     assert auto.run_auto(paths, now=last) == 0
     assert load_journal(paths).phase == "committed"
@@ -100,7 +100,7 @@ def test_a_commit_stopped_part_way_alerts_despite_a_routine_block_today(paths, b
 
 
 @pytest.mark.parametrize("status", [1, 2])
-def test_only_a_project_error_marks_the_soak_unhealthy(paths, box, monkeypatch, status):
+def test_unrelated_project_warnings_do_not_mark_the_soak_unhealthy(paths, box, monkeypatch, status):
     from boxmunge.commands import check_all
     from boxmunge.commands.health_cmd import HealthCheck
     monkeypatch.setattr(check_all, "running_as_root", lambda: True)

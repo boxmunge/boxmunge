@@ -29,8 +29,9 @@ def test_timers_are_read_disabled_and_only_enabled_ones_restored(monkeypatch) ->
     timers.stop_all()
     timers.restore(state)
     assert calls[0][:2] == ("is-enabled", "--quiet")
-    assert calls[-2][:2] == ("disable", "--now")  # survives a reboot
-    assert calls[-1] == ("enable", "--now", "boxmunge-health.timer")
+    assert calls[-3][:2] == ("disable", "--now")  # survives a reboot
+    assert calls[-2] == ("enable", "--now", "boxmunge-health.timer")
+    assert calls[-1] == ("start", "--no-block", "boxmunge-health.service")
 
 
 def test_a_failed_daemon_start_is_loud(monkeypatch) -> None:
@@ -70,3 +71,18 @@ def test_the_enabled_timers_and_path_unit_are_restarted_and_a_failure_is_loud(mo
     _systemctl(monkeypatch, lambda a: 1 if a[0] == "restart" else 0)
     with pytest.raises(ControlError, match="systemctl restart"):
         SystemdTimers().restart_enabled()
+
+
+def test_restore_does_not_replay_other_jobs_or_a_disabled_health_timer(monkeypatch):
+    calls = _systemctl(monkeypatch, lambda a: 0)
+    SystemdTimers().restore({"boxmunge-health.timer": False, "boxmunge-backup.timer": True})
+    assert calls == [("enable", "--now", "boxmunge-backup.timer")]
+    calls.clear()
+    SystemdTimers().restore({"boxmunge-health.timer": False})
+    assert calls == []
+
+
+def test_failed_health_service_queue_is_loud(monkeypatch):
+    _systemctl(monkeypatch, lambda a: 1 if a[0] == "start" else 0)
+    with pytest.raises(ControlError, match="starting boxmunge-health.service failed"):
+        SystemdTimers().restore({"boxmunge-health.timer": True})

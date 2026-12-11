@@ -230,13 +230,27 @@ def check_systemd_timers() -> HealthCheck:
     example, neither security releases nor the OS-update alert happen.
     """
     inactive = []
+    unscheduled = []
     for timer in BOXMUNGE_TIMERS:
         try:
             result = _run(["systemctl", "is-active", timer], timeout=5)
             if result.returncode != 0:
                 inactive.append(timer)
+                continue
+            if _run(["systemctl", "is-enabled", "--quiet", timer], timeout=5).returncode != 0:
+                continue
+            shown = _run(["systemctl", "show", "-p",
+                          "NextElapseUSecRealtime,NextElapseUSecMonotonic", timer], timeout=5)
+            props = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+            if shown.returncode != 0:
+                inactive.append(f"{timer} (next elapse unavailable)")
+            elif all(props.get(key, "").strip() in ("", "0", "infinity", "n/a")
+                     for key in ("NextElapseUSecRealtime", "NextElapseUSecMonotonic")):
+                unscheduled.append(f"{timer} has no next elapse; run: systemctl restart {timer}")
         except (FileNotFoundError, subprocess.TimeoutExpired):
             inactive.append(timer)
+    if unscheduled:
+        return HealthCheck("timers", "error", "; ".join(unscheduled))
     try:
         failed = _run(["systemctl", "show", "--property=ActiveState", "--value",
                        "boxmunge-userns-commit.service"], timeout=5)

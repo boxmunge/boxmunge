@@ -151,3 +151,9 @@ def test_the_log_retention_unit_is_daily_root_and_after_backup_sync() -> None:
     assert (service["Type"], service["User"]) == ("oneshot", "root")
     assert service["ExecStart"] == "/opt/boxmunge/bin/boxmunge-server retention-apply"
     assert service["Environment"] == "BOXMUNGE_RETENTION_UNATTENDED=1"
+
+
+def test_every_shipped_timer_can_schedule_after_activation_without_a_reboot():
+    for path in UNITS.glob("*.timer"):
+        triggers = _unit(path.name)["Timer"]
+        assert triggers.get("OnCalendar") or triggers.get("OnActiveSec"), path.name

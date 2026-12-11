@@ -107,6 +107,20 @@ def test_a_changed_timer_is_restarted_so_its_schedule_applies(tmp_path) -> None:
     assert calls[-1] == "restart boxmunge-backup.timer"
 
 
+def test_upgrade_installs_the_rearmed_health_timer_and_reloads_systemd(tmp_path):
+    bundle = _bundle(tmp_path)
+    _run(tmp_path, bundle)
+    installed = tmp_path / "etc-systemd" / "boxmunge-health.timer"
+    installed.write_text(installed.read_text().replace("OnActiveSec=2min\n", ""))
+    calls = _run(tmp_path, bundle, FROM_UPGRADE_SHIM="1")
+    assert "OnActiveSec=2min" in installed.read_text()
+    assert calls[0] == "daemon-reload"
+    # The shim enables without starting: upgrade --apply restarts all enabled
+    # timers after swapping slots (test_commands/test_upgrade_apply_timers.py).
+    assert calls[1] == "enable " + " ".join(ENABLED)
+    assert not any(c.startswith("restart ") for c in calls)
+
+
 def test_install_sh_installs_the_units_through_it() -> None:
     text = (REPO / "install.sh").read_text()
     assert 'bash "${SCRIPT_DIR}/bootstrap/systemd-units.sh" "${SCRIPT_DIR}"' in text

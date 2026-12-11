@@ -17,7 +17,7 @@ from boxmunge.userns.durable import NotDurable
 from boxmunge.userns.images import ImageError
 from boxmunge.userns.offset import RemapError
 from boxmunge.userns.journal import JournalError, State, load_journal, save_journal, state
-from boxmunge.userns.soak_ledger import ledger_reason, timestamp
+from boxmunge.userns.soak_ledger import commit_due, ledger_reason, timestamp
 from boxmunge.userns.switch import MigrationError
 
 COMPONENT = "userns-commit"
@@ -130,9 +130,15 @@ def _run(paths, now: datetime) -> int:
     # A commit that stopped part-way has deleted part of the old root, so
     # there is no rollback left to protect: resume it without the coverage.
     reason = (None if state(journal) is State.COMMITTING
-              else ledger_reason(paths, journal.applied_at, now))
+              else ledger_reason(paths, journal.applied_at, now, require_coverage=False))
+    if not reason and state(journal) is State.APPLIED:
+        if now < commit_due(paths, journal.applied_at, applied):
+            return 0
     if not reason:
         reason = "; ".join(fresh_health(paths))
+    if not reason:
+        from boxmunge.userns.soak_faults import running_faults
+        reason = "; ".join(running_faults(journal))
     if reason:
         _blocked(paths, reason, now)
         return 0

@@ -19,6 +19,7 @@ NOW = START + timedelta(hours=49)
 
 @pytest.fixture
 def ready(paths, monkeypatch):
+    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda journal: [])
     save_journal(paths, Journal(FORWARD, "applied", 1048576, applied_at=START.isoformat()))
     ledger.write_private(paths, ledger.LEDGER, {
         "version": 1, "applied_at": START.isoformat(), "first_tick": START.isoformat(),
@@ -74,7 +75,7 @@ def test_bad_health_within_24_hours_blocks(paths, ready):
     assert not commits and "docker: stopped" in alerts.call_args.args[2]
 
 
-@pytest.mark.parametrize("change", ["missing", "unreadable", "late", "gap", "stale", "future", "other"])
+@pytest.mark.parametrize("change", ["missing", "unreadable", "gap", "stale", "future", "other"])
 def test_missing_or_stale_coverage_never_commits(paths, ready, change):
     commits, alerts, _ = ready
     doc = ledger.read_private(paths, ledger.LEDGER)
@@ -84,14 +85,13 @@ def test_missing_or_stale_coverage_never_commits(paths, ready, change):
     elif change == "unreadable":
         path.write_text("{")
     else:
-        if change == "late": doc["first_tick"] = (START + timedelta(hours=2)).isoformat()
         if change == "gap": doc["max_gap_s"] = 3601
         if change == "stale": doc["last_tick"] = (NOW - timedelta(minutes=16)).isoformat()
         if change == "future": doc["last_tick"] = (NOW + timedelta(minutes=6)).isoformat()
         if change == "other": doc["applied_at"] = (START - timedelta(days=2)).isoformat()
         ledger.write_private(paths, ledger.LEDGER, doc)
     auto.run_auto(paths, now=NOW)
-    expected = "covers only since" if change == "late" else "health record stale or missing"
+    expected = "health record stale or missing"
     assert not commits and expected in alerts.call_args.args[2]
     assert "boxmunge-upgrade userns-commit" in alerts.call_args.args[2]
 
@@ -344,7 +344,7 @@ def test_a_stopped_commit_resumes_without_new_coverage(paths, ready, ledger_stat
 
 
 @pytest.mark.parametrize("ledger_state", ["stale", "restarted"])
-def test_an_applied_migration_with_the_same_record_stays_blocked(paths, ready, ledger_state):
+def test_applied_migration_waits_for_restarted_coverage_and_alerts_on_staleness(paths, ready, ledger_state):
     commits, alerts, _ = ready
     later = NOW + timedelta(hours=3)
     doc = ledger.read_private(paths, ledger.LEDGER)
@@ -353,8 +353,11 @@ def test_an_applied_migration_with_the_same_record_stays_blocked(paths, ready, l
     ledger.write_private(paths, ledger.LEDGER, doc)
     assert auto.run_auto(paths, now=later) == 0
     assert commits == [] and load_journal(paths).phase == "applied"
-    expected = "covers only since" if ledger_state == "restarted" else "health record stale"
-    assert expected in load_journal(paths).items[auto.BLOCKED_ITEM]
+    if ledger_state == "restarted":
+        assert auto.BLOCKED_ITEM not in load_journal(paths).items
+        alerts.assert_not_called()
+    else:
+        assert "health record stale" in load_journal(paths).items[auto.BLOCKED_ITEM]
 
 
 def test_a_busy_alert_lock_still_keeps_the_reason_and_logs(paths, ready, monkeypatch):
@@ -380,3 +383,22 @@ def test_a_failed_journal_save_is_logged_and_the_alert_still_goes_once(paths, re
     assert alerts.call_count == 1
     assert "Cannot record the automatic commit reason in the journal: read-only file system" \
         in paths.log_file.read_text()
+
+
+def test_between_migration_due_and_coverage_due_is_quiet(paths, ready):
+    commits, alerts, audit = ready
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    doc["first_tick"] = (START + timedelta(hours=2)).isoformat()
+    ledger.write_private(paths, ledger.LEDGER, doc)
+    assert auto.run_auto(paths, now=NOW) == 0
+    assert not commits and not alerts.called and not audit.append.called
+    assert auto.BLOCKED_ITEM not in load_journal(paths).items
+
+
+@pytest.mark.parametrize("fault", ["pgapp/db not running (was running at migration)",
+                                   "crowdsec.service not running"])
+def test_current_running_fault_blocks_irreversible_commit(paths, ready, monkeypatch, fault):
+    commits, alerts, _ = ready
+    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda journal: [fault])
+    auto.run_auto(paths, now=NOW)
+    assert not commits and fault in alerts.call_args.args[2]
