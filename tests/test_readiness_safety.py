@@ -108,6 +108,24 @@ def test_fifo_manifest_does_not_block(box) -> None:
     assert "not a regular file" in r.projects[0].findings[0].message
 
 
+@pytest.mark.parametrize("file", ["userns_marker", "userns_journal"])
+@pytest.mark.parametrize("kind", ["fifo", "symlink", "malformed"])
+def test_unusable_userns_state_blocks_without_stalling(box, file, kind) -> None:
+    if file == "userns_journal":
+        box.upgrade_root.mkdir(mode=0o700)
+    path = getattr(box, file)
+    if kind == "fifo":
+        os.mkfifo(path)
+    elif kind == "symlink":
+        path.symlink_to(box.config_file)
+    else:
+        path.write_bytes(b"\xff")
+    r = _evaluate_within(box)
+    assert ids(r) == [(None, "box.userns")]
+    finding = r.box[0]
+    assert "supervisor" in finding.message and "userns-migrate --check" in finding.message
+
+
 @pytest.mark.parametrize("name", ["compose.yml", ".env", "compose.boxmunge.yml"])
 def test_a_fifo_control_file_does_not_block(box, name) -> None:
     pdir = add_project(box, "shop")
