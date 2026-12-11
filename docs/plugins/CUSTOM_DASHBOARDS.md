@@ -1,21 +1,15 @@
 # Custom dashboard plugins
 
-> Preview. Only sections marked 'available in 0.13' are stable; everything under section 4 may change.
-
-You can build and install a fully custom dashboard plugin with 0.13 today.
-The visual editor and custom-theme installation are later work. They do not
-block a port of an existing operations dashboard for a family of sites.
-
-This guide separates the current contract from the 0.13.1 customisation preview.
-The [plugin API](../PLUGIN_API.md) remains the authority for installed behaviour.
-Items previously described as 0.13.x are previewed here for 0.13.1; their exact
-release placement remains open where stated.
+You can build and install a fully custom dashboard plugin, or customise the
+starter with the layout editor, chart panels and installed theme packages in
+0.13.1. This guide covers both paths. The [plugin API](../PLUGIN_API.md)
+remains the authority for installed behaviour.
 
 ## 1. Which path to take: available in 0.13
 
 | Path | Choose it when | What you own |
 |---|---|---|
-| Templated dashboard using the starter | Project health, app data panels and action buttons cover most of the job. | App admin declarations, layout JSON and any added panel modules. Adapt the starter in your own reviewed image. |
+| Templated dashboard using the starter | Project health, app data panels and action buttons cover most of the job. | App admin declarations, layout JSON and any added panel modules. Adapt the starter in your own image. |
 | Fully custom dashboard plugin | You are porting an existing frontend, need different navigation, or have workflows that do not fit panels. | Your frontend, its browser adapter, packaging and release. Use the same gate, API, grants and app bridge. |
 
 The starter uses vanilla JavaScript and CSS without a frontend build step.
@@ -27,7 +21,7 @@ and long histories in ordinary projects.
 A custom plugin has its own name, image, hostname, grant and `/data` volume.
 It does not have to run inside, or extend, `dashboard-starter`. Neither the
 starter's layout JSON nor its panel system is required for a custom UI.
-Use them if you want the future designer to understand your panels.
+Use them if you want the designer to understand your panels.
 
 See [Build a dashboard](BUILD_A_DASHBOARD.md) for the starter walkthrough.
 
@@ -148,8 +142,8 @@ For a high-risk call:
    request `POST /v1/approvals` with `action`, identical `params`, and the fresh
    `session_proof`. Optional `return_to` is a local path on your plugin host.
    After approval, the gate navigates the popup to `return_to` on your plugin
-   host. The browser sends that navigation as `Sec-Fetch-Site: same-site`
-   (it starts on the gate's host). The page at `return_to` must accept a
+   host. The navigation starts on the gate's host and may carry
+   `Sec-Fetch-Site: same-site` or `cross-site`, depending on the hostnames. The page at `return_to` must accept a
    top-level GET document navigation (`Sec-Fetch-Mode: navigate`,
    `Sec-Fetch-Dest: document`) from another site, or it gets a 403.
    Keep strict same-origin checks on your API, stream, asset and mutation
@@ -244,7 +238,7 @@ Each has dark and light values. Modes are `dark` (default), `light` and `auto`.
 `appearance.get` or `GET /v1/appearance` returns `{"theme":"graphite","mode":"dark"}`.
 Every plugin can read it without an all-project grant. A UI-role plugin can
 write `appearance.set` with `{theme, mode}` and a fresh session proof, even
-with observe-only project grants. This cosmetic write is audited, synchronous
+with observe-only project grants. This cosmetic write is recorded, synchronous
 HTTP 200, creates no job and needs no passkey. Unknown theme IDs are refused.
 The gate reads the stored preference independently.
 
@@ -254,8 +248,7 @@ own image. Tokens use `--bm-*`; the root is
 Keep font and image assets local. Follow [the token and markup contract](THEMES.md)
 if you want shared themes. Browser mode and glass overrides are local settings
 in the starter; a custom frontend implements its own application of them.
-The gate never loads your plugin's CSS or JavaScript. Custom-theme installation
-is preview work, described below.
+The gate never loads your plugin's CSS or JavaScript. Custom-theme installation is described in section 4 and [THEMES.md](THEMES.md).
 
 ### Layout JSON: available in 0.13
 
@@ -323,8 +316,8 @@ The current renderer supports `health-strip`, `status-grid`, `timeline`, `table`
 `feed`, `stat`, `heading`, `action` and `app-panels`. Each module registers
 `name`, `optionsSchema`, accepted `sources` (`box`, `app`, `action`) and a fixed
 `render` function. A module must be loaded by the frontend to register it.
-A heading still needs a source binding. The planned panel catalogue includes
-`sparkline` and `chart` (line, area, bar); their option schemas remain open.
+A heading still needs a source binding. The catalogue also includes
+`sparkline` and `chart` (line, area, bar); see section 4 for their options.
 
 The schema does not make every API read or parameter available as a layout
 binding. The starter maps a fixed set of box reads. Simple app source bindings
@@ -332,14 +325,29 @@ carry only `app` and `data`; use the existing app-panels controls or your custom
 adapter for parameterised reads and Load more pagination. Do not assume that
 the generic `table` renderer implements those controls.
 
-**Code now:** use this format unchanged, validate files, keep stable panel IDs
-and preserve `ext` as JSON data. Keep custom panel code separate from layout
-data. For narrow screens, the design calls for full-width stacking in `y`,
-then `x` reading order, with no separate mobile positions. The current renderer
-stacks in file order; this is a known starter bug. Keep your panel array in
-`y`, then `x` order today. The settled browser baseline is 2023 browsers:
-Chrome/Edge 111, Safari 16.4 and Firefox 113. The reference narrow-container
-breakpoint is 720px.
+Use this format unchanged, validate files, keep stable panel IDs and preserve
+`ext` as JSON data. Keep custom panel code separate from layout data. On narrow
+screens, panels stack full-width in `y`, then `x` reading order, with no separate
+mobile positions. The reference container breakpoint is 720px.
+
+### Browser support
+
+The starter and gate require these minimum browsers:
+
+| Browser | Minimum | Feature setting the floor |
+|---|---|---|
+| Chrome / Edge | 111 | `color-mix()` in the shared component CSS. |
+| Safari (including iOS) | 16.4 | Range query syntax, used by the editor's `@container bm (width < 720px)` rule. |
+| Firefox | 113 | `color-mix()` in the shared component CSS. |
+
+These versions also cover size container queries, native modal `dialog` and
+`inert` action panels. The shipped starter and gate do not require CSS nesting,
+`:has()`, popovers or `structuredClone`. See MDN compatibility data for
+[color mixing](https://github.com/mdn/browser-compat-data/blob/main/css/types/color.json),
+[query ranges](https://github.com/mdn/browser-compat-data/blob/main/css/at-rules/media.json)
+and [inert](https://github.com/mdn/browser-compat-data/blob/main/html/global_attributes.json).
+Passkey sign-in also needs a supported authenticator and HTTPS. Browser versions
+here are feature floors, not a promise about every device's passkey setup.
 
 ### Limits to design around: available in 0.13
 
@@ -389,7 +397,7 @@ Use this checklist for an existing operations dashboard for a family of sites.
    then call `project.get` and `app.catalog` for each. `projects.list` accepts
    no project parameter and needs an all-project default. Named-scope snapshots
    do not provide box-wide health. Keep actions disabled on observe projects;
-   apid rechecks grants even if a client sends a forged request. Use one fleet
+   apid rechecks grants on every request. Use one fleet
    stream for all authorised app events, rather than a stream per panel.
 6. **Develop and test locally.** Follow [local browser testing](DEV_TESTING.md)
    for the marked fixture API, loopback test gate and optional
@@ -414,129 +422,121 @@ Do not add `shareable` fields from early previews. Project-to-project reads
 are not part of the current admin declaration. A multi-project plugin reads
 each authorised project through apid; it does not need that future feature.
 
-## 4. Customisation items: 0.13.1 preview
+## 4. Customisation in 0.13.1
 
-### Design mode and layout editing: 0.13.1 preview
+### Design mode and layout editing
 
-**Decided design; implementation deferred.** The editor belongs in the starter
-dashboard, with an Edit layout toggle, a 12-column drag/resize grid, a tray of
-registered panel types, source bindings and real-data previews. Action buttons
-are inert while editing. It does not belong in the trusted gate or a separate
-plugin with access to another plugin's files.
+The starter offers an **Edit layout** toggle, a grid of up to 12 columns,
+drag and resize handles, and a tray of registered panel types. The source picker
+lists granted box reads, app data and actions; panel forms follow the registered
+option schemas. Panels show real data while editing, but action buttons are
+inert. Focus a panel or its handle and use arrow keys to move it; Shift + arrow
+keys resizes it. Positions stay within the grid and moves cannot overlap panels.
+Editing needs a container at least 720px wide. Narrowing the window pauses
+editing and keeps unsaved changes.
 
-Shipped files live in `layouts/`. Editable copies live in the plugin's own
-`/data/layouts/<id>.json`. Duplicate to edit copies a shipped layout there.
-Save validates before writing and refuses invalid input with a reason. An
-override shows Differs from repo, with planned Download and Revert controls.
-The intended round trip is download, commit the file into `layouts/`, and
-redeploy. The designer preserves panel order and `ext`, changing only fields
-it owns. Do not depend on byte-for-byte preservation of JSON whitespace.
+Shipped files live in `layouts/`. Saving writes the plugin's own
+`/data/layouts/<id>.json`; loading never rewrites files. **Duplicate** creates a
+local copy with a new ID and title. Save changes before duplicating.
+**Differs from repo** means an override's bytes differ from the shipped copy.
+**Download** retrieves the saved effective file, including a safely readable
+invalid file. **Revert** removes an override and restores the shipped layout.
+A local-only layout instead offers **Delete**, which permanently deletes that
+layout after confirmation. Download it first to keep a copy.
 
-**Shape still open:** save/duplicate/download/revert HTTP routes, request and
-response bodies, conflict handling and the exact editor controls. The save
-route is a plugin-local mutation under session, CSRF and origin checks, not a
-new apid action. No such route ships in 0.13. Do not invent `/v1/layouts`.
+To keep a layout in source control, download it, commit the file into your
+image's `layouts/` directory and redeploy. Revert the local override to use the
+new shipped copy. Whitespace is not preserved on save.
 
-**Code now:** ship validated layout files and keep storage behind a small
-interface. If your custom plugin needs editing immediately, implement and test
-its own protected save route, without presenting that route as a platform API.
-Using the starter format and panel metadata makes later editor adoption easier;
-a fully custom frontend can also keep its own layout system.
+The editor saves with `merge: true`. It owns root `title` and `grid`, panel
+membership, and panel `type`, `title`, `at`, `source`, `action`, `params`, `show`,
+`format`, `live`, `kind` and `y`. Root `format`, `id`, `scope`, root/panel `ext`
+and unknown fields are kept from the stored document. Surviving panels keep
+stored order; new panels append in edited order. Removing an optional owned
+field removes it from the result. Validation still applies: preserving unknown
+fields does not make a field refused by the current schema valid.
 
-### Themes and custom-theme installation: 0.13.1 preview
+### Editor routes and conflicts
 
-**Decided:** one fixed markup/JavaScript structure for shared themes, token
-values for dark and light, optional dashboard CSS, and local fonts/textures.
-Icons are fixed structure and can be recoloured, not swapped by a theme.
-The built-in tokens, shared component CSS, appearance preference, local browser
-mode/glass controls and welcome panel already ship. They are not new 0.13.1 APIs.
+These routes belong to the plugin backend, not apid; there is no `/v1/layouts`.
+They use the starter's exact Host/Origin and same-origin request checks.
+Mutations require one `Content-Type: application/json` and a bounded body with
+Content-Length, without Transfer-Encoding. They change plugin-local storage
+and do not invoke an apid action or need a separate passkey approval.
 
-**Deferred:** explicit `boxmunge ui theme install <dir>`, token validation,
-font checks, the gate contrast floor and dashboard CSS checks. The planned
-directory is provisional:
+In the table, `L` means a complete layout and `R` means its exact byte revision,
+`sha256:` followed by 64 lowercase hex digits. JSON successes have
+`{"ok":true,"data":...}`; errors have `{"ok":false,"error":...}`.
 
-```text
-my-theme/
-  theme.json
-  theme.css       # optional dashboard CSS
-  fonts/          # local woff2 files and licences
-  tex/            # optional local textures
-```
-
-The token model is `boxmunge.theme-tokens/1`: themes contain `dark` and `light`
-objects, mapping names without the `--bm-` prefix to values. For example,
-`dark.text` might be `"#eeeeee"` and `light.text` `"#202020"`. This is a field
-example, not a complete installable theme. All 82 tokens need both variants;
-derived spacing follows `density`. Token families cover colours, backgrounds,
-fonts, sizes, weights, spacing, radii, borders, blur, glow, shadows and motion.
-Use [THEMES.md](THEMES.md) for the full list.
-
-The gate will accept only validated token values and checked local fonts,
-through root-held state. It will never load a theme's dashboard CSS. Decided
-grammar includes bounded scalars, up to four shadows, constrained gradients,
-font families tied to bundled files, fixed animation names and blend enums.
-Exact bounds and several allowlists remain open. No remote `url()`, `@import`
-or arbitrary executable strings are accepted as tokens.
-
-Installation will reject token sets that fail the gate's WCAG AA contrast
-floor on approval text, danger colours and passkey prompts. The dashboard CSS
-check will refuse words in `content:`, hiding/shrinking/moving protected
-elements, remote URLs and imports. This CSS check is best-effort hygiene;
-the token-only gate is the structural protection. Review a pack's CSS before
-installing it. These installer checks are not present in 0.13.
-
-**Open shape:** final package metadata and ID rules, token bounds/allowlists,
-and how read-only theme CSS reaches each UI plugin. A mount and an apid delivery
-route were alternatives, not decisions. Custom IDs cannot yet be registered
-with `appearance.set`.
-
-**Code now:** use the documented `--bm-*` tokens and `.bm-*` states if adopting
-the shared design system. Keep theme values separate from component rules and
-asset loading behind one interface. Bundle assets locally; include font
-licences. Mark action labels, risk, project names and parameter values with
-`data-protected`. Honour reduced motion and solid-surface glass fallback.
-Do not make the gate depend on plugin-provided assets. A custom frontend can
-style its own pages today, but that does not install a box-wide theme.
-
-### Other deferred work and release boundaries: 0.13.1 preview
-
-| Item | Status and shape | How to code now |
+| Route | Request body | Success `data` (HTTP 200) |
 |---|---|---|
-| Additional panels | The planned catalogue includes `sparkline` and `chart` (line, area, bar); option schemas remain open. Registration metadata is already present. | Load and register your own fixed modules; declare supported options and source kinds. |
-| Layout file retrieval over SSH | Optional later command, not specified or promised for 0.13.1. | Keep files portable; use the existing operator file workflow. |
-| Always-on status wall | Backlog, needs a new long-lived view-only session kind and separate layout. No token format is decided. | Use normal interactive sessions; do not extend proof or session lifetimes yourself. |
-| Project-to-project reads | Early heads-up proposal; no supported `shareable` or consumer declaration in 0.13, and no settled 0.13.1 contract here. | Read each project through your plugin's grants, or keep aggregation in app code. |
+| `GET /api/layouts` | None | `{layouts:[...]}`; records include `id`, `document`, `error`, `override`, `status`, `differs`, `revision`. |
+| `PUT /api/layouts/<id>` | `{layout:L, base_revision:R, merge:true}`; `merge` is optional, defaults false. | `{revision:R}` |
+| `POST /api/layouts/<id>/duplicate` | `{new_id:"copy", title:"Copy"}` | `{id:"copy", revision:R}` |
+| `GET /api/layouts/<id>/download` | None | Raw effective file bytes, JSON attachment named `<id>.json`, without an envelope. |
+| `DELETE /api/layouts/<id>` | `{base_revision:R}` | `{revision:R}` after revert, or `{revision:null}` after local-only deletion. |
 
-## 5. Open questions: 0.13.1 preview
+Routes accept no query parameters. IDs match `[a-z][a-z0-9_-]{0,62}`.
+Status is `repo`, `override` or `local-only`; `override` is true for the last
+two. A local-only layout has no repo comparison, so `differs` is false.
+Invalid safely readable files have `document:null`, an error and a revision;
+unreadable files have a visible error and `revision:null`.
 
-- **Q1 — decided:** every deferred customisation piece in this section ships in
-  0.13.1: the layout editor, theme packages, chart and sparkline panels, the
-  token limits and the CSS checker, and theme delivery to UI plugins.
-- **Q2 — planned (may still change):** the editor's routes are plugin-local.
-  `GET /api/layouts` gains status, differs and revision fields. `PUT
-  /api/layouts/<id>` takes `{layout, base_revision}` and answers 200, 409 on a
-  conflicting save, or 422 with reasons. There are also `POST …/duplicate` and
-  `GET …/download`, and `DELETE` reverts (with `base_revision`). `ext` and panel
-  order are preserved.
-- **Q3 — partly settled:** the catalogue includes `stat`, `sparkline` and `chart`
-  (line, area, bar). Chart and sparkline option schemas are still open.
-- **Q4 — planned (may still change):** a theme package is a `theme.json` with
-  `id`, `name`, `version`, an SPDX licence, `fonts[]` and `tokens` for `dark` and
-  `light`, plus optional `theme.css` and `woff2` fonts within size caps. It is
-  managed with `boxmunge ui theme install|list|remove`, and removing the
-  selected theme is refused.
-- **Q5 — planned (may still change):** per-token bounds live in one limits file.
-  The CSS checker refuses anything it cannot parse, and contrast is checked at
-  WCAG AA in both modes.
-- **Q6 — planned (may still change):** installed themes are served read-only by
-  the platform API, with an asset allowlist, and the starter proxies them
-  same-origin. The gate uses theme tokens and fonts only, never theme CSS.
-- **Q7 — settled:** the 2023 browser baseline is Chrome/Edge 111, Safari 16.4
-  and Firefox 113, and 720px is the reference container breakpoint. Mobile `y`,
-  then `x`, sorting is a known starter bug, not an open design question.
-- **Q8 — decided:** SSH layout retrieval, project-to-project reads and
-  status-wall sessions are not in 0.13.1. Their interfaces are not decided.
+A stale save or revert returns **409** with `error.message` and the current
+`error.revision` (possibly null). The editor keeps your draft and offers
+**Download yours** or **Reload layout**; it never retries a save automatically.
+An existing duplicate ID also returns 409. Invalid layouts return **422** with
+`error.reasons`; the editor displays them beside the affected panels. Use a null
+base revision only for a new PUT or an unreadable override being removed.
+A plain PUT without merge replaces the complete document.
 
-Build against the current manifest, gate, API, app-signing and event contracts
-now. Keep editor storage and theme delivery behind small interfaces so the
-remaining decisions affect a small part of your plugin.
+Each layout is limited to 256 KiB (262144 bytes) and 64 panels. At most 64 local
+override files are allowed, including local-only layouts; exceeding either
+storage limit returns **413**. The request envelope cap is 270336 bytes to allow
+room for a full layout and its revision. Writes are atomic and revision-checked.
+
+### Chart and sparkline panels
+
+Both panels accept box or app data sources and a `show` field path selecting an
+array of 1–1000 points. Use either finite numbers (index supplies the x value)
+or objects `{t, v}` throughout. `v` is finite numeric data; `t` is a finite
+number or a date string the browser can parse. Invalid or oversized data shows
+a broken panel with a remedy; it is not truncated. Keep history in the app.
+
+| Panel | Options |
+|---|---|
+| `chart` | `show`; `kind`: `line` (default), `area`, `bar`; `y`: `zero` (default) or `auto`; `format`: `number`, `bytes`, `duration`, `percent`, `time`, `text`. |
+| `sparkline` | `show` and the same `format` choices; compact line plot with automatic y range, no `kind` or `y` option. |
+
+Options are panel-level fields. Charts include axis labels; both provide a
+text description of minimum, maximum and last value. Load `panels/chart.js`
+before `panels/sparkline.js` when reusing the modules in a custom frontend.
+
+### Themes and custom-theme installation
+
+Custom themes share fixed markup, icons and JavaScript. Install a package over
+SSH with `sudo boxmunge-server ui theme install <dir>`, inspect it with
+`sudo boxmunge-server ui theme list`, and remove an unselected theme with
+`sudo boxmunge-server ui theme remove <id>`. The package envelope is
+`boxmunge.theme/1`; its `tokens` field follows the dark/light model of
+`boxmunge.theme-tokens/1`. See [THEMES.md](THEMES.md) for the complete package,
+validation, confirmation and output contract.
+
+Installed valid themes appear in the starter's Appearance picker. Saving uses
+the existing session-only `appearance.set`. The gate receives compiled tokens
+and local fonts only; it never loads `theme.css`. The starter receives tokens,
+fonts and checked dashboard CSS through same-origin routes. A custom frontend
+can use the same apid reads through its own adapter.
+
+A missing or broken selected theme shows graphite, leaves the stored selection
+intact, and produces a health ERR with a repair command. The gate logs the
+failure once; the starter shows a persistent banner. A transient gate refresh
+failure retains the last successful theme for the same selection. Font or
+texture load failures alone do not raise the starter's theme banner.
+
+## 5. Work outside 0.13.1
+
+SSH layout retrieval commands, project-to-project reads and long-lived status-wall
+sessions are not part of this release. Their interfaces are not specified. Use
+Download for layouts, the plugin's existing project grants for reads and normal
+interactive sessions.

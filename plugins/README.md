@@ -1,9 +1,9 @@
 # Reference plugins
 
 Porting an existing frontend into its own plugin? See the
-[custom dashboard guide and 0.13.1 preview](../docs/plugins/CUSTOM_DASHBOARDS.md).
+[custom dashboard guide](../docs/plugins/CUSTOM_DASHBOARDS.md).
 
-`dashboard-starter/` shows project health, releases, CVE findings, app data and
+`dashboard-starter/` shows project health, releases, CVE results, app data and
 actions, and jobs with live server-sent events (SSE) for progress. `badge/` is the smallest example: one
 status read and a badge. Both use vanilla JavaScript, CSS and a Python standard
 library adapter. There is no frontend build step. The starter ships four built-in
@@ -38,7 +38,7 @@ Each plugin also has a Dockerfile and a manifest for installation behind the
 platform gate. Build from the repository root, for example:
 
 ```sh
-docker build -f plugins/dashboard-starter/Dockerfile -t my-reviewed-dashboard .
+docker build -f plugins/dashboard-starter/Dockerfile -t my-dashboard .
 ```
 
 This builds locally. A production publisher must sign the exact image, and the

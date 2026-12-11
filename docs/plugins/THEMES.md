@@ -2,16 +2,12 @@
 
 This guide is for people, and the coding agents they work with, who want to make a custom theme for the boxmunge dashboard and the sign-in gate.
 
-Status markers used below:
+This guide describes the theme contract and custom packages shipped in 0.13.1.
 
-- **0.13.0**: ships with the first 0.13 release.
-- **0.13.x**: ships in a later 0.13 point release. Marked wherever it applies.
-- **TBD**: not decided yet. Nothing here is invented to fill the gap.
-
-0.13.0 ships the four built-ins only. Custom theme packages, installation,
-token grammar validation, contrast enforcement and dashboard CSS checking are
-planned for 0.13.x. The rules for those features below are authoring guidance,
-not an available installation interface.
+0.13.0 ships the four built-ins only. 0.13.1 adds custom theme packages and
+their installation (`sudo boxmunge-server ui theme install`), with token
+grammar validation, contrast enforcement and dashboard CSS checking applied at
+install time.
 
 ## 1. What a theme is
 
@@ -23,7 +19,7 @@ A theme consists of:
 - **Extra CSS for the dashboard (optional).** Additional rules that style the existing `.bm-*` classes. The gate never loads this CSS (section 5).
 - **Local fonts and textures (optional).** Files shipped inside the theme package. Nothing is fetched from the network.
 
-A theme can never add markup or scripts. Icons are part of the fixed structure: a theme recolours them through tokens and never swaps them. Custom icon sets are not supported in 0.13.x.
+A theme can never add markup or scripts. Icons are part of the fixed structure: a theme recolours them through tokens and never swaps them. Custom icon sets are not supported.
 
 The four built-in themes are themselves only sets of token values. Their component CSS is shared, and no built-in theme has theme-specific component rules. A custom theme should start from the same position: change tokens first, and add CSS only for things tokens cannot express.
 
@@ -196,7 +192,7 @@ These are the stable class names in the reference stylesheet. Elements named wit
 | Gate (planned for 0.13.x) | `.bm-gate` with `__card`, `__top`, `__main`, `__foot`, `__stack`, and `.bm-approve` with `__eyebrow`, `__action`, `__summary`, `__desc`, `__params`. Only the `.bm-gate` wrapper ships in 0.13.0; see section 5. |
 | Type and utility | `.bm-h1` to `.bm-h4`, `.bm-label`, `.bm-mono`, `.bm-num`, `.bm-small`, `.bm-xs`, `.bm-sr`, `.bm-ico`, `.bm-tone-ok`, `.bm-tone-warn`, `.bm-tone-danger`, `.bm-tone-info`, `.bm-tone-stale`, `.bm-tone-accent` |
 
-The public helpers are `.bm-c3`, `.bm-c4`, `.bm-c5`, `.bm-c6`, `.bm-c7`, `.bm-c8`, `.bm-c12` (column spans), `.bm-r2` (two rows), and `.bm-t2`, `.bm-t3` (secondary and tertiary text). Layout rendering assigns bounded grid positions directly; these helpers are available to fixed component markup. Sheet-only `.bm-spec`, `.bm-sheet-h`, `.bm-swatch*`, `.bm-preview*` and `.bm-designwrap` rules are not shipped. Layout editing components are reserved for 0.13.x; there is no layout editor in 0.13.0.
+The public helpers are `.bm-c3`, `.bm-c4`, `.bm-c5`, `.bm-c6`, `.bm-c7`, `.bm-c8`, `.bm-c12` (column spans), `.bm-r2` (two rows), and `.bm-t2`, `.bm-t3` (secondary and tertiary text). Layout rendering assigns bounded grid positions directly; these helpers are available to fixed component markup. Sheet-only `.bm-spec`, `.bm-sheet-h`, `.bm-swatch*`, `.bm-preview*` and `.bm-designwrap` rules are not shipped. Layout editing components are used by the starter's design mode in 0.13.1.
 
 ### 4.2 State attributes
 
@@ -252,9 +248,11 @@ In practice that means no `display:none`, `visibility:hidden`, zero or near-zero
 
 The gate ships generated built-in token CSS and its own fixed component
 stylesheet. It never loads a plugin's CSS. The stylesheet uses the tokens in
-section 3 alongside fixed component rules.
-Custom token delivery is planned for 0.13.x; custom dashboard CSS will not be
-loaded by the gate.
+section 3 alongside fixed component rules. For a selected custom theme it
+also loads that theme's compiled tokens and fonts, never its `theme.css`. It
+accepts the theme's `fonts.css` only in the exact `@font-face` shape the
+installer writes, naming the package's own `fonts/*.woff2` files; anything else
+makes the gate show the default theme and log one line.
 
 The shipped `gate/static/index.html` places a `.bm-panel` inside a centered,
 width-limited `.bm-gate`. It uses a heading, paragraphs, a `.bm-code` approval
@@ -266,49 +264,96 @@ The panel uses `--bm-surface` with backdrop blur. It switches to
 but has no solid fallback for browsers without `backdrop-filter` support.
 Full gate adoption of the theme markup contract is planned for a later 0.13.x.
 
-In 0.13.0, the checked-in `src/boxmunge/theme_tokens.json` is the source for all four built-ins. `scripts/generate-ui-assets.py` emits the token CSS, theme metadata, bundled font CSS and stripped icons. Run it with `--check` to verify generated output. Custom token validation and theme installation described below are 0.13.x work, not an install interface in 0.13.0.
+The checked-in `src/boxmunge/theme_tokens.json` is the source for all four
+built-ins. `scripts/generate-ui-assets.py` emits token CSS, theme metadata,
+bundled font CSS and stripped icons; `--check` verifies generated output.
+Installed custom themes are validated, compiled and held by the platform.
+The gate receives their compiled tokens and checked local fonts, never their
+`theme.css`. That separation protects the sign-in and approval screens.
+
+The exact per-token limits are in
+[`src/boxmunge/theme_limits.json`](../../src/boxmunge/theme_limits.json).
+They use the envelope of all eight built-in variants plus a 25% margin: for
+numeric components, `M = 0.25 * max(abs(min), abs(max), 0.01)`, then
+`[min - M, max + M]`, clamped to physical ranges. Compound lengths use maximum
+absolute magnitude plus 25%. Tokens with no built-in sample have fixed grammar
+caps. Use the limits file for the actual bounds; not every token can use the
+entire physical range.
 
 Value grammar by type:
 
 | Type | Accepted form | Bounds |
 |---|---|---|
-| colour | Hex (`#rgb`, `#rrggbb`, `#rrggbbaa`) and the colour syntaxes the reference stylesheet uses. Alpha only where the token allows it. | Exact list of syntaxes: TBD in 0.13.x. |
-| length | Number with `px` (`em` for tracking tokens, `%` for saturation). | Per-token min and max: TBD in 0.13.x. |
-| number | Plain decimal. | Per-token min and max: TBD in 0.13.x. |
-| font weight | Integer, 100 to 900. | |
-| duration | Number with `ms` or `s`. | Max duration: TBD in 0.13.x. |
-| easing | `cubic-bezier(a, b, c, d)` with four numbers. | Control-point bounds: TBD in 0.13.x. |
-| font family list | Comma-separated names. At least one must name a bundled font or a font file shipped in the theme package; the rest may be generic families (`ui-sans-serif`, `system-ui`, `ui-monospace`, `monospace`). | Bundled fonts today: Geist, Geist Mono, IBM Plex Mono. |
-| shadow list | Up to 4 shadows. Each: optional `inset`, px offsets, px blur, optional px spread, and a colour or a `var(--bm-*)` reference. | Max lengths: TBD in 0.13.x. |
-| gradient | `linear-gradient` or `radial-gradient` (and the repeating forms the built-ins use) with px and % stops only, and colours given as `var(--bm-*)` references or hex. | Max stops: TBD in 0.13.x. |
-| animation | Name from the fixed gate keyframe list, plus duration, timing and iteration count. | List below; final list TBD in 0.13.x. |
-| blend mode | Enum: `normal`, `multiply`, `soft-light`, and the other standard CSS blend modes. | Exact enum: TBD in 0.13.x. |
-| enum | `none` or `uppercase` for case tokens. | |
+| colour | Hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), numeric `rgb()`/`rgba()` or `hsl()`/`hsla()`, with comma or space/slash syntax. | Per-token RGBA bounds; opaque tokens keep alpha 1. HSL hue is 0–360, saturation/lightness percentages. |
+| length | Decimal with the token's unit: `px`, `em` for tracking, `%` for saturation. | Per-token min/max. |
+| number | Plain decimal. | Per-token min/max. |
+| font weight | Multiple of 100 within 100–900. | Also within the token's narrower envelope. |
+| duration | Number with `ms` or `s`. | One-shot durations ≤ 2000 ms; looping periods ≤ 10 s, with narrower per-token bounds. `pulse` and `overlay-anim` are looping periods. |
+| easing | `cubic-bezier(a,b,c,d)`. | x coordinates 0–1, y coordinates −1–2. |
+| font family list | Up to 8 plain names, quoted or unquoted. At least one names Geist, Geist Mono, IBM Plex Mono or a packaged font. | No CSS-wide keywords. Each name starts with a letter and uses at most 64 letters, digits, spaces or hyphens. |
+| shadow list | `none` or up to 4 shadows: optional `inset`, px offsets and blur, optional px spread, colour. | Per-token length/colour bounds and inset/spread permissions. |
+| gradient | `none`, linear/radial gradients and their repeating forms, numeric geometry and px/% stops. | Up to 3 layers and 2–6 stops per layer, within per-token bounds. |
+| animation | `none` or a fixed name, duration, timing and iteration count. | Named list below; iteration is `infinite` or an integer 1–99. |
+| blend mode | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`. | Listed values only. |
+| enum | `none` or `uppercase` for case tokens. | Listed values only. |
 
-The reference stylesheet defines these keyframes: `bm-ping`, `bm-breathe`, `bm-spin`, `bm-shimmer`, `bm-sweep`, `bm-sweepbg`, `bm-in`, `bm-fade`, `bm-pop`, `bm-toastin`, `bm-drawerin`, `bm-feedin`, `bm-rowin`, `bm-flicker`. A theme may reference these by name, for example `--bm-overlay-anim: bm-flicker 6s steps(1, end) infinite`. A theme cannot define new keyframes in the gate. Which of these are selectable for `--bm-overlay-anim` is TBD in 0.13.x.
+The named animations are `bm-ping`, `bm-breathe`, `bm-spin`, `bm-shimmer`,
+`bm-sweep`, `bm-sweepbg`, `bm-in`, `bm-fade`, `bm-pop`, `bm-toastin`,
+`bm-drawerin`, `bm-feedin`, `bm-rowin` and `bm-flicker`. For example,
+`overlay-anim: bm-flicker 6s steps(1, end) infinite`. Animation timing accepts
+`linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, bounded cubic-bezier,
+or `steps(1..99, start|end)`. The gate never takes custom keyframes.
 
-The planned custom-token validator will refuse `url()`, `@import`, free-text
-strings, `calc()` outside the forms above, and values that do not match their
-type. Today the built-in asset generator checks complete dark/light token
-sets and refuses `{`, `}`, `;`, `@`, `url()` and `</` in values. It does not
-implement the per-type grammar, contrast checks or bounds above.
+Direct compatible `var(--bm-*)` references are resolved, checked for cycles and
+validated against the destination's bounds. Shadow/gradient colour references
+are also resolved before checking. Each token value is an ASCII CSS string of at most 4096 characters; expansion
+is capped at 16384 characters. Token values cannot contain `url()`, `@import`,
+arbitrary strings or `calc()`.
 
-**Contrast floor (0.13.x).** Theme installation will check WCAG AA (4.5:1 for text, 3:1 for large text and interface components) on approval text against its surface, danger colours, and passkey prompts (`--bm-risk-passkey`). A failing set will be refused with the failing pairs listed. The delivered built-ins were assessed in the design reference; contrast must also be assessed on actual composited pages.
-
-Token checking when installing a theme (`ui theme install`) is a 0.13.x feature. In 0.13.0 the gate compiles the built-in token sets only.
+**Contrast floor.** Installation checks both dark and light against WCAG AA gate
+pairs. Main approval text needs 4.5:1 against the surface; danger text needs
+4.5:1 against its 10% tinted surface; passkey text needs 4.5:1 against its 13%
+tint and 3:1 against its 18% tint. Focus needs 3:1 against the surface, and
+on-accent text needs 4.5:1 against accent. The checker composites glass over
+background/gradient bounds with glass saturation, and also checks the solid
+surface. Failing pairs are listed and the whole package is refused. These
+checks cover the gate pairs; test the complete dashboard for accessibility too.
 
 ## 6. Dashboard CSS rules
 
-Dashboard CSS is optional extra CSS for the dashboard. It styles the classes and attributes in section 4. It is checked when the theme is installed, as a best-effort hygiene check (0.13.x). The check is not a security boundary; the structural protection is that the gate ignores CSS entirely.
+Dashboard CSS is optional extra CSS for the classes and attributes in section 4.
+The installer applies fail-closed hardening: unsupported syntax is refused.
+This checker does not replace checking the package's CSS yourself. The protection
+for sign-in and approval screens is that the gate takes only tokens and fonts,
+never `theme.css`.
 
-The check refuses:
+The checker refuses:
 
-- `content:` that carries words. Only `content: ""` is allowed, for decorative pseudo-elements.
-- Any rule that hides, shrinks or moves an element marked `data-protected`, or its descendants.
-- Remote `url()`, meaning anything other than a file in the theme package.
-- `@import`.
+- `@import` and at-rules outside block-form `@media`, `@supports`, `@container`,
+  `@layer` and `@font-face`; custom keyframes are refused.
+- Malformed or unknown selectors, CSS escapes, control characters, nested
+  declarations, unknown properties and unsupported value functions.
+- `content:` other than an empty string, including text or attribute content.
+- `display`, `visibility`, `opacity`, `clip-path`, `mask`, `transform`,
+  `position`, `z-index` and `font-size`. Declarations are treated as potentially
+  reaching protected content even through indirect selectors.
+- Remote URLs, data URLs and paths other than a present package file directly
+  under `fonts/` or `tex/`. Font-face sources must be local WOFF2 files.
+- Indirect or unfamiliar `var()` references; only direct known `--bm-*` tokens
+  and derived spacing names are accepted.
 
-Fonts and images referenced by the CSS must be local files in the theme package. The dashboard's content security policy also blocks remote fonts and images, so they would not load anyway.
+The supported ordinary properties are `color`, `background-color`,
+`background-image`, `background`, `border`, `border-color`, `border-top-color`,
+`border-right-color`, `border-bottom-color`, `border-left-color`, `border-style`,
+`border-width`, `border-radius`, `outline-color`, `outline-style`, `outline-width`,
+`text-decoration-color`, `text-decoration-line`, `text-decoration-style`,
+`font-family`, `content`, `box-shadow`, `text-shadow`, `fill`, `stroke`,
+`caret-color` and `accent-color`. CSS is capped at 128 KiB, 1024 rules, 32768
+lexical tokens and nesting depth 8. Shadows in dashboard CSS have no bounds intended to control overlays.
+The checker gives no guarantee about overlays or text substitution.
+
+Fonts and images must be local package assets. The starter's content security
+policy also restricts their delivery to its own origin.
 
 Rules for writing it:
 
@@ -329,37 +374,151 @@ A theme must meet these in both its dark and light variants.
 
 ## 8. Browser baseline
 
-The baseline is browsers from 2023 onward. The dashboard stylesheet uses `color-mix()` and container queries, and passkey sign-in already needs a modern browser. Dashboard layouts respond to the width of the `.bm-app` container, not the viewport, so use `@container bm (...)` rather than `@media (max-width: ...)` for dashboard width rules. The shipped gate has no named container or container queries (section 5). Minimum browser versions will be listed in the release notes (TBD).
+The minimum browsers are Chrome/Edge 111, Safari 16.4 and Firefox 113.
+See [Browser support](CUSTOM_DASHBOARDS.md#browser-support) for the features
+setting those floors and compatibility sources. Layouts respond to the width
+of `.bm-app` or `.bm-gate`, not the viewport; use `@container bm (...)`.
 
 ## 9. Theme package and installation
 
-Themes are installed per box. The command arrives in 0.13.x:
+Themes are installed per box, over SSH:
 
+```sh
+sudo boxmunge-server ui theme install <dir>
+sudo boxmunge-server ui theme list
+sudo boxmunge-server ui theme remove <id>
 ```
-boxmunge ui theme install <dir>
-```
 
-It reads the theme directory, validates the tokens, checks the fonts, applies the contrast floor and runs the dashboard CSS check. The gate then uses the stored token set; each dashboard plugin receives the theme CSS read-only. The delivery route for the CSS is still being settled.
+`<dir>` and `<id>` are placeholders. Installation validates and snapshots the
+package, prints a warning that its CSS runs in the dashboard page and that the
+checks cannot catch everything, then asks `Proceed? [y/N]`. Only `y` installs.
+Declining prints `Aborted.`. Without a terminal, it refuses before changing
+anything and names `--yes`; append `--yes` to install unattended. The warning
+still prints, including for packages downloaded by an agent. Check the CSS
+before installing a package you did not write.
 
-**Warning.** Check a theme's CSS before installing anything you did not write. A theme is code that runs in the same page as the dashboard. The checks above catch common mistakes but cannot catch everything. This applies to a theme pack someone sent you, and equally to one your agent downloaded.
+A package contains only these paths (no symlinks or special files):
 
-**Package layout (provisional, may change before 0.13.x):**
-
-```
+```text
 my-theme/
-  theme.json        # id, name, token values for dark and light
-  theme.css         # optional dashboard CSS
-  fonts/            # woff2 files, with licence files
-  tex/              # optional local textures
+  theme.json
+  theme.css          # optional UTF-8 dashboard CSS
+  fonts/             # optional; no nested directories
+    Example.woff2
+    Example-LICENCE.txt
+  tex/               # optional; no nested directories
+    grain.png
+    pattern.webp
 ```
 
-The proposed `theme.json` structure follows `boxmunge.theme-tokens/1`: for each
-theme, a `dark` and a `light` object mapping token names (without the `--bm-`
-prefix) to values. The checked-in [theme_tokens.json](../../src/boxmunge/theme_tokens.json)
-shows the built-in source shape: `format`, `groups`, `derived` and `themes`.
-The installable package schema, including id rules, version and licence, is TBD.
+| File or resource | Limit |
+|---|---|
+| `theme.json` | 256 KiB, UTF-8 JSON, no duplicate keys or non-JSON constants. |
+| `theme.css` | 128 KiB. Omission produces an empty stylesheet. |
+| Fonts | At most 8 declared WOFF2 files, 1 MiB each; signature/header checks. |
+| Font licence text | Required nonempty UTF-8 file per declaration, 128 KiB each; sharing a licence file is allowed. |
+| Textures | PNG or WebP extension and signature, 512 KiB per file. |
+| Entire input package | 4 MiB, at most 128 entries including directories. |
 
-For fonts, use woff2 files you have the licence to redistribute, and include the licence text. The product bundles Geist, Geist Mono and IBM Plex Mono.
+Filenames are single ASCII segments matching `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`.
+Only `theme.json` and optional `theme.css` are allowed at the root. All font
+and licence files must be declared; textures need no separate declaration.
+
+The required, closed `theme.json` envelope has `format: "boxmunge.theme/1"`
+and exactly these other fields:
+
+| Field | Contract |
+|---|---|
+| `id` | `[a-z][a-z0-9-]{1,31}` (2–32 characters), excluding built-in IDs. |
+| `name` | 1–64 plain text characters, not whitespace-only; no `<`, `>`, `&` or controls. |
+| `version` | Semver string, at most 128 characters; prerelease/build suffixes allowed. |
+| `licence` | One recognised SPDX licence identifier, using the shipped `theme_spdx.json` list. |
+| `fonts` | Array, possibly empty, of the declarations below. |
+| `tokens` | Exactly `dark` and `light` objects, each containing all 82 token names without `--bm-`, with string values. |
+
+The package envelope is **`boxmunge.theme/1`**. Its `tokens` field uses the
+**`boxmunge.theme-tokens/1`** model; do not put another format envelope inside
+`tokens`. Start by copying one built-in's `dark` and `light` objects from
+[`theme_tokens.json`](../../src/boxmunge/theme_tokens.json) into that field.
+Derived spacing values are computed from `density`, not supplied as extra tokens.
+
+Each font declaration has exactly `family`, `file`, `weight`, `style` and
+`licence`, for example:
+
+```json
+{"family":"Example Sans","file":"fonts/Example.woff2","weight":"100 900","style":"normal","licence":"fonts/Example-LICENCE.txt"}
+```
+
+Use a plain family name starting with a letter, up to 64 letters, digits,
+spaces or hyphens. `weight` is an integer multiple of 100 in 100–900, or an
+ascending range string such as `"100 900"`; `style` is `normal` or `italic`.
+Files must be distinct across declarations. Use fonts you may redistribute
+and include their licence text. Generated `fonts.css` sets `font-display: swap`.
+
+Installing an existing ID atomically replaces that package. The command prints
+`Installed theme <id> <version>.` after success. Select the installed theme in
+the starter's Appearance picker and use **Save box appearance**. It uses the
+existing UI-role, live-session `appearance.set`, without a passkey approval.
+
+List prints one row per installed custom theme (built-ins are not CLI rows):
+
+```text
+my-theme  My Theme  1.0.0  Apache-2.0
+broken-theme  ERROR: <reason>
+```
+
+An empty store prints `No installed themes.`. If any record is broken, list
+prints all rows and exits 1. Catalog/list reads check file structure and sizes;
+selection and asset serving also verify SHA-256. Same-size content damage may
+therefore be detected on selection or serving rather than listing.
+Remove prints `Removed theme <id>.`. Removing the selected theme is refused;
+select and save another theme first. Removal does not prompt.
+
+### Delivery and failure behaviour
+
+The platform holds installed files read-only to plugins. `GET /v1/themes`
+returns the built-ins plus installed theme metadata; admitted plugins can read
+it without all-project coverage. Public installed assets at
+`GET /v1/themes/<id>/<asset>` are `tokens.css`, `fonts.css`, `theme.css`,
+`fonts/<name>.woff2` and `tex/<name>.png` or `.webp`. Only indexed assets are
+served, with fixed content types and a 1 MiB response cap. Private metadata and
+font licence text are not public assets. Asset bytes are checked against their
+recorded size and SHA-256. See [theme delivery](../PLUGIN_API.md#theme-delivery)
+for envelopes, digest URLs and caching.
+
+The gate reads only compiled tokens, generated font CSS and font files. It
+serves them on its own origin as `/theme/tokens.css`, `/theme/fonts.css` and
+`/theme/fonts/<name>.woff2`. The gate's apid socket refuses `theme.css` and
+textures. The sign-in and approval screens never take dashboard CSS.
+
+The starter relays `/api/themes` and `/api/themes/<id>/<asset>` through its read
+lane. A custom selection loads all three stylesheets: `tokens.css`, `fonts.css`
+and `theme.css`. Relative font/texture URLs stay under that theme's same-origin
+route; the starter's CSP remains local. Custom plugins can implement the same
+read adapter; the platform does not inject styles into an arbitrary frontend.
+
+If the selected theme is missing or broken, the gate and starter show graphite
+and keep the stored selection for inspection. Health reports **ERR** (doctor
+**FAIL**) with a remedy: run `sudo boxmunge-server ui theme list`, reinstall the
+package or select a built-in. The gate logs a broken selection once; sign-in,
+enrolment and approval remain available. On a transient upstream failure, it
+keeps the last successful theme and assets for the same selection; with no good
+copy it uses the default and logs the failure.
+
+The starter shows a persistent banner outside the dismissible welcome panel:
+
+```text
+Theme '<id>' couldn't be loaded; showing the default. Run `sudo boxmunge-server ui theme list` for the reason.
+```
+
+Missing/broken selections and failed or timed-out stylesheet loads raise that
+banner. Font and texture load failures alone do not: the browser uses the next
+font in the stack or leaves the texture absent. If the catalog request fails,
+the built-in picker remains available and a persistent banner says:
+
+```text
+Couldn't load the theme list; showing built-in themes only. Run `sudo boxmunge-server health` for the reason.
+```
 
 ## 10. Checklist
 
@@ -383,21 +542,21 @@ Before installing a theme:
 - Forgetting that `--bm-surface` is translucent. A surface colour that works on a solid ground may be unreadable over the gradient.
 - Making `--bm-text-3` too dim. It is used for units, axis labels and captions, and AA still applies.
 - Using `--bm-glow-a: 0` and relying on glow to signal state. With glow off, only the icon and label remain.
-- Using `url()` in a token, or a gradient with a colour that is not a hex value or `var(--bm-*)`. These violate the proposed custom-token grammar; the built-in generator already refuses `url()`.
-- Naming a font family that is not bundled or shipped in the package. It can fall back in the browser; package font validation is planned for 0.13.x.
+- Using `url()` in a token, or a gradient colour that is not hex, numeric `rgb()`/`hsl()` or `var(--bm-*)`. The installer refuses both under the custom-token grammar.
+- Naming a font family that is not bundled or shipped in the package. The installer refuses a font stack that names neither a bundled font (Geist, Geist Mono, IBM Plex Mono) nor a font declared in the package, and checks each declared WOFF2 file's signature and size. It does not check that a font file contains the glyphs the theme needs or matches its declared family; a missing glyph falls back in the browser.
 - Reducing `--bm-size-1` to make a denser look. Use `--bm-density` for spacing instead; type size changes can break readability.
 - Using `content:` to replace the wording of a protected element. Token case transforms may restyle the existing text as described in section 3.3.
 - Using `@media (max-width)` instead of `@container bm`. The dashboard can be narrower than the viewport.
 - Hand-editing built-in theme stylesheets. Copy a built-in token set, rename it and change the copy.
 
 
-## 12. Appearance and layouts in 0.13.0
+## 12. Appearance and layouts in 0.13.1
 
-The starter reads `GET /api/appearance`, its same-origin adapter for `GET /v1/appearance`. It saves `{theme, mode}` with `POST /api/appearance`, which invokes `appearance.set` using the existing gate session proof. Only a UI-role plugin can write; no passkey approval is requested. Reads need observe access and no all-project grant. The theme dropdown comes from generated `themes.json`, derived from the canonical token keys. A selection previews immediately; Save box appearance persists it for the gate and plugins. A browser may choose light or dark independently and disable glass. Those two overrides stay in browser storage. Auto mode follows `prefers-color-scheme`; glass honours `prefers-reduced-transparency`.
+The starter reads `GET /api/appearance`, its same-origin adapter for `GET /v1/appearance`. It saves `{theme, mode}` with `POST /api/appearance`, which invokes `appearance.set` using the existing gate session proof. Only a UI-role plugin can write; no passkey approval is requested. Reads need observe access and no all-project grant. The theme dropdown comes from `/api/themes`, including valid installed packages and disabled broken entries. Generated `themes.json` supplies built-ins when the catalog request fails, with the persistent banner described above. A selection previews immediately; Save box appearance persists it for the gate and plugins. A browser may choose light or dark independently and disable glass. Those two overrides stay in browser storage. Auto mode follows `prefers-color-scheme`; glass honours `prefers-reduced-transparency`.
 
 The fixed `.bm-app` contains `.bm-top`, a welcome/appearance panel, a layout heading and `.bm-grid`, followed by `.bm-statusline`. The grid is rendered from `layouts/overview.json` or `layouts/project-ops.json`, never from layout HTML. The project layout uses `scope: project` and `@scope`; its picker lists only projects returned by the grant-scoped API and present in its action catalog.
 
-`layout.schema.json` publishes `boxmunge.layout/1`. A file has `format`, `id`, `title`, `grid` (`columns` 1–12, `density` compact or regular), optional project `scope`, and `panels`. Each panel has `id`, `type`, `title`, bounded `at` (`x`, `y`, `w`, `h`), and a source or action. Source forms are `{box: "project.get", project: "@scope"}` and `{app: "shop", data: "summary"}`. Actions are a published platform action name plus `params`, or `{app: "shop", name: "reset"}` plus app arguments in `params`. A heading also has a source binding; its renderer displays only the plain title. Optional `show`, `format`, `live` and object `ext` fields are supported. `ext` is preserved as parsed JSON, including field order; files are never rewritten. No URLs, CSS, scripts or markup belong in a layout, including its metadata.
+`layout.schema.json` publishes `boxmunge.layout/1`. A file has `format`, `id`, `title`, `grid` (`columns` 1–12, `density` compact or regular), optional project `scope`, and `panels`. Each panel has `id`, `type`, `title`, bounded `at` (`x`, `y`, `w`, `h`), and a source or action. Source forms are `{box: "project.get", project: "@scope"}` and `{app: "shop", data: "summary"}`. Actions are a published platform action name plus `params`, or `{app: "shop", name: "reset"}` plus app arguments in `params`. A heading also has a source binding; its renderer displays only the plain title. Optional `show`, `format`, `live` and object `ext` fields are supported. `ext` is preserved as parsed JSON, including field order; loading never rewrites files. Saving uses the editor ownership rules in the [dashboard guide](CUSTOM_DASHBOARDS.md#design-mode-and-layout-editing). No URLs, CSS, scripts or markup belong in a layout, including its metadata.
 
 Backend validation also checks duplicate fields and ids, positions fitting the selected columns, file size and link safety.
 A layout has at most 64 panels; each layout directory has at most 64 `.json`
@@ -418,9 +577,9 @@ are refused, case-insensitively.
 Installed layouts load from `/data/layouts`; the local preview instead uses
 `plugins/dashboard-starter/.local-layouts`.
 
-`/data/layouts/<id>.json` overrides the read-only shipped file with the same id; the UI marks it **Differs from repo**. Invalid overrides remain visible with an error and do not silently fall back to the shipped file. No layout-saving endpoint exists in 0.13.0. Edit or restore the file over SSH; design mode, Download and Revert are 0.13.x work.
+`/data/layouts/<id>.json` overrides the read-only shipped file with the same id; the UI marks it **Differs from repo**. Invalid overrides remain visible with an error and do not silently fall back to the shipped file. Design mode offers Save, Duplicate, Download and Revert. For local-only layouts, Delete permanently removes the file after confirmation. See the [editor routes and conflicts](CUSTOM_DASHBOARDS.md#editor-routes-and-conflicts).
 
-Each `panels/*.js` module declares its `name`, `optionsSchema`, accepted `sources` (`box`, `app`, `action`) and fixed renderer. This is the future designer tray's metadata. Unknown modules, unknown apid reads and out-of-grant sources/actions produce a visible `data-state="broken"` panel with a remedy. Titles use `textContent`, including on that error path. App data is read through apid's declared app endpoints; app actions use their catalog risk and existing session/passkey path. Layouts never choose an HTTP URL or their own risk level.
+Each `panels/*.js` module declares its `name`, `optionsSchema`, accepted `sources` (`box`, `app`, `action`) and fixed renderer. This supplies the designer tray's metadata. Unknown modules, unknown apid reads and out-of-grant sources/actions produce a visible `data-state="broken"` panel with a remedy. Titles use `textContent`, including on that error path. App data is read through apid's declared app endpoints; app actions use their catalog risk and existing session/passkey path. Layouts never choose an HTTP URL or their own risk level.
 The starter's supported box reads are `status.get`, `health.get`, `jobs.list`,
 `project.get`, `security.project`, `backups.list` and `app.catalog`. Platform
 actions are the fixed list in the [browser contract](BUILD_A_DASHBOARD.md#browser-contract).
