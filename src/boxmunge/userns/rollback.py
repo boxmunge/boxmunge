@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Rollback (D6): a migration in reverse, from a fresh inventory of the remapped daemon.
 
-Nothing is blocked during the soak, so the forward journal is not replayed:
-everything the remapped daemon holds now (projects, volumes, images created
-during the soak included) goes back. The order matters: with both daemons
+Nothing is blocked during the soak, so data recovery uses a fresh inventory:
+everything the remapped daemon holds now (volumes and images created during
+the soak included) goes back. Restart targets always come from the forward
+journal's pre-quiesce inventory. The order matters: with both daemons
 stopped, old-root volumes get their data back and every bind source is
 unshifted before the old daemon starts, because the old daemon drops a
 volume whose _data is missing and restarts restart-policy containers at
@@ -20,9 +21,11 @@ from pathlib import Path
 from boxmunge.docker_run import run as _run
 from boxmunge.cve.autofix_record import remap_patch_records
 from boxmunge.image_pins import remap_image_pins
+from boxmunge.log import log_file_only, log_warning
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import load_registered_projects
+from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.userns import offset as uo
 from boxmunge.userns.bringup import bring_up, left_down, quiesce, startable
 from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
@@ -32,7 +35,7 @@ from boxmunge.userns.images import (
     IMAGES_DIR, load_all, pull_approved, pull_left_down, remove_tars, save_all,
 )
 from boxmunge.userns.inventory import Inventory, outermost, take_containers, take_inventory
-from boxmunge.userns.marker import clear_marker, migration_in_progress, set_marker
+from boxmunge.userns.marker import SHIM, clear_marker, migration_in_progress, set_marker
 from boxmunge.userns.steps import report_back
 from boxmunge.userns.journal import (
     FORWARD, ROLLBACK, Journal, State, finish_hint, load_journal, save_journal, state,
@@ -50,6 +53,27 @@ COMPONENT = "userns-rollback"
 _PLATFORM = frozenset({"caddy", "system"})
 
 
+def _report_not_started(paths: BoxPaths, j: Journal) -> None:
+    """Report soak projects/services outside the forward restart targets."""
+    forward = Inventory.from_json(j.inventory)
+    rollback = Inventory.from_json(j.rollback_inventory)
+    running = {(c.compose_project, c.service or c.name)
+               for c in forward.containers if c.running}
+    projects = set(load_registered_projects(paths)) - {p for p, _ in running}
+    projects.update(c.compose_project for c in rollback.containers
+                    if c.running and (c.compose_project, c.service or c.name) not in running)
+    projects -= _PLATFORM | {""}
+    if not projects:
+        return
+    names = sorted(projects)
+    commands = "; ".join(redeploy_or_bare(paths, name) for name in names)
+    notice = (f"Not started (deployed after the migration began): {', '.join(names)}. "
+              f"Their data is restored. Start each with: {commands}")
+    print(notice)
+    with log_file_only(paths):
+        log_warning(COMPONENT, notice, paths)
+
+
 def _abort(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerControl,
            images_dir: Path, save: Save) -> Journal:
     """Before the switch nothing was carried: restart what was stopped. Also
@@ -58,8 +82,10 @@ def _abort(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCont
     inventory was taken, so only the services not running now are started, and
     never a project the health monitor stopped."""
     j.daemon_json = ensure_prior(paths, j.daemon_json, j.offset, daemon, j.daemon_json_owner)
-    bring_up(paths, Inventory.from_json(j.inventory), j, save, component=COMPONENT,
+    inv = Inventory.from_json(j.inventory)
+    bring_up(paths, inv, j, save, component=COMPONENT,
              prefix="abort", only_stopped=True)
+    _verify_running(paths, inv, j, "abort")
     remove_tars(images_dir)
     timers.restore(j.timers)
     clear_marker(paths)
@@ -67,6 +93,39 @@ def _abort(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCont
     save()
     report_back(paths, j, "abort", "userns migration abandoned before the switch", COMPONENT)
     return j
+
+
+def _verify_running(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) -> None:
+    """A successful compose call (or an earlier journalled `up`) is not proof
+    that the recorded services still run. Check the daemon before completing;
+    invalidate a stale `up` so another rollback attempt actually retries it."""
+    expected = [c for c in inv.containers if c.running]
+    current = take_containers(paths) if expected else []
+    running = {(c.compose_project, c.service) for c in current if c.running and c.service}
+    names = {c.name for c in current if c.running}
+    missing: dict[str, set[str]] = {}
+    for c in expected:
+        present = ((c.compose_project, c.service) in running if c.service else c.name in names)
+        if not present:
+            missing.setdefault(c.compose_project, set()).add(c.service or c.name)
+    failed = {k.split(":", 1)[1]: v for k, v in j.items.items()
+              if k.startswith(f"{prefix}:") and v.startswith("failed")}
+    for project, services in missing.items():
+        why = "services not running: " + ", ".join(sorted(services))
+        failed[project] = f"{failed[project]}; {why}" if project in failed else f"failed: {why}"
+        if project in inv.projects:
+            j.items[f"{prefix}:{project}"] = failed[project]
+    if failed:
+        details = "; ".join(f"{p}: {why}" for p, why in sorted(failed.items()))
+        logs = {c.name for c in current if c.compose_project in failed}
+        found = {(c.compose_project, c.service) for c in current}
+        logs.update(c.name for c in expected if c.compose_project in failed
+                    and (c.compose_project, c.service) not in found)
+        inspect = " ".join(f"Inspect `docker logs {name}`." for name in sorted(logs))
+        raise MigrationError(
+            f"rollback did not bring back every recorded service: {details}. {inspect} "
+            f"Fix the startup or smoke-test error, then re-run `{SHIM} userns-rollback`. "
+            "Project commands remain blocked while the migration marker is set.")
 
 
 def _verify_prior_store(j: Journal) -> None:
@@ -222,7 +281,7 @@ def _refuse(j: Journal | None) -> Journal:
 
 def _reverse(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerControl,
              rb_images: Path, save: Save) -> tuple[Inventory, dict[str, str]]:
-    """Back onto the old store; the rollback inventory and the bring-up's
+    """Back onto the old store; the forward inventory and the bring-up's
     results."""
     rinv, finv = Inventory.from_json(j.rollback_inventory), Inventory.from_json(j.inventory)
     old_root = Path(finv.root)
@@ -254,17 +313,18 @@ def _reverse(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCo
     if not j.reached("rb-rebuilt"):
         _soak_volumes(j, rinv, old_root, new_root, save)
         load_all(rinv.images, j, rb_images, save, prefix="rb-image")
-        pull_approved(paths, startable(paths, rinv), j, save, prefix="rb-image")
+        pull_approved(paths, startable(paths, finv), j, save, prefix="rb-image")
         moved = {i.id: j.image_map[i.id] for i in rinv.images if i.id in j.image_map}
         remap_image_pins(paths, rinv.projects, moved)
         remap_patch_records(paths, rinv.projects, moved)
         _leftovers(paths, j, save)
         j.phase = "rb-rebuilt"
         save()
-    results = bring_up(paths, rinv, j, save, component=COMPONENT, prefix="rb-project")
+    results = bring_up(paths, finv, j, save, component=COMPONENT, prefix="rb-project")
+    _verify_running(paths, finv, j, "rb-project")
     if new_root.is_dir() and not new_root.is_symlink():
         remove_docker_tree(new_root)
-    return rinv, results
+    return finv, results
 
 
 def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
@@ -272,6 +332,12 @@ def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
     """Undo an uncommitted or interrupted migration. Caller: root with upgrade.lock."""
     require_no_ui_state(paths)
     j = _refuse(load_journal(paths))
+    if not j.inventory or "containers" not in j.inventory:
+        raise MigrationError(
+            "cannot roll back: the journal has no forward inventory, so the services "
+            "running before quiesce cannot be determined. Restore an intact copy of this "
+            "migration's journal before re-running userns-rollback; do not use the current "
+            "daemon's running set as a substitute.")
     journal = j
 
     def save() -> None:
@@ -287,13 +353,13 @@ def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
             j.failed = None
             if aborting:
                 return _abort(paths, j, daemon, timers, images_dir, save)
-            rinv, results = _reverse(paths, j, daemon, timers, images_dir / "rollback", save)
+            inv, results = _reverse(paths, j, daemon, timers, images_dir / "rollback", save)
             remove_tars(images_dir)
             timers.restore(j.timers)
             clear_marker(paths)
             # After the timers and the marker: a slow registry keeps no
             # backup off and refuses no project command. Still under the locks.
-            pull_left_down(paths, left_down(paths, rinv), results, j, save,
+            pull_left_down(paths, left_down(paths, inv), results, j, save,
                            project_prefix="rb-project", prefix="rb-image")
             j.phase = "rolled-back"
             save()
@@ -308,4 +374,5 @@ def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
                    component=COMPONENT, priority=1)
             raise
     report_back(paths, j, "rb-project", "userns migration rolled back", COMPONENT)
+    _report_not_started(paths, j)
     return j

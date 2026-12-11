@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from boxmunge.compose import ComposeError
 from boxmunge.system_container import SystemContainerError
 from boxmunge.userns import inventory as inv_mod
+from boxmunge.userns import bringup as bu
 from boxmunge.userns import rollback as rb
 from boxmunge.userns import switch as sw
-from boxmunge.userns.inventory import Inventory, VolumeEntry
+from boxmunge.userns.inventory import ContainerEntry, Inventory, VolumeEntry
 from boxmunge.userns.journal import FORWARD, ROLLBACK, Journal, load_journal, save_journal
 from boxmunge.userns.preflight import Report
 from tests.integration.userns.dockerd import FakeTimers
@@ -113,6 +116,221 @@ def test_the_order_that_keeps_old_containers_safe(paths, remapped) -> None:
     j = load_journal(paths)
     assert j.phase == "rolled-back" and j.items["rb-volume:kept_v"] == "stayed"
     assert timers.calls[-1][0] == "restore"
+
+
+@pytest.fixture
+def restart_box(paths, remapped, monkeypatch):
+    """Real bring-up selection, with the daemon and compose execution stood in.
+    The remapped daemon has no running project from the forward inventory."""
+    def container(project, service, running=True):
+        name = f"{project}-{service}-1"
+        return ContainerEntry(name, name, project, service, "sha256:i", running,
+                              False, "", "", "", "")
+
+    j = load_journal(paths)
+    inv = Inventory.from_json(j.inventory)
+    inv.projects += ["idle"]
+    inv.containers = [container("shop", "web"), container("shop", "db"),
+                      container("shop", "worker", False), container("idle", "web", False),
+                      container("caddy", "caddy"), container("system", "system")]
+    j.inventory = inv.to_json()
+    save_journal(paths, j)
+    fresh = rb.take_inventory(paths)
+    fresh.projects += ["soak"]
+    fresh.containers = [replace(c, id=f"remapped-{c.id}", running=False)
+                        for c in inv.containers]
+    # A service started later must not become a rollback restart target.
+    fresh.containers += [container("shop", "later"), container("soak", "web")]
+    for project in inv.projects + ["soak"]:
+        paths.project_dir(project).mkdir(parents=True, exist_ok=True)
+        paths.project_manifest(project).write_text(f"project: {project}\n")
+    live, starts = [], []
+    faults = {"mode": None}
+
+    def platform(*args):
+        live[:] = [c for c in live if c.compose_project not in {"caddy", "system"}]
+        live.extend(c for c in inv.containers if c.compose_project in {"caddy", "system"})
+
+    def project(paths, name, services, component):
+        starts.append((name, list(services)))
+        if faults["mode"] == "error" and name == "shop":
+            raise bu.BringUpError("db failed to start")
+        for service in services:
+            # Container IDs and names change across a recreation: verify labels.
+            live.append(replace(container(name, service), id=f"restored-{name}-{service}",
+                                name=f"custom-{name}-{service}",
+                                running=not (service == "db" and faults["mode"] == "exited")))
+        if faults["mode"] == "smoke" and name == "shop":
+            raise bu.BringUpError("its smoke tests failed")
+
+    monkeypatch.setattr(rb, "bring_up", bu.bring_up)
+    monkeypatch.setattr(rb, "take_containers", lambda paths: list(live))
+    monkeypatch.setattr(bu, "_platform", platform)
+    monkeypatch.setattr(bu, "_project", project)
+    monkeypatch.setattr(bu, "_held_all", lambda paths, projects: ({}, {}))
+    monkeypatch.setattr(bu, "_changed_since_deploy", lambda *a: {})
+    monkeypatch.setattr(bu.docker_containers, "project_containers", lambda project: [
+        SimpleNamespace(service=c.service, running=c.running, oneoff=False)
+        for c in live if c.compose_project == project])
+    monkeypatch.setattr(rb, "ensure_prior", lambda *a: j.daemon_json)
+    return live, starts, faults
+
+
+@pytest.mark.parametrize("phase", ["switched", "rebuilt", "applied"])
+@pytest.mark.parametrize("later_running", [False, True])
+def test_rollback_restarts_only_forward_services_when_the_rebuild_started_nothing(
+        paths, remapped, restart_box, monkeypatch, phase, later_running):
+    _, starts, _ = restart_box
+    for c in rb.take_inventory(paths).containers:
+        c.running = c.running and later_running
+    pulls = []
+    monkeypatch.setattr(rb, "pull_approved", lambda paths, targets, *a, **kw: pulls.append(targets))
+    j = load_journal(paths)
+    j.phase = phase
+    save_journal(paths, j)
+    result = rb.rollback(paths, daemon=_Daemon(remapped[0]), timers=FakeTimers())
+    assert result.phase == "rolled-back"
+    assert starts == [("shop", ["db", "web"]), ("idle", [])]
+    assert pulls == [{"shop": ["db", "web"], "idle": []}]
+    assert "soak" not in {p for p, _ in starts}
+    assert "report rb-project" in remapped[0]
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("running", ["soak"]), ("registry", ["registered"]),
+    ("both", ["registered", "soak"]), ("service", ["shop"]), ("none", []),
+])
+def test_successful_rollback_reports_projects_it_did_not_restart(
+        paths, remapped, restart_box, monkeypatch, capsys, source, expected):
+    from boxmunge.commands import userns_cmd
+    from boxmunge.userns import daemon_ctl
+
+    fresh = rb.take_inventory(paths)
+    for c in fresh.containers:
+        c.running = ((source in {"running", "both"} and c.compose_project == "soak")
+                     or (source == "service" and c.service == "later"))
+    registered = {"shop"} | ({"registered"} if source in {"registry", "both"} else set())
+    monkeypatch.setattr(rb, "load_registered_projects", lambda p: registered)
+    monkeypatch.setattr(daemon_ctl, "SystemdDaemon", lambda: _Daemon(remapped[0]))
+    monkeypatch.setattr(daemon_ctl, "SystemdTimers", FakeTimers)
+    monkeypatch.setattr(userns_cmd, "os", SimpleNamespace(geteuid=lambda: 0))
+    monkeypatch.setattr(userns_cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setattr(userns_cmd, "require_upgrade_lock_held", lambda paths: None)
+    paths.logs.mkdir(parents=True, exist_ok=True)
+
+    # The CLI returns normally (exit 0) after verifying the forward services.
+    assert userns_cmd.cmd_userns(["rollback"]) is None
+    out = capsys.readouterr()
+    assert "Rolled back to the prior store." in out.out
+    assert load_journal(paths).phase == "rolled-back"
+    notices = [line for line in out.out.splitlines() if line.startswith("Not started (")]
+    records = ([json.loads(line) for line in paths.log_file.read_text().splitlines()]
+               if paths.log_file.exists() else [])
+    logged = [r for r in records if r["msg"].startswith("Not started (")]
+    if expected:
+        notice = (f"Not started (deployed after the migration began): {', '.join(expected)}. "
+                  "Their data is restored. Start each with: "
+                  + "; ".join(f"prod-deploy {name} --redeploy" for name in expected))
+        assert notices == [notice]
+        assert [r["msg"] for r in logged] == [notice]
+        assert logged[0]["component"] == "userns-rollback"
+        assert restart_box[1] == [("shop", ["db", "web"]), ("idle", [])]
+    else:
+        assert not notices and not logged
+        assert "Not started (" not in out.err
+
+
+@pytest.mark.parametrize("window", ["quiesced", "mid-switch"])
+def test_abort_still_restarts_the_forward_services(paths, remapped, restart_box,
+                                                  monkeypatch, window):
+    from boxmunge.userns.daemon_config import merged_daemon_json
+
+    _, starts, _ = restart_box
+    j = load_journal(paths)
+    j.phase = "quiesced"
+    save_journal(paths, j)
+    config = [j.daemon_json if window == "quiesced" else
+              merged_daemon_json(j.daemon_json.encode()).decode()]
+    monkeypatch.setattr(rb, "ensure_prior", sw.ensure_prior)
+    monkeypatch.setattr(sw, "read_daemon_json", lambda: config[0])
+    monkeypatch.setattr(sw, "write_daemon_json", lambda text, owner=None: config.__setitem__(0, text))
+    monkeypatch.setattr(sw, "daemon_answers", lambda: True)
+    monkeypatch.setattr(sw.uo, "recorded_offset", lambda paths: None)
+    monkeypatch.setattr(sw.uo, "remove_offset_record", lambda paths, offset: None)
+    assert rb.rollback(paths, daemon=_Daemon(remapped[0]), timers=FakeTimers()).phase == "rolled-back"
+    assert config == [j.daemon_json]
+    assert ("daemon stop" in remapped[0]) == (window == "mid-switch")
+    assert starts == [("shop", ["db", "web"]), ("idle", [])]
+    assert "quiesce" not in remapped[0]
+
+
+@pytest.mark.parametrize("phase", ["quiesced", "switched", "rebuilt"])
+@pytest.mark.parametrize("fault", ["error", "exited", "smoke"])
+def test_rollback_command_fails_loudly_and_can_resume_a_failed_service(
+        paths, remapped, restart_box, monkeypatch, capsys, phase, fault):
+    from boxmunge.commands import userns_cmd
+    from boxmunge.userns import daemon_ctl
+    from boxmunge.userns.marker import set_marker
+
+    _, starts, faults = restart_box
+    faults["mode"] = fault
+    j = load_journal(paths)
+    j.phase = phase
+    save_journal(paths, j)
+    set_marker(paths, "userns-migrate (to resume) or userns-rollback")
+    timers = FakeTimers()
+    monkeypatch.setattr(daemon_ctl, "SystemdDaemon", lambda: _Daemon(remapped[0]))
+    monkeypatch.setattr(daemon_ctl, "SystemdTimers", lambda: timers)
+    monkeypatch.setattr(userns_cmd, "os", SimpleNamespace(geteuid=lambda: 0))
+    monkeypatch.setattr(userns_cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setattr(userns_cmd, "require_upgrade_lock_held", lambda paths: None)
+    with pytest.raises(SystemExit) as error:
+        userns_cmd.cmd_userns(["rollback"])
+    assert error.value.code == 1
+    out = capsys.readouterr()
+    assert "Rolled back to the prior store" not in out.out
+    assert "shop" in out.err and ("db" in out.err if fault != "smoke" else "smoke" in out.err)
+    assert f"docker logs {'shop-db-1' if fault == 'error' else 'custom-shop-db'}" in out.err
+    assert "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback" in out.err
+    failed = load_journal(paths)
+    assert failed.phase == ("quiesced" if phase == "quiesced" else "rb-rebuilt")
+    assert failed.failed and failed.items[f"{'abort' if phase == 'quiesced' else 'rb-project'}:shop"].startswith("failed")
+    assert rb.migration_in_progress(paths) is not None
+    assert not any(call[0] == "restore" for call in timers.calls)
+    faults["mode"] = None
+    assert rb.rollback(paths, daemon=_Daemon(remapped[0]), timers=timers).phase == "rolled-back"
+    assert len([p for p, _ in starts if p == "shop"]) == 2
+    assert rb.migration_in_progress(paths) is None
+
+
+def test_a_recorded_platform_service_must_also_be_running(paths, remapped, restart_box,
+                                                         monkeypatch):
+    live, _, _ = restart_box
+    platform = bu._platform
+
+    def no_system(*args):
+        platform(*args)
+        live[:] = [c for c in live if c.compose_project != "system"]
+
+    monkeypatch.setattr(bu, "_platform", no_system)
+    with pytest.raises(rb.MigrationError, match="system: failed: services not running: system"):
+        rb.rollback(paths, daemon=_Daemon(remapped[0]), timers=FakeTimers())
+    monkeypatch.setattr(bu, "_platform", platform)
+    assert rb.rollback(paths, daemon=_Daemon(remapped[0]), timers=FakeTimers()).phase == "rolled-back"
+
+
+@pytest.mark.parametrize("direction, phase", [(FORWARD, "quiesced"), (FORWARD, "switched"),
+                                              (FORWARD, "rebuilt"), (ROLLBACK, "rb-rebuilt")])
+@pytest.mark.parametrize("inventory", [{}, {"projects": ["shop"]}])
+def test_old_journal_without_forward_inventory_refuses_before_touching_the_daemon(
+        paths, monkeypatch, direction, phase, inventory):
+    save_journal(paths, Journal(direction, phase, S, inventory=inventory))
+    monkeypatch.setattr(rb, "take_inventory", lambda *a: pytest.fail("guessed from daemon"))
+    monkeypatch.setattr(rb, "ensure_prior", lambda *a: pytest.fail("changed daemon"))
+    timers = FakeTimers()
+    with pytest.raises(rb.MigrationError, match="no forward inventory.*running before quiesce"):
+        rb.rollback(paths, daemon=_Daemon([]), timers=timers)
+    assert timers.calls == [] and load_journal(paths).phase == phase
 
 
 def test_each_rollback_phase_is_flushed_before_the_journal_records_it(
