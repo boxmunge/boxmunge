@@ -13,6 +13,11 @@ This script normalises every tar entry (mtime=0, uid=gid=0, uname=gname='',
 sorted alphabetically) and writes through a gzip stream with mtime=0.
 Two runs against the same source tree produce byte-identical archives.
 
+The box must never extract these mtimes: BuildKit's context sync skips a
+file whose size and mtime are unchanged, so same-size edits at mtime 0 would
+build stale content into an on-box image. Both on-box extractions (the
+upgrade shim's fetch_release and the self-extracting installer) use tar -m.
+
 Usage: build-bundle.py <output.tar.gz> <stage-dir> <archive-root-name>
 
 Example:

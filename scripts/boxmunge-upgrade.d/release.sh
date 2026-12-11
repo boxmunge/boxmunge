@@ -276,8 +276,13 @@ fetch_release() {
     fetch_signed_sums "$version" "$dir" "$mode" || return 1
     verify_listed "$dir" "$bundle" checksum || return 1
 
+    # -m: every extracted file gets the extraction time, not the bundle's
+    # normalised mtime 0 (scripts/build-bundle.py). BuildKit's context sync
+    # skips a file whose size and mtime match what it holds, so two releases'
+    # same-size edits, both at mtime 0, would build the older content into
+    # an on-box image.
     local out
-    out="$(tar xzf "$dir/$bundle" -C "$dir" 2>&1)" \
+    out="$(tar xzmf "$dir/$bundle" -C "$dir" 2>&1)" \
         || { fetch_failed bundle_extract "Failed to extract the verified bundle in $dir: $out"; return 1; }
 }
 

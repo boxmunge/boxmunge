@@ -56,8 +56,9 @@ TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
 
 echo "Extracting boxmunge..."
-# Decode the embedded payload and extract
-sed '1,/^__PAYLOAD__$/d' "$0" | base64 -d | tar xz -C "$TMPDIR"
+# Decode the embedded payload and extract, with the extraction time as every
+# file's mtime (-m; see fetch_release in the upgrade shim for why).
+sed '1,/^__PAYLOAD__$/d' "$0" | base64 -d | tar xzm -C "$TMPDIR"
 
 cd "$TMPDIR/boxmunge"
 bash install.sh "$@"
