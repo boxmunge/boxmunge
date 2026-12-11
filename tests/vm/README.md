@@ -33,6 +33,15 @@ strictly. The private key is deleted once the cloud-init ISO is built; the
 ISO (0600) and the known_hosts entries are removed by teardown. After boot
 the test also requires `cloud-init status` to be clean, not degraded.
 
+## Guest clock
+
+On a loaded Mac, the guest kernel's clocksource watchdog can judge the TSC
+unstable under hvf and fall back to the emulated HPET. The vCPUs then spin and
+the guest stops answering. To prevent this, cloud-init adds `tsc=reliable` to
+the kernel command line through a grub drop-in. After the first boot the
+harness reboots once and fails unless the guest reports `tsc` as its
+clocksource. Real boxes run on KVM and are not affected.
+
 ## Usage
 
 ```bash
