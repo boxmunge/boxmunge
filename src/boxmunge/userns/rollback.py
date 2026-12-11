@@ -27,7 +27,9 @@ from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.userns import offset as uo
-from boxmunge.userns.bringup import PlatformBringUpError, bring_up, left_down, quiesce, startable
+from boxmunge.userns.bringup import (
+    PlatformBringUpError, _held_all, bring_up, left_down, quiesce, startable,
+)
 from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
 from boxmunge.userns.durable import NotDurable, barrier
 from boxmunge.userns.engine import Save, project_locks, shift_journalled
@@ -63,6 +65,13 @@ def _report_not_started(paths: BoxPaths, j: Journal) -> None:
     projects.update(c.compose_project for c in rollback.containers
                     if c.running and (c.compose_project, c.service or c.name) not in running)
     projects -= _PLATFORM | {""} | _left_down_reasons(paths, forward, j, "rb-project").keys()
+    held, unreadable = _held_all(paths, sorted(projects))
+    for project, reason in sorted((held | unreadable).items()):
+        notice = f"left down: {project} ({reason})"
+        print(notice)
+        with log_file_only(paths):
+            log_warning(COMPONENT, notice, paths)
+    projects -= held.keys() | unreadable.keys()
     if not projects:
         return
     names = sorted(projects)
@@ -125,7 +134,7 @@ def _recovery_error(details: str, logs: set[str]) -> MigrationError:
     inspect = " ".join(f"Inspect `docker logs {name}`." for name in sorted(logs))
     return MigrationError(
         f"rollback did not bring back every recorded service: {details}. {inspect} "
-        "Free the port or fix the cause of the startup error. "
+        "Fix the cause of the startup error (a port already in use is the usual one). "
         "Project commands remain blocked while the migration marker is set. "
         f"Then re-run: {SHIM} userns-rollback")
 
