@@ -222,8 +222,10 @@ except OSError as e:
 st = os.fstat(fd)
 if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
     fatal(lock, "is not a plain regular file")
-if st.st_uid != os.geteuid():
-    fatal(lock, "is not root\x27s")
+if st.st_uid != os.geteuid():  # 0.13 pre-releases handed it to deploy
+    die(f"{lock} is not root\x27s (uid {st.st_uid} owns it); refusing to use it as root. "
+        f"Give it back to root as the supervisor, then re-run: "
+        f"sudo chown root:root {lock} && sudo chmod 0600 {lock}")
 os.set_blocking(fd, True)
 lock_fd = above_9(fd)
 

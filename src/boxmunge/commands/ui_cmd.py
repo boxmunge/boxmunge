@@ -49,12 +49,12 @@ def run(args, paths):
         parsed = parse_args("ui", args[1:], options={"--auth-host"})
         if not parsed.get("--auth-host"):
             usage_error("ui", "setup needs --auth-host auth.example.com")
-        from boxmunge.fileutil import exclusive_lock
+        from boxmunge.lock_file import root_lock
         from boxmunge.ui_config import check_setup_caller
         check_setup_caller(paths, parsed.get("--auth-host"))
         def waiting():
             print("Waiting for the running upgrade to finish...", flush=True)
-        with exclusive_lock(paths.upgrade_lock, on_wait=waiting):
+        with root_lock(paths, paths.upgrade_lock, on_wait=waiting):
             setup_locked(paths, parsed.get("--auth-host"))
     elif args[0] == "teardown":
         parsed = parse_args("ui", args[1:], flags={"--yes"})
@@ -65,17 +65,17 @@ def run(args, paths):
         if not parsed.has("--yes") and not confirm("ui teardown"):
             return
         from boxmunge.ui_teardown import teardown
-        from boxmunge.fileutil import exclusive_lock
-        with exclusive_lock(paths.upgrade_lock):
+        from boxmunge.lock_file import root_lock
+        with root_lock(paths, paths.upgrade_lock):
             teardown(paths)
         print("UI services and keys removed. The platform can now be downgraded after the usual checks.")
     elif args[:2] == ["auth-host", "set"]:
         parsed = parse_args("ui", args[2:], max_positional=1)
         if len(parsed.positional) != 1:
             usage_error("ui", "auth-host set needs one hostname")
-        from boxmunge.fileutil import exclusive_lock
+        from boxmunge.lock_file import root_lock
         from boxmunge.plugin_store import heal_installed, installed
-        with exclusive_lock(paths.upgrade_lock):
+        with root_lock(paths, paths.upgrade_lock):
             ui_config.set_auth_host(paths, parsed.positional[0])
             heal_installed(paths)  # re-renders the UI sites when plugins are registered
             if not installed(paths):

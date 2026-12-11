@@ -7,7 +7,8 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.app_keys import AppKeys
 from boxmunge.commands.argv import parse_args, usage_error
-from boxmunge.fileutil import exclusive_lock, project_lock
+from boxmunge.fileutil import project_lock
+from boxmunge.lock_file import root_lock
 from boxmunge.manifest import load_manifest
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_host import systemctl
@@ -31,7 +32,7 @@ def run_app_keys(args, paths):
         return
     if args and args[0] == "remove":
         parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1)
-        with exclusive_lock(paths.upgrade_lock):
+        with root_lock(paths, paths.upgrade_lock):
             AppKeys(paths).remove(parsed.positional[0])
         print("App signing key, verification files and socket removed. Remove admin from the manifest and redeploy before downgrading.")
         return
@@ -58,7 +59,7 @@ def run_app_keys(args, paths):
         if ids is None:
             raise ValueError("The admin service has no recorded numeric user. Supply --uid UID --gid GID matching its service user, then redeploy.")
         uid, gid = ids
-    with exclusive_lock(paths.upgrade_lock):
+    with root_lock(paths, paths.upgrade_lock):
         AppKeys(paths).provision(project, uid, gid, offset, rotate=args[0] == "rotate")
         systemctl("enable", "--now", "boxmunge-app-admin.service")
         systemctl("enable", "--now", "boxmunge-apid-worker.socket")

@@ -9,7 +9,8 @@ To rule out deadlock, a process only ever acquires them in this order
 (outermost first) and releases them in reverse:
 
 1. ``upgrade-root/upgrade.lock``: one platform upgrade at a time (upgrade
-   shim, ``auto-update``, ``check-probation``).
+   shim, ``auto-update``, ``check-probation``, and the supervisor's plugin
+   and UI commands). Root's alone (lock_file.root_lock).
 2. ``upgrade-root/container-update.lock``: one ``container-update`` run at
    a time. Root's alone (lock_file.open_root_lock), as only root runs it.
 3. ``state/<project>.lock`` (``project_lock``): every mutation of one
@@ -446,6 +447,8 @@ def exclusive_lock(lock_path: Path, on_wait: Callable[[], None] | None = None) -
     For short critical sections only (a small file's read-modify-write),
     so waiting is preferable to failing with "try again". `on_wait` is
     called once, before blocking, only when the lock is already held.
+    A shared lock file, which deploy may also take: a root-only lock (one in
+    upgrade-root/) is refused, and is taken with lock_file.root_lock.
     """
     with LockFile(lock_path) as lock:
         if on_wait is None or not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):

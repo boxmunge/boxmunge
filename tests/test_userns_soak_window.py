@@ -144,11 +144,11 @@ def test_a_larger_backwards_clock_step_restarts_coverage(paths, box):
 def test_the_tick_reads_the_clock_under_the_ledger_lock(paths, box, monkeypatch):
     from contextlib import contextmanager
     events = []
-    real_lock = ledger.exclusive_lock
+    real_lock = ledger.root_lock
 
     @contextmanager
-    def lock(path):
-        with real_lock(path):
+    def lock(box, path):
+        with real_lock(box, path):
             events.append("locked")
             yield
         events.append("unlocked")
@@ -159,7 +159,7 @@ def test_the_tick_reads_the_clock_under_the_ledger_lock(paths, box, monkeypatch)
             events.append("clock")
             return APPLIED + TICK
 
-    monkeypatch.setattr(ledger, "exclusive_lock", lock)
+    monkeypatch.setattr(ledger, "root_lock", lock)
     monkeypatch.setattr(ledger, "datetime", Clock)
     ledger.record_tick(paths, [])
     assert events == ["locked", "clock", "unlocked"]

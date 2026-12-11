@@ -5,7 +5,7 @@ import os
 import sys
 
 from boxmunge.commands.argv import parse_args, usage_error
-from boxmunge.fileutil import exclusive_lock
+from boxmunge.lock_file import root_lock
 from boxmunge.paths import BoxPaths
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import PluginManager
@@ -43,7 +43,7 @@ def run(args, paths):
         require_stable_platform(paths)
     # Same root-only lock as the upgrade shim: no unit/network change can
     # race a slot swap or a user-namespace migration.
-    with exclusive_lock(paths.upgrade_lock):
+    with root_lock(paths, paths.upgrade_lock):
         if sub == "install":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
                 options={"--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib", "--operate", "--observe"},

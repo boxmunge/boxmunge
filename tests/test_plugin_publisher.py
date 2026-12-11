@@ -230,7 +230,7 @@ def test_the_install_command_refuses_an_unbindable_pin_before_any_setup(paths, m
     import os as real_os
     from types import SimpleNamespace as NS
     monkeypatch.setattr(plugin_cmd, "os", NS(**{**vars(real_os), "geteuid": lambda: 0}))
-    monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a: nullcontext())
+    monkeypatch.setattr(plugin_cmd, "root_lock", lambda *a: nullcontext())
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a: pytest.fail("install was reached"))
     monkeypatch.setattr("boxmunge.ui_config.setup", lambda *a: pytest.fail("auth host was set up"))
     with pytest.raises(ValueError, match="PUBLISHING.md"):

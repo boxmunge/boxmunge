@@ -85,10 +85,10 @@ def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkey
 
 def test_non_root_setup_refuses_before_waiting_on_the_upgrade_lock(paths, monkeypatch):
     from boxmunge.commands import ui_cmd
-    from boxmunge import fileutil
+    from boxmunge import lock_file
     from boxmunge.state import StateError
     monkeypatch.setattr(ui_cmd.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(fileutil, "exclusive_lock", lambda path: pytest.fail(f"took {path}"))
+    monkeypatch.setattr(lock_file, "root_lock", lambda paths, path, **kw: pytest.fail(f"took {path}"))
     with pytest.raises(StateError, match="needs the supervisor account"):
         ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
 
@@ -96,16 +96,16 @@ def test_non_root_setup_refuses_before_waiting_on_the_upgrade_lock(paths, monkey
 def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monkeypatch, capsys):
     ready_box(paths, monkeypatch)
     from boxmunge.commands import ui_cmd
-    from boxmunge import fileutil
+    from boxmunge import lock_file
     from boxmunge.plugin_store import require_stable_platform
     from boxmunge.upgrade_state import write_probation
     attempted, calls = threading.Event(), []
-    real_lock = fileutil.exclusive_lock
+    real_lock = lock_file.root_lock
     @contextmanager
-    def observed_lock(path, on_wait=None):
+    def observed_lock(box, path, on_wait=None):
         if path == paths.upgrade_lock:
             attempted.set()
-        with real_lock(path, on_wait=on_wait):
+        with real_lock(box, path, on_wait=on_wait):
             yield
     def setup(*args):
         require_stable_platform(paths)
@@ -115,8 +115,8 @@ def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monk
     monkeypatch.setattr(ui_cmd.ui_config, 'setup', setup)
     monkeypatch.setattr('boxmunge.plugin_host.systemctl', lambda *a: calls.append(a))
     with ThreadPoolExecutor(max_workers=1) as pool:
-        with real_lock(paths.upgrade_lock):
-            monkeypatch.setattr(fileutil, 'exclusive_lock', observed_lock)
+        with real_lock(paths, paths.upgrade_lock):
+            monkeypatch.setattr(lock_file, 'root_lock', observed_lock)
             request = pool.submit(ui_cmd.run, ['setup', '--auth-host', 'auth.example.com'], paths)
             try:
                 assert attempted.wait(1), 'setup did not acquire upgrade.lock'
