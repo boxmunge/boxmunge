@@ -54,6 +54,14 @@ def test_a_socket_still_wrong_after_restart_is_an_error_naming_path_owner_and_re
     assert f"journalctl -u boxmunge-apid@{UID}.socket" in text
 
 
+def test_a_socket_missing_after_restart_is_an_error(paths, monkeypatch):
+    # enable --now and the restart both succeeded, so systemd must have made
+    # the socket; its absence is a broken unit, never a healed plugin.
+    Sockets(monkeypatch, owner=None, chown_works=False)
+    with pytest.raises(ValueError, match=r"owned by nobody \(missing\)"):
+        _backend(paths)._settle_api_socket(UID)
+
+
 class SocketBackend(Backend):
     def activate(self, name, entry, entries):
         super().activate(name, entry, entries)
