@@ -138,9 +138,9 @@ def test_nightly_refreshes_stale_id_only_for_the_approved_local_image(
     expected = CONFIG if local_id == CONFIG else old_id
     assert ledger.services["db"].image_id == expected
     assert ledger.services["db"].approved == entry.approved
-    if expected != old_id:
+    if old_id is not None and expected != old_id:
         _assert_refresh(paths, old_id=old_id)
-    else:
+    else:  # unchanged, or a first recording: not a refresh, so no line
         assert _refreshes(paths) == []
 
 
