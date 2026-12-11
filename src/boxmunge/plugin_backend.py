@@ -34,6 +34,17 @@ class ImageCheckError(RuntimeError):
     """Docker could not say whether an image is in this box's store."""
 
 
+API_SOCKET_ROOT = "/run/boxmunge/plugins"
+
+
+def _socket_owner(path):
+    """Owner UID of the socket itself (never a link's target), None if absent."""
+    try:
+        return os.lstat(path).st_uid
+    except FileNotFoundError:
+        return None
+
+
 class DockerPluginBackend:
     artifact = staticmethod(inspect)
 
@@ -222,9 +233,27 @@ class DockerPluginBackend:
         token = self._refresh_gate(entries)
         systemctl("enable", "--now", "boxmunge-apid-gate.socket")
         systemctl("enable", "--now", f"boxmunge-apid@{self.offset + entry['uid']}.socket")
+        self._settle_api_socket(self.offset + entry["uid"])
         docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "up", "-d", "--pull", "never")
         ingress(self.paths, self.auth_host, entries, token)
         self.refresh(name, entry)
+
+    def _settle_api_socket(self, host_uid):
+        """The socket unit hands api.sock to the plugin UID only in its
+        ExecStartPost, which an already-running unit never repeats. If the
+        owner is wrong, restart the unit (service first) so it runs again,
+        then verify; never report a socket that is still wrong as healed."""
+        path = f"{API_SOCKET_ROOT}/{host_uid}/api.sock"
+        if _socket_owner(path) == host_uid:
+            return
+        unit = f"boxmunge-apid@{host_uid}"
+        systemctl("stop", unit + ".service")
+        systemctl("restart", unit + ".socket")
+        owner = _socket_owner(path)
+        if owner != host_uid:
+            raise ValueError(f"The plugin API socket {path} is owned by {'nobody (missing)' if owner is None else f'UID {owner}'}, "
+                             f"not UID {host_uid}, even after restarting {unit}.socket. "
+                             f"Inspect systemctl status {unit}.socket and journalctl -u {unit}.socket over SSH")
 
     def _refresh_gate(self, entries):
         token = gate_runtime(self.paths, self.auth_host, entries, self.offset)
