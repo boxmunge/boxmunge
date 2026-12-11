@@ -30,7 +30,9 @@ from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.log import log_error
 from boxmunge.notify import notify
 from boxmunge.userns import offset
-from boxmunge.userns.journal import JournalError, State, finish_hint, load_journal, state
+from boxmunge.userns.journal import (
+    JournalError, State, finish_hint, interrupted_remedy, load_journal, state,
+)
 from boxmunge.userns.offset import RemapError, remap_offset
 
 if TYPE_CHECKING:
@@ -98,8 +100,7 @@ def _journal_check(paths: BoxPaths, now: datetime) -> HealthCheck | None:
                            f"{j.phase}; projects are on the maintenance page until it ends")
     if at is State.COMMITTING:
         return HealthCheck(NAME, "error", finish_hint(j, f"{_SHIM} "))
-    finish = (f"Resume: {_SHIM} userns-migrate, or roll back: {_SHIM} userns-rollback"
-              if at is State.MIGRATING else f"Finish it: {_SHIM} userns-rollback")
+    finish = interrupted_remedy(f"{_SHIM} ", rollback=at is State.ROLLING_BACK)
     return HealthCheck(NAME, "error",
                        f"the userns {j.direction} migration was interrupted at {j.phase}"
                        + (f" ({j.failed})" if j.failed else "") + f". {finish}")

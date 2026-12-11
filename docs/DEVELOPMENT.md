@@ -272,6 +272,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | Module | Functions | Reads | Under |
 |---|---|---|---|
 | `userns/orphans.py` | `_checked_archive` | retained orphan volume archives, opened no-follow as regular single-link files and checked for owner, mode and recorded size before tar verification | root-only `upgrade-root/userns-orphans/` |
+| `readiness.py` | `_userns` | the public `userns-migrating` marker (opened no-follow as a regular file, at most 256 bytes), and the migration journal only when the caller can read the private `upgrade-root/`, through `load_journal`'s owner and mode checks | `state/` marker; root-only `upgrade-root/` |
 | `state.py` | `read_state` | any JSON state record its callers name (deploy, health, paused and more) | `state/` |
 | `project_registry.py` | `_read_text` | `projects.txt`, the registry. Cap: 1 MiB (`REGISTRY_LIMIT_BYTES`) | `state/` |
 | `blocked_update.py` | `read_blocked_state` | `platform-updates.json` | `state/` |
