@@ -15,6 +15,15 @@ __HOST_KEY_CONFIG__
 # (crowdsec_offline.py).
 __OFFLINE_CROWDSEC_CONFIG__
 
+# Keep the guest on the TSC clocksource (vm_guest_access.pin_tsc_clocksource
+# reboots once so this takes effect). Under QEMU/hvf on a loaded Mac the
+# kernel's clocksource watchdog can judge the TSC unstable and fall back to the
+# emulated HPET, which leaves the vCPUs spinning and the guest unreachable
+# (seen 2026-12-11). Real boxes run on KVM and are not affected.
+# bootcmd, not write_files/runcmd: the offline CrowdSec block owns those keys.
+bootcmd:
+  - [cloud-init-per, once, vm-test-tsc, sh, -c, "echo 'GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT tsc=reliable\"' > /etc/default/grub.d/90-vm-test-tsc.cfg && update-grub"]
+
 # Do NOT run package_update — init-host.sh does its own apt update
 # and the two would race for the apt lock.
 package_update: false

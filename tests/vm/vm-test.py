@@ -29,6 +29,7 @@ import crowdsec_offline
 from vm_guest_access import (
     KNOWN_HOSTS,
     check_cloud_init,
+    pin_tsc_clocksource,
     check_guest_egress as _check_internet_egress,
     cloud_init_host_key_block,
     forget_host_keys,
@@ -374,6 +375,7 @@ def cmd_boot():
         print("Waiting for SSH...")
         wait_for_ssh(PORTS["ssh_initial"])
         verify_target_is_debian(PORTS["ssh_initial"])
+        pin_tsc_clocksource(ssh_run, PORTS["ssh_initial"], wait_for_ssh)
     except RuntimeError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         cleanup_vm()
@@ -857,6 +859,7 @@ def cmd_run():
         step_pass("VM booted and verified as Debian")
         check_cloud_init(ssh_run, PORTS["ssh_initial"])
         step_pass("cloud-init finished cleanly")
+        pin_tsc_clocksource(ssh_run, PORTS["ssh_initial"], wait_for_ssh)
         check_guest_egress(ssh_run, PORTS["ssh_initial"])
         step_pass("VM resolves and reaches the internet")
 

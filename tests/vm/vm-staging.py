@@ -367,6 +367,7 @@ def boot() -> None:
     vm.launch_qemu()
     vm.wait_for_ssh(vm.PORTS["ssh_initial"])  # raises with ssh's last error
     vm.verify_target_is_debian(vm.PORTS["ssh_initial"])
+    vm.pin_tsc_clocksource(vm.ssh_run, vm.PORTS["ssh_initial"], vm.wait_for_ssh)
     vm.step_pass("VM booted and verified as Debian")
 
 
