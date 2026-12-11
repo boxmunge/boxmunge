@@ -95,17 +95,24 @@ def running_faults(paths: BoxPaths, journal: Journal) -> list[str]:
     except (ComposeResolveError, DockerError, OSError, ValueError, TypeError, KeyError) as exc:
         bad.append(f"cannot verify migration-time running services: {exc}")
     try:
-        result = subprocess.run(["systemctl", "is-enabled", "--quiet", "crowdsec.service"],
+        result = subprocess.run(["systemctl", "is-enabled", "crowdsec.service"],
                                 capture_output=True, text=True, check=False, timeout=10)
-        # A negative answer is safe only when systemctl completed the query.
-        # Other exits or diagnostics must hold the irreversible commit.
-        if result.returncode not in (0, 1) or (result.returncode and result.stderr.strip()):
+        lines = result.stdout.splitlines()
+        state = lines[0].strip() if lines else ""
+        # Only explicit owner choices may waive CrowdSec. Other unit states
+        # and inconsistent query results must hold the irreversible commit.
+        expected_exit = {"enabled": 0, "enabled-runtime": 0, "disabled": 1, "masked": 1}
+        if result.stderr.strip() or result.returncode != expected_exit.get(state):
             bad.append("cannot determine whether crowdsec.service is enabled: "
-                       f"systemctl is-enabled exited {result.returncode}: {result.stderr.strip()}")
-        elif result.returncode == 0:
+                       f"systemctl is-enabled returned state {state!r} "
+                       f"(exit {result.returncode}): {result.stderr.strip()}")
+        elif state in ("enabled", "enabled-runtime"):
             result = subprocess.run(["systemctl", "is-active", "--quiet", "crowdsec.service"],
                                     capture_output=True, text=True, check=False, timeout=10)
-            if result.returncode != 0:
+            if result.stderr.strip() or result.returncode not in (0, 3):
+                bad.append("cannot verify crowdsec.service state: "
+                           f"systemctl is-active exited {result.returncode}: {result.stderr.strip()}")
+            elif result.returncode != 0:
                 bad.append("crowdsec.service not running")
     except (OSError, subprocess.SubprocessError) as exc:
         bad.append(f"cannot verify crowdsec.service state: {exc}")
