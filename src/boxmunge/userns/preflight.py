@@ -192,6 +192,8 @@ def _notes(paths: BoxPaths, inv: Inventory, r: Report, *, forward: bool) -> None
                    f"({carried // 10**6} MB of images, "
                    f"{r.files} files to shift, two daemon restarts, {len(inv.projects)} project "
                    f"starts and smokes)")
+    r.notes.append("during the daemon switch every container, including Caddy, stops; sites "
+                   "will be unreachable (connections refused) for about this window per site")
 
 
 def preflight(paths: BoxPaths, inv: Inventory, *, direction: str, offset: int,

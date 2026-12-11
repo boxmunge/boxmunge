@@ -90,6 +90,28 @@ def test_a_clean_run_goes_through_every_phase(paths, box) -> None:
     assert calls.index("_prepare") < calls.index("quiesce")
 
 
+def test_running_baseline_is_journaled_before_stop_and_survives_resume(paths, box, monkeypatch):
+    from copy import deepcopy
+    from boxmunge.userns.inventory import ContainerEntry
+    inv = Inventory("overlay2", "", "/var/lib/docker", "29.9", projects=["shop"], containers=[
+        ContainerEntry("db-id", "shop-db", "shop", "db", "sha256:db", True, False, "", "", "", ""),
+        ContainerEntry("web-id", "shop-web", "shop", "web", "sha256:web", False, False, "", "", "", "")])
+    monkeypatch.setattr(en, "take_inventory", lambda paths: deepcopy(inv))
+    def stop(inventory):
+        # This is the root-only durable journal, already saved before quiesce.
+        assert [(c["service"], c["running"]) for c in load_journal(paths).inventory["containers"]] == [
+            ("db", True), ("web", False)]
+        inv.containers[0].running = False
+        raise RuntimeError("power cut during stop")
+    monkeypatch.setattr(en, "quiesce", stop)
+    with pytest.raises(RuntimeError, match="power cut"):
+        _migrate(paths)
+    monkeypatch.setattr(en, "quiesce", lambda inv: None)
+    _migrate(paths)
+    assert [(c["service"], c["running"]) for c in load_journal(paths).inventory["containers"]] == [
+        ("db", True), ("web", False)]
+
+
 @pytest.mark.parametrize("step", STEPS)
 def test_resume_after_a_crash_in_each_step(paths, box, step) -> None:
     calls, crash = box

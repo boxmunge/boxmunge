@@ -110,7 +110,7 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
         try:
             result = _check_project(name, paths, read_only, tick)
             worst = max(worst, result)
-            if result >= 2:  # a warning is no reason to restart the userns soak's 24 hours
+            if result >= 2:  # finish_tick also checks services that must stay running
                 soak_bad.append(f"{name}: status {result}")
         except Exception as e:  # noqa: BLE001 -- reported, never swallowed: the fleet goes on
             report_project_failure("check-all", name, e, paths)

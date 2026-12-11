@@ -163,4 +163,7 @@ else
     if [[ "${#changed[@]}" -gt 0 ]]; then
         systemctl restart "${changed[@]}"
     fi
+    # A previously stopped timer may be enabled after its boot deadline.
+    # Health is safe to repeat; other timer jobs are left to their schedules.
+    systemctl start --no-block boxmunge-health.service
 fi

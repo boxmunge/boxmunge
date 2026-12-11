@@ -96,6 +96,15 @@ class SystemdTimers:
             result = _systemctl("enable", "--now", *enabled)
             if result.returncode != 0:
                 raise ControlError(f"re-enabling timers {enabled} failed: {result.stderr.strip()}")
+            if "boxmunge-health.timer" in enabled:
+                # Health is safe to repeat; do not replay backups, updates or
+                # commits. Queue it: restore runs under the migration locks,
+                # and a oneshot check must not hold up their release. The
+                # migration's final check-all also ticks after those locks.
+                result = _systemctl("start", "--no-block", "boxmunge-health.service")
+                if result.returncode != 0:
+                    raise ControlError(f"starting boxmunge-health.service failed: "
+                                       f"{result.stderr.strip()}")
 
     def restart_enabled(self) -> tuple[list[str], list[str]]:
         """Restart every enabled boxmunge timer and the job runner's path
@@ -110,4 +119,9 @@ class SystemdTimers:
             if result.returncode != 0:
                 raise ControlError(f"systemctl restart {' '.join(enabled)} failed: "
                                    f"{result.stderr.strip()}")
+            if "boxmunge-health.timer" in enabled:
+                result = _systemctl("start", "--no-block", "boxmunge-health.service")
+                if result.returncode != 0:
+                    raise ControlError(f"starting boxmunge-health.service failed: "
+                                       f"{result.stderr.strip()}")
         return enabled, disabled

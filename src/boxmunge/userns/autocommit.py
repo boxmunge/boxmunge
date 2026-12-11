@@ -12,6 +12,7 @@ from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError
 from boxmunge.log import log_error, log_operation
 from boxmunge.notify import notify
+from boxmunge.userns import soak_ledger
 from boxmunge.userns.commit import SOAK, commit
 from boxmunge.userns.durable import NotDurable
 from boxmunge.userns.images import ImageError
@@ -75,9 +76,11 @@ def deferred(paths) -> bool:
 def blocked_reason(paths, journal, now: datetime) -> str | None:
     if deferred(paths):
         return "an upgrade probation or interrupted upgrade/rollback is open"
-    reason = ledger_reason(paths, journal.applied_at, now)
+    reason = ledger_reason(paths, journal.applied_at, now, require_coverage=False)
     if reason:
         return reason
+    if now < soak_ledger.commit_due(paths, journal.applied_at, timestamp(journal.applied_at)):
+        return None
     return journal.items.get(BLOCKED_ITEM)
 
 
@@ -130,9 +133,15 @@ def _run(paths, now: datetime) -> int:
     # A commit that stopped part-way has deleted part of the old root, so
     # there is no rollback left to protect: resume it without the coverage.
     reason = (None if state(journal) is State.COMMITTING
-              else ledger_reason(paths, journal.applied_at, now))
+              else ledger_reason(paths, journal.applied_at, now, require_coverage=False))
+    if not reason and state(journal) is State.APPLIED:
+        if now < soak_ledger.commit_due(paths, journal.applied_at, applied):
+            return 0
     if not reason:
         reason = "; ".join(fresh_health(paths))
+    if not reason:
+        from boxmunge.userns.soak_faults import running_faults
+        reason = "; ".join(running_faults(paths, journal))
     if reason:
         _blocked(paths, reason, now)
         return 0

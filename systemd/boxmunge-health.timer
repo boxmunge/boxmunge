@@ -3,6 +3,8 @@ Description=boxmunge health check timer
 
 [Timer]
 OnBootSec=2min
+# Re-arm after migration or an upgrade restarts the timer after boot.
+OnActiveSec=2min
 OnUnitActiveSec=5min
 Persistent=true
 

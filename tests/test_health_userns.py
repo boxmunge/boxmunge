@@ -335,3 +335,21 @@ def test_soak_status_shows_the_later_time_after_coverage_restarted(paths, monkey
     check = hc.check_docker_userns(paths, now=T0 + timedelta(hours=47))
     assert check.status == "ok"
     assert f"soaking until {(restarted + timedelta(hours=48)).isoformat()}" in check.detail
+
+
+@pytest.mark.parametrize("fault", ["pgapp/db restarting", "pgapp/db health unhealthy", "crowdsec.service not running"])
+def test_health_explains_clock_reset_without_turning_recovery_into_a_fault(paths, monkeypatch, fault):
+    from boxmunge.userns import soak_ledger as ledger
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+    remap_box(paths, monkeypatch)
+    _caddyfile(paths)
+    _as_root(monkeypatch)
+    save_journal(paths, Journal(FORWARD, "applied", S, applied_at=T0.isoformat()))
+    ledger.record_tick(paths, [], now=T0)
+    reset = T0 + timedelta(minutes=5)
+    ledger.record_tick(paths, [fault], now=reset)
+    ledger.record_tick(paths, [], now=reset + timedelta(minutes=5))
+    check = hc.check_docker_userns(paths, now=reset + timedelta(minutes=5))
+    assert check.status == "ok"
+    assert f"userns soak clock reset at {reset.isoformat()} because {fault}" in check.detail
+    assert f"soaking until {(reset + ledger.COVERAGE).isoformat()}" in check.detail

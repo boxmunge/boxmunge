@@ -172,6 +172,9 @@ def test_bridge_howto_required_migration_preparation(tmp_path, capsys, as_json, 
     else:
         assert f"[{kind}] Docker user-namespace remapping" in out
         text = out
+    if state in ("local", "remote", "stopped"):
+        from boxmunge.userns.upgrade_notice import OUTAGE
+        assert OUTAGE in text
     if state == "remapped":
         assert "already remapped" in text
         assert "estimated downtime" not in text and "type exactly YES" not in text
@@ -185,7 +188,7 @@ def test_bridge_howto_required_migration_preparation(tmp_path, capsys, as_json, 
     else:
         assert "during this upgrade, before the release swap" in text
         assert ("estimated downtime as a range, on top of the usual restart (measured on "
-                "a small test box: about 95-180 s)") in text and "per site" not in text
+                "a small test box: about 95-180 s)") in text
         assert "three times" in text and "orphan volume archives" in text
         assert "10% headroom" in text
         if state == "local":

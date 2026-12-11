@@ -51,11 +51,22 @@ def write_private(paths, name: str, doc: dict) -> None:
                        mode=0o600, owner=(os.geteuid(), os.getegid()), refuse_link=True)
 
 
-def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
+def _last_reset(doc: dict) -> dict | None:
+    reset = doc.get("last_reset")  # optional in records written before reset reporting
+    if reset is not None:
+        if (not isinstance(reset, dict) or set(reset) != {"at", "what"}
+                or not isinstance(reset["what"], list) or not reset["what"]
+                or not all(isinstance(w, str) and w for w in reset["what"])
+                or timestamp(reset["at"]) != timestamp(doc["first_tick"])):
+            raise ValueError("last_reset is malformed or inconsistent")
+    return reset
+
+
+def ledger_reason(paths, applied_at: str, now: datetime, *, require_coverage: bool = True) -> str | None:
     """Why coverage is insufficient, or None. All uncertain records fail closed."""
     try:
         doc = read_private(paths, LEDGER)
-        if set(doc) != {"version", "applied_at", "first_tick", "last_tick", "max_gap_s", "last_bad"}:
+        if set(doc) - {"last_reset"} != {"version", "applied_at", "first_tick", "last_tick", "max_gap_s", "last_bad"}:
             raise ValueError("unexpected or missing fields")
         if doc["applied_at"] != applied_at:
             raise ValueError("record belongs to another migration")
@@ -70,6 +81,7 @@ def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
             raise ValueError("record timestamps are inconsistent")
         if now - last > timedelta(minutes=15):
             raise ValueError("last tick is older than 15 minutes")
+        _last_reset(doc)
         bad = doc["last_bad"]
         if bad is not None:
             if (not isinstance(bad, dict) or set(bad) != {"at", "what"}
@@ -81,9 +93,9 @@ def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
                 raise ValueError("last_bad timestamp is inconsistent")
             if now - when <= timedelta(hours=24):
                 return "unhealthy within the last 24 hours: " + "; ".join(bad["what"])
-        if now - first < COVERAGE:
+        if require_coverage and now - first < COVERAGE:
             return (f"the health record covers only since {first.isoformat()} (it began late or "
-                    f"restarted after a gap of over an hour); automatic commit waits for 48 hours "
+                    f"restarted after a fault, coverage gap or clock change); automatic commit waits for 48 hours "
                     f"of continuous coverage, until {(first + COVERAGE).isoformat()}. To commit "
                     f"sooner, check health and run: {MANUAL_COMMIT}")
     except (OSError, JournalError, ValueError, TypeError, KeyError) as exc:
@@ -109,6 +121,20 @@ def commit_due(paths, applied_at: str, applied: datetime) -> datetime:
     from boxmunge.userns.commit import SOAK
     started = coverage_start(paths, applied_at)
     return applied + SOAK if started is None else max(applied + SOAK, started + SOAK)
+
+
+def reset_detail(paths, applied_at: str) -> str:
+    """The latest reset remains visible through recovery, without a health fault loop."""
+    try:
+        doc = read_private(paths, LEDGER)
+    except FileNotFoundError:
+        return ""
+    if doc.get("applied_at") != applied_at:
+        return ""
+    reset = _last_reset(doc)
+    if reset is None:
+        return ""
+    return f"userns soak clock reset at {timestamp(reset['at']).isoformat()} because " + "; ".join(reset["what"])
 
 
 def record_tick(paths, what: list[str], *, now: datetime | None = None) -> None:
@@ -139,6 +165,9 @@ def record_tick(paths, what: list[str], *, now: datetime | None = None) -> None:
                 # Unobserved time, or a clock that moved backwards: coverage
                 # restarts now rather than blocking for ever.
                 doc["first_tick"], doc["max_gap_s"] = now.isoformat(), 0
+                why = ("clock moved backwards" if gap < timedelta(0)
+                       else f"health coverage gap of {gap.total_seconds():.0f} seconds")
+                doc["last_reset"] = {"at": now.isoformat(), "what": [why]}
                 bad = doc.get("last_bad")
                 if isinstance(bad, dict) and timestamp(bad.get("at")) > now:
                     bad["at"] = now.isoformat()
@@ -147,6 +176,8 @@ def record_tick(paths, what: list[str], *, now: datetime | None = None) -> None:
             doc["last_tick"] = now.isoformat()
         if what:
             doc["last_bad"] = {"at": now.isoformat(), "what": what}
+            doc["first_tick"], doc["max_gap_s"] = now.isoformat(), 0
+            doc["last_reset"] = {"at": now.isoformat(), "what": what}
         write_private(paths, LEDGER, doc)
 
 
@@ -156,7 +187,9 @@ def finish_tick(paths, result: int, failed: list[str]) -> None:
     if state(journal) not in (State.APPLIED, State.COMMITTING):
         return
     from boxmunge.userns.autocommit import fresh_health
+    from boxmunge.userns.soak_faults import running_faults
     bad = fresh_health(paths)
+    bad.extend(running_faults(paths, journal))
     if result:
         bad.append("check-all: " + (", ".join(failed) if failed else f"status {result}"))
     record_tick(paths, bad)

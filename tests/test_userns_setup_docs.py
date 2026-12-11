@@ -35,3 +35,12 @@ def test_operations_and_upgrading_explain_required_remapping_and_automatic_commi
     assert 'boxmunge-userns-commit.timer' in operations
     assert 'userns-soak.json' in operations
     assert 'wait until the migration is committed' in operations
+
+
+def test_upgrade_note_and_typed_prompt_share_the_outage_sentence():
+    import json
+    from pathlib import Path
+    from boxmunge.userns.upgrade_notice import OUTAGE
+    note = json.loads(Path('upgrade-notes/0.13.0/0.13.0-required-userns.json').read_text())
+    assert OUTAGE in note['change']
+    assert OUTAGE in Path('scripts/boxmunge-upgrade.d/usernsbridge.sh').read_text()

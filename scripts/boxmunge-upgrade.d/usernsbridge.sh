@@ -96,7 +96,7 @@ userns_prepare_ack() {
 userns_read_answer() {
     local answer
     ( : <>/dev/tty ) 2>/dev/null || return 1
-    printf '%s' 'This box has no off-site backup. The migration keeps local pre-migration backups and a 48-hour rollback, but a disk loss during it has no copy elsewhere. Type YES to continue without one: ' >/dev/tty || return 1
+    printf '%s' 'This box has no off-site backup. During the daemon switch every container, including Caddy, stops. Sites will be unreachable (connections refused) for about the printed downtime window per site, usually 2-3 minutes. The migration keeps local pre-migration backups and a 48-hour rollback, but a disk loss during it has no copy elsewhere. Type YES to continue without one: ' >/dev/tty || return 1
     IFS= read -r answer </dev/tty || return 1
     printf '%s' "$answer"
 }
