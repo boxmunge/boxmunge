@@ -256,16 +256,27 @@ class AppWorkerApiApp(ApiApp):
             plugin_limit = len(plugin_uids) * PEER_CONNECTIONS
         with self._short_lock:
             if host:
-                if (self._host_connections >= HOST_CONNECTIONS or
-                        uid != 0 and self._deploy_connections >= HOST_CONNECTIONS - ROOT_CONNECTIONS):
-                    return None
+                if self._host_connections >= HOST_CONNECTIONS:
+                    raise ActionError(ErrorCode.UNAVAILABLE,
+                        f"The server-wide host connection cap ({HOST_CONNECTIONS}) is full; "
+                        "wait for a host request to finish, then retry.")
+                if uid != 0 and self._deploy_connections >= HOST_CONNECTIONS - ROOT_CONNECTIONS:
+                    raise ActionError(ErrorCode.UNAVAILABLE,
+                        f"This caller's per-peer connection budget ({HOST_CONNECTIONS - ROOT_CONNECTIONS}) is full; "
+                        "wait for one of its requests to finish, then retry. Root keeps reserved host slots.")
                 self._host_connections += 1
                 if uid != 0:
                     self._deploy_connections += 1
             else:
                 count = self._short_peers.get(uid, 0)
-                if count >= PEER_CONNECTIONS or self._plugin_connections >= plugin_limit:
-                    return None
+                if count >= PEER_CONNECTIONS:
+                    raise ActionError(ErrorCode.UNAVAILABLE,
+                        f"This caller's per-peer connection budget ({PEER_CONNECTIONS}) is full; "
+                        "wait for one of its requests to finish, then retry.")
+                if self._plugin_connections >= plugin_limit:
+                    raise ActionError(ErrorCode.UNAVAILABLE,
+                        f"The shared plugin connection limit ({plugin_limit}) is full; "
+                        "wait for existing plugin requests to finish or close unused connections, then retry.")
                 self._short_peers[uid] = count + 1
                 self._plugin_connections += 1
 
