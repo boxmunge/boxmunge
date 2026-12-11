@@ -59,6 +59,7 @@ IMAGES = frozenset({
 NOT_IMAGES = frozenset({
     "boxmunge.invalid/plugin:qualification-",  # unique locally built starter images
     "boxmunge.invalid/gate:qualification-",  # unique locally built gate image
+    "fixture:backups",  # a backup_remote value in shim_hop.sh, not an image
     "boxmunge.invalid/gate:stale-",  # unique locally built gate image (staleness test)
     "boxmunge-remap:boxmunge-remap",   # user:group
     "boxmunge.invalid/projb/web:latest",  # built by the test

@@ -40,6 +40,29 @@ skip_no_docker = pytest.mark.skipif(
 )
 
 
+@pytest.fixture(scope="session")
+def tagged_0128_shim(tmp_path_factory) -> Path:
+    """Unmodified source shim and every library from the real v0.12.8 tag."""
+    repo = Path(__file__).resolve().parents[2]
+    out = tmp_path_factory.mktemp("shim-v0.12.8")
+    files = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", "v0.12.8", "--",
+         "scripts/boxmunge-upgrade", "scripts/boxmunge-upgrade.d"],
+        cwd=repo, capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    assert "scripts/boxmunge-upgrade" in files
+    assert "scripts/boxmunge-upgrade.d/usernsbridge.sh" in files
+    for name in files:
+        dest = out / Path(name).relative_to("scripts")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(subprocess.run(
+            ["git", "show", f"v0.12.8:{name}"], cwd=repo,
+            capture_output=True, check=True,
+        ).stdout)
+        dest.chmod(0o755)
+    return out
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _images_the_modules_name(request) -> None:
     """Pull, before the first test, every registry image the selected modules
