@@ -231,6 +231,10 @@ class TestCheckTimers:
         shipped = {p.name for p in (Path(__file__).parents[2] / "systemd").glob("*.timer")}
         assert "boxmunge-auto-update.timer" in shipped
         assert checked == shipped
+        shown = [c.args[0] for c in mock_run.call_args_list
+                 if c.args[0][1] == "show" and c.args[0][-1].endswith(".timer")]
+        assert {cmd[-1] for cmd in shown} == shipped
+        assert all(cmd[3] == "NextElapseUSecRealtime,NextElapseUSecMonotonic" for cmd in shown)
 
 
 def test_failed_userns_commit_service_makes_timers_an_error(monkeypatch):
@@ -268,11 +272,12 @@ def test_active_enabled_timer_without_next_elapse_is_an_error(monkeypatch, shown
     assert "systemctl restart boxmunge-health.timer" in check.detail
 
 
-def test_disabled_active_timer_does_not_need_a_next_elapse(monkeypatch):
+def test_disabled_active_timer_still_needs_a_next_elapse(monkeypatch):
     from boxmunge.health_checks import hardening
 
     def run(args, timeout):
         return MagicMock(returncode=3 if args[1] == "is-enabled" else 0, stdout="")
 
     monkeypatch.setattr(hardening, "_run", run)
-    assert check_systemd_timers().status == "ok"
+    check = check_systemd_timers()
+    assert check.status == "error" and "has no next elapse" in check.detail

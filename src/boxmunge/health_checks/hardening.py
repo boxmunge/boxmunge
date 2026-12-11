@@ -237,8 +237,6 @@ def check_systemd_timers() -> HealthCheck:
             if result.returncode != 0:
                 inactive.append(timer)
                 continue
-            if _run(["systemctl", "is-enabled", "--quiet", timer], timeout=5).returncode != 0:
-                continue
             shown = _run(["systemctl", "show", "-p",
                           "NextElapseUSecRealtime,NextElapseUSecMonotonic", timer], timeout=5)
             props = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)

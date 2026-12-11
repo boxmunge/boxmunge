@@ -59,6 +59,10 @@ done
     && pass "the previous release's timers are enabled" || fail "timers not enabled: $calls"
 [[ "$calls" == *"systemctl restart"*"boxmunge-health.timer"* ]] \
     && pass "a timer whose file changed is restarted" || fail "health.timer not restarted: $calls"
+[[ "$calls" == *"systemctl restart"*"boxmunge-health.timer"*"systemctl start --no-block boxmunge-health.service"* ]] \
+    && pass "restoring the legacy timer queues health to seed its next recurrence" || fail "health not queued after restart: $calls"
+[[ "$calls" != *"systemctl start --no-block boxmunge-backup.service"* && "$calls" != *"systemctl start --no-block boxmunge-userns-commit.service"* ]] \
+    && pass "timer restore does not replay backup or commit jobs" || fail "unsafe job replay: $calls"
 [[ ! -e "$BOXMUNGE_ROOT/upgrade-root/installer.sha256" ]] \
     && pass "the installer fingerprint is dropped" || fail "installer fingerprint kept"
 drop_root

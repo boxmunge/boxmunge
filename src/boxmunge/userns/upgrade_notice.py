@@ -15,6 +15,8 @@ from boxmunge.userns.marker import SHIM, migration_in_progress
 from boxmunge.userns.offset import RemapError, recorded_offset
 
 FIRST_REMAP_REQUIRED = "0.13.0"
+OUTAGE = ("Sites will be unreachable (connections refused) for about the printed downtime "
+          "window per site, usually 2-3 minutes.")
 
 
 @dataclass(frozen=True)
@@ -34,7 +36,8 @@ def bridge_notice(paths: BoxPaths, target: str) -> Notice | None:
             return Notice("required", (
                 "A Docker user-namespace migration is running or stopped part-way. This "
                 "upgrade resumes a stopped one before the release swap; or finish it first: "
-                f"{SHIM} userns-migrate (to resume), or undo it: {SHIM} userns-rollback."))
+                f"{SHIM} userns-migrate (to resume), or undo it: {SHIM} userns-rollback. "
+                + OUTAGE))
         if finish is not None:
             return Notice("required", (
                 "A Docker user-namespace rollback is running or stopped part-way, and the "
@@ -57,7 +60,7 @@ def bridge_notice(paths: BoxPaths, target: str) -> Notice | None:
         "Docker user-namespace migration runs during this upgrade, before the release "
         "swap. The migration's check prints this box's estimated downtime as a range, "
         "on top of the usual restart (measured on a small test box: about 95-180 s). "
-        "Free space "
+        "During the daemon switch every container, including Caddy, stops. " + OUTAGE + " Free space "
         "must cover image tarballs, their import and a rollback's tarballs (three times "
         "the carried image size), plus orphan volume archives, with 10% headroom; the "
         "migration preflight calculates and checks the byte requirement. " + backup))

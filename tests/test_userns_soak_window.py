@@ -16,7 +16,7 @@ TICK = timedelta(minutes=5)
 
 @pytest.fixture
 def box(paths, monkeypatch):
-    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda journal: [])
+    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda paths, journal: [])
     save_journal(paths, Journal(FORWARD, "applied", 1048576, applied_at=APPLIED.isoformat()))
     monkeypatch.setattr(auto, "fresh_health", lambda paths: [])
     alerts = Mock(return_value=True)
@@ -58,8 +58,10 @@ def test_a_gap_restarts_the_coverage_window(paths, box):
     ledger.record_tick(paths, [], now=resumed)
     doc = ledger.read_private(paths, ledger.LEDGER)
     assert doc["first_tick"] == resumed.isoformat() and doc["max_gap_s"] == 0
+    assert doc["last_reset"] == {"at": resumed.isoformat(),
+                                 "what": ["health coverage gap of 7200 seconds"]}
     last = tick_through(paths, resumed + TICK, APPLIED + timedelta(hours=49))
-    assert "covers only since" in auto.blocked_reason(paths, load_journal(paths), last)
+    assert auto.blocked_reason(paths, load_journal(paths), last) is None
     last = tick_through(paths, last + TICK, resumed + timedelta(hours=48))
     assert auto.blocked_reason(paths, load_journal(paths), last) is None
 
@@ -76,6 +78,23 @@ def test_clock_going_backwards_is_a_gap_not_an_error(paths, box):
     assert doc["last_bad"]["at"] == earlier.isoformat()
     reason = ledger.ledger_reason(paths, APPLIED.isoformat(), earlier + TICK)
     assert "unhealthy within the last 24 hours" in reason
+    assert "clock moved backwards" in ledger.reset_detail(paths, APPLIED.isoformat())
+
+
+def test_flapping_service_restarts_coverage_and_keeps_the_latest_reason(paths, box):
+    last = tick_through(paths, APPLIED, APPLIED + timedelta(hours=30))
+    fault = "pgapp/db restarting (was running at migration)"
+    ledger.record_tick(paths, [fault], now=last + TICK)
+    recovered = tick_through(paths, last + 2 * TICK, last + timedelta(hours=26))
+    assert ledger.ledger_reason(paths, APPLIED.isoformat(), recovered, require_coverage=False) is None
+    assert ledger.commit_due(paths, APPLIED.isoformat(), APPLIED) == last + TICK + ledger.COVERAGE
+    auto.run_auto(paths, now=recovered)
+    assert load_journal(paths).phase == "applied"
+    box.assert_not_called()
+    ledger.record_tick(paths, [fault], now=recovered + TICK)
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    assert doc["first_tick"] == (recovered + TICK).isoformat()
+    assert doc["last_reset"] == {"at": doc["first_tick"], "what": [fault]}
 
 
 def test_a_commit_stopped_part_way_alerts_despite_a_routine_block_today(paths, box, monkeypatch):

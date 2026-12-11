@@ -119,4 +119,9 @@ class SystemdTimers:
             if result.returncode != 0:
                 raise ControlError(f"systemctl restart {' '.join(enabled)} failed: "
                                    f"{result.stderr.strip()}")
+            if "boxmunge-health.timer" in enabled:
+                result = _systemctl("start", "--no-block", "boxmunge-health.service")
+                if result.returncode != 0:
+                    raise ControlError(f"starting boxmunge-health.service failed: "
+                                       f"{result.stderr.strip()}")
         return enabled, disabled

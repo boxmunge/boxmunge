@@ -71,7 +71,8 @@ def test_a_changed_path_unit_is_restarted_so_its_watch_applies(tmp_path) -> None
     _run(tmp_path, bundle)
     changed = bundle / "systemd" / "boxmunge-jobs.path"
     changed.write_text(changed.read_text() + "# changed\n")
-    assert _run(tmp_path, bundle)[-1] == "restart boxmunge-jobs.path"
+    assert _run(tmp_path, bundle)[-2:] == [
+        "restart boxmunge-jobs.path", "start --no-block boxmunge-health.service"]
 
 
 def test_units_record_includes_path_units(tmp_path) -> None:
@@ -104,7 +105,8 @@ def test_a_changed_timer_is_restarted_so_its_schedule_applies(tmp_path) -> None:
     changed = bundle / "systemd" / "boxmunge-backup.timer"
     changed.write_text(changed.read_text().replace("OnCalendar=", "OnCalendar=*-*-* 05:00\n#"))
     calls = _run(tmp_path, bundle)
-    assert calls[-1] == "restart boxmunge-backup.timer"
+    assert calls[-2:] == ["restart boxmunge-backup.timer",
+                          "start --no-block boxmunge-health.service"]
 
 
 def test_upgrade_installs_the_rearmed_health_timer_and_reloads_systemd(tmp_path):
@@ -118,7 +120,7 @@ def test_upgrade_installs_the_rearmed_health_timer_and_reloads_systemd(tmp_path)
     # The shim enables without starting: upgrade --apply restarts all enabled
     # timers after swapping slots (test_commands/test_upgrade_apply_timers.py).
     assert calls[1] == "enable " + " ".join(ENABLED)
-    assert not any(c.startswith("restart ") for c in calls)
+    assert not any(c.startswith(("restart ", "start ")) for c in calls)
 
 
 def test_install_sh_installs_the_units_through_it() -> None:

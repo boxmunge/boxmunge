@@ -19,7 +19,7 @@ NOW = START + timedelta(hours=49)
 
 @pytest.fixture
 def ready(paths, monkeypatch):
-    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda journal: [])
+    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda paths, journal: [])
     save_journal(paths, Journal(FORWARD, "applied", 1048576, applied_at=START.isoformat()))
     ledger.write_private(paths, ledger.LEDGER, {
         "version": 1, "applied_at": START.isoformat(), "first_tick": START.isoformat(),
@@ -395,10 +395,46 @@ def test_between_migration_due_and_coverage_due_is_quiet(paths, ready):
     assert auto.BLOCKED_ITEM not in load_journal(paths).items
 
 
+def test_timer_health_and_blocked_reason_share_commit_due(paths, ready, monkeypatch):
+    from boxmunge.health_checks import userns
+    calls = []
+    due = NOW + timedelta(hours=2)
+    def commit_due(p, applied_at, applied):
+        calls.append((p, applied_at, applied))
+        return due
+    monkeypatch.setattr(ledger, "commit_due", commit_due)
+    monkeypatch.setattr(userns, "_is_root", lambda: True)
+    j = load_journal(paths)
+    j.items[auto.BLOCKED_ITEM] = "old failure"
+    save_journal(paths, j)
+    auto.run_auto(paths, now=NOW)
+    assert auto.blocked_reason(paths, j, NOW) is None
+    check = userns._journal_check(paths, NOW)
+    assert check.status == "ok" and f"soaking until {due.isoformat()}" in check.detail
+    assert calls == [(paths, START.isoformat(), START)] * 3
+    commits, alerts, _ = ready
+    assert not commits and not alerts.called
+
+
+@pytest.mark.parametrize("reset", ["invalid", {"at": START.isoformat(), "what": "not a list"},
+                                   {"at": NOW.isoformat(), "what": ["pgapp/db restarting"]}])
+def test_invalid_reset_record_blocks_commit_and_is_reported_in_health(paths, ready, monkeypatch, reset):
+    from boxmunge.health_checks import userns
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    doc["last_reset"] = reset
+    ledger.write_private(paths, ledger.LEDGER, doc)
+    auto.run_auto(paths, now=NOW)
+    commits, alerts, _ = ready
+    assert not commits and "last_reset" in alerts.call_args.args[2]
+    monkeypatch.setattr(userns, "_is_root", lambda: True)
+    check = userns._journal_check(paths, NOW)
+    assert check.status == "error" and "last_reset" in check.detail
+
+
 @pytest.mark.parametrize("fault", ["pgapp/db not running (was running at migration)",
                                    "crowdsec.service not running"])
 def test_current_running_fault_blocks_irreversible_commit(paths, ready, monkeypatch, fault):
     commits, alerts, _ = ready
-    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda journal: [fault])
+    monkeypatch.setattr("boxmunge.userns.soak_faults.running_faults", lambda paths, journal: [fault])
     auto.run_auto(paths, now=NOW)
     assert not commits and fault in alerts.call_args.args[2]

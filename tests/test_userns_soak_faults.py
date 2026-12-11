@@ -1,4 +1,5 @@
 """Warnings about lost services must still hold the irreversible commit."""
+import json
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -22,6 +23,11 @@ def soaking(paths, monkeypatch):
     monkeypatch.setattr(autocommit, "fresh_health", lambda paths: [])
     monkeypatch.setattr(soak_faults.subprocess, "run", Mock(return_value=Mock(returncode=0)))
     monkeypatch.setattr(compose_inventory, "running_inventory", lambda: compose_inventory.parse(""))
+    def inspect(cmd, **kwargs):
+        assert cmd[:3] == ["docker", "container", "inspect"]
+        return Mock(stdout=json.dumps([{"Name": name, "State": {
+            "Running": True, "Restarting": False, "Paused": False}} for name in cmd[3:]]))
+    monkeypatch.setattr(soak_faults, "_run", inspect)
     return j
 
 
@@ -85,3 +91,45 @@ def test_missing_baseline_cannot_become_a_clean_tick(paths, soaking):
     soak_ledger.finish_tick(paths, 0, [])
     bad = soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"]["what"]
     assert any("cannot verify migration-time running services" in reason for reason in bad)
+
+
+@pytest.mark.parametrize("state,reason", [
+    ({"Restarting": True}, "restarting"),
+    ({"Health": {"Status": "unhealthy"}}, "health unhealthy"),
+    ({"Health": {"Status": "starting"}}, "health starting"),
+    ({"Paused": True}, "paused"),
+])
+def test_running_but_faulty_container_resets_the_soak(paths, soaking, monkeypatch, state, reason):
+    monkeypatch.setattr(compose_inventory, "running_inventory",
+                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\n"))
+    monkeypatch.setattr(soak_faults, "_run", lambda *a, **kw: Mock(stdout=json.dumps([
+        {"Name": "/new-db", "State": {"Running": True, "Restarting": False,
+                                       "Paused": False, **state}}])))
+    soak_ledger.finish_tick(paths, 0, [])
+    doc = soak_ledger.read_private(paths, soak_ledger.LEDGER)
+    assert any(f"pgapp/db {reason}" in fault for fault in doc["last_bad"]["what"])
+    assert doc["first_tick"] == doc["last_reset"]["at"]
+
+
+def test_owner_paused_project_is_exempt_but_crowdsec_is_still_required(paths, soaking, monkeypatch):
+    from boxmunge.pause import write_paused_state
+    write_paused_state("pgapp", paths)
+    monkeypatch.setattr(compose_inventory, "running_inventory",
+                        lambda: pytest.fail("paused project should not require Docker evidence"))
+    assert soak_faults.running_faults(paths, soaking) == []
+    monkeypatch.setattr(soak_faults.subprocess, "run", Mock(return_value=Mock(returncode=3)))
+    assert soak_faults.running_faults(paths, soaking) == ["crowdsec.service not running"]
+
+
+def test_monitor_stopped_project_is_not_owner_paused(paths, soaking):
+    paths.project_health_state("pgapp").write_text('{"status": "critical_stopped"}')
+    assert "pgapp/db not running (was running at migration)" in soak_faults.running_faults(paths, soaking)
+
+
+@pytest.mark.parametrize("response", ["{}", "[]", '[{"Name":"new-db","State":{}}]'])
+def test_missing_or_invalid_inspect_evidence_is_a_fault(paths, soaking, monkeypatch, response):
+    monkeypatch.setattr(compose_inventory, "running_inventory",
+                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\n"))
+    monkeypatch.setattr(soak_faults, "_run", lambda *a, **kw: Mock(stdout=response))
+    assert any("cannot verify migration-time running services" in reason
+               for reason in soak_faults.running_faults(paths, soaking))

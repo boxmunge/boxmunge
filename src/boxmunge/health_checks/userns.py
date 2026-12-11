@@ -74,20 +74,25 @@ def _journal_check(paths: BoxPaths, now: datetime) -> HealthCheck | None:
                 raise ValueError("applied_at has no timezone")
         except ValueError as exc:
             return HealthCheck(NAME, "error", f"cannot read migration soak time: {exc}")
-        from boxmunge.userns.soak_ledger import commit_due
+        from boxmunge.userns.soak_ledger import commit_due, reset_detail
         until = commit_due(paths, str(j.applied_at), applied)  # restarted coverage needs its own 48 hours
+        try:
+            reset = reset_detail(paths, str(j.applied_at))
+        except (OSError, JournalError, ValueError, TypeError, KeyError) as exc:
+            return HealthCheck(NAME, "error", f"cannot read userns soak reset: {exc}")
+        suffix = f"; {reset}" if reset else ""
         if now < until:
             return HealthCheck(NAME, "ok", f"remapped; soaking until {until.isoformat()}; "
-                               "commits automatically if healthy")
+                               "commits automatically if healthy" + suffix)
         if not automatic_check:
             reason = blocked_reason(paths, j, now)
             if now - applied > _REMINDER_AFTER:
                 return HealthCheck(NAME, "warn", f"{REMINDER}: migration applied on {applied:%Y-%m-%d}; "
                                    f"automatic commit blocked: {reason or 'waiting for the timer'}. "
-                                   f"Commit it ({_SHIM} userns-commit) or roll it back ({_SHIM} userns-rollback)")
+                                   f"Commit it ({_SHIM} userns-commit) or roll it back ({_SHIM} userns-rollback)" + suffix)
             if reason:
-                return HealthCheck(NAME, "warn", f"automatic commit blocked: {reason}")
-        return HealthCheck(NAME, "ok", "remapped; soak complete; commits automatically if healthy")
+                return HealthCheck(NAME, "warn", f"automatic commit blocked: {reason}" + suffix)
+        return HealthCheck(NAME, "ok", "remapped; soak complete; commits automatically if healthy" + suffix)
     if _lock_held(paths):  # an in-progress migration may temporarily disagree with its sources
         return HealthCheck(NAME, "warn", f"{RUNNING}: the userns {j.direction} is at "
                            f"{j.phase}; projects are on the maintenance page until it ends")

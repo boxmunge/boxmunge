@@ -398,6 +398,12 @@ restore_slot_units() {
     systemctl daemon-reload || ok=0
     systemctl enable --now "${enabled[@]}" || ok=0
     if [[ "${#changed[@]}" -gt 0 ]]; then systemctl restart "${changed[@]}" || ok=0; fi
+    if [[ -f "$src/boxmunge-health.timer" ]]; then
+        # A rollback can restore the older boot-relative health timer. Run
+        # its safe job once to seed OnUnitActiveSec even long after boot.
+        # Queue under the shim lock; never replay backup/update/commit jobs.
+        systemctl start --no-block boxmunge-health.service || ok=0
+    fi
     for unit in "$src"/boxmunge-apid*.service; do
         [[ -f "$unit" ]] || continue
         name="${unit##*/}"
