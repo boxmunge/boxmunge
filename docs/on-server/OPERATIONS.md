@@ -335,6 +335,11 @@ resolve it by accepting the packaged version, boxmunge's block is gone: run
 `crowdsecurity/base-http-scenarios` as "tainted"; that is expected, and hub updates to those three
 scenarios do not reach the box. To lift a ban see "Locked out: CrowdSec banned your address".
 
+On a plugin's dashboard host, Caddy leaves out of its access log every request the gate's
+forward-auth has let through. A signed-in owner's dashboard gets the plugin API's ordinary 4xx
+answers (a missing item, a refused action), and those must never count toward a ban. Every request
+the gate refuses, and every request to the auth host, is still logged and seen by CrowdSec.
+
 ### CrowdSec and its servers
 
 CrowdSec detects and bans from this box's own logs; it does not need CrowdSec's servers to do
