@@ -4,10 +4,10 @@ This guide is for people, and the coding agents they work with, who want to make
 
 This guide describes the theme contract and custom packages shipped in 0.13.1.
 
-0.13.0 ships the four built-ins only. Custom theme packages, installation,
-token grammar validation, contrast enforcement and dashboard CSS checking are
-planned for 0.13.x. The rules for those features below are authoring guidance,
-not an available installation interface.
+0.13.0 ships the four built-ins only. 0.13.1 adds custom theme packages and
+their installation (`sudo boxmunge-server ui theme install`), with token
+grammar validation, contrast enforcement and dashboard CSS checking applied at
+install time.
 
 ## 1. What a theme is
 
@@ -248,9 +248,11 @@ In practice that means no `display:none`, `visibility:hidden`, zero or near-zero
 
 The gate ships generated built-in token CSS and its own fixed component
 stylesheet. It never loads a plugin's CSS. The stylesheet uses the tokens in
-section 3 alongside fixed component rules.
-Custom token delivery is planned for 0.13.x; custom dashboard CSS will not be
-loaded by the gate.
+section 3 alongside fixed component rules. For a selected custom theme it
+also loads that theme's compiled tokens and fonts, never its `theme.css`. It
+accepts the theme's `fonts.css` only in the exact `@font-face` shape the
+installer writes, naming the package's own `fonts/*.woff2` files; anything else
+makes the gate show the default theme and log one line.
 
 The shipped `gate/static/index.html` places a `.bm-panel` inside a centered,
 width-limited `.bm-gate`. It uses a heading, paragraphs, a `.bm-code` approval
@@ -540,8 +542,8 @@ Before installing a theme:
 - Forgetting that `--bm-surface` is translucent. A surface colour that works on a solid ground may be unreadable over the gradient.
 - Making `--bm-text-3` too dim. It is used for units, axis labels and captions, and AA still applies.
 - Using `--bm-glow-a: 0` and relying on glow to signal state. With glow off, only the icon and label remain.
-- Using `url()` in a token, or a gradient with a colour that is not a hex value or `var(--bm-*)`. These violate the proposed custom-token grammar; the built-in generator already refuses `url()`.
-- Naming a font family that is not bundled or shipped in the package. It can fall back in the browser; package font validation is planned for 0.13.x.
+- Using `url()` in a token, or a gradient colour that is not hex, numeric `rgb()`/`hsl()` or `var(--bm-*)`. The installer refuses both under the custom-token grammar.
+- Naming a font family that is not bundled or shipped in the package. The installer refuses a font stack that names neither a bundled font (Geist, Geist Mono, IBM Plex Mono) nor a font declared in the package, and checks each declared WOFF2 file's signature and size. It does not check that a font file contains the glyphs the theme needs or matches its declared family; a missing glyph falls back in the browser.
 - Reducing `--bm-size-1` to make a denser look. Use `--bm-density` for spacing instead; type size changes can break readability.
 - Using `content:` to replace the wording of a protected element. Token case transforms may restyle the existing text as described in section 3.3.
 - Using `@media (max-width)` instead of `@container bm`. The dashboard can be narrower than the viewport.
