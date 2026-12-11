@@ -700,6 +700,8 @@ incomplete for a given target refuse plugin execution and name the SSH command t
 
 `app.catalog` takes `project` and returns named data endpoints and actions. Each
 action has a description, trusted `risk` and `params_schema` as JSON text.
+A project whose manifest has no `admin` block returns empty `data` and `actions`
+lists; naming one of its endpoints in `app.data` or `app.action` is `app_not_declared` (404).
 `app.data` takes `project`, `name` and an optional `cursor`. Its `json` result is a JSON string: parse
 it once to get the app's bounded data. Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
 

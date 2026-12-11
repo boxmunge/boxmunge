@@ -99,7 +99,12 @@ def stream_refusal(response):
     return f"apid refused the event stream (HTTP {response.status}).{message}"
 
 
-def request_api(path: Path, method: str, target: str, params: dict | None = None, *, document=None, proof=None, production=False) -> dict:
+def request_api(path: Path, method: str, target: str, params: dict | None = None, **kwargs) -> dict:
+    return relay_api(path, method, target, params, **kwargs)[1]
+
+
+def relay_api(path: Path, method: str, target: str, params: dict | None = None, *, document=None, proof=None, production=False) -> tuple[int, dict]:
+    """One apid call: its HTTP status and envelope, relayed to the browser unchanged."""
     connection = UnixConnection(path)
     try:
         value = document if document is not None else {"params": params} if params is not None else None
@@ -117,7 +122,9 @@ def request_api(path: Path, method: str, target: str, params: dict | None = None
         document = json.loads(data)
         if not isinstance(document, dict) or not isinstance(document.get("ok"), bool):
             raise UpstreamError("apid returned an invalid envelope. " + api_remedy(production))
-        return document
+        if document["ok"] != (200 <= response.status < 300):
+            raise UpstreamError(f"apid returned HTTP {response.status} with ok={document['ok']}. " + api_remedy(production))
+        return response.status, document
     except (OSError, http.client.HTTPException, ValueError) as exc:
         description = "Cannot reach the plugin API" if production else "Cannot read the fixture API"
         raise UpstreamError(f"{description} ({type(exc).__name__}). " + api_remedy(production)) from exc
@@ -258,8 +265,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, body, content_type)
 
     def _request_api(self, method, target, params=None, **kwargs):
-        return request_api(self.server.api_socket, method, target, params,
-                           production=getattr(self.server, "production", False), **kwargs)
+        return relay_api(self.server.api_socket, method, target, params,
+                         production=getattr(self.server, "production", False), **kwargs)
+
+    def _relay(self, method, target, params=None, **kwargs):
+        self._json(*self._request_api(method, target, params, **kwargs))
 
     def do_GET(self) -> None:
         if not self._allowed():
@@ -277,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/appearance":
                 if parsed.query:
                     raise ValueError("Appearance takes no query fields.")
-                self._json(200, self._request_api("GET", "/v1/appearance"))
+                self._relay("GET", "/v1/appearance")
                 return
             if parsed.path in ("/api/live", "/api/job-stream"):
                 self._stream(parsed)
@@ -290,28 +300,28 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/catalog":
                 if parsed.query:
                     raise ValueError("The action catalog takes no query fields.")
-                self._json(200, self._request_api("GET", "/v1/actions"))
+                self._relay("GET", "/v1/actions")
                 return
             if parsed.path == "/api/approvals":
                 if parsed.query:
                     raise ValueError("Approval catch-up takes no query fields.")
-                self._json(200, self._request_api("GET", "/v1/approvals"))
+                self._relay("GET", "/v1/approvals")
                 return
             if parsed.path == "/api/session" and not parsed.query:
-                self._json(200, self._request_api("POST", "/v1/session", document={},
-                    proof=self.headers.get("X-Boxmunge-Session-Proof")))
+                self._relay("POST", "/v1/session", document={},
+                            proof=self.headers.get("X-Boxmunge-Session-Proof"))
                 return
             if parsed.path in {"/api/security/sessions", "/api/security/passkeys", "/api/security/signins", "/api/security/audit"}:
-                self._json(200, self._request_api("GET", "/v1" + self.path.removeprefix("/api")))
+                self._relay("GET", "/v1" + self.path.removeprefix("/api"))
                 return
             if parsed.path == "/api/ui":
                 if not fixture and not getattr(self.server, "production", False):
                     raise ValueError("This preview is observe-only. Enable --dev-controls on apid and --controls on the preview to try synthetic app actions.")
-                document = self._request_api("GET", "/v1/ui")
+                status, document = self._request_api("GET", "/v1/ui")
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 if fixture and gate_origin and document.get("ok") and document["data"].get("fixture") is True:
                     document["data"].update(auth_origin=gate_origin, test_gate=True)
-                self._json(200, document)
+                self._json(status, document)
                 return
             if parsed.path in {"/api/app-catalog", "/api/app-data", "/api/fixture-plan"}:
                 fields = ("project",) if parsed.path == "/api/app-catalog" else ("project", "name") if parsed.path == "/api/app-data" else ("approval_id",)
@@ -319,14 +329,14 @@ class Handler(BaseHTTPRequestHandler):
                 if parsed.path == "/api/fixture-plan":
                     if not fixture:
                         raise ValueError("Fixture approvals are disabled.")
-                    document = self._request_api("GET", "/v1/dev/approval/" + params["approval_id"])
+                    status, document = self._request_api("GET", "/v1/dev/approval/" + params["approval_id"])
                 else:
                     suffix = "/catalog" if len(fields) == 1 else "/data/" + params["name"]
                     optional = {key: params[key] for key in ("arguments", "cursor") if key in params}
                     if optional:
                         suffix += "?" + urlencode(optional)
-                    document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix)
-                self._json(200 if document["ok"] else 502, document)
+                    status, document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix)
+                self._json(status, document)
                 return
             if self.path in ASSETS:
                 if self.path.startswith("/fixture-") and not fixture:
@@ -340,8 +350,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._asset(nested[1], {"js": "text/javascript; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2", "json": "application/json"}[extension])
                 return
             action, params = route_api(self.path)
-            document = self._request_api("POST", f"/v1/actions/{action}", params)
-            self._json(200 if document["ok"] else 502, document)
+            self._relay("POST", f"/v1/actions/{action}", params)
         except ValueError as exc:
             self._json(400, {"ok": False, "error": {"message": str(exc)}})
         except (UpstreamError, OSError) as exc:
@@ -465,11 +474,11 @@ class Handler(BaseHTTPRequestHandler):
             proofs = self.headers.get_all("X-Boxmunge-Session-Proof") or []
             if len(proofs) > 1 or proofs and not re.fullmatch(r"[A-Za-z0-9_.-]{1,4096}", proofs[0]):
                 raise ValueError("Invalid login proof. Sign in again.")
-            response = self._request_api("POST", target, document=document, proof=proofs[0] if proofs else None)
+            status, response = self._request_api("POST", target, document=document, proof=proofs[0] if proofs else None)
             if fixture and self.path == "/api/approval" and response.get("ok"):
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 response["data"]["approve_url"] = (gate_origin + "/approve/" if gate_origin else "/fixture-approve/") + response["data"]["approval_id"]
-            self._json(200 if response["ok"] else 502, response)
+            self._json(status, response)
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
             self._json(400, {"ok": False, "error": {"message": str(exc)}})
         except (UpstreamError, OSError) as exc:

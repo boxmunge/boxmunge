@@ -169,7 +169,7 @@ def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path
                 assert fetch(ui, server, "/api/fixture-plan?approval_id=" + identifier)[0] == 200
                 assert call("/api/fixture-confirm", {"approval_id": identifier})[0] == 200
                 status, response = call("/api/app-action", {**params, "approval_id": identifier})
-                assert status == 200, response
+                assert status == 202, response  # apid's queued-job status, relayed unchanged
                 job = response["data"]["id"]
                 until = time.monotonic() + 2
                 while time.monotonic() < until:
@@ -197,9 +197,9 @@ def test_data_adapter_forwards_arguments_and_cursor_once(tmp_path, monkeypatch, 
     seen = []
     def request(path, method, target, params=None, **kwargs):
         seen.append((method, target))
-        return {"ok": True, "data": {"json": "{}"}}
+        return 200, {"ok": True, "data": {"json": "{}"}}
     with preview(tmp_path) as (path, server):
-        monkeypatch.setattr(dev, "request_api", request)
+        monkeypatch.setattr(dev, "relay_api", request)
         fields = {"project": "shop", "name": "stats", "arguments": arguments}
         if cursor is not None:
             fields["cursor"] = cursor

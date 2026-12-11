@@ -36,7 +36,7 @@ from boxmunge.api.server import ApiApp, ok_body
 from boxmunge.api.sessions import Sessions, make_proof
 from boxmunge.api.webauthn import encode
 from boxmunge.api.worker_identity import WorkerIdentity
-from boxmunge.app_bridge import AppRelay, resolve
+from boxmunge.app_bridge import AppRelay, endpoint, resolve
 from boxmunge.app_keys import AppKeys
 from boxmunge.fileutil import atomic_write_text, project_lock
 from boxmunge.paths import BoxPaths
@@ -52,7 +52,7 @@ class FakeApps(AppRelay):
         self.counts = {}
 
     def data(self, params, principal):
-        self.catalog(params["project"])  # use the real declared catalog
+        endpoint(self.paths, params, "data")  # refuse what the manifest does not declare
         return {"json": canonical({"count": self.counts.get(params["project"], 12), "fixture": True})}
 
     async def open_events(self, project, specification):
