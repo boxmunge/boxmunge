@@ -48,8 +48,9 @@
       <div class="bm-pagehead"><h2 id="layout-title" class="bm-h2">Overview</h2><div class="bm-pagehead__end"><span class="bm-diff" id="layout-override" hidden>Differs from repo</span><label class="bm-field">Layout<select class="bm-select" id="layout-picker"></select></label><label class="bm-field" id="project-picker-label" hidden>Project<select class="bm-select" id="project-picker" data-protected></select></label></div></div>
       <p id="error" class="bm-error" role="alert" hidden></p>
       <p id="action-status" role="status" aria-live="polite"></p>
+      <div id="live-stream-error" class="bm-error" role="alert" hidden></div>
       <section class="bm-grid" id="layout-grid" aria-live="polite" aria-label="Layout panels"></section>
-      <section class="bm-panel" id="events-panel" hidden><h3 class="bm-panel__title" id="events-title">Job events</h3><ol class="bm-feed" id="events"></ol></section>
+      <section class="bm-panel" id="events-panel" hidden><h3 class="bm-panel__title" id="events-title">Job events</h3><div id="job-stream-error" class="bm-error" role="alert" hidden></div><ol class="bm-feed" id="events"></ol></section>
     </main>
     <footer class="bm-statusline"><span class="bm-conn" id="connection" data-conn="reconnecting">Connecting</span><span id="updated">Waiting for snapshot</span></footer>
   </div>
