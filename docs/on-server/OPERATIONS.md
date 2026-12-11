@@ -3223,7 +3223,7 @@ Docker user-namespace remapping is required for upgrades to 0.13.0 and later. Th
 bridge runs the migration with its own code, after the upgrade preflight and before the
 stash and release swap. Use `upgrade --target X.Y.Z` deliberately: automatic updates defer
 this migration. A remapped box skips it without resetting an existing soak or restarting
-projects again. Allow about 2-3 minutes per site on top of the usual upgrade restart.
+projects again. Each site is unavailable for roughly one to two minutes while Docker switches storage (about 70-80 s on a test box), on top of the usual restart; visitors may first get an empty 502, then no answer, before the 503 maintenance page.
 
 When Docker remaps user namespaces, container uid N is host uid S+N, where S is the start of the
 `boxmunge-remap` user's one range of 65536 ids in `/etc/subuid` and `/etc/subgid`. A container's
