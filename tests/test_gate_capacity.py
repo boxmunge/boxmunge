@@ -49,7 +49,8 @@ def test_body_deadline_and_independent_forward_auth_listener():
 
 
 @pytest.mark.parametrize("held", ["login.start", "session.check"])
-def test_apid_capacity_is_reserved_between_forward_auth_and_ceremonies(held):
+def test_apid_capacity_is_reserved_between_forward_auth_and_ceremonies(held, monkeypatch):
+    monkeypatch.setattr("gate.app.APID_SLOT_WAIT", .1)
     entered, release = threading.Barrier(9), threading.Event()
     def apid(operation, params):
         if operation == held:
