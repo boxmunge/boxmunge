@@ -139,25 +139,26 @@ class Ceremonies:
         violations = validate(action.params, params)
         if violations:
             raise VerificationError("Invalid action parameters; read the action catalog schema.")
+        why = refusal(principal, action.tier) or param_tier_refusal(action, params, principal, frozenset(Tier))
+        if why:
+            raise VerificationError(why)
+        grant = self.authorize_resource(principal, params)
+        if name == "sessions.end":
+            from boxmunge.api.plugin_grants import require_session_end
+            require_session_end(grant)
+        grant.require(action.tier, params.get("project"))
+        # Project-name and action checks may read project state. Authorize first.
         if isinstance(params.get("project"), str):
             try:
                 validate_project_name(params["project"], paths=self.paths)
             except InvalidProjectName as exc:
                 raise VerificationError(str(exc)) from exc
-        why = refusal(principal, action.tier) or param_tier_refusal(action, params, principal, frozenset(Tier))
-        if why:
-            raise VerificationError(why)
         problem = action.param_check(params) if action.param_check else None
         if problem:
             raise VerificationError(problem)
         problem = action.state_check(params, self.paths) if action.state_check else None
         if problem:
             raise VerificationError(problem)
-        grant = self.authorize_resource(principal, params)
-        if name == "sessions.end":
-            from boxmunge.api.plugin_grants import require_session_end
-            require_session_end(grant)
-        grant.require(action.tier, params.get("project"))
         destination = {}
         if return_to is not None:
             destination = {"return_to": return_path(return_to), "return_host": grant.host}

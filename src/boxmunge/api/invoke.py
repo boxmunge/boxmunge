@@ -7,7 +7,8 @@
 3. Validate the parameters (invalid_params, listing every violation).
    A parameter marked x-tier raises the call's tier: check the grant and
    the served tiers again for that tier (forbidden, naming the parameter
-   and the SSH command). Then run the action's param_check, if any
+   and the SSH command). Check the target project grant and scope before
+   project-name validation or any action param_check or state_check
    (invalid_params with its message).
 4. A plugin's operate call needs a verified approval (approval_required,
    approval_invalid). This build has no verifier, so none can pass.
@@ -143,8 +144,6 @@ class Invoker:
         action = self._admit(name, params, principal, approval, command)
         authorized = None
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
-            grant = self._authorization.grants.authorize(principal, params)
-            plugin_scope.check(grant, name, params, self._paths, self._result_schema_of, proc=self._proc)
             if name == "appearance.set":
                 # Root-held cosmetics use the same live session verifier, then
                 # the ordinary inline accepted/outcome audit path.
@@ -241,20 +240,9 @@ class Invoker:
                 raise ActionError(ErrorCode.INVALID_PARAMS,
                                   f"Parameters for {name} do not match its schema.",
                                   {"violations": violations})
-            if isinstance(params.get("project"), str):
-                try:
-                    validate_project_name(params["project"], paths=self._paths)
-                except InvalidProjectName as exc:
-                    raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
             why = param_tier_refusal(action, params, principal, self._served)
             if why is not None:
                 raise ActionError(ErrorCode.FORBIDDEN, why)
-            problem = action.param_check(params) if action.param_check else None
-            if problem is not None:
-                raise ActionError(ErrorCode.INVALID_PARAMS, problem)
-            problem = action.state_check(params, self._paths) if action.state_check else None
-            if problem is not None:
-                raise ActionError(ErrorCode.INVALID_PARAMS, problem)
             if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
                 grant = self._authorization.grants.authorize(principal, params)
                 if action.name == "sessions.end":
@@ -262,10 +250,24 @@ class Invoker:
                     require_session_end(grant)
                 if name != "appearance.set":
                     grant.require(effective_tier(action, params)[0], params.get("project"))
+                plugin_scope.check(grant, name, params, self._paths,
+                                   self._result_schema_of, proc=self._proc)
             if name == "appearance.set" and self._authorization is None:
                 raise ActionError(ErrorCode.UNAVAILABLE, "Appearance changes need an installed UI and its login session.")
             if self._authorization is None or principal.kind is not PrincipalKind.PLUGIN:
                 _check_approval(action, principal, approval)
+            # Project validation can read the registry or manifest. Authorize first.
+            if isinstance(params.get("project"), str):
+                try:
+                    validate_project_name(params["project"], paths=self._paths)
+                except InvalidProjectName as exc:
+                    raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
+            problem = action.param_check(params) if action.param_check else None
+            if problem is not None:
+                raise ActionError(ErrorCode.INVALID_PARAMS, problem)
+            problem = action.state_check(params, self._paths) if action.state_check else None
+            if problem is not None:
+                raise ActionError(ErrorCode.INVALID_PARAMS, problem)
             if action.supervisor_only and "project" in params:
                 existing_project(self._paths, params["project"])
             elif action.job:

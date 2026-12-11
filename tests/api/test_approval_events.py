@@ -113,8 +113,13 @@ def test_unexpected_approval_errors_use_the_fixed_api_message(system, monkeypatc
     assert "private operational detail" not in json.dumps(body)
 
 
-def test_approval_admission_refuses_internal_project_names(system):
+def test_approval_admission_refuses_internal_project_names(system, paths):
     from boxmunge.api.webauthn import VerificationError
+    # Reach name validation through an authorized scope; a plugin without that
+    # scope is refused before the name can reveal anything about the project.
+    doc = system[4]
+    doc["plugins"]["dashboard"]["all"] = "operate"
+    (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
     with pytest.raises(VerificationError, match="reserved"):
         system[1].ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "boxmunge-selftest"})
 
