@@ -50,7 +50,10 @@ It requires an explicit valid name and valid, bounded JSON, and discards
 provider `id` and `retry` fields. Apid assigns its own resume IDs. Send a comment
 such as `: heartbeat` followed by a blank line every 15–30 seconds while idle;
 90 seconds without bytes causes reconnection. HTTP headers are bounded to
-32 KiB with a two-second admission deadline; chunked framing follows
+32 KiB and 100 header fields with a two-second admission deadline. Send exactly
+one `Content-Type`; repeated framing headers, `Content-Length` together with
+`Transfer-Encoding`, and transfer encodings other than `chunked` are refused.
+Chunk-size lines are at most 1024 bytes and trailers at most 32 KiB; chunked framing follows
 [HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1).
 
 JSON nesting is limited to 16 levels for app arguments, replies and event data.
@@ -157,7 +160,7 @@ provider membership with the existing fleet refresh.
 | No subscribers | Upstream stays open for a 30-second reconnect grace period, then closes; data generated while disconnected needs a state reload when it reconnects |
 | Upstream reconnect | Backoff starts at 250 ms and grows to 30 s; resets only after staying connected for at least 5 seconds; a state reload control record accompanies each new upstream connection and replays in cursor order |
 | Host capacity | At most 128 concurrent providers; new over-capacity subscriptions receive 503 without closing existing subscriptions |
-| Host resources | One shared I/O loop, at most four kernel-connect workers; existing systemd memory/task ceilings stay in force |
+| Host resources | One shared I/O loop, at most four kernel-connect workers; each provider yields I/O-loop time at 2 MiB/s of input; existing systemd memory/task ceilings stay in force |
 
 This is a bounded notification channel. Use project storage and paged data for
 durable history. Connection lifecycle and drop totals are logged; individual

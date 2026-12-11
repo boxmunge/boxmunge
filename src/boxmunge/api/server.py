@@ -67,6 +67,19 @@ class _BadFraming(Exception):
         self.message = message
 
 
+class _HeaderReader:
+    """Keep the stdlib header parser from treating EOF as a blank line."""
+
+    def __init__(self, stream) -> None:
+        self.stream = stream
+
+    def readline(self, limit: int = -1) -> bytes:
+        line = self.stream.readline(limit)
+        if not line:
+            raise _BadFraming(400, "The request headers need a blank-line terminator.")
+        return line
+
+
 class ApiApp:
     def __init__(self, invoker: Invoker, principal: Principal, *, mode: str) -> None:
         self._invoker = invoker
@@ -309,6 +322,17 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self.connection.shutdown(socket.SHUT_RD)  # pending reads see EOF
         except OSError:
             pass
+
+    def parse_request(self) -> bool:
+        stream = self.rfile
+        self.rfile = _HeaderReader(stream)
+        try:
+            return super().parse_request()
+        except _BadFraming as exc:
+            self._refuse(exc.status, exc.message)
+            return False
+        finally:
+            self.rfile = stream
 
     def _refuse(self, status: int, message: str) -> None:
         self.close_connection = True

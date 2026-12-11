@@ -28,7 +28,7 @@ parameter schema, a result schema and a tier. Names are `<noun>.<verb>`.
 
 | Tier | Meaning |
 |---|---|
-| `observe` | Reads state; changes nothing |
+| `observe` | Reads state; `project.health` also runs smoke checks, as described below |
 | `operate` | Runs or changes a project within its declared configuration (subject to risk, session and pinned-plan checks) |
 | `govern` | Changes policy or secrets. Never available to plugins |
 | `platform` | Changes the platform itself. Never available to plugins |
@@ -80,7 +80,8 @@ cannot prove that the box is reachable from the wider Internet.
 HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is
 `/run/boxmunge/api.sock` inside the plugin container. In dev mode it is wherever you say.
 
-- Requests with a body must send `Content-Length`; chunked bodies are refused. The limit is 64 KiB.
+- POST requests must send exactly one `Content-Length`; chunked bodies are refused. The limit is 64 KiB. GET requests must have no body.
+- A connection allows 30 requests per one-second window. Another request in that window gets HTTP `429` with code `invalid_params`, and the connection closes.
 - Responses use `application/json`, except SSE endpoints (`text/event-stream`). JSON envelopes and SSE data always carry `api_version`.
 - Keep-alive works; the server closes the connection after any malformed request.
 - Each plugin transport serves at most 16 connections at once. One more gets `503 unavailable` and is
@@ -158,8 +159,14 @@ An endpoint that is not served yet answers `404 not_found`. JSON clients can als
                        "params": {...}, "result": {...}, "job": false}]}}
 ```
 
-`mode` is `dev` when the server is serving a fixture box. `job: true` marks an action that runs as
-a job. Project operate actions are jobs. The cosmetic `appearance.set` action
+`mode` is `installed`, `dev` (observe-only fixture), or `dev-controls` (explicit test controls or local apps).
+For installed plugins and controls fixtures, grant metadata is on each entry in `data.actions`,
+not on `data` itself: `project_tiers` maps project names to tiers, `all_tier` is the optional
+all-project default, and `effective_tier` is the lowest tier held. Entries also carry trusted
+`risk` (`low` or `high`). For `app.action`, this entry conservatively says `high`;
+read the named action's actual risk from `app.catalog`.
+
+`job: true` marks an action that runs as a job. Project operate actions are jobs. The cosmetic `appearance.set` action
 is the inline exception described under "Box appearance". Invoking a job returns HTTP 202, and
 `data` is the job record (`id`, `action`, `state` `"queued"`, timestamps; see "Jobs"). For such an action the
 catalog's `result` schema describes the job record's `result` field once the job succeeds.
@@ -186,6 +193,8 @@ already queued run after the upgrade, on the new code.
 
 ## Schemas
 
+`param_check` can require fields beyond a schema's `required` array: `supply_chain.pin` needs `service` and `reason`; `supply_chain.unpin` needs `service`; `supply_chain.untrust` needs `id`; `supply_chain.skip_cooldown` and `supply_chain.accept_drift` need `reason`. UIs must surface refusals rather than rely only on `required`.
+
 Parameter and result schemas use a small JSON Schema subset: `type`, `properties`, `required`,
 `additionalProperties`, `enum`, `pattern`, `minimum`, `maximum`, `minLength`, `maxLength`, `items`,
 `const`, plus the annotations `description` and `secret`, and two keywords of boxmunge's own:
@@ -211,8 +220,9 @@ Parameter and result schemas use a small JSON Schema subset: `type`, `properties
 - `pattern` must match the **whole** string, as if written `^...$`. Anchor it yourself if you
   reuse it in JavaScript.
 - `true` and `false` are never integers: `{"tail": true}` is refused.
-- Every timestamp in a result is ISO 8601 in UTC with a trailing `Z`
-  (`2026-10-14T02:30:00Z`, with microseconds when the platform recorded them). Calendar dates,
+- Action result timestamps use ISO 8601 in UTC with a trailing `Z`
+  (`2026-10-14T02:30:00Z`, with microseconds when the platform recorded them).
+  Approval `expires` and session view times instead use Unix seconds. Calendar dates,
   such as a suppression's `until`, are `YYYY-MM-DD`.
 - Enum values are lowercase machine values (`failing`, not `FAILING`); a value that does not
   apply is `null`, never a placeholder such as `-`.
@@ -257,18 +267,18 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names; requires an all-project default |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
-| `project.get` | `project` | `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
-| `project.health` | `project` | Runs the smoke checks now: `exit_code`, `status`, `smoke` |
+| `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
+| `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
-| `oplog.query` | `project`?, `component`?, `level`?, `since`? (`30m`, `6h`, `7d`), `tail`? (1-1000, default 50) | The newest `tail` matching `entries` of the operational log, oldest first, read across its daily archives; `detail` is compact JSON text or null |
+| `oplog.query` | `project`?, `component`? (`[a-z0-9_-]{1,64}`), `level`? (debug, info, warn, error; exact match), `since`? (`[0-9]{1,6}[mhd]`, e.g. `30m`, `6h`, `7d`, at most 3650 days), `tail`? (1-1000, default 50) | The newest `tail` matching `entries` of the operational log, oldest first, read across its daily archives; `detail` is compact JSON text or null |
 | `domains.list` | `project`? | `projects`: one per deployed or damaged project: `state` (deployed, damaged, unreadable), `problem` (why its domains are not all known, or null) and `domains` (`domain`, `environment` production or staging, `wildcard`) |
 | `domain.lookup` | `domain` | `domain` (normalised), `matches` (`project`, `environment`, `host`, `via` exact or wildcard; an exact host beats a wildcard) and `unreadable` (projects whose domains could not all be read); `not_found` when no project serves it; `conflict` for a wildcard answer while another project's domains cannot all be read |
 | `project.tls_log` | `project`, `domain`? (one of the project's), `since`? (`30m`, `6h`, `7d`; default `24h`, at most `90d`) | `entries` of Caddy's certificate log naming only the project's domains (`ts`, `level`, `logger`, `msg`, `domains`, `error`, `problem`, `attempt`, `retrying_in`, `remaining`, `challenge_type`; text naming another domain is withheld), newest 500 at most; `omitted` older matches, `filtered` other lines and `warning` (why some of its entries cannot be shown, or null); `conflict` for a `domain` reached only through a wildcard while another project's domains cannot all be read; `unavailable` when docker cannot read the log |
 | `security.summary` | none | Fleet CVE view: posture counts, quarantined and at-risk projects, suppressions, breaker holds, KEV catalog source and freshness, and `tier_counts` (services by protection tier, as `supply_chain.summary` `counts`; null when the host config cannot be used, listed in `unreadable` like a project or Caddy (`project` is `caddy`) whose supply-chain records cannot be read) |
 | `security.project` | `project` | `status` (normal, quarantined, at_risk_running), `findings` with dispositions, `quarantine`, `active_suppressions`, `off_services`, `patches` and `autofixing` (as `project.get`), and `supply_chain` (each service's protection tier, as `supply_chain.project`; null with `supply_chain_error` naming the file when they cannot be read, the rest unchanged) |
 | `supply_chain.summary` | none | `targets` (Caddy, then every deployed project, each as `supply_chain.project`), `counts` (declared services per tier, and `bases`: built services' bases per tier; null when the host config cannot be used) and `unreadable` (`target`, `error`: Caddy or a project whose records cannot be read, or null for the host config or the project registry) |
-| `supply_chain.project` | `project` | `target` and `services`: `service`, `ref`, `tier` (verified, pinned, cooldown, built, untrusted), `declared` (false for a service neither the manifest nor the compose files declare any more, which only the ledger or autofix records name; not counted), `why`, `soak` (none; soaking, a newer digest waiting out the cooldown; soaked, one the next container-update applies; pending, one waiting for a decision), `clears_at` (when the soaking or soaked digest may apply), `floating_tag`, `approved_digest`, `approved_how`, `last_failed` (the digest whose apply failed, not offered again), and `base_tiers` (`ref`, `tier`) for a built service |
-| `backups.list` | `project` | `snapshots`, newest first: `name`, `kind`, `taken_at`, `size` |
+| `supply_chain.project` | `project` | `target` and `services`: `service`, `ref`, `tier` (verified, pinned, cooldown, built, untrusted), `declared` (false for a service neither the manifest nor the compose files declare any more, which only the ledger or autofix records name; not counted), `why`, `soak` (none; soaking, a newer digest waiting out the cooldown; soaked, one the next container-update applies; pending, one waiting for a decision; moved_on, the floating tag now names another digest), `clears_at` (when the soaking or soaked digest may apply), `floating_tag`, `approved_digest`, `approved_how`, `last_failed` (the digest whose apply failed, not offered again), and `base_tiers` (`ref`, `tier`) for a built service |
+| `backups.list` | `project` | `snapshots`, newest first: `name`, `kind`, `taken_at`, `size`, `status` (signed, adopted, unsigned, future, untrusted, invalid, unknown) |
 | `inbox.list` | `project`? | `bundles` uploaded and not yet deployed |
 | `jobs.list` | `project`?, `limit`? (1-200, default 50) | `jobs`, newest first; `unreadable` (`id`, `problem`), present only when some job record cannot be read |
 | `job.get` | `id` | One job record |
@@ -322,7 +332,7 @@ its CLI command does, without a dry run. These are defined:
 
 | Action | Parameters | Returns | CLI |
 |---|---|---|---|
-| `project.stage` | `project`, `ref`?, `no_pull`?, `dns_pending`?, `allow_security_regression`? | `ref` and `id` of the staged release | `stage` |
+| `project.stage` | `project`, `ref`?, `no_pull`?, `dns_pending`?, `public_staging`?, `allow_security_regression`? | `ref` and `id` of the staged release | `stage` |
 | `project.promote` | `project`, `no_pull`?, `dns_pending`?, `allow_security_regression`? | nothing | `promote` |
 | `project.unstage` | `project` | nothing | `unstage` |
 | `project.deploy` | `project`, `ref`?, `no_snapshot`?, `no_pull`?, `redeploy`?, `dns_pending`?, `accept_stale_kev`?, `allow_security_regression`? | nothing | `prod-deploy` |
@@ -331,7 +341,7 @@ its CLI command does, without a dry run. These are defined:
 | `project.rescan` | `project` | `project`, `complete`, `findings` count, `warnings` | `security scan` |
 | `project.resume` | `project`, `skip_security_checks`?, `no_start`? | nothing | `resume` |
 | `project.backup` | `project` | `snapshot`, the name of the snapshot it took | `backup` |
-| `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`? | nothing | `restore` |
+| `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`?, `allow_unsigned`?, `trust_key`? | nothing | `restore` |
 | `project.certs_retry` | `project`, `dns_pending`? | `hosts` (each `host`, `issued`, the `probe` of what Caddy serves on 127.0.0.1:443, `last_error`) and `all_issued` | `certs retry` |
 | `supply_chain.pin` | `project`, `service`, `reason` | nothing | `supply-chain pin` |
 | `supply_chain.unpin` | `project`, `service` | nothing | `supply-chain unpin` |
@@ -346,15 +356,17 @@ name on the box without a certificate; issued sites are untouched) and fails whe
 has no valid certificate after 2 minutes.
 
 `allow_security_regression` (the reason, logged and alerted), `accept_stale_kev`, `no_snapshot`
-(a later rollback would have no data to restore), `no_safety_snapshot` and
-`skip_security_checks` weaken a control, so they carry `x-tier: "govern"`: a caller without govern
+(a later rollback would have no data to restore), `no_safety_snapshot`,
+`skip_security_checks`, restore's `allow_unsigned` and `trust_key`, and stage's
+`public_staging` weaken a control, so they carry `x-tier: "govern"`: a caller without govern
 gets `forbidden`, naming the command the operator runs over SSH instead. `project.resume` refuses
 `no_start` with `skip_security_checks` as `invalid_params`, since it starts nothing. A backup that
 writes no snapshot (its backup type is `none`, the project is quarantined, or an open install
 leaves unclear what to dump) fails, saying which. A blank `reason` on `project.pause` is
 `invalid_params`.
 
-Four govern actions run as jobs the same way, and are not open to agents: `project.recover`
+Four govern actions are defined as jobs and are not open to agents; the two
+supervisor-only supply-chain actions run inline as explained below: `project.recover`
 (`project`; restarts the build the health monitor stopped, as `recover`),
 `project.abandon_install` (`project`; undoes an open install before its hook ran, as
 `prod-deploy --abandon`), `supply_chain.skip_cooldown` (`project`, `service`?, `reason`,
@@ -416,11 +428,14 @@ High-risk calls need the operator's fresh approval:
 4. Once approved, `POST /v1/actions/project.pause` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
    You get a job back. Retrying the same call with the same approval returns the same job.
 
-A plugin may have four pending approvals. Enrollment has reserved capacity; login starts are
-stateless and consume no slots in the approval or enrollment stores.
+A plugin may have four unexpired approval records, including completed or failed ones.
+The box allows 128 unexpired approvals and 32 enrollments; enrollment links last ten minutes.
+Login starts are stateless and consume no slots in either store. Capacity refusals on approval
+requests use `approval_invalid`; wait for records to expire before requesting another.
 
-An approval is good for one call, for two minutes, and only for exactly the parameters and plan the
-operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
+An approval expires two minutes after the request is created, including time
+spent preparing and confirming it. It is good for one call and only for exactly
+the parameters and plan the operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
 deploy that would change the project's policy is `governed_change`.
 
 Plugin execution supports pause, resume, backup, unstage, signed restore,
@@ -504,8 +519,8 @@ project lock. An old agent job without evidence must be submitted again. Operato
 existing behavior. Retention removes evidence with its job and eventually removes orphan evidence.
 
 A 0.12 worker reads the unchanged job format and refuses plugin principals even when a sidecar is
-present. Downgrade therefore cannot turn a plugin job into an operator job. Complete pinned execution plumbing is still required
-for release/image-selecting actions before they can be offered to plugins.
+present. Downgrade therefore cannot turn a plugin job into an operator job.
+Plugin release execution still requires one of the supported pinned plans described above.
 
 ### Passkeys and plugin lifecycle
 
@@ -574,8 +589,23 @@ the [repository development environment](#dev-mode-build-without-a-server).
 See the [starter manifest](../plugins/dashboard-starter/manifest.yml) and the
 [publishing recipe](plugins/PUBLISHING.md) before distributing an image.
 
+The release manifest is a closed object: only `project`, `plugin`, optional
+`schema_version` (integer `3`, also the default), and optional fixed `services` are accepted.
+The `plugin` object requires exactly `name`, `api`, `role`, `routes` and `grant`.
+`api` must be the exact string `>=1.0,<2.0`; `role` is `ui`, `assistant` or `service`.
+`routes` contains only `host`, a name subject to the same rules as a new plugin name.
+Without `plugin install --host`, it becomes `<routes.host>.<box hostname>`.
+Plugins cannot declare `admin` endpoints. The image manifest must be one regular
+file of at most 64 KiB. The box supports at most 128 installed plugin identities.
+
+The container has a 256 MiB memory limit, a limit of 64 tasks (including threads),
+and a 0.5-CPU quota.
+Its `/tmp` is `noexec`, `nosuid` and `nodev`. All capabilities are dropped and
+new privileges are disabled. Keep worker and thread counts within those bounds.
+
 Either tier may be omitted; at least one is required. Lists are nonempty and
-unique. A named project under both tiers is an error; only one tier may be `all`.
+unique, with at most 256 named projects across both tiers. A named project under
+both tiers is an error; only one tier may be `all`.
 That default covers every other project, including projects added later. Assistant
 plugins can request only observe. The scalar grant and separate projects field
 are no longer accepted.
@@ -603,7 +633,7 @@ need an `all` default; `status.get` and `jobs.list` can instead name one project
 Job reads derive their project from the stored record. Named-scope SSE snapshots
 assemble authorized per-project reads and mark box health unavailable. App events
 need observe on their provider; narrowing access is checked before each batch.
-The action catalog reports `project_tiers`, `all_tier` when present, and the
+Each action catalog entry reports `project_tiers`, `all_tier` when present, and the
 no-project `effective_tier`. Read access never implies permission to use an
 app action shown by `app.catalog`; the starter disables its button on observe
 projects. A plugin with `observe: all` plus `security_view` can show sessions,
@@ -665,8 +695,7 @@ and shares one state notification watcher among subscribers. Slow receivers are 
 blocked writing. Shutdown wakes streams immediately. Before HTTP 200, errors use the usual JSON
 status/envelope; after headers, `api_error` messages carry an error envelope and the stream closes.
 A browser should show disconnection/stale data and retry; it must not silently show old data as live.
-JSON `job.events` remains available. No change to API_VERSION is made in this parcel; the maintainer
-must assign the additive API minor when preparing the release.
+JSON `job.events` remains available.
 
 ## Risk and the gate trust boundary
 
@@ -708,8 +737,8 @@ incomplete for a given target refuse plugin execution and name the SSH command t
 action has a description, trusted `risk` and `params_schema` as JSON text.
 A project whose manifest has no `admin` block returns empty `data` and `actions`
 lists; naming one of its endpoints in `app.data` or `app.action` is `app_not_declared` (404).
-`app.data` takes `project`, `name` and an optional `cursor`. Its `json` result is a JSON string: parse
-it once to get the app's bounded data. Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
+`app.data` takes `project`, `name`, optional `arguments` as a JSON object string,
+and an optional `cursor`. Its `json` result is a JSON string: parse it once to get the app's bounded data. Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
 
 `app.action` takes `project`, `name` and `arguments` as a JSON string. It is a
 plugin-only job. Arguments must match the manifest's closed object schema.
@@ -721,13 +750,18 @@ Apid pins the live release, declaration, arguments, project UUID and key before
 approval. The worker holds the project lock and asks a separate private apid
 socket to recheck its PID, grant, admission and plan before signing. App private
 keys stay root-owned outside projects. Only public verification files and a
-private socket directory are mounted into the declared service. Staging gets
-no production admin socket. Root SSH commands provision, rotate and restore
+private socket directory are mounted into the declared service. The platform sets
+`BOXMUNGE_ADMIN_SOCKET=/run/boxmunge-admin/admin.sock` and
+`BOXMUNGE_ADMIN_KEYS=/run/boxmunge-admin-keys/keys.json`. The socket directory is
+writable; the public-key directory is read-only. Provision with both numeric
+`--uid` and `--gid` before the first admin-enabled deployment; they must match
+the service user or deployment refuses. Explicit ids do not require an installed
+admin declaration. Staging gets no production admin socket. Root SSH commands provision, rotate and restore
 socket directories: `ui app-keys provision`, `ui app-keys rotate`, `ui app-keys heal`.
 
 Requests expire within 60 seconds. Apps must verify the Ed25519 signature and
-atomically claim its nonce in durable storage before acting. Both SDKs pass the
-same vectors. See [SDK instructions](../sdk/README.md) and the optional
+atomically claim its nonce in durable storage before acting. Python, Node and Go
+SDKs share the same conformance vectors. See [SDK instructions](../sdk/README.md) and the optional
 [sample endpoint](../sample-project/admin/README.md). Data timeouts are 100–15000 ms and action timeouts are 100–5000 ms;
 responses 1–1048576 bytes, and arguments at most 16384 bytes. Defaults are 2000 ms
 and 65536 bytes. Redirects, compressed responses and non-JSON replies fail.
@@ -735,8 +769,10 @@ and 65536 bytes. Redirects, compressed responses and non-JSON replies fail.
 JSON nesting is limited to 16 levels for app arguments, replies and event data.
 Object member names must be unique, strings must be valid UTF-8, and numbers
 must be finite. Arguments additionally use integers within JavaScript's exact
-integer range, never floating-point numbers. An SDK writer successfully encoding
-an event frame does not guarantee relay admission; refused frames produce a
+integer range, never floating-point numbers. Every argument object member name,
+including nested ones, must be nonempty visible ASCII (`!` through `~`).
+The 16 KiB argument limit applies before and after canonical JSON encoding. An
+SDK writer successfully encoding an event frame does not guarantee relay admission; refused frames produce a
 counted `dropped` marker.
 
 ### Admin declaration
@@ -831,7 +867,7 @@ backing it up, use `docker volume rm boxmunge-plugin-NAME-data` over SSH;
 this also removes retained data after an earlier plain plugin removal.
 
 The default limit is 256 MiB. Operators may raise it at install with
-`--data-limit-mib N` (up to 1048576 MiB); updates keep the previous limit when
+`--data-limit-mib N` (256–1048576 MiB); updates keep the previous limit when
 this flag is omitted. Boxmunge uses Docker's portable local volume driver,
 which provides no per-volume hard write quota. Health warns at 80% of allocated
 disk bytes and continues warning at the limit. New plugin API requests and
@@ -883,7 +919,9 @@ App notifications can be pushed through the existing plugin SSE stream. See
 
 
 For a slow read, **page it, or declare a longer timeout** in the data endpoint's
-`timeout_ms` (2000 default, 15000 maximum). Long reads consume the same two
+`timeout_ms` (2000 default, 15000 maximum). The timeout applies to the connect
+phase and the response phase separately, so a call can take up to about twice
+the declared value end to end. Long reads consume the same two
 concurrent app-read slots per plugin; a third read refuses promptly as busy.
 They do not hold the project lock during socket I/O. Action timeouts remain
 limited to 5000 ms. Set a realistic data deadline; pagination is usually better
@@ -897,8 +935,11 @@ listener/identity unavailable), `app_too_large` (declared response limit),
 `app_bad_response` (invalid HTTP/JSON/schema), `app_rejected` (app refused the
 request or relay admission failed), and `app_not_declared` (missing declaration).
 Authorization, parameter and approval refusals keep the normal API codes.
-The dashboard starter's proxy relays apid's HTTP status unchanged on every route: 202 for a job
-start, and apid's own 4xx/5xx for errors, with the envelope's `ok` matching the status.
+For forwarded JSON responses, the dashboard starter's proxy preserves apid's HTTP
+status: 202 for a job start and apid's own 4xx/5xx for errors, with `ok` matching
+the status. Adapter validation uses 400/403/405, adapter capacity uses 503, and
+upstream transport or envelope failures use 502. A refused SSE open becomes 502
+with a bounded message; after streaming begins, failures use `api_error`.
 Failed app jobs expose the same context through `job.get` and `jobs.list`;
 the stored job format remains compatible with earlier readers. Never retry an
 action automatically after an unknown outcome: inspect the job and app first.
@@ -915,7 +956,11 @@ Send `arguments` as a JSON object string to `app.data` (also accepted by its GET
 convenience route). apid validates it before opening the listener and sends its
 canonical JSON as the signed `arguments` query parameter, alongside any opaque
 `cursor`. The complete encoded target is limited to 8192 bytes; use short filters
-and pagination for larger reads. Omit arguments when no schema is declared.
+and pagination for larger reads. The installed plugin transport additionally
+limits its complete request target to 2048 characters, so the GET convenience
+route may refuse earlier. Use `POST /v1/actions/app.data` with `arguments` and
+`cursor` inside `params` for longer filters; the resulting signed app target
+still has the 8192-byte limit. Omit arguments when no schema is declared.
 
 An action may declare `summary: "End session for {user} on {site}"`. Placeholders
 name required parameters; attributes, conversions and format specifications are
@@ -925,8 +970,9 @@ using `textContent`, so markup is escaped as text. The rendered summary is bound
 to 4096 characters and the template to 500.
 
 `POST /v1/approvals` accepts optional `return_to`, a local path (optionally with
-query and fragment) beginning with one `/`. Hostnames, schemes, backslashes and
-whitespace are refused. apid binds the path to the requesting plugin's registered
+query and fragment) beginning with one `/`, at most 2048 characters. Hostnames,
+schemes, backslashes, whitespace and non-ASCII characters are refused, including
+after percent decoding. apid binds the path to the requesting plugin's registered
 hostname in the approval record. After approval, the gate returns there only if
 that hostname is still current. Approval state still arrives on `/v1/events`;
 return navigation supplies no authorization. The starter sends its current path.
@@ -952,15 +998,18 @@ SSH-only govern commands.
 
 The four security endpoints require `security_view`. The two log views accept
 `limit` (1–200, default 50) and opaque `cursor`; they scan at most that many log
-records per page, so a filtered sign-in page can be empty. `next_cursor` is null
+records per page and stop scanning after 512 KiB, so a filtered sign-in page can
+be empty. `next_cursor` is null
 at the current end; `cursor` always marks the last complete line for later
 catch-up. A rotated/truncated log refuses its old cursor: restart without one.
 Incomplete appends are retried on the next request. A line over 256 KiB asks the
 operator to inspect it over SSH. The preview adapters expose `/api/session` and
 `/api/security/{sessions,passkeys,signins,audit}` at the plugin's own host.
 
-`sessions.end` takes `{id}` from the session listing and is always a high-risk
-operate job requiring `security_view` and a fresh passkey approval. Use the normal
+`sessions.end` takes `{id}` (a 64-character lowercase hex session hash) from the
+session listing and is always a high-risk operate job requiring `security_view`,
+`operate: all` with no observe-only overrides, and a fresh passkey approval.
+Use the normal
 approval/SSE flow, then invoke it with that approval id (`/api/session-end` in the
 browser adapter). Root verifies the worker identity, signed admission, current
 permission and credential before changing the private session store. No project

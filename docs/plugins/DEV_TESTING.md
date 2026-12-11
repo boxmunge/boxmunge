@@ -55,6 +55,10 @@ on `shop` and observe elsewhere. `--dev-app` selects a listener but does not
 widen that grant. To exercise actions with this demo, map the app as `shop`;
 other project mappings support reads and events only.
 
+Each `--dev-app` must name one existing fixture project and a distinct absolute
+socket path, without `..` segments. Repeat the flag to map other projects. The
+listener must create a plain, single-link socket with mode 0600.
+
 Prepare a private socket parent owned by your current UID and primary GID:
 
 ```sh
@@ -104,9 +108,12 @@ import {test, expect} from "@playwright/test";
 test("high-risk fixture action uses the test gate and SSE", async ({page}) => {
   await page.goto("http://127.0.0.1:47479");
   await expect(page.locator("#test-mode-banner")).toContainText("TEST MODE");
-  const shop = page.locator(".project-card").filter({has: page.getByRole("heading", {name: "shop", exact: true})});
-  await shop.getByRole("button").click();
-  await page.getByRole("button", {name: "Reset the fixture counter", exact: true}).click();
+  await expect(page.locator("#layout-picker")).toContainText("Project operations");
+  await expect(page.locator("#project-picker")).toContainText("shop");
+  await page.locator("#project-tab").click();
+  await page.locator("#project-picker").selectOption("shop");
+  const apps = page.locator('[data-kind="app-panels"]');
+  await apps.getByRole("button", {name: /^Reset the fixture counter/}).click();
   await expect(page.locator("#confirm-action")).toBeVisible();
   const popupReady = page.waitForEvent("popup");
   await page.locator("#confirm-continue").click();
@@ -120,4 +127,6 @@ test("high-risk fixture action uses the test gate and SSE", async ({page}) => {
 
 Keep test fixtures and browser profiles separate from installed box state.
 Stop the three dev processes after the test. Production passkey and HTTPS
-acceptance still needs its own qualification.
+acceptance still needs its own qualification. This example assumes the synthetic
+`shop` admin contract; if you mapped a real `shop` listener, use that app's declared
+action label and arguments instead. The preview's `--port` must be 47000–47999.

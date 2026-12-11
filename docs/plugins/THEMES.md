@@ -8,6 +8,11 @@ Status markers used below:
 - **0.13.x**: ships in a later 0.13 point release. Marked wherever it applies.
 - **TBD**: not decided yet. Nothing here is invented to fill the gap.
 
+0.13.0 ships the four built-ins only. Custom theme packages, installation,
+token grammar validation, contrast enforcement and dashboard CSS checking are
+planned for 0.13.x. The rules for those features below are authoring guidance,
+not an available installation interface.
+
 ## 1. What a theme is
 
 The approach is the same as CSS Zen Garden. The HTML structure and the JavaScript are fixed. A theme changes how that fixed page looks and nothing else.
@@ -31,7 +36,7 @@ Each built-in theme has a dark and a light variant. The theme ids are the values
 | `graphite` (default) | Cool grey glass on a near-black ground, with a pale ice accent and soft light in two corners. Glows are used only for live and needs-attention states. Light variant: frosted white panels on cool grey, deep blue accent. |
 | `fathom` | Deep teal ground with an aurora-green accent. Same glass, layout, density and motion as Graphite, but colder and more saturated. Light variant: pale sea-glass panels on a mint-grey ground, dark green accent. |
 | `sodium` | Warm charcoal with an amber accent, brown-black gradients, cream text and a lemon warning colour that stays distinct from the accent. Light variant: warm paper tones, burnt-orange accent. |
-| `phosphor` | A green-screen terminal on the same markup: one monospace family, square corners, no glass, tighter spacing (density 0.8). Faint scanlines and a text glow stop under reduced motion. Light variant: green-bar line-printer paper. |
+| `phosphor` | A green-screen terminal on the same markup: one monospace family, square corners, no glass, tighter spacing (density 0.8). Under reduced motion, only the animation (flicker) stops; the scanline overlay and text glow stay. Light variant: green-bar line-printer paper. |
 
 Modes, set with `data-mode`:
 
@@ -164,7 +169,7 @@ Derived spacing. Do not set these; they follow from `--bm-density`.
 
 ## 4. Markup contract
 
-All dashboard and gate markup lives inside one root element:
+Dashboard markup lives inside one root element:
 
 ```html
 <div class="bm" data-theme="graphite" data-mode="dark">
@@ -172,7 +177,7 @@ All dashboard and gate markup lives inside one root element:
 </div>
 ```
 
-The sign-in gate uses `.bm-gate` in place of `.bm-app`. Both establish a container named `bm` (`container: bm / inline-size`), and narrow-width rules respond to that container's width, not the viewport. The reference breakpoint is 720px of container width; its exact final value may change.
+The dashboard's `.bm-app` establishes a container named `bm` (`container: bm / inline-size`), and narrow-width rules respond to that container's width, not the viewport. The reference breakpoint is 720px of container width; its exact final value may change. The shipped gate uses a `.bm` root with `.bm-gate` and `.bm-panel`, but does not establish a named container. Full gate adoption of the theme markup contract is planned for a later 0.13.x (section 5).
 
 ### 4.1 Component classes
 
@@ -188,7 +193,7 @@ These are the stable class names in the reference stylesheet. Elements named wit
 | Controls | `.bm-btn` (with `__risk`), `.bm-btnrow`, `.bm-btnwrap`, `.bm-iconbtn`, `.bm-linkbtn`, `.bm-input`, `.bm-select`, `.bm-field`, `.bm-switch`, `.bm-seg`, `.bm-check`, `.bm-checks` |
 | Overlays | `.bm-dialog` (with `__foot`), `.bm-drawer`, `.bm-scrim`, `.bm-toast` (with `__title`, `__line`, `__meta`), `.bm-toasts`, `.bm-tip`, `.bm-testmode` |
 | Layout editing | `.bm-editbar`, `.bm-tray` (with `__item`), `.bm-handle`, `.bm-resize`, `.bm-guides`, `.bm-editing` |
-| Gate | `.bm-gate` (with `__card`, `__top`, `__main`, `__foot`, `__stack`), `.bm-approve` (with `__eyebrow`, `__action`, `__summary`, `__desc`, `__params`) |
+| Gate (planned for 0.13.x) | `.bm-gate` with `__card`, `__top`, `__main`, `__foot`, `__stack`, and `.bm-approve` with `__eyebrow`, `__action`, `__summary`, `__desc`, `__params`. Only the `.bm-gate` wrapper ships in 0.13.0; see section 5. |
 | Type and utility | `.bm-h1` to `.bm-h4`, `.bm-label`, `.bm-mono`, `.bm-num`, `.bm-small`, `.bm-xs`, `.bm-sr`, `.bm-ico`, `.bm-tone-ok`, `.bm-tone-warn`, `.bm-tone-danger`, `.bm-tone-info`, `.bm-tone-stale`, `.bm-tone-accent` |
 
 The public helpers are `.bm-c3`, `.bm-c4`, `.bm-c5`, `.bm-c6`, `.bm-c7`, `.bm-c8`, `.bm-c12` (column spans), `.bm-r2` (two rows), and `.bm-t2`, `.bm-t3` (secondary and tertiary text). Layout rendering assigns bounded grid positions directly; these helpers are available to fixed component markup. Sheet-only `.bm-spec`, `.bm-sheet-h`, `.bm-swatch*`, `.bm-preview*` and `.bm-designwrap` rules are not shipped. Layout editing components are reserved for 0.13.x; there is no layout editor in 0.13.0.
@@ -210,7 +215,7 @@ State is carried in `data-*` attributes. Style these rather than inventing class
 | `data-attn` | panels, tiles | `warn`, `danger` (absent when no attention is needed) |
 | `data-tone` | deltas, feed items, hero | `ok`, `warn`, `danger`, `stale`, `neutral` (valid values depend on the component) |
 | `data-variant` | buttons | `primary`, `danger`, `ghost` (absent for the default button) |
-| `data-size` | buttons, icon buttons, gate card | `sm`, `lg`; gate card also `wide` |
+| `data-size` | buttons, icon buttons, planned gate card (0.13.x) | `sm`, `lg`; planned gate card also `wide` |
 | `data-series` | chart elements | `1` to `6` |
 | `data-selected` | panels in layout editing | present or absent |
 | `data-live` | hero | present or absent |
@@ -223,6 +228,8 @@ State is carried in `data-*` attributes. Style these rather than inventing class
 `data-kind` on a panel names its renderer: `health-strip`, `status-grid`, `timeline`, `table`, `feed`, `stat`, `heading`, `action`, or `app-panels`. These are structural identifiers, not theme selectors. An unknown name remains visible as a broken panel.
 
 Icons are `.bm-ico` elements with a `data-i` name. The icon is a mask, so it takes the element's `color`. The set is fixed; a theme recolours icons and does not replace them.
+The supported names are the `.svg` basenames in the [shipped icon directory](../../ui-assets/icons),
+for example `ok`, `warn`, `fail`, `key` and `refresh`.
 
 ### 4.3 ARIA attributes that carry state
 
@@ -243,7 +250,21 @@ In practice that means no `display:none`, `visibility:hidden`, zero or near-zero
 
 ## 5. How the gate uses a theme
 
-The gate takes token values only. It never loads theme CSS. The gate's own stylesheet is written entirely in terms of the tokens in section 3, so a theme cannot change what the gate shows, only how it is drawn.
+The gate ships generated built-in token CSS and its own fixed component
+stylesheet. It never loads a plugin's CSS. The stylesheet uses the tokens in
+section 3 alongside fixed component rules.
+Custom token delivery is planned for 0.13.x; custom dashboard CSS will not be
+loaded by the gate.
+
+The shipped `gate/static/index.html` places a `.bm-panel` inside a centered,
+width-limited `.bm-gate`. It uses a heading, paragraphs, a `.bm-code` approval
+plan, a `.bm-btn` passkey button and `.bm-appearance` browser controls.
+`gate/static/gate.css` styles these directly with tokens; it does not define
+a named `bm` container, the `bm-gate__*` components or `.bm-approve` components.
+The panel uses `--bm-surface` with backdrop blur. It switches to
+`--bm-surface-solid` for root `data-glass="off"` or reduced transparency,
+but has no solid fallback for browsers without `backdrop-filter` support.
+Full gate adoption of the theme markup contract is planned for a later 0.13.x.
 
 In 0.13.0, the checked-in `src/boxmunge/theme_tokens.json` is the source for all four built-ins. `scripts/generate-ui-assets.py` emits the token CSS, theme metadata, bundled font CSS and stripped icons. Run it with `--check` to verify generated output. Custom token validation and theme installation described below are 0.13.x work, not an install interface in 0.13.0.
 
@@ -266,7 +287,11 @@ Value grammar by type:
 
 The reference stylesheet defines these keyframes: `bm-ping`, `bm-breathe`, `bm-spin`, `bm-shimmer`, `bm-sweep`, `bm-sweepbg`, `bm-in`, `bm-fade`, `bm-pop`, `bm-toastin`, `bm-drawerin`, `bm-feedin`, `bm-rowin`, `bm-flicker`. A theme may reference these by name, for example `--bm-overlay-anim: bm-flicker 6s steps(1, end) infinite`. A theme cannot define new keyframes in the gate. Which of these are selectable for `--bm-overlay-anim` is TBD in 0.13.x.
 
-Not accepted anywhere in a token value: `url()`, `@import`, free-text strings, `calc()` outside the forms above, or any value that does not match its type.
+The planned custom-token validator will refuse `url()`, `@import`, free-text
+strings, `calc()` outside the forms above, and values that do not match their
+type. Today the built-in asset generator checks complete dark/light token
+sets and refuses `{`, `}`, `;`, `@`, `url()` and `</` in values. It does not
+implement the per-type grammar, contrast checks or bounds above.
 
 **Contrast floor (0.13.x).** Theme installation will check WCAG AA (4.5:1 for text, 3:1 for large text and interface components) on approval text against its surface, danger colours, and passkey prompts (`--bm-risk-passkey`). A failing set will be refused with the failing pairs listed. The delivered built-ins were assessed in the design reference; contrast must also be assessed on actual composited pages.
 
@@ -300,11 +325,11 @@ A theme must meet these in both its dark and light variants.
 - Focus is visible on every interactive element, with at least 3:1 contrast against its surroundings (`--bm-focus`).
 - Colour is never the only signal. Status, risk and severity always carry an icon, label or shape, and a theme must not hide them.
 - Reduced motion (`prefers-reduced-motion: reduce` or `data-motion="reduced"`) makes everything instant or a simple fade. The reference stylesheet turns off all animation and keeps only short opacity transitions; custom CSS must not re-enable animation under these conditions.
-- Glass degrades to a solid tinted surface. When glass is off (`data-glass="off"`, `prefers-reduced-transparency`, or no `backdrop-filter` support), surfaces use `--bm-surface-solid`, so choose a solid colour that works as a standalone panel colour. Glass is on by default; users can switch it off in the dashboard's Appearance setting.
+- Dashboard glass degrades to a solid tinted surface. When glass is off (`data-glass="off"`, `prefers-reduced-transparency`, or no `backdrop-filter` support), dashboard surfaces use `--bm-surface-solid`, so choose a solid colour that works as a standalone panel colour. The shipped gate handles glass off and reduced transparency, but has no solid fallback for missing `backdrop-filter` support (section 5). Glass is on by default; users can switch it off in the dashboard's Appearance setting.
 
 ## 8. Browser baseline
 
-The baseline is browsers from 2023 onward. The stylesheet uses `color-mix()` and container queries, and passkey sign-in already needs a modern browser. Layouts respond to the width of the `.bm-app` or `.bm-gate` container, not the viewport, so use `@container bm (...)` rather than `@media (max-width: ...)` for width rules. Minimum browser versions will be listed in the release notes (TBD).
+The baseline is browsers from 2023 onward. The dashboard stylesheet uses `color-mix()` and container queries, and passkey sign-in already needs a modern browser. Dashboard layouts respond to the width of the `.bm-app` container, not the viewport, so use `@container bm (...)` rather than `@media (max-width: ...)` for dashboard width rules. The shipped gate has no named container or container queries (section 5). Minimum browser versions will be listed in the release notes (TBD).
 
 ## 9. Theme package and installation
 
@@ -328,7 +353,11 @@ my-theme/
   tex/              # optional local textures
 ```
 
-The `theme.json` structure follows `boxmunge.theme-tokens/1`: for each theme, a `dark` and a `light` object mapping token names (without the `--bm-` prefix) to values. `tokens.json` in the design reference shows the shape for the four built-ins. Fields beyond that (id rules, version, licence) are TBD.
+The proposed `theme.json` structure follows `boxmunge.theme-tokens/1`: for each
+theme, a `dark` and a `light` object mapping token names (without the `--bm-`
+prefix) to values. The checked-in [theme_tokens.json](../../src/boxmunge/theme_tokens.json)
+shows the built-in source shape: `format`, `groups`, `derived` and `themes`.
+The installable package schema, including id rules, version and licence, is TBD.
 
 For fonts, use woff2 files you have the licence to redistribute, and include the licence text. The product bundles Geist, Geist Mono and IBM Plex Mono.
 
@@ -354,10 +383,10 @@ Before installing a theme:
 - Forgetting that `--bm-surface` is translucent. A surface colour that works on a solid ground may be unreadable over the gradient.
 - Making `--bm-text-3` too dim. It is used for units, axis labels and captions, and AA still applies.
 - Using `--bm-glow-a: 0` and relying on glow to signal state. With glow off, only the icon and label remain.
-- Using `url()` in a token, or a gradient with a colour that is not a hex value or `var(--bm-*)`. The gate refuses it.
-- Naming a font family that is not bundled or shipped in the package. It silently falls back in the dashboard and is refused by the gate.
+- Using `url()` in a token, or a gradient with a colour that is not a hex value or `var(--bm-*)`. These violate the proposed custom-token grammar; the built-in generator already refuses `url()`.
+- Naming a font family that is not bundled or shipped in the package. It can fall back in the browser; package font validation is planned for 0.13.x.
 - Reducing `--bm-size-1` to make a denser look. Use `--bm-density` for spacing instead; type size changes can break readability.
-- Using `text-transform` or `content:` to change the wording of a protected element.
+- Using `content:` to replace the wording of a protected element. Token case transforms may restyle the existing text as described in section 3.3.
 - Using `@media (max-width)` instead of `@container bm`. The dashboard can be narrower than the viewport.
 - Hand-editing built-in theme stylesheets. Copy a built-in token set, rename it and change the copy.
 
@@ -370,8 +399,33 @@ The fixed `.bm-app` contains `.bm-top`, a welcome/appearance panel, a layout hea
 
 `layout.schema.json` publishes `boxmunge.layout/1`. A file has `format`, `id`, `title`, `grid` (`columns` 1–12, `density` compact or regular), optional project `scope`, and `panels`. Each panel has `id`, `type`, `title`, bounded `at` (`x`, `y`, `w`, `h`), and a source or action. Source forms are `{box: "project.get", project: "@scope"}` and `{app: "shop", data: "summary"}`. Actions are a published platform action name plus `params`, or `{app: "shop", name: "reset"}` plus app arguments in `params`. A heading also has a source binding; its renderer displays only the plain title. Optional `show`, `format`, `live` and object `ext` fields are supported. `ext` is preserved as parsed JSON, including field order; files are never rewritten. No URLs, CSS, scripts or markup belong in a layout, including its metadata.
 
-Backend validation also checks duplicate fields and ids, positions fitting the selected columns, file size and link safety. `/data/layouts/<id>.json` overrides the read-only shipped file with the same id; the UI marks it **Differs from repo**. Invalid overrides remain visible with an error and do not silently fall back to the shipped file. No layout-saving endpoint exists in 0.13.0. Edit or restore the file over SSH; design mode, Download and Revert are 0.13.x work.
+Backend validation also checks duplicate fields and ids, positions fitting the selected columns, file size and link safety.
+A layout has at most 64 panels; each layout directory has at most 64 `.json`
+files. Each file must be regular, without symlinks or additional hard links,
+and at most 256 KiB. Its `id` must equal the filename without `.json`. Layout,
+panel and type ids match `[a-z][a-z0-9_-]{0,62}`. Titles are nonempty plain text
+of at most 256 characters. Grid positions are integers: `x` starts at zero,
+`y` is 0–255, `w` is 1 through the remaining columns, and `h` is 1–64.
+
+Each panel needs exactly one of `source` or `action`, including headings.
+`show` and `live` use 1–128 letters, digits, underscores, dots or hyphens.
+`format` is `number`, `bytes`, `duration`, `percent`, `time` or `text`; the
+renderer must support any `show` or `format` option used. The complete JSON
+document is limited to 12 nesting levels; metadata strings are at most 16384
+characters. Metadata keys `html`, `css`, `script`, `url`, `href` and `style`
+are refused, case-insensitively.
+
+Installed layouts load from `/data/layouts`; the local preview instead uses
+`plugins/dashboard-starter/.local-layouts`.
+
+`/data/layouts/<id>.json` overrides the read-only shipped file with the same id; the UI marks it **Differs from repo**. Invalid overrides remain visible with an error and do not silently fall back to the shipped file. No layout-saving endpoint exists in 0.13.0. Edit or restore the file over SSH; design mode, Download and Revert are 0.13.x work.
 
 Each `panels/*.js` module declares its `name`, `optionsSchema`, accepted `sources` (`box`, `app`, `action`) and fixed renderer. This is the future designer tray's metadata. Unknown modules, unknown apid reads and out-of-grant sources/actions produce a visible `data-state="broken"` panel with a remedy. Titles use `textContent`, including on that error path. App data is read through apid's declared app endpoints; app actions use their catalog risk and existing session/passkey path. Layouts never choose an HTTP URL or their own risk level.
+The starter's supported box reads are `status.get`, `health.get`, `jobs.list`,
+`project.get`, `security.project`, `backups.list` and `app.catalog`. Platform
+actions are the fixed list in the [browser contract](BUILD_A_DASHBOARD.md#browser-contract).
+`@scope` is replaced only in source project/app fields, an app action's `app`,
+and a platform action's `params.project`; app argument values and metadata
+are kept literally.
 
 The dashboard keeps its existing `/api/live` SSE stream. Snapshots refresh built-in panels, approval events update pending actions, and a panel's optional named `live` event refreshes the layout. The same-origin browser adapter preserves provider-named `app.<project>.<event>` frames and also delivers a fixed `app` event carrying the original `stream_event` name and payload; this browser convenience is not a new apid event contract. The generic project feed uses those grant-filtered events. A selected job uses `/api/job-stream`; reconnects preserve event sequence deduplication. These are streams, not polling loops.
