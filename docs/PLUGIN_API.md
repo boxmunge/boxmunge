@@ -92,10 +92,12 @@ HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is
   read it, or the connection is closed. A kept-alive connection that sits idle for that long is
   closed too, so a pooled socket can be gone when you next use it.
 
-Clients should keep a small connection pool (a handful of sockets, not one per request), and
-retry on `503` or on a connection reset or close, with a short backoff. Every observe action is
-safe to retry. The one `503` that retrying cannot fix is "This UID is not a registered active
-plugin": the calling UID has no active registration, so the operator must check `plugin list`.
+Third-party plugins get four concurrent short requests to apid. Beyond that budget,
+apid returns HTTP `503` with error code `unavailable`. Keep a small connection pool.
+For reads only, retry on `503` after a short delay. Never retry an action automatically, including
+after a connection reset or close: its outcome may be unknown. The `503` message
+"This UID is not a registered active plugin" needs an operator to check `plugin list`
+because the calling UID has no active registration.
 
 Any language works. With curl: `curl --unix-socket ./api.sock http://boxmunge/v1/actions`. In
 Node, pass `socketPath` to `http.request`.
