@@ -12,10 +12,26 @@ from boxmunge.plugin_overlay import GATE_NETWORK, ingress_network
 # answer as the gate and receive session cookies and the proxy token.
 GATE_UPSTREAM = f"boxmunge-gate.{GATE_NETWORK}:8000"
 
-# Exactly what the gate's page loads: its HTML's styles and scripts, and the
-# fonts fonts.css names (tests/test_gate_assets_routed.py checks both).
-GATE_ASSET_PATHS = ("/gate.js /gate.css /tokens.css /fonts.css /appearance.js /Geist.woff2 /GeistMono.woff2 "
-                    "/IBMPlexMono-Regular.woff2 /IBMPlexMono-Medium.woff2 /IBMPlexMono-SemiBold.woff2")
+# Exactly the files the gate serves (gate/app.py: its script, styles and
+# appearance script, and every name in gate/static/assets.json): the pages and
+# their scripts load some only at run time. tests/test_gate_assets_routed.py
+# fails when the two lists differ.
+GATE_ASSET_PATHS = (
+    "/gate.js /gate.css /appearance.js /Geist.woff2 /GeistMono.woff2 "
+    "/IBMPlexMono-Medium.woff2 /IBMPlexMono-Regular.woff2 /IBMPlexMono-SemiBold.woff2 "
+    "/OFL-Geist.txt /OFL-IBMPlexMono.txt /fonts.css /icon-archive.svg /icon-auto.svg "
+    "/icon-bolt.svg /icon-box.svg /icon-cancel.svg /icon-chart.svg /icon-check.svg "
+    "/icon-chev.svg /icon-chevr.svg /icon-copy.svg /icon-cpu.svg /icon-down.svg "
+    "/icon-download.svg /icon-edit.svg /icon-fail.svg /icon-finger.svg /icon-flame.svg "
+    "/icon-grip.svg /icon-heading.svg /icon-held.svg /icon-info.svg /icon-key.svg "
+    "/icon-laptop.svg /icon-list.svg /icon-lock.svg /icon-moon.svg /icon-more.svg "
+    "/icon-ok.svg /icon-pause.svg /icon-phone.svg /icon-plus.svg /icon-prompt.svg "
+    "/icon-quar.svg /icon-refresh.svg /icon-resize.svg /icon-revert.svg /icon-shield.svg "
+    "/icon-signout.svg /icon-sliders.svg /icon-sort.svg /icon-stale.svg /icon-stat.svg "
+    "/icon-sun.svg /icon-table.svg /icon-tiles.svg /icon-timeline.svg /icon-unknown.svg "
+    "/icon-unplug.svg /icon-up.svg /icon-upgrade.svg /icon-warn.svg /icon-x.svg "
+    "/manifest.json /noise.svg /themes.json /tokens.css"
+)
 
 
 def plugin_upstream(name: str) -> str:

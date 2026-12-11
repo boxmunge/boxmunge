@@ -8,12 +8,14 @@ from urllib.parse import urljoin, urlsplit
 import pytest
 
 from boxmunge.ui_caddy import generate
-from gate.app import ASSETS, Gate
+from gate.app import ASSETS, GENERATED_ASSETS, Gate
 from gate.security import CSP
 from tests.test_gate import KEY, TOKEN, headers
 
 PAGES = ["/login", "/enroll/abc", "/approve/abc"]
 REF = re.compile(r'(?:href|src)="([^"]+)"|url\(["\']?([^)"\']+)["\']?\)')
+# Paths a script loads at run time: fetch("/x"), json("/x"), src = "/x" and the like.
+SCRIPT_REF = re.compile(r'["\'`](/[A-Za-z0-9_.-]+\.(?:css|js|json|svg|woff2|txt))["\'`]')
 
 
 @pytest.fixture
@@ -40,6 +42,8 @@ def _referenced(gate) -> set[str]:
         found.add(asset)
         if asset.endswith(".css"):
             queue += sorted(_refs(asset, (ASSETS / asset[1:]).read_text()))
+        elif asset.endswith(".js"):
+            queue += sorted(SCRIPT_REF.findall((ASSETS / asset[1:]).read_text()))
     return found
 
 
@@ -74,3 +78,12 @@ def test_gate_serves_every_referenced_asset(gate):
 def test_csp_allows_the_gate_assets():
     for directive in ("style-src 'self'", "script-src 'self'", "font-src 'self'"):
         assert directive in CSP
+
+
+def test_the_auth_host_routes_exactly_the_files_the_gate_serves():
+    # The gate answers its script, styles and appearance script, and every
+    # name in assets.json (gate/app.py); a page or script may load any of
+    # them at run time, so the matcher carries exactly that set.
+    served = {"/gate.js", "/gate.css", "/appearance.js", *("/" + name for name in GENERATED_ASSETS)}
+    routed = {p for p in _gate_matcher() if p not in ("/login", "/enroll/*", "/approve/*", "/api/*")}
+    assert routed == served
