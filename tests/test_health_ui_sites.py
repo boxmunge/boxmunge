@@ -35,6 +35,13 @@ def test_a_box_as_install_and_heal_leave_it_is_ok(drifted):
     assert row.check_ui_sites(drifted).status == "ok"
 
 
+def test_installer_directories_without_ui_do_not_require_gate_or_caddy_mount(drifted, monkeypatch):
+    ui_sites.site(drifted).unlink()
+    assert not (drifted.config / "ui.json").exists()
+    monkeypatch.setattr(ui_sites, "_caddy_mounts", lambda: pytest.fail("No UI site needs a mount probe"))
+    assert row.check_ui_sites(drifted).status == "ok"
+
+
 @pytest.mark.parametrize("change,says", [
     (lambda p: p.caddy_ui_sites.chmod(0o775), "is not root:root 0755"),
     (lambda p: p.caddy_sites.chmod(0o775), "mode 1775 (sticky)"),

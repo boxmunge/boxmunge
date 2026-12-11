@@ -167,7 +167,13 @@ retire_unshipped_units() {
         if [[ "$name" == boxmunge-apid@.socket ]]; then
             retire_apid_instances socket || { ok=0; log "ERROR: could not retire plugin socket instances"; }
         fi
-        systemctl disable --now "$name" || { ok=0; log "ERROR: could not disable $name"; }
+        # A template may have enablement links, but is not a running unit.
+        # Its instances were stopped above; --now would try to stop @.socket.
+        if [[ "$name" == *@.socket ]]; then
+            systemctl disable "$name" || { ok=0; log "ERROR: could not disable $name"; }
+        else
+            systemctl disable --now "$name" || { ok=0; log "ERROR: could not disable $name"; }
+        fi
     done
     for unit in "${removed[@]+"${removed[@]}"}"; do
         name="${unit##*/}"
@@ -175,6 +181,7 @@ retire_unshipped_units() {
         if [[ "$name" == boxmunge-apid@.service ]]; then
             retire_apid_instances service || { ok=0; log "ERROR: could not retire plugin API instances"; }
         fi
+        [[ "$name" != *@.service ]] || continue
         systemctl stop "$name" || { ok=0; log "ERROR: could not stop $name"; }
     done
     for unit in "${removed[@]+"${removed[@]}"}"; do

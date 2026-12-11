@@ -1,18 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Report an unavailable passkey gate when the UI has been set up."""
-import os
 import subprocess
 
-from boxmunge import gate_health
+from boxmunge import gate_health, ui_config
 from boxmunge.commands.health_cmd import HealthCheck
 
 NAME = "gate"
 
 
 def check_gate(paths):
-    configured = (paths.config / "ui.json", paths.root / "gate" / "compose.yml",
-                  paths.root / "gate" / "runtime")
-    if not any(os.path.lexists(path) for path in configured):
+    if not ui_config.configured(paths):
         return HealthCheck(NAME, "skip", "UI is not set up")
     try:
         state = gate_health.inspect_state()

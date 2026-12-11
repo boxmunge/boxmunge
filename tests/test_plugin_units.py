@@ -2,6 +2,27 @@
 import subprocess
 from pathlib import Path
 
+from boxmunge import platform_services
+from boxmunge.platform_services import restart as restart_services
+
+
+def test_python_service_refresh_restarts_instances_without_template_names(paths, monkeypatch):
+    calls = []
+
+    def systemctl(*args):
+        calls.append(args)
+        if args[0] == "list-units":
+            return subprocess.CompletedProcess(args, 0, (
+                "boxmunge-apid@62001.service loaded active running\n"
+                "boxmunge-apid@.service loaded inactive dead\n"
+                "boxmunge-apid@bad.service loaded active running\n"))
+        return subprocess.CompletedProcess(args, 1 if args[0] == "is-enabled" else 0, "")
+
+    monkeypatch.setattr(platform_services, "_systemctl", systemctl)
+    restart_services(paths)
+    assert calls[1] == ("try-restart", "boxmunge-apid-worker.service",
+                        "boxmunge-apid-gate.service", "boxmunge-apid@62001.service")
+
 
 def test_retired_template_stops_numeric_instances_only():
     source = Path("scripts/boxmunge-upgrade.d/units.sh").resolve()

@@ -14,7 +14,7 @@ from boxmunge.docker import caddy_config_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import open_dir_path, parent_and_name
 from boxmunge.plugin_artifact import docker
-from boxmunge import ui_sites
+from boxmunge import ui_config, ui_sites
 from boxmunge.ui_caddy import generate
 
 
@@ -142,7 +142,7 @@ def republish_ui_sites(paths, entries=None):
     With no entries supplied, take the registration lock before reading.
     Setup alone has no proxy token or sites until the UI is first enabled.
     """
-    if not os.path.lexists(paths.config / "ui.json") and not ui_sites.written(paths):
+    if not ui_config.configured(paths) and not ui_sites.written(paths):
         return
     if entries is None:
         from boxmunge.plugin_store import PluginStore
@@ -151,8 +151,7 @@ def republish_ui_sites(paths, entries=None):
             return republish_ui_sites(paths, entries)
     if not entries and not ui_sites.written(paths):
         return
-    from boxmunge.ui_config import read
-    auth_host = read(paths)["auth_host"]
+    auth_host = ui_config.read(paths)["auth_host"]
     token = key_bytes(paths.config / "ui-proxy.key", private=True).hex()
     # An interrupted install stays held, just as in plugin heal.
     routing = {name: entry if entry["phase"] != "installing" else {**entry, "phase": "failed"}

@@ -100,6 +100,17 @@ def test_service_stopped_before_migration_is_not_a_fault(paths, soaking):
     assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"] is None
 
 
+def test_installer_gate_sources_do_not_add_a_required_soak_service(paths, soaking, monkeypatch):
+    gate = paths.root / "gate"
+    gate.mkdir()
+    (gate / "compose.yml").write_text("services:\n  gate: {}\n")
+    # No projects were running when this box migrated.
+    soaking.inventory["containers"] = []
+    monkeypatch.setattr(compose_inventory, "running_inventory",
+                        lambda: pytest.fail("Installer files are not a running-service baseline"))
+    assert soak_faults.running_faults(paths, soaking) == []
+
+
 def test_recreated_service_is_identified_by_compose_labels(paths, soaking, monkeypatch):
     monkeypatch.setattr(compose_inventory, "running_inventory",
                         lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\n"))

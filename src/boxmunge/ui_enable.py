@@ -58,7 +58,7 @@ DASHBOARD_STARTER_PIN = _starter_pin()
 
 
 def _auth_host(paths, host):
-    if not os.path.lexists(paths.config / "ui.json"):
+    if not ui_config.configured(paths):
         return None
     config = _step("auth host", "sudo boxmunge-server ui setup --auth-host " + host,
                    lambda: ui_config.read(paths))
