@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
+from boxmunge.plugin_store import installed
 from boxmunge.project_registry import deployed_among, read_registry
 from boxmunge.run_as import SOURCE_CHOWN, RunAsError, effective_user, read_users
 
@@ -25,7 +26,10 @@ GUIDE = 'PROJECT_CONVENTIONS.md, "Who a service runs as"'
 def _undecided(paths: BoxPaths) -> tuple[list[str], list[str]]:
     """(projects with no users record, problems reading one)."""
     undecided, problems = [], []
-    for project in deployed_among(read_registry(paths).names, paths):
+    # Plugins always run as their allocated UID (plugin_overlay), never a
+    # manifest decision, so the question does not apply to them.
+    names = read_registry(paths).names - set(installed(paths))
+    for project in deployed_among(names, paths):
         try:
             users = read_users(paths, project)
         except RunAsError as e:

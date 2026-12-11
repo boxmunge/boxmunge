@@ -12,6 +12,13 @@ from boxmunge.plugin_overlay import GATE_NETWORK, ingress_network
 # answer as the gate and receive session cookies and the proxy token.
 GATE_UPSTREAM = f"boxmunge-gate.{GATE_NETWORK}:8000"
 
+# Exactly what the gate pages load: their stylesheets, scripts and, through
+# fonts.css, the flat set of fonts the gate serves from its static directory.
+# Exactly what the gate's page loads: its HTML's styles and scripts, and the
+# fonts fonts.css names (tests/test_gate_assets_routed.py checks both).
+GATE_ASSET_PATHS = ("/gate.js /gate.css /tokens.css /fonts.css /appearance.js /Geist.woff2 /GeistMono.woff2 "
+                    "/IBMPlexMono-Regular.woff2 /IBMPlexMono-Medium.woff2 /IBMPlexMono-SemiBold.woff2")
+
 
 def plugin_upstream(name: str) -> str:
     return f"boxmunge-plugin-{name}.{ingress_network(name)}:8000"
@@ -44,7 +51,7 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
         lines = ['                request>uri regexp "^([^?]{0,1000}).*$" "${1}"'
                  if "request>uri regexp" in line else line for line in lines]
         if host == auth_host:
-            lines += ["    @gate path /login /enroll/* /approve/* /api/* /gate.js /gate.css",
+            lines += ["    @gate path /login /enroll/* /approve/* /api/* " + GATE_ASSET_PATHS,
                       "    handle @gate {", "        request_body {", "            max_size 16KB", "        }", "        reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 12)
             lines += ["        }", "    }", '    respond "Open /login to sign in." 404']

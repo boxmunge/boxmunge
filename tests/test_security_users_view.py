@@ -57,6 +57,17 @@ def test_health_warns_for_deployed_projects_without_a_record(paths) -> None:
     assert check_service_users(paths).status == "ok"
 
 
+def test_health_ignores_plugins_which_run_as_their_allocated_uid(paths, monkeypatch) -> None:
+    _deployed(paths, "old", "badge")
+    monkeypatch.setattr("boxmunge.health_checks.service_users.installed",
+                        lambda _paths: {"badge": object()})
+    check = check_service_users(paths)
+    assert check.status == "warn" and "old" in check.detail and "badge" not in check.detail
+    write_users(paths, "old", {"web": ServiceUser(None, "image", "node")})
+    assert check_service_users(paths).status == "ok"
+    assert pending_declarations(paths) == ([], [])
+
+
 def test_doctor_lists_every_service_the_next_deploy_will_refuse(paths, monkeypatch) -> None:
     _deployed(paths, "shop", "blog")
     for name, compose in (("shop", "services:\n  web:\n    build: .\n  db:\n    image: postgres:16\n"
