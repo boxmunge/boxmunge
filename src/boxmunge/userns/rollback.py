@@ -23,7 +23,7 @@ from boxmunge.cve.autofix_record import remap_patch_records
 from boxmunge.image_pins import remap_image_pins
 from boxmunge.log import log_file_only, log_warning
 from boxmunge.notify import notify
-from boxmunge.paths import BoxPaths
+from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.userns import offset as uo
@@ -65,6 +65,17 @@ def _report_not_started(paths: BoxPaths, j: Journal) -> None:
     projects.update(c.compose_project for c in rollback.containers
                     if c.running and (c.compose_project, c.service or c.name) not in running)
     projects -= _PLATFORM | {""} | _left_down_reasons(paths, forward, j, "rb-project").keys()
+    # The names come from running compose stacks, so a hand-run stack's name
+    # may be no valid project name: name it, and leave it out of project advice.
+    for name in sorted(projects):
+        try:
+            paths.project_dir(name)
+        except InvalidProjectName:
+            notice = f"left down: {name} (a compose stack that is no boxmunge project; start it by hand)"
+            print(notice)
+            with log_file_only(paths):
+                log_warning(COMPONENT, notice, paths)
+            projects.discard(name)
     held, unreadable = _held_all(paths, sorted(projects))
     for project, reason in sorted((held | unreadable).items()):
         notice = f"left down: {project} ({reason})"
