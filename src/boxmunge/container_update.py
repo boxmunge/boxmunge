@@ -149,7 +149,8 @@ def plan(paths: BoxPaths, target: UpdateTarget, ctx: UpdateContext, *, dry_run: 
     return plan_target(ctx.ledger, running, now=now,
                        hours=target.cooldown_hours, held=holds.why,
                        verified=signature_check(paths, target.name, now),
-                       pull=None if dry_run else pull_by_digest, drift=drift)
+                       pull=None if dry_run else pull_by_digest, drift=drift,
+                       paths=None if dry_run else paths)
 
 
 def _new_result(target: UpdateTarget) -> dict[str, Any]:

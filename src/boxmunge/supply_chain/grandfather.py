@@ -71,6 +71,7 @@ from boxmunge.paths import InvalidProjectName
 from boxmunge.project_inventory import project_dir_names
 from boxmunge.state import StateError
 from boxmunge.supply_chain.identity import Probe, Unconfirmed, registry_identified
+from boxmunge.supply_chain.image_ids import log_refresh
 from boxmunge.supply_chain.ledger import (
     Entry, How, Ledger, approve, observe, read_ledger, update_ledger,
 )
@@ -199,7 +200,7 @@ def _record(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
                 result.warnings.append(f"{target}/{service}: its ledger entry changed while "
                                        f"grandfathering ran; left as it is")
                 continue
-            new = _updated(target, service, entry, r, now, identified[service], result)
+            new = _updated(paths, target, service, entry, r, now, identified[service], result)
             if new is not None:
                 services[service] = new
         result.unidentified = sorted(s for s in running if services[s].approved is None)
@@ -226,12 +227,14 @@ def _writes(entry: Entry | None, r: _Running) -> bool:
     return ours and (entry.image_id != r.image_id or entry.ref != r.ref)
 
 
-def _updated(target: str, service: str, entry: Entry | None, r: _Running, now: datetime,
+def _updated(paths: BoxPaths, target: str, service: str, entry: Entry | None,
+             r: _Running, now: datetime,
              identified: _Identified, result: TargetResult) -> Entry | None:
     """The entry to write for a running service, or None to leave it."""
     digest, how, unconfirmed = identified
     a = entry.approved if entry is not None else None
     if a is not None and digest == a.digest:
+        log_refresh(paths, target, service, digest, entry.image_id, r.image_id)
         return replace(entry, image_id=r.image_id) if entry.image_id != r.image_id else None
     if _writes(entry, r):
         if unconfirmed is not None:

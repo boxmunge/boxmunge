@@ -70,6 +70,7 @@ from boxmunge.supply_chain.ledger import (
     Approval, Entry, How, Ledger, Untracked, approve, update_ledger,
 )
 from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
+from boxmunge.supply_chain.image_ids import log_refresh
 from boxmunge.supply_chain.refs import (
     ImageName, base_label, frontend_key, parse_image_ref, recorded_digests,
 )
@@ -203,7 +204,8 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
                             ledger: Ledger, rerun: str,
                             local_builds: frozenset[str] = frozenset(),
                             decided: Mapping[str, str] | None = None,
-                            probe: Probe = probe_digest) -> ReleaseDigests:
+                            probe: Probe = probe_digest,
+                            paths: BoxPaths | None = None) -> ReleaseDigests:
     """The digests of the release's `services` (its resolved model), after
     its registry images are pulled and before its build. `pull`: a pulling
     build, whose bases are probed except for `local_builds` (compose
@@ -212,7 +214,8 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
     ref its image is read from} for an image pulled again under a candidate
     name. `rerun`: the command that runs this again. Raises DeployRefused
     for an image or base that cannot be identified, DockerError when
-    Docker or the registry cannot be asked."""
+    Docker or the registry cannot be asked. `paths` enables operational
+    logging of local image ID refreshes."""
     rebuild = _REBUILD.get()
     if rebuild is not None and pull:
         raise ValueError("a rebuild resolves its bases without pulling")
@@ -240,6 +243,10 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
             problems += e.problems
             continue
         images[service], refs[service], ids[service] = (repository, digest), image, image_id
+        entry = ledger.services.get(service)
+        if (paths is not None and entry is not None and entry.repository == repository
+                and entry.approved is not None and entry.approved.digest == digest):
+            log_refresh(paths, target.project, service, digest, entry.image_id, image_id)
         if parse_image_ref(image).digest is not None:
             found.written.add((service, None))
         if note is not None:

@@ -45,6 +45,7 @@ from boxmunge.run_as import (
 )
 from boxmunge.staged_release import SLOT_DIGESTS
 from boxmunge.state import StateError
+from boxmunge.supply_chain.image_ids import log_refresh
 from boxmunge.supply_chain.ledger import Ledger, read_ledger
 from boxmunge.supply_chain.refs import is_frontend, parse_image_ref, recorded_digests
 from boxmunge.supply_chain.registry_probe import probe_digest
@@ -118,6 +119,7 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
                    refetch: frozenset[str] = frozenset(), *, pull: bool, ledger: Ledger,
                    rerun: str, render: Render, probe: Probe = probe_digest,
                    recorded: Recorded | None = None,
+                   paths: BoxPaths | None = None,
                    ) -> tuple[dict[str, str], ReleaseDigests]:
     """Pull what is missing and `refetch` again under candidate names,
     resolve the release's digests and bases (`pull`: bases probed), have
@@ -126,13 +128,14 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
     approved image a kept service runs, or a recorded image}, the digests).
     `ledger`, `rerun`: as resolve_release_digests. `recorded`: the digests
     the release recorded, run instead of resolved (_run_recorded), which
-    never take the keep-approved rule."""
+    never take the keep-approved rule. `paths` enables operational logging
+    of local image ID refreshes."""
     builds = sorted(n for n, s in services.items() if s.get("build") is not None)
     pulls = sorted(n for n, s in services.items() if s.get("build") is None
                    and isinstance(s.get("image"), str) and not is_platform_image(s["image"]))
     if recorded is not None:
         return _run_recorded(target, services, recorded, builds, pulls, pull=pull,
-                             render=render)
+                             render=render, paths=paths)
     again = sorted(n for n in pulls if n in refetch)
     decided = _pull_again(target, services, again) if again else {}
     rest = [n for n in pulls if n not in refetch]
@@ -141,7 +144,8 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
              cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
     local = local_base_builds(target) if pull and builds else frozenset()
     digests = resolve_release_digests(target, services, pull=pull, ledger=ledger, rerun=rerun,
-                                      local_builds=local, decided=decided, probe=probe)
+                                      local_builds=local, decided=decided, probe=probe,
+                                      paths=paths)
     render(digests)
     if builds:
         build_services(target, builds, pull=pull, unpinned=digests.unpinned_builds)
@@ -150,6 +154,7 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
 
 def _run_recorded(target: ReleaseTarget, services: dict[str, dict], recorded: Recorded,
                   builds: list[str], pulls: list[str], *, pull: bool, render: Render,
+                  paths: BoxPaths | None,
                   ) -> tuple[dict[str, str], ReleaseDigests]:
     """Render the recorded digests, pull what is missing (by digest), and
     build on the recorded bases. Each registry service's user is decided
@@ -181,6 +186,9 @@ def _run_recorded(target: ReleaseTarget, services: dict[str, dict], recorded: Re
             raise DockerError(f"service {service}: recorded image {ref} names image "
                               f"{local.image_id}, which does not record that digest")
         ids[service] = local.image_id
+        if paths is not None:
+            log_refresh(paths, target.project, service, digest,
+                        rd.image_ids[service], local.image_id)
     rd = replace(rd, image_ids=ids)
     return {s: f"{r}@{d}" for s, (r, d) in rd.images.items()}, rd
 
@@ -359,7 +367,7 @@ def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict
                                           rerun=_rerun(paths, target, component),
                                           render=render,
                                           recorded=_recorded(paths, target, component,
-                                                             recorded))
+                                                             recorded), paths=paths)
     _report_resolution(paths, target, digests, component)
     _warn_unresolved(paths, target, digests, component)
     if carried == {}:

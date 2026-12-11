@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Registry identities survive the containerd to classic-store migration."""
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -38,6 +39,23 @@ def _entry(how="compose", digest=DIGEST, ref="postgres:16"):
                  (Seen(digest, T0, T0),), None, None)
 
 
+def _refreshes(paths):
+    if not paths.log_file.exists():
+        return []
+    return [record for line in paths.log_file.read_text().splitlines()
+            if "refreshed local image_id" in (record := json.loads(line))["msg"]]
+
+
+def _assert_refresh(paths, old_id=DIGEST, new_id=CONFIG):
+    (record,) = _refreshes(paths)
+    assert record["level"] == "info"
+    assert record["component"] == "supply-chain" and record["project"] == P
+    assert record["detail"] == {"service": "db", "digest": DIGEST,
+                                "old_image_id": old_id, "new_image_id": new_id}
+    assert f"{P}/db" in record["msg"] and DIGEST in record["msg"]
+    assert f"from {old_id} to {new_id}" in record["msg"]
+
+
 @pytest.fixture
 def project(paths):
     (paths.projects / P).mkdir()
@@ -67,6 +85,7 @@ def test_matching_digest_refreshes_only_image_id(project, paths, fake_containers
     running, warnings = was_running(historical, ledger)
     assert warnings == [] and running.image_ids == {"db": CONFIG}
     assert gf.grandfather(paths, T1).changed == []
+    _assert_refresh(paths)  # The repeat, with the same ID, emits no second line.
 
 
 def test_pgapp_identical_digest_warning_regression(project, paths, fake_containers):
@@ -78,6 +97,7 @@ def test_pgapp_identical_digest_warning_regression(project, paths, fake_containe
     result = gf.grandfather(paths, T1)
     assert result.targets[P].warnings == []
     assert read_ledger(paths, P).services["db"] == replace(entry, image_id=CONFIG)
+    _assert_refresh(paths)
 
 
 @pytest.mark.parametrize("running_id", [DIGEST, CONFIG])
@@ -93,6 +113,7 @@ def test_different_digest_warns_with_every_difference(project, paths, fake_conta
     else:
         assert "image ID" not in warning
     assert read_ledger(paths, P).services["db"] == entry
+    assert _refreshes(paths) == []
 
 
 def test_unknown_digest_warns_with_both_image_ids(project, paths, fake_containers):
@@ -106,25 +127,32 @@ def test_unknown_digest_warns_with_both_image_ids(project, paths, fake_container
 
 @pytest.mark.parametrize("how", ["deploy", "compose"])
 @pytest.mark.parametrize("local_id", [CONFIG, OTHER, None])
-def test_nightly_refreshes_stale_id_only_for_the_approved_local_image(how, local_id):
-    entry = _entry(how)
+@pytest.mark.parametrize("old_id", [DIGEST, CONFIG, None])
+def test_nightly_refreshes_stale_id_only_for_the_approved_local_image(
+        paths, how, local_id, old_id):
+    entry = replace(_entry(how), image_id=old_id)
     ledger, _ = plan_target(
         Ledger(P, {"db": entry}, {}), {"db": Running(entry.ref, CONFIG)}, now=T1,
         hours=24, held=lambda _: None, verified=lambda *a: None,
-        probe=lambda _: DIGEST, pull=None, local=lambda _: local_id)
-    expected = CONFIG if local_id == CONFIG else DIGEST
+        probe=lambda _: DIGEST, pull=None, local=lambda _: local_id, paths=paths)
+    expected = CONFIG if local_id == CONFIG else old_id
     assert ledger.services["db"].image_id == expected
     assert ledger.services["db"].approved == entry.approved
+    if expected != old_id:
+        _assert_refresh(paths, old_id=old_id)
+    else:
+        assert _refreshes(paths) == []
 
 
-def test_nightly_does_not_confuse_a_new_tag_digest_with_the_approved_image():
+def test_nightly_does_not_confuse_a_new_tag_digest_with_the_approved_image(paths):
     entry = _entry("deploy")
     ledger, (step,) = plan_target(
         Ledger(P, {"db": entry}, {}), {"db": Running(entry.ref, CONFIG)}, now=T1,
         hours=24, held=lambda _: None, verified=lambda *a: None,
-        probe=lambda _: OTHER, pull=None, local=lambda _: OTHER)
+        probe=lambda _: OTHER, pull=None, local=lambda _: OTHER, paths=paths)
     assert step.kind is StepKind.SOAKING
     assert ledger.services["db"].image_id == DIGEST
+    assert _refreshes(paths) == []
 
 
 @pytest.mark.parametrize("store", ["classic", "containerd"])
@@ -141,20 +169,45 @@ def test_release_keeps_approved_digest_after_id_change(tmp_path, paths, monkeypa
     resolved = rd.resolve_release_digests(
         target, {"db": {"image": entry.ref}}, pull=False,
         ledger=Ledger(P, {"db": entry}, {}), rerun="prod-deploy pgapp",
-        probe=lambda _: pytest.fail("probed an already approved digest"))
+        probe=lambda _: pytest.fail("probed an already approved digest"), paths=paths)
     assert resolved.images == {"db": (REPO, DIGEST)}
     assert resolved.image_ids == {"db": CONFIG}
     assert resolved.notes[0].kept and not resolved.notes[0].warning
+    _assert_refresh(paths)
     rd.record_release(paths, P, resolved, "deploy", T1)
     assert read_ledger(paths, P).services["db"].image_id == CONFIG
+
+
+@pytest.mark.parametrize("old_id", [DIGEST, CONFIG])
+@pytest.mark.parametrize("digest", [DIGEST, OTHER])
+@pytest.mark.parametrize("source", ["compose", "refetch"])
+def test_release_logs_only_an_id_change_under_the_same_digest(
+        paths, monkeypatch, old_id, digest, source):
+    entry = replace(_entry("deploy"), image_id=old_id)
+    image = f"postgres:16@{digest}" if source == "compose" else entry.ref
+    monkeypatch.setattr(rd.docker_containers, "local_image",
+                        lambda _: LocalImage(CONFIG, (f"postgres@{digest}",)))
+    resolved = rd.resolve_release_digests(
+        production_target(paths, P), {"db": {"image": image}}, pull=False,
+        ledger=Ledger(P, {"db": entry}, {}), rerun="prod-deploy pgapp",
+        decided={"db": "candidate"} if source == "refetch" else None,
+        probe=lambda ref: digest, paths=paths)
+    assert resolved.image_ids == {"db": CONFIG}
+    if digest == DIGEST and old_id != CONFIG:
+        _assert_refresh(paths, old_id=old_id)
+    else:
+        assert _refreshes(paths) == []
 
 
 @pytest.mark.parametrize("local", [None, LocalImage(CONFIG, (f"postgres@{OTHER}",)),
                                    LocalImage(CONFIG, ("postgres@sha256:short",)),
                                    LocalImage(CONFIG, (f"postgres@{DIGEST}",))])
-def test_recorded_deploy_refreshes_id_or_fails_loudly(paths, monkeypatch, local):
+@pytest.mark.parametrize("component", ["promote", "rollback"])
+@pytest.mark.parametrize("old_id", [DIGEST, CONFIG])
+def test_recorded_deploy_refreshes_id_or_fails_loudly(
+        paths, monkeypatch, local, component, old_id):
     recorded = rd.ReleaseDigests({"db": (REPO, DIGEST)}, {}, {"db": "postgres:16"},
-                                {"db": DIGEST})
+                                {"db": old_id})
     events = []
     monkeypatch.setattr(di, "_run", lambda *a, **kw: events.append("pull"))
     monkeypatch.setattr(di.docker_containers, "local_image", lambda _: local)
@@ -165,15 +218,21 @@ def test_recorded_deploy_refreshes_id_or_fails_loudly(paths, monkeypatch, local)
         return di.build_and_pull(
             production_target(paths, P), {"db": {"image": "postgres:16"}}, pull=True,
             ledger=Ledger(P, {}, {}), rerun="rollback pgapp", render=lambda _: events.append("render"),
-            recorded=di.Recorded(recorded, "deploy history", "deploy again"))
+            recorded=di._recorded(paths, production_target(paths, P), component, recorded),
+            paths=paths)
 
     if local is None or local.repo_digests != (f"postgres@{DIGEST}",):
         with pytest.raises((DockerError, ValueError)):
             run()
+        assert _refreshes(paths) == []
         return
     _, refreshed = run()
     assert events == ["render", "pull"]
     assert refreshed.images == recorded.images and refreshed.image_ids == {"db": CONFIG}
+    if old_id != CONFIG:
+        _assert_refresh(paths, old_id=old_id)
+    else:
+        assert _refreshes(paths) == []
     rd.record_release(paths, P, refreshed, "deploy", T1)
     state = {"history": [{"ref": "old-release", "digests": digests_doc(refreshed)}]}
     assert history_digests(state, "old-release").image_ids == {"db": CONFIG}
