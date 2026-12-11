@@ -53,9 +53,13 @@ def endpoint(paths, params, kind):
 
 
 def resolve(params, paths, *, keys=None):
+    """Pin the declared target using public metadata, also readable by deploy."""
     declared, action = endpoint(paths, params, "actions")
     keys = keys or AppKeys(paths)
-    binding = keys.binding(params["project"])
+    # Provision publishes this binding last under the project lock. The
+    # privileged relay checks the actual signer against this pinned key id
+    # before claiming or sending the request.
+    binding = keys.published(params["project"])
     try:
         body = arguments(params["arguments"], action["params_schema"])
         rendered = ({"summary": summary(action["summary"], action["params_schema"], parse(body.decode()))}
