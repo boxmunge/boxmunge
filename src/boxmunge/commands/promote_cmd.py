@@ -104,9 +104,9 @@ def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
         return verified
     manifest, staged = verified
     if expected is not None:
-        from boxmunge.supply_chain.release_record import digests_doc, parse_digests
+        from boxmunge.supply_chain.release_record import parse_digests
         if (found.resuming or found.meta.id != expected["slot"] or found.meta.ref != expected["ref"]
-                or digests_doc(staged.digests) != expected["digests"]):
+                or staged.digests != parse_digests(expected["digests"])):
             print("ERROR: Approved staged release changed. Nothing was deployed; request a new approval.", file=sys.stderr)
             return 1
         staged = replace(staged, digests=parse_digests(expected["digests"]))

@@ -43,11 +43,12 @@ and keeps it.
 An entry grandfathering wrote (`how=grandfather`) is refreshed when the
 service runs another image since (a rollback to a release whose nightly
 moved it, then the upgrade again): it was never an operator's or a
-deploy's decision. Any other entry is never touched; one that disagrees
-with what runs is reported as a warning. A target with nothing to add or
-refresh is not written, and one with no running registry container takes
-no ledger lock. A project's ledger is changed under its project lock and
-then the ledger lock, the order every ledger writer keeps; Caddy has no
+deploy's decision. Other approvals are kept; matching registry digests
+refresh only the store's image ID, which can change across a migration.
+An entry that disagrees with what runs is reported as a warning. A target
+with nothing to add or refresh is not written, and one with no running
+registry container takes no ledger lock. A project's ledger is changed
+under its project lock and then the ledger lock, the order every ledger writer keeps; Caddy has no
 project lock. A held project lock is waited for, up to the upgrade apply's
 budget in all (upgrade_exclusions.BUSY_WAIT_SECONDS); a project still busy
 after it is no failure: it is listed in `Grandfathered.busy`, runs on
@@ -185,7 +186,7 @@ def _record(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
         return result
     before = read_ledger(paths, target).services
     identified = {s: _identify(r, probe_digest if target == CADDY
-                               and _writes(before.get(s), r) else None)
+                               and _writes(before.get(s), r) else None, before.get(s))
                   for s, r in running.items()}
 
     def change(ledger: Ledger) -> Ledger:
@@ -229,28 +230,43 @@ def _updated(target: str, service: str, entry: Entry | None, r: _Running, now: d
              identified: _Identified, result: TargetResult) -> Entry | None:
     """The entry to write for a running service, or None to leave it."""
     digest, how, unconfirmed = identified
+    a = entry.approved if entry is not None else None
+    if a is not None and digest == a.digest:
+        return replace(entry, image_id=r.image_id) if entry.image_id != r.image_id else None
     if _writes(entry, r):
         if unconfirmed is not None:
             result.unconfirmed[service] = unconfirmed
         return _fresh(entry, r, digest, how, now)
-    a = entry.approved if entry is not None else None
-    if a is not None and a.how != "grandfather" and (
-            (digest is not None and digest != a.digest)
-            or (entry.image_id is not None and entry.image_id != r.image_id)):
-        result.warnings.append(f"{target}/{service} runs {digest or r.image_id}, but its "
-                               f"ledger approves {a.digest} (how={a.how}); left as it is: "
+    if a is not None and a.how != "grandfather":
+        ids_differ = entry.image_id is not None and entry.image_id != r.image_id
+        if digest is not None:
+            running, recorded = digest, a.digest
+            if ids_differ:
+                running += f" (image ID {r.image_id})"
+                recorded += f" (image ID {entry.image_id})"
+            mismatch = f"runs {running}, but its ledger approves {recorded}"
+        elif ids_differ:
+            mismatch = (f"runs image ID {r.image_id}, but its ledger records image ID "
+                        f"{entry.image_id} (approved digest {a.digest})")
+        else:
+            return None
+        result.warnings.append(f"{target}/{service} {mismatch} (how={a.how}); left as it is: "
                                f"the next start runs the approved digest")
     return None
 
 
-def _identify(r: _Running, probe: Probe | None) -> tuple[str | None, How, str | None]:
+def _identify(r: _Running, probe: Probe | None,
+              entry: Entry | None = None) -> tuple[str | None, How, str | None]:
     """(the registry digest the service runs, or None; how it is known; why
     the registry did not confirm it, when `probe` was asked and did not)."""
     name = parse_image_ref(r.ref)
     if name.digest is not None:
         return name.digest, "compose", None
+    approved = (entry.approved.digest if entry is not None and entry.approved is not None
+                and entry.repository == name.repository else None)
     try:
-        return (registry_identified(name.repository, r.repo_digests, probe=probe),
+        return (registry_identified(name.repository, r.repo_digests, approved=approved,
+                                    known=approved, probe=probe),
                 "grandfather", None)
     except ValueError:  # several digests and nothing to choose: not guessed
         return None, "grandfather", None

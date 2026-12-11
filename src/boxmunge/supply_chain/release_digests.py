@@ -69,7 +69,6 @@ from boxmunge.supply_chain.build_bases import dockerfile_bases
 from boxmunge.supply_chain.ledger import (
     Approval, Entry, How, Ledger, Untracked, approve, update_ledger,
 )
-from boxmunge.supply_chain import identity
 from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
 from boxmunge.supply_chain.refs import (
     ImageName, base_label, frontend_key, parse_image_ref, recorded_digests,
@@ -131,7 +130,8 @@ class ReleaseDigests:
     images: Mapping[str, tuple[str, str]]
     bases: Mapping[str, Mapping[str, tuple[str, str]]]
     refs: Mapping[str, str] = field(default_factory=dict)
-    image_ids: Mapping[str, str] = field(default_factory=dict)
+    # Local store metadata, not release identity: migrations can change these IDs.
+    image_ids: Mapping[str, str] = field(default_factory=dict, compare=False)
     written: frozenset[tuple[str, str | None]] = frozenset()
     untracked: Mapping[str, tuple[Untracked, ...]] = field(default_factory=dict)
     unpinned: frozenset[tuple[str, str]] = frozenset()
@@ -286,11 +286,10 @@ def _image(service: str, image: str, read_from: str, ledger: Ledger,
             return name.repository, kept[0], kept[1], note
     approved = (entry.approved.digest if entry is not None and entry.approved is not None
                 and entry.repository == name.repository else None)
-    known = approved if entry is not None and entry.image_id == local.image_id else None
     mismatch = ""
     try:
         digest = registry_identified(name.repository, local.repo_digests, approved=approved,
-                                     known=known, probe=probe)
+                                     known=approved, probe=probe)
     except ValueError as e:
         raise DeployRefused([f"service {service}: {e}. Run `docker pull {image}`, then "
                              f"`{rerun}`"]) from e
@@ -316,9 +315,8 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
     from the tag's image `tagged`). The approved image is the box's own
     record, so nothing is probed. RepoDigests are compared parsed
     (refs.recorded_digests): Docker writes a Docker Hub image's in its
-    familiar form. On the containerd image store that holds
-    only for the image the ledger recorded (its image ID): any other is
-    left to the tag path, which confirms it with the registry. Raises
+    familiar form. An approved registry digest identifies the image even
+    when a store migration changed its local image ID. Raises
     DockerError when the store names an image that does not record the
     digest it was asked for, ValueError for a malformed RepoDigests entry."""
     tag = f"resolved from the tag {image}"
@@ -331,14 +329,7 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
     digest = entry.approved.digest
     want = f"{name.repository}@{digest}"
 
-    def recorded(image_id: str) -> bool:
-        return image_id == entry.image_id or identity.store_kind() == "classic"
-    unrecorded = Note(service, f"{tag}: the image recording the approved {digest[:19]} is "
-                               f"not the one the ledger recorded, so the registry confirms "
-                               f"it (containerd image store)")
     if digest in recorded_digests(name.repository, tagged.repo_digests):
-        if not recorded(tagged.image_id):
-            return None, unrecorded
         return (digest, tagged.image_id), Note(service, f"keeps the approved "
                                                         f"{digest[:19]}", kept=True)
     approved = docker_containers.local_image(want)
@@ -349,11 +340,6 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
     if digest not in recorded_digests(name.repository, approved.repo_digests):
         raise DockerError(f"service {service}: docker image inspect {want} names image "
                           f"{approved.image_id[:19]}, which does not record that digest")
-    if not recorded(approved.image_id):
-        return None, Note(service, f"{tag}: the approved {digest[:19]} is a local image the "
-                                   f"ledger did not record (containerd image store), so the "
-                                   f"release runs what the tag names and approves it",
-                          warning=True)
     return (digest, approved.image_id), Note(
         service, f"keeps the approved {digest[:19]} (the tag {image} names another local "
                  f"image, {tagged.image_id[:19]}, which the release does not run)", kept=True)

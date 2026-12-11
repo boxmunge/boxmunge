@@ -204,6 +204,9 @@ def plan_target(
                                   "not judged: a probe of this target failed, so it changes "
                                   "nothing tonight")
         return ledger, tuple(steps[s] for s in sorted(steps))
+    for service, step in steps.items():
+        if step.kind is StepKind.NOT_PROBED and service in ledger.services:
+            entries[service] = _image_known(ledger.services[service], running[service], local)
     for service, digest in probed.items():
         entry = entries[service] = _image_known(entries[service], running[service], local)
         if entry.approved is None and pull is not None:
@@ -278,8 +281,9 @@ def _checked_judge(target: str, service: str, entry: Entry, digest: str, *,
 
 def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None]) -> Entry:
     """`entry` with the image ID it runs recorded, when it is approved with
-    none and the container runs the approved digest's local image."""
-    if entry.approved is None or entry.image_id is not None:
+    a missing or stale ID and the container runs the approved digest's
+    local image. Both IDs being compared here come from the current store."""
+    if entry.approved is None or entry.image_id == run.image_id:
         return entry
     ref = parse_image_ref(entry.repository).by_digest(entry.approved.digest)
     if local(ref) != run.image_id:

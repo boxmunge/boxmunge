@@ -168,6 +168,20 @@ def _run_recorded(target: ReleaseTarget, services: dict[str, dict], recorded: Re
              cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
     if builds:
         build_services(target, builds, pull=pull, unpinned=rendered.unpinned_builds)
+    # History and staged slots keep registry identity across store migrations,
+    # but the next ledger and deploy record must use the current store's IDs.
+    ids = {}
+    for service, (repository, digest) in rd.images.items():
+        ref = f"{repository}@{digest}"
+        local = docker_containers.local_image(ref)
+        if local is None:
+            raise DockerError(f"service {service}: recorded image {ref} is not in the "
+                              f"local image store after the pull")
+        if digest not in recorded_digests(repository, local.repo_digests):
+            raise DockerError(f"service {service}: recorded image {ref} names image "
+                              f"{local.image_id}, which does not record that digest")
+        ids[service] = local.image_id
+    rd = replace(rd, image_ids=ids)
     return {s: f"{r}@{d}" for s, (r, d) in rd.images.items()}, rd
 
 
