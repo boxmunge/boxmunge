@@ -59,7 +59,7 @@ userns_refuse_mid_migration() {
         ""|applied|committed|rolled-back) return 0 ;;
     esac
     if [[ "$state" == forward\ * && "$state" != "forward commit" && "$2" != run ]] \
-            && ! semver_lt "$1" "$FIRST_REMAP_REQUIRED"; then
+            && remap_required "$1"; then
         return 0  # the bridge resumes this migration before stash/swap
     fi
     bm_log warn upgrade "upgrade deferred: userns migration in progress" "{\"version\": \"$1\"}"
