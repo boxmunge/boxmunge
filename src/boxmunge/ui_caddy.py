@@ -12,8 +12,6 @@ from boxmunge.plugin_overlay import GATE_NETWORK, ingress_network
 # answer as the gate and receive session cookies and the proxy token.
 GATE_UPSTREAM = f"boxmunge-gate.{GATE_NETWORK}:8000"
 
-# Exactly what the gate pages load: their stylesheets, scripts and, through
-# fonts.css, the flat set of fonts the gate serves from its static directory.
 # Exactly what the gate's page loads: its HTML's styles and scripts, and the
 # fonts fonts.css names (tests/test_gate_assets_routed.py checks both).
 GATE_ASSET_PATHS = ("/gate.js /gate.css /tokens.css /fonts.css /appearance.js /Geist.woff2 /GeistMono.woff2 "
