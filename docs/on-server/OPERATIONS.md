@@ -3486,6 +3486,19 @@ holds now, so projects, volumes and images created during the soak go back too; 
 `daemon.json` differs from the one the migration wrote (put your change into the original as well,
 or put the migration's file back), and gives the original back with its mode.
 
+`userns-rollback` exits 0 when recovery completes without failed projects. Exit 4
+also means recovery completed: the prior store is restored, timers are restored,
+the migration marker is cleared, and the journal records `rollback/rolled-back`.
+Its summary starts `Rolled back to the prior store; N project(s) did not come back:`
+and names the failed projects. Each failure includes its saved error, logs command
+and redeploy command; fix those projects individually. Deliberately held or deleted
+projects are reported as left down and do not cause exit 4. Exit 1 means recovery
+was refused or stopped before completion; follow the printed recovery instructions.
+The shim preserves these statuses. Repeating a completed rollback changes nothing:
+it reports the saved summary and failures again, exiting 4 while failed projects
+remain listed in that journal, even if they have since been repaired separately.
+It does not retry projects or refresh their recorded statuses.
+
 After a clean 48-hour soak, the hourly `boxmunge-userns-commit.timer` runs
 `boxmunge-upgrade userns-commit --auto`. It checks the five-minute health ledger
 (`upgrade-root/userns-soak.json`), requires a fresh complete health report and no recent errors,

@@ -143,13 +143,17 @@ def restart_box(paths, remapped, monkeypatch):
     fresh.containers += [container("shop", "later"), container("soak", "web")]
     for project in inv.projects + ["soak"]:
         paths.project_dir(project).mkdir(parents=True, exist_ok=True)
-        paths.project_manifest(project).write_text(f"project: {project}\n")
+        paths.project_manifest(project).write_text(
+            f"project: {project}\nhosts: [{project}.example.com]\n")
     live, starts = [], []
     faults = {"mode": None}
 
-    def platform(*args):
+    def platform(paths, behind_page, journal, prefix):
         live[:] = [c for c in live if c.compose_project not in {"caddy", "system"}]
         live.extend(c for c in inv.containers if c.compose_project in {"caddy", "system"})
+        for name in behind_page:
+            if journal.items.get(f"{prefix}:{name}") != "up":
+                bu._maintenance(paths, name)
 
     def project(paths, name, services, component):
         starts.append((name, list(services)))
@@ -167,8 +171,12 @@ def restart_box(paths, remapped, monkeypatch):
     monkeypatch.setattr(rb, "take_containers", lambda paths: list(live))
     monkeypatch.setattr(bu, "_platform", platform)
     monkeypatch.setattr(bu, "_project", project)
-    monkeypatch.setattr(bu, "_held_all", lambda paths, projects: ({}, {}))
-    monkeypatch.setattr(bu, "_changed_since_deploy", lambda *a: {})
+    # Exercise the real held-state and kept-files selection in every restart test.
+    monkeypatch.setattr(bu, "check_kept_files", lambda *a, **kw: None)
+    monkeypatch.setattr(bu, "_stop_running", lambda project: live.__setitem__(
+        slice(None), [c for c in live if c.compose_project != project]))
+    monkeypatch.setattr(bu, "_hold_policies", lambda *a: None)
+    monkeypatch.setattr(bu, "prepare_compose_override", lambda *a, **kw: None)
     monkeypatch.setattr(bu.docker_containers, "project_containers", lambda project: [
         SimpleNamespace(service=c.service, running=c.running, oneoff=False)
         for c in live if c.compose_project == project])
@@ -265,15 +273,14 @@ def test_abort_still_restarts_the_forward_services(paths, remapped, restart_box,
 
 
 @pytest.mark.parametrize("phase", ["quiesced", "switched", "rebuilt"])
-@pytest.mark.parametrize("fault", ["error", "exited", "smoke"])
 def test_rollback_command_fails_loudly_and_can_resume_a_failed_service(
-        paths, remapped, restart_box, monkeypatch, capsys, phase, fault):
+        paths, remapped, restart_box, monkeypatch, capsys, phase):
     from boxmunge.commands import userns_cmd
     from boxmunge.userns import daemon_ctl
     from boxmunge.userns.marker import set_marker
 
     _, starts, faults = restart_box
-    faults["mode"] = fault
+    faults["mode"] = "exited"
     j = load_journal(paths)
     j.phase = phase
     save_journal(paths, j)
@@ -289,8 +296,8 @@ def test_rollback_command_fails_loudly_and_can_resume_a_failed_service(
     assert error.value.code == 1
     out = capsys.readouterr()
     assert "Rolled back to the prior store" not in out.out
-    assert "shop" in out.err and ("db" in out.err if fault != "smoke" else "smoke" in out.err)
-    assert f"docker logs {'shop-db-1' if fault == 'error' else 'custom-shop-db'}" in out.err
+    assert "shop" in out.err and "db" in out.err
+    assert "docker logs custom-shop-db" in out.err
     assert "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback" in out.err
     failed = load_journal(paths)
     assert failed.phase == ("quiesced" if phase == "quiesced" else "rb-rebuilt")
@@ -303,20 +310,148 @@ def test_rollback_command_fails_loudly_and_can_resume_a_failed_service(
     assert rb.migration_in_progress(paths) is None
 
 
-def test_a_recorded_platform_service_must_also_be_running(paths, remapped, restart_box,
-                                                         monkeypatch):
+@pytest.fixture
+def rollback_cli(paths, remapped, monkeypatch):
+    from boxmunge.commands import userns_cmd
+    from boxmunge.userns import daemon_ctl
+
+    timers = FakeTimers()
+    monkeypatch.setattr(daemon_ctl, "SystemdDaemon", lambda: _Daemon(remapped[0]))
+    monkeypatch.setattr(daemon_ctl, "SystemdTimers", lambda: timers)
+    monkeypatch.setattr(userns_cmd, "os", SimpleNamespace(geteuid=lambda: 0))
+    monkeypatch.setattr(userns_cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setattr(userns_cmd, "require_upgrade_lock_held", lambda paths: None)
+    rb.set_marker(paths, "userns-migrate (to resume) or userns-rollback")
+    return lambda: userns_cmd.cmd_userns(["rollback"]), timers
+
+
+@pytest.mark.parametrize("phase", ["quiesced", "applied"])
+@pytest.mark.parametrize("held, reason", [
+    ("paused", "paused"), ("monitor", "stopped by the health monitor"),
+    ("quarantined", "quarantined"), ("deleted", "no manifest; deleted during the soak"),
+])
+def test_rollback_completes_without_verifying_projects_intentionally_left_down(
+        paths, remapped, restart_box, rollback_cli, capsys, phase, held, reason):
+    from boxmunge.commands.health_state import MONITOR_STOPPED
+
+    live, starts, _ = restart_box
+    if held == "deleted":
+        paths.project_manifest("shop").unlink()
+    else:
+        record = {"paused": paths.project_paused_state,
+                  "monitor": paths.project_health_state,
+                  "quarantined": paths.project_quarantine_state}[held]("shop")
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"status": MONITOR_STOPPED} if held == "monitor" else {}))
+    j = load_journal(paths)
+    j.phase = phase
+    save_journal(paths, j)
+    run, timers = rollback_cli
+    assert run() is None  # exit 0, even though shop's recorded services stay down
+    out = capsys.readouterr()
+    assert f"left down: shop ({reason})" in out.out
+    assert "Rolled back to the prior store." in out.out
+    assert not any(p == "shop" for p, _ in starts)
+    assert not any(c.running and c.compose_project == "shop" for c in live)
+    done = load_journal(paths)
+    assert done.direction == ROLLBACK and done.phase == "rolled-back" and done.failed is None
+    assert rb.migration_in_progress(paths) is None
+    assert timers.calls[-1] == ("restore", '{"t": true}')
+    if held != "deleted":
+        assert done.items[f"{'abort' if phase == 'quiesced' else 'rb-project'}:shop"] == f"left {reason}"
+
+
+@pytest.mark.parametrize("phase", ["quiesced", "applied"])
+@pytest.mark.parametrize("fault", ["error", "smoke", "refused", "unreadable"])
+def test_project_failure_completes_rollback_but_exits_nonzero_with_remedy(
+        paths, remapped, restart_box, rollback_cli, monkeypatch, capsys, phase, fault):
+    _, starts, faults = restart_box
+    faults["mode"] = fault
+    if fault == "refused":
+        def check(paths, project, *, component):
+            if project == "shop":
+                raise bu.ComposeRefused("control file manifest.yml changed since deploy")
+        monkeypatch.setattr(bu, "check_kept_files", check)
+    elif fault == "unreadable":
+        paths.project_paused_state("shop").parent.mkdir(parents=True, exist_ok=True)
+        paths.project_paused_state("shop").write_text("not json")
+    j = load_journal(paths)
+    j.phase = phase
+    save_journal(paths, j)
+    run, timers = rollback_cli
+    reports = []
+    from boxmunge.userns import steps
+    monkeypatch.setattr(rb, "report_back", steps.report_back)
+    monkeypatch.setattr(steps, "crowdsec_tails_caddy", lambda: None)
+    monkeypatch.setattr(steps, "notify", lambda p, title, body, **kw: reports.append(body))
+    with pytest.raises(SystemExit) as error:
+        run()
+    assert error.value.code == 4
+    out = capsys.readouterr()
+    summary = "Rolled back to the prior store; 1 project(s) did not come back: shop"
+    assert summary in out.out.splitlines()
+    assert "left down: shop (failed:" in out.out
+    assert "FAILED shop:" in out.err and "prod-deploy shop --redeploy" in out.err
+    assert "boxmunge logs shop" in out.err
+    assert "userns-rollback" not in out.err
+    done = load_journal(paths)
+    assert done.phase == "rolled-back" and done.direction == ROLLBACK and done.failed is None
+    assert rb.migration_in_progress(paths) is None
+    assert timers.calls[-1] == ("restore", '{"t": true}')
+    prefix = "abort" if phase == "quiesced" else "rb-project"
+    assert done.items[f"{prefix}:shop"].startswith("failed:")
+    assert "shop: failed:" in reports[0]
+    if fault in ("error", "smoke"):
+        assert "status 503" in paths.project_caddy_site("shop").read_text()
+        assert ("shop", ["db", "web"]) in starts
+    else:
+        assert not any(p == "shop" for p, _ in starts)
+    if fault == "smoke":
+        assert "smoke tests failed" in out.err
+    # Repeating recovery reports the saved failures, without retrying starts,
+    # changing the journal, restoring timers again, or repeating notifications.
+    journal_before = (paths.userns_journal.read_bytes(), paths.userns_journal.stat().st_mtime_ns)
+    events_before = list(remapped[0]), list(timers.calls), list(starts), list(reports)
+    with pytest.raises(SystemExit) as retry:
+        run()
+    assert retry.value.code == 4
+    repeated = capsys.readouterr()
+    assert repeated.out.splitlines()[0] == summary
+    assert repeated.err == out.err
+    assert (paths.userns_journal.read_bytes(), paths.userns_journal.stat().st_mtime_ns) == journal_before
+    assert (remapped[0], timers.calls, starts, reports) == events_before
+    assert rb.migration_in_progress(paths) is None
+
+
+@pytest.mark.parametrize("phase", ["quiesced", "applied"])
+@pytest.mark.parametrize("missing", ["system", "caddy"])
+def test_a_recorded_platform_service_must_also_be_running(
+        paths, remapped, restart_box, rollback_cli, monkeypatch, capsys, phase, missing):
     live, _, _ = restart_box
     platform = bu._platform
+    j = load_journal(paths)
+    j.phase = phase
+    save_journal(paths, j)
 
-    def no_system(*args):
+    def missing_platform(*args):
         platform(*args)
-        live[:] = [c for c in live if c.compose_project != "system"]
+        live[:] = [c for c in live if c.compose_project != missing]
 
-    monkeypatch.setattr(bu, "_platform", no_system)
-    with pytest.raises(rb.MigrationError, match="system: failed: services not running: system"):
-        rb.rollback(paths, daemon=_Daemon(remapped[0]), timers=FakeTimers())
+    monkeypatch.setattr(bu, "_platform", missing_platform)
+    run, timers = rollback_cli
+    with pytest.raises(SystemExit) as error:
+        run()
+    assert error.value.code == 1
+    out = capsys.readouterr()
+    assert f"{missing}: failed: services not running: {missing}" in out.err
+    assert "Rolled back to the prior store." not in out.out
+    assert rb.migration_in_progress(paths) is not None
+    assert load_journal(paths).phase == ("quiesced" if phase == "quiesced" else "rb-rebuilt")
+    assert not any(call[0] == "restore" for call in timers.calls)
     monkeypatch.setattr(bu, "_platform", platform)
-    assert rb.rollback(paths, daemon=_Daemon(remapped[0]), timers=FakeTimers()).phase == "rolled-back"
+    assert run() is None
+    assert load_journal(paths).phase == "rolled-back"
+    assert rb.migration_in_progress(paths) is None
 
 
 @pytest.mark.parametrize("direction, phase", [(FORWARD, "quiesced"), (FORWARD, "switched"),
@@ -496,7 +631,6 @@ def test_an_abort_that_fails_is_journalled_and_alerted(paths, monkeypatch, tmp_p
     (None, "no userns migration"),
     (Journal(FORWARD, "committed", S), "committed"),
     (Journal(FORWARD, "applied", S, items={"commit-before": "10"}), "finish it: userns-commit"),
-    (Journal(ROLLBACK, "rolled-back", S), "already rolled back"),
 ])
 def test_refusals(paths, journal, match) -> None:
     if journal is not None:

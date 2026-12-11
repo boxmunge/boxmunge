@@ -92,14 +92,37 @@ def _abort(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCont
     j.direction, j.phase, j.failed = ROLLBACK, "rolled-back", None
     save()
     report_back(paths, j, "abort", "userns migration abandoned before the switch", COMPONENT)
+    _report_left_down(paths, inv, j, "abort")
     return j
 
 
+def _report_left_down(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) -> None:
+    """Make deliberate omissions visible without preventing recovery."""
+    for project in sorted(inv.projects):
+        status = j.items.get(f"{prefix}:{project}", "")
+        if not paths.project_manifest(project).exists():
+            reason = "no manifest; deleted during the soak"
+        elif status.startswith("left"):
+            reason = status.removeprefix("left ")
+        elif status.startswith("failed"):
+            reason = status
+        else:
+            continue
+        notice = f"left down: {project} ({reason})"
+        print(notice)
+        with log_file_only(paths):
+            log_warning(COMPONENT, notice, paths)
+
+
 def _verify_running(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) -> None:
-    """A successful compose call (or an earlier journalled `up`) is not proof
-    that the recorded services still run. Check the daemon before completing;
-    invalidate a stale `up` so another rollback attempt actually retries it."""
-    expected = [c for c in inv.containers if c.running]
+    """Verify the platform and projects bring-up committed to start. Held,
+    refused and deleted projects can stay down while rollback completes.
+    A successful compose call is not proof the services still run; invalidate
+    a stale `up` so another rollback attempt actually retries it."""
+    projects = {p for p in inv.projects if paths.project_manifest(p).exists()
+                and j.items.get(f"{prefix}:{p}") in ("up", "already running")}
+    expected = [c for c in inv.containers
+                if c.compose_project in _PLATFORM or (c.running and c.compose_project in projects)]
     current = take_containers(paths) if expected else []
     running = {(c.compose_project, c.service) for c in current if c.running and c.service}
     names = {c.name for c in current if c.running}
@@ -108,11 +131,10 @@ def _verify_running(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) ->
         present = ((c.compose_project, c.service) in running if c.service else c.name in names)
         if not present:
             missing.setdefault(c.compose_project, set()).add(c.service or c.name)
-    failed = {k.split(":", 1)[1]: v for k, v in j.items.items()
-              if k.startswith(f"{prefix}:") and v.startswith("failed")}
+    failed = {}
     for project, services in missing.items():
         why = "services not running: " + ", ".join(sorted(services))
-        failed[project] = f"{failed[project]}; {why}" if project in failed else f"failed: {why}"
+        failed[project] = f"failed: {why}"
         if project in inv.projects:
             j.items[f"{prefix}:{project}"] = failed[project]
     if failed:
@@ -124,7 +146,7 @@ def _verify_running(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) ->
         inspect = " ".join(f"Inspect `docker logs {name}`." for name in sorted(logs))
         raise MigrationError(
             f"rollback did not bring back every recorded service: {details}. {inspect} "
-            f"Fix the startup or smoke-test error, then re-run `{SHIM} userns-rollback`. "
+            f"Fix the startup error, then re-run `{SHIM} userns-rollback`. "
             "Project commands remain blocked while the migration marker is set.")
 
 
@@ -274,7 +296,7 @@ def _refuse_soak_edit(j: Journal) -> None:
 
 
 def _refuse(j: Journal | None) -> Journal:
-    if state(j) not in (State.MIGRATING, State.APPLIED, State.ROLLING_BACK):
+    if state(j) not in (State.MIGRATING, State.APPLIED, State.ROLLING_BACK, State.ROLLED_BACK):
         raise MigrationError(f"cannot roll back: {finish_hint(j)}")
     return j
 
@@ -329,9 +351,15 @@ def _reverse(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCo
 
 def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
              images_dir: Path = IMAGES_DIR) -> Journal:
-    """Undo an uncommitted or interrupted migration. Caller: root with upgrade.lock."""
+    """Undo an uncommitted or interrupted migration, or return its completed
+    journal unchanged. Caller: root with upgrade.lock."""
+    j = load_journal(paths)
+    # A completed journal is a receipt, including any failed project starts.
+    # Do not recheck the daemon, take locks, rewrite it, or repeat side effects.
+    if state(j) is State.ROLLED_BACK:
+        return j
     require_no_ui_state(paths)
-    j = _refuse(load_journal(paths))
+    j = _refuse(j)
     if not j.inventory or "containers" not in j.inventory:
         raise MigrationError(
             "cannot roll back: the journal has no forward inventory, so the services "
@@ -374,5 +402,6 @@ def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
                    component=COMPONENT, priority=1)
             raise
     report_back(paths, j, "rb-project", "userns migration rolled back", COMPONENT)
+    _report_left_down(paths, inv, j, "rb-project")
     _report_not_started(paths, j)
     return j
