@@ -136,6 +136,38 @@ def _publish_ui_sites_locked(paths, auth_host, entries, token):
     ui_sites.publish(paths, generate(auth_host, routes, token, held))
 
 
+def remove_ingress(paths):
+    """Persist a Caddy model usable without the UI, including when stopped.
+
+    Detach the existing container too: ``docker start`` uses its saved network
+    endpoints, whereas ``compose up`` uses the model. Neither may require a
+    network that the restored release's gate teardown can remove.
+    """
+    from boxmunge.plugin_overlay import GATE_NETWORK
+
+    def ui_network(name):
+        return name == GATE_NETWORK or name.startswith("boxmunge-plugin-")
+
+    with caddy_config_lock(paths.state):
+        compose = paths.caddy / "compose.yml"
+        if os.path.lexists(compose):
+            doc, original = _read_caddy(compose)
+            networks = doc["services"]["caddy"].get("networks", [])
+            doc["services"]["caddy"]["networks"] = (
+                {name: value for name, value in networks.items() if not ui_network(name)}
+                if isinstance(networks, dict) else [name for name in networks if not ui_network(name)])
+            doc["networks"] = {name: value for name, value in doc.get("networks", {}).items()
+                               if not ui_network(name)}
+            atomic_write_bytes(compose, yaml.safe_dump(doc).encode(), mode=stat.S_IMODE(original.st_mode),
+                               owner=(original.st_uid, original.st_gid), refuse_link=True)
+        containers = docker("ps", "-aq", "--filter", "name=^/boxmunge-caddy$").decode().split()
+        for container in containers:
+            attached = json.loads(docker("inspect", container, "--format", "{{json .NetworkSettings.Networks}}"))
+            for network in attached:
+                if ui_network(network):
+                    docker("network", "disconnect", "--force", network, container)
+
+
 def republish_ui_sites(paths, entries=None):
     """Refresh existing UI sites without provisioning plugins or the gate.
 

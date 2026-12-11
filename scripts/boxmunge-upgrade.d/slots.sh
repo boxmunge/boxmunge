@@ -354,6 +354,20 @@ complete_rollback() {
     if [[ "$ACTIVE_SLOT" != "$prev_slot" ]]; then
         teardown_before_rollback
     fi
+    # 0.12.8 cannot retire plugins or repair Caddy's UI attachments itself.
+    # Do this before swapping, even if the old --apply will fail (PARTIAL).
+    # On a resumed rollback after the swap, use the departing slot's Python.
+    # A failure retains the marker and slot so check-probation can retry it.
+    local ui_python ui_output previous="${from_version#boxmunge }"
+    if [[ "${previous%% *}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]] \
+            && semver_lt "${previous%%[-+ ]*}" 0.13.0 \
+            && ! semver_lt "${new_version%%[-+]*}" 0.13.0; then
+        if [[ "$prev_slot" == a ]]; then ui_python="$BOXMUNGE_ROOT/env-b/bin/python"
+        else ui_python="$BOXMUNGE_ROOT/env-a/bin/python"; fi
+        ui_output="$(timeout --kill-after=10 600 "$ui_python" -c \
+            'from boxmunge.paths import BoxPaths; from boxmunge.ui_rollback import retire; retire(BoxPaths())' 2>&1)" \
+            || die_logged "UI cleanup before rollback failed; the rollback marker and departing slot are retained for retry: $ui_output"
+    fi
     [[ "$ACTIVE_SLOT" == "$prev_slot" ]] || swap_to "$prev_slot"
     if [[ -n "$detail" ]]; then
         log "ROLLBACK reason: $detail"
