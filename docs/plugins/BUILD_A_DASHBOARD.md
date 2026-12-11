@@ -1,8 +1,8 @@
 # Build a dashboard with your coding agent
 
 For a separate plugin that ports an existing frontend, read
-[Custom dashboard plugins: 0.13.1 preview](CUSTOM_DASHBOARDS.md). It separates
-the available 0.13 contract from the deferred editor and theme installer.
+[Custom dashboard plugins](CUSTOM_DASHBOARDS.md). It covers
+custom frontends, the layout editor and installed theme packages.
 
 Read [the API contract](../PLUGIN_API.md), [the starter](../../plugins/README.md)
 and [the app SDK](../../sdk/README.md). Keep the browser on its UI host. The
@@ -73,7 +73,8 @@ file overrides the shipped layout with the same id and is marked as different
 from the shipped copy. Loading never rewrites it. Project-scoped layouts show a
 picker containing only granted projects; `@scope` is replaced before the normal
 grant check. Unknown panel types and refused sources remain visible as broken
-panels. Layout saving and the visual designer arrive in 0.13.x.
+panels. Use Edit layout to save, duplicate, download or revert layouts; see the
+[editor guide](CUSTOM_DASHBOARDS.md#4-customisation-in-0131).
 
 ## Browser contract
 
@@ -83,7 +84,7 @@ panels. Layout saving and the visual designer arrive in 0.13.x.
 | GET `/api/approvals` | GET `/v1/approvals` | Current own approval states after SSE reconnect |
 | GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Job progress; resume with Last-Event-ID |
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
-| GET `/api/security?project=…` | `security.project` | CVE findings as plain text |
+| GET `/api/security?project=…` | `security.project` | CVE results as plain text |
 | GET `/api/app-catalog?project=…` | `app.catalog` | Named app data and actions, schemas and trusted risk |
 | GET `/api/app-data?project=…&name=…[&arguments=…][&cursor=…]` | `app.data` | A bounded JSON result in a `json` string; arguments is one JSON object string validated against the declared schema |
 | GET `/api/catalog` | GET `/v1/actions` | Current action definitions and trusted risk |
@@ -172,8 +173,8 @@ measure Internet reachability.
    closed `params_schema`. Arguments cannot contain secrets. Configure app
    credentials inside the app instead. Missing or unknown risk means high.
 2. For a safe routine action, explicitly set `risk: low`. It may then run any
-   time the operator's login is active. A compromised plugin can also call it
-   during that session. Keep destructive changes high-risk.
+   time the operator's login is active. The plugin may call it throughout
+   that session. Keep destructive changes high-risk.
 3. Verify the signed request and durable replay claim before business code.
    Use transactions and make the operation idempotent when possible. Return
    bounded JSON. Never return HTML to be inserted into the dashboard.
@@ -182,7 +183,10 @@ measure Internet reachability.
 5. For high risk, show the action and project in a confirmation modal. On the
    user's click, open a blank popup, request an approval, and check its returned
    URL against `/v1/ui`'s exact gate origin and the returned approval ID. The
-   gate shows apid's plan and performs the passkey step.
+   gate shows apid's plan and performs the passkey step. If you supply
+   `return_to`, its page must accept a top-level GET document navigation from
+   another site: the gate sends the browser back from its own host. Keep
+   same-origin checks on API, stream, asset and mutation routes.
 6. Wait for the exact approval ID to become `approved` on the dashboard's existing
    SSE stream. A single GET of `/api/approvals` catches up after reconnect. The gate
    uses COOP and has no opener result channel. Publish the identical call once with
@@ -201,7 +205,7 @@ terminal job again. A stale plan requires a new request. An app timeout may
 mean the action already happened: inspect the app and job over SSH before
 asking for a new action. Never retry an unknown app outcome automatically.
 
-## Install a reviewed image
+## Install a signed image
 
 The starter Dockerfiles build a private plugin image from the repository root.
 Its manifest lives at `/boxmunge/manifest.yml` in the image. A publisher must sign
@@ -294,7 +298,7 @@ Changing the auth host requires removing keys and enrolling them again.
 
 Run the dashboard route tests, API contract tests and SDK vectors. Open the UI
 in a browser at desktop and phone widths. Check keyboard cancellation, unknown
-fields, long results, both risk tiers, forged popup messages, closed popups,
+fields, long results, both risk tiers, unexpected popup messages, closed popups,
 expired/stale approvals, stream reconnects and visible failures. Tests of the
 synthetic approval flow do not replace a real passkey/browser check on HTTPS.
 
