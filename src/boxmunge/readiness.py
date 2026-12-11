@@ -13,6 +13,8 @@ rules and returns a readiness_contract.Readiness. The upgrade check runs the
   code, which the confinement stops.)
 - It asks Docker only to inspect: `compose config`, `compose version`,
   `image inspect` and the dry run's renders. Never create, pull or build.
+- During an interrupted userns migration it reports supervisor recovery
+  before asking Docker or checking projects against the temporary store.
 - It is never laxer than `upgrade --dry-run`: the floor and the dry run are
   rules here, so a box the dry run refuses is blocked.
 - It opens a project file only once its stat says it is a regular file: a
@@ -39,6 +41,7 @@ from boxmunge.deployed_inventory import InventoryError, started_images
 from boxmunge.docker_run import DockerError
 from boxmunge.engine_version import engine_version_problem, upgrade_advice
 from boxmunge.fs_walk import linked_tree_names
+from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.log import no_log_file
 from boxmunge.manifest import ManifestError, load_manifest_as_written
 from boxmunge.paths import BoxPaths, InvalidProjectName, is_platform_name, validate_project_name
@@ -54,6 +57,10 @@ from boxmunge.upgrade_floor import (
     BRIDGE_COMMAND, BRIDGE_RELEASE, RECORD_RE, STARTS_FROM, BelowUpgradeFloor,
     require_upgrade_floor,
 )
+from boxmunge.userns.journal import (
+    JournalError, State, finish_hint, interrupted_remedy, load_journal, state,
+)
+from boxmunge.userns.marker import SHIM
 from boxmunge.version import FALLBACK_VERSION, get_build_version, parse_version_string
 
 UPGRADE_FLOOR = "box.upgrade_floor"
@@ -62,6 +69,7 @@ ENGINE_VERSION = "box.engine_version"
 LINKED_TREE = "box.linked_tree"
 DRY_RUN = "box.dry_run"
 DOCKER = "box.docker"
+USERNS = "box.userns"
 VALIDATE = "project.validate"
 COMPOSE = "project.compose"
 LEFT_AS_IS = "project.left_as_is"
@@ -165,6 +173,54 @@ def _engine_version() -> list[Finding]:
     if problem is None:
         return []
     return [_block(ENGINE_VERSION, problem, upgrade_advice())]
+
+
+def _userns(paths: BoxPaths) -> list[Finding]:
+    """A switched Docker store is incomplete until migration recovery.
+
+    The target check runs as deploy: upgrade-root/ and its journal remain
+    root-only. The public marker covers the whole quiesce/switch/rebuild
+    window, including a reboot. When permitted, also read the journal to
+    catch the earlier started/prepared phases and a stopped commit.
+    This check cannot resume: it is read-only and inherits no upgrade lock.
+    """
+    inspect = f"ask the supervisor to inspect it: {SHIM} userns-migrate --check"
+    try:
+        try:
+            fd = open_regular_nofollow(paths.userns_marker, os.O_RDONLY)
+        except FileNotFoundError:
+            finish = None
+        else:
+            with os.fdopen(fd, encoding="utf-8") as stream:
+                finish = stream.read(256).strip() or "userns-migrate"
+        journal = None
+        if os.access(paths.upgrade_root, os.R_OK | os.X_OK):
+            # load_journal trusts only a private directory owned by this uid.
+            # Reject a special file before its reader could wait on one.
+            if os.path.lexists(paths.userns_journal):
+                mode = os.lstat(paths.userns_journal).st_mode
+                if not stat.S_ISREG(mode):
+                    raise JournalError(f"{paths.userns_journal} is not a regular file")
+            journal = load_journal(paths)
+        at = state(journal)
+        if at is State.COMMITTING:
+            remedy = f"Ask the supervisor to finish it: {SHIM} userns-commit"
+            return [_block(USERNS, f"{finish_hint(journal)}. {remedy}", remedy)]
+        if at not in (State.MIGRATING, State.ROLLING_BACK) and finish is None:
+            return []
+        stopped = (f"the userns {journal.direction} migration is in progress or interrupted "
+                   f"at {journal.phase}" if journal is not None else
+                   "a userns migration is in progress or interrupted")
+        remedy = "Ask the supervisor to recover it. " + interrupted_remedy(
+            f"{SHIM} ", rollback=at is State.ROLLING_BACK or
+            (finish is not None and finish.startswith("userns-rollback")))
+        # The installed shim's readiness_summary includes messages only, so
+        # recovery must appear here as well as in the structured remedy.
+        return [_block(USERNS, f"{stopped}. {remedy}",
+                       f"{remedy}, then re-run the upgrade")]
+    except (JournalError, OSError, UnicodeError) as e:
+        return [_block(USERNS, f"the userns migration state cannot be checked: {e}; {inspect}",
+                       f"{inspect}, {_RECHECK}")]
 
 
 def _control_file_problem(project_dir: Path) -> str | None:
@@ -368,6 +424,13 @@ def _reserved_hosts(paths: BoxPaths, by_name: dict[str, ProjectReadiness]) -> li
 
 def _evaluate(paths: BoxPaths) -> Readiness:
     installed = _installed(paths)
+    migration = _box_rule(USERNS, lambda: _userns(paths))
+    if migration:
+        # Do not run _missing_images (or other Docker/project checks) against
+        # the temporary store: redeploying cannot repair a migration.
+        return Readiness(release=parse_version_string(get_build_version())[0],
+                         installed=installed or FALLBACK_VERSION,
+                         box=tuple(migration), projects=())
     box = (_box_rule(UPGRADE_FLOOR, lambda: _floor(paths, installed))
            + _box_rule(COMPOSE_VERSION, _compose_version)
            + _box_rule(ENGINE_VERSION, _engine_version)

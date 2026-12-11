@@ -246,7 +246,13 @@ echo "systemctl $*" >> "$BOXMUNGE_ROOT/calls"
 state="$BOXMUNGE_ROOT/units/${*: -1}"
 state="${state%.service}"
 case "$1" in
-    show) if [[ -f "$state" ]]; then printf 'LoadState=loaded\nResult=%s\n' "$(cat "$state")"; else printf 'LoadState=not-found\nResult=success\n'; fi ;;
+    show)
+        if [[ "$*" == *NextElapseUSec* ]]; then
+            printf 'NextElapseUSecMonotonic=%s\nNextElapseUSecRealtime=0\n' "${HEALTH_NEXT_ELAPSE:-300000000}"
+        elif [[ "$*" == *ActiveState* && "${*: -1}" == boxmunge-health.service ]]; then
+            printf 'ActiveState=%s\n' "${HEALTH_SERVICE_STATE:-inactive}"
+        elif [[ -f "$state" ]]; then printf 'LoadState=loaded\nResult=%s\n' "$(cat "$state")"; else printf 'LoadState=not-found\nResult=success\n'; fi ;;
+    is-active) exit 0 ;;
     reset-failed) [[ -f "$state" ]] || { echo "Unit ${*: -1} not loaded." >&2; exit 1; }; rm -f "$state" ;;
     list-units|list-unit-files) ;;
     is-enabled) exit 1 ;;
