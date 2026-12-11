@@ -1,5 +1,9 @@
 # Build a dashboard with your coding agent
 
+For a separate plugin that ports an existing frontend, read
+[Custom dashboard plugins: 0.13.1 preview](CUSTOM_DASHBOARDS.md). It separates
+the available 0.13 contract from the deferred editor and theme installer.
+
 Read [the API contract](../PLUGIN_API.md), [the starter](../../plugins/README.md)
 and [the app SDK](../../sdk/README.md). Keep the browser on its UI host. The
 plugin's small HTTP server calls apid through its private Unix socket. Apid
