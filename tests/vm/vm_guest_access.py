@@ -98,6 +98,32 @@ def check_cloud_init(ssh_run, port: int) -> None:
         )
 
 
+def pin_tsc_clocksource(ssh_run, port: int, wait_for_ssh) -> None:
+    """Reboot once so the guest runs with tsc=reliable (user-data's grub
+    drop-in), then fail loudly unless its clocksource is tsc. Without it a
+    loaded Mac can push an hvf guest onto the emulated HPET, where it spins
+    and stops answering."""
+    probe = "cloud-init status --wait >/dev/null; cat /proc/sys/kernel/random/boot_id /proc/cmdline"
+    boot_id, cmdline = ssh_run("test", port, probe).stdout.split("\n", 1)
+    if "tsc=reliable" not in cmdline.split():
+        ssh_run("test", port, "sudo systemctl reboot", check=False)
+        deadline = time.time() + 300
+        while True:
+            time.sleep(5)
+            wait_for_ssh(port)
+            result = ssh_run("test", port, probe, check=False)
+            if result.returncode == 0 and result.stdout.split("\n", 1)[0] != boot_id:
+                cmdline = result.stdout.split("\n", 1)[1]
+                break
+            if time.time() > deadline:
+                raise RuntimeError("the VM did not come back from its tsc=reliable reboot within 300s")
+    source = ssh_run("test", port,
+                     "cat /sys/devices/system/clocksource/clocksource0/current_clocksource").stdout.strip()
+    if "tsc=reliable" not in cmdline.split() or source != "tsc":
+        raise RuntimeError(f"the guest is not pinned to the TSC clocksource (clocksource {source!r}, "
+                           f"kernel command line {cmdline.strip()!r}); check user-data's grub drop-in")
+
+
 def _probe(ssh_run, port: int, command: str, retry_command: str | None = None):
     """One host check, retried with a backoff: a single slow CDN answer (an
     IPv6 path timing out while IPv4 is fast) is not an unreachable host.
