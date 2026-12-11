@@ -217,6 +217,9 @@ class _Worker:
                            f"changed between publish and run): {why}. Nothing was run; "
                            f"run the call again.")
         self._audited_params = redact(action.params, params)
+        problem = action.state_check(params, self._paths) if action.state_check else None
+        if problem is not None:
+            return _failed(ErrorCode.INVALID_PARAMS, f"{problem} Nothing was run.")
         unknown = sorted(set(action.locks) - {"project"})
         if unknown:
             return _failed(ErrorCode.FAILED, f"internal error: {self._name} needs lock(s) "

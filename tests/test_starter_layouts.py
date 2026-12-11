@@ -162,7 +162,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_layouts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs'])
+@pytest.mark.parametrize('script', ['starter_layouts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr

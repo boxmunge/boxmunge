@@ -21,6 +21,7 @@ from boxmunge.api.actions._operate import PROJECT, non_blank, operate_job, run_c
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import PrincipalKind, Tier
 from boxmunge.backup import BackupKind
+from boxmunge.backup_source import backup_available
 from boxmunge.api.registry import Action, Handler
 from boxmunge.api.schema import BOOLEAN, STRING, obj
 from boxmunge.commands.backup_cmd import snapshot_locked
@@ -108,21 +109,8 @@ def _backup(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 def _backup_check(params: dict[str, Any], paths: BoxPaths) -> str | None:
     """A project whose manifest sets backup: none has nothing to snapshot."""
-    from boxmunge.backup_source import backup_source
-    from boxmunge.manifest import ManifestError
-    from boxmunge.plugin_store import installed
-    from boxmunge.data_dirs import ReleaseStateError
     project = params["project"]
-    try:
-        manifest = backup_source(paths, project).manifest
-    except (ManifestError, ReleaseStateError):
-        return None  # the backup itself fails with the reason, as a normal failure
-    if manifest is None or (manifest.get("backup") or {}).get("type", "none") != "none":
-        return None
-    # Only a project that would be refused reads the plugin registrations:
-    # a plugin's data volume is backed up whatever its manifest says.
-    plugin = installed(paths).get(project)
-    if plugin is not None and plugin.data_limit_bytes is not None:
+    if backup_available(paths, project):
         return None
     return (f"Project {project}'s manifest sets backup: none, so there is nothing to "
             f"snapshot. Set backup.type, dump_command and service in its manifest.yml "

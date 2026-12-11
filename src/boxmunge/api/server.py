@@ -505,8 +505,7 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
         try:
             if hasattr(self.app, "acquire_connection"):
                 release = self.app.acquire_connection(request)
-                # A per-peer budget refused this caller; the server-wide
-                # count is not what is full, so do not report it.
+                # Apps raise an ActionError to identify a more specific cap.
                 busy = ActionError(ErrorCode.UNAVAILABLE,
                     "This caller already has every connection apid admits for it at once; "
                     "wait for one of its requests to finish, then retry.")
@@ -582,8 +581,8 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
 
     def _refuse_busy(self, request: Any, error=None) -> None:
         error = error or ActionError(ErrorCode.UNAVAILABLE,
-                            f"apid is already serving {self._max_connections} connections; "
-                            f"retry shortly.")
+                            f"The server-wide connection cap ({self._max_connections} connections) is full; "
+                            "wait for a request to finish or close an unused connection, then retry.")
         payload = (json.dumps(error_body(error)) + "\n").encode()
         head = (f"HTTP/1.1 {error.http_status} Service Unavailable\r\n"
                 f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n"

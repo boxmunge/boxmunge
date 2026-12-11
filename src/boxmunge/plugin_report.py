@@ -3,6 +3,19 @@
 import sys
 
 
+def republish_after_upgrade(paths):
+    """Keep existing UI sites serving when their refresh cannot finish."""
+    try:
+        from boxmunge.plugin_host import republish_ui_sites
+        republish_ui_sites(paths)
+    except Exception as exc:
+        report(paths, [
+            f"UI sites could not be republished: {type(exc).__name__}: {exc}. "
+            "The platform upgrade continues; fix the cause, then run "
+            "sudo boxmunge-server plugin heal over SSH.",
+        ])
+
+
 def report(paths, problems):
     text = "\n".join(problems)
     print("WARNING: " + text, file=sys.stderr)

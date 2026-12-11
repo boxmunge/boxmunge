@@ -9,7 +9,7 @@ import subprocess
 import yaml
 
 from boxmunge.api.ui_keys import key_bytes
-from boxmunge.fileutil import atomic_write_bytes
+from boxmunge.fileutil import atomic_write_bytes, exclusive_lock
 from boxmunge.docker import caddy_config_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import open_dir_path, parent_and_name
@@ -19,6 +19,11 @@ from boxmunge.ui_caddy import generate
 
 
 def private_directory(path, *, owner=0, mode=0o700):
+    """The directory at ``path``, owned by ``owner`` with exactly ``mode``
+    whatever the caller's umask (which trims mkdir's mode: a CIS 077 left the
+    gate's 0755 runtime 0700, so the mapped gate could not read its config).
+    An existing one another user owns, or that others can write, is refused;
+    one of ours with another mode is set to ``mode``."""
     parent, name = parent_and_name(path)
     try:
         try:
@@ -31,9 +36,29 @@ def private_directory(path, *, owner=0, mode=0o700):
     try:
         st = os.fstat(directory)
         if st.st_uid != owner or st.st_mode & 0o022:
-            raise ValueError(f"{path} has an unsafe owner or mode. Inspect it as the supervisor before retrying.")
+            raise ValueError(f"{path} is owned by UID {st.st_uid} with mode {stat.S_IMODE(st.st_mode):04o}; "
+                             f"it must be UID {owner}'s and not writable by others. "
+                             f"Inspect it as the supervisor before retrying.")
+        exact_mode(directory, path, mode, owner=owner)
     finally:
         os.close(directory)
+
+
+def exact_mode(fd, path, mode, *, owner=None, group=None):
+    """Give the open ``fd`` exactly ``mode`` (and ``owner``/``group`` when
+    given) through the descriptor, then check that is what it has: a mode
+    passed to mkdir or open is trimmed by the umask. Chown first, as it can
+    clear set-id bits."""
+    if owner is not None or group is not None:
+        os.fchown(fd, -1 if owner is None else owner, -1 if group is None else group)
+    os.fchmod(fd, mode)
+    st = os.fstat(fd)
+    actual = (stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid)
+    expected = (mode, st.st_uid if owner is None else owner, st.st_gid if group is None else group)
+    if actual != expected:
+        raise ValueError(f"{path} has mode {actual[0]:04o} owner {actual[1]}:{actual[2]} after it was set to "
+                         f"mode {expected[0]:04o} owner {expected[1]}:{expected[2]}. Inspect its filesystem "
+                         f"(mount options, ACLs) as the supervisor before retrying.")
 
 
 def write(path, body, *, uid=0, mode=0o600):
@@ -98,10 +123,42 @@ def ingress(paths, auth_host, entries, token):
         for network in attached:
             if network.startswith("boxmunge-plugin-") and network not in desired:
                 docker("network", "disconnect", network, "boxmunge-caddy")
-        routes = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("installing", "active")}
-        # A failed or removing plugin still holds its host: a static 503 site.
-        held = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("failed", "removing")}
-        ui_sites.publish(paths, generate(auth_host, routes, token, held))
+        _publish_ui_sites_locked(paths, auth_host, entries, token)
+
+
+def _publish_ui_sites_locked(paths, auth_host, entries, token):
+    """Generate and publish while the caller holds caddy_config_lock."""
+    routes = {entry["host"]: name for name, entry in entries.items()
+              if entry["phase"] in ("installing", "active")}
+    # A failed or removing plugin still holds its host: a static 503 site.
+    held = {entry["host"]: name for name, entry in entries.items()
+            if entry["phase"] in ("failed", "removing")}
+    ui_sites.publish(paths, generate(auth_host, routes, token, held))
+
+
+def republish_ui_sites(paths, entries=None):
+    """Refresh existing UI sites without provisioning plugins or the gate.
+
+    With no entries supplied, take the registration lock before reading.
+    Setup alone has no proxy token or sites until the UI is first enabled.
+    """
+    if not os.path.lexists(paths.config / "ui.json") and not ui_sites.written(paths):
+        return
+    if entries is None:
+        from boxmunge.plugin_store import PluginStore
+        with exclusive_lock(paths.config / "plugins.lock"):
+            entries = PluginStore(paths).entries() if os.path.lexists(paths.config / "plugins.yml") else {}
+            return republish_ui_sites(paths, entries)
+    if not entries and not ui_sites.written(paths):
+        return
+    from boxmunge.ui_config import read
+    auth_host = read(paths)["auth_host"]
+    token = key_bytes(paths.config / "ui-proxy.key", private=True).hex()
+    # An interrupted install stays held, just as in plugin heal.
+    routing = {name: entry if entry["phase"] != "installing" else {**entry, "phase": "failed"}
+               for name, entry in entries.items()}
+    with caddy_config_lock(paths.state):
+        _publish_ui_sites_locked(paths, auth_host, routing, token)
 
 
 def _read_caddy(path, *, owner=0):

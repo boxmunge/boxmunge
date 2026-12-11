@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.git_slot import GitRefError, resolve_recorded_ref
 from boxmunge.git_target import manifest_at, recorded_target
 from boxmunge.manifest import ManifestError, load_manifest
@@ -33,6 +34,23 @@ class BackupSource:
     alert: bool = False
     # The running release's compose file when it is not the project dir's.
     compose_file: Path | None = None
+
+
+def backup_available(paths: BoxPaths, project: str) -> bool:
+    """Whether the backup action accepts this project's backup configuration.
+
+    Unknown or ambiguous sources reach the backup core, which reports why
+    it cannot write a snapshot. Plugin data volumes need no dump command.
+    """
+    try:
+        manifest = backup_source(paths, project).manifest
+    except (ManifestError, ReleaseStateError):
+        return True
+    if manifest is None or (manifest.get("backup") or {}).get("type", "none") != "none":
+        return True
+    from boxmunge.plugin_store import installed
+    plugin = installed(paths).get(project)
+    return plugin is not None and plugin.data_limit_bytes is not None
 
 
 def backup_source(paths: BoxPaths, project: str) -> BackupSource:

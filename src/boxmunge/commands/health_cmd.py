@@ -340,6 +340,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
     return [
         ("docker", check_docker_running),
         ("caddy", check_caddy_container),
+        ("gate", _in("gate", "check_gate", paths)),
         ("system-container", lambda: check_system_container(paths)),
         ("permissions", lambda: check_file_permissions(paths)),
         ("age-key", lambda: check_age_key(paths)),

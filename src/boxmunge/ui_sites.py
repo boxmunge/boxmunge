@@ -52,7 +52,9 @@ def written(paths):
 
 def publish(paths, content):
     """Write the UI's sites as root, reload Caddy, and put the file back as
-    Caddy last accepted it if Caddy rejects the new one (re-raised)."""
+    Caddy last accepted it if Caddy rejects the new one (re-raised).
+    Identical content with correct permissions skips the write, but always
+    reloads so an interrupted publish is completed by the next one."""
     _check_directory(paths)
     _check_sites_directory(paths)
     _require_mount(paths)
@@ -67,7 +69,12 @@ def publish(paths, content):
         # deploy writes caddy/sites. Caddy would refuse the duplicate sites.
         unlink_nofollow(old)
         print(f"WARNING: removed {old}; the UI's sites are in {new}.", file=sys.stderr)
-    _write(new, content)
+    safe_file = False
+    if previous is not None:
+        st = os.stat(new, follow_symlinks=False)
+        safe_file = (st.st_uid, st.st_gid) == OWNER and stat.S_IMODE(st.st_mode) == MODE
+    if previous != content or not safe_file:
+        _write(new, content)
     try:
         caddy_reload_locked(paths.caddy, force=True)
     except CaddyConfigRejected:
@@ -154,7 +161,7 @@ def _ensure_import(paths):
         raise ValueError(f"{paths.caddyfile} is missing. Run install.sh again.")
     lines = text.split("\n")
     if IMPORT in (line.strip() for line in lines):
-        return
+        return False
     try:
         at = [line.strip() for line in lines].index(PROJECT_IMPORT)
     except ValueError:
@@ -167,6 +174,7 @@ def _ensure_import(paths):
         f.truncate()
         f.flush()
         os.fsync(f.fileno())
+    return True
 
 
 def _read(path):

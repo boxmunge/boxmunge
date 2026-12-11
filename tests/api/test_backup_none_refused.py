@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
-"""project.backup on a project whose manifest sets backup: none is refused
-as an invalid request, before any job is queued."""
+"""project.backup refuses backup: none before queueing and again before execution."""
 from __future__ import annotations
+
+import json
+import os
+from types import SimpleNamespace
 
 import pytest
 
+from boxmunge.api import job_worker
 from boxmunge.api.actions import build_registry
 from boxmunge.api.audit import AuditLog
 from boxmunge.api.invoke import Invoker
 from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.worker_identity import WorkerIdentity
 from tests.api.fakes import StubHost
 
 MANIFEST = "id: shop\nsource: bundle\nproject: shop\nhosts: [shop.example.com]\nservices:\n  web:\n    port: 8080\n{backup}"
@@ -48,3 +53,30 @@ def test_configured_backup_is_queued(paths):
     _shop(paths, "backup:\n  type: filesystem\n  service: web\n  dump_command: tar c /data\n")
     _invoke(paths)
     assert list(paths.jobs_queue.iterdir())
+
+
+def test_queued_backup_refuses_a_manifest_changed_to_none(paths, monkeypatch):
+    _shop(paths, "backup:\n  type: filesystem\n  service: web\n  dump_command: tar c /data\n")
+    job_id = _invoke(paths).data["id"]
+    paths.project_manifest("shop").write_text(
+        MANIFEST.format(backup="backup:\n  type: none\n"))
+    monkeypatch.setattr(job_worker, "current",
+                        lambda _proc: WorkerIdentity("boot-1", os.getpid(), 777))
+    calls = []
+
+    def snapshot(*args, **kw):
+        calls.append(args)
+        return SimpleNamespace(rc=0, snapshot=None, skipped="backup: none")
+    monkeypatch.setattr("boxmunge.api.actions.operate_runtime.snapshot_locked",
+                        snapshot)
+
+    assert job_worker.run_job(paths, job_id, build_registry(), StubHost()) == 0
+
+    record = json.loads((paths.jobs_dir / f"{job_id}.json").read_text())
+    assert record["state"] == "failed"
+    assert record["error"]["code"] == "invalid_params"
+    message = record["error"]["message"]
+    assert "shop's manifest sets backup: none" in message
+    assert "dump_command" in message and "deploy" in message
+    assert "internal error" not in message
+    assert calls == []

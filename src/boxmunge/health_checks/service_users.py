@@ -16,6 +16,7 @@ from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.plugin_store import installed
 from boxmunge.project_registry import deployed_among, read_registry
 from boxmunge.run_as import SOURCE_CHOWN, RunAsError, effective_user, read_users
+from boxmunge.state import StateError
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -28,7 +29,12 @@ def _undecided(paths: BoxPaths) -> tuple[list[str], list[str]]:
     undecided, problems = [], []
     # Plugins always run as their allocated UID (plugin_overlay), never a
     # manifest decision, so the question does not apply to them.
-    names = read_registry(paths).names - set(installed(paths))
+    try:
+        plugins = installed(paths)
+    except StateError as e:
+        return [], [f"{e} Restore readable, valid plugin registrations in "
+                    f"{paths.config / 'plugins.yml'} and rerun boxmunge health."]
+    names = read_registry(paths).names - set(plugins)
     for project in deployed_among(names, paths):
         try:
             users = read_users(paths, project)
