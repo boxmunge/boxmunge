@@ -7,8 +7,9 @@
 2. A queued job older than JOB_MAX_QUEUED_AGE is failed `expired`, never
    run (exit 0). Otherwise claim the job durably; a job that is not queued
    is not ours (exit 1).
-3. Open its event log; check the action and parameters still hold on the
-   code installed now.
+3. Open its event log; validate the parameter schema, reauthorize the
+   principal, then run action parameter and state checks on the code
+   installed now.
 4. With fds 1 and 2 captured as log events, wait up to
    JOB_LOCK_WAIT_SECONDS for each lock, then run the handler. A lock held
    for the whole wait fails the job `busy` before any handler code runs.
@@ -209,17 +210,13 @@ class _Worker:
             return _failed(ErrorCode.FAILED, f"The job record's params are not JSON ({e}), "
                            f"so nothing was run. Run the call again.")
         violations = validate(action.params, params)
-        problem = None if violations or not action.param_check else action.param_check(params)
-        if violations or problem:
-            why = "; ".join(violations) or problem
+        if violations:
+            why = "; ".join(violations)
             return _failed(ErrorCode.INVALID_PARAMS,
                            f"the job's parameters no longer match {self._name} (boxmunge "
                            f"changed between publish and run): {why}. Nothing was run; "
                            f"run the call again.")
         self._audited_params = redact(action.params, params)
-        problem = action.state_check(params, self._paths) if action.state_check else None
-        if problem is not None:
-            return _failed(ErrorCode.INVALID_PARAMS, f"{problem} Nothing was run.")
         unknown = sorted(set(action.locks) - {"project"})
         if unknown:
             return _failed(ErrorCode.FAILED, f"internal error: {self._name} needs lock(s) "
@@ -230,7 +227,10 @@ class _Worker:
                 admission = read_admission(self._paths, self._record)
             if self._record["principal"].startswith("plugin:"):
                 from boxmunge.api.ui_keys import worker_verifier
-                principal, execution, evidence = worker_verifier(self._paths, self._record, admission["plan"], action)
+                try:
+                    principal, execution, evidence = worker_verifier(self._paths, self._record, admission["plan"], action)
+                except StateError as e:
+                    return _failed(ErrorCode.FORBIDDEN, f"{e} Nothing was run.")
             else:
                 principal = _principal(self._record["principal"])
         except StateError as e:
@@ -247,6 +247,17 @@ class _Worker:
                            f"{principal.id} may no longer make this {self._name} call "
                            f"(boxmunge changed between publish and run): {why} Nothing "
                            f"was run.")
+        # Rebuild and authorize the principal (including the live plugin grant)
+        # before action checks can inspect the target project's state.
+        problem = action.param_check(params) if action.param_check else None
+        if problem is not None:
+            return _failed(ErrorCode.INVALID_PARAMS,
+                           f"the job's parameters no longer match {self._name} (boxmunge "
+                           f"changed between publish and run): {problem}. Nothing was run; "
+                           f"run the call again.")
+        problem = action.state_check(params, self._paths) if action.state_check else None
+        if problem is not None:
+            return _failed(ErrorCode.INVALID_PARAMS, f"{problem} Nothing was run.")
         plan = admission["plan"] if not self._record["principal"].startswith("operator:") else None
         if principal.kind is PrincipalKind.PLUGIN:
             plan = execution
