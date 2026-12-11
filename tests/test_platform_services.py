@@ -42,7 +42,10 @@ def test_plugin_heal_failures_do_not_fail_apply_or_prevent_service_refresh(paths
         raise RuntimeError("plugin unavailable")
     monkeypatch.setattr("boxmunge.plugin_store.heal_installed", failed)
     monkeypatch.setattr("boxmunge.plugin_report.report", lambda *args: events.append("reported"))
-    monkeypatch.setattr(platform_services, "restart", lambda *args: events.append("apis"))
+    def refresh(*args, **kwargs):
+        assert kwargs == {"tolerate_ui_failure": True}
+        events.append("apis")
+    monkeypatch.setattr(platform_services, "restart", refresh)
     assert upgrade_cmd._start_timers(paths, 6, 6) == 0
     assert events == ["heal", "reported", "apis"]
     assert fake_timers.events == ["timers restarted"]

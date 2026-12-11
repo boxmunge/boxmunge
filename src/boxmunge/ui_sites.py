@@ -53,11 +53,12 @@ def written(paths):
 def publish(paths, content):
     """Write the UI's sites as root, reload Caddy, and put the file back as
     Caddy last accepted it if Caddy rejects the new one (re-raised).
-    Identical content with correct permissions and imports is a no-op."""
+    Identical content with correct permissions skips the write, but always
+    reloads so an interrupted publish is completed by the next one."""
     _check_directory(paths)
     _check_sites_directory(paths)
     _require_mount(paths)
-    changed = _ensure_import(paths)
+    _ensure_import(paths)
     new, old = site(paths), legacy(paths)
     previous = _read(new)
     if os.path.lexists(old):
@@ -67,7 +68,6 @@ def publish(paths, content):
         # The file is already here, so this one was put there since: only
         # deploy writes caddy/sites. Caddy would refuse the duplicate sites.
         unlink_nofollow(old)
-        changed = True
         print(f"WARNING: removed {old}; the UI's sites are in {new}.", file=sys.stderr)
     safe_file = False
     if previous is not None:
@@ -75,8 +75,6 @@ def publish(paths, content):
         safe_file = (st.st_uid, st.st_gid) == OWNER and stat.S_IMODE(st.st_mode) == MODE
     if previous != content or not safe_file:
         _write(new, content)
-    elif not changed:
-        return
     try:
         caddy_reload_locked(paths.caddy, force=True)
     except CaddyConfigRejected:

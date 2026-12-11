@@ -6,7 +6,7 @@ from boxmunge.plugin_artifact import docker
 from boxmunge.userns.daemon_ctl import ControlError, _systemctl
 
 
-def restart(paths):
+def restart(paths, *, tolerate_ui_failure=False):
     result = _systemctl("list-units", "--all", "--plain", "--no-legend", "boxmunge-apid@*.service")
     if result.returncode:
         raise ControlError("Cannot list plugin API services. Inspect systemctl over SSH.")
@@ -18,5 +18,9 @@ def restart(paths):
     if _systemctl("is-enabled", "--quiet", "boxmunge-gate.service").returncode == 0:
         docker("compose", "-p", "boxmunge-gate", "-f", str(paths.root / "gate" / "compose.yml"),
                "up", "-d", "--build", "--force-recreate")
-    from boxmunge.plugin_host import republish_ui_sites
-    republish_ui_sites(paths)
+    if tolerate_ui_failure:
+        from boxmunge.plugin_report import republish_after_upgrade
+        republish_after_upgrade(paths)
+    else:
+        from boxmunge.plugin_host import republish_ui_sites
+        republish_ui_sites(paths)

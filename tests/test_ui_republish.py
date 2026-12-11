@@ -46,7 +46,7 @@ def configured(paths, monkeypatch, box):  # noqa: F811 (fixture)
 
 
 @pytest.mark.parametrize("step", ["upgrade", "full-upgrade", "heal"])
-def test_current_sites_are_published_without_activation_and_repeat_is_noop(
+def test_current_sites_are_published_without_activation_and_repeat_reloads(
         paths, monkeypatch, box, configured, fake_timers, step):  # noqa: F811 (fixture)
     manager, expected = configured
     if step == "upgrade":
@@ -74,7 +74,7 @@ def test_current_sites_are_published_without_activation_and_repeat_is_noop(
     run()
     after = ui_sites.site(paths).stat()
     assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
-    assert len(box.seen) == 1
+    assert len(box.seen) == 2
 
 
 def test_republish_holds_caddy_lock_and_keeps_inactive_hosts_held(paths, box, configured):  # noqa: F811 (fixture)
@@ -102,19 +102,17 @@ def test_ui_sites_with_no_plugins_are_still_refreshed(paths, box, configured):  
     assert "ui.example.com {" not in content
 
 
-@pytest.mark.parametrize("step", ["upgrade", "heal"])
 def test_rejected_sites_are_restored_and_failure_is_reported(
-        paths, monkeypatch, box, configured, fake_timers, capsys, step):  # noqa: F811 (fixture)
+        paths, monkeypatch, box, configured, fake_timers, capsys):  # noqa: F811 (fixture)
     manager, _ = configured
     before = ui_sites.site(paths).read_text()
     box.accept = False
-    if step == "upgrade":
-        monkeypatch.setattr("boxmunge.plugin_store.heal_installed", lambda *a, **kw: None)
-        assert upgrade_cmd._start_timers(paths, 6, 6) == 1
-        assert "upgrade failed" in capsys.readouterr().err
-        assert fake_timers.events == []
-    else:
-        assert any("UI sites could not be republished" in problem for problem in manager.heal())
+    monkeypatch.setattr("boxmunge.plugin_store.heal_installed", lambda *a, **kw: None)
+    assert upgrade_cmd._start_timers(paths, 6, 6) == 0
+    error = capsys.readouterr().err
+    assert "WARNING:" in error and "sudo boxmunge-server plugin heal" in error
+    assert fake_timers.events == ["timers restarted"]
+    assert any("UI sites could not be republished" in problem for problem in manager.heal())
     assert ui_sites.site(paths).read_text() == before
 
 
@@ -134,17 +132,33 @@ def test_setup_without_an_enabled_ui_does_not_need_a_proxy_token(paths, box, con
     assert box.seen == []
 
 
-def test_identical_publish_does_not_replace_or_reload(paths, box):  # noqa: F811 (fixture)
+def test_identical_publish_reloads_without_replacing(paths, box):  # noqa: F811 (fixture)
     ui_sites.publish(paths, "auth.example.com {\n}\n")
     before = ui_sites.site(paths).stat()
     ui_sites.publish(paths, "auth.example.com {\n}\n")
     after = ui_sites.site(paths).stat()
     assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
-    assert len(box.seen) == 1
+    assert len(box.seen) == 2
+
+
+def test_publish_interrupted_before_reload_reloads_on_next_attempt(paths, box, monkeypatch):  # noqa: F811 (fixture)
+    def interrupted(*args, **kwargs):
+        raise RuntimeError("process stopped before reload")
+
+    monkeypatch.setattr(ui_sites, "caddy_reload_locked", interrupted)
+    with pytest.raises(RuntimeError, match="process stopped before reload"):
+        ui_sites.publish(paths, "auth.example.com {\n}\n")
+    before = ui_sites.site(paths).stat()
+    assert box.seen == []
+    monkeypatch.setattr(ui_sites, "caddy_reload_locked", box)
+    ui_sites.publish(paths, "auth.example.com {\n}\n")
+    after = ui_sites.site(paths).stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert box.seen == [{"new": "auth.example.com {\n}\n"}]
 
 
 @pytest.mark.parametrize("step", ["upgrade", "heal"])
-def test_healthy_activation_and_explicit_republish_share_one_reload(
+def test_healthy_activation_and_explicit_republish_each_reload(
         paths, monkeypatch, box, configured, step):  # noqa: F811 (fixture)
     manager, expected = configured
     (paths.caddy / "compose.yml").write_text("services:\n  caddy: {}\n")
@@ -160,9 +174,9 @@ def test_healthy_activation_and_explicit_republish_share_one_reload(
         run = manager.heal
     assert run() == ([] if step == "heal" else 0)
     assert ui_sites.site(paths).read_text() == expected
-    assert len(box.seen) == 1
+    assert len(box.seen) == 2
     before = ui_sites.site(paths).stat()
     run()
     after = ui_sites.site(paths).stat()
     assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
-    assert len(box.seen) == 1
+    assert len(box.seen) == 4
