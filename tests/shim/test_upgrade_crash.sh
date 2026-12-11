@@ -32,7 +32,20 @@ stub "$FIXTURE/bin/python3" "if [[ \"\$1 \$2\" == '-m venv' ]]; then mkdir -p \"
 exec '$REAL_PYTHON3' \"\$@\""
 stub "$FIXTURE/bin/curl" 'cp "'"$FIXTURE"'/release/$(basename "${@: -1}")" "$3"'
 stub "$FIXTURE/bin/cosign" 'exit 0'
-stub "$FIXTURE/bin/sha256sum" 'cat >/dev/null; exit 0'
+stub "$FIXTURE/bin/sha256sum" 'cat >/dev/null; echo "0000  -"'
+stub "$FIXTURE/bin/systemctl" 'echo "systemctl $*" >> "$BOXMUNGE_ROOT/calls"
+case "$1" in
+    is-active) [[ "${*: -1}" == boxmunge-health.timer || "${*: -1}" == boxmunge-backup.timer ]] ;;
+    daemon-reload) echo infinity > "$BOXMUNGE_ROOT/health-next" ;;
+    restart)
+        echo "rearm link=$(readlink "$BOXMUNGE_ROOT/env-active" | sed "s|.*/||")" >> "$BOXMUNGE_ROOT/calls"
+        echo 300000000 > "$BOXMUNGE_ROOT/health-next" ;;
+    show)
+        if [[ "$*" == *NextElapseUSec* ]]; then
+            printf "NextElapseUSecMonotonic=%s\n" "$(cat "$BOXMUNGE_ROOT/health-next" 2>/dev/null || echo 300000000)"
+        else echo ActiveState=inactive; fi ;;
+    *) exit 0 ;;
+esac'
 stub "$FIXTURE/bin/sync" 'echo "sync link=$(readlink "$BOXMUNGE_ROOT/env-active" | sed "s|.*/||") marker=$([[ -f "$BOXMUNGE_ROOT/env-b/upgrade-inflight" ]] && echo yes || echo no)" >> "$BOXMUNGE_ROOT/calls"
 n=$(grep -c "^sync" "$BOXMUNGE_ROOT/calls")
 [[ "${KILL_AT:-}" != "sync$n" ]] || { '"$kill_shim"'; }'
@@ -65,6 +78,10 @@ esac
 exit 0'
 
 # The release itself.
+mkdir -p "$FIXTURE/release/boxmunge/bootstrap"
+cp "$REPO_DIR/bootstrap/systemd-units.sh" "$FIXTURE/release/boxmunge/bootstrap/"
+cp -R "$REPO_DIR/systemd" "$FIXTURE/release/boxmunge/"
+stub "$FIXTURE/release/boxmunge/install.sh" 'FROM_UPGRADE_SHIM=1 bash "$(dirname "$0")/bootstrap/systemd-units.sh" "$(dirname "$0")"'
 echo "build==1" > "$FIXTURE/release/boxmunge/requirements-build.txt"
 echo "tui==1" > "$FIXTURE/release/boxmunge/requirements-tui.txt"
 echo "mcp==1" > "$FIXTURE/release/boxmunge/requirements-mcp.txt"
@@ -79,6 +96,14 @@ export PATH="$FIXTURE/bin:$PATH"
 # every call so a rollback onto it can be seen.
 installed() {
     new_root a
+    # A real proven release already has units. Seed them so its record is
+    # taken before the installer writes the new set; otherwise a second
+    # upgrade would wrongly snapshot the newer gate/API units as slot a's.
+    local unit
+    for unit in boxmunge-health.service boxmunge-health.timer boxmunge-backup.timer \
+                boxmunge-backup-sync.timer boxmunge-auto-update.timer; do
+        printf '[Unit]\nDescription=proven %s\n' "$unit" > "$BOXMUNGE_SYSTEMD_DIR/$unit"
+    done
     echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
     echo "proven" > "$BOXMUNGE_ROOT/env-a/known-good"
     mock_server a 'echo "a: $*" >> "$BOXMUNGE_ROOT/calls"; [[ "$1" != --version ]] || echo "boxmunge 1.4.0"
@@ -196,11 +221,29 @@ expect 0 "probation started" "the fixture upgrade completes"
     && pass "marker is synced before the swap, and the swap before apply" \
     || fail "unexpected sync order: $(grep '^sync' "$BOXMUNGE_ROOT/calls" | tr '\n' ';')"
 proven_intact "baseline"
+order="$(tr '\n' ';' < "$BOXMUNGE_ROOT/calls")"
+[[ "$order" == *'systemctl daemon-reload;'*'systemctl restart boxmunge-backup.timer boxmunge-health.timer;rearm link=env-a;'*'sync link=env-a marker=yes;'*'link;'* ]] \
+    && pass "the installer re-arms every active timer after reload and before the swap" \
+    || fail "timer re-arm order: $order"
+[[ "$order" != *'systemctl restart boxmunge-audit-rotate.timer'* ]] \
+    && pass "the installer leaves new inactive timers for apply" || fail "started an inactive timer: $order"
 order="$(grep -E '^a: (health|userns|stash)' "$BOXMUNGE_ROOT/calls" | tr '\n' ';')"
 [[ "$order" == *'a: health --json;'*'a: userns check;'*'a: userns migrate --upgrade-target 1.5.0;a: health --json;'* \
     && "$order" != *'a: userns migrate --upgrade-target 1.5.0;a: health --json;a: health'* ]] \
     && pass "integrated order: baseline, check, migration, then one post-migration health run before stash" \
     || fail "integrated order: $(cat "$BOXMUNGE_ROOT/calls")"
+drop_root
+
+# Self-updating the file on disk does not change the 0.12.8 process that is
+# still running. Its call into this bundle's installer must re-arm timers
+# without depending on a new function in the running shim.
+installed
+SHIM="$REPO_DIR/tests/integration/old_shims/boxmunge-upgrade-v0.12.8" upgrade_killed_at none
+expect 0 "probation started" "the released 0.12.8 shim can run the new installer"
+order="$(tr '\n' ';' < "$BOXMUNGE_ROOT/calls")"
+[[ "$order" == *'systemctl daemon-reload;'*'systemctl restart boxmunge-backup.timer boxmunge-health.timer;rearm link=env-a;'*'sync link=env-a marker=yes;'*'link;'* ]] \
+    && pass "0.12.8 bridge: the installer re-arms timers before the old shim swaps" \
+    || fail "0.12.8 timer order: $order"
 drop_root
 
 # The integrated migration runs after the target dry run, before stash.

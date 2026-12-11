@@ -56,6 +56,31 @@ expect_deferred() {
 
 # --- every entry point defers ----------------------------------------------
 
+# Both scheduled and elapsed/infinity timers keep every refusal in place.
+# Only the recovery advice changes; the proven slot cannot be recycled.
+for next in 300000000 infinity; do
+    on_probation
+    echo 1.4.0 > "$BOXMUNGE_ROOT/env-a/upgrade-inflight"
+    for mode in target force-target run; do
+        args=("$mode" 1.5.0)
+        rc=1
+        if [[ "$mode" == run ]]; then args+=(https://example.com/x security); rc=0; fi
+        HEALTH_NEXT_ELAPSE="$next" run_shim "${args[@]}"
+        expect "$rc" "an earlier upgrade or rollback was interrupted" "$mode: interrupted work defers (next=$next)"
+        if [[ "$next" == infinity ]]; then
+            [[ "$OUT" == *"sudo systemctl restart boxmunge-health.timer"* && "$OUT" != *"finishes it within minutes"* ]] \
+                && pass "$mode: elapsed timer requires a supervisor" || fail "$mode: bad recovery advice: $OUT"
+        else
+            [[ "$OUT" == *"check-probation finishes it within minutes"* ]] \
+                && pass "$mode: scheduled recovery advice is preserved" || fail "$mode: lost advice: $OUT"
+        fi
+        [[ "$(cat "$BOXMUNGE_ROOT/env-b/known-good")" == proven && "$(calls)" != *"venv "* \
+            && "$(calls)" != *add_to_blocklist* && "$(calls)" != *report_failure* ]] \
+            && pass "$mode: both slots and failure policy are preserved" || fail "$mode: modified upgrade state: $(calls)"
+    done
+    drop_root
+done
+
 on_probation
 run_shim run 1.5.0 https://example.com/x security
 expect_deferred "auto-update (run)" 0

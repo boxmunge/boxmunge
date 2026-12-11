@@ -138,6 +138,32 @@ work_interrupted() {
     [[ -e "$(inflight_marker "$ACTIVE_SLOT")" || -e "$(rollback_marker a)" || -e "$(rollback_marker b)" ]]
 }
 
+# A timer can be active/elapsed with NextElapse=infinity. Only promise
+# recovery when it has a next elapse, or its health service is running (the
+# service's next activation seeds OnUnitActiveSec). Failed queries defer to
+# the supervisor too; they never turn a refusal into permission to upgrade.
+health_recovery_pending() {
+    local shown key value
+    shown="$(timeout 5 systemctl show -p NextElapseUSecRealtime,NextElapseUSecMonotonic boxmunge-health.timer 2>/dev/null)" || return 1
+    while IFS='=' read -r key value; do
+        case "$key" in
+            NextElapseUSecRealtime|NextElapseUSecMonotonic)
+                case "$value" in ""|0|infinity|n/a) ;; *) return 0 ;; esac ;;
+        esac
+    done <<< "$shown"
+    shown="$(timeout 5 systemctl show -p ActiveState boxmunge-health.service 2>/dev/null)" || return 1
+    case "$shown" in ActiveState=active|ActiveState=activating|ActiveState=reloading) return 0 ;; esac
+    return 1
+}
+
+interrupted_recovery() {
+    if health_recovery_pending; then
+        echo "the health timer's check-probation finishes it within minutes"
+    else
+        echo "the health timer has no confirmed recovery scheduled; a supervisor with sudo access (the deploy shell cannot do this) must run: sudo systemctl restart boxmunge-health.timer; then wait for check-probation to finish"
+    fi
+}
+
 # refuse_during_probation <version> <mode>: while a release is on probation,
 # the standby slot holds the last proven release and is the only rollback
 # target. Building another release there would leave nothing proven to fall
@@ -149,7 +175,7 @@ work_interrupted() {
 refuse_during_probation() {
     local version="$1" mode="$2" why retry
     if work_interrupted; then
-        why="an earlier upgrade or rollback was interrupted, and the health timer's check-probation finishes it within minutes"
+        why="an earlier upgrade or rollback was interrupted, and $(interrupted_recovery)"
         retry="Retry after that."
     elif load_probation; then
         why="$PROB_VERSION is on probation (it ends $PROB_EXPIRES_AT)"

@@ -76,7 +76,7 @@ userns_run() {  # userns_run <check|migrate|rollback|commit>
         acquire_lock
         if [[ "$1" == "migrate" ]]; then
             if [[ -e "$(inflight_marker "$ACTIVE_SLOT")" || -e "$(rollback_marker a)" || -e "$(rollback_marker b)" ]]; then
-                die "Not migrating: an upgrade or rollback was interrupted; the health timer's check-probation finishes it within minutes. Retry after that."
+                die "Not migrating: an upgrade or rollback was interrupted; $(interrupted_recovery). Retry after that."
             fi
             if load_probation; then
                 die "Not migrating: $PROB_VERSION is on probation until $PROB_EXPIRES_AT. Migrate after it ends."
