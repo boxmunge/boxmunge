@@ -38,6 +38,7 @@ def test_one_gate_recreation_per_heal_and_uid_mapped_socket_units(paths, monkeyp
     monkeypatch.setattr(plugin_backend, "gate_runtime", lambda *args: "a" * 64)
     monkeypatch.setattr(plugin_backend, "systemctl", lambda *args: calls.append(("systemctl", *args)))
     monkeypatch.setattr(plugin_backend, "docker", lambda *args: calls.append(("docker", *args)))
+    monkeypatch.setattr(plugin_backend.gate_health, "wait_running", lambda paths: calls.append(("gate running",)))
     monkeypatch.setattr(plugin_backend, "ingress", lambda *args: None)
     # systemd's ExecStartPost hands each enabled socket to its plugin UID.
     monkeypatch.setattr(plugin_backend, "_socket_owner", lambda path: int(path.rsplit("/", 2)[-2]))
@@ -46,6 +47,9 @@ def test_one_gate_recreation_per_heal_and_uid_mapped_socket_units(paths, monkeyp
         backend.activate(name, entry, entries)
     gate_recreations = [call for call in calls if "--force-recreate" in call]
     assert len(gate_recreations) == 1 and "--build" in gate_recreations[0]
+    # Checked once, right after the one recreation.
+    assert calls.count(("gate running",)) == 1
+    assert calls[calls.index(gate_recreations[0]) + 1] == ("gate running",)
     assert ("systemctl", "enable", "--now", "boxmunge-apid-worker.socket") in calls
     assert ("systemctl", "enable", "--now", "boxmunge-apid@227536.socket") in calls
     assert ("systemctl", "enable", "--now", "boxmunge-apid@227537.socket") in calls

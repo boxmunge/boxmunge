@@ -21,7 +21,8 @@ from boxmunge.fileutil import durable_rename_dir, registry_lock
 from boxmunge.domain_index import collect, lookup, unreadable_projects
 from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
 from boxmunge.plugin_artifact import docker, inspect
-from boxmunge.plugin_host import gate_runtime, ingress, private_directory, systemctl, write
+from boxmunge import gate_health
+from boxmunge.plugin_host import exact_mode, gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import generate
 from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge import ui_sites
@@ -172,6 +173,7 @@ class DockerPluginBackend:
                 os.mkdir(temporary, 0o755, dir_fd=stage)
                 stage_created = True
                 directory = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=stage)
+                exact_mode(directory, paths.projects / PLUGIN_PROJECT_STAGE / temporary, 0o755)
             if temporary is None:
                 ownership.require(paths, name, directory)
             project_manifest = {"schema_version": 3, "project": name, "plugin": manifest["plugin"],
@@ -269,6 +271,7 @@ class DockerPluginBackend:
             # removal or upgrade. Reuse this one refresh during a fleet heal.
             docker("compose", "-p", "boxmunge-gate", "-f", str(self.paths.root / "gate" / "compose.yml"),
                    "up", "-d", "--build", "--force-recreate")
+            gate_health.wait_running(self.paths)
             self._gate_ready = True
         return token
 

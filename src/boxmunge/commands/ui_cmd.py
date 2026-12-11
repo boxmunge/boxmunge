@@ -19,6 +19,10 @@ from boxmunge import ui_config
 
 
 def cmd_ui(args):
+    # As install.sh and the upgrade shim: what Docker, systemd and useradd
+    # make for us is not trimmed by a strict (CIS 077) operator umask. Our own
+    # modes are set exactly anyway (plugin_host.exact_mode).
+    os.umask(0o022)
     try:
         run(args, BoxPaths())
     except (ValueError, OSError, StateError, ActionError, RemapError) as exc:

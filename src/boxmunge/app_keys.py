@@ -19,7 +19,7 @@ from boxmunge.fileutil import atomic_write_bytes, durable_unlink, project_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.paths import validate_project_name, validate_storage_project_name
-from boxmunge.plugin_host import private_directory
+from boxmunge.plugin_host import exact_mode, private_directory
 from boxmunge.state import StateError
 from boxmunge.userns.offset import RemapError, required_offset
 
@@ -230,8 +230,7 @@ class AppKeys:
                 pass
             fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
             try:
-                os.fchown(fd, uid, gid)
-                os.fchmod(fd, 0o700)
+                exact_mode(fd, self.runtime / project, 0o700, owner=uid, group=gid)
                 os.fsync(fd)
             finally:
                 os.close(fd)

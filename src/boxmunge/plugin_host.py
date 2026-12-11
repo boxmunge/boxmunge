@@ -19,6 +19,11 @@ from boxmunge.ui_caddy import generate
 
 
 def private_directory(path, *, owner=0, mode=0o700):
+    """The directory at ``path``, owned by ``owner`` with exactly ``mode``
+    whatever the caller's umask (which trims mkdir's mode: a CIS 077 left the
+    gate's 0755 runtime 0700, so the mapped gate could not read its config).
+    An existing one another user owns, or that others can write, is refused;
+    one of ours with another mode is set to ``mode``."""
     parent, name = parent_and_name(path)
     try:
         try:
@@ -31,9 +36,29 @@ def private_directory(path, *, owner=0, mode=0o700):
     try:
         st = os.fstat(directory)
         if st.st_uid != owner or st.st_mode & 0o022:
-            raise ValueError(f"{path} has an unsafe owner or mode. Inspect it as the supervisor before retrying.")
+            raise ValueError(f"{path} is owned by UID {st.st_uid} with mode {stat.S_IMODE(st.st_mode):04o}; "
+                             f"it must be UID {owner}'s and not writable by others. "
+                             f"Inspect it as the supervisor before retrying.")
+        exact_mode(directory, path, mode, owner=owner)
     finally:
         os.close(directory)
+
+
+def exact_mode(fd, path, mode, *, owner=None, group=None):
+    """Give the open ``fd`` exactly ``mode`` (and ``owner``/``group`` when
+    given) through the descriptor, then check that is what it has: a mode
+    passed to mkdir or open is trimmed by the umask. Chown first, as it can
+    clear set-id bits."""
+    if owner is not None or group is not None:
+        os.fchown(fd, -1 if owner is None else owner, -1 if group is None else group)
+    os.fchmod(fd, mode)
+    st = os.fstat(fd)
+    actual = (stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid)
+    expected = (mode, st.st_uid if owner is None else owner, st.st_gid if group is None else group)
+    if actual != expected:
+        raise ValueError(f"{path} has mode {actual[0]:04o} owner {actual[1]}:{actual[2]} after it was set to "
+                         f"mode {expected[0]:04o} owner {expected[1]}:{expected[2]}. Inspect its filesystem "
+                         f"(mount options, ACLs) as the supervisor before retrying.")
 
 
 def write(path, body, *, uid=0, mode=0o600):
