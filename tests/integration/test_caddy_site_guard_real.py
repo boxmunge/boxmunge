@@ -23,7 +23,7 @@ from tests.integration.test_gate_container import CADDY, RESERVED_FORMS
 pytestmark = [pytest.mark.integration, skip_no_docker]
 LABEL = "boxmunge-test=caddy-site-guard"
 AUTH = Holder("this box's passkey sign-in host (auth_host in ui.json)", "passkey sign-in", "-")
-DASH = Holder("plugin dashboard's UI host (plugins.yml)", "the dashboard dashboard", "-")
+DASH = Holder("plugin dashboard's UI host (plugins.yml)", "the dashboard plugin's UI", "-")
 
 
 @pytest.fixture(scope="module")

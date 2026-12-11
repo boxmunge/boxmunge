@@ -73,15 +73,29 @@ class AppKeys:
         except (ValueError, TypeError, KeyError) as exc:
             raise StateError("App public key file is invalid. Inspect it over SSH and run ui app-keys rotate PROJECT.") from exc
 
-    def binding(self, project):
+    def published(self, project):
+        """The published binding, from world-readable files only.
+
+        Deploy runs unprivileged and needs only the socket identity, so it
+        must never touch the root-only private key. Provision writes
+        binding.json last, so its key_id is the signer's once provision
+        completes and is always one of the published keys.
+        """
         public = self.public(project)
         doc = self._read(self.public_dir(project) / "binding.json")
         if (set(doc) != {"version", "project", "key_id", "uid", "gid"} or type(doc["version"]) is not int
                 or doc["version"] != 1 or doc["project"] != public["project"]
                 or not isinstance(doc["key_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", doc["key_id"])
+                or doc["key_id"] not in {entry["id"] for entry in public["keys"]}
                 or type(doc["uid"]) is not int or not 1 <= doc["uid"] < 65536
                 or type(doc["gid"]) is not int or not 0 <= doc["gid"] < 65536):
             raise StateError("App key and socket identity files disagree. Run ui app-keys provision PROJECT with its numeric service UID/GID over SSH.")
+        return doc
+
+    def binding(self, project):
+        # Signing callers pin the id the private key actually signs with,
+        # which differs from binding.json only mid-provision.
+        doc = self.published(project)
         key = self.signer(project)
         active = hashlib.sha256(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
         return {**doc, "key_id": active}

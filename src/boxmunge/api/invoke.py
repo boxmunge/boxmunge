@@ -252,6 +252,9 @@ class Invoker:
             problem = action.param_check(params) if action.param_check else None
             if problem is not None:
                 raise ActionError(ErrorCode.INVALID_PARAMS, problem)
+            problem = action.state_check(params, self._paths) if action.state_check else None
+            if problem is not None:
+                raise ActionError(ErrorCode.INVALID_PARAMS, problem)
             if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
                 grant = self._authorization.grants.authorize(principal, params)
                 if action.name == "sessions.end":

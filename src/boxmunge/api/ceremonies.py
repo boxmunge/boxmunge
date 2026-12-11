@@ -150,6 +150,9 @@ class Ceremonies:
         problem = action.param_check(params) if action.param_check else None
         if problem:
             raise VerificationError(problem)
+        problem = action.state_check(params, self.paths) if action.state_check else None
+        if problem:
+            raise VerificationError(problem)
         grant = self.authorize_resource(principal, params)
         if name == "sessions.end":
             from boxmunge.api.plugin_grants import require_session_end

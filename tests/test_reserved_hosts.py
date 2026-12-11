@@ -152,7 +152,7 @@ def test_upgrade_check_reports_a_project_already_serving_a_reserved_host(tmp_pat
     ready_project(paths, "shop")
     assert not any(f.id == "project.reserved_host" for f in findings(evaluate(paths)))
     monkeypatch.setattr(reserved_hosts, "held", lambda p: {"shop.test": reserved_hosts.Holder(
-        "plugin dashboard's UI host (plugins.yml)", "the dashboard dashboard", "remove it")})
+        "plugin dashboard's UI host (plugins.yml)", "the dashboard plugin's UI", "remove it")})
     [found] = [f for f in findings(evaluate(paths)) if f.id == "project.reserved_host"]
     assert found.severity == "todo" and "Project shop serves shop.test, plugin dashboard's UI host" in found.message
     assert found.remedy.startswith("remove shop.test from its manifest's hosts")
@@ -168,7 +168,9 @@ def test_every_registration_phase_claims_its_host(box, phase):
     # Read from plugins.yml itself: the domain index never lists plugin UI hosts.
     from tests.test_plugin_retry_preflight import ENTRY
     PluginStore(box, owner=os.getuid()).write({"dashboard": {**ENTRY, "phase": phase}})
-    assert "plugin dashboard's UI host" in reserved_hosts.refusal(box, "shop", ["ui.example.com"])
+    why = reserved_hosts.refusal(box, "shop", ["ui.example.com"])
+    assert "plugin dashboard's UI host" in why
+    assert "could take over the dashboard plugin's UI. Remove" in why and "dashboard dashboard" not in why
 
 
 def test_health_says_nothing_of_unread_domains_when_nothing_is_reserved(box):

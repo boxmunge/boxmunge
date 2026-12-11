@@ -41,3 +41,38 @@ def test_explicit_ids_provision_before_first_admin_deployment(paths, monkeypatch
     service, binding, volumes = mounts(paths, manifest, keys=keys)
     assert service == "admin" and binding["uid"] == binding["gid"] == 1000
     assert {volume["target"] for volume in volumes} == {"/run/boxmunge-admin", "/run/boxmunge-admin-keys"}
+
+
+def _signer_id(keys, project):
+    import hashlib
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    raw = keys.signer(project).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def test_deploy_mounts_never_read_the_private_key(paths, monkeypatch):
+    # Unprivileged deploy cannot read config/app-keys (root 0700, key 0600).
+    from boxmunge import app_keys as module
+    offset = ready_box(paths, monkeypatch)
+    paths.audit_log.touch()
+    keys = AppKeys(paths, owner=os.getuid(), runtime=paths.root / "run/apps")
+    monkeypatch.setattr(keys, "_runtime", lambda project, uid, gid:
+                        keys.socket_dir(project).mkdir(parents=True, exist_ok=True))
+    manifest = {"schema_version": 3, "project": "shop", "services": {"admin": {"port": 8000}},
+                "admin": {"service": "admin", "data": {"stats": {"path": "/admin/stats"}}}}
+    for rotate in (False, True):
+        keys.provision("shop", 1000, 1000, offset, rotate=rotate)
+        expected = _signer_id(keys, "shop")
+        real = module.key_bytes
+
+        def denied(path, *, private, owner):
+            if private:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, private=private, owner=owner)
+
+        monkeypatch.setattr(module, "key_bytes", denied)
+        service, binding, volumes = mounts(paths, manifest, keys=keys)
+        assert service == "admin" and binding["key_id"] == expected
+        assert (binding["uid"], binding["gid"]) == (1000, 1000)
+        monkeypatch.setattr(module, "key_bytes", real)
+    assert keys.binding("shop")["key_id"] == expected

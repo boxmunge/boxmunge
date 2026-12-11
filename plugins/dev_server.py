@@ -16,6 +16,7 @@ import socket
 import stat
 import sys
 import threading
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode, parse_qs, urlsplit
@@ -53,10 +54,64 @@ MAX_RESPONSE = 8 * 1024 * 1024
 STREAM_IDLE_TIMEOUT = 310
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+# The host service admits HOST_REQUESTS ordinary requests per plugin at once
+# (app_worker.PEER_CONNECTIONS); an event stream uses one until it is
+# authorized. Panel reads and stream opens share READ_LANE of them, so the rest
+# stay free for approvals and actions however many panels a dashboard renders.
+HOST_REQUESTS = 4
+READ_LANE = 2
+CONTROL_LANE = HOST_REQUESTS - READ_LANE
+READ_BACKLOG = 6  # reads running or waiting for the read lane
+MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
+LANE_WAIT = 15.0
+# Browser connections: queued reads and open streams cannot take the last six.
+ACCEPT_SLOTS = READ_BACKLOG + MAX_STREAMS + 6
 
 
 class UpstreamError(Exception):
     """The API daemon did not return a bounded JSON response."""
+
+
+class Busy(Exception):
+    """The adapter's own budget is full; nothing was sent to apid."""
+
+
+class Budget:
+    """Upstream capacity per adapter: reads wait for their lane and can never
+    hold the capacity reserved for controls."""
+
+    def __init__(self) -> None:
+        self.lanes = {"read": threading.BoundedSemaphore(READ_LANE),
+                      "control": threading.BoundedSemaphore(CONTROL_LANE)}
+        self.backlog = threading.BoundedSemaphore(READ_BACKLOG)
+        self.streams = threading.BoundedSemaphore(MAX_STREAMS)
+
+    @contextmanager
+    def lane(self, name: str):
+        if name == "read" and not self.backlog.acquire(blocking=False):
+            raise Busy(f"The dashboard already has {READ_BACKLOG} reads waiting for apid; "
+                       "it reads again on its next update. Close extra dashboard tabs if this persists.")
+        try:
+            if not self.lanes[name].acquire(timeout=LANE_WAIT):
+                raise UpstreamError(f"apid stayed busy for {LANE_WAIT:g}s with this dashboard's earlier "
+                                    "requests. Retry; inspect slow app admin endpoints if this persists.")
+            try:
+                yield
+            finally:
+                self.lanes[name].release()
+        finally:
+            if name == "read":
+                self.backlog.release()
+
+    @contextmanager
+    def stream(self):
+        if not self.streams.acquire(blocking=False):
+            raise Busy(f"{MAX_STREAMS} event streams are already open through this dashboard; "
+                       "close another dashboard tab and reload.")
+        try:
+            yield
+        finally:
+            self.streams.release()
 
 
 class UnixConnection(http.client.HTTPConnection):
@@ -168,7 +223,8 @@ class DevServer(ThreadingHTTPServer):
         self.assets, self.api_socket = assets, api_socket
         self.fixture_controls, self.production = controls, False
         self.dev_gate_origin = dev_gate_origin
-        self.slots = threading.BoundedSemaphore(12)
+        self.slots = threading.BoundedSemaphore(ACCEPT_SLOTS)
+        self.budget = Budget()
         self.streams: set[UnixConnection] = set()
         self.stream_lock = threading.Lock()
         self.closing = threading.Event()
@@ -264,12 +320,13 @@ class Handler(BaseHTTPRequestHandler):
             os.close(directory)
         self._send(200, body, content_type)
 
-    def _request_api(self, method, target, params=None, **kwargs):
-        return relay_api(self.server.api_socket, method, target, params,
-                         production=getattr(self.server, "production", False), **kwargs)
+    def _request_api(self, method, target, params=None, *, lane, **kwargs):
+        with self.server.budget.lane(lane):
+            return relay_api(self.server.api_socket, method, target, params,
+                             production=getattr(self.server, "production", False), **kwargs)
 
-    def _relay(self, method, target, params=None, **kwargs):
-        self._json(*self._request_api(method, target, params, **kwargs))
+    def _relay(self, method, target, params=None, *, lane, **kwargs):
+        self._json(*self._request_api(method, target, params, lane=lane, **kwargs))
 
     def do_GET(self) -> None:
         if not self._allowed():
@@ -287,10 +344,11 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/appearance":
                 if parsed.query:
                     raise ValueError("Appearance takes no query fields.")
-                self._relay("GET", "/v1/appearance")
+                self._relay("GET", "/v1/appearance", lane="read")
                 return
             if parsed.path in ("/api/live", "/api/job-stream"):
-                self._stream(parsed)
+                with self.server.budget.stream():
+                    self._stream(parsed)
                 return
             fixture = getattr(self.server, "fixture_controls", False)
             if fixture and parsed.path.startswith("/fixture-approve/"):
@@ -300,24 +358,24 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/catalog":
                 if parsed.query:
                     raise ValueError("The action catalog takes no query fields.")
-                self._relay("GET", "/v1/actions")
+                self._relay("GET", "/v1/actions", lane="read")
                 return
             if parsed.path == "/api/approvals":
                 if parsed.query:
                     raise ValueError("Approval catch-up takes no query fields.")
-                self._relay("GET", "/v1/approvals")
+                self._relay("GET", "/v1/approvals", lane="read")
                 return
             if parsed.path == "/api/session" and not parsed.query:
-                self._relay("POST", "/v1/session", document={},
+                self._relay("POST", "/v1/session", document={}, lane="control",
                             proof=self.headers.get("X-Boxmunge-Session-Proof"))
                 return
             if parsed.path in {"/api/security/sessions", "/api/security/passkeys", "/api/security/signins", "/api/security/audit"}:
-                self._relay("GET", "/v1" + self.path.removeprefix("/api"))
+                self._relay("GET", "/v1" + self.path.removeprefix("/api"), lane="read")
                 return
             if parsed.path == "/api/ui":
                 if not fixture and not getattr(self.server, "production", False):
                     raise ValueError("This preview is observe-only. Enable --dev-controls on apid and --controls on the preview to try synthetic app actions.")
-                status, document = self._request_api("GET", "/v1/ui")
+                status, document = self._request_api("GET", "/v1/ui", lane="read")
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 if fixture and gate_origin and document.get("ok") and document["data"].get("fixture") is True:
                     document["data"].update(auth_origin=gate_origin, test_gate=True)
@@ -329,13 +387,13 @@ class Handler(BaseHTTPRequestHandler):
                 if parsed.path == "/api/fixture-plan":
                     if not fixture:
                         raise ValueError("Fixture approvals are disabled.")
-                    status, document = self._request_api("GET", "/v1/dev/approval/" + params["approval_id"])
+                    status, document = self._request_api("GET", "/v1/dev/approval/" + params["approval_id"], lane="read")
                 else:
                     suffix = "/catalog" if len(fields) == 1 else "/data/" + params["name"]
                     optional = {key: params[key] for key in ("arguments", "cursor") if key in params}
                     if optional:
                         suffix += "?" + urlencode(optional)
-                    status, document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix)
+                    status, document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix, lane="read")
                 self._json(status, document)
                 return
             if self.path in ASSETS:
@@ -350,9 +408,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._asset(nested[1], {"js": "text/javascript; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2", "json": "application/json"}[extension])
                 return
             action, params = route_api(self.path)
-            self._relay("POST", f"/v1/actions/{action}", params)
+            self._relay("POST", f"/v1/actions/{action}", params, lane="read")
         except ValueError as exc:
             self._json(400, {"ok": False, "error": {"message": str(exc)}})
+        except Busy as exc:
+            self._json(503, {"ok": False, "error": {"message": str(exc)}})
         except (UpstreamError, OSError) as exc:
             self._json(502, {"ok": False, "error": {"message": str(exc)}})
 
@@ -379,17 +439,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.server.closing.is_set():
                 raise UpstreamError("API adapter is stopping; restart it before reconnecting.")
-            connection.request("GET", target, headers={"Last-Event-ID": last[0]} if last else {})
-            connection.sock.settimeout(15)
-            # HTTPConnection drops its socket reference on a close-delimited
-            # response. Keep a separate descriptor so shutdown can interrupt
-            # the response read, even while its file object owns the socket.
-            with self.server.stream_lock:
-                if self.server.closing.is_set():
-                    raise UpstreamError("API adapter is stopping; restart it before reconnecting.")
-                connection.stream_transport = connection.sock.dup()
-            reader_peer = connection.sock
-            response = connection.getresponse()
+            # Until apid authorizes it, an opening stream holds one of the
+            # plugin's ordinary host requests, so it waits in the read lane.
+            with self.server.budget.lane("read"):
+                connection.request("GET", target, headers={"Last-Event-ID": last[0]} if last else {})
+                connection.sock.settimeout(15)
+                # HTTPConnection drops its socket reference on a close-delimited
+                # response. Keep a separate descriptor so shutdown can interrupt
+                # the response read, even while its file object owns the socket.
+                with self.server.stream_lock:
+                    if self.server.closing.is_set():
+                        raise UpstreamError("API adapter is stopping; restart it before reconnecting.")
+                    connection.stream_transport = connection.sock.dup()
+                reader_peer = connection.sock
+                response = connection.getresponse()
             if response.status != 200 or response.getheader("Content-Type") != "text/event-stream":
                 raise UpstreamError(stream_refusal(response) + " " + api_remedy(production))
             reader_peer.settimeout(STREAM_IDLE_TIMEOUT)
@@ -474,13 +537,16 @@ class Handler(BaseHTTPRequestHandler):
             proofs = self.headers.get_all("X-Boxmunge-Session-Proof") or []
             if len(proofs) > 1 or proofs and not re.fullmatch(r"[A-Za-z0-9_.-]{1,4096}", proofs[0]):
                 raise ValueError("Invalid login proof. Sign in again.")
-            status, response = self._request_api("POST", target, document=document, proof=proofs[0] if proofs else None)
+            status, response = self._request_api("POST", target, document=document, lane="control",
+                                                 proof=proofs[0] if proofs else None)
             if fixture and self.path == "/api/approval" and response.get("ok"):
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 response["data"]["approve_url"] = (gate_origin + "/approve/" if gate_origin else "/fixture-approve/") + response["data"]["approval_id"]
             self._json(status, response)
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
             self._json(400, {"ok": False, "error": {"message": str(exc)}})
+        except Busy as exc:
+            self._json(503, {"ok": False, "error": {"message": str(exc)}})
         except (UpstreamError, OSError) as exc:
             self._json(502, {"ok": False, "error": {"message": str(exc)}})
 

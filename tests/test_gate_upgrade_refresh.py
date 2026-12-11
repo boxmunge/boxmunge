@@ -36,6 +36,8 @@ def test_upgrade_with_two_plugins_recreates_gate_once_after_heal(paths, monkeypa
     monkeypatch.setattr(plugin_backend.DockerPluginBackend, "_runtime", lambda self, name: paths.config)
     monkeypatch.setattr(plugin_backend, "gate_runtime", lambda *args: "a" * 64)
     monkeypatch.setattr(plugin_backend, "ingress", lambda *args: None)
+    # systemd's ExecStartPost hands each enabled socket to its plugin UID.
+    monkeypatch.setattr(plugin_backend, "_socket_owner", lambda path: int(path.rsplit("/", 2)[-2]))
     monkeypatch.setattr(plugin_backend, "systemctl", lambda *args: events.append(("systemctl", *args)))
     monkeypatch.setattr(plugin_backend, "docker", lambda *args: events.append(("docker", *args)))
 

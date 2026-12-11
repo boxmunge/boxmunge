@@ -29,6 +29,7 @@ from boxmunge.commands.pause_cmd import pause_locked
 from boxmunge.commands.recover_cmd import recover_locked
 from boxmunge.commands.restore import restore_locked
 from boxmunge.commands.resume_cmd import alert_smoke_failed, hand_to_deploy_locked, resume_locked
+from boxmunge.paths import BoxPaths
 from boxmunge.snapshot_trust import TrustOptions
 
 NO_RESULT = obj({})
@@ -105,6 +106,29 @@ def _backup(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     return {"snapshot": result.snapshot.name}
 
 
+def _backup_check(params: dict[str, Any], paths: BoxPaths) -> str | None:
+    """A project whose manifest sets backup: none has nothing to snapshot."""
+    from boxmunge.backup_source import backup_source
+    from boxmunge.manifest import ManifestError
+    from boxmunge.plugin_store import installed
+    from boxmunge.data_dirs import ReleaseStateError
+    project = params["project"]
+    try:
+        manifest = backup_source(paths, project).manifest
+    except (ManifestError, ReleaseStateError):
+        return None  # the backup itself fails with the reason, as a normal failure
+    if manifest is None or (manifest.get("backup") or {}).get("type", "none") != "none":
+        return None
+    # Only a project that would be refused reads the plugin registrations:
+    # a plugin's data volume is backed up whatever its manifest says.
+    plugin = installed(paths).get(project)
+    if plugin is not None and plugin.data_limit_bytes is not None:
+        return None
+    return (f"Project {project}'s manifest sets backup: none, so there is nothing to "
+            f"snapshot. Set backup.type, dump_command and service in its manifest.yml "
+            f"and deploy it to enable backups.")
+
+
 def _restore(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     trust = TrustOptions(allow_unsigned=params.get("allow_unsigned", False),
                          trust_key=params.get("trust_key"))
@@ -162,6 +186,7 @@ ACTIONS = (
     operate_job(
         "project.backup", "Take an encrypted snapshot of a project's data (backup).",
         params={}, result=obj({"snapshot": STRING}), handler=_backup, cli="backup",
+        state_check=_backup_check,
     ),
     operate_job(
         "project.restore", "Restore a project's data from a snapshot (restore).",
