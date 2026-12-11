@@ -55,7 +55,7 @@ bytes. Missing and empty values are invalid. Other headers are not signed.
 | `Boxmunge-Key-Id` | Published SHA-256 key id |
 | `Boxmunge-Project` | Project UUID, equal to the app's configured audience |
 | `Boxmunge-Principal` | `plugin:<name>` or read-only `project:<name>` |
-| `Boxmunge-Approval` | `-` for GET; a valid ULID for POST |
+| `Boxmunge-Approval` | `-` for GET; the job ULID for POST (the approval id for a high-risk call) |
 | `Boxmunge-Timestamp` | Unix seconds, canonical unsigned decimal |
 | `Boxmunge-Expires` | Timestamp plus exactly 60 seconds |
 | `Boxmunge-Nonce` | 32 random bytes, unpadded base64url |
@@ -134,9 +134,11 @@ SQLite implementations.
 Python `SQLiteReplay(path, capacity=8192)` and Node
 `sqliteReplay(path, {capacity: 8192})` limit retained nonce and approval claims
 together. Approval claims remain for 24 hours, so size capacity for daily action
-volume plus active nonce claims; a full store refuses new requests. Keep all
-workers on the same durable store and inspect capacity before treating a
-refusal as duplicate delivery.
+volume plus active nonce claims; a full store refuses new requests. Go's
+`NewFileReplay(directory, capacity)` requires a capacity of 1–65536. Go replay directories must be owned by the process
+UID with mode 0700; its lock file must be a single-link, owned regular file with
+mode 0600. Keep all workers on the same durable store and inspect capacity
+before treating a refusal as duplicate delivery.
 
 ## Refusals and conformance
 

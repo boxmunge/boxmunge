@@ -25,7 +25,8 @@ In another terminal, from the repository root:
 python3 -m plugins.dev_server --plugin dashboard-starter --fixture-root /tmp/bm-demo --socket /tmp/bm-demo.sock --controls
 ```
 
-Open `http://127.0.0.1:47413`. Open the shop's notes. Its app data panel shows a
+Open `http://127.0.0.1:47413`. Choose **Project operations**, then `shop` in the
+project picker. Its app data panel shows a
 synthetic counter. Increment uses the simulated login. Reset opens a modal and
 then a popup. The popup shows apid's pinned plan and asks you to approve the
 synthetic action. A clear fixture notice stays visible. This is a UI demo, not
@@ -79,7 +80,7 @@ panels. Layout saving and the visual designer arrive in 0.13.x.
 
 | Local route | apid request | Use |
 |---|---|---|
-| GET `/api/live` | GET `/v1/events` | Fleet snapshots and own approval changes through SSE |
+| GET `/api/live` | GET `/v1/events` | Fleet snapshots, own approval changes and app events through SSE |
 | GET `/api/approvals` | GET `/v1/approvals` | Current own approval states after SSE reconnect |
 | GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Job progress; resume with Last-Event-ID |
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
@@ -87,12 +88,29 @@ panels. Layout saving and the visual designer arrive in 0.13.x.
 | GET `/api/app-catalog?project=…` | `app.catalog` | Named app data and actions, schemas and trusted risk |
 | GET `/api/app-data?project=…&name=…[&arguments=…][&cursor=…]` | `app.data` | A bounded JSON result in a `json` string; arguments is one JSON object string validated against the declared schema |
 | GET `/api/catalog` | GET `/v1/actions` | Current action definitions and trusted risk |
-| POST `/api/platform-action` | Fixed platform action | Project and action; optional approval_id |
+| POST `/api/platform-action` | Fixed platform action | `action` and `params` object containing `project`; optional `approval_id`. A project-only body may instead use `action` and `project`. |
 | POST `/api/app-action` | `app.action` | Project, name, JSON argument string, optional approval_id |
 | POST `/api/approval` | POST `/v1/approvals` | Prepare a high-risk action's pinned plan |
 | GET `/api/ui` | GET `/v1/ui` | The trusted gate origin or explicit fixture mode |
 | GET `/api/appearance` | `appearance.get` | Current box theme and mode |
 | POST `/api/appearance` | `appearance.set` | Store the UI-role plugin's choice with a live-session proof |
+| GET `/api/layouts` | Local files only | Loaded layouts and visible override errors |
+| GET `/api/session` | POST `/v1/session` | Current session, with the gate proof forwarded by the backend |
+| GET `/api/security/{sessions,passkeys,signins,audit}` | GET `/v1/security/…` | Opt-in security views; only log views accept `limit` and `cursor` |
+| POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires fleet operate and security-view permission |
+
+The fixed platform actions are `project.pause`, `project.resume`, `project.backup`,
+`project.unstage`, `project.rescan`, `project.deploy`, `project.stage`,
+`project.promote`, `project.rollback` and `project.restore`. The adapter refuses
+other platform action names even if apid catalogs them. Browser POSTs require
+an exact same-origin `Origin`, `Content-Type: application/json`, one
+`Content-Length` and a body no larger than 64 KiB; unknown fields are refused.
+
+The adapter admits two reads and two controls concurrently, with at most six
+reads running or waiting and four open streams. Reads wait up to 15 seconds for
+their lane; the adapter limits JSON replies to 8 MiB. Each browser connection
+has a five-second socket timeout; apid JSON calls have a 20-second timeout.
+Capacity refusals and upstream failures remain visible to the browser.
 
 Check both HTTP status and `ok`. Parse an app result's `json` string once.
 Show loading, empty, missing and failed states. Unknown enum values mean Other;
@@ -116,11 +134,11 @@ ignore unfamiliar result fields. Build elements with `textContent`, never
 5. Render the result as text. Test no admin block, absent listener, invalid JSON,
    wrong schema, timeout, over-large response and another project's name.
 
-**Bootstrap implementation pending:** the provisioning command currently reads
-the installed manifest and requires its admin declaration. The provision-before-
-deploy order above requires the explicit-UID/GID bootstrap change before first
-use; editing only the source manifest does not meet the current prerequisite.
-<!-- Apply the explicit --uid/--gid provisioning change before removing this notice. -->
+For the first deployment, run
+`sudo boxmunge-server ui app-keys provision PROJECT --uid UID --gid GID`.
+Explicit ids let provisioning run before an admin declaration is installed.
+Without them, provisioning reads the installed admin service and its recorded
+numeric user. Deployment refuses a service user that differs from those ids.
 
 Before deploying, check the declaration without Docker from a repository
 environment. For the laptop fixture above, after starting its controls:
@@ -144,7 +162,7 @@ listener verifies signed requests and returns a bounded result such as:
 Declare `admin.data.checks` at `/admin/checks`, as shown in the
 [API example](../PLUGIN_API.md#plugins-display-projects-do-work), and grant the
 dashboard observe access to `uptime`. The starter discovers the endpoint and
-adds a data panel automatically. A custom panel can use the same local route:
+adds a data panel in the project's **Project operations** layout. A custom panel can use the same local route:
 
 ```javascript
 const response = await fetch("/api/app-data?" + new URLSearchParams({
@@ -194,7 +212,7 @@ In an installed plugin backend, read the gate-injected
 Treat it as a short-lived, single-use secret: do not return it to JavaScript,
 log it, cache it or reuse it for another call. The fixture injects this
 automatically, so verify forwarding separately in the installed adapter.
-The supported example is [`request_api` and its handler callers](../../plugins/dev_server.py).
+The supported example is [`relay_api` and its handler callers](../../plugins/dev_server.py).
 
 Retrying a published high-risk call returns the same job. It never starts a
 terminal job again. A stale plan requires a new request. An app timeout may
@@ -216,13 +234,13 @@ the operator's [plugin installation instructions](../on-server/OPERATIONS.md#plu
 
 For the shipped starter, releases publish
 `ghcr.io/boxmunge/dashboard-starter:<version>`; `ui enable AUTH_HOST` selects the
-running release's version, including `X.Y.Z-rc.N` candidates, and pins the
-`boxmunge/boxmunge` release workflow identity for any release tag; rerun it after
+running release's version, including `X.Y.Z-rc.N` candidates, and keeps a publisher pin for the
+`boxmunge/boxmunge` release workflow, verifying each image at exactly its release tag; rerun it after
 a platform upgrade to move the starter to the running version. Allow HTTPS to `ghcr.io` and
 `pkg-containers.githubusercontent.com`, plus the signature-verification hosts
 in the egress table of `docs/on-server/SECURITY.md`. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify; the box needs
-those hosts. A 401/404 means the release image isn't available; enable refuses
+those hosts. A 401/403/404 means the release image isn't available; enable refuses
 before any changes.
 
 Wait for the platform upgrade to finish its health probation before enabling
@@ -288,7 +306,8 @@ again for approvals, queued jobs, app actions, backups and event batches.
 Enroll a real passkey with `ui enroll` over SSH and open the printed enrollment
 link. The gate uses a separate HTTPS host and its own static assets. Keep a
 second passkey for recovery. Removing a key also revokes its login sessions.
-Changing the auth host requires removing keys and enrolling them again.
+Changing the auth host with `ui auth-host set HOST` requires removing every
+passkey first and enrolling them again.
 
 ## Check your changes
 
@@ -316,7 +335,9 @@ App notifications can be pushed through the existing plugin SSE stream. See
 
 
 For slow app data, page it, or declare a longer `timeout_ms` on that data
-endpoint (2000 ms default, up to 15000 ms). The two-read limit per plugin still
+endpoint (2000 ms default, up to 15000 ms). The timeout applies to the connect
+phase and the response phase separately, so a call can take up to about twice
+the declared value end to end. The two-read limit per plugin still
 applies while a long read is running. Render a loading state and keep page
 sizes bounded; action deadlines remain at most 5000 ms.
 
