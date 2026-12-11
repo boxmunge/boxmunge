@@ -30,7 +30,7 @@ def images(monkeypatch):
     built: list[list[str]] = []
     monkeypatch.setattr(di, "build_and_pull",
                         lambda target, s, refetch=frozenset(), *, pull, ledger, rerun, render,
-                        recorded=None:
+                        recorded=None, paths=None:
                         built.append(sorted(s)) or ({}, NO_DIGESTS))
     monkeypatch.setattr(di, "image_facts", lambda ref: ImageFacts("sha256:" + "a" * 64, "", ()))
     return built

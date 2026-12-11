@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Grandfather at install: what a box runs becomes what it approved, with
-nothing pulled, probed or restarted, and an entry nobody grandfathered
-never touched."""
+nothing pulled, probed or restarted. Existing approvals are preserved,
+and their local image IDs follow the store when the digests match."""
 from __future__ import annotations
 
 import json
@@ -210,7 +210,8 @@ def test_an_entry_grandfathering_did_not_write_is_never_touched(box, fake_contai
     assert services["db"] == deployed
     assert services["cache"].approved == Approval(D1, "grandfather", T1)
     (warning,) = result.targets["myapp"].warnings
-    assert warning.startswith(f"myapp/db runs {D2}, but its ledger approves {D3} (how=deploy)")
+    assert warning.startswith(f"myapp/db runs {D2} (image ID {ID2}), but its ledger approves "
+                              f"{D3} (image ID {ID1}) (how=deploy)")
 
 
 def test_platform_stopped_and_oneoff_containers_take_no_lock(box, fake_containers) -> None:

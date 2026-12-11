@@ -433,17 +433,17 @@ def test_containerd_probe_failure_says_the_registry_could_not_be_asked(
 
 def test_containerd_digest_confirmed_before_needs_no_probe(tmp_path, monkeypatch,
                                                            containerd) -> None:
-    """An offline or --no-pull redeploy: the ledger approves this digest
-    for this very image, confirmed when it was approved."""
+    """An offline or --no-pull redeploy keeps an approved registry digest,
+    including when a store migration changed the local image ID."""
     _store(monkeypatch, {"postgres:16": LocalImage(_d(9), (f"{PG}@{_d(1)}",))})
     entry = Entry("postgres:16", PG, Approval(_d(1), "deploy", T0), _d(9), (), None, None)
     got = _resolve(tmp_path, {"db": {"image": "postgres:16"}},
                    ledger=Ledger(P, {"db": entry}, {}))  # _no_probe raises if asked
     assert got.images == {"db": (PG, _d(1))}
     other = Entry("postgres:16", PG, Approval(_d(1), "deploy", T0), _d(8), (), None, None)
-    with pytest.raises(AssertionError, match="probed"):  # another image: asked again
-        _resolve(tmp_path, {"db": {"image": "postgres:16"}},
-                 ledger=Ledger(P, {"db": other}, {}))
+    migrated = _resolve(tmp_path, {"db": {"image": "postgres:16"}},
+                        ledger=Ledger(P, {"db": other}, {}))
+    assert migrated.images == got.images and migrated.image_ids == {"db": _d(9)}
 
 
 def test_containerd_compose_written_digest_needs_no_probe(tmp_path, monkeypatch,
