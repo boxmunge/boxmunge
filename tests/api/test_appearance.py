@@ -17,6 +17,11 @@ system = shared.system
 PLUGIN = shared.PLUGIN
 
 
+@pytest.fixture(autouse=True)
+def theme_owner(monkeypatch):
+    monkeypatch.setattr('boxmunge.theme_store.OWNER', os.geteuid())
+
+
 def observe_only(system, paths, *, role='ui'):
     invoker, auth, _, session, doc = system
     entry = doc['plugins']['dashboard']
@@ -86,12 +91,12 @@ def test_unknown_write_values_list_valid_choices(system, paths, params, expected
     assert exc.value.code is ErrorCode.INVALID_PARAMS and expected in exc.value.message
 
 
-def test_unknown_stored_theme_falls_back_and_health_reports_it(paths):
+def test_unknown_custom_theme_is_preserved_for_consumers_and_health_reports_it(paths):
     file = root_state.path(paths, 'appearance.json')
     root_state.write(file, '{"theme":"retired","mode":"auto"}')
-    assert appearance.read(paths) == {'theme': 'graphite', 'mode': 'auto'}
+    assert appearance.read(paths) == {'theme': 'retired', 'mode': 'auto'}
     health = check_appearance(paths)
-    assert health.status == 'warn' and 'retired' in health.detail and 'graphite' in health.detail
+    assert health.status == 'error' and 'retired' in health.detail and 'theme list' in health.detail
     assert json.loads(root_state.read(file, limit=4096))['theme'] == 'retired'
     from boxmunge.commands.health_cmd import _checks
     assert 'appearance' in {name for name, _ in _checks(paths)}
@@ -126,7 +131,7 @@ def test_doctor_reports_unknown_stored_theme(paths, capsys):
     run_doctor(paths, as_json=True)
     results = json.loads(capsys.readouterr().out)
     entry = next(result for result in results if result['name'] == 'Box appearance')
-    assert entry['status'] == 'WARN' and 'retired' in entry['detail'] and 'graphite' in entry['detail']
+    assert entry['status'] == 'FAIL' and 'retired' in entry['detail'] and 'theme list' in entry['detail']
 
 
 def test_gate_renders_root_fallback_for_unknown_stored_theme(system, paths):
@@ -134,7 +139,11 @@ def test_gate_renders_root_fallback_for_unknown_stored_theme(system, paths):
     from tests.test_gate import KEY, TOKEN, headers
     _, auth, _ = observe_only(system, paths)
     root_state.write(root_state.path(paths, 'appearance.json'), '{"theme":"retired"}')
-    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, UiService(auth).call, KEY, TOKEN)
+    def apid(op, params):
+        if op == 'themes.list':
+            return {'themes': []}
+        return UiService(auth).call(op, params)
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
     status, _, page = gate.handle('GET', '/login', headers(), b'')
     assert status == 200 and b'data-theme="graphite" data-mode="dark"' in page
     assert 'retired' in check_appearance(paths).detail

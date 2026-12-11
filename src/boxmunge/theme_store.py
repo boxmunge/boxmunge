@@ -68,7 +68,7 @@ def _root(paths, create=False):
 
 
 @contextmanager
-def _locked(ui):
+def _locked(ui, *, shared=False):
     fd = os.open(
         ".themes.lock",
         os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
@@ -82,7 +82,7 @@ def _locked(ui):
         exact_mode(fd, ".themes.lock", 0o600)
         # Take the themes lock before the appearance lock held by selection_locked.
         # appearance.set must use this same order for custom IDs, never the reverse.
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)
@@ -236,17 +236,19 @@ def _index(parent, identity):
 
 def listing(paths):
     try:
-        with _root(paths) as (_, parent):
+        with _root(paths) as (ui, parent), _locked(ui, shared=True):
             result = []
             for identity in sorted(os.listdir(parent)):
                 if identity.startswith("."):
                     continue
+                record = {"id": identity}
                 try:
                     if not valid_id(identity):
                         raise ValueError("invalid installed theme directory")
-                    result.append(_index(parent, identity))
+                    record = _index(parent, identity)
+                    result.append(valid_installed(parent, identity, verify=False))
                 except (OSError, ValueError) as exc:
-                    result.append({"id": identity, "error": str(exc)})
+                    result.append({**record, "error": str(exc)})
             return result
     except FileNotFoundError as exc:
         # Only an absent store means an empty list.
@@ -278,3 +280,95 @@ def remove(paths, identity, selection_locked):
             rename_noreplace(parent, identity, tombstone)
             os.fsync(parent)
             shutil.rmtree(tombstone, dir_fd=parent)
+
+
+MAX_ASSET = 1024 * 1024
+CONTENT_TYPES = {'.css': 'text/css', '.woff2': 'font/woff2',
+                 '.png': 'image/png', '.webp': 'image/webp'}
+
+
+def asset_kind(name):
+    """Only compiled CSS, checked theme CSS, fonts and raster textures are public."""
+    if name in {'tokens.css', 'fonts.css', 'theme.css'}:
+        return 'text/css'
+    match = re.fullmatch(r'(fonts|tex)/([A-Za-z0-9][A-Za-z0-9._-]{0,127})', name)
+    if match:
+        suffix = os.path.splitext(match[2])[1]
+        if suffix in ({'.woff2'} if match[1] == 'fonts' else {'.png', '.webp'}):
+            return CONTENT_TYPES[suffix]
+    raise ValueError('asset path is outside the theme allowlist')
+
+
+@contextmanager
+def locked(paths):
+    """Hold the shared themes lock before taking any appearance lock."""
+    with _root(paths) as (ui, parent), _locked(ui, shared=True):
+        yield parent
+
+
+def _asset(child, name, entry, *, verify=True):
+    if not re.fullmatch(r'(?:fonts/|tex/)?[A-Za-z0-9][A-Za-z0-9._-]{0,127}', name):
+        raise ValueError('invalid indexed asset path')
+    if (not isinstance(entry, dict) or set(entry) != {'size', 'sha256'}
+            or type(entry['size']) is not int or not 0 <= entry['size'] <= MAX_ASSET
+            or not isinstance(entry['sha256'], str)
+            or not re.fullmatch(r'[0-9a-f]{64}', entry['sha256'])):
+        raise ValueError(f'{name}: invalid asset size or sha256')
+    parent = os.dup(child)
+    try:
+        parts = name.split('/')
+        if len(parts) == 2:
+            nested = _directory(parent, parts[0], False)
+            os.close(parent)
+            parent = nested
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            _trusted(stream.fileno(), name)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError(f'{name}: asset must be a plain file with one link')
+            if info.st_size != entry['size'] or info.st_size > MAX_ASSET:
+                raise ValueError(f'{name}: asset size mismatch or limit exceeded')
+            if not verify:
+                return None
+            data = stream.read(entry['size'] + 1)
+            if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
+                raise ValueError(f'{name}: asset size or sha256 mismatch')
+            return data
+    finally:
+        os.close(parent)
+
+
+def valid_installed(parent, identity, *, verify=True):
+    """Check indexed asset metadata and optionally contents under the themes lock."""
+    if not valid_id(identity):
+        raise ValueError('unknown custom theme id')
+    index = _index(parent, identity)
+    assets = index.get('assets')
+    if (not isinstance(assets, dict) or len(assets) > 128
+            or not {'tokens.css', 'fonts.css', 'theme.css'} <= assets.keys()):
+        raise ValueError(f'{identity}: invalid theme asset index')
+    child = _directory(parent, identity, False)
+    try:
+        for name, entry in assets.items():
+            _asset(child, name, entry, verify=verify)
+    finally:
+        os.close(child)
+    return index
+
+
+def read_asset(paths, identity, name):
+    """Read bounded, indexed bytes without following directory or file links."""
+    if not valid_id(identity):
+        raise ValueError('unknown custom theme id')
+    asset_kind(name)
+    with _root(paths) as (ui, parent), _locked(ui, shared=True):
+        index = _index(parent, identity)
+        assets = index.get('assets')
+        if not isinstance(assets, dict) or name not in assets:
+            raise ValueError('asset is not listed in the theme index')
+        child = _directory(parent, identity, False)
+        try:
+            return _asset(child, name, assets[name]), asset_kind(name), assets[name]['sha256']
+        finally:
+            os.close(child)

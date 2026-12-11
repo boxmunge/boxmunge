@@ -8,7 +8,7 @@ from urllib.parse import urljoin, urlsplit
 import pytest
 
 from boxmunge.ui_caddy import generate
-from gate.app import ASSETS, GENERATED_ASSETS, Gate
+from gate.app import ASSETS, GENERATED_ASSETS, THEME_ASSET_PATHS, Gate
 from gate.security import CSP
 from tests.test_gate import KEY, TOKEN, headers
 
@@ -84,6 +84,6 @@ def test_the_auth_host_routes_exactly_the_files_the_gate_serves():
     # The gate answers its script, styles and appearance script, and every
     # name in assets.json (gate/app.py); a page or script may load any of
     # them at run time, so the matcher carries exactly that set.
-    served = {"/gate.js", "/gate.css", "/appearance.js", *("/" + name for name in GENERATED_ASSETS)}
+    served = {*THEME_ASSET_PATHS, "/gate.js", "/gate.css", "/appearance.js", *("/" + name for name in GENERATED_ASSETS)}
     routed = {p for p in _gate_matcher() if p not in ("/login", "/enroll/*", "/approve/*", "/api/*")}
     assert routed == served

@@ -5,7 +5,7 @@ ApiApp turns a request into an Invoker call and an envelope; the request
 handler only moves bytes. The principal is fixed when the server starts,
 from the socket it listens on, and nothing a client sends can change it.
 
-Every response body is JSON and carries api_version:
+JSON responses carry api_version; indexed theme assets return checked bytes:
   {"api_version": "1.0", "ok": true, "action": "...", "data": {...}}
   {"api_version": "1.0", "ok": false, "error": {"code", "message", "details"?}}
 """
@@ -74,12 +74,12 @@ class ApiApp:
         self._mode = mode
 
     def handle(self, method: str, target: str,
-               body: bytes | None) -> tuple[int, dict[str, Any]]:
-        """Serve one request; returns (HTTP status, JSON body)."""
+               body: bytes | None) -> tuple[int, Any]:
+        """Return an HTTP status and a JSON envelope or indexed asset response."""
         path = "<unparsed target>"
         try:
             path = urlsplit(target).path
-            return self._route(method, target if path.startswith(("/v1/apps/", "/v1/security/")) or path == "/v1/session" else path, body)
+            return self._route(method, target if path.startswith(("/v1/apps/", "/v1/security/", "/v1/themes/")) or path == "/v1/session" else path, body)
         except ActionError as e:
             return e.http_status, error_body(e)
         except Exception as e:
@@ -161,7 +161,11 @@ class ApiApp:
         return {"approvals": states}
 
     def _route(self, method: str, path: str,
-               body: bytes | None) -> tuple[int, dict[str, Any]]:
+               body: bytes | None) -> tuple[int, Any]:
+        from boxmunge.api.themes import route as theme_route
+        themed = theme_route(self, method, path)
+        if themed is not None:
+            return themed
         from boxmunge.api.security_views import route
         security = route(self, method, path, body)
         if security is not None:
@@ -448,10 +452,13 @@ class _RequestHandler(BaseHTTPRequestHandler):
                                    f"{REQUEST_TIMEOUT:g} seconds.")
         return body
 
-    def _respond(self, status: int, body: dict[str, Any]) -> None:
-        payload = (json.dumps(body) + "\n").encode()
+    def _respond(self, status: int, body: Any) -> None:
+        from boxmunge.api.themes import AssetResponse
+        binary = isinstance(body, AssetResponse)
+        payload = body.body if binary else (json.dumps(body) + "\n").encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        for key, value in (body.headers if binary else {"Content-Type": "application/json"}).items():
+            self.send_header(key, value)
         self.send_header("Content-Length", str(len(payload)))
         if self.close_connection:
             self.send_header("Connection", "close")

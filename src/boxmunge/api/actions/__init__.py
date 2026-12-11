@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from boxmunge.api.actions import (
-    appearance, apps, backups, certs, domains, gate_sessions, jobs, logs, operate_release, operate_runtime, project, rescan, security, status,
+    appearance, themes, apps, backups, certs, domains, gate_sessions, jobs, logs, operate_release, operate_runtime, project, rescan, security, status,
 )
 from boxmunge.api.actions import supply_chain_decisions, supply_chain_trust, supply_chain_views
 from boxmunge.api.registry import Registry
 
-FAMILIES = (appearance, gate_sessions, rescan, apps, status, project, logs, domains, security, backups, jobs, operate_release, operate_runtime,
+FAMILIES = (appearance, themes, gate_sessions, rescan, apps, status, project, logs, domains, security, backups, jobs, operate_release, operate_runtime,
             supply_chain_views, supply_chain_decisions, supply_chain_trust, certs)
 
 

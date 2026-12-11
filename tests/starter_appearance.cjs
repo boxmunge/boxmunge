@@ -3,7 +3,8 @@
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
 const nodes=new Map(),saved=new Map(),calls=[];
 const get=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',hidden:false,listeners:new Map(),children:[],append(value){this.children.push(value);},addEventListener(name,fn){this.listeners.set(name,fn);},focus(){}});return nodes.get(id);};
-const context={document:{getElementById:get,createElement:()=>({})},localStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)},fetch:async(path,options={})=>{calls.push([path,options]);return{ok:true,json:async()=>path==='/themes.json'?{themes:['graphite','fathom','sodium','phosphor']}: {ok:true,data:options.method==='POST'?JSON.parse(options.body):{theme:'fathom',mode:'auto'}}};},console};
+const context={BM:{},document:{getElementById:get,createElement:()=>({})},localStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)},fetch:async(path,options={})=>{calls.push([path,options]);return{ok:true,json:async()=>path==='/api/themes'?{themes:['graphite','fathom','sodium','phosphor'].map(id=>({id,name:id,builtin:true}))}: {ok:true,data:options.method==='POST'?JSON.parse(options.body):{theme:'fathom',mode:'auto'}}};},console};
+vm.runInNewContext(fs.readFileSync('plugins/dashboard-starter/appearance-strings.js','utf8'),context);
 vm.runInNewContext(fs.readFileSync('plugins/dashboard-starter/appearance.js','utf8'),context);
 (async()=>{
  assert.equal(get('dashboard').dataset.mode,'dark');

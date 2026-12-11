@@ -126,6 +126,8 @@ Failure:
 |---|---|---|
 | `GET /v1/actions` | yes | The catalog: every action your grant allows, with schemas |
 | `GET /v1/appearance` | yes | Box appearance, also available as `appearance.get`; no all-project coverage required |
+| `GET /v1/themes` | yes | Built-in and installed themes, including broken entries; `themes.list`, no all-project coverage required |
+| `GET /v1/themes/<id>/<asset>` | yes | Indexed custom theme bytes, checked size and SHA-256; `themes.asset`, no all-project coverage required |
 | `POST /v1/actions/<name>` | yes | Invoke. Body: `{"params": {...}}` |
 | `GET /v1/jobs/<id>` | yes | One job record (same as `job.get`) |
 | `GET /v1/jobs/<id>/events` | yes | Server-sent events for one job; `Last-Event-ID` resumes |
@@ -250,6 +252,8 @@ The catalog is the authority on parameters and result fields; this table is the 
 |---|---|---|
 | `platform.info` | none | `api_version`, `server_version`, `build`, `min_client_version`, `schema_version`, `hostname` |
 | `appearance.get` | none | `theme`, `mode`: box appearance; observe access without all-project coverage |
+| `themes.list` | none | `themes`: `{id, name, version, licence, builtin}` records, with `error` for a broken installed theme |
+| `themes.asset` | `id`, `asset` | Base64 `content`, fixed `content_type`, `sha256`; the GET route returns the decoded bytes |
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names; requires an all-project default |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
@@ -985,14 +989,23 @@ This is an operate-tier, session-only action: it needs no passkey, project scope
 or all-project grant. The synchronous response is HTTP 200 with the stored
 `{theme, mode}`; it creates no job. Apid checks the UI role, consumes the session
 proof, and records the accepted call and outcome in the usual action audit log.
-Unknown theme ids or modes are refused with the valid values in the message.
+A theme id must be built-in or installed and valid at the moment of writing;
+broken or missing IDs and unknown modes are refused. For a custom selection,
+apid holds `ui/.themes.lock`, validates every indexed asset, then takes
+`config/ui-state/appearance.lock` through the write. Theme removal takes the
+same locks in the same order and refuses the selected theme. No plugin gets
+write access to the installed theme store.
 
 The gate reads appearance directly from apid's root side. Plugin headers,
 responses and assets cannot supply its theme. The gate and starter ship their
 own local CSS, fonts and fixed icons, generated from the same built-in tokens.
-If an upgrade leaves an unknown stored theme id, the gate uses graphite and
-doctor and health report the unknown id. The stored value is retained for
-inspection. See [THEMES.md](plugins/THEMES.md) for tokens and the fixed markup.
+The appearance read preserves a custom ID even if its installed files later
+become unreadable. A missing or broken selected custom theme makes health ERR
+and doctor FAIL, naming `sudo boxmunge-server ui theme list` and a repair. The
+gate uses graphite and logs the failure once; login, enrolment and approvals
+remain available. The starter uses graphite and shows a persistent status
+banner naming the selected ID and the same command. The stored selection is
+retained for inspection. See [THEMES.md](plugins/THEMES.md) for tokens and the fixed markup.
 Unreadable appearance state fails the read with `failed` and
 `details: {"reason":"appearance_unreadable"}`. Doctor fails and health warns,
 naming the file and its repair: a root-owned 0600 file in a root-owned
@@ -1001,6 +1014,70 @@ When a non-root caller cannot read the private state, health skips the check
 and doctor asks for a root check with an INFO row. Gate pages use graphite/dark
 for that specific error, keeping login, enrollment and approval available
 without hiding the state error.
+
+### Theme delivery
+
+`GET /v1/themes` returns the usual envelope with `data.themes`, containing the
+four built-ins and every installed theme. Each record has `id`, `name`, `version`,
+`licence` and `builtin`. Built-in version `"1"` identifies the shipped token
+format. An installed theme with an unreadable index or an asset failing structure or
+size checks also has `error` and cannot be selected; metadata unavailable from
+its index is empty. Catalog reads check asset metadata without hashing contents.
+Selection and asset serving additionally verify SHA-256.
+The gate socket and every admitted plugin peer may read this catalog and its
+assets without project coverage, with the same admission as appearance reads.
+Unknown plugin peers are refused before the store is read.
+
+`GET /v1/themes/<id>/<asset>` serves only an installed custom theme's indexed
+assets from the root-held store. Public paths are `tokens.css`, `fonts.css`,
+`theme.css`, `fonts/<name>.woff2`, and `tex/<name>.png` or `.webp`. Names are
+single ASCII filename segments, beginning with a letter or digit; traversal,
+encoded path segments, extra directories, built-in IDs, unknown IDs and
+unlisted assets receive HTTP 404 with a JSON reason. Reads open directories
+and regular files descriptor-relative without following links, check ownership
+and modes, and verify the indexed size and SHA-256 before sending bytes. The
+response cap is 1 MiB per asset. Content types are fixed: `text/css`,
+`font/woff2`, `image/png`, `image/webp`; sniffing is disabled.
+
+An asset response has a SHA-256 `ETag` and a `Content-Location` ending in
+`?sha256=<digest>`. The ID URL uses `Cache-Control: no-cache` because an install
+can replace that ID. The digest URL uses
+`Cache-Control: public, max-age=31536000, immutable`; a mismatched digest is 404.
+Both forms still check the stored bytes on every server read.
+
+The gate fetches the catalog, compiled `tokens.css`, generated `fonts.css` and
+its WOFF2 files through its private apid client. It serves the selected files
+at `/theme/tokens.css`, `/theme/fonts.css` and `/theme/fonts/<name>.woff2` on its
+own origin. Its apid socket refuses custom `theme.css` and textures with a
+JSON 404 reason. It never requests or serves those assets.
+Built-ins continue to use the shipped assets; the gate CSP is unchanged.
+A transient apid failure keeps the last successful theme and assets for the
+same selection and logs the failure. With no successful load, the gate uses
+the default and logs the failure. A missing or broken theme, or an asset
+failing its size, type or SHA-256 contract, uses the default with a log.
+
+The starter exposes `GET /api/themes` and `GET /api/themes/<id>/<asset>` on its
+read lane, with the same byte cap and content types. Its picker reads the
+catalog and a custom selection loads `tokens.css`, `fonts.css` and checked
+`theme.css` from these same-origin routes. Relative font and texture URLs stay
+under that theme's route, so CSP remains `'self'`. Saving still invokes the
+existing session-only `appearance.set` flow. Its persistent `role="status"`
+banner for a failed selection reads:
+
+```text
+Theme '<id>' couldn't be loaded; showing the default. Run `sudo boxmunge-server ui theme list` for the reason.
+```
+
+Only stylesheet loads drive this selection banner. A font or texture that
+fails to load does not raise it; the browser falls back to the next font in
+the stack, or leaves the texture absent.
+
+If the catalog request fails, the built-in picker remains available and the
+persistent banner outside the welcome panel reads:
+
+```text
+Couldn't load the theme list; showing built-in themes only. Run `sudo boxmunge-server health` for the reason.
+```
 
 ### Planned: project evidence reports
 
