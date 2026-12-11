@@ -3252,7 +3252,7 @@ Docker user-namespace remapping is required from 0.13.0. Upgrade an existing box
 0.12.8 first; its upgrade shim migrates Docker automatically during the upgrade to
 0.13.0, after the upgrade preflight and before the stash and release swap. Each site is
 unavailable for roughly one to two minutes while Docker switches storage (about 70-80 s
-on the reference box), on top of the usual restart. Visitors may first get an empty 502,
+on a test box), on top of the usual restart. Visitors may first get an empty 502,
 then no answer; the 503 maintenance page appears only near the end. A later 0.12.x
 bridge release may improve this. An already remapped box
 skips it without resetting an existing soak or restarting projects again. Auto-update does not cross into 0.13.x;

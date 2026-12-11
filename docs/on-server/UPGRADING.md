@@ -9,7 +9,7 @@ On 0.12.8 run `upgrade-howto --version 0.13.0`, then `upgrade-check --version 0.
 Follow their `[required]` migration item before explicitly running `upgrade --target
 0.13.0`. The bridge shim migrates Docker during the upgrade, before switching releases.
 Each site is unavailable for roughly one to two minutes while Docker switches storage
-(about 70-80 s on the reference box), on top of the usual restart. Visitors may first
+(about 70-80 s on a test box), on top of the usual restart. Visitors may first
 get an empty 502, then no answer; the 503 maintenance page appears only near the end. A
 later 0.12.x bridge release may improve this. An already remapped box needs no migration
 or additional downtime.
