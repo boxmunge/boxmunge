@@ -177,11 +177,19 @@ def test_bridge_howto_required_migration_preparation(tmp_path, capsys, as_json, 
         assert "estimated downtime" not in text and "type exactly YES" not in text
     elif state == "stopped":
         assert "already remapped" not in text and "stopped part-way" in text
-        assert "resumes a stopped one before the release swap" in text
-        assert "boxmunge-upgrade userns-migrate (to resume)" in text
+        from boxmunge.userns.journal import interrupted_remedy
+        from boxmunge.userns.marker import SHIM
+        assert "upgrade refuses until it is recovered" in text
+        assert "Ask the supervisor" in text
+        assert interrupted_remedy(f"{SHIM} ") in text
+        assert "then re-run the upgrade" in text
+        assert "resumes a stopped one" not in text
     elif state == "rolling-back":
         assert "rollback is running or stopped part-way" in text
         assert "refuses until it is finished" in text and "already remapped" not in text
+        from boxmunge.userns.journal import interrupted_remedy
+        from boxmunge.userns.marker import SHIM
+        assert interrupted_remedy(f"{SHIM} ", rollback=True) in text
     else:
         assert "during this upgrade, before the release swap" in text
         assert ("estimated downtime as a range, on top of the usual restart (measured on "

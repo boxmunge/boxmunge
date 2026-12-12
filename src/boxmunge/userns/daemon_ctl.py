@@ -78,7 +78,7 @@ class SystemdDaemon:
 class SystemdTimers:
     """Timers are disabled, not only stopped, for the downtime: a reboot
     then starts none of them on a box in between two daemons. The journal
-    holds which were enabled; those are enabled and started again."""
+    holds which were enabled; those are enabled and re-armed again."""
 
     def state(self) -> dict[str, bool]:
         return {t: _systemctl("is-enabled", "--quiet", t).returncode == 0
@@ -96,6 +96,12 @@ class SystemdTimers:
             result = _systemctl("enable", "--now", *enabled)
             if result.returncode != 0:
                 raise ControlError(f"re-enabling timers {enabled} failed: {result.stderr.strip()}")
+            # enable --now leaves an already-active, elapsed timer without
+            # a next elapse. Restart every restored timer, including ones
+            # whose unit is unchanged.
+            result = _systemctl("restart", *enabled)
+            if result.returncode != 0:
+                raise ControlError(f"re-arming timers {enabled} failed: {result.stderr.strip()}")
 
     def restart_enabled(self) -> tuple[list[str], list[str]]:
         """Restart every enabled boxmunge timer and the job runner's path

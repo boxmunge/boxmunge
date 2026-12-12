@@ -206,7 +206,7 @@ CADDY_COMPOSE_CALLS = sorted([
     ("docker.py", "caddy_reload_locked", "argv"),
     ("docker.py", "caddy_reload_locked", "argv"),   # with and without --force
     ("docker.py", "caddy_validate", "argv"),
-    ("userns/bringup.py", "_platform", "compose_up_platform"),
+    ("userns/bringup.py", "_platform", "_platform_up"),
 ])
 
 

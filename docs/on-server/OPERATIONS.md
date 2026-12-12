@@ -3223,7 +3223,7 @@ Docker user-namespace remapping is required for upgrades to 0.13.0 and later. Th
 bridge runs the migration with its own code, after the upgrade preflight and before the
 stash and release swap. Use `upgrade --target X.Y.Z` deliberately: automatic updates defer
 this migration. A remapped box skips it without resetting an existing soak or restarting
-projects again. Allow about 2-3 minutes per site on top of the usual upgrade restart.
+projects again. Each site is unavailable for roughly one to two minutes while Docker switches storage (about 70-80 s on a test box), on top of the usual restart; visitors may first get an empty 502, then no answer, before the 503 maintenance page.
 
 When Docker remaps user namespaces, container uid N is host uid S+N, where S is the start of the
 `boxmunge-remap` user's one range of 65536 ids in `/etc/subuid` and `/etc/subgid`. A container's
@@ -3406,11 +3406,27 @@ timers' commands after a reboot. Every step is journalled in the root-only
 `/opt/boxmunge/upgrade-root/userns-migration.json`. After any failure, kill or power cut, run the
 same command again to resume, or `userns-rollback` to put the box back. `docker-userns` reports a
 running migration as a warning and one stopped part-way as an error naming the command that finishes
-it; a deliberate upgrade to 0.13.0 or later can resume a forward migration before swapping
-the release. Other platform upgrades wait until it is finished. The rollback works from what the remapped daemon
-holds now, so projects, volumes and images created during the soak go back too; it refuses while
+it. An upgrade refuses until the supervisor recovers an interrupted migration with
+`userns-migrate` (to resume) or `userns-rollback`; an interrupted rollback must be finished
+with `userns-rollback`. Then re-run the upgrade. Rollback restores data from what the remapped
+daemon holds now, including volumes and images created during the soak. Restart targets come
+from the journal's pre-migration inventory; projects deployed later are reported as not started,
+with their redeploy commands. A missing forward inventory is refused. Rollback refuses while
 `daemon.json` differs from the one the migration wrote (put your change into the original as well,
 or put the migration's file back), and gives the original back with its mode.
+
+`userns-rollback` exits 0 when recovery completes without failed projects. Exit 4
+also means recovery completed: the prior store is restored, timers are restored,
+the migration marker is cleared, and the journal records `rollback/rolled-back`.
+It prints `Rolled back to the prior store; N project(s) did not come back:` naming the
+failed projects, and repeats that line as its last line, below the start-up output. Each failure includes its saved error, logs command
+and redeploy command; fix those projects individually. Deliberately held or deleted
+projects are reported as left down and do not cause exit 4. Exit 1 means recovery
+was refused or stopped before completion; follow the printed recovery instructions.
+The shim preserves these statuses. Repeating a completed rollback changes nothing:
+it reports the saved summary and failures again, exiting 4 while failed projects
+remain listed in that journal, even if they have since been repaired separately.
+It does not retry projects or refresh their recorded statuses.
 
 After 48 hours with every project healthy, `userns-commit` deletes the old root's images and data
 (on the system containerd: everything in the old daemon's `moby` namespace, which it then checks is

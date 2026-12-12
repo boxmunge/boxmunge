@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 
 import pytest
 
@@ -88,6 +89,37 @@ def test_a_clean_run_goes_through_every_phase(paths, box) -> None:
     assert load_journal(paths).timers == FakeTimers().state()
     assert [c[0] for c in timers.calls] == ["stop", "restore"]
     assert calls.index("_prepare") < calls.index("quiesce")
+
+
+@pytest.mark.parametrize("restart_fails", [False, True])
+def test_migration_rearms_restored_timers_before_clearing_its_marker(
+        paths, box, monkeypatch, restart_fails) -> None:
+    from boxmunge.userns import daemon_ctl
+    from boxmunge.userns.marker import migration_in_progress
+
+    calls = []
+
+    def systemctl(*args):
+        calls.append(args)
+        if args[0] == "restart":
+            assert migration_in_progress(paths) is not None
+            assert load_journal(paths).phase == "rebuilt"
+        rc = int((args[0] == "is-enabled" and args[-1] != "boxmunge-health.timer")
+                 or (args[0] == "restart" and restart_fails))
+        return subprocess.CompletedProcess(args, rc, "", "restart failed")
+
+    monkeypatch.setattr(daemon_ctl, "_systemctl", systemctl)
+    if restart_fails:
+        with pytest.raises(daemon_ctl.ControlError, match="re-arming timers"):
+            _migrate(paths, daemon_ctl.SystemdTimers())
+        assert load_journal(paths).phase == "rebuilt"
+        assert migration_in_progress(paths) is not None
+        assert "final" not in box[0]
+    else:
+        assert _migrate(paths, daemon_ctl.SystemdTimers()).phase == "applied"
+        assert migration_in_progress(paths) is None
+    assert calls[-2:] == [("enable", "--now", "boxmunge-health.timer"),
+                          ("restart", "boxmunge-health.timer")]
 
 
 @pytest.mark.parametrize("step", STEPS)
