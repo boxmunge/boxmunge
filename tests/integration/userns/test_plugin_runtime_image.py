@@ -104,6 +104,10 @@ def test_source_install_failure_after_load_cleans_resources(tmp_path, monkeypatc
         yield 'default'
     monkeypatch.setattr(project_builder, 'session', session)
     monkeypatch.setattr(plugin_source, 'STAGING_ROOT', tmp_path)
+    # The matrix container has no deploy account; the fetch is local to this test, so the
+    # staging directory is handed to the current user.
+    import pwd
+    monkeypatch.setattr(plugin_source, 'deploy_account', lambda: pwd.getpwuid(os.getuid()))
     monkeypatch.setattr(plugin_source, '_fetch', lambda *a: (tree, 'bundle.tar.gz', '', 'b' * 64))
     monkeypatch.setattr(plugin_source, '_pinned_contexts', lambda *a: ([], {}))
     loaded, temporary_tags = [], []
