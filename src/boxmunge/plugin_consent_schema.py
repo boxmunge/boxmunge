@@ -16,14 +16,11 @@ class ProjectConsent:
     allow: Mapping[str, ConsentTier]
     wildcard: Literal["observe"] | None
 
-    def __post_init__(self):
-        object.__setattr__(self, "allow", MappingProxyType(dict(self.allow)))
-
 
 def parse_project_consent(block: dict | None) -> ProjectConsent:
     """Parse a project's optional plugins block without granting platform access."""
     if block is None:
-        return ProjectConsent({}, None)
+        return ProjectConsent(MappingProxyType({}), None)
     check_fields(block, "plugins", set(), {"allow"})
     entries = block.get("allow", {})
     if not isinstance(entries, dict):
@@ -41,4 +38,4 @@ def parse_project_consent(block: dict | None) -> ProjectConsent:
         else:
             validate_project_name(name)
             allow[name] = tier
-    return ProjectConsent(allow, wildcard)
+    return ProjectConsent(MappingProxyType(dict(allow)), wildcard)

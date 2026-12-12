@@ -41,7 +41,9 @@ def validate(block, *, schema_version=3):
         source = block["source"]
         check_fields(source, "plugin.source", {"dockerfile"})
         path = source["dockerfile"]
-        if (not isinstance(path, str) or not path or "\x00" in path or "\\" in path
+        if (not isinstance(path, str) or not path or len(path) > 256
+                or not re.fullmatch(r"[A-Za-z0-9._/-]+", path)
+                or any(segment.startswith("-") for segment in path.split("/"))
                 or PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts
                 or PurePosixPath(path) == PurePosixPath(".")):
             raise ValueError("plugin.source.dockerfile must be a relative file path inside the source tree.")
