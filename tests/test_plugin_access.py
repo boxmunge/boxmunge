@@ -28,14 +28,14 @@ def decide(policy=BoxPolicy(), box=None, consent=None, need=Need.APP_ACTION, pro
                    manifest() if consent is None else consent, plugin, project, need)
 
 
-@pytest.mark.parametrize("need", [Need.PLATFORM_READ("status.get"), Need.PLATFORM_ACTION("project.pause"), Need.APP_DATA, Need.APP_ACTION])
+@pytest.mark.parametrize("need", [Need.PLATFORM_READ("project.get"), Need.PLATFORM_ACTION("project.pause"), Need.APP_DATA, Need.APP_ACTION])
 @pytest.mark.parametrize("tier", [None, "observe", "operate"])
 @pytest.mark.parametrize("permits", [False, True])
 def test_full_decision_table(need, tier, permits):
     policy = BoxPolicy() if permits else BoxPolicy(platform_reads=frozenset(), platform_actions=frozenset(), app_data=False, app_action=False)
     decision = decide(policy=policy, consent=manifest(tier), need=need)
     required = "observe" if need == Need.APP_DATA else "operate"
-    expected = permits and (need == Need.PLATFORM_READ("status.get") or tier == "operate" or tier == required)
+    expected = permits and (need == Need.PLATFORM_READ("project.get") or tier == "operate" or tier == required)
     assert decision.allowed is expected
     if not expected:
         assert decision.reason and decision.remedy
@@ -79,7 +79,7 @@ def test_platform_actions_off_without_operate_on_with_operate(op):
 def test_policy_is_a_ceiling_consent_cannot_exceed(paths):
     BoxConsent.add(paths, "*", "optimus", "operate", "root")
     policy = replace(BoxPolicy(), platform_actions=frozenset(), platform_reads=frozenset())
-    for need in (Need.PLATFORM_READ("status.get"), Need.PLATFORM_ACTION("project.pause")):
+    for need in (Need.PLATFORM_READ("project.get"), Need.PLATFORM_ACTION("project.pause")):
         result = decide(policy=policy, box=BoxConsent.load(paths), consent=manifest("operate"), need=need)
         assert not result.allowed and "policy" in result.reason.lower()
 
@@ -130,7 +130,6 @@ def document(tier="observe", origin="root"):
 
 
 def test_box_consent_roundtrip_and_modes(paths):
-    assert BoxConsent.load(paths).entries == {}
     BoxConsent.add(paths, "shop", "optimus", "observe", "migrated from 0.13.0")
     box = BoxConsent.load(paths)
     assert box.entries["shop"]["optimus"].tier == "observe"
@@ -274,3 +273,50 @@ def test_oversize_write_preserves_previous_file(paths):
     with pytest.raises(ValueError, match="64 KiB"):
         BoxConsent.add(paths, "shop", "another", "operate", "x" * (64 * 1024))
     assert (paths.config / "plugin-access.yml").read_bytes() == before
+
+
+def box_wide_catalogue_names():
+    from boxmunge.api.actions import build_registry
+    return [action.name for action in build_registry().actions()
+            if action.supervisor_only or "project" not in action.params.get("required", [])]
+
+
+@pytest.mark.parametrize("op", box_wide_catalogue_names())
+@pytest.mark.parametrize("kind", [Need.PLATFORM_READ, Need.PLATFORM_ACTION])
+@pytest.mark.parametrize("source", ["manifest", "box_project", "box_wildcard"])
+def test_every_box_wide_catalogue_operation_denied(op, kind, source):
+    from boxmunge.plugin_access import ConsentEntry
+    box = BoxConsent.of({("*" if source == "box_wildcard" else "shop"):
+                      {"optimus": ConsentEntry("operate", "root")}}) if source != "manifest" else BoxConsent()
+    result = decide(box=box, consent=manifest("operate") if source == "manifest" else manifest(),
+                    need=kind(op))
+    assert not result.allowed
+    assert "box-wide" in result.reason.lower()
+    assert "root enablement" in result.reason.lower()
+    assert "root" in result.remedy.lower()
+
+
+def test_new_catalogue_action_stays_unavailable_until_deliberately_listed():
+    from dataclasses import replace
+    from boxmunge.api.actions import build_registry
+    registry = build_registry()
+    registry.register(replace(registry.get("project.pause"), name="project.future_action"))
+    action = registry.get("project.future_action")
+    assert "project" in action.params["required"]
+    assert BoxPolicy().platform_action(action.name) is None
+    for kind in (Need.PLATFORM_READ, Need.PLATFORM_ACTION):
+        result = decide(consent=manifest("operate"), need=kind(action.name))
+        assert not result.allowed
+        assert "policy" in result.reason.lower()
+
+
+def test_consent_mutation_preserves_unavailable_document(paths):
+    file = write_consent(paths, document())
+    file.write_text("{broken")
+    before = file.read_bytes()
+    for change in (lambda: BoxConsent.add(paths, "shop", "optimus", "operate", "root"),
+                   lambda: BoxConsent.remove(paths, "shop", "optimus"),
+                   lambda: BoxConsent.clear_project(paths, "shop")):
+        with pytest.raises(plugin_policy.AccessUnavailable):
+            change()
+        assert file.read_bytes() == before

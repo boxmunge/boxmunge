@@ -53,7 +53,6 @@ def test_every_action_has_a_tier(paths):
         assert name == "project.health" or actions[name].tier is not CatalogueTier.OBSERVE
         assert tier in (Tier.SESSION, Tier.PASSKEY)
         assert policy.platform_action(name) is tier
-    assert {name for name, action in actions.items() if action.supervisor_only} <= ACTION_TIERS.keys()
     assert {name for name, tier in ACTION_TIERS.items() if tier is Tier.SESSION} == {"project.backup", "project.health"}
     assert {"project.pause", "project.resume", "project.rollback", "project.restore", "project.deploy"} <= ACTION_TIERS.keys()
 
@@ -158,3 +157,80 @@ def test_absent_config_defaults_without_creating_it(tmp_path):
     paths = BoxPaths(tmp_path / "absent")
     assert BoxPolicy.load(paths) == BoxPolicy()
     assert not paths.root.exists()
+
+
+def test_action_tiers_require_one_project_in_live_catalogue():
+    from boxmunge.api.actions import build_registry
+    actions = build_registry()._actions
+    assert not [name for name in ACTION_TIERS if "project" not in actions[name].params.get("required", [])]
+    for name in ACTION_TIERS:
+        action = actions[name]
+        assert "project" in action.params.get("required", []), name
+        assert "project" in action.params["properties"], name
+        assert not action.supervisor_only, name
+
+
+def test_closed_box_wide_set_matches_live_catalogue():
+    from boxmunge.api.actions import build_registry
+    expected = frozenset(action.name for action in build_registry().actions()
+                         if action.supervisor_only or "project" not in action.params.get("required", []))
+    assert plugin_policy.BOX_WIDE_ACTIONS == expected
+    assert not plugin_policy.BOX_WIDE_ACTIONS & ACTION_TIERS.keys()
+
+
+@pytest.mark.parametrize("loader_name", ["policy", "consent"])
+@pytest.mark.parametrize("problem", ["malformed", "schema", "unreadable", "symlink", "dangling", "owner", "oversize", "utf8", "config_mode", "deep_yaml"])
+def test_unavailable_files_raise_distinct_error(paths, monkeypatch, loader_name, problem):
+    from boxmunge.plugin_access import BoxConsent
+    name = "plugin-policy.yml" if loader_name == "policy" else "plugin-access.yml"
+    loader = BoxPolicy if loader_name == "policy" else BoxConsent
+    file = paths.config / name
+    file.write_text("version: 1\n" if loader_name == "policy" else "version: 1\nentries: {}\n")
+    file.chmod(0o644)
+    if problem == "malformed":
+        file.write_text("{broken")
+    elif problem == "schema":
+        file.write_text("version: false\n")
+    elif problem == "unreadable":
+        original = plugin_policy.open_regular_nofollow
+        def unreadable(path, *args, **kwargs):
+            if path.name == name:
+                raise PermissionError("file cannot be read")
+            return original(path, *args, **kwargs)
+        monkeypatch.setattr(plugin_policy, "open_regular_nofollow", unreadable)
+    elif problem in ("symlink", "dangling"):
+        target = file.with_suffix(".real")
+        file.rename(target)
+        file.symlink_to(target)
+        if problem == "dangling":
+            target.unlink()
+    elif problem == "owner":
+        actual, inode = os.fstat, file.stat().st_ino
+        def other_owner(fd):
+            st = actual(fd)
+            if st.st_ino == inode:
+                values = list(st)
+                values[4] = os.getuid() + 1
+                return os.stat_result(values)
+            return st
+        monkeypatch.setattr(os, "fstat", other_owner)
+    elif problem == "oversize":
+        file.write_bytes(b" " * (64 * 1024 + 1))
+    elif problem == "deep_yaml":
+        file.write_text("x: " + "[" * 1500 + "0" + "]" * 1500)
+    elif problem == "utf8":
+        file.write_bytes(b"\xff")
+    elif problem == "config_mode":
+        paths.config.chmod(0o777)
+    with pytest.raises(plugin_policy.AccessUnavailable) as caught:
+        loader.load(paths)
+    assert name in str(caught.value)
+    assert caught.value.__cause__ is not None
+
+
+def test_only_absent_policy_defaults(paths):
+    from boxmunge.plugin_access import BoxConsent
+    assert BoxPolicy.load(paths) == BoxPolicy()
+    with pytest.raises(plugin_policy.AccessUnavailable) as caught:
+        BoxConsent.load(paths)
+    assert "plugin-access.yml" in str(caught.value)

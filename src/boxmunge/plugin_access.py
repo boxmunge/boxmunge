@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Root-held box consent and pure project/plugin access resolution."""
+"""Root-held box consent and pure project/plugin access resolution.
+
+AccessUnavailable means access must be denied. A3 must surface the error in
+health, including missing consent; it must not replace it with empty consent
+or defaults. Box-wide operations need separate root-held per-plugin enablement
+and are always refused here, regardless of project or wildcard consent.
+"""
 import fcntl
 import os
 import stat
@@ -17,7 +23,8 @@ from boxmunge.fs_walk import descend
 from boxmunge.lock_file import LockFile
 from boxmunge.paths import validate_project_name, validate_storage_project_name
 from boxmunge.plugin_consent_schema import ConsentTier, ProjectConsent
-from boxmunge.plugin_policy import BoxPolicy
+from boxmunge.redeploy_hint import redeploy_either
+from boxmunge.plugin_policy import BOX_WIDE_ACTIONS, AccessUnavailable, BoxPolicy
 
 ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {project} {plugin} {tier}"
 
@@ -73,26 +80,45 @@ def _consent_lock(paths):
 
 @dataclass(frozen=True)
 class BoxConsent:
-    entries: Mapping[str, Mapping[str, ConsentEntry]] = field(default_factory=dict)
+    entries: Mapping[str, Mapping[str, ConsentEntry]] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self):
-        entries = {}
+        if type(self.entries) is not MappingProxyType:
+            raise ValueError("Box consent entries must come from BoxConsent.of.")
         for project, plugins in self.entries.items():
             _project(project)
-            copied = {}
+            if type(plugins) is not MappingProxyType:
+                raise ValueError("Box consent entries must come from BoxConsent.of.")
             for plugin, entry in plugins.items():
                 validate_project_name(plugin)
                 if not isinstance(entry, ConsentEntry):
                     raise ValueError("Box consent entries must contain a tier and an origin.")
-                copied[plugin] = entry
-            entries[project] = MappingProxyType(copied)
-        object.__setattr__(self, "entries", MappingProxyType(entries))
+
+    @classmethod
+    def of(cls, entries=None):
+        """Read-only consent built from {project: {plugin: ConsentEntry}}."""
+        return cls(MappingProxyType({project: MappingProxyType(dict(plugins))
+                                     for project, plugins in (entries or {}).items()}))
 
     @classmethod
     def load(cls, paths):
-        doc = plugin_policy._read_document(paths, "plugin-access.yml")
-        if doc is None:
-            return cls()
+        return cls._load(paths)
+
+    @classmethod
+    def _load(cls, paths, *, initialize_missing=False):
+        """Only a locked root mutation may initialize an absent consent file."""
+        try:
+            doc = plugin_policy._read_document(paths, "plugin-access.yml")
+            if doc is None:
+                if initialize_missing:
+                    return cls()
+                raise FileNotFoundError("No box consent file exists.")
+            return cls._from_document(doc)
+        except (OSError, ValueError) as exc:
+            raise AccessUnavailable(f"plugin-access.yml is unavailable: {exc}") from exc
+
+    @classmethod
+    def _from_document(cls, doc):
         check_fields(doc, "plugin-access", {"version", "entries"})
         if type(doc["version"]) is not int or doc["version"] != 1:
             raise ValueError("plugin-access.version must be 1.")
@@ -108,14 +134,14 @@ class BoxConsent:
                 validate_project_name(plugin)
                 check_fields(entry, "plugin-access entry", {"tier", "origin"})
                 entries[project][plugin] = ConsentEntry(**entry)
-        return cls(entries)
+        return cls.of(entries)
 
     @classmethod
     def _change(cls, paths, mutate):
         with _consent_lock(paths):
-            entries = {project: dict(plugins) for project, plugins in cls.load(paths).entries.items()}
+            entries = {project: dict(plugins) for project, plugins in cls._load(paths, initialize_missing=True).entries.items()}
             mutate(entries)
-            result = cls(entries)
+            result = cls.of(entries)
             doc = {"version": 1, "entries": {
                 project: {plugin: {"tier": entry.tier, "origin": entry.origin}
                           for plugin, entry in plugins.items()}
@@ -205,6 +231,9 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
     validate_storage_project_name(project)
     if not isinstance(need, Need):
         raise ValueError("Plugin access requires a Need.")
+    if need.op in BOX_WIDE_ACTIONS:
+        return Decision(False, f"{need.op} is box-wide and needs separate root enablement for this plugin.",
+                        "Ask root about separate per-plugin enablement; project and wildcard consent cannot grant it.")
     if need.op in _SECURITY_OPERATIONS or (need.op and need.op.startswith(("security.", "supply_chain.")) and need.kind == "platform_read"):
         return Decision(False, "Security views and ending sessions are never granted by project consent.",
                         "Ask root to configure the plugin's separate security_view authorization.")
@@ -230,5 +259,5 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
         return Decision(True, f"Project consent permits {required} access within box policy.", "")
     command = ACCESS_ADD_COMMAND.format(project=project, plugin=plugin, tier=required)
     return Decision(False, f"Project {project} does not allow plugin {plugin} to {required}.",
-                    f"Add `plugins: allow: {{{plugin}: {required}}}` to {project}'s manifest.yml and deploy {project}, "
+                    f"Add `plugins: allow: {{{plugin}: {required}}}` to {project}'s manifest.yml and redeploy it with {redeploy_either(project)}, "
                     f"or ask root: `{command}`.")

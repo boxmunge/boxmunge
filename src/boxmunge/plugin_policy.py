@@ -5,6 +5,10 @@ plugin-policy.yml has version: 1 and optional platform_reads and
 platform_actions lists (subsets of the built-ins), plus app_data and
 app_action booleans. Omitted fields retain the built-in ceiling. Action
 ceremony tiers are fixed here; the file can remove actions, never retier them.
+
+Loading unavailable policy or consent raises AccessUnavailable. A3 must deny
+access and surface this error in health; it must never substitute defaults.
+Only an absent policy file uses the built-in ceiling.
 """
 import os
 import stat
@@ -24,6 +28,10 @@ GROUP = 0
 MAX_BYTES = 64 * 1024
 
 
+class AccessUnavailable(ValueError):
+    """Root-held access configuration cannot be loaded; callers must deny."""
+
+
 class Tier(str, Enum):
     """The ceremony required after policy and consent permit an action."""
 
@@ -39,6 +47,19 @@ DEFAULT_READS = frozenset({
 # chooses to expose: it is custom app data (needs observe consent), not a default read.
 APP_DATA_OPERATIONS = frozenset({"app.catalog", "app.data"})
 
+# Catalogue operations with supervisor_only or without a required project.
+# Kept explicit so this module does not import the API package. New catalogue
+# operations remain unavailable until deliberately classified here.
+BOX_WIDE_ACTIONS = frozenset({
+    "appearance.get", "appearance.set", "domain.lookup", "domains.list",
+    "health.get", "inbox.list", "job.events", "job.get", "jobs.list",
+    "oplog.query", "platform.info", "projects.list", "security.summary",
+    "sessions.end", "status.get", "supply_chain.accept_drift",
+    "supply_chain.skip_cooldown", "supply_chain.summary",
+    "supply_chain.trust_host", "supply_chain.untrust_host",
+    "themes.asset", "themes.list",
+})
+
 # project.deploy requires the later admission layer to pin its release.
 ACTION_TIERS = MappingProxyType({
     "project.backup": Tier.SESSION,
@@ -48,10 +69,6 @@ ACTION_TIERS = MappingProxyType({
     "project.rollback": Tier.PASSKEY,
     "project.restore": Tier.PASSKEY,
     "project.deploy": Tier.PASSKEY,
-    "supply_chain.skip_cooldown": Tier.PASSKEY,
-    "supply_chain.accept_drift": Tier.PASSKEY,
-    "supply_chain.trust_host": Tier.PASSKEY,
-    "supply_chain.untrust_host": Tier.PASSKEY,
 })
 
 
@@ -92,8 +109,8 @@ def _read_document(paths, name):
         os.close(parent)
     try:
         doc = yaml.safe_load(body.decode("utf-8"))
-    except (yaml.YAMLError, UnicodeError) as exc:
-        raise ValueError(f"{name} must contain valid UTF-8 YAML.") from exc
+    except (yaml.YAMLError, UnicodeError, RecursionError) as exc:
+        raise ValueError(f"{name} could not be parsed as UTF-8 YAML.") from exc
     if not isinstance(doc, dict):
         raise ValueError(f"{name} must contain a mapping.")
     return doc
@@ -118,23 +135,33 @@ class BoxPolicy:
     app_action: bool = True
 
     def __post_init__(self):
-        object.__setattr__(self, "platform_reads", _subset(self.platform_reads, DEFAULT_READS, "platform_reads"))
-        object.__setattr__(self, "platform_actions", _subset(self.platform_actions, ACTION_TIERS.keys(), "platform_actions"))
+        if type(self.platform_reads) is not frozenset or type(self.platform_actions) is not frozenset:
+            raise ValueError("platform_reads and platform_actions must be frozensets.")
+        _subset(self.platform_reads, DEFAULT_READS, "platform_reads")
+        _subset(self.platform_actions, ACTION_TIERS.keys(), "platform_actions")
         if type(self.app_data) is not bool or type(self.app_action) is not bool:
             raise ValueError("app_data and app_action must be booleans.")
 
     @classmethod
     def load(cls, paths):
-        doc = _read_document(paths, "plugin-policy.yml")
-        if doc is None:
-            return cls()
-        check_fields(doc, "plugin-policy", {"version"}, {"platform_reads", "platform_actions", "app_data", "app_action"})
-        if type(doc["version"]) is not int or doc["version"] != 1:
-            raise ValueError("plugin-policy.version must be 1.")
-        for field in ("platform_reads", "platform_actions"):
-            if field in doc and not isinstance(doc[field], list):
-                raise ValueError(f"plugin-policy.{field} must be a list of operation names.")
-        return cls(**{key: value for key, value in doc.items() if key != "version"})
+        try:
+            doc = _read_document(paths, "plugin-policy.yml")
+            if doc is None:
+                return cls()
+            check_fields(doc, "plugin-policy", {"version"}, {"platform_reads", "platform_actions", "app_data", "app_action"})
+            if type(doc["version"]) is not int or doc["version"] != 1:
+                raise ValueError("plugin-policy.version must be 1.")
+            for field in ("platform_reads", "platform_actions"):
+                if field in doc and not isinstance(doc[field], list):
+                    raise ValueError(f"plugin-policy.{field} must be a list of operation names.")
+            fields = {key: value for key, value in doc.items() if key != "version"}
+            if "platform_reads" in fields:
+                fields["platform_reads"] = _subset(fields["platform_reads"], DEFAULT_READS, "platform_reads")
+            if "platform_actions" in fields:
+                fields["platform_actions"] = _subset(fields["platform_actions"], ACTION_TIERS.keys(), "platform_actions")
+            return cls(**fields)
+        except (OSError, ValueError) as exc:
+            raise AccessUnavailable(f"plugin-policy.yml is unavailable: {exc}") from exc
 
     def platform_read(self, op: str) -> bool:
         return op in self.platform_reads
