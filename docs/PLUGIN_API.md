@@ -631,9 +631,9 @@ narrows operate entries to observe. Widening requires `--accept-requested-grant`
 and the normal operate/all confirmations. Explicit install overrides also obey
 that update rule. `plugin grants` is the operator's explicit grant change.
 
-`ui enable` starter updates and retries preserve the installed project grants
-exactly, including grants from an earlier release candidate. They do not add
-operate access or remove an existing operate grant. Existing operate grants
+`ui enable` starter updates never change the grant. Updates and retries preserve
+the installed project grants exactly, including grants from an earlier release
+candidate. They do not add operate access or remove an existing operate grant. Existing operate grants
 still require confirmation when reinstalling; existing fleet operate access
 keeps its prior all-project confirmation. An ordinary manual `plugin install`
 uses the intersection rule above; use `ui enable` to retain starter grants.

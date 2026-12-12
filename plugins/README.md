@@ -58,9 +58,9 @@ Replace `PROJECT` with the chosen project name. The command replaces the grant,
 so include every project that should retain operate. For a manual first install,
 `plugin install ... --operate PROJECT --observe all` supplies the existing
 install-time override and asks for operate confirmation. `ui enable` has no
-`--operate` flag; its starter updates preserve installed grants, including those
-from earlier release candidates. Use a project list in a custom plugin to narrow
-observe scope.
+`--operate` flag. Starter updates through `ui enable` never change the grant.
+Updates preserve installed grants, including those from earlier release
+candidates. Use a project list in a custom plugin to narrow observe scope.
 
 The local build is only a build check. To distribute it, publish an explicit
 `X.Y.Z` registry tag, resolve and keylessly sign that exact image digest, and

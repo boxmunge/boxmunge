@@ -10,7 +10,9 @@ from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_li
 from boxmunge.lock_file import root_lock
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import GrantNotConfirmed, PluginManager
+from boxmunge.plugin_grant_map import describe
 from boxmunge.plugin_store import PluginStore, require_stable_platform
+from boxmunge.project_registry import load_registered_projects
 from boxmunge.release_version import ReleaseVersionError
 from boxmunge.state import StateError
 from boxmunge.starter_registry import REACHABLE_HOSTS, RegistryProbeError, probe as probe_starter_registry
@@ -153,6 +155,25 @@ def _existing(paths, pin):
     return None
 
 
+def _drop_operate_command(name):
+    return f"sudo boxmunge-server plugin grants {name} --observe all"
+
+
+def _dangling_notice(paths, entry):
+    targets = {name for name, tier in entry["grant"].items() if tier == "operate"}
+    if not targets:
+        return
+    missing = sorted(targets - load_registered_projects(paths))
+    if not missing:
+        return
+    names = ", ".join(f"`{name}`" for name in missing)
+    absent = "is not a project" if len(missing) == 1 else "are not projects"
+    future = ("A project created later with that name" if len(missing) == 1
+              else "Projects created later with those names")
+    print(f"Plugin {entry['name']} keeps operate on {names}, which {absent} on this box. "
+          f"{future} would get operate; to remove it run `{_drop_operate_command(entry['name'])}`.")
+
+
 def enable(paths, host):
     ui_config.validate_host(host)
     if os.geteuid() != 0:
@@ -180,6 +201,7 @@ def enable(paths, host):
               f"sudo boxmunge-server plugin grants {name} --operate <project> --observe all "
               "(replace <project> with the chosen project name).")
     def already_enabled(existing):
+        _step("starter grant", "sudo boxmunge-server project-list", lambda: _dangling_notice(paths, existing))
         print(f"Auth host {host} is already configured; starter {existing['name']} {pin.version} is already "
               f"installed at https://{existing['host']}. No change was made.")
         print("For another one-time enrollment link, run ui enroll over SSH.")
@@ -213,7 +235,19 @@ def enable(paths, host):
         if config is not None:
             print(f"Auth host {host} is already configured.")
         from boxmunge.commands import confirm
+        noticed = False
         def ask(_command):
+            nonlocal noticed
+            # Install calls this with the plugin lifecycle lock held.
+            retained = _existing(paths, pin)
+            if retained:
+                print(f"Keeping the {retained['name']}'s existing grant: {describe(retained)}.")
+                _dangling_notice(paths, retained)
+                noticed = True
+                return confirm.confirm("ui enable", retry=(
+                    "ui enable needs a terminal to confirm keeping the retained operate grant; "
+                    "rerun with ssh -t, or remove the grant first with "
+                    f"`{_drop_operate_command(retained['name'])}` then rerun ui enable"))
             return confirm.confirm("ui enable", retry="run ui enable again from a terminal (over SSH, use ssh -t)")
         def install():
             backend = DockerPluginBackend(paths) if config is not None else DockerPluginBackend(paths, auth_host=host)
@@ -225,6 +259,8 @@ def enable(paths, host):
                 raise Stopped("UI enable stopped at the starter's operate grant: it was not confirmed. "
                               "Nothing was changed.") from exc
         record = _step("starter install", _install_command(pin), install)
+        if not noticed:
+            _step("starter grant", "sudo boxmunge-server project-list", lambda: _dangling_notice(paths, record))
         grant_hint(record['name'])
         if config and existing:
             # Passkeys enrolled for this auth host still work: no new link.

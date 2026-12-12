@@ -1,0 +1,12 @@
+{
+  "id": "0.13.0-dashboard-operate-grant",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Check the dashboard's retained operate grant",
+  "change": "Earlier release candidates installed the dashboard with operate on a project named shop; if you did not choose that, run sudo boxmunge-server plugin grants dashboard --observe all. A project created later with that name would also get operate. Starter updates through ui enable never change the grant.",
+  "verify": "Run sudo boxmunge-server plugin list --json and check that dashboard has all: observe and no named operate entries after removing the grant.",
+  "files": [],
+  "superseded_by": null,
+  "refs": ["#486"]
+}

@@ -305,9 +305,9 @@ outside either side; widening needs `--accept-requested-grant`. Only one tier ma
 be all; named lists cannot overlap. Assistant plugins can request observe only.
 The separate `projects` field and scalar grant are refused.
 
-`ui enable` starter updates and retries preserve the installed project grants
-exactly, including grants from an earlier release candidate. They do not add
-operate access or remove an existing operate grant. Existing operate grants
+`ui enable` starter updates never change the grant. Updates and retries preserve
+the installed project grants exactly, including grants from an earlier release
+candidate. They do not add operate access or remove an existing operate grant. Existing operate grants
 still require confirmation when reinstalling; existing fleet operate access
 keeps its prior all-project confirmation. An ordinary manual `plugin install`
 uses the intersection rule above; use `ui enable` to retain starter grants.
