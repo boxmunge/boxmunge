@@ -4839,8 +4839,14 @@ plugin job records keep their readable format but are refused by the old worker.
 
 ## Enable the optional UI
 
-The UI is off by default: no gate, dashboard route or UI listener. To turn it on,
-use the supervisor account over SSH:
+The UI is off by default: no gate, dashboard route or UI listener. Before running
+`ui enable`, prepare two DNS names pointing only at this box: the auth host
+(`auth.example.com` below) and `ui.<box-hostname>`, using the `hostname` configured
+in `boxmunge.yml`. For `hostname: box.example.com`, the starter host is
+`ui.box.example.com`, regardless of the auth host's parent domain. Enable checks
+both before changing anything and reports all DNS failures together, with the
+A/AAAA records to create. A DNS refusal leaves the box unchanged.
+To turn it on, use the supervisor account over SSH:
 
 ```sh
 sudo boxmunge-server ui enable auth.example.com
@@ -4859,12 +4865,16 @@ the restricted deploy account any additional authority.
 
 `auth.example.com` is the passkey authentication host. The starter's separate UI
 host uses its manifest's existing default (`ui.<box-hostname>`); both need DNS
-pointing only at this box. Enable checks the authentication host first and gives
-the A/AAAA records to create if it is wrong. An existing different auth host is
+pointing only at this box (public DNS is not required with Caddy's `local_certs`).
+An existing different auth host is
 refused; it never rotates keys or changes an enrolled host implicitly. It
 reuses UI setup, signed plugin installation and
 one-time enrollment. A successful rerun reports what is already configured and
 changes nothing; use `ui enroll` for a fresh link.
+If an earlier attempt set up the auth host but did not install the starter, fix
+DNS and rerun the same enable command; it reuses the keys and setup, installs
+the starter and prints enrollment. An installed starter keeps its existing host,
+which enable checks in place of the default host.
 It prints the starter's grant and asks you to confirm it before it creates keys
 or changes anything, so run it from a terminal (`ssh -t`; the client adds `-t`
 when it has one). Without one, it stops and nothing is changed.
