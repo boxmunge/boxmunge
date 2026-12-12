@@ -87,12 +87,13 @@ def test_schema4_install_update_heal_remove_without_grant(manager, monkeypatch):
     del manifest["plugin"]["grant"]
     monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
     first = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
-    assert first["grant"] == {} and "all" not in first
+    assert first["grant"] == {} and first["all"] == "observe"
     assert manager.store.entries()["dashboard"]["grant"] == {}
-    assert manager.store.get("dashboard").tier_for("myapp") is None
-    assert manager.store.get("dashboard").tier_for(None) is None
+    assert manager.store.get("dashboard").tier_for("myapp").value == "observe"
+    assert manager.store.get("dashboard").tier_for(None).value == "observe"
     second = install(manager, confirm_operate=False)
     assert second["uid"] == first["uid"] and second["grant"] == {}
+    assert second["all"] == "observe"
     assert manager.heal() == []
     manager.remove("dashboard")
     assert manager.store.entries() == {}
@@ -104,11 +105,13 @@ def test_checked_in_starter_installs_without_access_prompt(manager, monkeypatch)
     monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
     result = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
     assert result["grant"] == {} and result["phase"] == "active"
+    assert result["all"] == "observe"
 
 
 def test_schema3_install_prints_access_model_notice_once(manager, capsys):
-    install(manager)
-    assert capsys.readouterr().out.count("access now comes from box policy and project consent") == 1
+    installed = install(manager)
+    assert installed["grant"] == {"myapp": "operate"}
+    assert capsys.readouterr().out.count("plugin.grant will be ignored in a later release; access will come from box policy and project consent.") == 1
 
 
 def test_install_grant_change_remove_and_heal(manager):

@@ -75,7 +75,7 @@ class PluginManager:
                     artifact = self.backend.artifact(source, version, signer)
                 block = release_manifest(artifact["manifest"])
                 if block["ignored_grant"]:
-                    print("Legacy plugin.grant: access now comes from box policy and project consent.")
+                    print("plugin.grant will be ignored in a later release; access will come from box policy and project consent.")
                 name = block["name"]
                 if artifact["manifest"].get("project") != name:
                     raise ValueError("Plugin name differs from its project name. Ask its publisher to fix the manifest.")
@@ -92,7 +92,11 @@ class PluginManager:
                     raise ValueError("security_view must be explicitly enabled or disabled.")
                 security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
                 override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
-                granted = request(override or block.get("grant"), role=block["role"])
+                requested = block.get("grant")
+                if artifact["manifest"].get("schema_version") == 4 and requested is None:
+                    # TODO(PP-A3/A4): Remove this observe-all default when apid uses the new access layer.
+                    requested = {"observe": "all"}
+                granted = request(override or requested, role=block["role"])
                 if previous and preserve_grants:
                     # Starter updates retain the operator's installed scope under this lock.
                     granted = registration(previous["grant"], previous.get("all"), role=block["role"])

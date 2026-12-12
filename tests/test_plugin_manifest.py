@@ -69,6 +69,27 @@ def test_source_dockerfile_outside_tree_refused(path):
         release_manifest(manifest)
 
 
+@pytest.mark.parametrize("path", [
+    "-Dockerfile", "build/-Dockerfile", "build/-nested/Dockerfile",
+    "Docker file", "Dockerfile;echo", "Dockerfile$HOME", "Döckerfile",
+    "Dockerfile\n", "build/\rDockerfile", "build/\tDockerfile",
+    "Dockerfile\x7f", "Dockerfile\x01", "Dockerfile\x00", "build\\Dockerfile",
+    "a" * 257,
+])
+def test_source_dockerfile_whitelist_refused(path):
+    manifest = document()
+    manifest["plugin"]["source"] = {"dockerfile": path}
+    with pytest.raises(ValueError, match=r"plugin\.source\.dockerfile"):
+        release_manifest(manifest)
+
+
+@pytest.mark.parametrize("path", ["Dockerfile", "build_1.2/Dockerfile-dev", "a" * 256])
+def test_source_dockerfile_whitelist_accepted(path):
+    manifest = document()
+    manifest["plugin"]["source"] = {"dockerfile": path}
+    assert release_manifest(manifest)["source"]["dockerfile"] == path
+
+
 @pytest.mark.parametrize("source", [None, [], {}, {"dockerfile": "Dockerfile", "context": ".."}])
 def test_source_shape_refused(source):
     manifest = document()

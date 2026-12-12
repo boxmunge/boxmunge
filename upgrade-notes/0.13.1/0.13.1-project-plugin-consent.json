@@ -1,0 +1,16 @@
+{
+  "id": "0.13.1-project-plugin-consent",
+  "scope": "project",
+  "when": "before",
+  "kind": "fact",
+  "title": "Project plugin consent on rollback",
+  "change": "Project manifests keep schema 3 when adding plugins:. The 0.12.9 and available 0.13.0 release-candidate validators accept this top-level key and ignore its consent settings; they do not refuse it as an unknown field. After rollback, access follows the older plugin registration grants rather than project consent.",
+  "verify": "Before rollback, run sudo boxmunge-server plugin list --json and check the installed registration grants. Do not rely on plugins: consent settings to restrict access on an older release.",
+  "files": [
+    "manifest.yml"
+  ],
+  "superseded_by": null,
+  "refs": [
+    "#489"
+  ]
+}

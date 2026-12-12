@@ -304,3 +304,13 @@ def test_dashboard_candidate_grant_note():
     assert "shop" in note.change
     assert "if you did not choose" in note.change
     assert "sudo boxmunge-server plugin grants dashboard --observe all" in note.change
+
+
+def test_project_plugin_consent_rollback_note():
+    release = load_release_dir(REPO / "upgrade-notes" / "0.13.1")
+    note = next(e for e in release.entries if e.id == "0.13.1-project-plugin-consent")
+    assert (note.scope, note.when, note.kind) == ("project", "before", "fact")
+    assert "0.12.9" in note.change and "0.13.0" in note.change
+    assert "accept" in note.change and "ignore" in note.change
+    assert "schema 3" in note.change
+    assert "plugins:" in note.change

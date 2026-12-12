@@ -335,6 +335,7 @@ def test_checked_in_schema4_starter_enables_without_access_question(box, publish
     ui_cmd.run(["enable", HOST], box)
     entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
     assert entry["phase"] == "active" and entry["grant"] == {}
+    assert entry["all"] == "observe"
     assert ui_config.read(box)["auth_host"] == HOST
 
 
@@ -600,23 +601,21 @@ def test_observe_only_starter_needs_no_confirmation_and_prints_grant_hint(
                         lambda *a, **kw: pytest.fail("observe-only install must not prompt"))
     ui_cmd.run(["enable", HOST], box)
     entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
-    if use_published_manifest:
-        assert entry["grant"] == {} and "all" not in entry
-    else:
-        assert entry["grant"] == {} and entry["all"] == "observe"
+    assert entry["grant"] == {} and entry["all"] == "observe"
     hint = "sudo boxmunge-server plugin grants dashboard --operate <project> --observe all"
     assert hint in capsys.readouterr().out
     ui_cmd.run(["enable", HOST], box)
     assert hint in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("schema", [3, 4])
 @pytest.mark.parametrize("granted", [
     {"operate": ["shop"], "observe": "all"},
     {"observe": ["blog"]},
     {"operate": ["chosen-project"]},
     {"operate": "all", "observe": ["blog"]},
 ])
-def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, capsys, granted):
+def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, capsys, granted, schema):
     from dataclasses import replace
     if granted.get("operate") == "all":
         published[0].block["grant"] = {"observe": "all"}
@@ -629,7 +628,11 @@ def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, caps
     store = PluginStore(box, owner=os.getuid())
     before = store.entries()["dashboard"]
     monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
-    published[0].block["grant"] = {"observe": "all"}
+    if schema == 4:
+        published[0].schema = 4
+        del published[0].block["grant"]
+    else:
+        published[0].block["grant"] = {"observe": "all"}
     capsys.readouterr()
     ui_cmd.run(["enable", HOST], box)
     after = store.entries()["dashboard"]
