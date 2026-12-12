@@ -1,6 +1,13 @@
 # shellcheck shell=bash
 # usernsbridge.sh — migrate with the active release before the upgrade stash.
 FIRST_REMAP_REQUIRED="0.13.0"
+
+# Pre-releases of a remap-requiring release need the migration too: semver
+# precedence puts 0.13.0-rc.1 below 0.13.0, so compare the core version.
+remap_required() {
+    local core="${1%%+*}"
+    ! semver_lt "${core%%-*}" "$FIRST_REMAP_REQUIRED"
+}
 USERNS_DEFER_FILE="$UPGRADE_ROOT_DIR/userns-upgrade-deferred"
 
 userns_check_ack_flag() {
@@ -19,7 +26,7 @@ userns_ack_refused() {
 userns_prepare_upgrade_ack() {
     local mode="$1"
     shift
-    ! semver_lt "$1" "$FIRST_REMAP_REQUIRED" || return 0
+    remap_required "$1" || return 0
     userns_prepare_ack "$1" "${2:-}" "$mode"
 }
 
@@ -104,7 +111,7 @@ userns_read_answer() {
 # No automatic daemon migration. The stamp limits this message to once a
 # day, even when the discovery timer repeatedly offers the same release.
 userns_defer_run() {
-    [[ "$2" == run ]] && ! semver_lt "$1" "$FIRST_REMAP_REQUIRED" || return 0
+    [[ "$2" == run ]] && remap_required "$1" || return 0
     local state last="" today
     state="$(userns_state)"
     case "$state" in
@@ -135,7 +142,7 @@ userns_refused() {
 # the active server, exactly as for the manual userns shim commands.
 userns_upgrade_step() {
     local version="$1" mode="$2" state out
-    ! semver_lt "$version" "$FIRST_REMAP_REQUIRED" || return 0
+    remap_required "$version" || return 0
     [[ "$mode" != run ]] || userns_defer_run "$version" "$mode"
     state="$(userns_state)" || userns_refused "$version" "$USERNS_UNREADABLE"
     case "$state" in

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """What a 0.13 box with no UI set up leaves in config/ui-state.
 
-The 0.12.8 migration's rollback refuses over UI state but must stay open on a
+The 0.12.9 migration's rollback refuses over UI state but must stay open on a
 box that returned from a failed 0.13 probation, so it counts any entry in
 config/ui-state as UI state. A box with no UI set up must leave it empty.
 """

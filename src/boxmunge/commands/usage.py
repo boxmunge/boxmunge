@@ -461,7 +461,10 @@ Usage: boxmunge userns {check|migrate|rollback|commit}
        (on the server: boxmunge-server userns ..., as the shim runs it)
 
 Root only, through the upgrade shim: sudo /opt/boxmunge/bin/boxmunge-upgrade
-userns-migrate [--check] | userns-rollback | userns-commit. See OPERATIONS.md,
+userns-migrate [--check] | userns-rollback | userns-commit.
+Rollback exits 0 when complete without failed projects, 4 when complete with
+failed projects, and 1 when refused or interrupted. Repeating a completed rollback
+only reports its saved result and failures with the same exit code. See OPERATIONS.md,
 "User-namespace remapping".""",
     "auto-update": """\
 Usage: boxmunge auto-update

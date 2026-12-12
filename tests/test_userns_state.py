@@ -44,7 +44,8 @@ _JOURNALS = {
 # Each command's own refusal check, and the states it runs from.
 _GATES = {
     "userns-migrate": (en._refuse_rerun, {State.NONE, State.MIGRATING, State.ROLLED_BACK}),
-    "userns-rollback": (rb._refuse, {State.MIGRATING, State.APPLIED, State.ROLLING_BACK}),
+    "userns-rollback": (rb._refuse, {State.MIGRATING, State.APPLIED, State.ROLLING_BACK,
+                                    State.ROLLED_BACK}),
     "userns-commit": (cm._refuse, {State.APPLIED, State.COMMITTING}),
 }
 _COMMAND = re.compile(r"userns-(?:migrate|rollback|commit)")

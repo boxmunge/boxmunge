@@ -21,6 +21,7 @@ import pytest
 
 from boxmunge.commands.backup_cmd import list_snapshots, run_backup
 from boxmunge.commands.data_cmd import run_data_adopt
+from boxmunge.commands.deploy import run_deploy
 from boxmunge.commands.install_abandon import run_abandon
 from boxmunge.commands.userns_cmd import run_check
 from boxmunge.commands.project_delete_cmd import run_project_delete
@@ -30,7 +31,7 @@ from boxmunge.userns import commit as commit_mod
 from boxmunge.userns import engine, steps
 from boxmunge.userns import offset as uo
 from boxmunge.userns.commit import commit
-from boxmunge.userns.inventory import Inventory, take_inventory
+from boxmunge.userns.inventory import Inventory, take_containers, take_inventory
 from boxmunge.userns.journal import FORWARD, load_journal
 from boxmunge.userns.marker import migration_in_progress
 from boxmunge.userns.preflight import preflight
@@ -366,6 +367,11 @@ def test_3_soak_then_rollback_keeps_everything(box, alerts) -> None:
     assert alerts == ["userns migration rolled back"]
     assert not _daemon_remapped() and uo.recorded_offset(paths) is None
     assert sb.psql("shop", "select count(*) from t") == "2"
+    # Rollback restores all data, but only restarts the forward inventory's
+    # services. A project created during the soak can be redeployed explicitly.
+    assert not any(c.running for c in take_containers(paths) if c.compose_project == "soak")
+    assert run_deploy("soak", paths, redeploy=True) == 0
+    sb.wait_for_db("soak")
     assert sb.psql("soak", "select v from t") == "7"
     assert sb.sh("docker", "image", "inspect", "-f", "{{.Id}}", "alpine:3.21").strip()
     labels = json.loads(sb.sh("docker", "volume", "inspect", "-f", "{{json .Labels}}",
