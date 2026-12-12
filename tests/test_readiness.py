@@ -16,6 +16,7 @@ from boxmunge.docker_run import DockerError
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION
 from boxmunge.readiness import evaluate
 from boxmunge.readiness_contract import parse, to_json
+from boxmunge.upgrade_floor import BRIDGE_COMMAND
 from boxmunge.userns.journal import (
     FORWARD, FORWARD_PHASES, ROLLBACK, ROLLBACK_PHASES, Journal, interrupted_remedy,
     save_journal,
@@ -50,7 +51,7 @@ def test_a_clean_box_passes(box) -> None:
     add_project(box, "alpha")
     r = evaluate(box)
     assert r.result == "pass" and ids(r) == []
-    assert [p.name for p in r.projects] == ["alpha"] and r.installed == "0.12.8"
+    assert [p.name for p in r.projects] == ["alpha"] and r.installed == "0.12.9"
     assert parse(to_json(r)) == r
 
 
@@ -146,9 +147,43 @@ def test_box_upgrade_floor(box) -> None:
     r = evaluate(box)
     finding = _only(r, "box.upgrade_floor")
     assert finding.severity == "block" and r.result == "blocked"
-    assert "0.10.4" in finding.message and "`upgrade --target 0.12.8`" in finding.remedy
+    assert "0.10.4" in finding.message and "`upgrade --target 0.12.9`" in finding.remedy
     assert "blocklist" not in finding.message  # the check leaves no blocklist entry
     assert r.installed == "0.10.4"
+
+
+@pytest.mark.parametrize("installed", ["0.12.8", "0.12.8+abc1234",
+                                      "0.12.9-rc.1", "0.12.9-rc.2+abc1234"])
+def test_floor_refuses_before_userns_docker_or_projects(box, monkeypatch, recorder, installed):
+    from boxmunge import readiness
+    box.version_file.write_text(installed + "\n")
+    add_project(box, "shop")
+    set_marker(box, "userns-migrate (to resume) or userns-rollback")
+    before = tree_state(box.root)
+
+    def must_not_check(*args):
+        pytest.fail("below-floor readiness reached userns, Docker or projects")
+
+    for name in ("_userns", "_missing_images", "_compose_version", "_engine_version",
+                 "_linked_trees", "_project_dirs", "_dry_run", "registered_platform_projects",
+                 "registered_compose_projects"):
+        monkeypatch.setattr(readiness, name, must_not_check)
+    r = evaluate(box)
+    assert r.result == "blocked" and ids(r) == [(None, "box.upgrade_floor")]
+    finding = _only(r, "box.upgrade_floor")
+    assert BRIDGE_COMMAND in finding.message and BRIDGE_COMMAND in finding.remedy
+    assert len("box: " + finding.message) <= 400  # the 0.12.8 shim's summary
+    assert "blocklist" not in finding.message + finding.remedy
+    assert r.installed == installed.split("+", 1)[0] and r.projects == ()
+    assert recorder.docker() == [] and tree_state(box.root) == before
+    assert parse(to_json(r)) == r
+
+
+@pytest.mark.parametrize("installed", ["0.12.9", "0.12.9+abc1234", "0.13.0-rc.1+abc1234"])
+def test_at_floor_and_later_readiness_reaches_userns(box, installed):
+    box.version_file.write_text(installed + "\n")
+    set_marker(box, "userns-migrate (to resume) or userns-rollback")
+    assert ids(evaluate(box)) == [(None, "box.userns")]
 
 
 def test_box_upgrade_floor_without_a_version_record(box) -> None:
@@ -157,8 +192,8 @@ def test_box_upgrade_floor_without_a_version_record(box) -> None:
     finding = _only(r, "box.upgrade_floor")
     assert str(box.version_file) in finding.remedy
     assert finding.message == (f"{box.version_file} does not record the release this box "
-                               f"runs as one line like 0.12.8 (it is missing), and an "
-                               f"upgrade must start from 0.12.8 or later")
+                               f"runs as one line like 0.12.9 (it is missing), and an "
+                               f"upgrade must start from 0.12.9 or later")
     assert r.installed == "0.0.0" and r.result == "blocked"
 
 

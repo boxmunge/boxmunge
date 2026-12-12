@@ -27,7 +27,9 @@ class Notice:
 
 
 def bridge_notice(paths: BoxPaths, target: str) -> Notice | None:
-    if semver_precedence(target) < semver_precedence(FIRST_REMAP_REQUIRED):
+    # A pre-release of 0.13.0 needs the migration as much as 0.13.0 does.
+    core = target.split("+", 1)[0].split("-", 1)[0]
+    if semver_precedence(core) < semver_precedence(FIRST_REMAP_REQUIRED):
         return None
     try:
         # Before the offset: a migration records it at its switch, long

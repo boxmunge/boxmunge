@@ -1,11 +1,11 @@
 # Upgrading to 0.13.0
 
-Docker user-namespace remapping is required from 0.13.0. Install the **0.12.8 bridge**
-first (`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.12.8`). A 0.12.7 box is
+Docker user-namespace remapping is required from 0.13.0. Install the **0.12.9 bridge**
+first (`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.12.9`). A 0.12.8 box is
 refused before the 0.13 upgrade changes it, naming that bridge. Auto-update never
 crosses from 0.12.x into 0.13.x automatically.
 
-On 0.12.8 run `upgrade-howto --version 0.13.0`, then `upgrade-check --version 0.13.0`.
+On 0.12.9 run `upgrade-howto --version 0.13.0`, then `upgrade-check --version 0.13.0`.
 Follow their `[required]` migration item before explicitly running `upgrade --target
 0.13.0`. The bridge shim migrates Docker during the upgrade, before switching releases.
 Each site is unavailable for roughly one to two minutes while Docker switches storage
@@ -26,7 +26,7 @@ is configured.
 Health reports the soak deadline. After 48 hours the hourly timer commits
 automatically when its health record and a fresh health check are clean; a blocked
 commit names the reason and alerts daily. Until commit begins, the supervisor can
-run `userns-rollback`. A platform probation rollback to 0.12.8 keeps the box remapped.
+run `userns-rollback`. A platform probation rollback to 0.12.9 keeps the box remapped.
 New plugin, UI and app-key setup waits for commit and the end of probation. Fresh
 installations are already remapped and need no migration. See OPERATIONS.md,
 “User-namespace remapping”, for recovery and manual commands.
@@ -50,8 +50,8 @@ finishes or rolls back the upgrade within minutes. If the upgrade instead prints
 `sudo systemctl restart boxmunge-health.timer` as the remedy, run it, then wait for
 the health timer to finish recovery.
 
-A platform rollback from 0.13 to 0.12.8 on a box with the UI enabled stops the UI
-and plugins. Their config and data are kept. 0.12.8 may print `REFUSED` lines for
+A platform rollback from 0.13 to 0.12.9 on a box with the UI enabled stops the UI
+and plugins. Their config and data are kept. 0.12.9 may print `REFUSED` lines for
 plugin projects; that is expected.
 
 # Upgrading from 0.9 or 0.10
@@ -387,7 +387,7 @@ deploy> log --tail 60
 - `upgrade-probation -- 0.11.x on probation until <time>`: see "Probation" below.
 - `service-users -- users not decided for ...`, and in `doctor`, `Service users declared` with
   a list of services: see "Redeploy each project" below.
-- `docker-userns -- userns remapping is off`: migrate through the 0.12.8 bridge before
+- `docker-userns -- userns remapping is off`: migrate through the 0.12.9 bridge before
   upgrading to 0.13.0, as described in
   OPERATIONS.md ("Migrating an existing box"). It's not needed for this upgrade.
 - `cve-scan -- ... never scanned`: clears after the nightly scan.

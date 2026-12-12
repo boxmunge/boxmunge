@@ -23,11 +23,13 @@ from boxmunge.cve.autofix_record import remap_patch_records
 from boxmunge.image_pins import remap_image_pins
 from boxmunge.log import log_file_only, log_warning
 from boxmunge.notify import notify
-from boxmunge.paths import BoxPaths
+from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.userns import offset as uo
-from boxmunge.userns.bringup import bring_up, left_down, quiesce, startable
+from boxmunge.userns.bringup import (
+    PlatformBringUpError, _held_all, bring_up, left_down, quiesce, startable,
+)
 from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
 from boxmunge.userns.durable import NotDurable, barrier
 from boxmunge.userns.engine import Save, project_locks, shift_journalled
@@ -62,7 +64,25 @@ def _report_not_started(paths: BoxPaths, j: Journal) -> None:
     projects = set(load_registered_projects(paths)) - {p for p, _ in running}
     projects.update(c.compose_project for c in rollback.containers
                     if c.running and (c.compose_project, c.service or c.name) not in running)
-    projects -= _PLATFORM | {""}
+    projects -= _PLATFORM | {""} | _left_down_reasons(paths, forward, j, "rb-project").keys()
+    # The names come from running compose stacks, so a hand-run stack's name
+    # may be no valid project name: name it, and leave it out of project advice.
+    for name in sorted(projects):
+        try:
+            paths.project_dir(name)
+        except InvalidProjectName:
+            notice = f"left down: {name} (a compose stack that is no boxmunge project; start it by hand)"
+            print(notice)
+            with log_file_only(paths):
+                log_warning(COMPONENT, notice, paths)
+            projects.discard(name)
+    held, unreadable = _held_all(paths, sorted(projects))
+    for project, reason in sorted((held | unreadable).items()):
+        notice = f"left down: {project} ({reason})"
+        print(notice)
+        with log_file_only(paths):
+            log_warning(COMPONENT, notice, paths)
+    projects -= held.keys() | unreadable.keys()
     if not projects:
         return
     names = sorted(projects)
@@ -83,8 +103,7 @@ def _abort(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCont
     never a project the health monitor stopped."""
     j.daemon_json = ensure_prior(paths, j.daemon_json, j.offset, daemon, j.daemon_json_owner)
     inv = Inventory.from_json(j.inventory)
-    bring_up(paths, inv, j, save, component=COMPONENT,
-             prefix="abort", only_stopped=True)
+    _bring_up(paths, inv, j, save, prefix="abort", only_stopped=True)
     _verify_running(paths, inv, j, "abort")
     remove_tars(images_dir)
     timers.restore(j.timers)
@@ -96,8 +115,9 @@ def _abort(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCont
     return j
 
 
-def _report_left_down(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) -> None:
-    """Make deliberate omissions visible without preventing recovery."""
+def _left_down_reasons(paths: BoxPaths, inv: Inventory, j: Journal,
+                      prefix: str) -> dict[str, str]:
+    reasons = {}
     for project in sorted(inv.projects):
         status = j.items.get(f"{prefix}:{project}", "")
         if not paths.project_manifest(project).exists():
@@ -108,10 +128,37 @@ def _report_left_down(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) 
             reason = status
         else:
             continue
+        reasons[project] = reason
+    return reasons
+
+
+def _report_left_down(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) -> None:
+    """Make deliberate omissions visible without preventing recovery."""
+    for project, reason in _left_down_reasons(paths, inv, j, prefix).items():
         notice = f"left down: {project} ({reason})"
         print(notice)
         with log_file_only(paths):
             log_warning(COMPONENT, notice, paths)
+
+
+def _recovery_error(details: str, logs: set[str]) -> MigrationError:
+    inspect = " ".join(f"Inspect `docker logs {name}`." for name in sorted(logs))
+    return MigrationError(
+        f"rollback did not bring back every recorded service: {details}. {inspect} "
+        "Fix the cause of the startup error (a port already in use is the usual one). "
+        "Project commands remain blocked while the migration marker is set. "
+        f"Then re-run: {SHIM} userns-rollback")
+
+
+def _bring_up(paths: BoxPaths, inv: Inventory, j: Journal, save: Save, *,
+              prefix: str, only_stopped: bool = False) -> dict[str, str]:
+    try:
+        return bring_up(paths, inv, j, save, component=COMPONENT,
+                        prefix=prefix, only_stopped=only_stopped)
+    except PlatformBringUpError as e:
+        logs = {c.name for c in inv.containers if c.compose_project == e.stack}
+        raise _recovery_error(f"{e.stack}: failed: {e}",
+                              logs or {f"boxmunge-{e.stack}"}) from e
 
 
 def _verify_running(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) -> None:
@@ -143,11 +190,7 @@ def _verify_running(paths: BoxPaths, inv: Inventory, j: Journal, prefix: str) ->
         found = {(c.compose_project, c.service) for c in current}
         logs.update(c.name for c in expected if c.compose_project in failed
                     and (c.compose_project, c.service) not in found)
-        inspect = " ".join(f"Inspect `docker logs {name}`." for name in sorted(logs))
-        raise MigrationError(
-            f"rollback did not bring back every recorded service: {details}. {inspect} "
-            f"Fix the startup error, then re-run `{SHIM} userns-rollback`. "
-            "Project commands remain blocked while the migration marker is set.")
+        raise _recovery_error(details, logs)
 
 
 def _verify_prior_store(j: Journal) -> None:
@@ -342,7 +385,7 @@ def _reverse(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCo
         _leftovers(paths, j, save)
         j.phase = "rb-rebuilt"
         save()
-    results = bring_up(paths, finv, j, save, component=COMPONENT, prefix="rb-project")
+    results = _bring_up(paths, finv, j, save, prefix="rb-project")
     _verify_running(paths, finv, j, "rb-project")
     if new_root.is_dir() and not new_root.is_symlink():
         remove_docker_tree(new_root)

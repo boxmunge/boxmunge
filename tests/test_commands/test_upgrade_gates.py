@@ -16,7 +16,7 @@ from boxmunge.signer_client import SignerError
 from boxmunge.version import read_installed_version
 from tests.test_commands.test_upgrade_dry_run_and_pause import _pause, _project, _setup
 
-OLD = "0.12.8+abc1234"
+OLD = "0.12.9+abc1234"
 
 
 @pytest.fixture

@@ -167,6 +167,35 @@ def test_cmd_parses_version_and_json() -> None:
     assert run.call_args[0][1:] == ("0.12.0",) and run.call_args[1] == {"as_json": True}
 
 
+@pytest.mark.parametrize("as_json", [False, True])
+def test_0128_check_cli_shows_the_real_readiness_floor_refusal(
+        tmp_path, monkeypatch, capsys, as_json) -> None:
+    from boxmunge import readiness as rules
+    from boxmunge.readiness_contract import to_json
+    from boxmunge.upgrade_floor import BRIDGE_COMMAND
+    from tests.readiness_helpers import make_box
+
+    paths = make_box(tmp_path / "bm", installed="0.12.8")
+    monkeypatch.setattr(rules, "get_build_version", lambda: "0.13.0")
+    answer = to_json(rules.evaluate(paths))
+    [floor] = answer["box"]
+    verdict = k3("blocked", "dry_run", target="0.13.0", installed="0.12.8",
+                 prerequisites=[], readiness=answer,
+                 reasons=[floor["message"]], dry_run={"ok": False, "output": floor["message"]})
+    monkeypatch.setattr("boxmunge.commands.upgrade_check_cmd.BoxPaths", lambda: paths)
+    args = ["--version", "0.13.0"] + (["--json"] if as_json else [])
+    with patch(RUN, return_value=_shim(verdict, 1)) as run, pytest.raises(SystemExit) as done:
+        cmd_upgrade_check(args)
+    assert done.value.code == 1
+    assert run.call_args[0][0][-2:] == ["check", "0.13.0"]
+    out = capsys.readouterr().out
+    assert BRIDGE_COMMAND in out
+    if as_json:
+        assert json.loads(out)["readiness"] == answer
+    else:
+        assert "Result: BLOCKED" in out and "box.upgrade_floor" in out
+
+
 def test_a_malformed_version_is_refused_before_anything_is_read(tmp_path, capsys) -> None:
     paths = BoxPaths(root=tmp_path / "nothing-here")
     assert run_upgrade_check(paths, "0.12", as_json=False) == 2
@@ -183,7 +212,7 @@ def test_cmd_usage_errors_exit_2(args: list[str]) -> None:
 @pytest.mark.parametrize("as_json", [False, True])
 @pytest.mark.parametrize("state", ["local", "remote", "remapped", "stopped", "rolling-back"])
 def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, state) -> None:
-    paths = _box(tmp_path, version="0.12.8")
+    paths = _box(tmp_path, version="0.12.9")
     with paths.config_file.open("a") as f:
         if state == "remote":
             f.write("backup_remote: archive:box\n")
@@ -193,8 +222,8 @@ def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, 
         paths.userns_marker.write_text("userns-migrate (to resume) or userns-rollback\n"
                                        if state == "stopped" else "userns-rollback\n")
     kind = "fact" if state == "remapped" else "required"
-    answer = k3(installed="0.12.8", target="0.13.0",
-                readiness={**readiness(release="0.13.0"), "installed": "0.12.8"})
+    answer = k3(installed="0.12.9", target="0.13.0",
+                readiness={**readiness(release="0.13.0"), "installed": "0.12.9"})
     with patch(RUN, return_value=_shim(answer, 0)):
         assert run_upgrade_check(paths, "0.13.0", as_json=as_json) == 0
     out = capsys.readouterr().out

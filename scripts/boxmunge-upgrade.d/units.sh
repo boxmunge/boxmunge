@@ -38,7 +38,7 @@ SYSTEMD_UNIT_DIR="${BOXMUNGE_SYSTEMD_DIR:-/etc/systemd/system}"
 slot_units() { echo "$BOXMUNGE_ROOT/env-$1/boxmunge-systemd"; }
 
 # Keep this helper identical in bootstrap/systemd-units.sh: that installer
-# must also work when the running shim is the released 0.12.8 bridge.
+# must also work when the running shim is the historical released 0.12.8 shim.
 # An elapsed timer is still active, but daemon-reload can leave it without
 # a next elapse. Restart every active timer, including unchanged ones. New,
 # inactive Persistent= timers wait for apply, which runs the new code.

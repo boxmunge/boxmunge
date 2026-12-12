@@ -14,6 +14,9 @@ are stand-ins (see the script), so the venv runs NEXT's code on packages
 installed beforehand; the readiness command, the dry run, sudo, visudo and
 Docker are real. The sandbox systemd-run puts around each run is not here: it
 is checked on a real Debian 13 box before a release is tagged.
+The below-floor cases record 0.12.8 and run that tag's real source shim and
+all its .d libraries. One retains the normal prerequisites; the other omits
+them to exercise readiness's floor finding and target's migration gate.
 """
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ from typing import Any, Iterator
 
 import pytest
 
+from boxmunge.upgrade_floor import BRIDGE_COMMAND, UPGRADE_FLOOR
 from tests.integration.conftest import skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
@@ -35,8 +39,8 @@ pytestmark = [pytest.mark.integration, skip_no_docker]
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 BASE = "python:3.13-slim"
-INSTALLED = "0.12.8"  # a release at the upgrade floor, running this tree's shim
-NEXT = "0.12.9"       # a breaking release after it: this tree, numbered so
+INSTALLED = UPGRADE_FLOOR  # at the floor, running this tree's shim
+NEXT = "0.13.0"       # a breaking release after it: this tree, numbered so
 PREREQUISITES = ("bootstrap/upgrade-floor.sh", "bootstrap/python-floor.sh",
                   "bootstrap/compose-version.sh", "bootstrap/engine-version.sh")
 # The box's Docker CLI and Compose come from Docker's apt repository, as
@@ -105,14 +109,16 @@ class Run:
         return json.loads(self.files["check.json"])
 
 
-def _e2e(bundle: Path, image: str, case: str) -> Run:
+def _e2e(bundle: Path, image: str, case: str, *, installed: str = INSTALLED,
+         source_shim: Path | None = None) -> Run:
     runner = f"bmtest-check-e2e-{uuid.uuid4().hex[:10]}"
+    extra = [] if source_shim is None else ["-v", f"{source_shim}:/oldshim:ro"]
     try:
         result = _docker("run", "--rm", "--name", runner,
                          "-v", f"{bundle}:/bundle:ro", "-v", f"{HERE}:/t:ro",
                          "-v", f"{REPO / 'tests'}:/src/tests:ro",
-                         "-v", "/var/run/docker.sock:/var/run/docker.sock", image,
-                         "bash", "/t/upgrade_check_e2e.sh", case, INSTALLED, BASE)
+                         "-v", "/var/run/docker.sock:/var/run/docker.sock", *extra, image,
+                         "bash", "/t/upgrade_check_e2e.sh", case, installed, BASE)
     finally:
         _docker("rm", "-f", runner)
     log = result.stdout + result.stderr
@@ -124,12 +130,12 @@ def _e2e(bundle: Path, image: str, case: str) -> Run:
                log=log)
 
 
-def _box_unchanged(run: Run) -> None:
+def _box_unchanged(run: Run, installed: str = INSTALLED) -> None:
     """What a check or a refused upgrade leaves: the box as it was."""
     assert run.facts["BLOCKLIST_UNCHANGED"] == "yes", run.log
     assert run.facts["SHIM_UNCHANGED"] == "yes", run.log
     assert run.facts["LIVE"] == "/opt/boxmunge/env-a", run.log
-    assert run.facts["VERSION_RECORD"] == f"{INSTALLED}+abc1234", run.log
+    assert run.facts["VERSION_RECORD"] == f"{installed}+abc1234", run.log
     assert run.facts["STANDBY"] == "no" and run.facts["CHECK_DIR"] == "no", run.log
 
 
@@ -217,3 +223,43 @@ def test_e2e_target_without_readiness_is_cant_verify(bundle: Path, image: str) -
     assert check["readiness"] is None and check["dry_run"] is None, log
     assert run.files["check-units.log"].splitlines()[-1] == "boxmunge-check-readiness deploy", log
     _box_unchanged(run)
+
+
+@pytest.mark.parametrize("case", ["upgrade-floor", "readiness-floor"])
+def test_e2e_0128_upgrade_check_names_bridge_before_migration(
+        bundle: Path, image: str, tagged_0128_shim: Path, case: str) -> None:
+    """The real 0.12.8 check verb, with and without the independent bootstrap gate."""
+    run = _e2e(bundle, image, case, installed="0.12.8", source_shim=tagged_0128_shim)
+    check, log = run.check, run.log
+    assert run.rc["check"] == 1, log
+    assert check["result"] == "blocked", log
+    assert (check["target"], check["installed"]) == (NEXT, "0.12.8"), log
+    assert BRIDGE_COMMAND in run.files["check.txt"], log
+    assert "Result: BLOCKED" in run.files["check.txt"], log
+    if case == "upgrade-floor":
+        assert check["stage"] == "prerequisites" and check["readiness"] is None, log
+        [floor] = [p for p in check["prerequisites"]
+                   if p["script"] == "bootstrap/upgrade-floor.sh"]
+        assert not floor["ok"] and BRIDGE_COMMAND in floor["message"], log
+        assert "check-pip.log" not in run.files, log
+    else:
+        assert check["stage"] == "dry_run" and check["prerequisites"] == [], log
+        answer = check["readiness"]
+        assert answer["result"] == "blocked" and answer["projects"] == [], log
+        [floor] = answer["box"]
+        assert floor["id"] == "box.upgrade_floor", log
+        assert BRIDGE_COMMAND in floor["message"], log
+        assert run.files["check-units.log"].splitlines() == [
+            "boxmunge-check-venv root", "boxmunge-check-readiness deploy",
+            "boxmunge-check-dryrun deploy"], log
+        target = run.files["target.log"]
+        assert run.rc["target"] == 1, log
+        assert f"Not upgrading to {NEXT}: its readiness check found what blocks it" in target, log
+        assert BRIDGE_COMMAND in target and f"{NEXT} is not blocklisted" in target, log
+        assert run.files["target-units.log"].splitlines() == [
+            "boxmunge-check-readiness deploy"], log
+    assert run.facts["USERNS_STEP_RAN"] == "no", log
+    assert run.facts["USERNS_JOURNAL"] == "absent", log
+    assert run.facts["USERNS_MARKER"] == "absent", log
+    assert run.facts["SHIM_LIBRARIES_UNCHANGED"] == "yes", log
+    _box_unchanged(run, "0.12.8")

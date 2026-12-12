@@ -25,7 +25,7 @@ from dataclasses import dataclass
 # name rather than a dir, index of the file list)
 _DIR_HELPERS = ("compose_up", "compose_down", "compose_stop", "compose_logs",
                 "compose_logs_capture", "compose_ps", "compose_config", "compose_pull",
-                "compose_up_platform", "started_images", "load_deployed_inventory", "_models")
+                "compose_up_platform", "_platform_up", "started_images", "load_deployed_inventory", "_models")
 HELPERS: dict[str, tuple[int, bool, int]] = {
     **{name: (0, False, 1) for name in _DIR_HELPERS},
     "compose_command": (0, True, 1),

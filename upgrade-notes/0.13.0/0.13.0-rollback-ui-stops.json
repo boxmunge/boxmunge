@@ -3,9 +3,9 @@
   "scope": "box",
   "when": "after",
   "kind": "fact",
-  "title": "Rollback to 0.12.8 stops the UI and plugins",
-  "change": "On a box with the UI enabled, a platform rollback from 0.13 to 0.12.8 stops the UI and plugins. Their config and data are kept. 0.12.8 may print REFUSED lines for plugin projects; that is expected. The box stays remapped; this is separate from userns-rollback, which undoes the Docker storage migration.",
-  "verify": "After rollback, version shows 0.12.8. The UI and plugins are stopped, and their config and data remain on disk.",
+  "title": "Rollback to 0.12.9 stops the UI and plugins",
+  "change": "On a box with the UI enabled, a platform rollback from 0.13 to 0.12.9 stops the UI and plugins. Their config and data are kept. 0.12.9 may print REFUSED lines for plugin projects; that is expected. The box stays remapped; this is separate from userns-rollback, which undoes the Docker storage migration.",
+  "verify": "After rollback, version shows 0.12.9. The UI and plugins are stopped, and their config and data remain on disk.",
   "files": [],
   "superseded_by": null,
   "refs": []

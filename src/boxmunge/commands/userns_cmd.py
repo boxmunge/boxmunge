@@ -135,7 +135,8 @@ def _run(paths: BoxPaths, sub: str, *, upgrade_target: str | None = None) -> Non
                         if k.startswith(("rb-project:", "abort:")) and v.startswith("failed"))
         print(f"Rolled back to the prior store; {len(failed)} project(s) did not come back: "
               + ", ".join(project for project, _ in failed) if failed
-              else "Rolled back to the prior store.")
+              else "Rolled back to the prior store.",
+              file=sys.stderr if failed else sys.stdout, flush=True)
         for line in left_alone(j):
             print(line)
         for project, why in failed:
@@ -143,6 +144,12 @@ def _run(paths: BoxPaths, sub: str, *, upgrade_target: str | None = None) -> Non
                   f"reported error, then run `{redeploy_or_bare(paths, project)}`.",
                   file=sys.stderr)
         if failed:
+            # Compose and smoke-test output scroll the first summary away:
+            # repeat it as the last line, after everything else is flushed.
+            sys.stdout.flush()
+            print(f"Rolled back to the prior store; {len(failed)} project(s) did not come "
+                  "back: " + ", ".join(project for project, _ in failed)
+                  + " (details above)", file=sys.stderr, flush=True)
             sys.exit(ROLLBACK_PROJECTS_FAILED)
     else:
         commit(paths)

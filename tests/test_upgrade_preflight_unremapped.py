@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""0.12.8's shim runs this release's dry run and readiness check against the
+"""0.12.9's shim runs this release's dry run and readiness check against the
 standby before its userns migration step. Both must pass on a box that is
 not remapped yet: a failed dry run blocklists the release on every box."""
 from __future__ import annotations
@@ -30,7 +30,7 @@ def unremapped(tmp_path: Path, monkeypatch) -> BoxPaths:
     paths = make_box(tmp_path / "bm")
     monkeypatch.setattr(BoxPaths.__init__, "__defaults__", (paths.root,))
     add_project(paths, "alpha")
-    # What 0.12.8 leaves: no journal, no plugins, no UI, and a daemon that is
+    # What 0.12.9 leaves: no journal, no plugins, no UI, and a daemon that is
     # not remapped (conftest's docker info). The guards for remapped-only
     # features must not be reached.
     assert not paths.userns_journal.exists()
@@ -66,4 +66,4 @@ def test_the_readiness_check_passes_before_the_migration(unremapped, monkeypatch
     assert doc["contract"] == 1
     readiness = parse(doc)
     assert exc.value.code == 0 and readiness.result == "pass", out
-    assert [p.name for p in readiness.projects] == ["alpha"] and readiness.installed == "0.12.8"
+    assert [p.name for p in readiness.projects] == ["alpha"] and readiness.installed == "0.12.9"
