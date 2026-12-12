@@ -2,6 +2,7 @@ FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54d
 WORKDIR /app
 COPY plugins/dev_server.py plugins/routes.py plugins/server.py plugins/dashboard_layouts.py /app/plugins/
 COPY plugins/dashboard-starter/ /app/plugins/dashboard-starter/
+# The published manifest requests observe on all projects; operators grant actions separately.
 COPY plugins/dashboard-starter/manifest.yml /boxmunge/manifest.yml
 LABEL org.opencontainers.image.source="https://github.com/boxmunge/boxmunge"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BOXMUNGE_STARTER=dashboard-starter

@@ -249,9 +249,8 @@ downgrade to a version that does not support them.
 
 The operator runs `plugin install` over SSH with the image, version, publisher
 issuer and subject. On first installation, `--auth-host` creates the gate's
-host identity. The starter requests `operate: [shop]` and `observe: all`: change
-`shop` to the project whose actions your UI actually runs. Take operate only
-where an action is needed.
+host identity. The published starter requests only `observe: all`; it requests
+no operate access. Take operate only where an action is needed.
 
 For example, this complete plugin release manifest requests that grant; `project` must equal
 `plugin.name`. If `services` is present, its only allowed value is
@@ -266,7 +265,6 @@ plugin:
   role: ui
   routes: {host: ui}
   grant:
-    operate: [shop]
     observe: all
 services:
   ui: {port: 8000, internal: true}
@@ -289,12 +287,30 @@ python -m boxmunge.plugin_manifest plugins/dashboard-starter/manifest.yml
 
 Use `plugin install ... --operate shop --observe all` to override the request,
 or `plugin grants dashboard --operate shop --observe all` to change it later.
+For a starter enabled with `ui enable`, grant a chosen project deliberately over SSH:
+
+```sh
+sudo boxmunge-server plugin grants dashboard --operate PROJECT --observe all
+```
+
+Replace `PROJECT` with the project name. This command replaces the installed
+grant; include every project that should retain operate access. `ui enable`
+accepts no `--operate` flag; use the existing `plugin install` override above
+if operate is needed during a manual first install.
+
 Any operate install prints the full grant and prompts (`--yes` for unattended
 confirmation). `operate: all` also needs `--confirm-all-projects`; an observe
 fleet default does not. Updates keep the lower tier per project and drop projects
 outside either side; widening needs `--accept-requested-grant`. Only one tier may
 be all; named lists cannot overlap. Assistant plugins can request observe only.
 The separate `projects` field and scalar grant are refused.
+
+`ui enable` starter updates and retries preserve the installed project grants
+exactly, including grants from an earlier release candidate. They do not add
+operate access or remove an existing operate grant. Existing operate grants
+still require confirmation when reinstalling; existing fleet operate access
+keeps its prior all-project confirmation. An ordinary manual `plugin install`
+uses the intersection rule above; use `ui enable` to retain starter grants.
 
 `GET /v1/actions` reports effective per-project tiers. The starter keeps data
 panels readable and disables action buttons for observe projects. A named-only

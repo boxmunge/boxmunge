@@ -17,6 +17,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = yaml.safe_load((ROOT / "plugins/dashboard-starter/manifest.yml").read_text())
 
 
+def test_published_starter_requests_observe_all_only():
+    from boxmunge.plugin_grant_map import request
+    block = release_manifest(PLUGIN)
+    assert block["grant"] == {"observe": "all"}
+    assert request(block["grant"], role=block["role"]) == {"grant": {}, "all": "observe"}
+
+
 @pytest.mark.parametrize("location,old,new,expected", [
     ((), "services", "servcies", "servcies"),
     (("plugin",), "grant", "grants", "plugin.grants"),

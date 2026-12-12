@@ -490,3 +490,53 @@ def test_messages_that_embed_a_sentence_have_one_full_stop(box, published, monke
     with pytest.raises(StateError) as dns:
         ui_enable._dns(box, HOST)
     assert "stopped at DNS: auth.example.com: no address. " in str(dns.value) and ".." not in str(dns.value)
+
+
+@pytest.mark.parametrize("configured", [False, True])
+@pytest.mark.parametrize("use_published_manifest", [False, True])
+def test_observe_only_starter_needs_no_confirmation_and_prints_grant_hint(
+        box, published, monkeypatch, capsys, configured, use_published_manifest):
+    import yaml
+    manifest = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
+    published[0].block = yaml.safe_load(manifest.read_text())["plugin"]
+    if not use_published_manifest:
+        published[0].block["grant"] = {"observe": "all"}
+    if configured:
+        ui_config.setup(box, HOST)
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm",
+                        lambda *a, **kw: pytest.fail("observe-only install must not prompt"))
+    ui_cmd.run(["enable", HOST], box)
+    entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
+    assert entry["grant"] == {} and entry["all"] == "observe"
+    hint = "sudo boxmunge-server plugin grants dashboard --operate <project> --observe all"
+    assert hint in capsys.readouterr().out
+    ui_cmd.run(["enable", HOST], box)
+    assert hint in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("granted", [
+    {"operate": ["shop"], "observe": "all"},
+    {"observe": ["blog"]},
+    {"operate": ["chosen-project"]},
+    {"operate": "all", "observe": ["blog"]},
+])
+def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, capsys, granted):
+    from dataclasses import replace
+    if granted.get("operate") == "all":
+        published[0].block["grant"] = {"observe": "all"}
+        ui_cmd.run(["enable", HOST], box)
+        manager = PluginManager(box, published[0], store=PluginStore(box, owner=os.getuid()))
+        manager.grants("dashboard", operate="all", observe=["blog"], confirm_all=True)
+    else:
+        published[0].block["grant"] = granted
+        ui_cmd.run(["enable", HOST], box)
+    store = PluginStore(box, owner=os.getuid())
+    before = store.entries()["dashboard"]
+    monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
+    published[0].block["grant"] = {"observe": "all"}
+    capsys.readouterr()
+    ui_cmd.run(["enable", HOST], box)
+    after = store.entries()["dashboard"]
+    assert after["grant"] == before["grant"]
+    assert after.get("all") == before.get("all")
+    assert after["release"]["version"] == "1.2.4"

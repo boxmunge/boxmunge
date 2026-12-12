@@ -175,10 +175,15 @@ def enable(paths, host):
                          "--publisher-subject '^REVIEWED_SUBJECT$' --publisher-repository boxmunge/boxmunge"
                          + (f" --auth-host {host}" if config is None else "")
                          + "`, then run `ui enroll`.")
+    def grant_hint(name):
+        print("To grant project operations later, run over SSH: "
+              f"sudo boxmunge-server plugin grants {name} --operate <project> --observe all "
+              "(replace <project> with the chosen project name).")
     def already_enabled(existing):
         print(f"Auth host {host} is already configured; starter {existing['name']} {pin.version} is already "
               f"installed at https://{existing['host']}. No change was made.")
         print("For another one-time enrollment link, run ui enroll over SSH.")
+        grant_hint(existing['name'])
     def starter_state():
         return _step("starter state", "sudo boxmunge-server plugin list --json", lambda: _existing(paths, pin))
     def current(existing):
@@ -215,11 +220,12 @@ def enable(paths, host):
             try:
                 return PluginManager(paths, backend).install(
                     pin.image_reference, pin.version, pin.identity(), confirm=ask,
-                    before_changes=setup if config is None else None)
+                    before_changes=setup if config is None else None, preserve_grants=True)
             except GrantNotConfirmed as exc:
                 raise Stopped("UI enable stopped at the starter's operate grant: it was not confirmed. "
                               "Nothing was changed.") from exc
         record = _step("starter install", _install_command(pin), install)
+        grant_hint(record['name'])
         if config and existing:
             # Passkeys enrolled for this auth host still work: no new link.
             previous = existing["release"].get("version")

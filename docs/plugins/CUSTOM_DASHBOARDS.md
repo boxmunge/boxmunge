@@ -46,7 +46,6 @@ plugin:
   role: ui
   routes: {host: ops}
   grant:
-    operate: [shop]
     observe: [blog]
 services:
   ui: {port: 8000, internal: true}
@@ -55,7 +54,22 @@ services:
 `project` must equal `plugin.name`. The optional `services` block permits only
 the value shown. Do not add ordinary project hooks, mounts or an `admin` block
 to the plugin manifest. The platform generates the container configuration.
-The manifest requests a grant; the operator approves the installed grant.
+The manifest requests a grant; the operator chooses the installed grant.
+The published dashboard starter requests only `observe: all`, with no operate
+confirmation. This custom example narrows reads to `blog`. To grant a chosen
+project operate access to the starter later, run over SSH:
+
+```sh
+sudo boxmunge-server plugin grants dashboard --operate PROJECT --observe all
+```
+
+Replace `PROJECT` with the chosen project name; include every project that
+should retain operate because this command replaces the grant. For this custom
+plugin, use `ops-dashboard` as the plugin name and choose its observe scope.
+A manual first install can use the existing `plugin install ... --operate PROJECT
+--observe all` override. `ui enable` accepts no `--operate` flag and preserves
+installed starter grants during updates, including grants from earlier release
+candidates.
 Use `observe: all` instead of `[blog]` only if you need every other project,
 including future projects. Named lists cannot overlap, and only one tier may
 be `all`. Updates keep or narrow grants unless the operator explicitly accepts
