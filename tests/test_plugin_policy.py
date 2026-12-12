@@ -23,11 +23,18 @@ def write_policy(paths, doc):
     return file
 
 
+def test_app_catalog_is_project_consent_not_a_default_read(paths):
+    from boxmunge.plugin_policy import APP_DATA_OPERATIONS
+    policy = BoxPolicy.load(paths)
+    assert not policy.platform_read("app.catalog")
+    assert {"app.catalog", "app.data"} == APP_DATA_OPERATIONS
+
+
 def test_default_read_set_excludes_logs_env_config(paths):
     policy = BoxPolicy.load(paths)
     assert DEFAULT_READS == {
         "status.get", "health.get", "jobs.list", "job.get", "project.get",
-        "backups.list", "app.catalog",
+        "backups.list",
     }
     assert all(policy.platform_read(op) for op in DEFAULT_READS)
     for op in ("project.logs", "job.events", "oplog.query", "env", "config", "secrets", "files", "platform.info"):

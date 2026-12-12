@@ -33,8 +33,11 @@ class Tier(str, Enum):
 
 DEFAULT_READS = frozenset({
     "status.get", "health.get", "jobs.list", "job.get", "project.get",
-    "backups.list", "app.catalog",
+    "backups.list",
 })
+# app.catalog lists a project's own declared data and actions, which the project
+# chooses to expose: it is custom app data (needs observe consent), not a default read.
+APP_DATA_OPERATIONS = frozenset({"app.catalog", "app.data"})
 
 # project.deploy requires the later admission layer to pin its release.
 ACTION_TIERS = MappingProxyType({
