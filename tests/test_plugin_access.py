@@ -1,0 +1,276 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Consent combines at the project boundary and stays below the ceiling."""
+import os
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+
+import pytest
+import yaml
+
+from boxmunge import plugin_policy
+from boxmunge.plugin_access import BoxConsent, Need, resolve
+from boxmunge.plugin_consent_schema import parse_project_consent
+from boxmunge.plugin_policy import ACTION_TIERS, BoxPolicy
+
+
+@pytest.fixture(autouse=True)
+def consent_owner(monkeypatch):
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
+
+
+def manifest(tier=None):
+    return parse_project_consent({"allow": {"optimus": tier}} if tier else None)
+
+
+def decide(policy=BoxPolicy(), box=None, consent=None, need=Need.APP_ACTION, project="shop", plugin="optimus"):
+    return resolve(policy, BoxConsent() if box is None else box,
+                   manifest() if consent is None else consent, plugin, project, need)
+
+
+@pytest.mark.parametrize("need", [Need.PLATFORM_READ("status.get"), Need.PLATFORM_ACTION("project.pause"), Need.APP_DATA, Need.APP_ACTION])
+@pytest.mark.parametrize("tier", [None, "observe", "operate"])
+@pytest.mark.parametrize("permits", [False, True])
+def test_full_decision_table(need, tier, permits):
+    policy = BoxPolicy() if permits else BoxPolicy(platform_reads=frozenset(), platform_actions=frozenset(), app_data=False, app_action=False)
+    decision = decide(policy=policy, consent=manifest(tier), need=need)
+    required = "observe" if need == Need.APP_DATA else "operate"
+    expected = permits and (need == Need.PLATFORM_READ("status.get") or tier == "operate" or tier == required)
+    assert decision.allowed is expected
+    if not expected:
+        assert decision.reason and decision.remedy
+
+
+@pytest.mark.parametrize("manifest_tier,box_tier", [(None, "observe"), ("observe", "operate"), ("operate", "observe")])
+def test_union_of_manifest_and_box_entries(paths, manifest_tier, box_tier):
+    BoxConsent.add(paths, "shop", "optimus", box_tier, "root consent")
+    box = BoxConsent.load(paths)
+    assert decide(box=box, consent=manifest(manifest_tier), need=Need.APP_DATA).allowed
+    assert decide(box=box, consent=manifest(manifest_tier)).allowed is ("operate" in (manifest_tier, box_tier))
+    assert not decide(box=box, project="elsewhere").allowed
+    assert not decide(box=box, plugin="another").allowed
+
+
+def test_root_wildcard_entry_grants_operate_everywhere(paths):
+    BoxConsent.add(paths, "*", "optimus", "operate", "root wildcard")
+    BoxConsent.add(paths, "shop", "optimus", "observe", "project observation")
+    for project in ("shop", "new-project"):
+        assert decide(box=BoxConsent.load(paths), project=project).allowed
+        assert decide(box=BoxConsent.load(paths), project=project, need=Need.PLATFORM_ACTION("project.pause")).allowed
+    assert BoxConsent.entries_naming_plugin(paths, "optimus") == ["*", "shop"]
+    assert not decide(box=BoxConsent.load(paths), plugin="another").allowed
+
+
+def test_manifest_wildcard_observe_applies_to_any_plugin():
+    consent = parse_project_consent({"allow": {"*": "observe", "optimus": "operate"}})
+    assert decide(consent=consent, plugin="later", need=Need.APP_DATA).allowed
+    assert not decide(consent=consent, plugin="later").allowed
+    assert decide(consent=consent).allowed
+
+
+@pytest.mark.parametrize("op", ACTION_TIERS)
+def test_platform_actions_off_without_operate_on_with_operate(op):
+    need = Need.PLATFORM_ACTION(op)
+    assert not decide(need=need).allowed
+    assert not decide(need=need, consent=manifest("observe")).allowed
+    assert decide(need=need, consent=manifest("operate")).allowed
+
+
+def test_policy_is_a_ceiling_consent_cannot_exceed(paths):
+    BoxConsent.add(paths, "*", "optimus", "operate", "root")
+    policy = replace(BoxPolicy(), platform_actions=frozenset(), platform_reads=frozenset())
+    for need in (Need.PLATFORM_READ("status.get"), Need.PLATFORM_ACTION("project.pause")):
+        result = decide(policy=policy, box=BoxConsent.load(paths), consent=manifest("operate"), need=need)
+        assert not result.allowed and "policy" in result.reason.lower()
+
+
+@pytest.mark.parametrize("op", ["security.summary", "security.project", "supply_chain.summary", "supply_chain.project", "sessions.end", "security_view"])
+def test_security_view_never_from_consent(paths, op):
+    BoxConsent.add(paths, "*", "optimus", "operate", "root")
+    for need in (Need.PLATFORM_READ(op), Need.PLATFORM_ACTION(op)):
+        result = decide(box=BoxConsent.load(paths), consent=manifest("operate"), need=need)
+        assert not result.allowed
+        assert "root" in result.remedy.lower()
+
+
+def test_refusal_remedy_names_manifest_line():
+    result = decide()
+    assert "Project shop does not allow plugin optimus to operate" in result.reason
+    assert "plugins: allow: {optimus: operate}" in result.remedy
+    assert "deploy shop" in result.remedy
+    assert "sudo boxmunge-server plugin access add shop optimus operate" in result.remedy
+    assert "optimus: observe" in decide(need=Need.APP_DATA).remedy
+
+
+def test_resolve_reads_no_files(monkeypatch):
+    def denied(*args, **kwargs):
+        raise AssertionError("resolve must use only supplied values")
+    monkeypatch.setattr(os, "open", denied)
+    assert decide(consent=manifest("operate")).allowed
+
+
+def test_need_rejects_unknown_variants():
+    with pytest.raises(ValueError):
+        Need("unknown")
+    with pytest.raises(ValueError):
+        Need("platform_read")
+    with pytest.raises(ValueError):
+        Need("app_data", "security.summary")
+
+
+def write_consent(paths, doc):
+    file = paths.config / "plugin-access.yml"
+    file.write_text(yaml.safe_dump(doc))
+    file.chmod(0o644)
+    return file
+
+
+def document(tier="observe", origin="root"):
+    return {"version": 1, "entries": {"shop": {"optimus": {"tier": tier, "origin": origin}}}}
+
+
+def test_box_consent_roundtrip_and_modes(paths):
+    assert BoxConsent.load(paths).entries == {}
+    BoxConsent.add(paths, "shop", "optimus", "observe", "migrated from 0.13.0")
+    box = BoxConsent.load(paths)
+    assert box.entries["shop"]["optimus"].tier == "observe"
+    assert box.entries["shop"]["optimus"].origin == "migrated from 0.13.0"
+    file = paths.config / "plugin-access.yml"
+    assert file.stat().st_uid == os.getuid()
+    assert file.stat().st_mode & 0o777 == 0o644
+    lock = paths.config / "ui-state" / "plugin-access.lock"
+    assert lock.stat().st_uid == os.getuid() and lock.stat().st_mode & 0o777 == 0o600
+    assert lock.parent.stat().st_mode & 0o777 == 0o700
+    BoxConsent.add(paths, "shop", "optimus", "operate", "root changed it")
+    assert decide(box=BoxConsent.load(paths)).allowed
+    with pytest.raises(TypeError):
+        box.entries["shop"]["later"] = box.entries["shop"]["optimus"]
+
+
+def test_clear_project_removes_all_entries_for_project(paths):
+    for project, plugin in (("shop", "optimus"), ("shop", "another"), ("blog", "optimus"), ("*", "optimus")):
+        BoxConsent.add(paths, project, plugin, "operate", "root")
+    BoxConsent.clear_project(paths, "shop")
+    BoxConsent.clear_project(paths, "shop")
+    assert BoxConsent.entries_naming_plugin(paths, "optimus") == ["*", "blog"]
+    assert BoxConsent.entries_naming_plugin(paths, "another") == []
+    BoxConsent.remove(paths, "blog", "optimus")
+    BoxConsent.remove(paths, "blog", "optimus")
+    assert set(BoxConsent.load(paths).entries) == {"*"}
+    BoxConsent.clear_project(paths, "*")
+    assert BoxConsent.load(paths).entries == {}
+
+
+@pytest.mark.parametrize("problem", ["symlink", "directory", "hardlink", "fifo", "owner", "mode", "oversize", "unknown", "bad_tier", "malformed", "empty"])
+def test_box_consent_file_safety(paths, monkeypatch, problem):
+    file = write_consent(paths, document())
+    if problem == "symlink":
+        file.rename(file.with_suffix(".real"))
+        file.symlink_to(file.with_suffix(".real"))
+    elif problem == "directory":
+        file.unlink()
+        file.mkdir()
+    elif problem == "hardlink":
+        os.link(file, file.with_suffix(".link"))
+    elif problem == "fifo":
+        file.unlink()
+        os.mkfifo(file)
+    elif problem == "owner":
+        actual, inode = os.fstat, file.stat().st_ino
+        def other_owner(fd):
+            st = actual(fd)
+            if st.st_ino == inode:
+                values = list(st)
+                values[4] = os.getuid() + 1
+                return os.stat_result(values)
+            return st
+        monkeypatch.setattr(os, "fstat", other_owner)
+    elif problem == "mode":
+        file.chmod(0o600)
+    elif problem == "oversize":
+        file.write_bytes(b" " * (64 * 1024 + 1))
+    elif problem == "unknown":
+        file.write_text("version: 1\nentries: {}\nallow_all: true\n")
+    elif problem == "bad_tier":
+        write_consent(paths, document("govern"))
+    elif problem == "malformed":
+        file.write_text("{broken")
+    elif problem == "empty":
+        file.write_text("")
+    with pytest.raises((ValueError, OSError)):
+        BoxConsent.load(paths)
+    with pytest.raises((ValueError, OSError)):
+        BoxConsent.add(paths, "shop", "optimus", "operate", "root")
+
+
+@pytest.mark.parametrize("doc", [
+    {}, {"version": True, "entries": {}}, {"version": 2, "entries": {}},
+    {"version": 1, "entries": []}, {"version": 1, "entries": {"../shop": {}}},
+    {"version": 1, "entries": {"shop": {"*": {"tier": "observe", "origin": "root"}}}},
+    {"version": 1, "entries": {"shop": {"optimus": "observe"}}},
+    {"version": 1, "entries": {"shop": {"optimus": {"tier": "observe", "origin": "root", "extra": True}}}},
+    document(origin=""), document(origin=False), document(tier=True),
+])
+def test_box_consent_rejects_invalid_schema(paths, doc):
+    write_consent(paths, doc)
+    with pytest.raises(ValueError):
+        BoxConsent.load(paths)
+
+
+@pytest.mark.parametrize("args", [("../shop", "optimus", "operate", "root"), ("shop", "*", "operate", "root"), ("shop", "optimus", "govern", "root"), ("shop", "optimus", "observe", "")])
+def test_add_validates_before_writing(paths, args):
+    with pytest.raises(ValueError):
+        BoxConsent.add(paths, *args)
+    assert not (paths.config / "plugin-access.yml").exists()
+
+
+@pytest.mark.parametrize("problem", ["symlink", "directory_owner", "directory_mode", "lock_symlink", "lock_owner"])
+def test_consent_lock_safety(paths, monkeypatch, problem):
+    private = paths.config / "ui-state"
+    private.mkdir(mode=0o700)
+    lock = private / "plugin-access.lock"
+    if problem == "symlink":
+        private.rename(paths.config / "real-private")
+        private.symlink_to(paths.config / "real-private", target_is_directory=True)
+    elif problem == "directory_owner":
+        monkeypatch.setattr(plugin_policy, "OWNER", os.getuid() + 1)
+    elif problem == "directory_mode":
+        private.chmod(0o755)
+    elif problem == "lock_symlink":
+        target = paths.config / "target"
+        target.write_text("unchanged")
+        lock.symlink_to(target)
+    elif problem == "lock_owner":
+        lock.touch(mode=0o600)
+        actual = os.fstat
+        inode = lock.stat().st_ino
+        def other_owner(fd):
+            st = actual(fd)
+            if st.st_ino == inode:
+                values = list(st)
+                values[4] = os.getuid() + 1
+                return os.stat_result(values)
+            return st
+        monkeypatch.setattr(os, "fstat", other_owner)
+    with pytest.raises((ValueError, OSError)):
+        BoxConsent.add(paths, "shop", "optimus", "operate", "root")
+    assert not (paths.config / "plugin-access.yml").exists()
+
+
+def test_concurrent_add_remove_under_the_lock(paths):
+    for i in range(12):
+        BoxConsent.add(paths, "shop", f"old-{i}", "observe", "root")
+    def mutate(i):
+        BoxConsent.add(paths, "shop", f"new-{i}", "operate", "root")
+        BoxConsent.remove(paths, "shop", f"old-{i}")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(mutate, range(12)))
+    assert set(BoxConsent.load(paths).entries["shop"]) == {f"new-{i}" for i in range(12)}
+
+
+def test_oversize_write_preserves_previous_file(paths):
+    BoxConsent.add(paths, "shop", "optimus", "observe", "root")
+    before = (paths.config / "plugin-access.yml").read_bytes()
+    with pytest.raises(ValueError, match="64 KiB"):
+        BoxConsent.add(paths, "shop", "another", "operate", "x" * (64 * 1024))
+    assert (paths.config / "plugin-access.yml").read_bytes() == before
