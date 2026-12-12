@@ -177,6 +177,18 @@ STEP_VERSION=0.12.9 run_step
 [[ "$(cat "$BOXMUNGE_ROOT/calls")" != *userns* ]] && pass "pre-threshold target never migrates" || fail "old target migrated"
 drop_root
 
+for target in 0.13.0-rc.1 0.13.0-rc.2+abc1234; do
+    new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+    STEP_VERSION="$target" run_step
+    [[ "$(cat "$BOXMUNGE_ROOT/calls")" == *"userns migrate --upgrade-target $target"* ]] \
+        && pass "a release candidate of 0.13.0 ($target) migrates too" || fail "candidate $target skipped migration: $(cat "$BOXMUNGE_ROOT/calls")"
+    drop_root
+done
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+STEP_VERSION=0.12.9-rc.1 run_step
+[[ "$(cat "$BOXMUNGE_ROOT/calls")" != *userns* ]] && pass "a candidate below 0.13.0 never migrates" || fail "0.12.9-rc.1 migrated"
+drop_root
+
 new_root a; bridge_server
 echo "0.12.8" > "$BOXMUNGE_ROOT/config/version"
 run_shim run 0.13.1 https://example.invalid/x breakfix

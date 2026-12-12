@@ -335,7 +335,7 @@ def test_held_projects_are_pulled_after_the_timers_and_the_marker_under_the_lock
                                               "clear_marker", "pull_left_down"]
     assert _order(rollback.rollback, wanted) == ["project_locks", "_reverse", "restore",
                                                  "clear_marker", "pull_left_down"]
-    assert _order(rollback._reverse, wanted)[-1] == "bring_up"
+    assert _order(rollback._reverse, wanted + ("_bring_up",))[-1] == "_bring_up"  # wraps bring_up (platform failures carry a remedy)
     for fn in (engine.migrate, rollback.rollback):
         locks = [w for w in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(fn))))
                  if isinstance(w, ast.With) and any(

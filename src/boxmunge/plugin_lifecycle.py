@@ -49,9 +49,12 @@ class PluginManager:
 
     def install(self, source, version, publisher, *, host=None, confirm_all=False,
                 accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None,
-                before_changes=None):
+                before_changes=None, preserve_grants=False):
         """`before_changes`, if given, runs once every check has passed and the
-        grant is confirmed, before the first registration or host change."""
+        grant is confirmed, before the first registration or host change.
+        `preserve_grants` keeps installed project tiers for starter updates;
+        the new role must still permit them. First installs use the request.
+        """
         require_stable_platform(self.paths)
         # Stored: the stable publisher pin. Verified: that pin at this version's tag.
         signer = for_version(publisher, version)
@@ -78,11 +81,14 @@ class PluginManager:
                 security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
                 override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
                 granted = request(override or block["grant"], role=block["role"])
-                if previous and not accept_requested_grant:
+                if previous and preserve_grants:
+                    # Starter updates retain the operator's installed scope under this lock.
+                    granted = registration(previous["grant"], previous.get("all"), role=block["role"])
+                elif previous and not accept_requested_grant:
                     granted = intersection(previous, granted)
                 registration(granted["grant"], granted.get("all"), role=block["role"])
                 print(f"Plugin {name}: {describe(granted)}" + ("; security_view" if security_view else ""))
-                if granted.get("all") == "operate" and not confirm_all:
+                if granted.get("all") == "operate" and not confirm_all and not (previous and preserve_grants):
                     raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
                 has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
                 if has_operate and not confirm_operate and (confirm is None or not confirm("plugin install")):

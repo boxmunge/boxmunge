@@ -45,7 +45,7 @@ def send_nightly(paths):
         return
     if not os.path.lexists(paths.config / "ui.json"):
         # No UI, so no approvals: touch nothing. A UI-less box's ui-state
-        # stays empty, which the 0.12.8 migration rollback relies on.
+        # stays empty, which the 0.12.9 migration rollback relies on.
         return
     from boxmunge.notify import notify
     from boxmunge.api.audit import AuditLog, audit_record
