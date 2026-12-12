@@ -293,3 +293,14 @@ class TestNewUpgradeNote:
         with pytest.raises(NotesError, match="cannot write .*No space left"):
             new_note.add_note(notes, SHIPPED, _args("pin", "0.12.2"))
         assert sorted(p.name for p in notes.iterdir()) == ["0.11.8.json"]
+
+
+def test_dashboard_candidate_grant_note():
+    release = load_release_dir(REPO / "upgrade-notes" / "0.13.0")
+    note = next((e for e in release.entries if e.id == "0.13.0-dashboard-operate-grant"), None)
+    assert note is not None
+    assert (note.scope, note.when, note.kind) == ("box", "after", "fact")
+    assert "release candidates" in note.change
+    assert "shop" in note.change
+    assert "if you did not choose" in note.change
+    assert "sudo boxmunge-server plugin grants dashboard --observe all" in note.change

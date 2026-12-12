@@ -558,7 +558,8 @@ are durable before an approval becomes usable. Only high-risk approvals enter
 that normal nightly digest; there is no per-action push or phone approval step.
 
 `plugin install` verifies a signed OCI image against the explicitly chosen
-publisher. Its closed manifest asks for project-specific observe/operate tiers:
+publisher. The published starter asks only for `observe: all`, with no operate
+access or operate confirmation on first install:
 
 ```yaml
 schema_version: 3
@@ -569,7 +570,6 @@ plugin:
   role: ui
   routes: {host: ui}
   grant:
-    operate: [shop]
     observe: all
 services:
   ui: {port: 8000, internal: true}
@@ -609,6 +609,17 @@ are no longer accepted.
 Take operate only where the plugin actually runs actions. The operator can
 replace a request with `plugin install ... --operate shop --observe all`, or set
 it later with `plugin grants dashboard --operate shop --observe all`.
+For a starter enabled with `ui enable`, grant a chosen project deliberately over SSH:
+
+```sh
+sudo boxmunge-server plugin grants dashboard --operate PROJECT --observe all
+```
+
+Replace `PROJECT` with the project name. This command replaces the installed
+grant; include every project that should retain operate access. `ui enable`
+accepts no `--operate` flag; use the existing `plugin install` override above
+if operate is needed during a manual first install.
+
 Any operate install prints the complete grant and asks for confirmation; `--yes`
 confirms unattended use. `operate: all` also requires `--confirm-all-projects`.
 An observe default alone needs no operate confirmation.
@@ -619,6 +630,13 @@ kept grant and the new request. Named entries resolve against the other side's
 narrows operate entries to observe. Widening requires `--accept-requested-grant`
 and the normal operate/all confirmations. Explicit install overrides also obey
 that update rule. `plugin grants` is the operator's explicit grant change.
+
+`ui enable` starter updates never change the grant. Updates and retries preserve
+the installed project grants exactly, including grants from an earlier release
+candidate. They do not add operate access or remove an existing operate grant. Existing operate grants
+still require confirmation when reinstalling; existing fleet operate access
+keeps its prior all-project confirmation. An ordinary manual `plugin install`
+uses the intersection rule above; use `ui enable` to retain starter grants.
 
 Root registrations contain `grant: {shop: operate}` plus optional `all: observe`;
 the default is a separate field so a project literally named `all` remains

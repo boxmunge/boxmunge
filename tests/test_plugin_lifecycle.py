@@ -93,6 +93,26 @@ def test_install_grant_change_remove_and_heal(manager):
         "provision", "activate", "refresh", "remove"]
 
 
+def test_preserve_grants_uses_installed_scope_not_new_manifest(manager):
+    before = install(manager, operate=["shop"], observe="all")
+    manager.backend.block["grant"] = {"observe": "all"}
+    after = install(manager, preserve_grants=True)
+    assert after["grant"] == before["grant"] == {"shop": "operate"}
+    assert after["all"] == before["all"] == "observe"
+
+
+def test_preserve_grants_on_first_install_uses_manifest(manager):
+    manager.backend.block["grant"] = {"observe": "all"}
+    assert install(manager, preserve_grants=True)["grant"] == {}
+
+
+def test_preserve_grants_still_refuses_operate_for_assistant(manager):
+    install(manager)
+    manager.backend.block.update(role="assistant", grant={"observe": "all"})
+    with pytest.raises(ValueError, match="Assistant plugins may hold observe only"):
+        install(manager, preserve_grants=True)
+
+
 def test_registered_namespace_project_cannot_be_installed_as_a_plugin(manager, paths, monkeypatch):
     name = "boxmunge-web"
     (paths.state / "projects.txt").write_text(name + "\n")

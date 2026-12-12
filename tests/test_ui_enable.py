@@ -568,3 +568,123 @@ def test_messages_that_embed_a_sentence_have_one_full_stop(box, published, monke
     with pytest.raises(StateError) as dns:
         ui_enable._dns(box, HOST)
     assert "stopped at DNS: auth.example.com: no address. " in str(dns.value) and ".." not in str(dns.value)
+
+
+@pytest.mark.parametrize("configured", [False, True])
+@pytest.mark.parametrize("use_published_manifest", [False, True])
+def test_observe_only_starter_needs_no_confirmation_and_prints_grant_hint(
+        box, published, monkeypatch, capsys, configured, use_published_manifest):
+    import yaml
+    manifest = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
+    published[0].block = yaml.safe_load(manifest.read_text())["plugin"]
+    if not use_published_manifest:
+        published[0].block["grant"] = {"observe": "all"}
+    if configured:
+        ui_config.setup(box, HOST)
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm",
+                        lambda *a, **kw: pytest.fail("observe-only install must not prompt"))
+    ui_cmd.run(["enable", HOST], box)
+    entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
+    assert entry["grant"] == {} and entry["all"] == "observe"
+    hint = "sudo boxmunge-server plugin grants dashboard --operate <project> --observe all"
+    assert hint in capsys.readouterr().out
+    ui_cmd.run(["enable", HOST], box)
+    assert hint in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("granted", [
+    {"operate": ["shop"], "observe": "all"},
+    {"observe": ["blog"]},
+    {"operate": ["chosen-project"]},
+    {"operate": "all", "observe": ["blog"]},
+])
+def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, capsys, granted):
+    from dataclasses import replace
+    if granted.get("operate") == "all":
+        published[0].block["grant"] = {"observe": "all"}
+        ui_cmd.run(["enable", HOST], box)
+        manager = PluginManager(box, published[0], store=PluginStore(box, owner=os.getuid()))
+        manager.grants("dashboard", operate="all", observe=["blog"], confirm_all=True)
+    else:
+        published[0].block["grant"] = granted
+        ui_cmd.run(["enable", HOST], box)
+    store = PluginStore(box, owner=os.getuid())
+    before = store.entries()["dashboard"]
+    monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
+    published[0].block["grant"] = {"observe": "all"}
+    capsys.readouterr()
+    ui_cmd.run(["enable", HOST], box)
+    after = store.entries()["dashboard"]
+    assert after["grant"] == before["grant"]
+    assert after.get("all") == before.get("all")
+    assert after["release"]["version"] == "1.2.4"
+
+
+@pytest.mark.parametrize("mode", ["fresh", "update", "rerun", "retry"])
+@pytest.mark.parametrize("project_exists", [False, True])
+def test_starter_dangling_operate_notice(box, published, monkeypatch, capsys, mode, project_exists):
+    from dataclasses import replace
+    from boxmunge.project_registry import add_project
+    if project_exists:
+        add_project("shop", box)
+        add_project("warehouse", box)
+    published[0].block["grant"] = {"operate": ["warehouse", "shop"], "observe": "all"}
+    if mode != "fresh":
+        ui_cmd.run(["enable", HOST], box)
+        if mode == "update":
+            monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
+        if mode == "retry":
+            store = PluginStore(box, owner=os.getuid())
+            entries = store.entries()
+            entries["dashboard"]["phase"] = "failed"
+            store.write(entries)
+        published[0].block["grant"] = {"observe": "all"}
+    capsys.readouterr()
+    ui_cmd.run(["enable", HOST], box)
+    output = capsys.readouterr().out
+    notice = ("Plugin dashboard keeps operate on `shop`, `warehouse`, which are not projects on this box. "
+              "Projects created later with those names would get operate; to remove it run "
+              "`sudo boxmunge-server plugin grants dashboard --observe all`.")
+    assert output.count(notice) == (0 if project_exists else 1)
+    if project_exists:
+        assert "not a project on this box" not in output
+        assert "not projects on this box" not in output
+
+
+@pytest.mark.parametrize("mode", ["update", "retry"])
+@pytest.mark.parametrize("terminal", [False, True])
+def test_retained_operate_named_before_confirm(box, published, monkeypatch, capsys, mode, terminal):
+    from dataclasses import replace
+    published[0].block["grant"] = {"operate": ["shop"], "observe": "all"}
+    ui_cmd.run(["enable", HOST], box)
+    store = PluginStore(box, owner=os.getuid())
+    if mode == "update":
+        monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
+    else:
+        entries = store.entries()
+        entries["dashboard"]["phase"] = "failed"
+        store.write(entries)
+    before = store.entries()
+    published[0].block["grant"] = {"observe": "all"}
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", REAL_CONFIRM)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: terminal))
+    capsys.readouterr()
+    seen = []
+    def answer(prompt):
+        seen.append(capsys.readouterr().out)
+        return "y"
+    monkeypatch.setattr("builtins.input", answer)
+    if terminal:
+        ui_cmd.run(["enable", HOST], box)
+        output = seen[0]
+    else:
+        with pytest.raises(StateError, match="not confirmed"):
+            ui_cmd.run(["enable", HOST], box)
+        captured = capsys.readouterr()
+        output = captured.out
+        assert "needs a terminal to confirm keeping the retained operate grant" in captured.err
+        assert "ssh -t" in captured.err
+        assert "sudo boxmunge-server plugin grants dashboard --observe all" in captured.err
+        assert "--yes" not in captured.err
+        assert store.entries() == before
+    assert "Keeping the dashboard's existing grant: shop: operate; all other projects: observe." in output

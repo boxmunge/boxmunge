@@ -5,7 +5,6 @@ plugin:
   api: '>=1.0,<2.0'
   role: ui
   grant:
-    operate: [shop]
     observe: all
   routes:
     host: ui
