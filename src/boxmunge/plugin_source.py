@@ -80,6 +80,31 @@ def _relative(value: str) -> str:
     return str(path)
 
 
+def check_dockerfile(tree: Path, value: str) -> None:
+    """The Dockerfile is a regular file reached through real directories only:
+    each path component is opened relative to its parent with no link following."""
+    parts = PurePosixPath(_relative(value)).parts
+    if not parts or '' in value.split('/'):
+        raise ValueError('Plugin source Dockerfile path must name a file inside the source tree.')
+    flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0)
+    fd = os.open(tree, flags | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in parts[:-1]:
+            nxt = os.open(part, flags | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        leaf = os.open(parts[-1], flags | os.O_NOFOLLOW, dir_fd=fd)
+        try:
+            if not stat.S_ISREG(os.fstat(leaf).st_mode):
+                raise ValueError('Plugin source Dockerfile must be a regular file.')
+        finally:
+            os.close(leaf)
+    except OSError as exc:
+        raise ValueError(f'Plugin source Dockerfile {value!r} is not a regular file reachable without links: {exc.strerror}.') from exc
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def _staging():
     # Only the child is deploy-owned; deploy cannot replace its parent's name.
@@ -219,9 +244,7 @@ def _manifest(tree: Path, plugin_name):
     block = release_manifest(manifest)
     if plugin_name is not None and block['name'] != plugin_name:
         raise ValueError('Plugin source manifest name differs from the installed plugin name.')
-    dockerfile = _relative(block.get('source', {}).get('dockerfile', 'Dockerfile'))
-    fd = open_regular_nofollow(tree / dockerfile, os.O_RDONLY)
-    os.close(fd)
+    check_dockerfile(tree, block.get('source', {}).get('dockerfile', 'Dockerfile'))
     return manifest, block
 
 
@@ -300,6 +323,7 @@ def _pinned_contexts(paths, name, tree, build):
 def _build(paths, name, tree, manifest):
     from boxmunge import project_builder
     dockerfile = manifest['plugin'].get('source', {}).get('dockerfile', 'Dockerfile')
+    check_dockerfile(tree, dockerfile)
     build = {'context': '.', 'dockerfile': dockerfile}
     network = manifest.get('build', {}).get('network', 'default')
     contexts, args = _pinned_contexts(paths, name, tree, build)

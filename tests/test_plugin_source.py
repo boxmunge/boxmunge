@@ -517,3 +517,37 @@ def test_source_data_backup_dispatch_has_no_publisher_pin(paths, source_entry, m
     result = backup_cmd.snapshot_locked('dashboard', paths, signer=SimpleNamespace(require=lambda: None))
     assert result.rc == 0
     assert seen[0]['plugin_publisher'] == {'kind': 'source', 'source': 'ssh://git@example.com/repo', 'path': 'plugin'}
+
+
+def test_dockerfile_nested_regular_file_accepted(tmp_path):
+    from boxmunge import plugin_source as source
+    (tmp_path / 'docker').mkdir()
+    (tmp_path / 'docker' / 'Dockerfile').write_text('FROM scratch\n')
+    source.check_dockerfile(tmp_path, 'docker/Dockerfile')
+
+
+@pytest.mark.parametrize('layout', ['symlinked-file', 'symlinked-directory', 'directory', 'missing', 'empty-segment', 'trailing-slash'])
+def test_dockerfile_confinement_at_build_time(tmp_path, layout):
+    from boxmunge import plugin_source as source
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'Dockerfile').write_text('FROM scratch\n')
+    tree = tmp_path / 'tree'
+    tree.mkdir()
+    value = 'Dockerfile'
+    if layout == 'symlinked-file':
+        (tree / 'Dockerfile').symlink_to(outside / 'Dockerfile')
+    elif layout == 'symlinked-directory':
+        (tree / 'docker').symlink_to(outside, target_is_directory=True)
+        value = 'docker/Dockerfile'
+    elif layout == 'directory':
+        (tree / 'Dockerfile').mkdir()
+    elif layout == 'empty-segment':
+        (tree / 'a').mkdir()
+        (tree / 'a' / 'Dockerfile').write_text('FROM scratch\n')
+        value = 'a//Dockerfile'
+    elif layout == 'trailing-slash':
+        (tree / 'Dockerfile').write_text('FROM scratch\n')
+        value = 'Dockerfile/'
+    with pytest.raises(ValueError, match='Dockerfile'):
+        source.check_dockerfile(tree, value)
