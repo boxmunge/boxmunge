@@ -18,6 +18,7 @@ from boxmunge.data_helper import helper_argv, helper_output, run_helper, volume
 from boxmunge.docker_run import DockerError, docker_env, run
 from boxmunge.bounded_run import run_bounded
 from boxmunge.paths import validate_project_name
+from boxmunge.plugin_manifest import validate_release
 
 DEFAULT_LIMIT = 256 * 1024 * 1024
 FILE_LIMIT = 100_000
@@ -48,9 +49,18 @@ def name(project):
     return f"boxmunge-plugin-{project}-data"
 
 
+def identity(release):
+    """Bind data to a registry publisher or a stable source location."""
+    validate_release(release)
+    if release.get("kind", "registry") == "source":
+        return {"kind": "source", "source": release["source"], "path": release["path"]}
+    return release["publisher"]
+
+
 def _labels(project, publisher):
     pin = hashlib.sha256(json.dumps(publisher, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return {_LABEL: project, _LABEL + ".publisher": pin, _LABEL + ".version": "1"}
+    binding = ".source" if publisher.get("kind") == "source" else ".publisher"
+    return {_LABEL: project, _LABEL + binding: pin, _LABEL + ".version": "1"}
 
 
 def _docker(*args):
@@ -72,13 +82,13 @@ def inspect(project, publisher, *, create=False):
     if (not isinstance(docs, list) or len(docs) != 1 or not isinstance(docs[0], dict)
             or docs[0].get("Name") != target or docs[0].get("Driver") != "local" or docs[0].get("Options")
             or any((docs[0].get("Labels") or {}).get(key) != value for key, value in _labels(project, publisher).items())):
-        raise ValueError(f"Plugin {project} data volume does not match its publisher and local storage. Inspect it over SSH; retained data was left untouched. "
-                         f"After inspection, remove retained data explicitly with docker volume rm {target} before installing another publisher.")
+        raise ValueError(f"Plugin {project} data volume does not match its publisher or source identity and local storage. Inspect it over SSH; retained data was left untouched. "
+                         f"After inspection, remove retained data explicitly with docker volume rm {target} before installing another source.")
     return target
 
 
 def ensure(project, entry):
-    target = inspect(project, entry["release"]["publisher"], create=True)
+    target = inspect(project, identity(entry["release"]), create=True)
     uid = entry["uid"]
     if type(uid) is not int or not 62000 <= uid < 62128:
         raise ValueError("Plugin data needs its allocated container UID.")
@@ -115,10 +125,10 @@ def _track(project, entry, *, fresh=False, paths=None):
     uid = entry["uid"]
     if type(uid) is not int or not 62000 <= uid < 62128:
         raise ValueError("Plugin data needs its allocated container UID.")
-    identity = (uid, json.dumps(entry["release"]["publisher"], sort_keys=True))
+    binding = (uid, json.dumps(identity(entry["release"]), sort_keys=True))
     with _changed:
         current = _watched.get(project)
-        if (current is None or current[0] != identity
+        if (current is None or current[0] != binding
                 or (paths is not None and current[4] is not None and paths.config != current[4].config)):
             # A UID has one active plugin; bound even stale registrations to 128.
             for old, record in list(_watched.items()):
@@ -126,7 +136,7 @@ def _track(project, entry, *, fresh=False, paths=None):
                     _watched.pop(old)
                     _cache.pop(old, None)
             # Last refresh failure is scoped to this registration generation.
-            current = [identity, copy.deepcopy(entry), object(), time.monotonic() + (REFRESH_SECONDS if fresh else 0), paths, None]
+            current = [binding, copy.deepcopy(entry), object(), time.monotonic() + (REFRESH_SECONDS if fresh else 0), paths, None]
             _watched[project] = current
             _cache.pop(project, None)
             _changed.notify_all()
@@ -190,7 +200,7 @@ def _reconcile(project, token):
         raise ValueError(f"Cannot verify active plugin storage registration: {exc}") from exc
     if (grant is not None and grant.phase == "active" and grant.data_limit_bytes is not None
             and grant.uid == entry["uid"] and isinstance(grant.release, dict)
-            and grant.release.get("publisher") == entry["release"]["publisher"]):
+            and identity(grant.release) == identity(entry["release"])):
         return True
     with _changed:
         # An older read must never discard a newer registration generation.
@@ -211,7 +221,7 @@ def _refresh(project, entry, token):
                 return None
         if not _reconcile(project, token):
             return None
-        target = inspect(project, entry["release"]["publisher"])
+        target = inspect(project, identity(entry["release"]))
         # Count entries, not newline-delimited names: hostile filenames cannot
         # hide files. Hard-linked names count separately, conservatively.
         script = ("du -sk /data && counts=$(find /data -xdev -exec sh -c "
@@ -292,7 +302,7 @@ def require_room(project, entry, *, fresh=False, paths=None):
 
 
 def purge(project, entry):
-    target = inspect(project, entry["release"]["publisher"])
+    target = inspect(project, identity(entry["release"]))
     _docker("volume", "rm", target)
     invalidate(project)
 

@@ -51,6 +51,10 @@ def _sites(helpers: set[str], *, read_only: bool = False) -> set[Site]:
 
 # Readers whose refusals are tested somewhere other than a row above.
 ELSEWHERE: dict[Site, str] = {
+    ("plugin_source.py", "_manifest"): "test_plugin_source.py (bounded manifest in root-held snapshot)",
+    ("plugin_source.py", "build_source"): "test_plugin_source.py (root-held rate stamp; symlink/FIFO/oversize refused)",
+    ("plugin_source.py", "_build"): "test_plugin_source.py (bounded image ID in root-held builder output)",
+    ("plugin_artifact.py", "runtime_image"): "test_plugin_source.py (bounded config from root-held image export)",
     ("api/appearance.py", "theme_ids"): "test_appearance.py (checked bundled token source; symlink/FIFO refused)",
     ("root_record.py", "read_json"): "test_host_patching.py, test_regen_pending.py",
     ("host_patching.py", "reboot_time"): "test_host_patching.py",

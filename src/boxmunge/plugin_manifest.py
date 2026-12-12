@@ -68,13 +68,49 @@ def problems(manifest):
 
 
 def release_manifest(manifest):
-    check_fields(manifest, "", {"project", "plugin"}, {"schema_version", "services"})
+    check_fields(manifest, "", {"project", "plugin"}, {"schema_version", "services", "build"})
+    if "build" in manifest:
+        check_fields(manifest["build"], "build", set(), {"network"})
+        if manifest["build"].get("network", "default") not in ("default", "none"):
+            raise ValueError("Plugin build.network must be default or none.")
     block = validate(manifest.get("plugin"), schema_version=manifest.get("schema_version", 3))
     if manifest.get("project") != block["name"]:
         raise ValueError("Plugin name differs from its project. Ask its publisher to fix the release manifest.")
     if "services" in manifest and manifest["services"] != {"ui": {"port": 8000, "internal": True}}:
         raise ValueError("Plugin service must be ui with port 8000 and internal: true. Host routing is managed by the gate.")
     return {**block, "ignored_grant": "grant" in block}
+
+
+def validate_release(release):
+    """Registry records predate kind; source records carry a local image ID."""
+    if release is None:
+        return
+    if not isinstance(release, dict):
+        raise ValueError('invalid plugin release')
+    kind = release.get('kind', 'registry')
+    if kind not in ('registry', 'source'):
+        raise ValueError(f'Unknown plugin release.kind {kind!r}.')
+    if kind == 'registry':
+        return
+    fields = {'kind', 'source', 'path', 'ref', 'commit_or_sha256', 'image_id', 'version', 'previous', 'role'}
+    if set(release) != fields:
+        raise ValueError('Source plugin release must carry source, path, ref, commit_or_sha256, image_id, version, previous and role, with no publisher pin.')
+    for field in ('source', 'path', 'ref', 'commit_or_sha256', 'image_id', 'version', 'role'):
+        if not isinstance(release[field], str) or (not release[field] and field != 'ref'):
+            raise ValueError(f'Source plugin release.{field} must be a string.')
+    if not re.fullmatch(r'sha256:[0-9a-f]{64}', release['image_id']):
+        raise ValueError('Source plugin release.image_id must be a local sha256 image ID.')
+    if not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', release['commit_or_sha256']):
+        raise ValueError('Source plugin release.commit_or_sha256 must be a commit or bundle SHA256.')
+    path = PurePosixPath(release['path'])
+    if path.is_absolute() or '..' in path.parts or '\\' in release['path'] or '\x00' in release['path']:
+        raise ValueError('Source plugin release.path must stay inside the source tree.')
+    if release['role'] not in ('ui', 'assistant', 'service'):
+        raise ValueError('Source plugin release.role is invalid.')
+    if not _SEMVER.fullmatch(release['version']):
+        raise ValueError('Source plugin release.version must be semver.')
+    if release['previous'] is not None:
+        raise ValueError('Source first install requires previous: null; redeploy is not supported here.')
 
 
 if __name__ == "__main__":

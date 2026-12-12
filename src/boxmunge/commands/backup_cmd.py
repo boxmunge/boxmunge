@@ -279,9 +279,10 @@ def snapshot_locked(
         log_error("backup", f"Backup not taken: {e}", paths, project=project_name)
         return _failed(f"Snapshot not taken (nothing was dumped): {e}", e.signer)
 
+    from boxmunge.plugin_storage import identity as plugin_storage_identity
     return _run_backup_inner(
         project_name, paths, dump_command, service, kind, retention, compose_file, offline,
-        signer=signer, **({"plugin_publisher": plugin.release["publisher"]} if plugin_data else {}),
+        signer=signer, **({"plugin_publisher": plugin_storage_identity(plugin.release)} if plugin_data else {}),
     )
 
 

@@ -8,11 +8,20 @@ PLUGIN_USAGE = {
            [--auth-host auth.example.com]  # first UI setup only
            [--operate myapp,other|all] [--observe myapp,other|all]
            [--confirm-all-projects] [--security-view] [--data-limit-mib N]
+       sudo boxmunge-server plugin install --source BUNDLE_OR_GIT_URL
+           [--ref REF] [--path DIR] [--host ui.example.com] [--yes]
+           [--auth-host auth.example.com] [--security-view] [--data-limit-mib N]
        sudo boxmunge-server plugin grants NAME [--operate myapp,other|all]
            [--observe myapp,other|all] [--confirm-all-projects]
            [--security-view|--no-security-view]
        sudo boxmunge-server plugin remove NAME [--purge]
        sudo boxmunge-server plugin heal
+
+--source fetches a schema-4 plugin as deploy, snapshots it as root and builds
+it in the rootless worker. Git uses deploy's SSH keys and known_hosts. --ref and --path select a
+git ref and subdirectory. Bundles are read from inbox/ unless absolute.
+Source conflicts with --version and --publisher-*; confirm its name, role and
+host at the terminal or with --yes. build.network is default or none.
 
 Install a signed OCI image with /boxmunge/manifest.yml inside it. Publisher
 flags pin the identity you reviewed. Floating releases are refused. Set up

@@ -64,3 +64,57 @@ def inspect(source, version, publisher):
     finally:
         if created:
             docker("rm", "-f", "-v", name)
+
+
+def runtime_image(image_id, root):
+    """Load the built filesystem with no image-declared anonymous volumes.
+
+    Layers and entrypoint stay unchanged. Compose fixes USER; clearing Volumes
+    here prevents Docker from making mounts the runtime template never named.
+    """
+    import hashlib
+    import json
+
+    from boxmunge.build_local_images import export
+    from boxmunge.docker_run import run
+    from boxmunge.fs_nofollow import read_bytes_nofollow
+    from boxmunge.fs_tree import mkdir_nofollow, rmtree_nofollow
+
+    mkdir_nofollow(root, 0o700)
+    try:
+        layout = root / 'layout'
+        reference = export(image_id, layout)
+        blobs = layout / 'blobs' / 'sha256'
+        manifest = json.loads(read_bytes_nofollow(blobs / reference.rsplit('@sha256:', 1)[1], limit=4 * 1024**2))
+        config_id = manifest['config']['digest']
+        if config_id != image_id:
+            raise ValueError('Plugin image export changed its config ID; refusing to load it.')
+        config = json.loads(read_bytes_nofollow(blobs / config_id[7:], limit=4 * 1024**2))
+        config.setdefault('config', {}).pop('Volumes', None)
+        # Older image formats also carry the build container's configuration.
+        if isinstance(config.get('container_config'), dict):
+            config['container_config'].pop('Volumes', None)
+        raw = json.dumps(config, separators=(',', ':')).encode()
+        pinned = 'sha256:' + hashlib.sha256(raw).hexdigest()
+        config_name = pinned[7:] + '.json'
+        layers = manifest['layers']
+        names = [f'layers/{n}.tar' for n in range(len(layers))]
+        load_manifest = json.dumps([{'Config': config_name, 'RepoTags': [], 'Layers': names}]).encode()
+        archive_path = root / 'runtime.tar'
+        with tarfile.open(archive_path, 'w') as archive:
+            for name, content in ((config_name, raw), ('manifest.json', load_manifest)):
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+            for layer, name in zip(layers, names):
+                digest = layer['digest']
+                if not re.fullmatch('sha256:[0-9a-f]{64}', digest):
+                    raise ValueError('Plugin export has an invalid layer digest.')
+                archive.add(blobs / digest[7:], arcname=name, recursive=False)
+        run(['docker', 'image', 'load', '--input', str(archive_path)], capture=True, timeout=300)
+        loaded = run(['docker', 'image', 'inspect', '--format', '{{.Id}}', pinned], capture=True).stdout.strip()
+        if loaded != pinned:
+            raise ValueError('Plugin runtime image did not load under its expected local image ID.')
+        return pinned
+    finally:
+        rmtree_nofollow(root)

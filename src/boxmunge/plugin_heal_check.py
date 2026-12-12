@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """What heal checks about an installed plugin before running it again.
 
+Source releases require their recorded local image ID on the box, without a
+registry digest or publisher. Registry releases keep the checks below.
+
 Heal does not verify the signature again: it reruns the digest install
 verified. It does check that the record still describes that: a publisher
 pin that parses, an image pinned by digest in a repository that pin covers,
@@ -31,6 +34,16 @@ def record_problem(name, entry, image_present):
     release = entry.get("release") if isinstance(entry, dict) else None
     if not isinstance(release, dict):
         return f"Plugin {name} has no release record. Remove it and install it again over SSH."
+    from boxmunge.plugin_manifest import validate_release
+    try:
+        validate_release(release)
+    except ValueError as exc:
+        return f"Plugin {name}'s release record is unreadable ({exc}). Inspect plugin list over SSH."
+    if release.get("kind", "registry") == "source":
+        if not image_present(release["image_id"]):
+            return (f"Plugin {name}'s local source image {release['image_id']} is not on this box. "
+                    "Run its plugin install --source command over SSH to rebuild it.")
+        return None
     try:
         version = release["version"]
         if not isinstance(version, str) or not version:

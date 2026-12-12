@@ -47,7 +47,7 @@ class PluginManager:
         self.store = store or PluginStore(paths)
         self.audit = AuditLog(paths.audit_log, create=False)
 
-    def install(self, source, version, publisher, *, host=None, confirm_all=False,
+    def install(self, source, version=None, publisher=None, *, host=None, confirm_all=False,
                 accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None,
                 before_changes=None, preserve_grants=False):
         """`before_changes`, if given, runs once every check has passed and the
@@ -57,7 +57,8 @@ class PluginManager:
         """
         require_stable_platform(self.paths)
         # Stored: the stable publisher pin. Verified: that pin at this version's tag.
-        signer = for_version(publisher, version)
+        source_kind = isinstance(source, dict)
+        signer = None if source_kind else for_version(publisher, version)
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
@@ -65,7 +66,13 @@ class PluginManager:
             try:
                 self.store.initialize()
                 entries = self.store.entries()
-                artifact = self.backend.artifact(source, version, signer)
+                if source_kind:
+                    from boxmunge.plugin_source import build_source
+                    built = build_source(self.paths, None, source)
+                    artifact = {"manifest": built.manifest, "image": built.image_id}
+                    version = built.version
+                else:
+                    artifact = self.backend.artifact(source, version, signer)
                 block = release_manifest(artifact["manifest"])
                 if block["ignored_grant"]:
                     print("Legacy plugin.grant: access now comes from box policy and project consent.")
@@ -73,7 +80,10 @@ class PluginManager:
                 if artifact["manifest"].get("project") != name:
                     raise ValueError("Plugin name differs from its project name. Ask its publisher to fix the manifest.")
                 previous = entries.get(name)
-                if previous and previous["release"]["publisher"] != asdict(publisher):
+                kind = "source" if source_kind else "registry"
+                if previous and previous["release"].get("kind", "registry") != kind:
+                    raise ValueError("Plugin source kind differs from its registration. Remove the plugin before changing its source kind.")
+                if previous and not source_kind and previous["release"]["publisher"] != asdict(publisher):
                     raise ValueError("Plugin publisher differs from the installed pin. Remove and review the plugin before changing its publisher.")
                 from boxmunge.plugin_storage import DEFAULT_LIMIT, limit
                 data_limit_bytes = limit(data_limit_bytes if data_limit_bytes is not None else
@@ -96,6 +106,13 @@ class PluginManager:
                 if has_operate and not confirm_operate and (confirm is None or not confirm("plugin install")):
                     raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
+                if source_kind:
+                    print(f"Plugin {name}: role {block['role']}, host {ui_host}.")
+                    if not confirm_operate and (confirm is None or not confirm(f"plugin install {name} ({block['role']}, {ui_host})")):
+                        raise ValueError("Source plugin installation was not confirmed. Rerun with --yes if intended.")
+                    if previous and any(previous["release"][key] != value for key, value in
+                                        (("source", built.source), ("path", source.get("path", ".")))):
+                        raise ValueError("Plugin source URL or path differs from its registration. Remove it before changing its source.")
                 if any(record["host"] == ui_host for other, record in entries.items() if other != name):
                     raise ValueError("UI host already belongs to another plugin. Choose a different --host.")
                 from boxmunge.platform_names import locked_platform_projects, require_plugin_names
@@ -105,10 +122,15 @@ class PluginManager:
                     before_changes()
                     set_up = True
                 uid = previous["uid"] if previous else allocate_uid(entries)
+                release = ({"kind": "source", "source": built.source, "path": source.get("path", "."),
+                            "ref": built.ref, "commit_or_sha256": built.commit_or_sha256,
+                            "image_id": built.image_id, "version": built.version, "previous": None,
+                            "role": block["role"]} if source_kind else
+                           {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]})
                 with project_lock(name, self.paths):
                     entry = {"revision": generate_ulid(), **granted,
                         "host": ui_host, "uid": uid, "security_view": security_view, "phase": "installing", "data_limit_bytes": data_limit_bytes,
-                        "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
+                        "release": release}
                     with locked_platform_projects(self.paths), registry_lock(self.paths):
                         require_plugin_names(self.paths, name, installed_plugins=entries)
                         self.backend.check_provision(name, entry, artifact["manifest"])

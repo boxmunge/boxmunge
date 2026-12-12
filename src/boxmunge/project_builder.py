@@ -285,9 +285,9 @@ def _start(name: str, worker: str) -> None:
                           f"{(logs.stdout or '') + (logs.stderr or '')}{_USERNS_HINT}") from e
 
 
-def ensure(project: str) -> str:
+def ensure(project: str, *, builder: str | None = None) -> str:
     """Start the project's worker, creating or updating it as needed; returns the builder name."""
-    name, worker = builder_name(project), worker_name(project)
+    name, worker = builder or builder_name(project), worker_name(project)
     remapped, ids = _remapped(), worker_ids()
     if not remapped and (problem := step_ids_problem(ids.steps)):
         raise DockerError(f"Cannot start build worker {worker}: {problem}.")
@@ -331,14 +331,14 @@ def _stop(project: str, name: str) -> None:
 
 
 @contextmanager
-def session(project: str) -> Iterator[str]:
+def session(project: str, *, builder: str | None = None) -> Iterator[str]:
     """Start the project's builder for one build and stop it afterwards.
 
     A stopped worker holds no memory; its cache volume survives the stop, so
     the next build starts warm within seconds. Callers hold the project lock
     for the whole build, so no other build of this project shares the worker
     while it stops."""
-    name = ensure(project)
+    name = ensure(project, builder=builder) if builder is not None else ensure(project)
     try:
         yield name
     finally:
