@@ -63,3 +63,81 @@ def test_runtime_image_repack_on_docker_store(tmp_path, store):
         for image in (loaded, tag):
             if image:
                 subprocess.run(['docker', 'image', 'rm', '-f', image], capture_output=True)
+
+
+@pytest.mark.parametrize('store', ['classic', 'containerd'])
+def test_source_install_failure_after_load_cleans_resources(tmp_path, monkeypatch, store):
+    from contextlib import contextmanager
+    import copy
+    import os
+    import yaml
+
+    from boxmunge import plugin_source, project_builder
+    from boxmunge.paths import BoxPaths
+    from boxmunge.plugin_lifecycle import PluginManager
+    from boxmunge.plugin_store import PluginStore
+    from tests.test_plugin_lifecycle import Backend
+    from tests.test_plugin_source import MANIFEST
+    from tests.userns_helpers import ready_box
+
+    require_docker_store(store)
+    name = 'loadfail' + uuid.uuid4().hex[:12]
+    paths = BoxPaths(root=tmp_path / 'box')
+    for directory in (paths.config, paths.logs, paths.upgrade_root):
+        directory.mkdir(parents=True, exist_ok=True)
+    ready_box(paths, monkeypatch)
+    paths.audit_log.touch()
+    tree = tmp_path / 'source'
+    tree.mkdir()
+    manifest = copy.deepcopy(MANIFEST)
+    manifest['project'] = manifest['plugin']['name'] = name
+    (tree / 'manifest.yml').write_text(yaml.safe_dump(manifest))
+    (tree / 'sentinel').write_text(name)
+    (tree / 'Dockerfile').write_text(
+        'FROM scratch\nCOPY sentinel /sentinel\nVOLUME /surprise\nENTRYPOINT ["/sentinel"]\n')
+    # Use the matrix daemon's builder; fetch and host setup stay local to this test.
+    @contextmanager
+    def session(*args, **kwargs):
+        yield 'default'
+    monkeypatch.setattr(project_builder, 'session', session)
+    monkeypatch.setattr(plugin_source, 'STAGING_ROOT', tmp_path)
+    monkeypatch.setattr(plugin_source, '_fetch', lambda *a: (tree, 'bundle.tar.gz', '', 'b' * 64))
+    monkeypatch.setattr(plugin_source, '_pinned_contexts', lambda *a: ([], {}))
+    loaded, temporary_tags = [], []
+    normalize = plugin_source.runtime_image
+    def runtime(*args, **kwargs):
+        image = normalize(*args, **kwargs)
+        loaded.append(image)
+        temporary_tags.extend(kwargs['resources'].tags)
+        return image
+    monkeypatch.setattr(plugin_source, 'runtime_image', runtime)
+    def docker(*args):
+        return subprocess.run(['docker', *args], capture_output=True, text=True,
+                              check=True, timeout=120).stdout.strip()
+    backend = Backend()
+    def fail_preflight(host):
+        assert loaded  # docker image load and retention creation have completed.
+        assert docker('ps', '-a', '--filter', f'name=boxmunge-plugin-keep-{name}-', '--quiet')
+        raise ValueError('injected failure after load')
+    backend.preflight = fail_preflight
+    manager = PluginManager(paths, backend, store=PluginStore(paths, owner=os.getuid()))
+    try:
+        with pytest.raises(ValueError, match='injected failure after load'):
+            manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
+        assert loaded and temporary_tags
+        assert not manager.store.entries()
+        assert not docker('image', 'ls', '-a', '--filter', f'label=boxmunge.plugin={name}', '--quiet')
+        assert not docker('image', 'ls', '-a', '--filter', f'reference=boxmunge-plugin/{name}:*', '--quiet')
+        assert not docker('ps', '-a', '--filter', f'name=boxmunge-plugin-keep-{name}-', '--quiet')
+        images = docker('image', 'ls', '-a', '--no-trunc', '--quiet').splitlines()
+        assert all(image not in images for image in loaded)
+        for tag in temporary_tags:
+            assert not docker('image', 'ls', '-a', '--filter', f'reference={tag}', '--quiet')
+    finally:
+        # Keep a failing assertion from leaving resources on the shared matrix daemon.
+        containers = docker('ps', '-a', '--filter', f'name=boxmunge-plugin-keep-{name}-', '--quiet').split()
+        if containers:
+            docker('rm', '-fv', *containers)
+        images = docker('image', 'ls', '-a', '--filter', f'label=boxmunge.plugin={name}', '--quiet').split()
+        if images:
+            docker('image', 'rm', '-f', *images)

@@ -68,6 +68,30 @@ class PluginManager:
         # Stored: the stable publisher pin. Verified: that pin at this version's tag.
         signer = None if source_kind else for_version(publisher, version)
         metadata = {"source": source, "version": version, "host": host}
+
+        def approve_grant(manifest, block, previous):
+            override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
+            requested = block.get("grant")
+            if manifest.get("schema_version") == 4 and requested is None:
+                # TODO(PP-A3/A4): Remove this observe-all default when apid uses the new access layer.
+                requested = {"observe": "all"}
+            granted = request(override or requested, role=block["role"])
+            if previous and preserve_grants:
+                # Starter updates retain the operator's installed scope under this lock.
+                granted = registration(previous["grant"], previous.get("all"), role=block["role"])
+            elif previous and not accept_requested_grant:
+                granted = intersection(previous, granted)
+            registration(granted["grant"], granted.get("all"), role=block["role"])
+            view = security_view if security_view is not None else (previous or {}).get("security_view", False)
+            print(f"Plugin {block['name']}: {describe(granted)}" + ("; security_view" if view else ""))
+            if granted.get("all") == "operate" and not confirm_all and not (previous and preserve_grants):
+                raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
+            has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
+            if has_operate and not confirm_operate and (confirm is None or not confirm(
+                    "plugin install", **({"timeout": 300} if source_kind else {}))):
+                raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
+            return granted
+
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
             entries, name, published, set_up = {}, None, False, False
@@ -78,9 +102,9 @@ class PluginManager:
                 entries = self.store.entries() if os.path.lexists(self.store.path) else {}
                 if source_kind:
                     from boxmunge.plugin_source import build_source
-                    confirmed = False
+                    confirmed, source_grant = False, None
                     def confirm_source(prepared):
-                        nonlocal confirmed
+                        nonlocal confirmed, source_grant
                         validate_source({'git_url' if 'git_url' in source else 'bundle': prepared.source})
                         block = release_manifest(prepared.manifest)
                         name = block['name']
@@ -97,9 +121,10 @@ class PluginManager:
                         ui_host = validate_host(host or (previous['host'] if previous else self.backend.default_host(block)))
                         print(f"Source {prepared.source}, commit or sha256 {prepared.commit_or_sha256}. "
                               f"Plugin {name}: role {block['role']}, host {ui_host}.")
-                        if not confirm_operate and (confirm is None or not confirm('plugin install')):
+                        if not confirm_operate and (confirm is None or not confirm('plugin install', timeout=300)):
                             raise ValueError('Source plugin installation was not confirmed. Rerun with --yes if intended.')
                         confirmed = True
+                        source_grant = approve_grant(prepared.manifest, block, previous)
                     built = build_source(self.paths, None, source, confirm_source)
                     validate_source({'git_url' if 'git_url' in source else 'bundle': built.source})
                     if not confirmed:
@@ -127,24 +152,7 @@ class PluginManager:
                 if security_view is not None and type(security_view) is not bool:
                     raise ValueError("security_view must be explicitly enabled or disabled.")
                 security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
-                override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
-                requested = block.get("grant")
-                if artifact["manifest"].get("schema_version") == 4 and requested is None:
-                    # TODO(PP-A3/A4): Remove this observe-all default when apid uses the new access layer.
-                    requested = {"observe": "all"}
-                granted = request(override or requested, role=block["role"])
-                if previous and preserve_grants:
-                    # Starter updates retain the operator's installed scope under this lock.
-                    granted = registration(previous["grant"], previous.get("all"), role=block["role"])
-                elif previous and not accept_requested_grant:
-                    granted = intersection(previous, granted)
-                registration(granted["grant"], granted.get("all"), role=block["role"])
-                print(f"Plugin {name}: {describe(granted)}" + ("; security_view" if security_view else ""))
-                if granted.get("all") == "operate" and not confirm_all and not (previous and preserve_grants):
-                    raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
-                has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
-                if has_operate and not confirm_operate and (confirm is None or not confirm("plugin install")):
-                    raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
+                granted = source_grant if source_kind else approve_grant(artifact["manifest"], block, previous)
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
                 if source_kind:
                     if previous and any(previous["release"][key] != value for key, value in

@@ -53,7 +53,8 @@ def test_source_consent_precedes_build(manager, source_build, monkeypatch, capsy
     _, builds = source_build
     monkeypatch.setattr(plugin_store, 'installed', lambda p: manager.store.read() if manager.store.path.exists() else {})
     before_changes = []
-    def prompt(command):
+    def prompt(command, **kwargs):
+        assert kwargs == {'timeout': 300}
         assert not builds
         output = capsys.readouterr().out
         for value in ('bundle.tar.gz', 'b' * 64, 'dashboard', 'ui', 'ui.example.com'):
@@ -241,3 +242,91 @@ def test_failed_build_keeps_preexisting_image_tag_and_retention(paths, tree, mon
     with pytest.raises(ValueError, match='worker stop failed'):
         source._build(paths, 'dashboard', tree, MANIFEST)
     assert not any('rm' in c for c in calls)
+
+
+@pytest.mark.parametrize('timeout_at', [1, 2])
+def test_source_confirmation_timeout_releases_all_locks(manager, source_build, monkeypatch, capsys, timeout_at):
+    import fcntl
+    from boxmunge.commands.confirm import confirm
+    from boxmunge.lock_file import root_lock
+    from boxmunge.fileutil import project_lock
+    from boxmunge import plugin_store
+    _, builds = source_build
+    monkeypatch.setattr(plugin_store, 'installed', lambda p: {})
+    monkeypatch.setattr('sys.stdin', SimpleNamespace(isatty=lambda: True))
+    waits, reads = [], []
+    def answer(*args):
+        assert len(waits) < timeout_at
+        reads.append(True)
+        return 'y'
+    monkeypatch.setattr('builtins.input', answer)
+    def expired(readers, writers, errors, timeout):
+        assert timeout == 300
+        # All four locks are held while waiting, and must be released on expiry.
+        for path in (manager.paths.upgrade_lock, manager.paths.config / 'plugins.lock',
+                     manager.paths.upgrade_root / 'plugin-build.lock',
+                     manager.paths.project_lock_file('dashboard')):
+            with path.open('rb') as handle, pytest.raises(BlockingIOError):
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        waits.append(timeout)
+        return ([], [], []) if len(waits) == timeout_at else (readers, [], [])
+    monkeypatch.setattr('select.select', expired)
+    with pytest.raises(ValueError, match='not confirmed'):
+        with root_lock(manager.paths, manager.paths.upgrade_lock):
+            manager.install({'bundle': 'bundle.tar.gz'}, confirm=confirm,
+                            operate=['myapp'] if timeout_at == 2 else None)
+    assert not builds
+    assert len(waits) == timeout_at and len(reads) == timeout_at - 1
+    assert not manager.store.path.exists()
+    assert not (manager.paths.upgrade_root / 'plugin-build-dashboard.time').exists()
+    assert 'Not confirmed within 5 minutes; nothing was built.' in capsys.readouterr().out
+    for path in (manager.paths.upgrade_lock, manager.paths.config / 'plugins.lock',
+                 manager.paths.upgrade_root / 'plugin-build.lock'):
+        with path.open('rb') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with project_lock('dashboard', manager.paths):
+        pass
+
+
+def test_post_load_worker_failure_removes_image_tag_and_retention(paths, tree, monkeypatch):
+    from boxmunge import project_builder
+    from boxmunge.platform_names import plugin_image_tag, plugin_retention_name
+    calls = []
+    @contextmanager
+    def session(*a, **kw):
+        yield kw['builder']
+        raise ValueError('worker stop failed after load')
+    def run(argv, **kw):
+        calls.append(argv)
+        if 'build' in argv:
+            Path(argv[argv.index('--iidfile') + 1]).write_text(IMAGE)
+        return SimpleNamespace(stdout='', returncode=1 if 'inspect' in argv else 0)
+    monkeypatch.setattr(project_builder, 'session', session)
+    monkeypatch.setattr(source, '_pinned_contexts', lambda *a: ([], {}))
+    monkeypatch.setattr(source, 'runtime_image', lambda *a, **kw: IMAGE)
+    monkeypatch.setattr(source, 'run', run)
+    with pytest.raises(ValueError, match='after load'):
+        source._build(paths, 'dashboard', tree, MANIFEST)
+    assert ['docker', 'image', 'rm', IMAGE] in calls
+    assert ['docker', 'image', 'rm', plugin_image_tag('dashboard', IMAGE)] in calls
+    assert ['docker', 'container', 'rm', '-f', '-v', plugin_retention_name('dashboard', IMAGE)] in calls
+
+
+@pytest.mark.parametrize('accept_operate', [False, True])
+def test_source_operate_consent_also_precedes_build(manager, source_build, accept_operate):
+    _, builds = source_build
+    prompts = []
+    def prompt(command, **kwargs):
+        assert not builds
+        assert kwargs == {'timeout': 300}
+        prompts.append(command)
+        return len(prompts) == 1 or accept_operate
+    if accept_operate:
+        assert manager.install({'bundle': 'bundle.tar.gz'}, operate=['myapp'], confirm=prompt)['phase'] == 'active'
+        assert len(builds) == 1
+    else:
+        with pytest.raises(ValueError, match='not confirmed'):
+            manager.install({'bundle': 'bundle.tar.gz'}, operate=['myapp'], confirm=prompt)
+        assert not builds
+        assert not manager.store.path.exists()
+    assert len(prompts) == 2

@@ -234,7 +234,7 @@ def test_source_install_confirmation_and_failure_keeps_held_site(manager, monkey
     from boxmunge.plugin_lifecycle import InstallFailed
     monkeypatch.setattr(source, 'build_source', stub_source_artifact(source.SourceArtifact(MANIFEST, IMAGE, 'bundle.tar.gz', '', 'b' * 64, '1.2.3')))
     with pytest.raises(ValueError, match='confirmed'):
-        manager.install({'bundle': 'bundle.tar.gz'}, confirm=lambda prompt: False)
+        manager.install({'bundle': 'bundle.tar.gz'}, confirm=lambda prompt, **kw: False)
     assert not manager.store.path.exists()
     manager.backend.fail = 'activate'
     with pytest.raises(InstallFailed, match='503'):
