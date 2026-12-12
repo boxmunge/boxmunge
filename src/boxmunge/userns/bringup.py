@@ -16,6 +16,7 @@ restart-policy containers) is stopped again.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 from boxmunge import docker_containers
@@ -49,6 +50,21 @@ _STOP_TIMEOUT = 30
 
 class BringUpError(Exception):
     """One project did not come back healthy."""
+
+
+class PlatformBringUpError(DockerError):
+    """A platform stack failed, retaining its identity for recovery output."""
+
+    def __init__(self, stack: str, cause: Exception) -> None:
+        self.stack = stack
+        super().__init__(str(cause))
+
+
+def _platform_up(directory: Path, files: list[str], stack: str, *, build: bool) -> None:
+    try:
+        compose_up_platform(directory, files, stack, build=build)
+    except (ComposeError, DockerError, OSError) as e:
+        raise PlatformBringUpError(stack, e) from e
 
 
 def quiesce(inv: Inventory) -> list[str]:
@@ -191,12 +207,12 @@ def _platform(paths: BoxPaths, behind_page: list[str], journal: Journal, prefix:
         rebuild = False  # loaded from its tar
     except DockerError:
         rebuild = True
-    compose_up_platform(paths.system, ["compose.yml"], "system", build=rebuild)
+    _platform_up(paths.system, ["compose.yml"], "system", build=rebuild)
     connect(paths)
     for p in behind_page:
         if journal.items.get(f"{prefix}:{p}") != "up":
             _maintenance(paths, p)
-    compose_up_platform(paths.caddy, list(COMPOSE_FILES), "caddy", build=False)
+    _platform_up(paths.caddy, list(COMPOSE_FILES), "caddy", build=False)
     _set_aside_reserved_host_sites(paths)
     try:
         caddy_reload(paths.caddy, paths.state)

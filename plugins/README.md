@@ -28,6 +28,8 @@ Open `http://127.0.0.1:47413`. Choose **Project operations**, select `shop`,
 increment its counter, then reset it.
 Reset opens a confirmation modal and a synthetic approval popup. A fixture notice
 stays visible: this is not real authentication and changes no real app.
+The explicit controls fixture registers operate on `shop` and observe on all
+other projects; it does not take its grant from the published starter manifest.
 
 Omit `--dev-controls` and `--controls` for an observe-only preview. For the badge,
 pass `--plugin badge --port 47414` to the preview. Use the numeric loopback URL;
@@ -45,8 +47,20 @@ This builds locally. A production publisher must sign the exact image, and the
 operator must explicitly pin that publisher during `plugin install`. The
 platform supplies a read-only root filesystem, mapped UID, private API socket
 and private ingress network. It grants no app or Docker connection or secrets.
-The starter requests all projects; installation requires explicit confirmation.
-Use a project list in a custom plugin to narrow that scope.
+The published starter requests only `observe: all`, with no operate confirmation.
+Grant operations on a chosen project deliberately over SSH:
+
+```sh
+sudo boxmunge-server plugin grants dashboard --operate PROJECT --observe all
+```
+
+Replace `PROJECT` with the chosen project name. The command replaces the grant,
+so include every project that should retain operate. For a manual first install,
+`plugin install ... --operate PROJECT --observe all` supplies the existing
+install-time override and asks for operate confirmation. `ui enable` has no
+`--operate` flag. Starter updates through `ui enable` never change the grant.
+Updates preserve installed grants, including those from earlier release
+candidates. Use a project list in a custom plugin to narrow observe scope.
 
 The local build is only a build check. To distribute it, publish an explicit
 `X.Y.Z` registry tag, resolve and keylessly sign that exact image digest, and

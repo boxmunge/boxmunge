@@ -9,7 +9,6 @@ import secrets
 
 import yaml
 
-from boxmunge.config import load_config
 from boxmunge.paths import PLUGIN_PROJECT_STAGE
 from boxmunge.fs_nofollow import atomic_write_beneath
 from boxmunge.fs_walk import open_dir_path, fchown_deploy, rename_noreplace
@@ -24,6 +23,7 @@ from boxmunge.plugin_artifact import docker, inspect
 from boxmunge import gate_health
 from boxmunge.plugin_host import exact_mode, gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import generate
+from boxmunge.plugin_hostname import default_host
 from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge import ui_sites
 from boxmunge.ui_config import read
@@ -85,7 +85,7 @@ class DockerPluginBackend:
                               f"exited {result.returncode}: {stderr or '(no stderr)'}")
 
     def default_host(self, block):
-        return block["routes"]["host"] + "." + load_config(self.paths, reads=("hostname",))["hostname"]
+        return default_host(self.paths, block["routes"]["host"])
 
     def preflight(self, host):
         if host == self.auth_host:

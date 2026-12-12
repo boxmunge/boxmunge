@@ -59,7 +59,7 @@ userns_refuse_mid_migration() {
         ""|applied|committed|rolled-back) return 0 ;;
     esac
     if [[ "$state" == forward\ * && "$state" != "forward commit" && "$2" != run ]] \
-            && ! semver_lt "$1" "$FIRST_REMAP_REQUIRED"; then
+            && remap_required "$1"; then
         return 0  # the bridge resumes this migration before stash/swap
     fi
     bm_log warn upgrade "upgrade deferred: userns migration in progress" "{\"version\": \"$1\"}"
@@ -85,7 +85,14 @@ userns_run() {  # userns_run <check|migrate|rollback|commit>
         fi
     fi
     bm_log info userns "userns $1 started" "{}"
-    "$(active_venv)/bin/boxmunge-server" userns "$1"
+    local rc=0
+    "$(active_venv)/bin/boxmunge-server" userns "$1" || rc=$?
+    if [[ "$1" == rollback && "$rc" -eq 4 ]]; then
+        # userns_cmd.ROLLBACK_PROJECTS_FAILED: recovery completed. Preserve
+        # the status for the supervisor; only the listed projects need repair.
+        bm_log warn userns "userns rollback completed; some projects did not come back" "{}"
+    fi
+    return "$rc"
 }
 
 cmd_userns_migrate() {

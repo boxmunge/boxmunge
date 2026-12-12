@@ -12,7 +12,7 @@
 #   floor    <installed> is below the upgrade floor. The pre-flight must
 #            refuse and leave the box as it was. Then the box takes the way
 #            out the refusal names: `target $BRIDGE` (a stand-in bundle that
-#            ships the real $BRIDGE shim) and `clear-blocklist $NEW`.
+#            ships this tree's built shim as $BRIDGE) and `clear-blocklist $NEW`.
 #   ok|fail|rollback
 #            <installed> is at or above the floor. The old shim installs the
 #            bundle's scripts/boxmunge-upgrade over itself and runs the
@@ -29,8 +29,12 @@
 # Network, signing, pip, systemctl and the venvs are stubbed: a venv is the
 # stubs plus a `release` file naming what pip "installed" into it. pip and
 # systemctl record their calls. Each release is served from /rel/v<version>/,
-# with upgrade-notes.json (no release in it is breaking, so no readiness
-# check runs) listed in its SHA256SUMS. The systemd units live in /tmp/units:
+# with upgrade-notes.json listed in its SHA256SUMS. In floor mode $NEW is
+# breaking: shims with a readiness gate must refuse there, unblocklisted.
+# Prerequisites are omitted in that mode to exercise readiness's own floor
+# rule; the real bootstrap floor is tested separately. Other hops are
+# non-breaking, so they keep testing the apply and rollback paths.
+# The systemd units live in /tmp/units:
 # the box starts with the units of 0.12.8, this tree's minus the ones 0.13
 # added (0.13 retires none). At the floor the box is already remapped (its
 # userns journal reads forward committed), so the 0.12.8 shim's userns bridge
@@ -42,6 +46,7 @@ set -uo pipefail
 MODE="$1" OLD="$2" WAS="$3"
 NEW="$(/relvenv/bin/pip show boxmunge-server | sed -n 's/^Version: //p')"
 BRIDGE="$(/relvenv/bin/python -c 'from boxmunge.upgrade_floor import BRIDGE_RELEASE; print(BRIDGE_RELEASE)')"
+BRIDGE_SHIM=/bundle/boxmunge/scripts/boxmunge-upgrade
 NEXT=99.0.0  # a release that does not exist
 # One below the first release that migrates the Docker daemon, so `run` on a
 # box a failed hop left on the floor gets as far as the download; `run $NEXT`
@@ -54,7 +59,26 @@ st() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1"; chmod +x "$1"; }
 st /stub/bin/python3 "if [[ \"\$1 \$2\" == '-m venv' ]]; then mkdir -p \"\$3\"; cp -R /mockvenv/bin \"\$3/\"; exit 0; fi; exec $REALPY \"\$@\""
 st /stub/bin/curl 'u="${@: -1}"; cp "/rel/$(basename "$(dirname "$u")")/$(basename "$u")" "$3"'
 st /stub/bin/cosign 'exit 0'
-st /stub/bin/systemctl 'echo "$*" >> /tmp/systemctl.log'
+st /stub/bin/systemctl 'echo "$*" >> /tmp/systemctl.log
+[[ "$1" != show ]] || printf "LoadState=loaded\nResult=exit-code\n"'
+# Only the readiness unit runs here (no prerequisites in the floor bundle).
+# Like systemd, root opens its output files before running the command as deploy.
+st /stub/bin/systemd-run 'out= err= user=root
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --) shift; break ;;
+        -p) shift
+            case "$1" in
+                StandardOutput=truncate:*) out="${1#StandardOutput=truncate:}" ;;
+                StandardError=truncate:*) err="${1#StandardError=truncate:}" ;;
+                User=*) user="${1#User=}" ;;
+            esac ;;
+    esac
+    shift
+done
+[[ -z "$out" ]] || exec >"$out"
+[[ -z "$err" ]] || exec 2>"$err"
+exec runuser -u "$user" -- "$@"'
 st /stub/bin/sha256sum "if [[ \"\$1\" == -c ]]; then cat >/dev/null; exit 0; fi; exec $REALSHA \"\$@\""
 st /mockvenv/bin/pip 'echo "$0 $*" >> /tmp/pip.log
 venv="$(dirname "$0")/.."
@@ -72,6 +96,7 @@ case "$1 ${2:-}" in
     "--version "*) [[ "$rel" != '"$NEW"' ]] || exec /relvenv/bin/boxmunge-server --version
         echo "boxmunge $rel" ;;
     "upgrade --dry-run") [[ "$rel" != '"$NEW"' ]] || exec /relvenv/bin/boxmunge-server upgrade --dry-run ;;
+    "upgrade-readiness --json") [[ "$rel" != '"$NEW"' ]] || exec /relvenv/bin/boxmunge-server upgrade-readiness --json ;;
     "upgrade --apply")
         [[ ! -e /tmp/fail-apply || "$rel" != '"$NEW"' ]] || { echo "apply failed (simulated)"; exit 1; }
         [[ -e /tmp/watch-apply ]] && for c in "target '"$NEXT"'" check-probation; do
@@ -84,11 +109,10 @@ case "$1 ${2:-}" in
         tar czf "/opt/boxmunge/stashes/$n" -T /dev/null; chmod 0600 "/opt/boxmunge/stashes/$n"
         echo "Stash created: $n"
         echo "Stash digest: $(stat -c %s "/opt/boxmunge/stashes/$n") $(sha256sum "/opt/boxmunge/stashes/$n" | cut -d" " -f1)" ;;
-    # The real command answers 3 (no acknowledgement needed) on a remapped
-    # box, 0 on one with no off-site backup. Nothing else of userns may run.
-    "userns offsite-needed") grep -q "\"phase\": \"committed\"" /opt/boxmunge/upgrade-root/userns-migration.json 2>/dev/null \
-            && exit 3; exit 0 ;;
-    "userns "*) echo "shim_hop: unexpected boxmunge-server $*" >&2; exit 1 ;;
+    # The floor box has an off-site remote; the other boxes are remapped.
+    # Neither needs acknowledgement before the readiness gate can run.
+    "userns offsite-needed") exit 3 ;;
+    "userns "*) touch /tmp/userns-step-ran; echo "shim_hop: unexpected boxmunge-server $*" >&2; exit 1 ;;
     "health --json") echo "{\"healthy\": true, \"exit_code\": 0, \"checks\": [{\"name\": \"docker\", \"status\": \"ok\", \"detail\": \"\"}]}" ;;
 esac; exit 0'
 # The blocklist is written as every release since 0.6.3 writes it.
@@ -118,15 +142,19 @@ exit 0'
 # release <version> <shim> <install.sh>: the built bundle as that release,
 # with its upgrade notes, in /rel/v<version>/.
 release() {
-    local d="/rel/v$1"
+    local d="/rel/v$1" breaking=false
     mkdir -p "$d/src"
     cp -R /bundle/boxmunge "$d/src/boxmunge"
     sed -i "s/^version = \".*\"$/version = \"$1\"/" "$d/src/boxmunge/pyproject.toml"
     cp "$2" "$d/src/boxmunge/scripts/boxmunge-upgrade"
     cp "$3" "$d/src/boxmunge/install.sh"
+    if [[ "$MODE" == floor && "$1" == "$NEW" ]]; then
+        breaking=true
+        : > "$d/src/boxmunge/bootstrap/prerequisites"
+    fi
     tar czf "$d/boxmunge-$1.tar.gz" -C "$d/src" boxmunge
-    printf '{"format": 1, "release": "%s", "releases": {"%s": {"class": "feature", "breaking": false}}}\n' \
-        "$1" "$1" > "$d/upgrade-notes.json"
+    printf '{"format": 1, "release": "%s", "releases": {"%s": {"class": "feature", "breaking": %s}}}\n' \
+        "$1" "$1" "$breaking" > "$d/upgrade-notes.json"
     (cd "$d" && sha256sum "boxmunge-$1.tar.gz" upgrade-notes.json > SHA256SUMS)
     touch "$d/SHA256SUMS.sig" "$d/SHA256SUMS.cert"
 }
@@ -146,7 +174,7 @@ found() {
 case "$MODE" in
     floor) printf '#!/usr/bin/env bash\ntouch /tmp/install-sh-ran\n' > /tmp/install.sh
            printf '#!/usr/bin/env bash\nexit 0\n' > /tmp/install-bridge.sh
-           release "$BRIDGE" "/t/old_shims/boxmunge-upgrade-v$BRIDGE" /tmp/install-bridge.sh ;;
+           release "$BRIDGE" "$BRIDGE_SHIM" /tmp/install-bridge.sh ;;
     fail) printf '#!/usr/bin/env bash\necho "apt-get update failed (simulated)"; exit 100\n' > /tmp/install.sh ;;
     ok|rollback) { printf '#!/usr/bin/env bash\nset -e\nSCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"\nBOXMUNGE_ROOT=/opt/boxmunge\n'
           found "FROM_UPGRADE_SHIM default" sed -n '/^FROM_UPGRADE_SHIM=0$/,/^fi$/p' "$I"
@@ -174,6 +202,7 @@ useradd -m -s /bin/bash deploy
 mkdir -p "$R"/{upgrade-state,bin,state/deploy,config,projects,caddy/sites,env-a/boxmunge-docs}
 install -d -m 0770 "$R/stashes"
 printf 'hostname: box.example.com\n' > "$R/config/boxmunge.yml"
+[[ "$MODE" != floor ]] || printf 'backup_remote: fixture:backups\n' >> "$R/config/boxmunge.yml"
 cp -R /mockvenv/bin "$R/env-a/"
 echo "$WAS" > "$R/env-a/release"
 echo "$WAS+abc1234" > "$R/config/version"
@@ -185,6 +214,10 @@ case "$WAS" in
     *) cp -R "$R/env-a/boxmunge-docs" "$R/.docs.seed"; ln -s .docs.seed "$R/docs" ;;
 esac
 install -m 0755 "$OLD" "$R/bin/boxmunge-upgrade"
+OLD_LIBS="$(dirname "$OLD")/boxmunge-upgrade.d"
+if [[ -d "$OLD_LIBS" ]]; then
+    cp -R "$OLD_LIBS" "$R/bin/"
+fi
 if [[ "$MODE" != floor ]]; then
     install -d -m 0750 -o deploy -g deploy "$R/state/jobs" "$R/state/jobs/queue"
     install -m 0660 -o deploy -g deploy /dev/null "$R/state/jobs/gate.lock"
@@ -229,16 +262,22 @@ echo "UNITS=$(units)"
 echo "UNITS_AFTER_INSTALL_SH=$(cat /tmp/units-after-install-sh 2>/dev/null || echo none)"
 echo "DISABLED=$(sed -n 's/^disable --now //p' /tmp/systemctl.log 2>/dev/null | sort | paste -sd, -)"
 echo "ENABLED=$(sed -n 's/^enable --now //p' /tmp/systemctl.log 2>/dev/null | tr ' ' '\n' | sort | paste -sd, -)"
-for shim in "$OLD" /bundle/boxmunge/scripts/boxmunge-upgrade "/t/old_shims/boxmunge-upgrade-v$BRIDGE"; do
+for shim in "$OLD" /bundle/boxmunge/scripts/boxmunge-upgrade; do
     ! cmp -s "$R/bin/boxmunge-upgrade" "$shim" || echo "SHIM_IS=$(basename "$shim")"
 done
 echo "INSTALL_SH_RAN=$([[ -e /tmp/install-sh-ran ]] && echo yes || echo no)"
+echo "USERNS_STEP_RAN=$([[ -e /tmp/userns-step-ran ]] && echo yes || echo no)"
+echo "USERNS_JOURNAL=$([[ -e "$R/upgrade-root/userns-migration.json" ]] && echo present || echo absent)"
+echo "USERNS_MARKER=$([[ -e "$R/userns-migrating" ]] && echo present || echo absent)"
+if [[ -d "$OLD_LIBS" ]]; then
+    echo "SHIM_LIBRARIES_UNCHANGED=$(diff -qr "$OLD_LIBS" "$R/bin/boxmunge-upgrade.d" >/dev/null && echo yes || echo no)"
+fi
 echo "ENV_A_PIP_CALLS=$(grep -cE '^/opt/boxmunge/env-(a|active)/bin/pip install' /tmp/pip.log 2>/dev/null || true)"
 echo "VERSION_BEFORE_APPLY=$(cat /tmp/version-before-apply 2>/dev/null || echo none)"
 if [[ "$MODE" == floor ]]; then
     echo "BRIDGE rc=$(shim /tmp/bridge.log target "$BRIDGE")"
     box_facts BRIDGE_
-    echo "BRIDGE_SHIM_IS_THE_BRIDGE_RELEASES=$(cmp -s "$R/bin/boxmunge-upgrade" "/t/old_shims/boxmunge-upgrade-v$BRIDGE" && echo yes || echo no)"
+    echo "BRIDGE_SHIM_IS_THE_BRIDGE_RELEASES=$(cmp -s "$R/bin/boxmunge-upgrade" "$BRIDGE_SHIM" && echo yes || echo no)"
     echo "CLEAR rc=$(shim /tmp/clear.log clear-blocklist "$NEW")"
     box_facts CLEARED_
 else

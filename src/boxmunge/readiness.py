@@ -13,6 +13,8 @@ rules and returns a readiness_contract.Readiness. The upgrade check runs the
   code, which the confinement stops.)
 - It asks Docker only to inspect: `compose config`, `compose version`,
   `image inspect` and the dry run's renders. Never create, pull or build.
+- Below the upgrade floor it reports the bridge before checking userns,
+  Docker or projects: an older shim must not migrate this box first.
 - During an interrupted userns migration it reports supervisor recovery
   before asking Docker or checking projects against the temporary store.
 - It is never laxer than `upgrade --dry-run`: the floor and the dry run are
@@ -424,6 +426,13 @@ def _reserved_hosts(paths: BoxPaths, by_name: dict[str, ProjectReadiness]) -> li
 
 def _evaluate(paths: BoxPaths) -> Readiness:
     installed = _installed(paths)
+    floor = _box_rule(UPGRADE_FLOOR, lambda: _floor(paths, installed))
+    if floor:
+        # The installed shim runs this target's readiness before its userns
+        # bridge. Refuse here before an older bridge can migrate the box.
+        return Readiness(release=parse_version_string(get_build_version())[0],
+                         installed=installed or FALLBACK_VERSION,
+                         box=tuple(floor), projects=())
     migration = _box_rule(USERNS, lambda: _userns(paths))
     if migration:
         # Do not run _missing_images (or other Docker/project checks) against
@@ -431,8 +440,7 @@ def _evaluate(paths: BoxPaths) -> Readiness:
         return Readiness(release=parse_version_string(get_build_version())[0],
                          installed=installed or FALLBACK_VERSION,
                          box=tuple(migration), projects=())
-    box = (_box_rule(UPGRADE_FLOOR, lambda: _floor(paths, installed))
-           + _box_rule(COMPOSE_VERSION, _compose_version)
+    box = (_box_rule(COMPOSE_VERSION, _compose_version)
            + _box_rule(ENGINE_VERSION, _engine_version)
            + _box_rule(LINKED_TREE, lambda: _linked_trees(paths)))
     docker = _Docker()
