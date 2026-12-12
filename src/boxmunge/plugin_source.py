@@ -11,24 +11,26 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import TypedDict
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
 from boxmunge.as_deploy import deploy_account, run_as_deploy
 from boxmunge.docker_run import DockerError, run
 from boxmunge.fileutil import atomic_write_bytes, project_lock, registry_lock
-from boxmunge.fs_nofollow import open_regular_nofollow, read_text_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow, read_text_nofollow, unlink_nofollow
 from boxmunge.fs_tree import rmtree_nofollow
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.lock_file import open_root_lock
 from boxmunge.paths import validate_project_name
-from boxmunge.plugin_artifact import runtime_image
+from boxmunge.platform_names import plugin_builder_name, plugin_image_tag, plugin_retention_name
+from boxmunge.plugin_artifact import ImageResources, runtime_image
 from boxmunge.plugin_manifest import release_manifest
 from boxmunge.release_target import DeployRefused
 
@@ -62,10 +64,47 @@ class SourceArtifact:
     ref: str
     commit_or_sha256: str
     version: str
+    resources: ImageResources | None = field(default=None, compare=False, repr=False)
+
+
+def validate_git_url(value: str) -> None:
+    """Refuse URL credentials and option-like hosts or repository paths."""
+    message = ('Plugin git source requires an SSH or HTTPS URL without secrets; git://, file: and '
+               'hosts or repository paths starting with - are refused. Use the deploy user\'s SSH key '
+               'and known_hosts for private repositories.')
+    try:
+        if any(ord(c) <= 32 or ord(c) == 127 for c in value):
+            raise ValueError
+        if value.startswith('git@') and '://' not in value:
+            host, path = value[4:].split(':', 1)
+            if '@' in host:
+                raise ValueError
+        else:
+            parsed = urlsplit(value)
+            if parsed.scheme not in ('ssh', 'https') or parsed.query or parsed.fragment:
+                raise ValueError
+            host, path = parsed.hostname or '', parsed.path
+            if (parsed.scheme == 'https' and '@' in parsed.netloc) or parsed.password is not None:
+                raise ValueError
+            if parsed.username is not None and ':' in unquote(parsed.username):
+                raise ValueError
+            parsed.port  # validate the port before Git can log the URL
+        if not host or not path or unquote(host).startswith('-') or unquote(path).lstrip('/').startswith('-'):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise ValueError(message) from None
+
+
+def validate_source(spec: SourceSpec) -> None:
+    if 'git_url' in spec:
+        validate_git_url(spec['git_url'])
+    elif isinstance(spec.get('bundle'), str) and (re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', spec['bundle']) or spec['bundle'].startswith('git@')):
+        validate_git_url(spec['bundle'])
 
 
 def source_spec(value: str, ref: str | None = None, path: str | None = None) -> SourceSpec:
-    if value.startswith(('ssh://', 'https://', 'git://', 'git@')):
+    if re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', value) or value.startswith('git@'):
+        validate_git_url(value)
         return {'git_url': value, 'ref': ref or '', 'path': path or '.'}
     if ref is not None or path is not None:
         raise ValueError('--ref and --path require a git --source URL.')
@@ -87,13 +126,13 @@ def check_dockerfile(tree: Path, value: str) -> None:
     if not parts or '' in value.split('/'):
         raise ValueError('Plugin source Dockerfile path must name a file inside the source tree.')
     flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0)
-    fd = os.open(tree, flags | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = open_dir_path(tree)
     try:
         for part in parts[:-1]:
             nxt = os.open(part, flags | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = nxt
-        leaf = os.open(parts[-1], flags | os.O_NOFOLLOW, dir_fd=fd)
+        leaf = os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         try:
             if not stat.S_ISREG(os.fstat(leaf).st_mode):
                 raise ValueError('Plugin source Dockerfile must be a regular file.')
@@ -110,12 +149,20 @@ def _staging():
     # Only the child is deploy-owned; deploy cannot replace its parent's name.
     parent = Path(tempfile.mkdtemp(prefix='boxmunge-plugin-fetch-', dir=STAGING_ROOT))
     try:
-        parent.chmod(0o711)
+        fd = open_dir_path(parent)
         stage = parent / 'stage'
-        stage.mkdir(mode=0o700)
-        if os.geteuid() == 0:
-            account = deploy_account()
-            os.chown(stage, account.pw_uid, account.pw_gid)
+        try:
+            os.fchmod(fd, 0o711)
+            os.mkdir('stage', mode=0o700, dir_fd=fd)
+            child = os.open('stage', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                if os.geteuid() == 0:
+                    account = deploy_account()
+                    os.fchown(child, account.pw_uid, account.pw_gid)
+            finally:
+                os.close(child)
+        finally:
+            os.close(fd)
         yield stage
     finally:
         rmtree_nofollow(parent)
@@ -162,8 +209,7 @@ def _fetch(paths, spec: SourceSpec, staging: Path):
         raise ValueError('Source must specify bundle or git_url, ref and path.')
     from boxmunge import git_slot
     url = spec['git_url']
-    if not url.startswith(('ssh://', 'https://', 'git://', 'git@')):
-        raise ValueError('Plugin git source must be an SSH, HTTPS or git URL; local file URLs are refused.')
+    validate_git_url(url)
     path = _relative(spec.get('path', '.'))
     repo = staging / 'repo'
     with git_slot.source_fetch():
@@ -261,38 +307,50 @@ def _build_lock(paths):
         os.close(fd)
 
 
-def build_source(paths, plugin_name: str | None, spec: SourceSpec) -> SourceArtifact:
+def build_source(paths, plugin_name: str | None, spec: SourceSpec, before_build=None) -> SourceArtifact:
+    validate_source(spec)
     if plugin_name is not None:
         validate_project_name(plugin_name)
-    with _build_lock(paths), _staging() as staging:
-        try:
-            fetched, source, ref, revision = _fetch(paths, spec, staging)
-        except (subprocess.SubprocessError, RuntimeError) as exc:
-            raise ValueError(f'Plugin source fetch failed: {exc}') from exc
-        tree = Path(tempfile.mkdtemp(prefix='plugin-source-', dir=paths.upgrade_root))
-        try:
-            _copy_tree(fetched, tree)
-            manifest, block = _manifest(tree, plugin_name)
-            name = block['name']
-            from boxmunge.platform_names import require_plugin_names
-            from boxmunge.plugin_store import installed
-            with project_lock(name, paths):
-                with registry_lock(paths):
-                    require_plugin_names(paths, name, installed_plugins=installed(paths))
-                stamp = paths.upgrade_root / f'plugin-build-{name}.time'
-                if stamp.exists():
-                    last = float(read_text_nofollow(stamp, limit=128))
-                    if time.time() - last < MIN_BUILD_GAP:
-                        raise ValueError(f'Wait at least {MIN_BUILD_GAP} seconds between builds of plugin {name}.')
-                atomic_write_bytes(stamp, str(time.time()).encode(), mode=0o600, refuse_link=True)
-                try:
-                    image_id = _build(paths, name, tree, manifest)
-                except (DockerError, DeployRefused) as exc:
-                    raise ValueError(f'Plugin source build failed: {exc}') from exc
-                return SourceArtifact(manifest, image_id, source, ref, revision,
-                                      block.get('version', '0.0.0+' + revision[:12]))
-        finally:
-            rmtree_nofollow(tree)
+    with ExitStack() as cleanup:
+        with _build_lock(paths), _staging() as staging:
+            try:
+                fetched, source, ref, revision = _fetch(paths, spec, staging)
+            except (subprocess.SubprocessError, RuntimeError) as exc:
+                raise ValueError(f'Plugin source fetch failed: {exc}') from exc
+            if 'git_url' in spec:
+                validate_git_url(source)
+            tree = Path(tempfile.mkdtemp(prefix='plugin-source-', dir=paths.upgrade_root))
+            try:
+                _copy_tree(fetched, tree)
+                manifest, block = _manifest(tree, plugin_name)
+                name = block['name']
+                prepared = SourceArtifact(manifest, '', source, ref, revision,
+                                          block.get('version', '0.0.0+' + revision[:12]))
+                from boxmunge.platform_names import require_plugin_names
+                from boxmunge.plugin_store import installed
+                with project_lock(name, paths):
+                    with registry_lock(paths):
+                        require_plugin_names(paths, name, installed_plugins=installed(paths))
+                    if before_build is not None:
+                        before_build(prepared)
+                    stamp = paths.upgrade_root / f'plugin-build-{name}.time'
+                    if stamp.exists():
+                        last = float(read_text_nofollow(stamp, limit=128))
+                        if time.time() - last < MIN_BUILD_GAP:
+                            raise ValueError(f'Wait at least {MIN_BUILD_GAP} seconds between builds of plugin {name}.')
+                    atomic_write_bytes(stamp, str(time.time()).encode(), mode=0o600, refuse_link=True)
+                    try:
+                        resources = ImageResources(run)
+                        cleanup.callback(resources.cleanup)
+                        image_id = _build(paths, name, tree, manifest, resources=resources)
+                    except (DockerError, DeployRefused) as exc:
+                        raise ValueError(f'Plugin source build failed: {exc}') from exc
+                    artifact = SourceArtifact(manifest, image_id, source, ref, revision,
+                                              prepared.version, resources)
+            finally:
+                rmtree_nofollow(tree)
+        cleanup.pop_all()
+    return artifact
 
 
 def _pinned_contexts(paths, name, tree, build):
@@ -320,37 +378,61 @@ def _pinned_contexts(paths, name, tree, build):
     return contexts, args
 
 
-def _build(paths, name, tree, manifest):
-    from boxmunge import project_builder
+def _build(paths, name, tree, manifest, *, resources=None):
     dockerfile = manifest['plugin'].get('source', {}).get('dockerfile', 'Dockerfile')
     check_dockerfile(tree, dockerfile)
     build = {'context': '.', 'dockerfile': dockerfile}
     network = manifest.get('build', {}).get('network', 'default')
     contexts, args = _pinned_contexts(paths, name, tree, build)
     iidfile = tree.parent / (tree.name + '.iid')
+    resources = resources or ImageResources(run)
     try:
-        with project_builder.session(name, builder=f'boxmunge-build-{name}') as builder:
-            command = ['docker', 'buildx', 'build', '--builder', builder, '--load',
-                       '--network', network, '--file', str(tree / dockerfile), '--iidfile', str(iidfile),
-                       '--label', f'boxmunge.plugin={name}', *contexts]
-            for key, value in args.items():
-                command.extend(['--build-arg', f'{key}={value}'])
+        with resources.on_failure():
+            return _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources)
+    finally:
+        unlink_nofollow(iidfile, missing_ok=True)
+
+
+def _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources):
+    from boxmunge import project_builder
+    from boxmunge.compose_guard import create_plugin_retention_checked
+    with project_builder.session(name, builder=plugin_builder_name(name)) as builder:
+        command = ['docker', 'buildx', 'build', '--builder', builder, '--load',
+                   '--network', network, '--file', str(tree / dockerfile), '--iidfile', str(iidfile),
+                   '--label', f'boxmunge.plugin={name}', *contexts]
+        for key, value in args.items():
+            command.extend(['--build-arg', f'{key}={value}'])
+        try:
             try:
                 run([*command, str(tree)], cwd=tree, timeout=BUILD_TIMEOUT, builder=builder)
-                image = read_text_nofollow(iidfile, limit=128).strip()
-                if not _IMAGE_ID.fullmatch(image):
-                    raise ValueError('Plugin build did not return a local sha256 image ID.')
-                image = runtime_image(image, tree.parent / (tree.name + '-image'))
-                tag = f'boxmunge-plugin/{name}:{image[7:19]}'
+            finally:
+                if iidfile.exists():
+                    loaded = read_text_nofollow(iidfile, limit=128).strip()
+                    if _IMAGE_ID.fullmatch(loaded):
+                        resources.images.add(loaded)
+            image = read_text_nofollow(iidfile, limit=128).strip()
+            if not _IMAGE_ID.fullmatch(image):
+                raise ValueError('Plugin build did not return a local sha256 image ID.')
+            resources.images.add(image)
+            image = runtime_image(image, tree.parent / (tree.name + '-image'), resources=resources)
+            resources.images.add(image)
+            tag = plugin_image_tag(name, image)
+            present = run(['docker', 'image', 'inspect', '--format', '{{.Id}}', tag], capture=True, check=False)
+            if present.returncode:
+                resources.tags.add(tag)
                 run(['docker', 'image', 'tag', image, tag], capture=True)
-                # A stopped, never executed container keeps even image prune -a off this image.
-                keep = f'boxmunge-plugin-keep-{name}-{image[7:19]}'
-                present = run(['docker', 'container', 'inspect', keep], capture=True, check=False)
-                if present.returncode:
-                    run(['docker', 'create', '--name', keep, '--network', 'none', '--read-only',
-                         '--cap-drop', 'ALL', '--user', '65534:65534', '--entrypoint', '/bin/false', image], capture=True)
-                return image
-            except DockerError as exc:
-                raise ValueError(f'Plugin source build failed: {exc}') from exc
-    finally:
-        iidfile.unlink(missing_ok=True)
+            elif present.stdout.strip() != image:
+                raise ValueError('Plugin image tag already names a different image; refusing to replace it.')
+            # A stopped, never executed container keeps even image prune -a off this image.
+            keep = plugin_retention_name(name, image)
+            present = run(['docker', 'container', 'inspect', keep], capture=True, check=False)
+            if present.returncode:
+                resources.containers.add(keep)
+                create_plugin_retention_checked(name, image, runner=run)
+            for temporary in list(resources.tags):
+                if temporary.startswith('boxmunge-plugin-runtime:'):
+                    run(['docker', 'image', 'rm', temporary], capture=True)
+                    resources.tags.remove(temporary)
+            return image
+        except DockerError as exc:
+            raise ValueError(f'Plugin source build failed: {exc}') from exc

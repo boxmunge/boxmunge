@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Audited plugin lifecycle. The backend supplies Docker, DNS and host wiring."""
+"""Plugin changes record safe source locations and require consent before builds.
+
+Source fetches use credential-free SSH/HTTPS URLs and deploy's SSH identity.
+Consent names the copied source, revision, plugin, role and host before any
+Dockerfile runs. The backend supplies Docker, DNS and host wiring.
+"""
 import os
 import sys
 from dataclasses import asdict
@@ -55,20 +60,51 @@ class PluginManager:
         `preserve_grants` keeps installed project tiers for starter updates;
         the new role must still permit them. First installs use the request.
         """
+        source_kind = isinstance(source, dict)
+        if source_kind:
+            from boxmunge.plugin_source import validate_source
+            validate_source(source)
         require_stable_platform(self.paths)
         # Stored: the stable publisher pin. Verified: that pin at this version's tag.
-        source_kind = isinstance(source, dict)
         signer = None if source_kind else for_version(publisher, version)
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
             entries, name, published, set_up = {}, None, False, False
+            built = None
             try:
-                self.store.initialize()
-                entries = self.store.entries()
+                if not source_kind:
+                    self.store.initialize()
+                entries = self.store.entries() if os.path.lexists(self.store.path) else {}
                 if source_kind:
                     from boxmunge.plugin_source import build_source
-                    built = build_source(self.paths, None, source)
+                    confirmed = False
+                    def confirm_source(prepared):
+                        nonlocal confirmed
+                        validate_source({'git_url' if 'git_url' in source else 'bundle': prepared.source})
+                        block = release_manifest(prepared.manifest)
+                        name = block['name']
+                        if prepared.manifest.get('project') != name:
+                            raise ValueError('Plugin name differs from its project name.')
+                        previous = entries.get(name)
+                        if previous:
+                            release = previous['release']
+                            if release.get('kind', 'registry') != 'source':
+                                raise ValueError('Plugin source kind differs from its registration. Remove it before changing its source kind.')
+                            validate_source({'bundle': release['source']})
+                            if release['source'] != prepared.source or release['path'] != source.get('path', '.'):
+                                raise ValueError('Plugin source URL or path differs from its registration. Remove it before changing its source.')
+                        ui_host = validate_host(host or (previous['host'] if previous else self.backend.default_host(block)))
+                        print(f"Source {prepared.source}, commit or sha256 {prepared.commit_or_sha256}. "
+                              f"Plugin {name}: role {block['role']}, host {ui_host}.")
+                        if not confirm_operate and (confirm is None or not confirm('plugin install')):
+                            raise ValueError('Source plugin installation was not confirmed. Rerun with --yes if intended.')
+                        confirmed = True
+                    built = build_source(self.paths, None, source, confirm_source)
+                    validate_source({'git_url' if 'git_url' in source else 'bundle': built.source})
+                    if not confirmed:
+                        raise ValueError('Source build did not obtain operator confirmation before building.')
+                    self.store.initialize()
                     artifact = {"manifest": built.manifest, "image": built.image_id}
                     version = built.version
                 else:
@@ -111,9 +147,6 @@ class PluginManager:
                     raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
                 if source_kind:
-                    print(f"Plugin {name}: role {block['role']}, host {ui_host}.")
-                    if not confirm_operate and (confirm is None or not confirm(f"plugin install {name} ({block['role']}, {ui_host})")):
-                        raise ValueError("Source plugin installation was not confirmed. Rerun with --yes if intended.")
                     if previous and any(previous["release"][key] != value for key, value in
                                         (("source", built.source), ("path", source.get("path", ".")))):
                         raise ValueError("Plugin source URL or path differs from its registration. Remove it before changing its source.")
@@ -147,6 +180,8 @@ class PluginManager:
                     self.store.write(entries)
                     self.backend.refresh(name, entry)
             except BaseException as exc:
+                if built is not None and built.resources is not None and not published:
+                    built.resources.cleanup()
                 if published:
                     entries[name]["phase"] = "failed"
                     self.store.write(entries)

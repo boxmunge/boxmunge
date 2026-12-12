@@ -5,9 +5,11 @@ Nothing in that image is executed during inspection. The same verified digest
 is later started by the generated, confined Compose model.
 """
 import io
+import os
 import re
 import tarfile
 import uuid
+from contextlib import contextmanager
 
 import yaml
 
@@ -66,55 +68,99 @@ def inspect(source, version, publisher):
             docker("rm", "-f", "-v", name)
 
 
-def runtime_image(image_id, root):
+class ImageResources:
+    """Only newly introduced images, tags and retention containers can be removed."""
+
+    def __init__(self, runner):
+        self.run = runner
+        self.existing = set(runner(['docker', 'image', 'ls', '--all', '--no-trunc', '--quiet'], capture=True).stdout.split())
+        self.images, self.tags, self.containers = set(), set(), set()
+
+    def cleanup(self):
+        for kind, names in (('container', self.containers), ('image', self.tags),
+                            ('image', self.images - self.existing)):
+            for name in sorted(names):
+                args = ['docker', kind, 'rm', *(['-f', '-v'] if kind == 'container' else []), name]
+                result = self.run(args, capture=True, check=False)
+                if result.returncode and not self.run(['docker', kind, 'inspect', name], capture=True, check=False).returncode:
+                    raise ValueError(f'Cannot remove unregistered plugin {kind} {name}; remove it over SSH before retrying.')
+        self.images.clear()
+        self.tags.clear()
+        self.containers.clear()
+
+    @contextmanager
+    def on_failure(self):
+        try:
+            yield self
+        except BaseException:
+            self.cleanup()
+            raise
+
+
+def runtime_image(image_id, root, resources=None):
     """Load the built filesystem with no image-declared anonymous volumes.
 
     Layers and entrypoint stay unchanged. Compose fixes USER; clearing Volumes
     here prevents Docker from making mounts the runtime template never named.
     """
+    from boxmunge.docker_run import run
+    from boxmunge.fs_tree import mkdir_nofollow, rmtree_nofollow
+
+    resources = resources or ImageResources(run)
+    tag = 'boxmunge-plugin-runtime:' + uuid.uuid4().hex
+    with resources.on_failure():
+        mkdir_nofollow(root, 0o700)
+        try:
+            return _load_runtime_image(image_id, root, tag, resources)
+        finally:
+            rmtree_nofollow(root)
+
+
+def _load_runtime_image(image_id, root, tag, resources):
     import hashlib
     import json
 
     from boxmunge.build_local_images import export
     from boxmunge.docker_run import run
-    from boxmunge.fs_nofollow import read_bytes_nofollow
-    from boxmunge.fs_tree import mkdir_nofollow, rmtree_nofollow
+    from boxmunge.fs_nofollow import open_regular_nofollow, read_bytes_nofollow
 
-    mkdir_nofollow(root, 0o700)
-    try:
-        layout = root / 'layout'
-        reference = export(image_id, layout)
-        blobs = layout / 'blobs' / 'sha256'
-        manifest = json.loads(read_bytes_nofollow(blobs / reference.rsplit('@sha256:', 1)[1], limit=4 * 1024**2))
-        config_id = manifest['config']['digest']
-        if config_id != image_id:
-            raise ValueError('Plugin image export changed its config ID; refusing to load it.')
-        config = json.loads(read_bytes_nofollow(blobs / config_id[7:], limit=4 * 1024**2))
-        config.setdefault('config', {}).pop('Volumes', None)
-        # Older image formats also carry the build container's configuration.
-        if isinstance(config.get('container_config'), dict):
-            config['container_config'].pop('Volumes', None)
-        raw = json.dumps(config, separators=(',', ':')).encode()
-        pinned = 'sha256:' + hashlib.sha256(raw).hexdigest()
-        config_name = pinned[7:] + '.json'
-        layers = manifest['layers']
-        names = [f'layers/{n}.tar' for n in range(len(layers))]
-        load_manifest = json.dumps([{'Config': config_name, 'RepoTags': [], 'Layers': names}]).encode()
-        archive_path = root / 'runtime.tar'
-        with tarfile.open(archive_path, 'w') as archive:
-            for name, content in ((config_name, raw), ('manifest.json', load_manifest)):
+    # export binds the selected config to the daemon's image ID on both stores.
+    # On containerd that ID can name an index or manifest rather than a config.
+    layout = root / 'layout'
+    reference = export(image_id, layout)
+    blobs = layout / 'blobs' / 'sha256'
+    manifest = json.loads(read_bytes_nofollow(blobs / reference.rsplit('@sha256:', 1)[1], limit=4 * 1024**2))
+    config_id = manifest['config']['digest']
+    config = json.loads(read_bytes_nofollow(blobs / config_id[7:], limit=4 * 1024**2))
+    config.setdefault('config', {}).pop('Volumes', None)
+    # Older image formats also carry the build container's configuration.
+    if isinstance(config.get('container_config'), dict):
+        config['container_config'].pop('Volumes', None)
+    raw = json.dumps(config, separators=(',', ':')).encode()
+    pinned = 'sha256:' + hashlib.sha256(raw).hexdigest()
+    config_name = pinned[7:] + '.json'
+    layers = manifest['layers']
+    names = [f'layers/{n}.tar' for n in range(len(layers))]
+    load_manifest = json.dumps([{'Config': config_name, 'RepoTags': [tag], 'Layers': names}]).encode()
+    archive_path = root / 'runtime.tar'
+    fd = open_regular_nofollow(archive_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    with os.fdopen(fd, 'wb') as output, tarfile.open(fileobj=output, mode='w') as archive:
+        for name, content in ((config_name, raw), ('manifest.json', load_manifest)):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+        for layer, name in zip(layers, names):
+            digest = layer['digest']
+            if not re.fullmatch('sha256:[0-9a-f]{64}', digest):
+                raise ValueError('Plugin export has an invalid layer digest.')
+            with os.fdopen(open_regular_nofollow(blobs / digest[7:], os.O_RDONLY), 'rb') as layer_file:
                 info = tarfile.TarInfo(name)
-                info.size = len(content)
-                archive.addfile(info, io.BytesIO(content))
-            for layer, name in zip(layers, names):
-                digest = layer['digest']
-                if not re.fullmatch('sha256:[0-9a-f]{64}', digest):
-                    raise ValueError('Plugin export has an invalid layer digest.')
-                archive.add(blobs / digest[7:], arcname=name, recursive=False)
-        run(['docker', 'image', 'load', '--input', str(archive_path)], capture=True, timeout=300)
-        loaded = run(['docker', 'image', 'inspect', '--format', '{{.Id}}', pinned], capture=True).stdout.strip()
-        if loaded != pinned:
-            raise ValueError('Plugin runtime image did not load under its expected local image ID.')
-        return pinned
-    finally:
-        rmtree_nofollow(root)
+                info.size = os.fstat(layer_file.fileno()).st_size
+                archive.addfile(info, layer_file)
+    resources.tags.add(tag)
+    run(['docker', 'image', 'load', '--input', str(archive_path)], capture=True, timeout=300)
+    loaded = run(['docker', 'image', 'inspect', '--format', '{{.Id}}', tag], capture=True).stdout.strip()
+    if not re.fullmatch('sha256:[0-9a-f]{64}', loaded):
+        raise ValueError('Plugin runtime image did not load under a local sha256 image ID.')
+    resources.images.add(loaded)
+    return loaded

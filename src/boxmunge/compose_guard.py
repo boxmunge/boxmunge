@@ -520,6 +520,17 @@ def start_containers_checked(
     start_containers(names)
 
 
+def create_plugin_retention_checked(plugin: str, image: str, *, runner=None) -> None:
+    """Retain a local plugin image in a stopped, isolated container.
+
+    The template has no host paths or caller-supplied container options.
+    It never starts the image and cannot adopt an ordinary project's name.
+    """
+    from boxmunge.docker import create_image_retention
+    from boxmunge.platform_names import plugin_retention_name
+    create_image_retention(plugin_retention_name(plugin, image), image, runner=runner)
+
+
 def compose_up_platform(stack_dir: Path, compose_files: list[str], stack: str, *,
                         build: bool) -> None:
     """`docker compose up` for one of the platform's own stacks (Caddy).

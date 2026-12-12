@@ -24,6 +24,13 @@ MANIFEST = {'schema_version': 4, 'project': 'dashboard', 'plugin': {
     'routes': {'host': 'ui'}, 'version': '1.2.3'}}
 
 
+def stub_source_artifact(artifact):
+    def build(paths, name, spec, before_build):
+        before_build(artifact)
+        return artifact
+    return build
+
+
 @pytest.fixture
 def tree(tmp_path):
     root = tmp_path / 'source'
@@ -38,8 +45,9 @@ def source_build(paths, tree, monkeypatch):
     from boxmunge import plugin_source as source
     calls = []
     monkeypatch.setattr(source, "STAGING_ROOT", tree.parent)
+    monkeypatch.setattr(source, 'run', lambda *a, **kw: SimpleNamespace(stdout='', returncode=0))
     monkeypatch.setattr(source, '_fetch', lambda p, spec, staging: (tree, 'bundle.tar.gz', '', 'b' * 64))
-    def build(p, name, root, manifest):
+    def build(p, name, root, manifest, **kwargs):
         assert root != tree and root.is_relative_to(paths.upgrade_root)
         assert root.stat().st_uid == os.geteuid() and root.stat().st_mode & 0o077 == 0
         calls.append((name, manifest, (root / 'Dockerfile').read_text()))
@@ -168,7 +176,7 @@ def test_build_uses_plugin_worker_and_timeout_cache_cap(paths, tree, monkeypatch
         yield kwargs['builder']
     monkeypatch.setattr(project_builder, 'session', session)
     monkeypatch.setattr(source, '_pinned_contexts', lambda *args: ([], {}))
-    monkeypatch.setattr(source, 'runtime_image', lambda image, root: IMAGE)
+    monkeypatch.setattr(source, 'runtime_image', lambda image, root, **kw: IMAGE)
     def run(argv, **kwargs):
         calls.append((argv, kwargs))
         if 'build' in argv:
@@ -180,6 +188,8 @@ def test_build_uses_plugin_worker_and_timeout_cache_cap(paths, tree, monkeypatch
     assert build[1]['timeout'] == source.BUILD_TIMEOUT
     assert build[0][build[0].index('--network') + 1] == 'default'
     assert any('boxmunge-plugin/dashboard:aaaaaaaaaaaa' in c[0] for c in calls)
+    create = next(c[0] for c in calls if c[0][:2] == ['docker', 'create'])
+    assert create[create.index('--name') + 1] == 'boxmunge-plugin-keep-dashboard-aaaaaaaaaaaa'
     assert any('create' in c[0] and '--read-only' in c[0] for c in calls)
 
 
@@ -209,7 +219,7 @@ def test_dockerfile_volume_and_user_overridden_by_template():
 def test_source_install_and_heal(manager, monkeypatch):
     from boxmunge import plugin_source as source
     artifact = source.SourceArtifact(MANIFEST, IMAGE, 'bundle.tar.gz', '', 'b' * 64, '1.2.3')
-    monkeypatch.setattr(source, 'build_source', lambda *args: artifact)
+    monkeypatch.setattr(source, 'build_source', stub_source_artifact(artifact))
     result = manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
     assert result['grant'] == {} and result['release'] == {
         'kind': 'source', 'source': 'bundle.tar.gz', 'path': '.', 'ref': '',
@@ -222,10 +232,10 @@ def test_source_install_and_heal(manager, monkeypatch):
 def test_source_install_confirmation_and_failure_keeps_held_site(manager, monkeypatch):
     from boxmunge import plugin_source as source
     from boxmunge.plugin_lifecycle import InstallFailed
-    monkeypatch.setattr(source, 'build_source', lambda *a: source.SourceArtifact(MANIFEST, IMAGE, 'bundle.tar.gz', '', 'b' * 64, '1.2.3'))
+    monkeypatch.setattr(source, 'build_source', stub_source_artifact(source.SourceArtifact(MANIFEST, IMAGE, 'bundle.tar.gz', '', 'b' * 64, '1.2.3')))
     with pytest.raises(ValueError, match='confirmed'):
         manager.install({'bundle': 'bundle.tar.gz'}, confirm=lambda prompt: False)
-    assert manager.store.entries() == {}
+    assert not manager.store.path.exists()
     manager.backend.fail = 'activate'
     with pytest.raises(InstallFailed, match='503'):
         manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
@@ -283,6 +293,8 @@ def test_runtime_image_clears_inherited_volume_metadata(tmp_path, monkeypatch):
         (blobs / ('b' * 64)).write_text(json.dumps(manifest))
         return f'oci-layout://{layout}@sha256:' + 'b' * 64
     def run(argv, **kwargs):
+        if 'ls' in argv:
+            return SimpleNamespace(stdout='', returncode=0)
         if 'load' in argv:
             with tarfile.open(argv[-1]) as archive:
                 manifest = json.load(archive.extractfile('manifest.json'))[0]
@@ -364,7 +376,7 @@ def test_source_cannot_replace_registry(manager, monkeypatch):
     from tests.test_plugin_lifecycle import install
     install(manager)
     before = manager.store.entries()
-    monkeypatch.setattr(source, 'build_source', lambda *a: source.SourceArtifact(MANIFEST, IMAGE, 'bundle.tar.gz', '', 'b' * 64, '1.2.3'))
+    monkeypatch.setattr(source, 'build_source', stub_source_artifact(source.SourceArtifact(MANIFEST, IMAGE, 'bundle.tar.gz', '', 'b' * 64, '1.2.3')))
     with pytest.raises(ValueError, match='source kind'):
         manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
     assert manager.store.entries() == before
@@ -383,6 +395,8 @@ def test_source_build_failure_stops_worker(paths, tree, monkeypatch):
     monkeypatch.setattr(project_builder, 'session', session)
     monkeypatch.setattr(source, '_pinned_contexts', lambda *a: ([], {}))
     def fail(argv, **kwargs):
+        if 'ls' in argv:
+            return SimpleNamespace(stdout='', returncode=0)
         assert kwargs['timeout'] == source.BUILD_TIMEOUT
         raise DockerError('timed out')
     monkeypatch.setattr(source, 'run', fail)

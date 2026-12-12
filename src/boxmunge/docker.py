@@ -182,6 +182,13 @@ def compose_stop(
     _run(cmd, cwd=project_dir)
 
 
+def create_image_retention(name: str, image: str, *, runner=None) -> None:
+    """Create the checked image anchor without starting or mounting host files."""
+    (runner or _run)(["docker", "create", "--name", name, "--network", "none", "--read-only",
+                      "--cap-drop", "ALL", "--user", "65534:65534", "--entrypoint", "/bin/false", image],
+                     capture=True)
+
+
 def start_containers(names: list[str]) -> None:
     """Run docker start on existing containers (they mount what they were
     created with). Call it through boxmunge.compose_guard."""

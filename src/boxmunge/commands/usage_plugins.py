@@ -17,11 +17,16 @@ PLUGIN_USAGE = {
        sudo boxmunge-server plugin remove NAME [--purge]
        sudo boxmunge-server plugin heal
 
---source fetches a schema-4 plugin as deploy, snapshots it as root and builds
-it in the rootless worker. Git uses deploy's SSH keys and known_hosts. --ref and --path select a
-git ref and subdirectory. Bundles are read from inbox/ unless absolute.
-Source conflicts with --version and --publisher-*; confirm its name, role and
-host at the terminal or with --yes. build.network is default or none.
+--source fetches a schema-4 plugin as deploy and snapshots it as root. Before
+the Dockerfile build, it shows the source, resolved commit or bundle sha256,
+plugin name, role and host for terminal confirmation. --yes skips the prompt;
+without a terminal, --yes is required. A refusal builds nothing.
+Git accepts SSH or HTTPS URLs without credentials; HTTPS userinfo, SSH
+passwords, git://, file: and hosts or repository paths starting with - are
+refused. Use the deploy user's SSH key and known_hosts for private repositories.
+--ref and --path select a git ref and subdirectory. Bundles are read from inbox/
+unless absolute. Source conflicts with --version and --publisher-*.
+Builds use the rootless worker; build.network is default or none.
 
 Install a signed OCI image with /boxmunge/manifest.yml inside it. Publisher
 flags pin the identity you reviewed. Floating releases are refused. Set up
