@@ -125,12 +125,13 @@ class Invoker:
             if grant is not None:
                 project_action = "project" in action.params["properties"]
                 tiers = [*grant.project_tiers.values(), *([grant.all_tier] if grant.all_tier else [])]
-                actual = max(tiers, key=lambda t: t.rank) if project_action else grant.tier_for(None)
-                if action.name != "appearance.set" and actual.rank < action.tier.rank:
+                actual = max(tiers, key=lambda t: t.rank, default=None) if project_action else grant.tier_for(None)
+                if action.name != "appearance.set" and (actual is None or actual.rank < action.tier.rank):
                     continue
                 if not project_action and action.name not in {"job.get", "job.events", "sessions.end", "appearance.get", "appearance.set", "themes.list", "themes.asset"} and grant.all_tier is None:
                     continue
-                entry.update(project_tiers=projects, effective_tier=grant.tier_for(None).value)
+                tier = grant.tier_for(None)
+                entry.update(project_tiers=projects, effective_tier=tier.value if tier is not None else None)
                 if grant.all_tier is not None:
                     entry["all_tier"] = grant.all_tier.value
             result.append(entry)

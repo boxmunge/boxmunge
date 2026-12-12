@@ -131,8 +131,14 @@ def validate_manifest(
     if not isinstance(manifest, dict):
         errors.append("manifest.yml must be a YAML mapping at the top level")
         return errors, warnings
-    from boxmunge.plugin_manifest import problems as plugin_problems
+    from boxmunge.plugin_manifest import CURRENT_PLUGIN_SCHEMA_VERSION, problems as plugin_problems
     errors.extend(plugin_problems(manifest))
+    if "plugin" not in manifest:
+        from boxmunge.plugin_consent_schema import parse_project_consent
+        try:
+            parse_project_consent(manifest.get("plugins"))
+        except ValueError as exc:
+            errors.append(str(exc))
     from boxmunge.admin_manifest import problems as admin_problems
     errors.extend(admin_problems(manifest))
     if USER_ENTRIES in manifest:
@@ -141,18 +147,19 @@ def validate_manifest(
 
     # Schema version check
     schema_version = manifest.get("schema_version", 1)
+    max_schema = CURRENT_PLUGIN_SCHEMA_VERSION if "plugin" in manifest else CURRENT_SCHEMA_VERSION
     # bool is a subclass of int: `schema_version: true` must not pass as 1.
     if isinstance(schema_version, bool) or not isinstance(schema_version, int):
         errors.append(
             f"schema_version must be an unquoted integer from 1 to "
-            f"{CURRENT_SCHEMA_VERSION}, got {schema_version!r}. Write it as, "
-            f"for example, schema_version: {CURRENT_SCHEMA_VERSION}."
+            f"{max_schema}, got {schema_version!r}. Write it as, "
+            f"for example, schema_version: {max_schema}."
         )
         return errors, warnings  # Can't validate further
-    if schema_version < 1 or schema_version > CURRENT_SCHEMA_VERSION:
+    if schema_version < 1 or schema_version > max_schema:
         errors.append(
             f"Unsupported schema_version {schema_version!r}. "
-            f"This boxmunge supports schema_version up to {CURRENT_SCHEMA_VERSION}. "
+            f"This boxmunge supports schema_version up to {max_schema}. "
             f"Upgrade boxmunge to use this manifest."
         )
         return errors, warnings  # Can't validate further

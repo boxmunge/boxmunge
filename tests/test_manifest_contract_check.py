@@ -17,16 +17,15 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = yaml.safe_load((ROOT / "plugins/dashboard-starter/manifest.yml").read_text())
 
 
-def test_published_starter_requests_observe_all_only():
-    from boxmunge.plugin_grant_map import request
-    block = release_manifest(PLUGIN)
-    assert block["grant"] == {"observe": "all"}
-    assert request(block["grant"], role=block["role"]) == {"grant": {}, "all": "observe"}
+def test_starter_uses_schema4_without_a_grant():
+    assert PLUGIN["schema_version"] == 4
+    assert "grant" not in PLUGIN["plugin"]
+    assert release_manifest(PLUGIN)["ignored_grant"] is False
 
 
 @pytest.mark.parametrize("location,old,new,expected", [
     ((), "services", "servcies", "servcies"),
-    (("plugin",), "grant", "grants", "plugin.grants"),
+    (("plugin",), "role", "roles", "plugin.roles"),
     (("plugin", "routes"), "host", "hostname", "plugin.routes.hostname"),
 ])
 def test_plugin_typos_identify_unknown_and_missing_fields(location, old, new, expected):
@@ -77,7 +76,7 @@ def test_docker_free_checker_cli(tmp_path, module, document, invalid):
     doc = copy.deepcopy(document)
     if invalid:
         if module == "plugin_manifest":
-            doc["plugin"]["grants"] = doc["plugin"].pop("grant")
+            doc["plugin"]["roles"] = doc["plugin"].pop("role")
         else:
             doc["admin"]["data"]["stats"]["paht"] = doc["admin"]["data"]["stats"].pop("path")
     path = tmp_path / "manifest.yml"

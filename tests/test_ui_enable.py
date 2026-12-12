@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from contextlib import contextmanager
 
 import pytest
+import yaml
 
 from boxmunge import ui_config, ui_enable
 from boxmunge.commands import ui_cmd
@@ -325,6 +326,19 @@ def test_fresh_enable_uses_existing_setup_install_and_one_time_enrollment(box, p
     assert attempts == [box.upgrade_lock]
 
 
+def test_checked_in_schema4_starter_enables_without_access_question(box, published, monkeypatch):
+    from tests.test_plugin_lifecycle import IMAGE
+    path = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
+    manifest = yaml.safe_load(path.read_text())
+    monkeypatch.setattr(published[0], "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **k: pytest.fail("unexpected access question"))
+    ui_cmd.run(["enable", HOST], box)
+    entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
+    assert entry["phase"] == "active" and entry["grant"] == {}
+    assert entry["all"] == "observe"
+    assert ui_config.read(box)["auth_host"] == HOST
+
+
 def test_successful_rerun_changes_nothing_and_does_not_mint_another_link(box, published, capsys, monkeypatch):
     ui_cmd.run(["enable", HOST], box)
     capsys.readouterr()
@@ -577,7 +591,9 @@ def test_observe_only_starter_needs_no_confirmation_and_prints_grant_hint(
     import yaml
     manifest = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
     published[0].block = yaml.safe_load(manifest.read_text())["plugin"]
-    if not use_published_manifest:
+    if use_published_manifest:
+        published[0].schema = 4
+    else:
         published[0].block["grant"] = {"observe": "all"}
     if configured:
         ui_config.setup(box, HOST)
@@ -592,13 +608,14 @@ def test_observe_only_starter_needs_no_confirmation_and_prints_grant_hint(
     assert hint in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("schema", [3, 4])
 @pytest.mark.parametrize("granted", [
     {"operate": ["shop"], "observe": "all"},
     {"observe": ["blog"]},
     {"operate": ["chosen-project"]},
     {"operate": "all", "observe": ["blog"]},
 ])
-def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, capsys, granted):
+def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, capsys, granted, schema):
     from dataclasses import replace
     if granted.get("operate") == "all":
         published[0].block["grant"] = {"observe": "all"}
@@ -611,7 +628,11 @@ def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, caps
     store = PluginStore(box, owner=os.getuid())
     before = store.entries()["dashboard"]
     monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
-    published[0].block["grant"] = {"observe": "all"}
+    if schema == 4:
+        published[0].schema = 4
+        del published[0].block["grant"]
+    else:
+        published[0].block["grant"] = {"observe": "all"}
     capsys.readouterr()
     ui_cmd.run(["enable", HOST], box)
     after = store.entries()["dashboard"]

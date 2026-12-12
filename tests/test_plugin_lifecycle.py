@@ -2,8 +2,10 @@
 import copy
 import os
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
+import yaml
 
 from boxmunge.api.audit import AuditError
 from boxmunge.api.result import ActionError
@@ -22,7 +24,7 @@ IMAGE = "registry.example.com/plugins/dashboard@sha256:" + "a" * 64
 
 class Backend:
     def __init__(self):
-        self.calls, self.fail, self.block = [], None, copy.deepcopy(BLOCK)
+        self.calls, self.fail, self.block, self.schema = [], None, copy.deepcopy(BLOCK), 3
 
     def _call(self, step):
         self.calls.append(step)
@@ -31,7 +33,7 @@ class Backend:
 
     def artifact(self, *args):
         self._call("artifact")
-        return {"image": IMAGE, "manifest": {"project": "dashboard", "plugin": self.block}}
+        return {"image": IMAGE, "manifest": {"schema_version": self.schema, "project": "dashboard", "plugin": self.block}}
 
     def default_host(self, _):
         return "ui.example.com"
@@ -78,6 +80,38 @@ def manager(paths, monkeypatch):
 def install(manager, **kwargs):
     kwargs.setdefault("confirm_operate", True)
     return manager.install("registry.example.com/plugins/dashboard", "1.2.3", IDENTITY, **kwargs)
+
+
+def test_schema4_install_update_heal_remove_without_grant(manager, monkeypatch):
+    manifest = {"schema_version": 4, "project": "dashboard", "plugin": copy.deepcopy(BLOCK)}
+    del manifest["plugin"]["grant"]
+    monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
+    first = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
+    assert first["grant"] == {} and first["all"] == "observe"
+    assert manager.store.entries()["dashboard"]["grant"] == {}
+    assert manager.store.get("dashboard").tier_for("myapp").value == "observe"
+    assert manager.store.get("dashboard").tier_for(None).value == "observe"
+    second = install(manager, confirm_operate=False)
+    assert second["uid"] == first["uid"] and second["grant"] == {}
+    assert second["all"] == "observe"
+    assert manager.heal() == []
+    manager.remove("dashboard")
+    assert manager.store.entries() == {}
+
+
+def test_checked_in_starter_installs_without_access_prompt(manager, monkeypatch):
+    path = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
+    manifest = yaml.safe_load(path.read_text())
+    monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
+    result = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
+    assert result["grant"] == {} and result["phase"] == "active"
+    assert result["all"] == "observe"
+
+
+def test_schema3_install_prints_access_model_notice_once(manager, capsys):
+    installed = install(manager)
+    assert installed["grant"] == {"myapp": "operate"}
+    assert capsys.readouterr().out.count("plugin.grant will be ignored in a later release; access will come from box policy and project consent.") == 1
 
 
 def test_install_grant_change_remove_and_heal(manager):

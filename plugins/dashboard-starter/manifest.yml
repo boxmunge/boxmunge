@@ -1,11 +1,9 @@
-schema_version: 3
+schema_version: 4
 project: dashboard
 plugin:
   name: dashboard
   api: '>=1.0,<2.0'
   role: ui
-  grant:
-    observe: all
   routes:
     host: ui
 services:

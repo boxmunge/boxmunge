@@ -9,13 +9,29 @@ from boxmunge.api.authorization import verify_worker
 from boxmunge.api.principal import Principal, PrincipalKind, Tier
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.sessions import make_proof
-from boxmunge.plugin_grant_map import intersection, request
+from boxmunge.plugin_grant_map import intersection, registration, request
 from boxmunge.plugin_manifest import validate
 from boxmunge.state import StateError
 from tests.api.test_plugin_authorization import KEY, PLUGIN, system as system_fixture
 from tests.test_plugin_lifecycle import manager as manager_fixture, install
 
 system, manager = system_fixture, manager_fixture
+
+
+def test_absent_request_is_empty_but_explicit_empty_request_is_refused():
+    assert request(None) == {"grant": {}}
+    assert registration({}) == {"grant": {}}
+    with pytest.raises(ValueError):
+        request({})
+
+
+@pytest.mark.parametrize("kept,requested", [
+    ({"grant": {}}, {"grant": {}}),
+    ({"grant": {"myapp": "operate"}}, {"grant": {}}),
+    ({"grant": {}}, {"grant": {}, "all": "observe"}),
+])
+def test_intersection_with_no_access_stays_empty(kept, requested):
+    assert intersection(kept, requested) == {"grant": {}}
 
 
 @pytest.mark.parametrize("raw", [{}, {"govern": ["myapp"]}, {"operate": "all", "observe": "all"},
@@ -100,7 +116,7 @@ def test_worker_rechecks_project_tier_even_when_revision_was_not_changed(system,
 
 
 @pytest.mark.parametrize("change", [lambda e: e.update(grant="operate"), lambda e: e.update(projects=["myapp"]),
-    lambda e: e.update(grant={}), lambda e: e.update(grant={"myapp": "govern"}),
+    lambda e: e.update(grant=[]), lambda e: e.update(grant={"myapp": "govern"}),
     lambda e: e.update(grant={"../other": "observe"}), lambda e: e.update(all=True)])
 def test_root_registration_refuses_old_or_malformed_shapes(system, paths, change):
     _, auth, _, _, doc = system
@@ -119,6 +135,17 @@ def test_catalog_reports_the_effective_tier_for_each_project(system, paths):
     assert entries["project.pause"]["project_tiers"] == {"myapp": "operate", "other": "observe"}
     assert entries["project.pause"]["effective_tier"] == "observe"
     assert "sessions.end" not in entries and "health.get" not in entries
+
+
+def test_empty_registration_catalog_and_calls_fail_closed(system, paths):
+    invoker, auth, _, _, doc = system
+    doc["plugins"]["dashboard"]["grant"] = {}
+    (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+    assert auth.grants.get("dashboard").tier_for(None) is None
+    assert all(not entry.get("project_tiers") for entry in invoker.catalog(PLUGIN))
+    with pytest.raises(ActionError) as exc:
+        invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN)
+    assert exc.value.code is ErrorCode.FORBIDDEN
 
 
 def test_named_scope_project_enumeration_explains_its_recovery(system, paths):

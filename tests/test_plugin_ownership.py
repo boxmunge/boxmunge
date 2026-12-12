@@ -2,8 +2,10 @@
 """Project ownership is recorded only for directories created by provision."""
 import errno
 import os
+from pathlib import Path
 
 import pytest
+import yaml
 
 from boxmunge import plugin_backend, plugin_ownership as ownership
 from boxmunge.plugin_backend import DockerPluginBackend
@@ -36,6 +38,16 @@ def backend(paths, monkeypatch):
 def entry():
     return {"uid": 62000, "host": "ui.example.com", "revision": "r1",
             "release": {"image": "registry.example.com/plugin@sha256:" + "a" * 64}}
+
+
+def test_provision_preserves_starter_schema_and_contract(backend, paths):
+    from boxmunge.plugin_manifest import release_manifest
+    path = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
+    manifest = yaml.safe_load(path.read_text())
+    backend.provision("dashboard", entry(), manifest)
+    published = yaml.safe_load(paths.project_manifest("dashboard").read_text())
+    assert published["schema_version"] == manifest["schema_version"] == 4
+    assert release_manifest(published)["name"] == "dashboard"
 
 
 def test_provision_records_identity_and_rejects_a_replacement_directory(backend, paths):

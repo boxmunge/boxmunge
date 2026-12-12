@@ -38,7 +38,7 @@ class PluginGrant:
 
     def tier_for(self, project):
         if project is None:
-            return min([*self.project_tiers.values(), *([self.all_tier] if self.all_tier else [])], key=lambda t: t.rank)
+            return min([*self.project_tiers.values(), *([self.all_tier] if self.all_tier else [])], key=lambda t: t.rank, default=None)
         return self.project_tiers.get(project, self.all_tier)
 
     def require(self, tier, project=None):

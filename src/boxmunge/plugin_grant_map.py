@@ -6,7 +6,7 @@ TIERS = {"observe": 0, "operate": 1}
 
 
 def registration(projects, default=None, *, role="ui"):
-    if not isinstance(projects, dict) or len(projects) > 256 or (not projects and default is None):
+    if not isinstance(projects, dict) or len(projects) > 256:
         raise ValueError("A grant needs a map of at most 256 project tiers or an all default.")
     if default is not None and (not isinstance(default, str) or default not in TIERS):
         raise ValueError("The all default must be observe or operate.")
@@ -20,6 +20,8 @@ def registration(projects, default=None, *, role="ui"):
 
 
 def request(raw, *, role="ui"):
+    if raw is None:
+        return registration({}, role=role)
     if not isinstance(raw, dict) or not raw or set(raw) - set(TIERS):
         raise ValueError("plugin.grant needs observe or operate project lists, with at most one all.")
     projects, default = {}, None
@@ -46,6 +48,8 @@ def tier_at(value, project):
 
 def intersection(kept, requested):
     """Pointwise minimum on the intersection of the two granted domains."""
+    if any(not value["grant"] and value.get("all") is None for value in (kept, requested)):
+        return registration({})
     def lower(left, right):
         return min((left, right), key=TIERS.__getitem__) if left is not None and right is not None else None
     default = lower(kept.get("all"), requested.get("all"))
