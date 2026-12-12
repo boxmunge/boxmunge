@@ -7,11 +7,13 @@ import uuid
 import pytest
 
 from boxmunge.plugin_artifact import runtime_image
-from tests.integration.userns.conftest import USERNS_DIND
+from tests.integration.userns.conftest import DIND
 
-# Runs in the privileged Docker-in-Docker matrix: the containerd-store daemon and
-# both overlay2 (classic store) daemons, so each store is exercised for real.
-pytestmark = USERNS_DIND
+# Runs in the privileged Docker-in-Docker job, in its own pytest run after the
+# sharded userns tests (run-in-dind.sh, marker dind_store), on the containerd-store
+# daemon and both overlay2 (classic store) daemons, so each store is exercised for
+# real without sharing a daemon session with the migration tests.
+pytestmark = [pytest.mark.integration, pytest.mark.dind_store, DIND]
 
 
 def require_docker_store(store):
@@ -85,6 +87,7 @@ def test_source_install_failure_after_load_cleans_resources(tmp_path, monkeypatc
     paths = BoxPaths(root=tmp_path / 'box')
     for directory in (paths.config, paths.logs, paths.upgrade_root):
         directory.mkdir(parents=True, exist_ok=True)
+    paths.upgrade_root.chmod(0o700)  # the upgrade journal refuses any other mode
     ready_box(paths, monkeypatch)
     paths.audit_log.touch()
     tree = tmp_path / 'source'
