@@ -10,7 +10,7 @@ import yaml
 from boxmunge import plugin_policy
 from boxmunge.plugin_access import BoxConsent, Need, resolve
 from boxmunge.plugin_consent_schema import parse_project_consent
-from boxmunge.plugin_policy import ACTION_TIERS, BoxPolicy
+from boxmunge.plugin_policy import DEFAULT_READS, ACTION_TIERS, BoxPolicy
 
 
 @pytest.fixture(autouse=True)
@@ -282,18 +282,38 @@ def box_wide_catalogue_names():
 
 
 @pytest.mark.parametrize("op", box_wide_catalogue_names())
-@pytest.mark.parametrize("kind", [Need.PLATFORM_READ, Need.PLATFORM_ACTION])
 @pytest.mark.parametrize("source", ["manifest", "box_project", "box_wildcard"])
-def test_every_box_wide_catalogue_operation_denied(op, kind, source):
+def test_every_box_wide_catalogue_action_denied(op, source):
     from boxmunge.plugin_access import ConsentEntry
     box = BoxConsent.of({("*" if source == "box_wildcard" else "shop"):
                       {"optimus": ConsentEntry("operate", "root")}}) if source != "manifest" else BoxConsent()
     result = decide(box=box, consent=manifest("operate") if source == "manifest" else manifest(),
-                    need=kind(op))
+                    need=Need.PLATFORM_ACTION(op))
     assert not result.allowed
     assert "box-wide" in result.reason.lower()
     assert "root enablement" in result.reason.lower()
     assert "root" in result.remedy.lower()
+
+
+@pytest.mark.parametrize("op", [op for op in box_wide_catalogue_names() if op not in DEFAULT_READS])
+@pytest.mark.parametrize("source", ["manifest", "box_project", "box_wildcard"])
+def test_box_wide_reads_outside_the_default_set_are_denied_whatever_the_consent(op, source):
+    from boxmunge.plugin_access import ConsentEntry
+    box = BoxConsent.of({("*" if source == "box_wildcard" else "shop"):
+                      {"optimus": ConsentEntry("operate", "root")}}) if source != "manifest" else BoxConsent()
+    result = decide(box=box, consent=manifest("operate") if source == "manifest" else manifest(),
+                    need=Need.PLATFORM_READ(op))
+    assert not result.allowed
+
+
+@pytest.mark.parametrize("op", sorted(DEFAULT_READS))
+@pytest.mark.parametrize("source", ["no_consent", "manifest", "box_wildcard"])
+def test_every_default_read_resolves_allowed(op, source):
+    from boxmunge.plugin_access import ConsentEntry
+    box = BoxConsent.of({"*": {"optimus": ConsentEntry("operate", "root")}}) if source == "box_wildcard" else BoxConsent()
+    result = decide(box=box, consent=manifest("operate") if source == "manifest" else manifest(),
+                    need=Need.PLATFORM_READ(op))
+    assert result.allowed
 
 
 def test_new_catalogue_action_stays_unavailable_until_deliberately_listed():

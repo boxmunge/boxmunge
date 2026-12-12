@@ -231,7 +231,7 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
     validate_storage_project_name(project)
     if not isinstance(need, Need):
         raise ValueError("Plugin access requires a Need.")
-    if need.op in BOX_WIDE_ACTIONS:
+    if need.kind == "platform_action" and need.op in BOX_WIDE_ACTIONS:
         return Decision(False, f"{need.op} is box-wide and needs separate root enablement for this plugin.",
                         "Ask root about separate per-plugin enablement; project and wildcard consent cannot grant it.")
     if need.op in _SECURITY_OPERATIONS or (need.op and need.op.startswith(("security.", "supply_chain.")) and need.kind == "platform_read"):
