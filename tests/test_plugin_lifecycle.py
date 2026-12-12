@@ -2,8 +2,10 @@
 import copy
 import os
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
+import yaml
 
 from boxmunge.api.audit import AuditError
 from boxmunge.api.result import ActionError
@@ -78,6 +80,35 @@ def manager(paths, monkeypatch):
 def install(manager, **kwargs):
     kwargs.setdefault("confirm_operate", True)
     return manager.install("registry.example.com/plugins/dashboard", "1.2.3", IDENTITY, **kwargs)
+
+
+def test_schema4_install_update_heal_remove_without_grant(manager, monkeypatch):
+    manifest = {"schema_version": 4, "project": "dashboard", "plugin": copy.deepcopy(BLOCK)}
+    del manifest["plugin"]["grant"]
+    monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
+    first = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
+    assert first["grant"] == {} and "all" not in first
+    assert manager.store.entries()["dashboard"]["grant"] == {}
+    assert manager.store.get("dashboard").tier_for("myapp") is None
+    assert manager.store.get("dashboard").tier_for(None) is None
+    second = install(manager, confirm_operate=False)
+    assert second["uid"] == first["uid"] and second["grant"] == {}
+    assert manager.heal() == []
+    manager.remove("dashboard")
+    assert manager.store.entries() == {}
+
+
+def test_checked_in_starter_installs_without_access_prompt(manager, monkeypatch):
+    path = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
+    manifest = yaml.safe_load(path.read_text())
+    monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
+    result = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
+    assert result["grant"] == {} and result["phase"] == "active"
+
+
+def test_schema3_install_prints_access_model_notice_once(manager, capsys):
+    install(manager)
+    assert capsys.readouterr().out.count("access now comes from box policy and project consent") == 1
 
 
 def test_install_grant_change_remove_and_heal(manager):

@@ -1,18 +1,50 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Plugin declarations describe a grant request; only the operator grants it."""
+"""Plugin release declarations keep access separate from plugin code."""
+import re
+from pathlib import PurePosixPath
+
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_grant_map import request
 from boxmunge.closed_manifest import check_fields
 
 
-def validate(block):
-    check_fields(block, "plugin", {"name", "api", "grant", "role", "routes"})
+CURRENT_PLUGIN_SCHEMA_VERSION = 4
+_SEMVER = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+
+
+def validate(block, *, schema_version=3):
+    if type(schema_version) is not int or schema_version not in (3, 4):
+        raise ValueError("Plugin release manifest supports schema_version 3 or 4.")
+    required = {"name", "api", "role", "routes"}
+    if schema_version == 3:
+        required.add("grant")
+    check_fields(block, "plugin", required, {"version", "source"} if schema_version == 4 else set())
     validate_project_name(block["name"])
     if block["api"] != ">=1.0,<2.0":
         raise ValueError('plugin.api must be ">=1.0,<2.0" for this server API.')
     if block["role"] not in ("ui", "assistant", "service"):
         raise ValueError("plugin.role must be ui, assistant or service.")
-    request(block["grant"], role=block["role"])
+    if schema_version == 3:
+        if block["grant"] is None:
+            raise ValueError("plugin.grant needs observe or operate project lists, with at most one all.")
+        request(block["grant"], role=block["role"])
+    if "version" in block:
+        version = block["version"]
+        if not isinstance(version, str) or not _SEMVER.fullmatch(version):
+            raise ValueError("plugin.version must be a semver string, for example 1.2.3.")
+    if "source" in block:
+        source = block["source"]
+        check_fields(source, "plugin.source", {"dockerfile"})
+        path = source["dockerfile"]
+        if (not isinstance(path, str) or not path or "\x00" in path or "\\" in path
+                or PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts
+                or PurePosixPath(path) == PurePosixPath(".")):
+            raise ValueError("plugin.source.dockerfile must be a relative file path inside the source tree.")
     routes = block["routes"]
     check_fields(routes, "plugin.routes", {"host"})
     validate_project_name(routes["host"])
@@ -23,7 +55,9 @@ def problems(manifest):
     if "plugin" not in manifest:
         return []
     try:
-        block = validate(manifest["plugin"])
+        if "plugins" in manifest:
+            raise ValueError("A plugin manifest cannot declare plugins; consent belongs to ordinary projects.")
+        block = validate(manifest["plugin"], schema_version=manifest.get("schema_version", 3))
         if block["name"] != manifest.get("project"):
             raise ValueError("plugin.name must equal the manifest's project name.")
         if "admin" in manifest:
@@ -35,14 +69,12 @@ def problems(manifest):
 
 def release_manifest(manifest):
     check_fields(manifest, "", {"project", "plugin"}, {"schema_version", "services"})
-    if type(manifest.get("schema_version", 3)) is not int or manifest.get("schema_version", 3) != 3:
-        raise ValueError("Plugin release manifest supports schema_version 3, project, plugin and the fixed ui service only. Remove hooks and ordinary project settings.")
-    block = validate(manifest.get("plugin"))
+    block = validate(manifest.get("plugin"), schema_version=manifest.get("schema_version", 3))
     if manifest.get("project") != block["name"]:
         raise ValueError("Plugin name differs from its project. Ask its publisher to fix the release manifest.")
     if "services" in manifest and manifest["services"] != {"ui": {"port": 8000, "internal": True}}:
         raise ValueError("Plugin service must be ui with port 8000 and internal: true. Host routing is managed by the gate.")
-    return block
+    return {**block, "ignored_grant": "grant" in block}
 
 
 if __name__ == "__main__":

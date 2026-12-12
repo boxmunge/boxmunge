@@ -11,7 +11,7 @@ from boxmunge.paths import validate_project_name
 from boxmunge.plugin_manifest import release_manifest
 from boxmunge.plugin_publisher import for_version
 from boxmunge.plugin_heal_check import record_problem
-from boxmunge.plugin_grant_map import request, registration, intersection, declaration, describe
+from boxmunge.plugin_grant_map import request, registration, intersection, describe
 from boxmunge.plugin_store import PluginStore, allocate_uid, require_stable_platform
 from boxmunge.ui_config import validate_host
 from boxmunge.ulid import generate_ulid
@@ -64,6 +64,8 @@ class PluginManager:
                 entries = self.store.entries()
                 artifact = self.backend.artifact(source, version, signer)
                 block = release_manifest(artifact["manifest"])
+                if block["ignored_grant"]:
+                    print("Legacy plugin.grant: access now comes from box policy and project consent.")
                 name = block["name"]
                 if artifact["manifest"].get("project") != name:
                     raise ValueError("Plugin name differs from its project name. Ask its publisher to fix the manifest.")
@@ -77,7 +79,7 @@ class PluginManager:
                     raise ValueError("security_view must be explicitly enabled or disabled.")
                 security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
                 override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
-                granted = request(override or block["grant"], role=block["role"])
+                granted = request(override or block.get("grant"), role=block["role"])
                 if previous and not accept_requested_grant:
                     granted = intersection(previous, granted)
                 registration(granted["grant"], granted.get("all"), role=block["role"])
@@ -229,8 +231,8 @@ class PluginManager:
                             from boxmunge.plugin_storage import DEFAULT_LIMIT
                             entry["data_limit_bytes"] = DEFAULT_LIMIT
                             self.store.write(entries)
-                        self.backend.provision(name, entry, {"plugin": {"name": name, "api": ">=1.0,<2.0",
-                            "role": entry["release"]["role"], "grant": declaration(entry),
+                        self.backend.provision(name, entry, {"schema_version": 4, "project": name,
+                            "plugin": {"name": name, "api": ">=1.0,<2.0", "role": entry["release"]["role"],
                             "routes": {"host": "ui"}}})
                         self.backend.activate(name, entry, routing)
                         rendered = True

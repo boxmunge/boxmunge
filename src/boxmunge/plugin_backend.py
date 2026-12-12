@@ -176,7 +176,7 @@ class DockerPluginBackend:
                 exact_mode(directory, paths.projects / PLUGIN_PROJECT_STAGE / temporary, 0o755)
             if temporary is None:
                 ownership.require(paths, name, directory)
-            project_manifest = {"schema_version": 3, "project": name, "plugin": manifest["plugin"],
+            project_manifest = {"schema_version": manifest.get("schema_version", 3), "project": name, "plugin": manifest["plugin"],
                                 "services": {"ui": {"port": 8000, "internal": True}}}
             for filename, doc in (("manifest.yml", project_manifest), ("compose.yml", model)):
                 atomic_write_beneath(directory, filename, yaml.safe_dump(doc).encode(),

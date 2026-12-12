@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from contextlib import contextmanager
 
 import pytest
+import yaml
 
 from boxmunge import ui_config, ui_enable
 from boxmunge.commands import ui_cmd
@@ -245,6 +246,18 @@ def test_fresh_enable_uses_existing_setup_install_and_one_time_enrollment(box, p
     assert "expires in ten minutes and works once" in output
     assert (box.config / "ui-state" / "ui-ceremonies.json").is_file()
     assert attempts == [box.upgrade_lock]
+
+
+def test_checked_in_schema4_starter_enables_without_access_question(box, published, monkeypatch):
+    from tests.test_plugin_lifecycle import IMAGE
+    path = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
+    manifest = yaml.safe_load(path.read_text())
+    monkeypatch.setattr(published[0], "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **k: pytest.fail("unexpected access question"))
+    ui_cmd.run(["enable", HOST], box)
+    entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
+    assert entry["phase"] == "active" and entry["grant"] == {}
+    assert ui_config.read(box)["auth_host"] == HOST
 
 
 def test_successful_rerun_changes_nothing_and_does_not_mint_another_link(box, published, capsys, monkeypatch):
