@@ -32,6 +32,9 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        sudo boxmunge-server ui setup --auth-host auth.example.com
        sudo boxmunge-server ui auth-host set auth.example.com
 
+Before running enable, prepare two DNS names pointing only at this box: the auth
+host and ui.<box-hostname> (the hostname configured in boxmunge.yml). An installed
+starter keeps its existing host. enable checks both before changing anything.
 Enable the UI explicitly; it stays off until configured. enable checks DNS,
 sets the auth host, installs the starter published with the running release,
 and prints enrollment. Rerun it after an upgrade to move the starter to the

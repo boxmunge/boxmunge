@@ -232,6 +232,14 @@ record the signing workflow's issuer, certificate subject and source repository
 for operator inspection. Follow the [publishing example](PUBLISHING.md), then
 the operator's [plugin installation instructions](../on-server/OPERATIONS.md#plugin-installation).
 
+Before running `ui enable AUTH_HOST`, prepare two DNS names pointing only at the
+box: `AUTH_HOST` and `ui.<box-hostname>`, using the `hostname` in `boxmunge.yml`
+(for example, `ui.box.example.com`). The starter host is independent of the auth
+host's parent domain. Enable checks both before changing anything and reports
+all DNS failures together. An installed starter keeps its existing host, which
+enable checks instead of the default. Public DNS is not required when the box
+uses Caddy's `local_certs`.
+
 For the shipped starter, releases publish
 `ghcr.io/boxmunge/dashboard-starter:<version>`; `ui enable AUTH_HOST` selects the
 running release's version, including `X.Y.Z-rc.N` candidates, and keeps a publisher pin for the

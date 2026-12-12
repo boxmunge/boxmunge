@@ -74,7 +74,7 @@ def test_unset_starter_pin_does_not_create_any_state_or_lock(box, monkeypatch, c
     before = tree_state(box.root)
     with pytest.raises(StateError, match="no published dashboard-starter is pinned for this release") as refused:
         ui_cmd.run(["enable", HOST], box)
-    assert seen == [[HOST]]
+    assert seen == [[HOST, 'ui.box.example.com']]
     assert tree_state(box.root) == before
     assert not box.upgrade_lock.exists()
     assert "plugin install REVIEWED_REPOSITORY" in str(refused.value)
@@ -205,6 +205,84 @@ def test_dns_mismatch_refuses_before_keys_and_prints_records(box, published, mon
     assert tree_state(box.root) == before and published[0].calls == []
 
 
+@pytest.mark.parametrize('missing', [('ui.box.example.com',), (HOST, 'ui.box.example.com')])
+def test_all_needed_dns_failures_stop_without_changes(box, published, monkeypatch, missing):
+    seen = []
+    before = tree_state(box.root)
+    def check(paths, hosts):
+        seen.append(hosts)
+        assert tree_state(box.root) == before
+        return DnsReport(('203.0.113.10', '2001:db8::10'), 'fixture', tuple(
+            HostCheck(h, problems=(f'{h}: does not resolve',) if h in missing else ()) for h in hosts))
+    monkeypatch.setattr(ui_enable, 'check_hosts', check)
+    monkeypatch.setattr(ui_enable, 'probe_starter_registry', lambda _: pytest.fail('DNS must pass first'))
+    with pytest.raises(StateError, match='stopped at DNS') as refused:
+        ui_cmd.run(['enable', HOST], box)
+    message = str(refused.value)
+    for host in missing:
+        assert f'{host}: does not resolve' in message
+        assert f'{host} A 203.0.113.10' in message
+        assert f'{host} AAAA 2001:db8::10' in message
+    assert 'Nothing was changed' in message and 'Finish by hand' not in message
+    assert seen == [[HOST, 'ui.box.example.com']]
+    assert tree_state(box.root) == before and published[0].calls == []
+    assert not box.upgrade_lock.exists()
+
+
+@pytest.mark.parametrize('route', ['ui', 'other'])
+def test_both_dns_names_pass_and_install_uses_the_checked_host(box, published, monkeypatch, route):
+    seen = []
+    published[0].block['routes']['host'] = route
+    real_check = ui_enable.check_hosts
+    monkeypatch.setattr(ui_enable, 'check_hosts', lambda p, hosts: seen.append(hosts) or real_check(p, hosts))
+    ui_cmd.run(['enable', HOST], box)
+    entry = PluginStore(box, owner=os.getuid()).entries()['dashboard']
+    assert seen == [[HOST, 'ui.box.example.com']]
+    assert entry['phase'] == 'active' and entry['host'] == seen[0][1]
+
+
+def test_preflight_uses_stored_host_when_resuming_an_installed_starter(box, published, monkeypatch):
+    ui_cmd.run(['enable', HOST], box)
+    store = PluginStore(box, owner=os.getuid())
+    entries = store.entries()
+    entries['dashboard']['host'] = 'dashboard.example.com'
+    entries['dashboard']['phase'] = 'failed'
+    store.write(entries)
+    seen = []
+    real_check = ui_enable.check_hosts
+    monkeypatch.setattr(ui_enable, 'check_hosts', lambda p, hosts: seen.append(hosts) or real_check(p, hosts))
+    ui_cmd.run(['enable', HOST], box)
+    assert seen == [[HOST, 'dashboard.example.com']]
+    assert store.entries()['dashboard']['host'] == 'dashboard.example.com'
+    assert store.entries()['dashboard']['phase'] == 'active'
+
+
+def test_rerun_from_setup_only_installs_starter_without_duplicate_setup(box, published, monkeypatch, capsys):
+    ui_cmd.setup_locked(box, HOST)
+    key = (box.config / 'ui-admission.key').read_bytes()
+    assert not (box.config / 'plugins.yml').exists()
+    capsys.readouterr()
+    monkeypatch.setattr(ui_cmd, 'setup_locked', lambda *a: pytest.fail('setup must not repeat'))
+    ui_cmd.run(['enable', HOST], box)
+    output = capsys.readouterr().out
+    assert PluginStore(box, owner=os.getuid()).entries()['dashboard']['phase'] == 'active'
+    assert (box.config / 'ui-admission.key').read_bytes() == key
+    assert published[1] == [('enable', '--now', 'boxmunge-apid-worker.socket')]
+    assert 'Starter dashboard installed' in output and '#token=' in output
+    assert 'Finish by hand' not in output and 'already installed' not in output
+
+
+def test_ui_enable_help_and_docs_explain_both_names_before_running():
+    from boxmunge.commands.usage_plugins import PLUGIN_USAGE
+    root = Path(__file__).resolve().parents[1]
+    for text in (PLUGIN_USAGE['ui'], (root / 'docs/on-server/OPERATIONS.md').read_text(),
+                 (root / 'docs/plugins/BUILD_A_DASHBOARD.md').read_text()):
+        text = ' '.join(text.split())
+        assert 'two DNS names' in text
+        assert 'ui.<box-hostname>' in text
+        assert 'before changing anything' in text
+
+
 def test_different_existing_auth_host_is_not_changed(box, published):
     ui_config.setup(box, "previous.example.com")
     before = tree_state(box.root)
@@ -240,7 +318,7 @@ def test_fresh_enable_uses_existing_setup_install_and_one_time_enrollment(box, p
     assert services == [("enable", "--now", "boxmunge-apid-worker.socket")]
     assert backend.calls == ["artifact", "preflight", "check_provision", "provision", "activate", "refresh"]
     output = capsys.readouterr().out
-    assert "Starter dashboard installed at https://ui.example.com" in output
+    assert "Starter dashboard installed at https://ui.box.example.com" in output
     assert f"Open https://{HOST}/enroll/" in output and "#token=" in output
     assert "expires in ten minutes and works once" in output
     assert (box.config / "ui-state" / "ui-ceremonies.json").is_file()

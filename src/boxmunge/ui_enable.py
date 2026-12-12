@@ -10,6 +10,7 @@ from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_li
 from boxmunge.lock_file import root_lock
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import GrantNotConfirmed, PluginManager
+from boxmunge.plugin_hostname import default_host
 from boxmunge.plugin_store import PluginStore, require_stable_platform
 from boxmunge.release_version import ReleaseVersionError
 from boxmunge.state import StateError
@@ -69,24 +70,25 @@ def _auth_host(paths, host):
     return config
 
 
-def _dns(paths, host):
+def _dns(paths, host, *plugin_hosts):
+    hosts = list(dict.fromkeys((host, *plugin_hosts)))
     if box_uses_local_certs(paths):
         # As for deploys: Caddy's local CA needs no public DNS.
         print("DNS preflight: not run: this box issues every certificate from Caddy's "
               "local CA (local_certs in the Caddyfile).")
         return
-    report = check_hosts(paths, [host])
+    report = check_hosts(paths, hosts)
     if report.ready and report.box and report.hosts and all(
             not check.skipped and not check.proxied for check in report.hosts):
         return
-    records = "; ".join(f"{host} {'AAAA' if ':' in address else 'A'} {address}"
-                        for address in report.box)
+    records = "; ".join(f"{name} {'AAAA' if ':' in address else 'A'} {address}"
+                        for name in hosts for address in report.box)
     remedy = (f"Create DNS records: {records}; remove A/AAAA records pointing elsewhere. "
               if records else "Inspect this box's public addresses and create matching A/AAAA records. ")
     problems = problem_lines(report) + [f"{check.host}: {check.skipped or 'address match was skipped'}"
                                         for check in report.hosts if check.skipped or check.proxied]
     raise StateError("UI enable stopped at DNS: " + "; ".join(map(_clause, problems or ["DNS could not be checked"])) + ". "
-                     + remedy + f"Then retry `sudo boxmunge-server ui enable {host}`.")
+                     + remedy + f"Nothing was changed. Then retry `sudo boxmunge-server ui enable {host}`.")
 
 
 def _clause(text):
@@ -165,8 +167,14 @@ def enable(paths, host):
     # or soaking box refuses before any network probe.
     stable_platform()
     config = _auth_host(paths, host)
-    _dns(paths, host)
     pin = DASHBOARD_STARTER_PIN
+    def starter_state():
+        return _step("starter state", "sudo boxmunge-server plugin list --json", lambda: _existing(paths, pin))
+    existing = starter_state() if pin is not None else None
+    # ui enable selects the shipped starter's ui route explicitly; install
+    # receives the checked host even if the image's default route changes.
+    starter_host = existing['host'] if existing else default_host(paths, 'ui')
+    _dns(paths, host, starter_host)
     if pin is None:
         raise StateError("no published dashboard-starter is pinned for this release. No change was made. "
                          "Install a reviewed signed plugin by hand: "
@@ -179,13 +187,10 @@ def enable(paths, host):
         print(f"Auth host {host} is already configured; starter {existing['name']} {pin.version} is already "
               f"installed at https://{existing['host']}. No change was made.")
         print("For another one-time enrollment link, run ui enroll over SSH.")
-    def starter_state():
-        return _step("starter state", "sudo boxmunge-server plugin list --json", lambda: _existing(paths, pin))
     def current(existing):
         # A starter from an earlier release is reinstalled at this release's version.
         return (existing and existing["phase"] == "active"
                 and existing["release"].get("version") == pin.version)
-    existing = starter_state()
     if config and current(existing):
         already_enabled(existing)
         return
@@ -195,6 +200,9 @@ def enable(paths, host):
     with root_lock(paths, paths.upgrade_lock):
         config = _auth_host(paths, host)
         existing = starter_state()
+        if existing and existing['host'] != starter_host:
+            starter_host = existing['host']
+            _dns(paths, host, starter_host)
         if config and current(existing):
             already_enabled(existing)
             return
@@ -214,7 +222,7 @@ def enable(paths, host):
             backend = DockerPluginBackend(paths) if config is not None else DockerPluginBackend(paths, auth_host=host)
             try:
                 return PluginManager(paths, backend).install(
-                    pin.image_reference, pin.version, pin.identity(), confirm=ask,
+                    pin.image_reference, pin.version, pin.identity(), host=starter_host, confirm=ask,
                     before_changes=setup if config is None else None)
             except GrantNotConfirmed as exc:
                 raise Stopped("UI enable stopped at the starter's operate grant: it was not confirmed. "
