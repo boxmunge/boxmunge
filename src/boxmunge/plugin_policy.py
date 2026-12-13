@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """A root-held ceiling over named platform operations and app access.
 
-plugin-policy.yml has version: 1 and optional platform_reads and
-platform_actions lists (subsets of the built-ins), plus app_data and
-app_action booleans. Omitted fields retain the built-in ceiling. Action
+plugin-policy.yml has version: 1 and optional platform_reads, platform_actions,
+sensitive_reads and security_views lists (subsets of the built-ins), plus
+app_data and app_action booleans. Omitted fields retain the built-in ceiling. Action
 ceremony tiers are fixed here; the file can remove actions, never retier them.
 
 Loading unavailable policy or consent raises AccessUnavailable. A3 must deny
@@ -39,10 +39,19 @@ class Tier(str, Enum):
     PASSKEY = "passkey"
 
 
+# Default reads need no project consent. Logs and all security views are
+# excluded: root flags grant them separately, still capped by policy.
 DEFAULT_READS = frozenset({
     "status.get", "health.get", "jobs.list", "job.get", "project.get",
     "backups.list",
 })
+# These reads need a separate root-held per-plugin/project flag, never consent.
+SENSITIVE_READS = frozenset({"project.logs", "security.project"})
+# Security flag operations always need a passkey, including their views.
+SECURITY_OPERATIONS = frozenset({
+    "sessions.end", "security.summary", "supply_chain.summary", "supply_chain.project",
+})
+
 # app.catalog lists a project's own declared data and actions, which the project
 # chooses to expose: it is custom app data (needs observe consent), not a default read.
 APP_DATA_OPERATIONS = frozenset({"app.catalog", "app.data"})
@@ -60,6 +69,7 @@ BOX_WIDE_ACTIONS = frozenset({
     "themes.asset", "themes.list",
 })
 
+# All listed platform actions need manage consent and the named ceremony.
 # project.deploy requires the later admission layer to pin its release.
 ACTION_TIERS = MappingProxyType({
     "project.backup": Tier.SESSION,
@@ -69,6 +79,9 @@ ACTION_TIERS = MappingProxyType({
     "project.rollback": Tier.PASSKEY,
     "project.restore": Tier.PASSKEY,
     "project.deploy": Tier.PASSKEY,
+    "supply_chain.pin": Tier.PASSKEY,
+    "supply_chain.unpin": Tier.PASSKEY,
+    "supply_chain.approve": Tier.PASSKEY,
 })
 
 
@@ -133,12 +146,19 @@ class BoxPolicy:
     platform_actions: frozenset[str] = frozenset(ACTION_TIERS)
     app_data: bool = True
     app_action: bool = True
+    sensitive_reads: frozenset[str] = SENSITIVE_READS
+    security_views: frozenset[str] = SECURITY_OPERATIONS
 
     def __post_init__(self):
         if type(self.platform_reads) is not frozenset or type(self.platform_actions) is not frozenset:
             raise ValueError("platform_reads and platform_actions must be frozensets.")
         _subset(self.platform_reads, DEFAULT_READS, "platform_reads")
         _subset(self.platform_actions, ACTION_TIERS.keys(), "platform_actions")
+        for name, ceiling in (("sensitive_reads", SENSITIVE_READS), ("security_views", SECURITY_OPERATIONS)):
+            selected = getattr(self, name)
+            if type(selected) is not frozenset:
+                raise ValueError(f"{name} must be a frozenset.")
+            _subset(selected, ceiling, name)
         if type(self.app_data) is not bool or type(self.app_action) is not bool:
             raise ValueError("app_data and app_action must be booleans.")
 
@@ -148,10 +168,10 @@ class BoxPolicy:
             doc = _read_document(paths, "plugin-policy.yml")
             if doc is None:
                 return cls()
-            check_fields(doc, "plugin-policy", {"version"}, {"platform_reads", "platform_actions", "app_data", "app_action"})
+            check_fields(doc, "plugin-policy", {"version"}, {"platform_reads", "platform_actions", "app_data", "app_action", "sensitive_reads", "security_views"})
             if type(doc["version"]) is not int or doc["version"] != 1:
                 raise ValueError("plugin-policy.version must be 1.")
-            for field in ("platform_reads", "platform_actions"):
+            for field in ("platform_reads", "platform_actions", "sensitive_reads", "security_views"):
                 if field in doc and not isinstance(doc[field], list):
                     raise ValueError(f"plugin-policy.{field} must be a list of operation names.")
             fields = {key: value for key, value in doc.items() if key != "version"}
@@ -159,6 +179,9 @@ class BoxPolicy:
                 fields["platform_reads"] = _subset(fields["platform_reads"], DEFAULT_READS, "platform_reads")
             if "platform_actions" in fields:
                 fields["platform_actions"] = _subset(fields["platform_actions"], ACTION_TIERS.keys(), "platform_actions")
+            for field, ceiling in (("sensitive_reads", SENSITIVE_READS), ("security_views", SECURITY_OPERATIONS)):
+                if field in fields:
+                    fields[field] = _subset(fields[field], ceiling, field)
             return cls(**fields)
         except (OSError, ValueError) as exc:
             raise AccessUnavailable(f"plugin-policy.yml is unavailable: {exc}") from exc
@@ -168,3 +191,9 @@ class BoxPolicy:
 
     def platform_action(self, op: str) -> Tier | None:
         return ACTION_TIERS[op] if op in self.platform_actions else None
+
+    def sensitive_read(self, op: str) -> bool:
+        return op in self.sensitive_reads
+
+    def security_view(self, op: str) -> Tier | None:
+        return Tier.PASSKEY if op in self.security_views else None

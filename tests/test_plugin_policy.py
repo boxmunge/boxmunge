@@ -178,14 +178,17 @@ def test_closed_box_wide_set_matches_live_catalogue():
     assert not plugin_policy.BOX_WIDE_ACTIONS & ACTION_TIERS.keys()
 
 
-@pytest.mark.parametrize("loader_name", ["policy", "consent"])
+@pytest.mark.parametrize("loader_name", ["policy", "consent", "flags"])
 @pytest.mark.parametrize("problem", ["malformed", "schema", "unreadable", "symlink", "dangling", "owner", "oversize", "utf8", "config_mode", "deep_yaml"])
 def test_unavailable_files_raise_distinct_error(paths, monkeypatch, loader_name, problem):
     from boxmunge.plugin_access import BoxConsent
-    name = "plugin-policy.yml" if loader_name == "policy" else "plugin-access.yml"
-    loader = BoxPolicy if loader_name == "policy" else BoxConsent
+    from boxmunge.plugin_root_flags import RootFlags
+    name = {"policy": "plugin-policy.yml", "consent": "plugin-access.yml", "flags": "plugin-root-flags.yml"}[loader_name]
+    loader = {"policy": BoxPolicy, "consent": BoxConsent, "flags": RootFlags}[loader_name]
     file = paths.config / name
     file.write_text("version: 1\n" if loader_name == "policy" else "version: 1\nentries: {}\n")
+    if loader_name == "flags":
+        file.write_text("version: 1\nsensitive: {}\nsecurity: []\n")
     file.chmod(0o644)
     if problem == "malformed":
         file.write_text("{broken")
@@ -234,3 +237,67 @@ def test_only_absent_policy_defaults(paths):
     with pytest.raises(plugin_policy.AccessUnavailable) as caught:
         BoxConsent.load(paths)
     assert "plugin-access.yml" in str(caught.value)
+
+
+def test_flag_policy_ceiling_names_closed_operations(paths):
+    from boxmunge.plugin_policy import SENSITIVE_READS, SECURITY_OPERATIONS
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.principal import Tier as CatalogueTier
+    assert SENSITIVE_READS == {"project.logs", "security.project"}
+    views = {a.name for a in build_registry().actions() if a.tier is CatalogueTier.OBSERVE
+             and a.name.startswith(("security.", "supply_chain."))} - SENSITIVE_READS
+    assert SECURITY_OPERATIONS == views | {"sessions.end"}
+    assert not (SENSITIVE_READS | SECURITY_OPERATIONS) & DEFAULT_READS
+    policy = BoxPolicy.load(paths)
+    assert policy.sensitive_reads == SENSITIVE_READS
+    assert policy.security_views == SECURITY_OPERATIONS
+    assert all(policy.security_view(op) is Tier.PASSKEY for op in SECURITY_OPERATIONS)
+
+
+@pytest.mark.parametrize("field,allowed", [("sensitive_reads", "project.logs"), ("security_views", "sessions.end")])
+def test_flag_policy_file_only_narrows(paths, field, allowed):
+    write_policy(paths, {"version": 1, field: [allowed]})
+    assert getattr(BoxPolicy.load(paths), field) == {allowed}
+    write_policy(paths, {"version": 1, field: []})
+    assert not getattr(BoxPolicy.load(paths), field)
+    for invalid in (["new.operation"], [allowed, allowed], {allowed: True}, [False], None):
+        write_policy(paths, {"version": 1, field: invalid})
+        with pytest.raises(plugin_policy.AccessUnavailable):
+            BoxPolicy.load(paths)
+    with pytest.raises(ValueError):
+        replace(BoxPolicy(), **{field: frozenset({"new.operation"})})
+
+
+@pytest.mark.parametrize("op", ["supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"])
+def test_project_supply_chain_actions_need_manage_and_passkey(op):
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.principal import Principal, refusal, supervisor_refusal
+    from boxmunge.api.risk import Risk
+    from boxmunge.plugin_access import BoxConsent, Need, resolve
+    from boxmunge.plugin_consent_schema import parse_project_consent
+    from boxmunge.plugin_root_flags import RootFlags
+    action = build_registry().get(op)
+    principal = Principal.plugin("optimus")
+    assert "project" in action.params["required"]
+    assert action.kinds is None or principal.kind in action.kinds
+    assert refusal(principal, action.tier) is None
+    assert not action.supervisor_only or supervisor_refusal(principal, op, {}) is None
+    assert action.risk is Risk.HIGH
+    assert BoxPolicy().platform_action(op) is Tier.PASSKEY
+    for tier in ("observe", "operate", "manage"):
+        consent = parse_project_consent({"allow": {"optimus": tier}})
+        result = resolve(BoxPolicy(), BoxConsent(), consent, "optimus", "shop", Need.PLATFORM_ACTION(op), flags=RootFlags())
+        assert result.allowed is (tier == "manage")
+
+
+@pytest.mark.parametrize("op", ["supply_chain.skip_cooldown", "supply_chain.accept_drift"])
+def test_supervisor_project_actions_stay_unavailable_to_plugins(op):
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.principal import Principal, refusal, supervisor_refusal
+    action = build_registry().get(op)
+    principal = Principal.plugin("optimus")
+    assert "project" in action.params["required"]
+    assert action.supervisor_only
+    assert refusal(principal, action.tier) is not None
+    assert supervisor_refusal(principal, op, {}) is not None
+    assert BoxPolicy().platform_action(op) is None

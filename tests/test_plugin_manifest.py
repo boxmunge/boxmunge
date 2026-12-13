@@ -110,9 +110,10 @@ def test_registration_only_fields_refused_in_manifest(schema, field, location):
 
 
 @pytest.mark.parametrize("schema", [3, 4])
-def test_plugin_manifest_refuses_plugins(schema):
+@pytest.mark.parametrize("tier", ["observe", "operate", "manage"])
+def test_plugin_manifest_refuses_plugins(schema, tier):
     manifest = document(schema)
-    manifest["plugins"] = {"allow": {"helper": "operate"}}
+    manifest["plugins"] = {"allow": {"helper": tier}}
     with pytest.raises(ValueError, match="plugins"):
         release_manifest(manifest)
     assert any("plugins" in p for p in problems(manifest))
