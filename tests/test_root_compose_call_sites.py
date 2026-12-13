@@ -114,6 +114,12 @@ def test_only_the_guard_calls_the_compose_start_primitives() -> None:
         f"Use compose_guard.compose_up_checked / start_containers_checked.")
 
 
+def test_only_the_guard_creates_image_retention_containers() -> None:
+    sites = [(rel, call.lineno) for rel, tree in _modules()
+             for call in _calls(tree, {"create_image_retention"})]
+    assert len(sites) == 1 and sites[0][0] == GUARD, sites
+
+
 def test_no_module_builds_its_own_compose_start_command() -> None:
     offenders = []
     for rel, tree in _modules():

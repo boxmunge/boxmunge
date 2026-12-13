@@ -49,16 +49,26 @@ def run(args, paths):
     # race a slot swap or a user-namespace migration.
     with root_lock(paths, paths.upgrade_lock):
         if sub == "install":
-            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
-                options={"--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib", "--operate", "--observe"},
+            parsed = parse_args("plugin", args[1:], max_positional=1,
+                options={"--source", "--ref", "--path", "--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib", "--operate", "--observe"},
                 flags={"--confirm-all-projects", "--accept-requested-grant", "--yes", "--security-view"})
-            source, version = parsed.positional[0], parsed.get("--version")
-            issuer, subject = parsed.get("--publisher-issuer"), parsed.get("--publisher-subject")
-            if not version or not issuer or not subject:
-                usage_error("plugin", "Install needs --version, --publisher-issuer and --publisher-subject. These explicitly pin the publisher you reviewed.")
-            identity = Identity(issuer, subject, source, parsed.get("--publisher-repository"))
-            from boxmunge.plugin_publisher import for_version
-            for_version(identity, version)  # refuse an unbindable pin before any setup
+            version, identity = parsed.get("--version"), None
+            if parsed.get("--source") is not None:
+                registry_flags = {"--version", "--publisher-issuer", "--publisher-subject", "--publisher-repository"}
+                if parsed.positional or any(parsed.get(flag) is not None for flag in registry_flags):
+                    usage_error("plugin", "--source conflicts with registry arguments (--version, --publisher-* and REPOSITORY).")
+                from boxmunge.plugin_source import source_spec
+                source = source_spec(parsed.get("--source"), parsed.get("--ref"), parsed.get("--path"))
+            else:
+                if parsed.get("--ref") is not None or parsed.get("--path") is not None:
+                    usage_error("plugin", "--ref and --path require --source.")
+                issuer, subject = parsed.get("--publisher-issuer"), parsed.get("--publisher-subject")
+                if not parsed.positional or not version or not issuer or not subject:
+                    usage_error("plugin", "Install needs --version, --publisher-issuer and --publisher-subject. These explicitly pin the publisher you reviewed.")
+                source = parsed.positional[0]
+                identity = Identity(issuer, subject, source, parsed.get("--publisher-repository"))
+                from boxmunge.plugin_publisher import for_version
+                for_version(identity, version)
             auth_host, setup = parsed.get("--auth-host"), None
             if auth_host:
                 from boxmunge import ui_config
