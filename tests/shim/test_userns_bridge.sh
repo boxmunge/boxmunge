@@ -85,6 +85,19 @@ for phase in applied committed; do
     drop_root
 done
 
+new_root a; journal rollback rolled-back; bridge_server
+FAIL_MIGRATE=1 run_step
+expect 1 "had not started, so nothing changed; re-run the upgrade" "a failure after an earlier completed rollback says nothing changed"
+[[ "$OUT" != *'run userns-migrate to resume'* ]] && pass "a rolled-back journal gets no resume remedy" || fail "rolled-back remedy: $OUT"
+drop_root
+
+for phase in started quiesced; do
+    new_root a; journal forward "$phase"; bridge_server
+    FAIL_MIGRATE=1 run_step
+    expect 1 "run userns-migrate to resume, or userns-rollback" "a failed resume from $phase keeps the resume-or-rollback remedy"
+    drop_root
+done
+
 new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
 USERNS_TEST_CHECK_OUTPUT=$'NOTE: image tag REFUSED is carried\nVERDICT: ready' run_step
 expect 0 "Migrating" "a note containing REFUSED is not a refusal row"
@@ -107,6 +120,11 @@ for refusal in preflight migration health invalid invalid-note; do
     if [[ "$refusal" == preflight ]]; then
         [[ "$OUT" == *'free space first'* ]] && pass "the preflight refusal retains its remedy" \
             || fail "the preflight refusal lost its remedy: $OUT"
+    fi
+    if [[ "$refusal" == migration ]]; then
+        [[ "$OUT" == *'had not started, so nothing changed; re-run the upgrade'* && "$OUT" != *'run userns-migrate to resume'* ]] \
+            && pass "a migration that failed before its journal says nothing changed" \
+            || fail "pre-journal failure remedy: $OUT"
     fi
     if [[ "$refusal" == health ]]; then
         [[ "$OUT" == *'new-database-error'*'userns-rollback, or fix and re-run'* ]] \
