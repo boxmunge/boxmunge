@@ -7,7 +7,7 @@ from typing import Literal, Mapping
 from boxmunge.closed_manifest import check_fields, shown
 from boxmunge.paths import validate_project_name
 
-ConsentTier = Literal["observe", "operate"]
+ConsentTier = Literal["observe", "operate", "manage"]
 MAX_ENTRIES = 64
 
 
@@ -18,22 +18,22 @@ class ProjectConsent:
 
 
 def parse_project_consent(block: dict | None) -> ProjectConsent:
-    """Parse a project's optional plugins block without granting platform access."""
+    """Parse a project's optional plugins block with three cumulative levels."""
     if block is None:
         return ProjectConsent(MappingProxyType({}), None)
     check_fields(block, "plugins", set(), {"allow"})
     entries = block.get("allow", {})
     if not isinstance(entries, dict):
-        raise ValueError("plugins.allow must be a mapping of plugin names to observe or operate.")
+        raise ValueError("plugins.allow must be a mapping of plugin names to observe, operate or manage.")
     if len(entries) > MAX_ENTRIES:
         raise ValueError(f"plugins.allow must contain at most {MAX_ENTRIES} entries, including the wildcard.")
     allow, wildcard = {}, None
     for name, tier in entries.items():
-        if not isinstance(tier, str) or tier not in ("observe", "operate"):
-            raise ValueError(f"plugins.allow.{shown(name)} must be observe or operate.")
+        if not isinstance(tier, str) or tier not in ("observe", "operate", "manage"):
+            raise ValueError(f"plugins.allow.{shown(name)} must be observe, operate or manage.")
         if name == "*":
-            if tier == "operate":
-                raise ValueError("plugins.allow: a wildcard with operate would cover plugins installed later; name each plugin instead.")
+            if tier != "observe":
+                raise ValueError(f"plugins.allow: a wildcard with {tier} would cover plugins installed later; name each plugin instead.")
             wildcard = "observe"
         else:
             validate_project_name(name)

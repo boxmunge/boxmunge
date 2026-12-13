@@ -21,8 +21,8 @@ def test_absent_block_defaults(block):
 
 
 def test_allow_named_and_wildcard():
-    consent = parse({"allow": {"dashboard": "operate", "helper": "observe", "*": "observe"}})
-    assert consent.allow == {"dashboard": "operate", "helper": "observe"}
+    consent = parse({"allow": {"dashboard": "manage", "helper": "observe", "*": "observe"}})
+    assert consent.allow == {"dashboard": "manage", "helper": "observe"}
     assert consent.wildcard == "observe"
 
 
@@ -37,9 +37,10 @@ def test_consent_is_immutable_and_independent_of_input():
         consent.wildcard = "observe"
 
 
-def test_wildcard_operate_refused_with_reason():
+@pytest.mark.parametrize("tier", ["operate", "manage"])
+def test_wildcard_higher_levels_refused_with_reason(tier):
     with pytest.raises(ValueError, match="wildcard.*plugins installed later"):
-        parse({"allow": {"*": "operate"}})
+        parse({"allow": {"*": tier}})
 
 
 def test_platform_key_refused():
@@ -54,7 +55,7 @@ def test_unknown_key_refused():
 
 @pytest.mark.parametrize("tier", ["admin", "Observe", None, True, [], {}])
 def test_bad_tier_refused(tier):
-    with pytest.raises(ValueError, match="observe.*operate"):
+    with pytest.raises(ValueError, match="observe.*operate.*manage"):
         parse({"allow": {"dashboard": tier}})
 
 
@@ -79,6 +80,7 @@ def test_malformed_shape_refused(block):
 
 @pytest.mark.parametrize("block,reason", [
     ({"allow": {"*": "operate"}}, "plugins installed later"),
+    ({"allow": {"*": "manage"}}, "plugins installed later"),
     ({"platform": "observe"}, "plugins.platform"),
     ({"allow": {"dashboard": "admin"}}, "observe"),
     ([], "mapping"),
@@ -91,7 +93,8 @@ def test_malformed_consent_fails_project_validation(block, reason, lenient):
     assert any(reason in error for error in errors), errors
 
 
-def test_valid_consent_passes_project_validation():
+@pytest.mark.parametrize("tier", ["observe", "operate", "manage"])
+def test_valid_consent_passes_project_validation(tier):
     manifest = yaml.safe_load(MINIMAL_MANIFEST)
-    manifest["plugins"] = {"allow": {"dashboard": "operate", "*": "observe"}}
+    manifest["plugins"] = {"allow": {"dashboard": tier, "*": "observe"}}
     assert validate_manifest(manifest, "tiny")[0] == []

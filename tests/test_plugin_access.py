@@ -23,40 +23,45 @@ def manifest(tier=None):
     return parse_project_consent({"allow": {"optimus": tier}} if tier else None)
 
 
-def decide(policy=BoxPolicy(), box=None, consent=None, need=Need.APP_ACTION, project="shop", plugin="optimus"):
+def decide(policy=BoxPolicy(), box=None, consent=None, need=Need.APP_ACTION, project="shop", plugin="optimus", flags=None):
+    from boxmunge.plugin_root_flags import RootFlags
     return resolve(policy, BoxConsent() if box is None else box,
-                   manifest() if consent is None else consent, plugin, project, need)
+                   manifest() if consent is None else consent, plugin, project, need,
+                   flags=RootFlags() if flags is None else flags)
 
 
 @pytest.mark.parametrize("need", [Need.PLATFORM_READ("project.get"), Need.PLATFORM_ACTION("project.pause"), Need.APP_DATA, Need.APP_ACTION])
-@pytest.mark.parametrize("tier", [None, "observe", "operate"])
+@pytest.mark.parametrize("tier", [None, "observe", "operate", "manage"])
 @pytest.mark.parametrize("permits", [False, True])
 def test_full_decision_table(need, tier, permits):
     policy = BoxPolicy() if permits else BoxPolicy(platform_reads=frozenset(), platform_actions=frozenset(), app_data=False, app_action=False)
     decision = decide(policy=policy, consent=manifest(tier), need=need)
-    required = "observe" if need == Need.APP_DATA else "operate"
-    expected = permits and (need == Need.PLATFORM_READ("project.get") or tier == "operate" or tier == required)
+    required = 1 if need == Need.APP_DATA else 2 if need == Need.APP_ACTION else 3
+    expected = permits and (need == Need.PLATFORM_READ("project.get") or
+                            [None, "observe", "operate", "manage"].index(tier) >= required)
     assert decision.allowed is expected
     if not expected:
         assert decision.reason and decision.remedy
 
 
-@pytest.mark.parametrize("manifest_tier,box_tier", [(None, "observe"), ("observe", "operate"), ("operate", "observe")])
+@pytest.mark.parametrize("manifest_tier", [None, "observe", "operate", "manage"])
+@pytest.mark.parametrize("box_tier", ["observe", "operate", "manage"])
 def test_union_of_manifest_and_box_entries(paths, manifest_tier, box_tier):
     BoxConsent.add(paths, "shop", "optimus", box_tier, "root consent")
     box = BoxConsent.load(paths)
     assert decide(box=box, consent=manifest(manifest_tier), need=Need.APP_DATA).allowed
-    assert decide(box=box, consent=manifest(manifest_tier)).allowed is ("operate" in (manifest_tier, box_tier))
+    assert decide(box=box, consent=manifest(manifest_tier)).allowed is (bool({"operate", "manage"} & {manifest_tier, box_tier}))
     assert not decide(box=box, project="elsewhere").allowed
     assert not decide(box=box, plugin="another").allowed
 
 
-def test_root_wildcard_entry_grants_operate_everywhere(paths):
-    BoxConsent.add(paths, "*", "optimus", "operate", "root wildcard")
+@pytest.mark.parametrize("tier", ["observe", "operate", "manage"])
+def test_root_wildcard_entry_grants_its_level_everywhere(paths, tier):
+    BoxConsent.add(paths, "*", "optimus", tier, "root wildcard")
     BoxConsent.add(paths, "shop", "optimus", "observe", "project observation")
     for project in ("shop", "new-project"):
-        assert decide(box=BoxConsent.load(paths), project=project).allowed
-        assert decide(box=BoxConsent.load(paths), project=project, need=Need.PLATFORM_ACTION("project.pause")).allowed
+        assert decide(box=BoxConsent.load(paths), project=project).allowed is (tier in {"operate", "manage"})
+        assert decide(box=BoxConsent.load(paths), project=project, need=Need.PLATFORM_ACTION("project.pause")).allowed is (tier == "manage")
     assert BoxConsent.entries_naming_plugin(paths, "optimus") == ["*", "shop"]
     assert not decide(box=BoxConsent.load(paths), plugin="another").allowed
 
@@ -69,11 +74,12 @@ def test_manifest_wildcard_observe_applies_to_any_plugin():
 
 
 @pytest.mark.parametrize("op", ACTION_TIERS)
-def test_platform_actions_off_without_operate_on_with_operate(op):
+def test_platform_actions_require_manage(op):
     need = Need.PLATFORM_ACTION(op)
     assert not decide(need=need).allowed
     assert not decide(need=need, consent=manifest("observe")).allowed
-    assert decide(need=need, consent=manifest("operate")).allowed
+    assert not decide(need=need, consent=manifest("operate")).allowed
+    assert decide(need=need, consent=manifest("manage")).allowed
 
 
 def test_policy_is_a_ceiling_consent_cannot_exceed(paths):
@@ -100,6 +106,9 @@ def test_refusal_remedy_names_manifest_line():
     assert "deploy shop" in result.remedy
     assert "sudo boxmunge-server plugin access add shop optimus operate" in result.remedy
     assert "optimus: observe" in decide(need=Need.APP_DATA).remedy
+    managed = decide(need=Need.PLATFORM_ACTION("project.pause"), consent=manifest("operate"))
+    assert "optimus: manage" in managed.remedy
+    assert "access add shop optimus manage" in managed.remedy
 
 
 def test_resolve_reads_no_files(monkeypatch):
@@ -286,8 +295,8 @@ def box_wide_catalogue_names():
 def test_every_box_wide_catalogue_action_denied(op, source):
     from boxmunge.plugin_access import ConsentEntry
     box = BoxConsent.of({("*" if source == "box_wildcard" else "shop"):
-                      {"optimus": ConsentEntry("operate", "root")}}) if source != "manifest" else BoxConsent()
-    result = decide(box=box, consent=manifest("operate") if source == "manifest" else manifest(),
+                      {"optimus": ConsentEntry("manage", "root")}}) if source != "manifest" else BoxConsent()
+    result = decide(box=box, consent=manifest("manage") if source == "manifest" else manifest(),
                     need=Need.PLATFORM_ACTION(op))
     assert not result.allowed
     assert "box-wide" in result.reason.lower()
@@ -300,8 +309,8 @@ def test_every_box_wide_catalogue_action_denied(op, source):
 def test_box_wide_reads_outside_the_default_set_are_denied_whatever_the_consent(op, source):
     from boxmunge.plugin_access import ConsentEntry
     box = BoxConsent.of({("*" if source == "box_wildcard" else "shop"):
-                      {"optimus": ConsentEntry("operate", "root")}}) if source != "manifest" else BoxConsent()
-    result = decide(box=box, consent=manifest("operate") if source == "manifest" else manifest(),
+                      {"optimus": ConsentEntry("manage", "root")}}) if source != "manifest" else BoxConsent()
+    result = decide(box=box, consent=manifest("manage") if source == "manifest" else manifest(),
                     need=Need.PLATFORM_READ(op))
     assert not result.allowed
 
@@ -310,8 +319,8 @@ def test_box_wide_reads_outside_the_default_set_are_denied_whatever_the_consent(
 @pytest.mark.parametrize("source", ["no_consent", "manifest", "box_wildcard"])
 def test_every_default_read_resolves_allowed(op, source):
     from boxmunge.plugin_access import ConsentEntry
-    box = BoxConsent.of({"*": {"optimus": ConsentEntry("operate", "root")}}) if source == "box_wildcard" else BoxConsent()
-    result = decide(box=box, consent=manifest("operate") if source == "manifest" else manifest(),
+    box = BoxConsent.of({"*": {"optimus": ConsentEntry("manage", "root")}}) if source == "box_wildcard" else BoxConsent()
+    result = decide(box=box, consent=manifest("manage") if source == "manifest" else manifest(),
                     need=Need.PLATFORM_READ(op))
     assert result.allowed
 
@@ -340,3 +349,78 @@ def test_consent_mutation_preserves_unavailable_document(paths):
         with pytest.raises(plugin_policy.AccessUnavailable):
             change()
         assert file.read_bytes() == before
+
+
+@pytest.mark.parametrize("op", ["project.logs", "security.project"])
+@pytest.mark.parametrize("tier", [None, "observe", "operate", "manage"])
+@pytest.mark.parametrize("source", ["manifest", "box_project", "box_wildcard"])
+def test_sensitive_reads_require_flags_whatever_the_consent(op, tier, source):
+    from boxmunge.plugin_access import ConsentEntry
+    box = BoxConsent.of({("*" if source == "box_wildcard" else "shop"):
+                         {"optimus": ConsentEntry(tier, "root")}}) if tier and source != "manifest" else BoxConsent()
+    result = decide(box=box, consent=manifest(tier) if source == "manifest" else manifest(), need=Need.SENSITIVE_READ(op))
+    assert not result.allowed
+    assert "root" in result.remedy
+    assert op in result.reason
+    for kind in (Need.PLATFORM_READ, Need.PLATFORM_ACTION):
+        assert not decide(box=box, consent=manifest(tier), need=kind(op)).allowed
+
+
+@pytest.mark.parametrize("op", ["project.logs", "security.project"])
+@pytest.mark.parametrize("scope", ["shop", "*"])
+def test_sensitive_flags_are_scoped_and_below_policy(op, scope):
+    from boxmunge.plugin_root_flags import RootFlags
+    flags = RootFlags.of({scope: {"optimus": [op]}})
+    need = Need.SENSITIVE_READ(op)
+    assert decide(flags=flags, need=need).allowed
+    assert not decide(flags=flags, need=need, plugin="other").allowed
+    assert decide(flags=flags, need=need, project="other").allowed is (scope == "*")
+    assert not decide(flags=flags, need=Need.SENSITIVE_READ("security.project" if op == "project.logs" else "project.logs")).allowed
+    policy = replace(BoxPolicy(), sensitive_reads=frozenset())
+    result = decide(policy=policy, flags=flags, need=need)
+    assert not result.allowed and "policy" in result.reason.lower()
+    assert not decide(flags=flags, need=Need.PLATFORM_READ(op)).allowed
+
+
+@pytest.mark.parametrize("op", ["security.summary", "supply_chain.summary", "supply_chain.project", "sessions.end"])
+@pytest.mark.parametrize("tier", [None, "observe", "operate", "manage"])
+def test_security_flag_requires_named_operation_and_policy(op, tier):
+    from boxmunge.plugin_access import SECURITY_COMMAND
+    from boxmunge.plugin_root_flags import RootFlags
+    need = Need.SECURITY_VIEW(op)
+    refused = decide(consent=manifest(tier), need=need)
+    assert not refused.allowed
+    assert SECURITY_COMMAND.format(plugin="optimus") in refused.remedy
+    flags = RootFlags.of(security=["optimus"])
+    allowed = decide(flags=flags, need=need)
+    assert allowed.allowed and "passkey" in allowed.reason
+    assert not decide(flags=flags, need=need, plugin="other").allowed
+    assert decide(flags=flags, need=need, project="other").allowed
+    policy = replace(BoxPolicy(), security_views=frozenset())
+    assert not decide(policy=policy, flags=flags, need=need).allowed
+    for kind in (Need.PLATFORM_READ, Need.PLATFORM_ACTION):
+        assert not decide(flags=flags, consent=manifest("manage"), need=kind(op)).allowed
+
+
+@pytest.mark.parametrize("op", ["new.action", "security_view", "sessions.signout", "supply_chain.trust_host", "project.get"])
+def test_unknown_flag_operations_cannot_gain_access(op):
+    from boxmunge.plugin_root_flags import RootFlags
+    flags = RootFlags.of({"*": {"optimus": ["project.logs", "security.project"]}}, ["optimus"])
+    for kind in (Need.SENSITIVE_READ, Need.SECURITY_VIEW):
+        assert not decide(flags=flags, consent=manifest("manage"), need=kind(op)).allowed
+
+
+def test_flags_resolution_reads_no_files(monkeypatch):
+    from boxmunge.plugin_root_flags import RootFlags
+    flags = RootFlags.of({"shop": {"optimus": ["project.logs"]}}, ["optimus"])
+    def denied(*args, **kwargs):
+        raise AssertionError("resolve must use only supplied values")
+    monkeypatch.setattr(os, "open", denied)
+    assert decide(flags=flags, need=Need.SENSITIVE_READ("project.logs")).allowed
+    assert decide(flags=flags, need=Need.SECURITY_VIEW("sessions.end")).allowed
+
+
+@pytest.mark.parametrize("kind", ["sensitive_read", "security_view"])
+def test_flag_needs_require_an_operation(kind):
+    with pytest.raises(ValueError):
+        Need(kind)
