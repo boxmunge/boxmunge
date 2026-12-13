@@ -169,8 +169,14 @@ userns_upgrade_step() {
     log "$out"
     userns_add_note "$(userns_step_notes "$out")"
     userns_note_archives "$version"
-    [[ "$rc" -eq 0 ]] \
-        || userns_refused "$version" "$out; migration did not finish; run userns-migrate to resume, or userns-rollback, then re-run the upgrade"
+    if [[ "$rc" -ne 0 ]]; then
+        # No journal: the migration stopped before its first step (a busy
+        # project, a refused check), so there is nothing to resume or undo.
+        state="$(userns_state)" || state="unreadable"
+        [[ -n "$state" ]] \
+            || userns_refused "$version" "$out; the migration had not started, so nothing changed; re-run the upgrade"
+        userns_refused "$version" "$out; migration did not finish; run userns-migrate to resume, or userns-rollback, then re-run the upgrade"
+    fi
     log "Checking health after the Docker migration..."
     health_run 180 "$baseline"
     case "${HEALTH_VERDICT%% *}" in
