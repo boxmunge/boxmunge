@@ -5,14 +5,17 @@ AccessUnavailable means access must be denied. A3 must surface the error in
 health, including missing consent; it must not replace it with empty consent
 or defaults. Box-wide actions need separate root-held per-plugin enablement
 and are always refused here, regardless of project or wildcard consent.
+Named security operations use separate root-held per-plugin flags.
 """
+from __future__ import annotations
+
 import fcntl
 import os
 import stat
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import ClassVar, Mapping
+from typing import TYPE_CHECKING, ClassVar, Mapping
 
 import yaml
 
@@ -27,10 +30,17 @@ from boxmunge.redeploy_hint import redeploy_either
 from boxmunge.plugin_policy import BOX_WIDE_ACTIONS, AccessUnavailable, BoxPolicy
 
 ACCESS_INIT_COMMAND = "sudo boxmunge-server plugin access init"
+
+if TYPE_CHECKING:
+    from boxmunge.plugin_root_flags import RootFlags
+
+SECURITY_COMMAND = "sudo boxmunge-server plugin access security {plugin} on"
+SENSITIVE_ADD_COMMAND = "sudo boxmunge-server plugin access sensitive add {plugin} --read {read} --project {project}"
+
 ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {project} {plugin} {tier}"
 
 
-def _project(name):
+def check_project(name):
     if name != "*":
         validate_storage_project_name(name)
 
@@ -41,17 +51,17 @@ class ConsentEntry:
     origin: str
 
     def __post_init__(self):
-        if not isinstance(self.tier, str) or self.tier not in ("observe", "operate"):
-            raise ValueError("Plugin consent tier must be observe or operate.")
+        if not isinstance(self.tier, str) or self.tier not in ("observe", "operate", "manage"):
+            raise ValueError("Plugin consent tier must be observe, operate or manage.")
         if not isinstance(self.origin, str) or not self.origin.strip():
             raise ValueError("Plugin consent origin must be a nonempty string.")
 
 
 @contextmanager
-def _consent_lock(paths):
+def consent_lock(paths, name="plugin-access.lock"):
     """Use the same private directory and flock pattern as box appearance."""
     if os.geteuid() != plugin_policy.OWNER:
-        raise PermissionError("Box consent changes need root. Run sudo boxmunge-server plugin access.")
+        raise PermissionError("Plugin access changes need root. Run sudo boxmunge-server plugin access.")
     parent = plugin_policy._open_config(paths)
     try:
         try:
@@ -73,7 +83,7 @@ def _consent_lock(paths):
             raise ValueError("Plugin access lock must be root-owned.")
         os.fchmod(fd, 0o600)
 
-    file = paths.config / "ui-state" / "plugin-access.lock"
+    file = paths.config / "ui-state" / name
     with LockFile(file, create_dir=False, setup=setup) as held:
         held.acquire(fcntl.LOCK_EX)
         yield
@@ -87,7 +97,7 @@ class BoxConsent:
         if type(self.entries) is not MappingProxyType:
             raise ValueError("Box consent entries must come from BoxConsent.of.")
         for project, plugins in self.entries.items():
-            _project(project)
+            check_project(project)
             if type(plugins) is not MappingProxyType:
                 raise ValueError("Box consent entries must come from BoxConsent.of.")
             for plugin, entry in plugins.items():
@@ -139,7 +149,7 @@ class BoxConsent:
             raise ValueError("plugin-access.entries must be a mapping.")
         entries = {}
         for project, plugins in doc["entries"].items():
-            _project(project)
+            check_project(project)
             if not isinstance(plugins, dict):
                 raise ValueError("Each box consent project must map named plugins to entries.")
             entries[project] = {}
@@ -151,7 +161,7 @@ class BoxConsent:
 
     @classmethod
     def _change(cls, paths, mutate):
-        with _consent_lock(paths):
+        with consent_lock(paths):
             entries = {project: dict(plugins) for project, plugins in cls._load(paths, initialize_missing=True).entries.items()}
             mutate(entries)
             result = cls.of(entries)
@@ -168,7 +178,7 @@ class BoxConsent:
 
     @classmethod
     def add(cls, paths, project, plugin, tier, origin):
-        _project(project)
+        check_project(project)
         validate_project_name(plugin)
         entry = ConsentEntry(tier, origin)
         def mutate(entries):
@@ -177,7 +187,7 @@ class BoxConsent:
 
     @classmethod
     def remove(cls, paths, project, plugin):
-        _project(project)
+        check_project(project)
         validate_project_name(plugin)
         def mutate(entries):
             if project in entries:
@@ -188,7 +198,7 @@ class BoxConsent:
 
     @classmethod
     def clear_project(cls, paths, project):
-        _project(project)
+        check_project(project)
         return cls._change(paths, lambda entries: entries.pop(project, None))
 
     @classmethod
@@ -205,9 +215,9 @@ class Need:
     APP_ACTION: ClassVar["Need"]
 
     def __post_init__(self):
-        if self.kind in ("platform_read", "platform_action"):
+        if self.kind in ("platform_read", "platform_action", "sensitive_read", "security_view"):
             if not isinstance(self.op, str) or not self.op:
-                raise ValueError("A platform need must name an operation.")
+                raise ValueError("This access need must name an operation.")
         elif self.kind in ("app_data", "app_action"):
             if self.op is not None:
                 raise ValueError("An app need takes no platform operation.")
@@ -222,6 +232,14 @@ class Need:
     def PLATFORM_ACTION(cls, op):
         return cls("platform_action", op)
 
+    @classmethod
+    def SENSITIVE_READ(cls, op):
+        return cls("sensitive_read", op)
+
+    @classmethod
+    def SECURITY_VIEW(cls, op):
+        return cls("security_view", op)
+
 
 Need.APP_DATA = Need("app_data")
 Need.APP_ACTION = Need("app_action")
@@ -234,11 +252,8 @@ class Decision:
     remedy: str
 
 
-_SECURITY_OPERATIONS = frozenset({"sessions.end", "security_view"})
-
-
 def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
-            plugin: str, project: str | None, need: Need) -> Decision:
+            plugin: str, project: str | None, need: Need, *, flags: RootFlags) -> Decision:
     """Combine supplied consent values under policy; ceremony is checked by apid."""
     validate_project_name(plugin)
     if project is not None:
@@ -248,9 +263,22 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
     if need.kind == "platform_action" and need.op in BOX_WIDE_ACTIONS:
         return Decision(False, f"{need.op} is box-wide and needs separate root enablement for this plugin.",
                         "Ask root about separate per-plugin enablement; project and wildcard consent cannot grant it.")
-    if need.op in _SECURITY_OPERATIONS or (need.op and need.op.startswith(("security.", "supply_chain.")) and need.kind == "platform_read"):
-        return Decision(False, "Security views and ending sessions are never granted by project consent.",
-                        "Ask root to configure the plugin's separate security_view authorization.")
+    if need.kind == "sensitive_read":
+        if policy.sensitive_read(need.op) is None:
+            return _policy_refusal(need)
+        if flags.permits_sensitive(project, plugin, need.op):
+            return Decision(True, "Root permits this sensitive read within box policy.", "")
+        command = SENSITIVE_ADD_COMMAND.format(plugin=plugin, project=project,
+                                               read="logs" if need.op == "project.logs" else need.op)
+        return Decision(False, f"{need.op} needs root's sensitive-read entry for plugin {plugin} and project {project}.",
+                        f"Ask root: `{command}`.")
+    if need.kind == "security_view":
+        if policy.security_view(need.op) is None:
+            return _policy_refusal(need)
+        if plugin in flags.security:
+            return Decision(True, "Root's security flag permits this operation; every use needs a passkey.", "")
+        return Decision(False, f"{need.op} needs root's security flag for plugin {plugin}.",
+                        f"Ask root: `{SECURITY_COMMAND.format(plugin=plugin)}`. Every use needs a passkey.")
     if need.kind == "platform_read":
         permitted = policy.platform_read(need.op)
     elif need.kind == "platform_action":
@@ -258,8 +286,7 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
     else:
         permitted = policy.app_data if need == Need.APP_DATA else policy.app_action
     if not permitted:
-        return Decision(False, f"Box policy does not permit {need.op or need.kind} for plugins.",
-                        "Ask root to check config/plugin-policy.yml. Only built-in operations can be enabled.")
+        return _policy_refusal(need)
     if need.kind == "platform_read":
         return Decision(True, "Box policy permits this platform read without project consent.", "")
 
@@ -271,10 +298,16 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
         entry = box.entries.get(scope, {}).get(plugin)
         if entry is not None:
             tiers.append(entry.tier)
-    required = "observe" if need == Need.APP_DATA else "operate"
-    if "operate" in tiers or required == "observe" and "observe" in tiers:
+    required = "observe" if need == Need.APP_DATA else "operate" if need == Need.APP_ACTION else "manage"
+    levels = ("observe", "operate", "manage")
+    if any(tier is not None and levels.index(tier) >= levels.index(required) for tier in tiers):
         return Decision(True, f"Project consent permits {required} access within box policy.", "")
     command = ACCESS_ADD_COMMAND.format(project=project, plugin=plugin, tier=required)
     return Decision(False, f"Project {project} does not allow plugin {plugin} to {required}.",
                     f"Add `plugins: allow: {{{plugin}: {required}}}` to {project}'s manifest.yml and redeploy it with {redeploy_either(project)}, "
                     f"or ask root: `{command}`.")
+
+
+def _policy_refusal(need: Need) -> Decision:
+    return Decision(False, f"Box policy does not permit {need.op or need.kind} for plugins through {need.kind}.",
+                    "Ask root to check config/plugin-policy.yml. Only built-in operations can be enabled.")
