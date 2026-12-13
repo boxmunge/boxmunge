@@ -340,6 +340,7 @@ def switch_and_close(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: I
     # `retired` write in it is the record that the switch ended.
     if req.on_switched is not None:
         req.on_switched(rc)
+    # TODO(consent-snapshot): call plugin-consent publish/remove here once the sudoers rule is approved
     crash_point("txn.switched")
     close_txn(paths, project_name, txn)
     return rc

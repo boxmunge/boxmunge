@@ -3,7 +3,7 @@
 
 AccessUnavailable means access must be denied. A3 must surface the error in
 health, including missing consent; it must not replace it with empty consent
-or defaults. Box-wide operations need separate root-held per-plugin enablement
+or defaults. Box-wide actions need separate root-held per-plugin enablement
 and are always refused here, regardless of project or wildcard consent.
 """
 import fcntl
@@ -26,6 +26,7 @@ from boxmunge.plugin_consent_schema import ConsentTier, ProjectConsent
 from boxmunge.redeploy_hint import redeploy_either
 from boxmunge.plugin_policy import BOX_WIDE_ACTIONS, AccessUnavailable, BoxPolicy
 
+ACCESS_INIT_COMMAND = "sudo boxmunge-server plugin access init"
 ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {project} {plugin} {tier}"
 
 
@@ -101,14 +102,14 @@ class BoxConsent:
                                      for project, plugins in (entries or {}).items()}))
 
     @classmethod
-    def load(cls, paths):
-        return cls._load(paths)
+    def load(cls, paths, *, owner=None):
+        return cls._load(paths, owner=owner)
 
     @classmethod
-    def _load(cls, paths, *, initialize_missing=False):
+    def _load(cls, paths, *, initialize_missing=False, owner=None):
         """Only a locked root mutation may initialize an absent consent file."""
         try:
-            doc = plugin_policy._read_document(paths, "plugin-access.yml")
+            doc = plugin_policy._read_document(paths, "plugin-access.yml", owner=owner)
             if doc is None:
                 if initialize_missing:
                     return cls()
@@ -116,6 +117,18 @@ class BoxConsent:
             return cls._from_document(doc)
         except (OSError, ValueError) as exc:
             raise AccessUnavailable(f"plugin-access.yml is unavailable: {exc}") from exc
+
+    @classmethod
+    def create_empty(cls, paths):
+        """Create first-install consent under the mutation lock; retain existing bytes."""
+        with _consent_lock(paths):
+            doc = plugin_policy._read_document(paths, "plugin-access.yml")
+            if doc is not None:
+                return cls.load(paths)
+            atomic_write_bytes(paths.config / "plugin-access.yml",
+                               b"version: 1\nentries: {}\n", mode=0o644,
+                               owner=(plugin_policy.OWNER, plugin_policy.GROUP), refuse_link=True)
+            return cls()
 
     @classmethod
     def _from_document(cls, doc):
@@ -225,10 +238,11 @@ _SECURITY_OPERATIONS = frozenset({"sessions.end", "security_view"})
 
 
 def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
-            plugin: str, project: str, need: Need) -> Decision:
+            plugin: str, project: str | None, need: Need) -> Decision:
     """Combine supplied consent values under policy; ceremony is checked by apid."""
     validate_project_name(plugin)
-    validate_storage_project_name(project)
+    if project is not None:
+        validate_storage_project_name(project)
     if not isinstance(need, Need):
         raise ValueError("Plugin access requires a Need.")
     if need.kind == "platform_action" and need.op in BOX_WIDE_ACTIONS:
@@ -249,6 +263,9 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
     if need.kind == "platform_read":
         return Decision(True, "Box policy permits this platform read without project consent.", "")
 
+    if project is None:
+        return Decision(False, "This operation requires an explicit project.",
+                        "Choose the project whose consent covers this operation.")
     tiers = [project_consent.allow.get(plugin), project_consent.wildcard]
     for scope in (project, "*"):
         entry = box.entries.get(scope, {}).get(plugin)

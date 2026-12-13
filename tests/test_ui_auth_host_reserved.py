@@ -60,6 +60,9 @@ def test_auth_host_set_refuses_a_served_host_and_rerenders_without_plugins(box, 
 def test_heal_with_no_active_plugin_still_writes_held_sites(paths, monkeypatch):
     from boxmunge.plugin_lifecycle import PluginManager
     from tests.userns_helpers import ready_box
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     ready_box(paths, monkeypatch)  # plugins need a box remapped as recorded
     paths.audit_log.touch()
     backend = Backend()

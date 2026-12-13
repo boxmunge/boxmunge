@@ -9,6 +9,8 @@ from boxmunge.api.passkey_audit import outcome
 from boxmunge.fileutil import exclusive_lock, project_lock, registry_lock
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_manifest import release_manifest
+from boxmunge.plugin_access import BoxConsent
+from boxmunge.plugin_consent_notices import existing_consent_notice, removal_consent_notice
 from boxmunge.plugin_publisher import for_version
 from boxmunge.plugin_heal_check import record_problem
 from boxmunge.plugin_grant_map import request, registration, intersection, describe
@@ -68,7 +70,7 @@ class PluginManager:
                 artifact = self.backend.artifact(source, version, signer)
                 block = release_manifest(artifact["manifest"])
                 if block["ignored_grant"]:
-                    print("plugin.grant will be ignored in a later release; access will come from box policy and project consent.")
+                    print("plugin.grant is ignored for access; access comes from box policy and project consent.")
                 name = block["name"]
                 if artifact["manifest"].get("project") != name:
                     raise ValueError("Plugin name differs from its project name. Ask its publisher to fix the manifest.")
@@ -83,9 +85,6 @@ class PluginManager:
                 security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
                 override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
                 requested = block.get("grant")
-                if artifact["manifest"].get("schema_version") == 4 and requested is None:
-                    # TODO(PP-A3/A4): Remove this observe-all default when apid uses the new access layer.
-                    requested = {"observe": "all"}
                 granted = request(override or requested, role=block["role"])
                 if previous and preserve_grants:
                     # Starter updates retain the operator's installed scope under this lock.
@@ -93,7 +92,7 @@ class PluginManager:
                 elif previous and not accept_requested_grant:
                     granted = intersection(previous, granted)
                 registration(granted["grant"], granted.get("all"), role=block["role"])
-                print(f"Plugin {name}: {describe(granted)}" + ("; security_view" if security_view else ""))
+                print(f"Legacy registration for plugin {name} (ignored for access): {describe(granted)}" + ("; security_view" if security_view else ""))
                 if granted.get("all") == "operate" and not confirm_all and not (previous and preserve_grants):
                     raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
                 has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
@@ -105,6 +104,8 @@ class PluginManager:
                 from boxmunge.platform_names import locked_platform_projects, require_plugin_names
                 require_plugin_names(self.paths, name, installed_plugins=entries)
                 self.backend.preflight(ui_host)
+                BoxConsent.create_empty(self.paths)
+                existing_consent_notice(self.paths, name)
                 if before_changes is not None:
                     before_changes()
                     set_up = True
@@ -201,6 +202,7 @@ class PluginManager:
             try:
                 entries[name].update(phase="removing", revision=generate_ulid())
                 self.store.write(entries)  # deny all new reads/jobs before teardown
+                removal_consent_notice(self.paths, name)
                 self._end_sessions(entries[name]["host"])
                 self.backend.remove(name, entries[name], entries, **({"purge": True} if purge else {}))
                 del entries[name]

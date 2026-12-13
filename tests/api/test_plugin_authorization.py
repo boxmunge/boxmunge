@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import fcntl
 import os
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ from boxmunge.api.risk import Risk, app_risk
 from boxmunge.api.sessions import Sessions, make_proof
 from boxmunge.api.webauthn import decode
 from boxmunge.state import StateError
+from boxmunge.lock_file import LockFile
 from tests.api.fakes import StubHost
 from tests.api.software_authenticator import Authenticator
 
@@ -30,9 +32,25 @@ PLUGIN = Principal.plugin("dashboard")
 KEY = b"s" * 32
 
 
+def consent(paths, entries):
+    """Write the root-held consent document as the fixture's root user."""
+    doc = {"version": 1, "entries": {
+        project: {plugin: {"tier": tier, "origin": "test operator"}
+                  for plugin, tier in plugins.items()}
+        for project, plugins in entries.items()}}
+    path = paths.config / "plugin-access.yml"
+    path.write_text(yaml.safe_dump(doc))
+    path.chmod(0o644)
+
+
 @pytest.fixture
 def system(paths, monkeypatch):
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     paths.audit_log.touch()
+    consent(paths, {"myapp": {"dashboard": "operate"}})
+    (paths.state / "projects.txt").write_text("myapp\n")
     paths.project_dir("myapp").mkdir(parents=True)
     paths.jobs_queue.mkdir(parents=True)
     doc = {"version": 1, "plugins": {"dashboard": {'revision': 'r1', 'host': 'ui.example.com', 'uid': 62000, 'grant': {'myapp': 'operate'}}}}
@@ -108,6 +126,12 @@ def test_low_risk_requires_live_proof_and_audits_session(system, paths):
 def test_high_risk_job_is_same_id_and_retry_never_republishes(system, paths):
     invoker, auth, device, _, _ = system
     approval = approved(auth, device)
+    with LockFile(paths.project_lock_file("myapp")) as lock:
+        assert lock.acquire(fcntl.LOCK_EX)
+        with pytest.raises(ActionError) as caught:
+            invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN, approval)
+        assert caught.value.code is ErrorCode.BUSY
+        assert not (paths.jobs_dir / (approval["approval_id"] + ".admission.json")).exists()
     first = invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN, approval).data
     assert first["id"] == approval["approval_id"]
     assert invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN, approval).data == first
@@ -174,12 +198,14 @@ def test_real_worker_rebuilds_plugin_and_runs_once(system, paths, monkeypatch, t
 
 
 @pytest.mark.parametrize("tier", ["govern", "platform"])
-def test_no_registration_can_grant_privileged_tiers(system, paths, tier):
-    _, auth, _, _, doc = system
+def test_legacy_registration_grants_cannot_enable_privileged_tiers(system, paths, tier):
+    invoker, auth, _, _, doc = system
     doc["plugins"]["dashboard"]["grant"] = {"myapp": tier}
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
-    with pytest.raises(StateError, match="observe or operate"):
-        auth.grants.get("dashboard")
+    assert auth.grants.get("dashboard").principal == PLUGIN
+    with pytest.raises(ActionError) as caught:
+        invoker.invoke("supply_chain.trust_host", {"host": "example.com"}, PLUGIN)
+    assert caught.value.code is ErrorCode.FORBIDDEN
 
 
 @pytest.mark.parametrize("risk", ["low", "high"])

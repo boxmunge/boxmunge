@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Read root-owned plugin registrations. Requests cannot supply grants."""
+"""Root registrations fix plugin identity; policy and consent decide access."""
 from __future__ import annotations
 
 import os
@@ -8,51 +8,38 @@ from dataclasses import dataclass
 
 import yaml
 
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
-from boxmunge.plugin_grant_map import registration
 
 
 @dataclass(frozen=True)
 class PluginGrant:
     name: str
     revision: str
-    project_tiers: dict[str, Tier]
-    all_tier: Tier | None
     host: str
     uid: int
     release: dict | None = None
     phase: str = "active"
     data_limit_bytes: int | None = None
     security_view: bool = False
+    legacy_registration: dict | None = None
+    access_owner: int | None = None
 
     @property
     def principal(self) -> Principal:
         return Principal.plugin(self.name)
 
-    def allows(self, project: str | None) -> bool:
-        return project is not None and self.tier_for(project) is not None
-
-    def tier_for(self, project):
-        if project is None:
-            return min([*self.project_tiers.values(), *([self.all_tier] if self.all_tier else [])], key=lambda t: t.rank, default=None)
-        return self.project_tiers.get(project, self.all_tier)
-
-    def require(self, tier, project=None):
-        actual = self.tier_for(project)
-        if actual is None or actual.rank < tier.rank:
-            raise ActionError(ErrorCode.FORBIDDEN, f"This plugin has no {tier.value} grant for {project or 'this box-wide action'}. Ask the operator to review plugin grants.")
-
     def registration(self):
-        return {"grant": {name: tier.value for name, tier in self.project_tiers.items()},
-                **({"all": self.all_tier.value} if self.all_tier else {})}
+        """Preserve stored 0.13.0 fields for downgrade; admission never uses them."""
+        return dict(self.legacy_registration or {"grant": {}})
 
 
 class PluginGrants:
     def __init__(self, paths: BoxPaths, *, owner: int = 0) -> None:
+        self.paths = paths
         self.path, self.owner = paths.config / "plugins.yml", owner
 
     def read(self, *, fd=None) -> dict[str, PluginGrant]:
@@ -81,9 +68,7 @@ class PluginGrants:
                     raise ValueError("invalid plugin registration")
                 if entry.get("release") is not None and not isinstance(entry["release"], dict):
                     raise ValueError("invalid release")
-                registration(entry["grant"], entry.get("all"), role=(entry.get("release") or {}).get("role", "ui"))
-                tiers = {project: Tier(tier) for project, tier in entry["grant"].items()}
-                default = Tier(entry["all"]) if "all" in entry else None
+                # Legacy grant/all fields remain stored for downgrade; access ignores them.
                 if (not isinstance(entry["revision"], str) or not entry["revision"]
                         or len(entry["revision"]) > 64 or not isinstance(entry["host"], str)
                         or type(entry["uid"]) is not int or not 62000 <= entry["uid"] < 62128):
@@ -99,7 +84,7 @@ class PluginGrants:
                         raise ValueError("plugin data requires a pinned publisher")
                 if type(entry.get("security_view", False)) is not bool:
                     raise ValueError("security_view must be boolean")
-                result[name] = PluginGrant(name, entry["revision"], tiers, default, entry["host"], entry["uid"], release, phase, data_limit, entry.get("security_view", False))
+                result[name] = PluginGrant(name, entry["revision"], entry["host"], entry["uid"], release, phase, data_limit, entry.get("security_view", False), {"grant": entry["grant"], **({"all": entry["all"]} if "all" in entry else {})}, self.owner)
             if len({g.uid for g in result.values()}) != len(result) or len({g.host for g in result.values()}) != len(result):
                 raise ValueError("plugin UIDs and UI hosts must be unique")
             return result
@@ -119,8 +104,8 @@ class PluginGrants:
         grant = self.get(principal.name)
         if principal != grant.principal:
             raise ActionError(ErrorCode.FORBIDDEN, "Plugin grant changed. Reconnect to its API socket.")
-        if "project" in params and not grant.allows(params["project"]):
-            raise ActionError(ErrorCode.FORBIDDEN, "This project is outside the plugin's grant. Ask the operator to review plugin grants.")
+        from boxmunge.api.plugin_permissions import configuration
+        configuration(self.paths, owner=self.owner)
         return grant
 
 
@@ -130,8 +115,6 @@ def require_security(grant):
 
 
 def require_session_end(grant):
-    require_security(grant)
-    if grant.all_tier is not Tier.OPERATE or any(tier is not Tier.OPERATE for tier in grant.project_tiers.values()):
-        raise ActionError(ErrorCode.FORBIDDEN,
-                          "Ending sessions requires operate: all with no observe-only overrides, plus security_view. "
-                          "Ask the operator to review plugin grants.")
+    # SESSION_END_ENABLEMENT is reserved for a separate root-held plugin flag.
+    raise ActionError(ErrorCode.FORBIDDEN,
+                      "Ending other sessions needs separate root per-plugin enablement; consent cannot enable it.")

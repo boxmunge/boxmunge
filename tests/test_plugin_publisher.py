@@ -133,6 +133,9 @@ class InspectingBackend(Backend):
 @pytest.fixture
 def registry(paths, monkeypatch):
     """tag -> (digest, the tag its signature names); verify matches like cosign."""
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     ready_box(paths, monkeypatch)  # plugins need a box remapped as recorded
     tags, verified = {}, []
     monkeypatch.setattr(plugin_artifact, "probe_digest", lambda ref: tags[ref.rsplit(":", 1)[1]][0])

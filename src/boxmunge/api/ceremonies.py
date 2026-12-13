@@ -143,10 +143,8 @@ class Ceremonies:
         if why:
             raise VerificationError(why)
         grant = self.authorize_resource(principal, params)
-        if name == "sessions.end":
-            from boxmunge.api.plugin_grants import require_session_end
-            require_session_end(grant)
-        grant.require(action.tier, params.get("project"))
+        from boxmunge.api.plugin_permissions import enforce
+        enforce(self.paths, grant, name, params)
         # Project-name and action checks may read project state. Authorize first.
         if isinstance(params.get("project"), str):
             try:
@@ -268,7 +266,9 @@ class Ceremonies:
             with exclusive_lock(self.keys.lock):
                 if not any(entry["credential_id"] == record["credential"] for entry in self.keys._read()):
                     raise VerificationError("Approval's passkey was removed; request a new approval with an active key.")
-            self.authorize_resource(principal, params)
+            grant = self.authorize_resource(principal, params)
+            from boxmunge.api.plugin_permissions import enforce
+            enforce(self.paths, grant, name, params)
             return record
 
 

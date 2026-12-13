@@ -354,6 +354,7 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
         if rc == 0 or not first_deploy:
             record_deploy_state(paths, project_name, actual_ref, snapshot_name, replaced_ref,
                                 digests=digests, component=component)
+            # TODO(consent-snapshot): call plugin-consent publish/remove here once the sudoers rule is approved
     if rc != 0:
         if clearance is not None:
             keep_quarantined(paths, project_name)

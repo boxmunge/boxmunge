@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 from boxmunge.api import API_VERSION, sse
 from boxmunge.api.invoke import Invoker
 from boxmunge.api.peer_stopping import PeerStopping as PeerStopping
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.log import log_error
 
@@ -118,7 +118,9 @@ class ApiApp:
                 def allowed():
                     from boxmunge.project_registry import load_registered_projects
                     grant = auth.grants.authorize(self._principal, {})
-                    return {name for name in load_registered_projects(self._invoker.paths) if grant.allows(name)}
+                    from boxmunge.api.plugin_permissions import permits
+                    return {name for name in load_registered_projects(self._invoker.paths)
+                            if permits(self._invoker.paths, grant, "app.data", name)}
                 app_events = relay.event_hub.subscribe(allowed, last_ids)
             return sse.EventStream(target, last_ids, self._event_read,
                 approvals=self.approval_snapshot, approval_watch=watch, app_events=app_events)
@@ -130,27 +132,7 @@ class ApiApp:
             raise
 
     def _event_read(self, name, params):
-        """Named scopes assemble project reads; they never run box-wide actions."""
-        auth = self._invoker._authorization
-        from boxmunge.api.principal import PrincipalKind
-        if auth is not None and self._principal.kind is PrincipalKind.PLUGIN:
-            grant = auth.grants.authorize(self._principal, params)
-            if grant.all_tier is None and name in {"status.get", "health.get", "jobs.list"} and "project" not in params:
-                from boxmunge.project_registry import load_registered_projects
-                names = sorted(set(grant.project_tiers) & load_registered_projects(self._invoker.paths))
-                if name == "health.get":
-                    result = {"healthy": False, "exit_code": 1, "checks": [{"name": "scope", "status": "skip",
-                        "detail": "Box-wide health needs all-project coverage. Read project.health for an allowed project."}]}
-                elif name == "status.get":
-                    result = {"projects": [row for project in names for row in self._invoker.invoke(
-                        name, {"project": project}, self._principal).data["projects"]]}
-                else:
-                    jobs = [job for project in names for job in self._invoker.invoke(
-                        name, {**params, "project": project}, self._principal).data["jobs"]]
-                    result = {"jobs": sorted(jobs, key=lambda job: job["id"], reverse=True)[:params.get("limit", 12)]}
-                if auth.grants.authorize(self._principal, params) != grant:
-                    raise ActionError(ErrorCode.FORBIDDEN, "Plugin grant changed during the snapshot. Reconnect.")
-                return result
+        """Every event refresh goes through ordinary request admission."""
         return self._invoker.invoke(name, params, self._principal).data
 
     def close(self):
@@ -167,8 +149,11 @@ class ApiApp:
         if auth is None:
             return {"approvals": []}
         grant = auth.grants.authorize(self._principal, {})
+        from boxmunge.api.plugin_permissions import permits
         states = auth.ceremonies.states(self._principal,
-            allows=lambda project: grant.tier_for(project) is Tier.OPERATE and (project is not None or grant.security_view))
+            allows=lambda project: project is not None and (
+                permits(self._invoker.paths, grant, "app.action", project)
+                or permits(self._invoker.paths, grant, "project.pause", project)))
         if auth.grants.authorize(self._principal, {}) != grant:
             raise ActionError(ErrorCode.FORBIDDEN, "Plugin grant changed; reconnect to its API socket.")
         return {"approvals": states}

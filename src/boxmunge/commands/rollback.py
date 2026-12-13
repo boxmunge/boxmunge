@@ -558,6 +558,7 @@ def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
     try:
         rc = replace_release(project_name, paths, manifest, target.ref, None,
                              component="rollback", txn=txn.id, digests=digests)
+        # TODO(consent-snapshot): call plugin-consent publish/remove here once the sudoers rule is approved
     except NotStarted:
         _report_not_started(project_name, paths, target, txn, digests)
         return 1
@@ -593,6 +594,7 @@ def _report_not_started(project_name: str, paths: BoxPaths, target: RollbackTarg
     if restored and not left_down:
         record_deploy_state(paths, project_name, target.ref, None, digests=digests,
                             component="rollback")
+        # TODO(consent-snapshot): call plugin-consent publish/remove here once the sudoers rule is approved
         print(f"ERROR: {target.ref} runs on the restored data ({target.snapshot}): the "
               f"restore started it. Its start for the switch was refused, so it was not "
               f"checked or smoke-tested. Rerun 'rollback {project_name}' once the cause "

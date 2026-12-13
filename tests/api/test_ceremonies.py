@@ -16,6 +16,12 @@ PLUGIN = Principal.plugin("dashboard")
 
 @pytest.fixture
 def setup(paths, monkeypatch):
+    import os
+    from boxmunge import plugin_policy
+    from tests.api.test_plugin_authorization import consent
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
+    consent(paths, {"myapp": {"dashboard": "operate"}})
     paths.audit_log.parent.mkdir(parents=True, exist_ok=True)
     paths.audit_log.touch()
     paths.project_dir("myapp").mkdir(parents=True)
@@ -25,8 +31,7 @@ def setup(paths, monkeypatch):
         if params.get("project") != "myapp":
             raise VerificationError("Project is outside the installed grant.")
         from boxmunge.api.plugin_grants import PluginGrant
-        from boxmunge.api.principal import Tier
-        return PluginGrant("dashboard", "r1", {"myapp": Tier.OPERATE}, None, "ui.example.com", 62000)
+        return PluginGrant(name="dashboard", revision="r1", host="ui.example.com", uid=62000)
     service = Ceremonies(paths, RP, build_registry(), authorize_resource=authorize,
                         clock=lambda: now[0])
     device = Authenticator(-7)

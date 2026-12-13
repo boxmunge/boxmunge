@@ -120,6 +120,10 @@ Platform updates:
   mcp-serve               Run MCP server (stdio) for AI agent integration
 
 Operator only (as root, not in the deploy shell):
+  plugin-consent publish <p>
+                          Publish the active release's project consent snapshot
+  plugin-consent remove <p>
+                          Remove its snapshot and project box-consent entries
   auto-update             Check for and apply a platform update now, as the
                           auto-update timer does (deploy shell: upgrade)
   upgrade-readiness       Check this box and its projects against the installed

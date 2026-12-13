@@ -304,6 +304,7 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
 
     try:
         remove_project_state(paths, project_name)
+        # TODO(consent-snapshot): call plugin-consent publish/remove here once the sudoers rule is approved
     except OSError as e:
         print(f"ERROR: Could not remove the state of '{project_name}': {e}\n  Its "
               f"containers and directory are gone; its registry entry is kept. Fix "
