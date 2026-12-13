@@ -4,10 +4,14 @@
 Keep the concrete container names here, rather than treating the entire
 boxmunge namespace as a collision. Tests compare them with shipped Compose
 and plugin models. Offline helpers have no network and register no DNS name.
+Source builder names, image tags and stopped retention names are defined
+here too; builders use the default bridge and retention uses network none,
+so neither adds a name to the proxy DNS collision set.
 """
 from __future__ import annotations
 
 import os
+import re
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 
@@ -19,6 +23,30 @@ PLATFORM_CONTAINERS = frozenset({"boxmunge-caddy", "boxmunge-system", "boxmunge-
 # Caddy/system use their Compose file directory's default project name;
 # the gate uses explicit -p, and each plugin uses its own registered name.
 PLATFORM_COMPOSE_PROJECTS = frozenset({"caddy", "system", "boxmunge-gate"})
+
+
+def plugin_builder_name(plugin: str) -> str:
+    """The plugin's buildx worker, on the default bridge without proxy DNS."""
+    from boxmunge.paths import validate_project_name
+    validate_project_name(plugin)
+    return f"boxmunge-build-{plugin}"
+
+
+def _plugin_image_suffix(plugin: str, image: str) -> str:
+    from boxmunge.paths import validate_project_name
+    validate_project_name(plugin)
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise ValueError("Plugin retention requires a local sha256 image ID.")
+    return image[7:19]
+
+
+def plugin_image_tag(plugin: str, image: str) -> str:
+    return f"boxmunge-plugin/{plugin}:{_plugin_image_suffix(plugin, image)}"
+
+
+def plugin_retention_name(plugin: str, image: str) -> str:
+    """A stopped image anchor with network none and no proxy DNS alias."""
+    return f"boxmunge-plugin-keep-{plugin}-{_plugin_image_suffix(plugin, image)}"
 
 
 def platform_names(paths, *, plugins=None) -> frozenset[str]:

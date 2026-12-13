@@ -132,3 +132,13 @@ def test_project_schema_stays_three(tmp_path):
 def test_schema4_plugin_has_no_unsupported_schema_error():
     errors, _ = validate_manifest(document(), "dashboard")
     assert not any("schema_version" in error for error in errors), errors
+
+
+@pytest.mark.parametrize('path', ['a//b', 'docker/', '/Dockerfile', 'a/-b/Dockerfile'])
+def test_source_dockerfile_refuses_empty_and_unsafe_segments(path):
+    from boxmunge.plugin_manifest import release_manifest
+    manifest = {'schema_version': 4, 'project': 'dashboard', 'plugin': {
+        'name': 'dashboard', 'api': '>=1.0,<2.0', 'role': 'ui', 'routes': {'host': 'ui'},
+        'source': {'dockerfile': path}}, 'services': {'ui': {'port': 8000, 'internal': True}}}
+    with pytest.raises(ValueError, match='dockerfile'):
+        release_manifest(manifest)

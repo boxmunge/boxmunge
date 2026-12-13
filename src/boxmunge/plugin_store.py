@@ -6,6 +6,7 @@ import yaml
 
 from boxmunge.api.plugin_grants import PluginGrants
 from boxmunge.fileutil import atomic_write_bytes
+from boxmunge.plugin_manifest import validate_release
 
 
 class PluginStore(PluginGrants):
@@ -18,6 +19,8 @@ class PluginStore(PluginGrants):
     def write(self, entries):
         if os.geteuid() != self.owner:
             raise PermissionError("Plugin changes need the supervisor account. Run sudo boxmunge-server plugin.")
+        for entry in entries.values():
+            validate_release(entry.get("release"))
         body = yaml.safe_dump({"version": 1, "plugins": entries}, sort_keys=True).encode()
         if len(body) > 128 * 1024:
             raise ValueError("Plugin registrations exceed 128 KiB. Remove an unused plugin before installing another.")

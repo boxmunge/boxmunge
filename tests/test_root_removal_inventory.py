@@ -104,6 +104,14 @@ ALLOWED: dict[str, tuple[int, str]] = {
 
 _MANIFEST_CHECK = ("the author-run manifest checker (python -m boxmunge.plugin_manifest PATH / admin_manifest PATH) opens read-only the one file its caller names on the command line, on the caller's own machine; it writes nothing and never runs from a root service on a deploy-writable path")
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
+    "plugin_source.py:_staging": (1, "mkdtemp makes an unpredictable root-owned 0700 parent in "
+        "/var/tmp (root-owned sticky directory); mode becomes 0711, still without deploy write "
+        "access, and deploy cannot replace that parent. Only its "
+        "stage child is handed to deploy, through held descriptors; root reads below stage "
+        "through no-follow directory and regular-file descriptors"),
+    "plugin_source.py:build_source": (1, "mkdtemp makes a root-owned 0700 snapshot under "
+        "upgrade-root/, whose root ownership and lack of other writers open_root_lock checked "
+        "before this call; deploy cannot enter, rename or replace the snapshot or its parent"),
     "manifest_check.py:_read": (1, _MANIFEST_CHECK),
     "api/ui_api.py:UiService._call": (1, "Sessions.touch refreshes a login session, not Path.touch; "
                                        "Sessions._write uses atomic_write_text with refuse_link=True"),

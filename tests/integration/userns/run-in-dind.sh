@@ -70,6 +70,13 @@ export BOXMUNGE_REQUIRE_INTEGRATION=1 BOXMUNGE_USERNS_DIND=1
 [ "$#" -gt 0 ] || set -- tests/integration/userns
 status=0
 /venv/bin/python -m pytest "$@" -m userns_dind -q -p no:cacheprovider || status=$?
+# Docker image-store tests that do not remap or restart the daemon run after the
+# sharded userns tests in their own pytest run, so they neither change how those
+# tests are split nor leave images behind for them. A shard that holds none of
+# them selects nothing (exit 5), which is fine.
+extra=0
+/venv/bin/python -m pytest "$@" -m dind_store -q -p no:cacheprovider || extra=$?
+if [ "$extra" -ne 0 ] && [ "$extra" -ne 5 ] && [ "$status" -eq 0 ]; then status=$extra; fi
 if [ "$status" -ne 0 ]; then
     echo "--- last lines of /var/log/dockerd.log ---" >&2
     tail -80 /var/log/dockerd.log >&2

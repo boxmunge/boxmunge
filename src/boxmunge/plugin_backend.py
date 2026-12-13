@@ -63,7 +63,7 @@ class DockerPluginBackend:
         self.defer_gate_restart = defer_gate_restart
 
     def image_present(self, image):
-        """Whether `image` (repository@digest) is in this box's image store.
+        """Whether a registry digest or local image ID is in this box's store.
 
         False only when Docker answers that it has no such image; raises
         ImageCheckError when Docker cannot answer (daemon down, timeout, any
@@ -146,7 +146,9 @@ class DockerPluginBackend:
         if "data_limit_bytes" in entry:
             storage.ensure(name, entry)
             data_volume = storage.name(name)
-        model = generate(name, entry["release"]["image"], entry["uid"], host_uid, host=entry["host"], data_volume=data_volume)
+        release = entry["release"]
+        image = release["image_id"] if release.get("kind", "registry") == "source" else release["image"]
+        model = generate(name, image, entry["uid"], host_uid, host=entry["host"], data_volume=data_volume)
         # Keep slow host setup outside this innermost lock. Check ownership
         # again after waiting, then publish and register as one short operation.
         with registry_lock(paths):

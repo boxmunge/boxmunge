@@ -343,6 +343,8 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
 | `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
+| `plugin_source.py` | `_manifest`, `build_source`, `_build_image`, `walk` | Root-held manifest (64 KiB), rate stamp and image ID (128 bytes); deploy's source copied through descriptors, with no links, at most 512 MiB and 20,000 entries. Tested in test_plugin_source.py | `upgrade-root/`, private deploy staging |
+| `plugin_artifact.py` | `_load_runtime_image` | Root-held OCI manifest/config (4 MiB each); remove image-declared volumes before pinning the source image | private image export |
 | `plugin_ownership.py` | `record` | Root-owned plugin project identity; tested in test_plugin_ownership.py |
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
 | `health_checks/ui_sites.py` | `drift` | the Caddyfile, for the UI sites' import line (root's, not deploy-writable; read the same way all the same) | `caddy/` |

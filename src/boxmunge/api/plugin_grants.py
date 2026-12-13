@@ -13,6 +13,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
+from boxmunge.plugin_manifest import validate_release
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ class PluginGrants:
                 if entry.get("release") is not None and not isinstance(entry["release"], dict):
                     raise ValueError("invalid release")
                 # Legacy grant/all fields remain stored for downgrade; access ignores them.
+                validate_release(entry.get("release"))
                 if (not isinstance(entry["revision"], str) or not entry["revision"]
                         or len(entry["revision"]) > 64 or not isinstance(entry["host"], str)
                         or type(entry["uid"]) is not int or not 62000 <= entry["uid"] < 62128):
@@ -80,7 +82,7 @@ class PluginGrants:
                 if "data_limit_bytes" in entry:
                     from boxmunge.plugin_storage import limit
                     limit(data_limit)
-                    if not isinstance(release, dict) or not isinstance(release.get("publisher"), dict):
+                    if not isinstance(release, dict) or (release.get("kind", "registry") == "registry" and not isinstance(release.get("publisher"), dict)):
                         raise ValueError("plugin data requires a pinned publisher")
                 if type(entry.get("security_view", False)) is not bool:
                     raise ValueError("security_view must be boolean")

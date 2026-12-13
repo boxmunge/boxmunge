@@ -23,6 +23,8 @@ import re
 import shlex
 import stat
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from collections.abc import Collection
 from typing import TYPE_CHECKING
@@ -75,6 +77,23 @@ _FORCED_CONFIG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"
                   "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never")
 
 
+_SOURCE_FETCH = ContextVar("plugin_source_git", default=False)
+
+
+@contextmanager
+def source_fetch():
+    """Source plugins never fetch a local repository, including via redirects."""
+    token = _SOURCE_FETCH.set(True)
+    try:
+        yield
+    finally:
+        _SOURCE_FETCH.reset(token)
+
+
+def _config():
+    return (*_FORCED_CONFIG, *(("-c", "protocol.file.allow=never") if _SOURCE_FETCH.get() else ()))
+
+
 def _git(args: list[str], cwd: Path, *, timeout: int = 60) -> subprocess.CompletedProcess:
     """git's result; a hang, output that is not UTF-8 or no deploy user to
     run it as root raises GitRefError, so callers handle one error type.
@@ -89,7 +108,7 @@ def _git(args: list[str], cwd: Path, *, timeout: int = 60) -> subprocess.Complet
     try:
         if running_as_root():
             _require_deploy_owned(cwd, deploy_account().pw_uid)
-        return run_as_deploy(["git", *_FORCED_CONFIG, *args], cwd,
+        return run_as_deploy(["git", *_config(), *args], cwd,
                              supplementary_groups=False, timeout=timeout, check=False)
     except NoDeployUser as e:
         raise GitRefError(str(e)) from e
@@ -106,7 +125,7 @@ def _git_bytes(args: list[str], cwd: Path, *, limit: int,
     try:
         if running_as_root():
             _require_deploy_owned(cwd, deploy_account().pw_uid)
-        return read_as_deploy(["git", *_FORCED_CONFIG, *args], cwd,
+        return read_as_deploy(["git", *_config(), *args], cwd,
                               supplementary_groups=False, limit=limit, timeout=timeout)
     except NoDeployUser as e:
         raise GitRefError(str(e)) from e
