@@ -24,6 +24,7 @@ from boxmunge.api.principal import Principal, Tier, refusal
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
+from boxmunge.api.security_ceremony import SECURITY_READS, consume as consume_security
 from boxmunge.api.sessions import Sessions
 from boxmunge.api.webauthn import VerificationError, decode, encode
 from boxmunge.fileutil import LockError
@@ -62,6 +63,9 @@ class PluginAuthorization:
               approval: dict | None, proof: str | None) -> Authorized:
         grant = self.grants.authorize(principal, params)
         enforce(self.paths, grant, action.name, params)
+        if action.name in SECURITY_READS:
+            record = consume_security(self, principal, action.name, params, approval)
+            return Authorized(record['payload']['plan'], {'session': None, 'credential': record['credential']})
         if action.name != "project.health":
             require_plugin_plan(action.name)
         try:

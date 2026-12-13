@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A completed release switch keeps its result when consent publication fails."""
+import fcntl
+import json
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from boxmunge import consent_snapshot_client as client
+from boxmunge.commands.deploy import run_deploy
+from boxmunge.commands.rollback import run_rollback
+from boxmunge.commands.project_delete_cmd import run_project_delete
+from boxmunge.project_registry import add_project, is_registered
+from tests.bundle_helpers import place_bundle
+from tests.txn_helpers import docker_off
+
+V1, V2 = '2026-10-16T090000000000', '2026-10-16T100000000000'
+
+
+@pytest.fixture
+def refused_helper(paths, monkeypatch):
+    calls = []
+    def run(argv, **kwargs):
+        # Another descriptor cannot take the lock, even in the same process.
+        with paths.project_lock_file('myapp').open('r+') as lock:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        operation = argv[-2]
+        if operation == 'remove':
+            assert not is_registered('myapp', paths)
+            assert not paths.project_dir('myapp').exists()
+        else:
+            assert is_registered('myapp', paths)
+            state = json.loads(paths.project_deploy_state('myapp').read_text())
+            assert state['current_ref']
+        calls.append(operation)
+        return SimpleNamespace(returncode=1)
+    monkeypatch.setattr(client, 'subprocess', SimpleNamespace(
+        run=run, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
+    return calls
+
+
+def deploy(paths, version):
+    place_bundle(paths, timestamp=version)
+    with docker_off():
+        assert run_deploy('myapp', paths, ref=version) == 0
+
+
+def test_deploy_failure_warning_keeps_success_with_project_lock(paths, refused_helper, capsys):
+    add_project('myapp', paths)
+    deploy(paths, V1)
+    assert refused_helper == ['publish']
+    assert f'deployed; plugin consent not updated; run `sudo {paths.bin / "boxmunge-consent-snapshot"} publish myapp`' in capsys.readouterr().err
+
+
+def test_rollback_failure_warning_keeps_success_with_project_lock(paths, refused_helper, capsys):
+    add_project('myapp', paths)
+    deploy(paths, V1)
+    deploy(paths, V2)
+    refused_helper.clear()
+    with docker_off():
+        assert run_rollback('myapp', paths, yes=True) == 0
+    assert refused_helper == ['publish']
+    assert 'plugin consent not updated' in capsys.readouterr().err
+
+
+def test_delete_failure_warning_keeps_success_after_deregistration(paths, refused_helper, fake_containers, capsys):
+    add_project('myapp', paths)
+    deploy(paths, V1)
+    refused_helper.clear()
+    with patch('boxmunge.commands.project_delete_cmd.compose_down'), patch('boxmunge.commands.project_delete_cmd.caddy_reload'), patch('boxmunge.commands.project_delete_cmd.clear_project_consent', side_effect=OSError('cleanup failed')) as clear:
+        assert run_project_delete('myapp', paths, yes=True, force=True) == 0
+    clear.assert_called_once_with(paths, 'myapp')
+    assert refused_helper == []
+    assert f'sudo {paths.bin / "boxmunge-consent-snapshot"} remove myapp' in capsys.readouterr().err
+
+
+def test_automatic_publication_tracks_deploy_rollback_and_delete(paths, monkeypatch, fake_containers):
+    import os
+    from boxmunge import plugin_policy, plugin_consent_snapshot as snapshots
+    from boxmunge.api.plugin_consent_source import consent_for
+    from tests.bundle_helpers import manifest_text
+    monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid())
+    monkeypatch.setattr(plugin_policy, 'GROUP', os.getgid())
+    paths.audit_log.touch()
+    def run(argv, **kwargs):
+        getattr(snapshots, argv[-2])(paths, argv[-1])
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(client, 'subprocess', SimpleNamespace(
+        run=run, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
+    add_project('myapp', paths)
+    for version, level in [(V1, 'observe'), (V2, 'manage')]:
+        manifest = manifest_text(image_users=True).replace('schema_version: 2', 'schema_version: 3')
+        manifest += f'plugins:\n  allow:\n    dashboard: {level}\n'
+        place_bundle(paths, timestamp=version, files={'manifest.yml': manifest})
+        with docker_off():
+            assert run_deploy('myapp', paths, ref=version) == 0
+        assert snapshots.read_snapshot(paths, 'myapp')[0] == f'myapp-{version}'
+        assert consent_for(paths, 'myapp').allow['dashboard'] == level
+    with docker_off():
+        assert run_rollback('myapp', paths, yes=True) == 0
+    assert snapshots.read_snapshot(paths, 'myapp')[0] == f'myapp-{V1}'
+    assert consent_for(paths, 'myapp').allow['dashboard'] == 'observe'
+    with patch('boxmunge.commands.project_delete_cmd.compose_down'), patch('boxmunge.commands.project_delete_cmd.caddy_reload'):
+        assert run_project_delete('myapp', paths, yes=True, force=True) == 0
+    assert not (paths.config / 'plugin-consent/myapp.json').exists()
+
+
+def test_failed_first_deploy_does_not_publish(paths, refused_helper, monkeypatch):
+    add_project('myapp', paths)
+    place_bundle(paths, timestamp=V1)
+    monkeypatch.setattr('boxmunge.commands.deploy._verify', lambda *a, **kw: 1)
+    with docker_off():
+        assert run_deploy('myapp', paths, ref=V1) == 1
+    assert refused_helper == []
+
+
+def test_finishing_interrupted_rollback_publishes(paths, monkeypatch):
+    from boxmunge.commands import rollback
+    calls = []
+    monkeypatch.setattr(rollback, 'discard_previous_release', lambda *a: None)
+    monkeypatch.setattr(rollback, 'close_txn', lambda *a: None)
+    monkeypatch.setattr(rollback, 'update_consent_snapshot', lambda *a: calls.append(a))
+    assert rollback._finish_rollback('myapp', paths, SimpleNamespace(ref='one')) == 0
+    assert calls == [(paths, 'publish', 'myapp')]
+
+
+def test_finishing_retired_promote_publishes_before_close(paths, monkeypatch):
+    from boxmunge.commands import promote_cmd
+    calls = []
+    def close(*a):
+        assert calls == [(paths, 'publish', 'myapp')]
+        raise RuntimeError('stop after close')
+    monkeypatch.setattr(promote_cmd, 'close_txn', close)
+    monkeypatch.setattr(client, 'update', lambda *a: calls.append(a))
+    # Patch the module symbol too once the finisher imports it.
+    monkeypatch.setattr(promote_cmd, 'update_consent_snapshot', lambda *a: calls.append(a), raising=False)
+    found = SimpleNamespace(resuming=True, txn=object())
+    with pytest.raises(RuntimeError, match='stop after close'):
+        promote_cmd._finish_retired('myapp', paths, found)

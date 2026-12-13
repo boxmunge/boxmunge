@@ -68,4 +68,44 @@ def test_dangling_plugin_and_project_consent_warns(paths):
     check = health(paths)
     assert check.status == "warn"
     for name in ("gone-project", "gone-plugin", "former-project", "former-plugin"):
-        assert name in check.detail
+        assert name in check.detail.lower()
+
+
+def test_corrupt_root_flags_are_error(paths):
+    BoxConsent.create_empty(paths)
+    (paths.config / 'plugin-root-flags.yml').write_text('version: broken\n')
+    check = health(paths)
+    assert check.status == 'error' and 'plugin-root-flags.yml' in check.detail
+
+
+def test_health_lists_sensitive_and_security_names_and_dangling_references(paths):
+    from boxmunge.plugin_root_flags import RootFlags
+    BoxConsent.create_empty(paths)
+    RootFlags.grant_sensitive(paths, 'gone-project', 'gone-plugin', 'project.logs')
+    RootFlags.set_security(paths, 'dashboard', True)
+    RootFlags.set_security(paths, 'missing-plugin', True)
+    check = health(paths)
+    assert check.status == 'warn'
+    for name in ['gone-project', 'gone-plugin', 'project.logs', 'dashboard', 'missing-plugin', 'security']:
+        assert name in check.detail.lower()
+
+
+def test_stale_snapshot_health_names_fix_command(paths):
+    from tests.test_plugin_consent_snapshot import active
+    from boxmunge.plugin_consent_snapshot import publish
+    active(paths)
+    publish(paths, 'shop')
+    paths.project_deploy_state('shop').write_text('{"current_ref":"later"}')
+    BoxConsent.create_empty(paths)
+    check = health(paths)
+    assert check.status == 'warn'
+    assert 'stale' in check.detail and f'sudo {paths.bin / "boxmunge-consent-snapshot"} publish shop' in check.detail
+
+
+def test_legacy_platform_name_health_explains_snapshot_cannot_publish(paths):
+    name = 'boxmunge-web'
+    BoxConsent.create_empty(paths)
+    (paths.state / 'projects.txt').write_text(name + '\n')
+    check = health(paths)
+    assert 'legacy' in check.detail.lower() and 'cannot publish' in check.detail.lower()
+    assert f'publish {name}' not in check.detail

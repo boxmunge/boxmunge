@@ -21,7 +21,7 @@ def setup(paths, monkeypatch):
     from tests.api.test_plugin_authorization import consent
     monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
     monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
-    consent(paths, {"myapp": {"dashboard": "operate"}})
+    consent(paths, {"myapp": {"dashboard": "manage"}})
     paths.audit_log.parent.mkdir(parents=True, exist_ok=True)
     paths.audit_log.touch()
     paths.project_dir("myapp").mkdir(parents=True)

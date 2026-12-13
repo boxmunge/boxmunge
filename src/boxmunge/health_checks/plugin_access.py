@@ -4,15 +4,17 @@ import os
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.plugin_access import ACCESS_INIT_COMMAND, BoxConsent
-from boxmunge.plugin_consent_snapshot import SnapshotUnavailable, read_snapshot, snapshot_projects
+from boxmunge.plugin_consent_snapshot import SnapshotUnavailable, current_snapshot, read_snapshot, snapshot_projects
 from boxmunge.plugin_policy import AccessUnavailable, BoxPolicy
+from boxmunge.plugin_root_flags import RootFlags
 from boxmunge import plugin_store
 from boxmunge.project_registry import load_registered_projects, read_only_registry
+from boxmunge.paths import validate_project_name, InvalidProjectName
 from boxmunge.state import StateError
 
 
 def check_plugin_access(paths):
-    errors, warnings = [], []
+    errors, warnings, grants = [], [], []
     try:
         plugins = set(plugin_store.installed(paths))
     except (ValueError, OSError, StateError) as exc:
@@ -29,6 +31,21 @@ def check_plugin_access(paths):
             errors.append(f"{exc}; plugins have no access. Initialize absent consent with `{ACCESS_INIT_COMMAND}`.")
     with read_only_registry():
         projects = load_registered_projects(paths) - plugins
+    try:
+        flags = RootFlags.load(paths)
+        for project, entries in flags.sensitive.items():
+            if project != "*" and project not in projects:
+                warnings.append(f"plugin-root-flags.yml names missing project {project}.")
+            for plugin, reads in entries.items():
+                grants.append(f"Sensitive reads: {plugin} / {project}: {', '.join(sorted(reads))}")
+                if plugin not in plugins:
+                    warnings.append(f"plugin-root-flags.yml names plugin {plugin}, which is not installed.")
+        if flags.security:
+            grants.append(f"Security flags: {', '.join(sorted(flags.security))}")
+        for plugin in sorted(flags.security - plugins):
+            warnings.append(f"plugin-root-flags.yml names plugin {plugin}, which is not installed.")
+    except AccessUnavailable as exc:
+        errors.append(f"{exc}; plugins have no access until the file is repaired.")
     if box is not None:
         for project, entries in box.entries.items():
             if project != "*" and project not in projects:
@@ -42,6 +59,14 @@ def check_plugin_access(paths):
         warnings.append(str(exc))
         snapshots = set()
     for project in sorted(projects | snapshots):
+        if project in projects:
+            try:
+                validate_project_name(project)
+            except InvalidProjectName:
+                warnings.append(f"Legacy project {project} cannot publish a consent snapshot because its name "
+                                "is reserved by the platform. Custom project consent is unavailable; "
+                                "root box consent remains available.")
+                continue
         try:
             _, consent = read_snapshot(paths, project)
         except SnapshotUnavailable as exc:
@@ -49,9 +74,14 @@ def check_plugin_access(paths):
             continue
         if project not in projects:
             warnings.append(f"plugin-consent/{project}.json names missing project {project}.")
+        if project in projects:
+            try:
+                current_snapshot(paths, project)
+            except SnapshotUnavailable as exc:
+                warnings.append(str(exc))
         for plugin in consent.allow:
             if plugin not in plugins:
                 warnings.append(f"plugin-consent/{project}.json names plugin {plugin}, which is not installed.")
     status = "error" if errors else "warn" if warnings else "ok"
-    detail = "; ".join(errors + warnings) or "Plugin access files and consent names are usable."
+    detail = "; ".join(errors + warnings + grants) or "Plugin access files and consent names are usable."
     return HealthCheck("plugin-access", status, detail)

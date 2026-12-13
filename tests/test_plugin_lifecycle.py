@@ -579,3 +579,36 @@ def test_plugin_remove_with_missing_consent_still_removes_registration(manager, 
     manager.remove("dashboard")
     assert manager.store.entries() == {}
     assert BoxConsent.load(paths).entries == {}
+
+
+def test_remove_then_reinstall_name_clears_root_flags(manager, paths, capsys):
+    from boxmunge.plugin_root_flags import RootFlags
+    install(manager)
+    RootFlags.set_security(paths, 'dashboard', True)
+    RootFlags.grant_sensitive(paths, 'myapp', 'dashboard', 'project.logs')
+    capsys.readouterr()
+    manager.remove('dashboard')
+    text = capsys.readouterr().out
+    assert 'myapp' in text and 'security' in text.lower()
+    assert RootFlags.entries_naming_plugin(paths, 'dashboard') == {'sensitive': [], 'security': False}
+    install(manager)
+    assert RootFlags.entries_naming_plugin(paths, 'dashboard') == {'sensitive': [], 'security': False}
+
+
+def test_install_reports_existing_root_flags(manager, paths, capsys):
+    from boxmunge.plugin_root_flags import RootFlags
+    RootFlags.set_security(paths, 'dashboard', True)
+    RootFlags.grant_sensitive(paths, 'myapp', 'dashboard', 'project.logs')
+    install(manager)
+    text = capsys.readouterr().out
+    assert 'myapp' in text and 'security' in text.lower()
+
+
+def test_corrupt_snapshot_does_not_block_install_or_remove(manager, paths, capsys):
+    directory = paths.config / 'plugin-consent'
+    directory.mkdir(mode=0o755)
+    (directory / 'myapp.json').write_text('{')
+    install(manager)
+    manager.remove('dashboard')
+    text = capsys.readouterr()
+    assert 'myapp.json' in text.err + text.out

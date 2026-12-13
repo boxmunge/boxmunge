@@ -3,16 +3,19 @@
 import os
 
 from boxmunge import plugin_policy
-from boxmunge.commands.argv import parse_args, usage_error
+from boxmunge.commands.argv import usage_error
 from boxmunge.paths import BoxPaths
 from boxmunge.plugin_consent_snapshot import publish, remove
 
 
 def cmd_plugin_consent(args):
-    parsed = parse_args("plugin-consent", args, min_positional=2, max_positional=2)
-    operation, project = parsed.positional
+    if len(args) != 2 or any(arg.startswith("-") for arg in args):
+        usage_error("plugin-consent", "Use exactly publish|remove <project>; options are refused.")
+    operation, project = args
     if operation not in {"publish", "remove"}:
         usage_error("plugin-consent", "Choose publish or remove.")
+    paths = BoxPaths()
     if os.geteuid() != plugin_policy.OWNER:
-        raise PermissionError("Plugin consent snapshots require root. Run sudo boxmunge-server plugin-consent.")
-    {"publish": publish, "remove": remove}[operation](BoxPaths(), project)
+        raise PermissionError(f"Plugin consent snapshots require root. Run sudo "
+                              f"{paths.bin / 'boxmunge-consent-snapshot'} {operation} {project}.")
+    {"publish": publish, "remove": remove}[operation](paths, project)

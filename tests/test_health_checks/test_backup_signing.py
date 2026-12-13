@@ -16,7 +16,7 @@ from boxmunge.root_record import write_json
 from boxmunge.signer_client import SignerError, SignerInfo
 
 RULE = ("Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /x/boxmunge-upgrade auto, "
-        "/x/boxmunge-backup-sign check, /x/boxmunge-backup-sign sign *\n")
+        "/x/boxmunge-backup-sign check, /x/boxmunge-backup-sign sign *, /x/boxmunge-consent-snapshot publish *, /x/boxmunge-consent-snapshot remove *\n")
 OLD = "p-2026-01-01T020000-aaaaaaaa-nightly.tar.gz.age"
 NEW = "p-2026-01-02T020000-bbbbbbbb-nightly.tar.gz.age"
 

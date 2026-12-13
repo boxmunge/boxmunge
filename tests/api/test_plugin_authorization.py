@@ -49,7 +49,7 @@ def system(paths, monkeypatch):
     monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
     monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     paths.audit_log.touch()
-    consent(paths, {"myapp": {"dashboard": "operate"}})
+    consent(paths, {"myapp": {"dashboard": "manage"}})
     (paths.state / "projects.txt").write_text("myapp\n")
     paths.project_dir("myapp").mkdir(parents=True)
     paths.jobs_queue.mkdir(parents=True)

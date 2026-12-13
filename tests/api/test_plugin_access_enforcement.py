@@ -71,9 +71,11 @@ def test_default_reads_allowed_for_every_project_without_consent(installed, name
 def test_custom_app_data_needs_observe_consent(installed, paths, name, params, source):
     app, calls, _ = installed
     if source == 'snapshot':
+        paths.deploy_state.mkdir(parents=True, exist_ok=True)
+        paths.project_deploy_state('shop').write_text(json.dumps({'current_ref': 'r1', 'deployed_at': 'switch-one'}))
         directory = paths.config / 'plugin-consent'
         directory.mkdir(mode=0o755)
-        (directory / 'shop.json').write_text(json.dumps({'release_id': 'r1', 'consent': {'allow': {'dashboard': 'observe'}}}))
+        (directory / 'shop.json').write_text(json.dumps({'release_id': 'r1', 'switch_id': 'switch-one', 'consent': {'allow': {'dashboard': 'observe'}}}))
         (directory / 'shop.json').chmod(0o644)
     elif source != 'none':
         BoxConsent.add(paths, '*' if source == 'wildcard' else 'shop', 'dashboard', 'observe', 'root')
@@ -89,7 +91,7 @@ def test_custom_app_data_needs_observe_consent(installed, paths, name, params, s
                                         ('projects.list', {})])
 def test_consent_does_not_enable_unlisted_or_box_actions(installed, paths, name, params):
     app, _, _ = installed
-    BoxConsent.add(paths, '*', 'dashboard', 'operate', 'root')
+    BoxConsent.add(paths, '*', 'dashboard', 'manage', 'root')
     status, result = request(app, name, params)
     assert status == 403, result
 
@@ -130,16 +132,18 @@ def test_catalogue_mapping_is_complete_and_new_operations_fail_closed(installed)
 
 def test_global_default_read_needs_no_invented_project():
     from boxmunge.plugin_access import Need, resolve
+    from boxmunge.plugin_root_flags import RootFlags
     from boxmunge.plugin_consent_schema import parse_project_consent
     for name in ('status.get', 'appearance.get', 'themes.list', 'themes.asset'):
         assert resolve(plugin_policy.BoxPolicy(), BoxConsent(), parse_project_consent(None),
-                       'dashboard', None, Need.PLATFORM_READ(name)).allowed
+                       'dashboard', None, Need.PLATFORM_READ(name), flags=RootFlags()).allowed
 
 
 @pytest.mark.parametrize('name', ['app.action', 'project.backup', 'project.health', 'project.pause',
-                                  'project.resume', 'project.rollback', 'project.restore', 'project.deploy'])
-@pytest.mark.parametrize('tier', [None, 'observe', 'operate'])
-def test_operate_consent_precedes_action_checks(installed, paths, name, tier):
+                                  'project.resume', 'project.rollback', 'project.restore', 'project.deploy',
+                                  'supply_chain.pin', 'supply_chain.unpin', 'supply_chain.approve'])
+@pytest.mark.parametrize('tier', [None, 'observe', 'operate', 'manage'])
+def test_three_levels_precede_action_checks(installed, paths, name, tier):
     app, _, _ = installed
     if tier:
         BoxConsent.add(paths, 'shop', 'dashboard', tier, 'root')
@@ -153,9 +157,14 @@ def test_operate_consent_precedes_action_checks(installed, paths, name, tier):
     params = {'project': 'shop'}
     if name == 'app.action':
         params.update(name='refresh', arguments='{}')
+    elif name in ('supply_chain.pin', 'supply_chain.unpin'):
+        params['service'] = 'web'
+        if name == 'supply_chain.pin':
+            params['reason'] = 'hold this service'
+    allowed = tier == 'manage' or (name == 'app.action' and tier == 'operate')
     status, result = request(app, name, params)
-    assert status == (422 if tier == 'operate' else 403), result
-    assert reached == ([name] if tier == 'operate' else [])
+    assert status == (422 if allowed else 403), result
+    assert reached == ([name] if allowed else [])
 
 
 def test_app_job_results_need_app_data_consent(installed, paths):
@@ -188,7 +197,7 @@ def test_session_proof_rejected_for_other_plugin(ceremony_system, paths):
     invoker, auth, _, session, doc = ceremony_system
     doc['plugins']['other'] = {**doc['plugins']['dashboard'], 'uid': 62001, 'host': 'other.example.com'}
     (paths.config / 'plugins.yml').write_text(yaml.safe_dump(doc))
-    BoxConsent.add(paths, 'myapp', 'other', 'operate', 'root')
+    BoxConsent.add(paths, 'myapp', 'other', 'manage', 'root')
     with pytest.raises(ActionError) as exc:
         invoker.invoke('project.backup', {'project': 'myapp'}, Principal.plugin('other'),
                        session_proof=make_proof(b's' * 32, session, 'dashboard'))
@@ -292,3 +301,24 @@ def test_job_read_policy_does_not_require_separate_project_detail_read(installed
     app._invoker._registry._actions[action.name] = replace(action, handler=lambda p, c: record)
     status, result = request(app, action.name, {'id': record['id']})
     assert status == 200, result
+
+
+def test_catalogue_labels_platform_actions_manage(installed, paths):
+    from boxmunge.api.plugin_catalog import entry_for
+    app, _, _ = installed
+    (paths.state / 'projects.txt').write_text('shop\n')
+    BoxConsent.add(paths, 'shop', 'dashboard', 'manage', 'root')
+    grant = app._invoker._authorization.grants.get('dashboard')
+    entry = entry_for(paths, grant, app._invoker._registry.get('project.backup'))
+    assert entry['project_tiers'] == {'shop': 'manage'}
+    assert entry['effective_tier'] == 'manage'
+
+
+@pytest.mark.parametrize('release', [None, {}, {'role': 'assistant'}])
+def test_appearance_write_requires_explicit_ui_role(installed, paths, release):
+    from boxmunge.api.plugin_permissions import enforce
+    app, _, _ = installed
+    grant = app._invoker._authorization.grants.get('dashboard')
+    with pytest.raises(ActionError) as caught:
+        enforce(paths, replace(grant, release=release), 'appearance.set', {})
+    assert caught.value.code is ErrorCode.FORBIDDEN

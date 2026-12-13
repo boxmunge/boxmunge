@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 from typing import Any
 import threading
 
+from boxmunge.api.security_ceremony import INLINE_CEREMONIES, evidence_params
 from boxmunge.api.admission import write as write_admission
 from boxmunge.api import plugin_scope
 from boxmunge.api.authorization import Authorized, seal
@@ -124,9 +125,7 @@ class Invoker:
         action = self._admit(name, params, principal, approval, command)
         authorized = None
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
-            if name in {"appearance.set", "project.health"}:
-                # Root-held cosmetics use the same live session verifier, then
-                # the ordinary inline accepted/outcome audit path.
+            if name in INLINE_CEREMONIES:
                 try:
                     authorized = self._authorization.check(action, params, principal, approval, session_proof)
                 except ActionError as exc:
@@ -154,11 +153,11 @@ class Invoker:
                         self._refusal(principal, name, error)
                         raise error from exc
         safe_params = redact(action.params, params)
-        if name in {"appearance.set", "project.health"} and authorized is not None:
-            safe_params = {**safe_params, "_ui_session": authorized.evidence["session"]}
+        if name in INLINE_CEREMONIES and authorized is not None:
+            safe_params = {**safe_params, **evidence_params(authorized)}
         if action.job and not action.supervisor_only:
             return self._publish(action, params, safe_params, principal)
-        audited = action.tier is not Tier.OBSERVE or (name == "project.health" and principal.kind is PrincipalKind.PLUGIN)
+        audited = action.tier is not Tier.OBSERVE or (name in INLINE_CEREMONIES and principal.kind is PrincipalKind.PLUGIN)
         if audited:
             self._accepted(principal, name, safe_params)
         try:

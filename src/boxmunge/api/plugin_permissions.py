@@ -6,6 +6,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.plugin_access import BoxConsent, Need, resolve
 from boxmunge.plugin_consent_schema import parse_project_consent
 from boxmunge.plugin_policy import AccessUnavailable, BoxPolicy, UI_ROLE_OPERATIONS
+from boxmunge.plugin_root_flags import RootFlags
 
 # Every catalogue addition needs an explicit classification before plugins use it.
 OPERATION_NEEDS = MappingProxyType({
@@ -28,56 +29,53 @@ OPERATION_NEEDS = MappingProxyType({
     'project.rollback': Need.PLATFORM_ACTION('project.rollback'),
     'project.restore': Need.PLATFORM_ACTION('project.restore'),
     'project.deploy': Need.PLATFORM_ACTION('project.deploy'),
+    **{op: Need.PLATFORM_ACTION(op) for op in ('supply_chain.pin', 'supply_chain.unpin', 'supply_chain.approve')},
+    **{op: Need.SENSITIVE_READ(op) for op in ('project.logs', 'security.project')},
+    **{op: Need.SECURITY_VIEW(op) for op in ('sessions.end', 'security.summary', 'supply_chain.summary', 'supply_chain.project')},
 })
 REFUSED_OPERATIONS = frozenset({
     'domain.lookup', 'domains.list', 'inbox.list', 'job.events', 'oplog.query', 'platform.info',
-    'project.abandon_install', 'project.certs_retry', 'project.logs', 'project.promote',
+    'project.abandon_install', 'project.certs_retry', 'project.promote',
     'project.recover', 'project.rescan', 'project.stage', 'project.tls_log', 'project.unstage',
-    'projects.list', 'security.project', 'security.summary', 'sessions.end',
-    'supply_chain.accept_drift', 'supply_chain.approve', 'supply_chain.pin',
-    'supply_chain.project', 'supply_chain.skip_cooldown', 'supply_chain.summary',
-    'supply_chain.trust', 'supply_chain.trust_host', 'supply_chain.unpin',
+    'projects.list',
+    'supply_chain.accept_drift',
+    'supply_chain.skip_cooldown',
+    'supply_chain.trust', 'supply_chain.trust_host',
     'supply_chain.untrust', 'supply_chain.untrust_host',
 })
-# SENSITIVE_READ_ENABLEMENT: a future root-held list may allow sensitive reads
-# per plugin and project, capped by policy. No consent entry enables these today.
-# SESSION_END_ENABLEMENT: a future root-held per-plugin flag may permit ending
-# other sessions. security_view and project/wildcard consent do not enable it.
 
 
 def configuration(paths, *, owner=None):
     """Every installed plugin route must refuse unavailable access files."""
     try:
-        return BoxPolicy.load(paths, owner=owner), BoxConsent.load(paths, owner=owner)
+        return (BoxPolicy.load(paths, owner=owner), BoxConsent.load(paths, owner=owner),
+                RootFlags.load(paths, owner=owner))
     except AccessUnavailable as exc:
         raise ActionError(ErrorCode.FORBIDDEN, f'{exc}. Plugins have no access; inspect plugin access health.') from exc
 
 
 def decision(paths, grant, name, params):
-    policy, box = configuration(paths, owner=grant.access_owner)
+    policy, box, flags = configuration(paths, owner=grant.access_owner)
     need = OPERATION_NEEDS.get(name)
     if need is None:
-        if name == 'sessions.end':
-            from boxmunge.api.plugin_grants import require_session_end
-            require_session_end(grant)
         raise ActionError(ErrorCode.FORBIDDEN,
                           f'{name} is unavailable to plugins. Project and wildcard consent cannot enable it.')
     project = params.get('project')
-    if need.kind != 'platform_read' and project is None:
+    if need.kind in {'app_data', 'app_action', 'platform_action', 'sensitive_read'} and project is None:
         raise ActionError(ErrorCode.FORBIDDEN, f'{name} requires an explicit project; no box-wide consent is inferred.')
     # Snapshot reads apply only to consent-bearing operations. Default reads
     # have no project consent requirement, including global default reads.
     consent = parse_project_consent(None)
-    if project is not None and need.kind != 'platform_read':
+    if project is not None and need.kind in {'app_data', 'app_action', 'platform_action'}:
         from boxmunge.api.plugin_consent_source import consent_for
         consent = consent_for(paths, project)
-    return resolve(policy, box, consent, grant.name, project, need)
+    return resolve(policy, box, consent, grant.name, project, need, flags=flags)
 
 
 def enforce(paths, grant, name, params):
     if name in UI_ROLE_OPERATIONS:
         configuration(paths, owner=grant.access_owner)
-        if (grant.release or {}).get('role', 'ui') != UI_ROLE_OPERATIONS[name]:
+        if (grant.release or {}).get('role') != UI_ROLE_OPERATIONS[name]:
             raise ActionError(ErrorCode.FORBIDDEN, 'Only a UI-role plugin can change the box appearance.')
         return
     result = decision(paths, grant, name, params)

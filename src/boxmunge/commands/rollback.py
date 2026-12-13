@@ -19,6 +19,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from boxmunge.consent_snapshot_client import update as update_consent_snapshot
 from boxmunge.commands.deploy_steps import record_deploy_state
 from boxmunge.commands.deploy_window import (
     WINDOW_ERRORS, candidate_tree_writes, installed_writes, refuse_before_install, refusal,
@@ -346,6 +347,7 @@ def _finish_rollback(project_name: str, paths: BoxPaths, txn: InstallTxn) -> int
     except (OSError, ReleaseStateError) as e:
         print(f"ERROR: Removing the used rollback target failed: {e}", file=sys.stderr)
         return 1
+    update_consent_snapshot(paths, "publish", project_name)
     close_txn(paths, project_name, txn)
     log_operation("rollback", f"Finished the rollback to {txn.ref} after an interruption",
                   paths, project=project_name)
@@ -558,7 +560,6 @@ def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
     try:
         rc = replace_release(project_name, paths, manifest, target.ref, None,
                              component="rollback", txn=txn.id, digests=digests)
-        # TODO(consent-snapshot): call plugin-consent publish/remove here once the sudoers rule is approved
     except NotStarted:
         _report_not_started(project_name, paths, target, txn, digests)
         return 1
@@ -594,7 +595,7 @@ def _report_not_started(project_name: str, paths: BoxPaths, target: RollbackTarg
     if restored and not left_down:
         record_deploy_state(paths, project_name, target.ref, None, digests=digests,
                             component="rollback")
-        # TODO(consent-snapshot): call plugin-consent publish/remove here once the sudoers rule is approved
+        update_consent_snapshot(paths, "publish", project_name)
         print(f"ERROR: {target.ref} runs on the restored data ({target.snapshot}): the "
               f"restore started it. Its start for the switch was refused, so it was not "
               f"checked or smoke-tested. Rerun 'rollback {project_name}' once the cause "

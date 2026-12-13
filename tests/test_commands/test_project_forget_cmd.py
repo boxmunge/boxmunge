@@ -189,3 +189,25 @@ def test_an_entry_removed_concurrently_is_a_clear_error_not_a_traceback(tmp_path
     monkeypatch.setattr(project_forget_cmd, "remove_project", gone)
     assert run_project_forget("gone", paths) == 1
     assert "is not registered on this server" in capsys.readouterr().err
+
+
+def test_forget_clears_all_project_consent_directly_as_root(tmp_path, monkeypatch):
+    from boxmunge import plugin_policy
+    from boxmunge.plugin_access import BoxConsent
+    from boxmunge.plugin_root_flags import RootFlags
+    paths = _drifted(tmp_path)
+    monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid())
+    monkeypatch.setattr(plugin_policy, 'GROUP', os.getgid())
+    monkeypatch.setenv('SUDO_UID', '1001')
+    paths.audit_log.parent.mkdir(parents=True, exist_ok=True)
+    paths.audit_log.touch()
+    BoxConsent.add(paths, 'gone', 'dashboard', 'manage', 'root')
+    RootFlags.grant_sensitive(paths, 'gone', 'dashboard', 'project.logs')
+    directory = paths.config / 'plugin-consent'
+    directory.mkdir(mode=0o755)
+    (directory / 'gone.json').write_text('{}')
+    monkeypatch.setattr('boxmunge.consent_snapshot_client.subprocess.run', lambda *a, **kw: pytest.fail('cleanup must use the root library'))
+    assert run_project_forget('gone', paths) == 0
+    assert not (directory / 'gone.json').exists()
+    assert 'gone' not in BoxConsent.load(paths).entries
+    assert 'gone' not in RootFlags.load(paths).sensitive

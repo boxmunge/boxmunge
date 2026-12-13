@@ -17,7 +17,8 @@ def entry_for(paths, grant, action):
                     raise
                 continue
             need = OPERATION_NEEDS.get(action.name)
-            projects[project] = 'operate' if need and need.kind in ('platform_action', 'app_action') else 'observe'
+            projects[project] = ('manage' if need and need.kind == 'platform_action' else
+                                 'operate' if need and need.kind == 'app_action' else 'observe')
         if not projects:
             return None
     else:

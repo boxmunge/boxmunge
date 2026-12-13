@@ -116,7 +116,7 @@ def test_approval_admission_refuses_internal_project_names(system, paths):
     from boxmunge.api.webauthn import VerificationError
     # Reach name validation through an authorized scope; a plugin without that
     # scope is refused before the name can reveal anything about the project.
-    shared.consent(paths, {"*": {"dashboard": "operate"}})
+    shared.consent(paths, {"*": {"dashboard": "manage"}})
     with pytest.raises(VerificationError, match="reserved"):
         system[1].ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "boxmunge-selftest"})
 

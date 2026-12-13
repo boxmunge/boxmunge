@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from boxmunge.consent_snapshot_client import update as update_consent_snapshot
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.commands import deploy_handover, deploy_storage
 from boxmunge.commands.release_config import (
@@ -354,7 +355,7 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
         if rc == 0 or not first_deploy:
             record_deploy_state(paths, project_name, actual_ref, snapshot_name, replaced_ref,
                                 digests=digests, component=component)
-            # TODO(consent-snapshot): call plugin-consent publish/remove here once the sudoers rule is approved
+            update_consent_snapshot(paths, "publish", project_name)
     if rc != 0:
         if clearance is not None:
             keep_quarantined(paths, project_name)

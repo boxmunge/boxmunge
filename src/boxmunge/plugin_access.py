@@ -131,7 +131,7 @@ class BoxConsent:
     @classmethod
     def create_empty(cls, paths):
         """Create first-install consent under the mutation lock; retain existing bytes."""
-        with _consent_lock(paths):
+        with consent_lock(paths):
             doc = plugin_policy._read_document(paths, "plugin-access.yml")
             if doc is not None:
                 return cls.load(paths)

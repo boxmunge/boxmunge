@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Approval admission validates the current project tier before spending a proof."""
+from boxmunge.api.security_ceremony import approval_schema
 from boxmunge.api.result import ActionError, ErrorCode
 
 
@@ -24,7 +25,7 @@ def create(app, body):
     auth = app._invoker._authorization
     action = app._invoker._registry.get(doc["action"])
     from boxmunge.api.schema import validate
-    if validate(action.params, doc["params"]):
+    if validate(approval_schema(action), doc["params"]):
         raise ActionError(ErrorCode.INVALID_PARAMS, "Approval parameters do not match the action schema.")
     grant = auth.grants.authorize(app._principal, doc["params"])
     from boxmunge.api.plugin_permissions import enforce

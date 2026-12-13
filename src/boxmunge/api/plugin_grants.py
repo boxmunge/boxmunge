@@ -84,8 +84,6 @@ class PluginGrants:
                     limit(data_limit)
                     if not isinstance(release, dict) or (release.get("kind", "registry") == "registry" and not isinstance(release.get("publisher"), dict)):
                         raise ValueError("plugin data requires a pinned publisher")
-                if type(entry.get("security_view", False)) is not bool:
-                    raise ValueError("security_view must be boolean")
                 result[name] = PluginGrant(name, entry["revision"], entry["host"], entry["uid"], release, phase, data_limit, entry.get("security_view", False), {"grant": entry["grant"], **({"all": entry["all"]} if "all" in entry else {})}, self.owner)
             if len({g.uid for g in result.values()}) != len(result) or len({g.host for g in result.values()}) != len(result):
                 raise ValueError("plugin UIDs and UI hosts must be unique")
@@ -109,14 +107,3 @@ class PluginGrants:
         from boxmunge.api.plugin_permissions import configuration
         configuration(self.paths, owner=self.owner)
         return grant
-
-
-def require_security(grant):
-    if not grant.security_view:
-        raise ActionError(ErrorCode.FORBIDDEN, "This plugin needs security_view. The operator must explicitly grant it over SSH.")
-
-
-def require_session_end(grant):
-    # SESSION_END_ENABLEMENT is reserved for a separate root-held plugin flag.
-    raise ActionError(ErrorCode.FORBIDDEN,
-                      "Ending other sessions needs separate root per-plugin enablement; consent cannot enable it.")

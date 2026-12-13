@@ -68,7 +68,7 @@ def mixed(paths, doc):
     entry.update(grant={"myapp": "operate", "other": "observe"}, security_view=True)
     entry.pop("all", None)
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
-    consent(paths, {"myapp": {"dashboard": "operate"}, "other": {"dashboard": "observe"}})
+    consent(paths, {"myapp": {"dashboard": "manage"}, "other": {"dashboard": "observe"}})
 
 
 def test_plugin_identity_carries_no_fixed_tier():
@@ -143,7 +143,7 @@ def test_catalog_reports_consent_for_actions_and_default_reads_for_every_project
     mixed(paths, doc)
     (paths.state / "projects.txt").write_text("myapp\nother\nunlisted\n")
     entries = {entry["name"]: entry for entry in invoker.catalog(PLUGIN)}
-    assert entries["project.pause"]["project_tiers"] == {"myapp": "operate"}
+    assert entries["project.pause"]["project_tiers"] == {"myapp": "manage"}
     assert set(entries["project.get"]["project_tiers"]) == {"myapp", "other", "unlisted"}
     assert "sessions.end" not in entries and "health.get" in entries
 

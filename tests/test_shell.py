@@ -188,6 +188,7 @@ class TestAllowedCommands:
         # Commands deliberately not exposed to the deploy shell (root-only,
         # or wrappers shell.py routes through sudo to the upgrade shim).
         INTENTIONALLY_RESTRICTED = {
+            "plugin-consent",    # Root-only; deploy uses the narrow sudo helper.
             "init-host",         # Bootstrap-only, runs as root before deploy user exists.
             "_discover-update",  # Internal JSON dispatcher used by the upgrade shim.
             "_audit-seal",  # Sets the audit log's append-only attribute: root only.

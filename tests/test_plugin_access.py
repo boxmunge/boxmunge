@@ -367,14 +367,13 @@ def test_sensitive_reads_require_flags_whatever_the_consent(op, tier, source):
 
 
 @pytest.mark.parametrize("op", ["project.logs", "security.project"])
-@pytest.mark.parametrize("scope", ["shop", "*"])
-def test_sensitive_flags_are_scoped_and_below_policy(op, scope):
+def test_sensitive_flags_are_scoped_and_below_policy(op):
     from boxmunge.plugin_root_flags import RootFlags
-    flags = RootFlags.of({scope: {"optimus": [op]}})
+    flags = RootFlags.of({"shop": {"optimus": [op]}})
     need = Need.SENSITIVE_READ(op)
     assert decide(flags=flags, need=need).allowed
     assert not decide(flags=flags, need=need, plugin="other").allowed
-    assert decide(flags=flags, need=need, project="other").allowed is (scope == "*")
+    assert not decide(flags=flags, need=need, project="other").allowed
     assert not decide(flags=flags, need=Need.SENSITIVE_READ("security.project" if op == "project.logs" else "project.logs")).allowed
     policy = replace(BoxPolicy(), sensitive_reads=frozenset())
     result = decide(policy=policy, flags=flags, need=need)
@@ -405,7 +404,7 @@ def test_security_flag_requires_named_operation_and_policy(op, tier):
 @pytest.mark.parametrize("op", ["new.action", "security_view", "sessions.signout", "supply_chain.trust_host", "project.get"])
 def test_unknown_flag_operations_cannot_gain_access(op):
     from boxmunge.plugin_root_flags import RootFlags
-    flags = RootFlags.of({"*": {"optimus": ["project.logs", "security.project"]}}, ["optimus"])
+    flags = RootFlags.of({"shop": {"optimus": ["project.logs", "security.project"]}}, ["optimus"])
     for kind in (Need.SENSITIVE_READ, Need.SECURITY_VIEW):
         assert not decide(flags=flags, consent=manifest("manage"), need=kind(op)).allowed
 
