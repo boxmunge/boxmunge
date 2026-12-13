@@ -85,6 +85,12 @@ for phase in applied committed; do
     drop_root
 done
 
+new_root a; journal rollback rolled-back; bridge_server
+FAIL_MIGRATE=1 run_step
+expect 1 "had not started, so nothing changed; re-run the upgrade" "a failure after an earlier completed rollback says nothing changed"
+[[ "$OUT" != *'run userns-migrate to resume'* ]] && pass "a rolled-back journal gets no resume remedy" || fail "rolled-back remedy: $OUT"
+drop_root
+
 for phase in started quiesced; do
     new_root a; journal forward "$phase"; bridge_server
     FAIL_MIGRATE=1 run_step

@@ -55,5 +55,18 @@ def test_a_lock_held_past_the_wait_says_nothing_changed(
         pass
 
 
+def test_a_rollback_names_its_own_re_run(
+    paths: BoxPaths, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fileutil, "LOCK_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(fileutil, "lock_holder", lambda _p: None)
+    with project_lock("b-app", paths):
+        with pytest.raises(ProjectBusy, match="This rollback did not start; re-run userns-rollback"):
+            with project_locks(paths, ["b-app"], timeout=0.05,
+                               not_started="This rollback did not start; re-run "
+                               "userns-rollback when it has finished."):
+                pass
+
+
 def test_the_default_wait_covers_a_health_run() -> None:
     assert engine.LOCK_WAIT_SECONDS >= 120
