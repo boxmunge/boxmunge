@@ -5022,3 +5022,70 @@ remove app keys with `sudo boxmunge-server ui app-keys remove PROJECT`, remove a
 and redeploy those projects, then run `sudo boxmunge-server ui teardown --yes`. Teardown removes
 UI keys, passkeys and sessions and stops the UI units; re-enrollment is needed if re-enabled later.
 The downgrade guard names these steps until the features are retired.
+
+
+### Source plugin redeploys
+
+Root first installs a source plugin with `sudo boxmunge-server plugin install --source SOURCE`.
+The deploy shell can then run `plugin-deploy NAME [--ref REF | --bundle FILE]`,
+`plugin-rollback NAME`, and `plugin-status NAME`. FILE is a plain filename in inbox/.
+A Git redeploy uses the installed URL and path. A bundle's filename and content hash
+are labels; root binds the request to the installed plugin name and first-install nonce.
+Redeploys preserve the installed role, host, source location, identity and access settings.
+Each redeploy records its selected Git ref, or bundle filename and SHA256 label, in
+`release.selector`. Without flags, the next request uses that recorded selector.
+An absent or changed recorded bundle requires an explicit `--bundle FILE` selection.
+An older source installation without a nonce needs a source reinstall by root first.
+
+Commands wait up to 15 minutes and print the final result. After 30 seconds without a
+runner response they suggest `systemctl status boxmunge-plugin-runner.path`.
+The root service processes one request at a time, builds outside registration locks,
+checks the scan gate before changing images, and retains the current and previous image.
+The scan gate currently permits images; supply-chain enforcement plugs into that gate.
+An interrupted swap is reconciled before another request. A failed start restores the
+previous image if it is present and its scan permits it; otherwise the host stays at 503.
+`plugin remove` also removes source image anchors, tags, images, build cache and pending
+requests. Images in use are reported and retained. A project image's plugin label
+alone never makes it eligible for cleanup. If Docker cannot be reached during removal,
+root keeps the registration and can retry. The existing data-volume retention and
+`--purge` behavior still applies.
+
+The spool is `/opt/boxmunge/spool/plugin-requests/`, under root:root 0755 `spool/`.
+Queue and staging are root:deploy 1730; results are root:deploy 0750 with 0640 files.
+Processing and rejected entries stay in root-only 0700 directories. Installation moves
+any old `state/plugin-requests` entry, or unexpected non-root entry in the new tree,
+into a root-owned 0700 `.rejected-<hex>` sibling directory without following links.
+It logs the location for root to inspect. The runner quarantines malformed directory
+requests without recursively deleting their contents. It expires up to 4096 result,
+progress and index entries older than 30 days at each start; status reads only the
+plugin's latest-result index.
+
+Builds hold neither upgrade nor registration locks. The short swap/restore section
+takes `upgrade.lock` nonblocking, then plugins and project locks. If an upgrade holds
+it, the prepared request stays claimed with progress `waiting for an upgrade to finish`.
+The runner releases its locks and exits successfully after spacing its next path
+activation by 35 seconds. After the upgrade, it revalidates the registration and reuses
+the prepared image. A claim older than 30 minutes is refused; submit a new request.
+Docker patching also treats the plugin runner service as busy.
+
+Reconciliation retries an interrupted swap or cleanup four times in one run, with
+20, 40 and 60 second backoffs (about two minutes), then leaves its root record and
+exits successfully. The next path activation retries it. This avoids rapid restarts
+exhausting the path's start limit while Docker is down. A committed deployment with
+a prune error reports `deployed` and `pruning old images failed; will retry`; its
+cleanup record remains until pruning succeeds. Published results are final. If
+reconciliation corrects an outcome, `plugin-status` identifies the separate follow-up
+result and the original request ID. A held 503 and later refusals name the root source
+install command that recovers the plugin.
+
+The `plugin-runner` health check reports ERR for a failed path unit, or an inactive
+path with queued requests, and WARN for swap/cleanup records or claims stale beyond
+30 minutes. After checking `journalctl -u boxmunge-plugin-runner.service`, recover with:
+
+```sh
+sudo systemctl reset-failed boxmunge-plugin-runner.path boxmunge-plugin-runner.service && sudo systemctl start boxmunge-plugin-runner.path && sudo systemctl start boxmunge-plugin-runner.service
+```
+
+Cancellation takes the runner lock with a ten-second bound before claiming requests,
+records each cancellation in the existing event log, and reports an unusable spool
+as a retryable removal error.

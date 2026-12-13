@@ -51,6 +51,11 @@ def _sites(helpers: set[str], *, read_only: bool = False) -> set[Site]:
 
 # Readers whose refusals are tested somewhere other than a row above.
 ELSEWHERE: dict[Site, str] = {
+    ("plugin_spool.py", "claims"): "test_plugin_redeploy.py (bounded no-follow claims; duplicate keys, links and special files refused)",
+    ("plugin_spool.py", "interrupted"): "test_plugin_redeploy.py (interrupted claims are parsed for reporting only, never executed again)",
+    ("plugin_spool.py", "last_result"): "test_plugin_redeploy.py (root-owned results directory; bounded no-follow reads)",
+    ("plugin_spool.py", "progress"): "test_plugin_redeploy.py (bounded no-follow progress; symlinks, hardlinks, FIFO and oversize refused)",
+    ("plugin_spool.py", "_cancel"): "test_plugin_redeploy.py (bounded no-follow pending selectors; unparseable entries left for the runner)",
     ("plugin_source.py", "_manifest"): "test_plugin_source.py (bounded manifest in root-held snapshot)",
     ("plugin_source.py", "build_source"): "test_plugin_source.py (root-held rate stamp; symlink/FIFO/oversize refused)",
     ("plugin_source.py", "_build_image"): "test_plugin_source.py (bounded image ID in root-held builder output)",

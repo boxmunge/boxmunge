@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Host implementation of plugin lifecycle. Invoked by the supervisor only."""
 import grp
+import json
 import errno
 import os
 import pwd
 import subprocess
 import secrets
+import time
 
 import yaml
 
@@ -44,6 +46,13 @@ def _socket_owner(path):
         return os.lstat(path).st_uid
     except FileNotFoundError:
         return None
+
+
+def container_start_stamp(name):
+    from boxmunge.docker_run import run
+    result = run(['docker', 'container', 'inspect', name], capture=True)
+    doc = json.loads(result.stdout)[0]
+    return doc['Id'], doc['State']['StartedAt'], doc['RestartCount']
 
 
 class DockerPluginBackend:
@@ -238,9 +247,57 @@ class DockerPluginBackend:
         systemctl("enable", "--now", "boxmunge-apid-gate.socket")
         systemctl("enable", "--now", f"boxmunge-apid@{self.offset + entry['uid']}.socket")
         self._settle_api_socket(self.offset + entry["uid"])
-        docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "up", "-d", "--pull", "never")
+        self._up(name, runtime)
         ingress(self.paths, self.auth_host, entries, token)
         self.refresh(name, entry)
+
+    def _up(self, name, runtime):
+        docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "up", "-d", "--pull", "never")
+
+    def redeploy(self, name, entry, entries):
+        """Only root's fixed runtime template reaches Compose on a swap."""
+        ownership.require(self.paths, name)
+        runtime = self._runtime(name)
+        data_volume = storage.name(name) if "data_limit_bytes" in entry else None
+        model = generate(name, entry["release"]["image_id"], entry["uid"], self.offset + entry["uid"],
+                         host=entry["host"], data_volume=data_volume)
+        write(runtime / "compose.yml", yaml.safe_dump(model))
+        self._up(name, runtime)
+        self.reroute(entries)
+        self.refresh(name, entry)
+
+    def current_image(self, name):
+        from boxmunge.docker_containers import project_containers
+        containers = [c for c in project_containers(name) if c.service == "ui" and not c.oneoff and c.running]
+        if len(containers) > 1:
+            raise ValueError("Plugin has multiple running UI containers; inspect Docker as root.")
+        return containers[0].image_id if containers else None
+
+    def wait_healthy(self, name, image, *, timeout=60):
+        from boxmunge.docker_containers import project_containers
+        deadline = time.monotonic() + timeout
+        stable_since, stamp = None, None
+        while True:
+            containers = [c for c in project_containers(name) if c.service == "ui" and not c.oneoff]
+            if len(containers) == 1:
+                container = containers[0]
+                if container.image_id != image or not container.running or container.health == "unhealthy":
+                    raise ValueError("Plugin container failed to start or became unhealthy.")
+                if container.health == "healthy":
+                    return
+                if container.health is None:
+                    current = container_start_stamp(container.name)
+                    if stable_since is None:
+                        stable_since, stamp = time.monotonic(), current
+                    elif stamp != current:
+                        raise ValueError("Plugin container restarted during its 30 second settle period.")
+                    if time.monotonic() - stable_since >= 30:
+                        return
+            elif stable_since is not None:
+                raise ValueError("Plugin container disappeared during its settle period.")
+            if time.monotonic() >= deadline:
+                raise ValueError("Plugin did not become healthy within 60 seconds.")
+            time.sleep(1)
 
     def _settle_api_socket(self, host_uid):
         """The socket unit hands api.sock to the plugin UID only in its
@@ -302,7 +359,7 @@ class DockerPluginBackend:
     def refresh(self, name, entry):
         systemctl("try-restart", f"boxmunge-apid@{self.offset + entry['uid']}.service")
 
-    def remove(self, name, entry, entries, *, purge=False):
+    def remove(self, name, entry, entries, *, purge=False, before_retire=None):
         runtime = ownership.runtime(self.paths, name)
         project = self.paths.project_dir(name)
         try:
@@ -329,6 +386,8 @@ class DockerPluginBackend:
         systemctl("disable", "--now", unit + ".socket")
         systemctl("stop", unit + ".service")
         docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
+        if before_retire is not None:
+            before_retire()
         if os.path.lexists(project):
             ownership.require(self.paths, name)
             try:

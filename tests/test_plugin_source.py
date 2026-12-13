@@ -223,7 +223,8 @@ def test_source_install_and_heal(manager, monkeypatch):
     result = manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
     assert result['grant'] == {} and result['release'] == {
         'kind': 'source', 'source': 'bundle.tar.gz', 'path': '.', 'ref': '',
-        'commit_or_sha256': 'b' * 64, 'image_id': IMAGE, 'version': '1.2.3', 'previous': None, 'role': 'ui'}
+        'commit_or_sha256': 'b' * 64, 'image_id': IMAGE, 'version': '1.2.3', 'previous': None, 'role': 'ui',
+        'nonce': result['release']['nonce'], 'manifest_host': 'ui'}
     assert manager.heal() == []
     manager.backend.missing_images = [IMAGE]
     assert 'not on this box' in manager.heal()[0]

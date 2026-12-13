@@ -579,6 +579,8 @@ echo "========================================================"
 echo "  Making the job queue"
 echo "========================================================"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/jobs-dirs.sh"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" \
+    bash "${SCRIPT_DIR}/bootstrap/plugin-requests.sh"
 
 # ---------------------------------------------------------------------------
 # Systemd units

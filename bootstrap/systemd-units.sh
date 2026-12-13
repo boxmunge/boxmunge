@@ -156,6 +156,7 @@ STARTED_UNITS=(
     boxmunge-kev-watch.timer
     boxmunge-log-retention.timer
     boxmunge-maintenance.timer
+    boxmunge-plugin-runner.path
     boxmunge-userns-commit.timer
 )
 changed=()

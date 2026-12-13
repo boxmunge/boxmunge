@@ -1,0 +1,14 @@
+[Unit]
+Description=boxmunge source plugin root runner
+After=docker.service
+StartLimitIntervalSec=600
+StartLimitBurst=20
+
+[Service]
+Type=exec
+User=root
+Group=root
+ExecStart=/opt/boxmunge/bin/boxmunge-server _plugin-runner
+TimeoutStopSec=300
+StandardOutput=journal
+StandardError=journal
