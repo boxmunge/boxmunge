@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Audited plugin lifecycle. The backend supplies Docker, DNS and host wiring."""
+"""Plugin changes record safe source locations and require consent before builds.
+
+Source fetches use credential-free SSH/HTTPS URLs and deploy's SSH identity.
+Consent names the copied source, revision, plugin, role and host before any
+Dockerfile runs. The backend supplies Docker, DNS and host wiring.
+"""
 import os
 import sys
 from dataclasses import asdict
@@ -47,7 +52,7 @@ class PluginManager:
         self.store = store or PluginStore(paths)
         self.audit = AuditLog(paths.audit_log, create=False)
 
-    def install(self, source, version, publisher, *, host=None, confirm_all=False,
+    def install(self, source, version=None, publisher=None, *, host=None, confirm_all=False,
                 accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None,
                 before_changes=None, preserve_grants=False):
         """`before_changes`, if given, runs once every check has passed and the
@@ -55,17 +60,80 @@ class PluginManager:
         `preserve_grants` keeps installed project tiers for starter updates;
         the new role must still permit them. First installs use the request.
         """
+        source_kind = isinstance(source, dict)
+        if source_kind:
+            from boxmunge.plugin_source import validate_source
+            validate_source(source)
         require_stable_platform(self.paths)
         # Stored: the stable publisher pin. Verified: that pin at this version's tag.
-        signer = for_version(publisher, version)
+        signer = None if source_kind else for_version(publisher, version)
         metadata = {"source": source, "version": version, "host": host}
+
+        def approve_grant(manifest, block, previous):
+            override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
+            requested = block.get("grant")
+            if manifest.get("schema_version") == 4 and requested is None:
+                # TODO(PP-A3/A4): Remove this observe-all default when apid uses the new access layer.
+                requested = {"observe": "all"}
+            granted = request(override or requested, role=block["role"])
+            if previous and preserve_grants:
+                # Starter updates retain the operator's installed scope under this lock.
+                granted = registration(previous["grant"], previous.get("all"), role=block["role"])
+            elif previous and not accept_requested_grant:
+                granted = intersection(previous, granted)
+            registration(granted["grant"], granted.get("all"), role=block["role"])
+            view = security_view if security_view is not None else (previous or {}).get("security_view", False)
+            print(f"Plugin {block['name']}: {describe(granted)}" + ("; security_view" if view else ""))
+            if granted.get("all") == "operate" and not confirm_all and not (previous and preserve_grants):
+                raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
+            has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
+            if has_operate and not confirm_operate and (confirm is None or not confirm(
+                    "plugin install", **({"timeout": 300} if source_kind else {}))):
+                raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
+            return granted
+
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
             entries, name, published, set_up = {}, None, False, False
+            built = None
             try:
-                self.store.initialize()
-                entries = self.store.entries()
-                artifact = self.backend.artifact(source, version, signer)
+                if not source_kind:
+                    self.store.initialize()
+                entries = self.store.entries() if os.path.lexists(self.store.path) else {}
+                if source_kind:
+                    from boxmunge.plugin_source import build_source
+                    confirmed, source_grant = False, None
+                    def confirm_source(prepared):
+                        nonlocal confirmed, source_grant
+                        validate_source({'git_url' if 'git_url' in source else 'bundle': prepared.source})
+                        block = release_manifest(prepared.manifest)
+                        name = block['name']
+                        if prepared.manifest.get('project') != name:
+                            raise ValueError('Plugin name differs from its project name.')
+                        previous = entries.get(name)
+                        if previous:
+                            release = previous['release']
+                            if release.get('kind', 'registry') != 'source':
+                                raise ValueError('Plugin source kind differs from its registration. Remove it before changing its source kind.')
+                            validate_source({'bundle': release['source']})
+                            if release['source'] != prepared.source or release['path'] != source.get('path', '.'):
+                                raise ValueError('Plugin source URL or path differs from its registration. Remove it before changing its source.')
+                        ui_host = validate_host(host or (previous['host'] if previous else self.backend.default_host(block)))
+                        print(f"Source {prepared.source}, commit or sha256 {prepared.commit_or_sha256}. "
+                              f"Plugin {name}: role {block['role']}, host {ui_host}.")
+                        if not confirm_operate and (confirm is None or not confirm('plugin install', timeout=300)):
+                            raise ValueError('Source plugin installation was not confirmed. Rerun with --yes if intended.')
+                        confirmed = True
+                        source_grant = approve_grant(prepared.manifest, block, previous)
+                    built = build_source(self.paths, None, source, confirm_source)
+                    validate_source({'git_url' if 'git_url' in source else 'bundle': built.source})
+                    if not confirmed:
+                        raise ValueError('Source build did not obtain operator confirmation before building.')
+                    self.store.initialize()
+                    artifact = {"manifest": built.manifest, "image": built.image_id}
+                    version = built.version
+                else:
+                    artifact = self.backend.artifact(source, version, signer)
                 block = release_manifest(artifact["manifest"])
                 if block["ignored_grant"]:
                     print("plugin.grant will be ignored in a later release; access will come from box policy and project consent.")
@@ -73,7 +141,10 @@ class PluginManager:
                 if artifact["manifest"].get("project") != name:
                     raise ValueError("Plugin name differs from its project name. Ask its publisher to fix the manifest.")
                 previous = entries.get(name)
-                if previous and previous["release"]["publisher"] != asdict(publisher):
+                kind = "source" if source_kind else "registry"
+                if previous and previous["release"].get("kind", "registry") != kind:
+                    raise ValueError("Plugin source kind differs from its registration. Remove the plugin before changing its source kind.")
+                if previous and not source_kind and previous["release"]["publisher"] != asdict(publisher):
                     raise ValueError("Plugin publisher differs from the installed pin. Remove and review the plugin before changing its publisher.")
                 from boxmunge.plugin_storage import DEFAULT_LIMIT, limit
                 data_limit_bytes = limit(data_limit_bytes if data_limit_bytes is not None else
@@ -81,25 +152,12 @@ class PluginManager:
                 if security_view is not None and type(security_view) is not bool:
                     raise ValueError("security_view must be explicitly enabled or disabled.")
                 security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
-                override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
-                requested = block.get("grant")
-                if artifact["manifest"].get("schema_version") == 4 and requested is None:
-                    # TODO(PP-A3/A4): Remove this observe-all default when apid uses the new access layer.
-                    requested = {"observe": "all"}
-                granted = request(override or requested, role=block["role"])
-                if previous and preserve_grants:
-                    # Starter updates retain the operator's installed scope under this lock.
-                    granted = registration(previous["grant"], previous.get("all"), role=block["role"])
-                elif previous and not accept_requested_grant:
-                    granted = intersection(previous, granted)
-                registration(granted["grant"], granted.get("all"), role=block["role"])
-                print(f"Plugin {name}: {describe(granted)}" + ("; security_view" if security_view else ""))
-                if granted.get("all") == "operate" and not confirm_all and not (previous and preserve_grants):
-                    raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
-                has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
-                if has_operate and not confirm_operate and (confirm is None or not confirm("plugin install")):
-                    raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
+                granted = source_grant if source_kind else approve_grant(artifact["manifest"], block, previous)
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
+                if source_kind:
+                    if previous and any(previous["release"][key] != value for key, value in
+                                        (("source", built.source), ("path", source.get("path", ".")))):
+                        raise ValueError("Plugin source URL or path differs from its registration. Remove it before changing its source.")
                 if any(record["host"] == ui_host for other, record in entries.items() if other != name):
                     raise ValueError("UI host already belongs to another plugin. Choose a different --host.")
                 from boxmunge.platform_names import locked_platform_projects, require_plugin_names
@@ -109,10 +167,15 @@ class PluginManager:
                     before_changes()
                     set_up = True
                 uid = previous["uid"] if previous else allocate_uid(entries)
+                release = ({"kind": "source", "source": built.source, "path": source.get("path", "."),
+                            "ref": built.ref, "commit_or_sha256": built.commit_or_sha256,
+                            "image_id": built.image_id, "version": built.version, "previous": None,
+                            "role": block["role"]} if source_kind else
+                           {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]})
                 with project_lock(name, self.paths):
                     entry = {"revision": generate_ulid(), **granted,
                         "host": ui_host, "uid": uid, "security_view": security_view, "phase": "installing", "data_limit_bytes": data_limit_bytes,
-                        "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
+                        "release": release}
                     with locked_platform_projects(self.paths), registry_lock(self.paths):
                         require_plugin_names(self.paths, name, installed_plugins=entries)
                         self.backend.check_provision(name, entry, artifact["manifest"])
@@ -125,6 +188,8 @@ class PluginManager:
                     self.store.write(entries)
                     self.backend.refresh(name, entry)
             except BaseException as exc:
+                if built is not None and built.resources is not None and not published:
+                    built.resources.cleanup()
                 if published:
                     entries[name]["phase"] = "failed"
                     self.store.write(entries)

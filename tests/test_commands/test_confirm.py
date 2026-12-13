@@ -155,3 +155,27 @@ def test_mcp_project_delete_without_yes_names_its_own_parameter(tmp_path) -> Non
     run.assert_not_called()
     assert result["success"] is False
     assert any("yes=true" in m for m in result["messages"])
+
+
+def test_terminal_confirmation_timeout_does_not_read(monkeypatch, capsys):
+    _terminal(monkeypatch, '')
+    waits = []
+    def wait(readers, writers, errors, timeout):
+        waits.append((readers, timeout))
+        return [], [], []
+    monkeypatch.setattr('select.select', wait)
+    monkeypatch.setattr('builtins.input', lambda *a: pytest.fail('expired prompt read stdin'))
+    assert confirm('plugin install', timeout=300) is False
+    assert waits == [([__import__('sys').stdin], 300)]
+    assert 'Not confirmed within 5 minutes; nothing was built.' in capsys.readouterr().out
+
+
+def test_terminal_confirmation_within_timeout(monkeypatch):
+    _terminal(monkeypatch, 'y\n')
+    monkeypatch.setattr('select.select', lambda readers, *a: (readers, [], []))
+    assert confirm('plugin install', timeout=300) is True
+
+
+def test_nonterminal_timeout_never_selects(no_terminal, monkeypatch):
+    monkeypatch.setattr('select.select', lambda *a: pytest.fail('selected nonterminal'))
+    assert confirm('plugin install', timeout=300) is False

@@ -14,6 +14,7 @@ from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 from boxmunge.plugin_grant_map import registration
+from boxmunge.plugin_manifest import validate_release
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class PluginGrants:
                     raise ValueError("invalid plugin registration")
                 if entry.get("release") is not None and not isinstance(entry["release"], dict):
                     raise ValueError("invalid release")
+                validate_release(entry.get("release"))
                 registration(entry["grant"], entry.get("all"), role=(entry.get("release") or {}).get("role", "ui"))
                 tiers = {project: Tier(tier) for project, tier in entry["grant"].items()}
                 default = Tier(entry["all"]) if "all" in entry else None
@@ -95,7 +97,7 @@ class PluginGrants:
                 if "data_limit_bytes" in entry:
                     from boxmunge.plugin_storage import limit
                     limit(data_limit)
-                    if not isinstance(release, dict) or not isinstance(release.get("publisher"), dict):
+                    if not isinstance(release, dict) or (release.get("kind", "registry") == "registry" and not isinstance(release.get("publisher"), dict)):
                         raise ValueError("plugin data requires a pinned publisher")
                 if type(entry.get("security_view", False)) is not bool:
                     raise ValueError("security_view must be boolean")
