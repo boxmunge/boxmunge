@@ -15,7 +15,7 @@ from boxmunge import plugin_policy
 from boxmunge.closed_manifest import check_fields
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.paths import validate_project_name
-from boxmunge.plugin_access import _consent_lock, _project
+from boxmunge.plugin_access import consent_lock, check_project
 from boxmunge.plugin_policy import AccessUnavailable, SENSITIVE_READS
 
 FILE_NAME = "plugin-root-flags.yml"
@@ -36,7 +36,7 @@ class RootFlags:
         if type(self.sensitive) is not MappingProxyType:
             raise ValueError("Sensitive entries must come from RootFlags.of.")
         for project, plugins in self.sensitive.items():
-            _project(project)
+            check_project(project)
             if type(plugins) is not MappingProxyType:
                 raise ValueError("Sensitive entries must come from RootFlags.of.")
             for plugin, reads in plugins.items():
@@ -55,7 +55,7 @@ class RootFlags:
         """Make immutable flags from {project: {plugin: [read names]}}."""
         entries = {}
         for project, plugins in (sensitive or {}).items():
-            _project(project)
+            check_project(project)
             if not isinstance(plugins, Mapping):
                 raise ValueError("Each sensitive project must map plugins to read names.")
             entries[project] = {}
@@ -90,7 +90,7 @@ class RootFlags:
                     raise ValueError("Sensitive projects must map plugin names to lists of read names.")
             return cls.of(doc["sensitive"], doc["security"])
         except (OSError, ValueError) as exc:
-            raise AccessUnavailable(f"{FILE_NAME} is unavailable: {exc}") from exc
+            raise AccessUnavailable(f"{FILE_NAME} is unavailable: {exc}. Root: repair it by hand, or remove config/{FILE_NAME} to clear every flag, then retry.") from exc
 
     def permits_sensitive(self, project, plugin, read):
         return read in SENSITIVE_READS and any(
@@ -99,7 +99,7 @@ class RootFlags:
     @classmethod
     def _change(cls, paths, mutate):
         try:
-            with _consent_lock(paths, LOCK_NAME):
+            with consent_lock(paths, LOCK_NAME):
                 flags = cls.load(paths)
                 sensitive = {project: {plugin: set(reads) for plugin, reads in plugins.items()}
                              for project, plugins in flags.sensitive.items()}
@@ -116,11 +116,11 @@ class RootFlags:
                                    owner=(plugin_policy.OWNER, plugin_policy.GROUP), refuse_link=True)
                 return result
         except (OSError, ValueError) as exc:
-            raise AccessUnavailable(f"{FILE_NAME} could not be changed: {exc}") from exc
+            raise AccessUnavailable(f"{FILE_NAME} could not be changed: {exc}. Root: repair config/{FILE_NAME} by hand, or remove it to clear every flag, then retry.") from exc
 
     @classmethod
     def grant_sensitive(cls, paths, project, plugin, read):
-        _project(project)
+        check_project(project)
         validate_project_name(plugin)
         _read_name(read)
         def mutate(sensitive, security):
@@ -129,7 +129,7 @@ class RootFlags:
 
     @classmethod
     def revoke_sensitive(cls, paths, project, plugin, read):
-        _project(project)
+        check_project(project)
         validate_project_name(plugin)
         _read_name(read)
         def mutate(sensitive, security):
@@ -160,7 +160,7 @@ class RootFlags:
 
     @classmethod
     def clear_project(cls, paths, project):
-        _project(project)
+        check_project(project)
         return cls._change(paths, lambda sensitive, security: sensitive.pop(project, None))
 
     @classmethod

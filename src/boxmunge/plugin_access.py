@@ -37,7 +37,7 @@ SENSITIVE_ADD_COMMAND = "sudo boxmunge-server plugin access sensitive add {plugi
 ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {project} {plugin} {tier}"
 
 
-def _project(name):
+def check_project(name):
     if name != "*":
         validate_storage_project_name(name)
 
@@ -55,7 +55,7 @@ class ConsentEntry:
 
 
 @contextmanager
-def _consent_lock(paths, name="plugin-access.lock"):
+def consent_lock(paths, name="plugin-access.lock"):
     """Use the same private directory and flock pattern as box appearance."""
     if os.geteuid() != plugin_policy.OWNER:
         raise PermissionError("Plugin access changes need root. Run sudo boxmunge-server plugin access.")
@@ -94,7 +94,7 @@ class BoxConsent:
         if type(self.entries) is not MappingProxyType:
             raise ValueError("Box consent entries must come from BoxConsent.of.")
         for project, plugins in self.entries.items():
-            _project(project)
+            check_project(project)
             if type(plugins) is not MappingProxyType:
                 raise ValueError("Box consent entries must come from BoxConsent.of.")
             for plugin, entry in plugins.items():
@@ -134,7 +134,7 @@ class BoxConsent:
             raise ValueError("plugin-access.entries must be a mapping.")
         entries = {}
         for project, plugins in doc["entries"].items():
-            _project(project)
+            check_project(project)
             if not isinstance(plugins, dict):
                 raise ValueError("Each box consent project must map named plugins to entries.")
             entries[project] = {}
@@ -146,7 +146,7 @@ class BoxConsent:
 
     @classmethod
     def _change(cls, paths, mutate):
-        with _consent_lock(paths):
+        with consent_lock(paths):
             entries = {project: dict(plugins) for project, plugins in cls._load(paths, initialize_missing=True).entries.items()}
             mutate(entries)
             result = cls.of(entries)
@@ -163,7 +163,7 @@ class BoxConsent:
 
     @classmethod
     def add(cls, paths, project, plugin, tier, origin):
-        _project(project)
+        check_project(project)
         validate_project_name(plugin)
         entry = ConsentEntry(tier, origin)
         def mutate(entries):
@@ -172,7 +172,7 @@ class BoxConsent:
 
     @classmethod
     def remove(cls, paths, project, plugin):
-        _project(project)
+        check_project(project)
         validate_project_name(plugin)
         def mutate(entries):
             if project in entries:
@@ -183,7 +183,7 @@ class BoxConsent:
 
     @classmethod
     def clear_project(cls, paths, project):
-        _project(project)
+        check_project(project)
         return cls._change(paths, lambda entries: entries.pop(project, None))
 
     @classmethod
@@ -248,7 +248,7 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
         return Decision(False, f"{need.op} is box-wide and needs separate root enablement for this plugin.",
                         "Ask root about separate per-plugin enablement; project and wildcard consent cannot grant it.")
     if need.kind == "sensitive_read":
-        if not policy.sensitive_read(need.op):
+        if policy.sensitive_read(need.op) is None:
             return _policy_refusal(need)
         if flags.permits_sensitive(project, plugin, need.op):
             return Decision(True, "Root permits this sensitive read within box policy.", "")

@@ -252,6 +252,8 @@ def test_flag_policy_ceiling_names_closed_operations(paths):
     assert policy.sensitive_reads == SENSITIVE_READS
     assert policy.security_views == SECURITY_OPERATIONS
     assert all(policy.security_view(op) is Tier.PASSKEY for op in SECURITY_OPERATIONS)
+    assert all(policy.sensitive_read(op) is Tier.PASSKEY for op in SENSITIVE_READS)
+    assert policy.sensitive_read('status.get') is None
 
 
 @pytest.mark.parametrize("field,allowed", [("sensitive_reads", "project.logs"), ("security_views", "sessions.end")])

@@ -48,6 +48,9 @@ DEFAULT_READS = frozenset({
 # These reads need a separate root-held per-plugin/project flag, never consent.
 SENSITIVE_READS = frozenset({"project.logs", "security.project"})
 # Security flag operations always need a passkey, including their views.
+# Box-wide security views and ending other sessions: they sit behind the root-held
+# per-plugin security flag. supply_chain.project is among them (it is a supply-chain
+# view, not the per-project sensitive read security.project).
 SECURITY_OPERATIONS = frozenset({
     "sessions.end", "security.summary", "supply_chain.summary", "supply_chain.project",
 })
@@ -192,8 +195,9 @@ class BoxPolicy:
     def platform_action(self, op: str) -> Tier | None:
         return ACTION_TIERS[op] if op in self.platform_actions else None
 
-    def sensitive_read(self, op: str) -> bool:
-        return op in self.sensitive_reads
+    def sensitive_read(self, op: str) -> Tier | None:
+        """Sensitive reads always need a passkey, like security views."""
+        return Tier.PASSKEY if op in self.sensitive_reads else None
 
     def security_view(self, op: str) -> Tier | None:
         return Tier.PASSKEY if op in self.security_views else None
