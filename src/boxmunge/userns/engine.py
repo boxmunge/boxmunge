@@ -76,12 +76,16 @@ LOCK_WAIT_SECONDS = 300.0
 
 
 class ProjectBusy(MigrationError):
-    """A project lock stayed held for the whole wait. Nothing has changed."""
+    """A project lock stayed held for the whole wait; this run did not start."""
+
+
+MIGRATE_NOT_STARTED = "Nothing has changed; re-run when it has finished."
 
 
 @contextmanager
 def project_locks(paths: BoxPaths, projects: list[str], *,
-                  timeout: float | None = None) -> Iterator[None]:
+                  timeout: float | None = None,
+                  not_started: str = MIGRATE_NOT_STARTED) -> Iterator[None]:
     """Every project lock, in name order. The migration is the only holder of
     more than one (it runs under upgrade.lock); see fileutil's lock order.
     Waits up to ``timeout`` (default LOCK_WAIT_SECONDS) seconds for each lock
@@ -100,8 +104,7 @@ def project_locks(paths: BoxPaths, projects: list[str], *,
                 stack.enter_context(project_lock_wait(
                     p, paths, timeout=wait, on_wait=waiting(p)))
             except LockWaitTimeout as e:
-                raise ProjectBusy(f"{e} Nothing has changed; re-run when it "
-                                  "has finished.") from None
+                raise ProjectBusy(f"{e} {not_started}") from None
         yield
 
 

@@ -415,7 +415,9 @@ def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
         barrier(paths, journal, images_dir)
         save_journal(paths, journal)
 
-    with project_locks(paths, sorted(load_registered_projects(paths))):
+    with project_locks(paths, sorted(load_registered_projects(paths)),
+                       not_started="This rollback did not start; re-run "
+                       "userns-rollback when it has finished."):
         aborting = j.direction == FORWARD and not j.reached("switched")
         if not aborting and (j.direction == FORWARD or not j.reached("rb-quiesced")):
             _start(paths, j, daemon, images_dir)
