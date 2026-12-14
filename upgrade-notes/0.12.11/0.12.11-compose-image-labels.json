@@ -1,0 +1,15 @@
+{
+  "id": "0.12.11-compose-image-labels",
+  "scope": "project",
+  "when": "before",
+  "kind": "required",
+  "title": "Leave container creation labels to Compose",
+  "change": "Images may carry Compose project, service and version build labels. Other com.docker.compose.* labels are refused: remove them, rebuild and redeploy before upgrading. Container membership requires Compose creation metadata. Metadata checks allow confirmed missing images so starts can recreate their containers. Autofix probes and version checks are removed after every run and refuse output above 64 KiB per stream.",
+  "verify": "Inspect image Config.Labels: com.docker.compose.* keys may only be project, service or version. Rebuild as needed, redeploy, then run boxmunge check for each project.",
+  "files": [
+    "Dockerfile",
+    "compose.yml"
+  ],
+  "superseded_by": null,
+  "refs": []
+}

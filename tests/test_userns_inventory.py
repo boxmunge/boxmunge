@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from boxmunge.project_builder import BUILDKIT_IMAGE
 from boxmunge.userns import inventory as inv_mod
 from boxmunge.userns.inventory import Inventory, classify, take_inventory
 
@@ -53,7 +54,7 @@ def _docker(paths, tmp_path, *, worker=False):
         containers.append({
             "Id": "w1", "Name": "/boxmunge-build-shop", "Image": "sha256:buildkit",
             "State": {"Running": False}, "HostConfig": {},
-            "Config": {"Image": "moby/buildkit@sha256:" + "b" * 64,
+            "Config": {"Image": BUILDKIT_IMAGE,
                        "Labels": {"boxmunge.build-spec": "0123456789abcdef"}},
             "Mounts": [{"Type": "volume", "Name": "boxmunge-build-shop",
                         "Destination": "/home/user/.local/share/buildkit", "RW": True}]})
@@ -74,7 +75,7 @@ def _docker(paths, tmp_path, *, worker=False):
         containers.append({
             "Id": "o1", "Name": "/eager_turing", "Image": "sha256:buildkit", "State": {"Running": False},
             "HostConfig": {}, "Mounts": [],
-            "Config": {"Image": "moby/buildkit@sha256:" + "b" * 64,
+            "Config": {"Image": BUILDKIT_IMAGE,
                        "Labels": {"boxmunge.build-cache-chown": "boxmunge-build-shop.cache"}}})
         # A project service that sets the worker label is still the project's.
         containers.append({

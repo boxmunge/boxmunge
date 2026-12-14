@@ -198,3 +198,11 @@ class TestWhenTheHookRunsNext:
     def test_backups_stays_tolerated(self, box) -> None:
         paths, project_dir, _, _ = box
         assert self._validate(paths, project_dir, ["./backups:/b"])
+
+    def test_a_top_level_hooks_sibling_is_refused_before_running(self, box) -> None:
+        paths, project_dir, _, _ = box
+        _compose(project_dir, {"volumes": ["./redis:/data"]})
+        with pytest.raises(ComposeSecurityError, match="top-level code.*pre_deploy"):
+            validate_user_compose(project_dir / "compose.yml", paths, project_name=NAME,
+                                  lenient_values=True, runs_pre_deploy=True,
+                                  pre_deploy="./manage.py migrate")

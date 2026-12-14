@@ -144,6 +144,8 @@ def registry(paths, monkeypatch):
     monkeypatch.setattr(plugin_artifact, "verify_identity", verify)
     raw = yaml.safe_dump({"project": "dashboard", "plugin": BLOCK}).encode()
     def docker(*args, **kwargs):
+        if args[0] == "image":
+            return b"[{}]"
         if args[0] != "cp":
             return b""
         out = io.BytesIO()

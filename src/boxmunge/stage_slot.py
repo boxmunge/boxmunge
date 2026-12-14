@@ -14,7 +14,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from boxmunge import bind_sources
-from boxmunge.docker import compose_down
+from boxmunge.compose_stop import compose_down
 from boxmunge.fileutil import sync_tree
 from boxmunge.production_stopped import start_again, unreadable_slot_discarded
 from boxmunge.staged_release import (

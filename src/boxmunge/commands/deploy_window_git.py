@@ -3,13 +3,11 @@
 commit judged before it is checked out (deploy_window), and the files a
 checkout keeps.
 
-A checkout replaces tracked files only. A file the index does not track
-(ignored ones included) in a repo/ directory the replaced release mounted
-read-write was written where a container could write, and stays: a hook
-running repo/lib/migrate.py would import a repo/lib/json.py left there.
-So such files under a directory the incoming release no longer mounts
-read-write refuse the install, named, until the operator has reviewed and
-removed them; boxmunge never deletes them (that directory held data).
+A checkout replaces tracked files only. Before a hook runs, check the
+repo/ paths it names and their ancestors, independently of mount history,
+as well as directories the replaced release mounted read-write. Files the
+index does not track (ignored ones included) refuse the install until the
+operator reviews and removes them; boxmunge never deletes them.
 """
 from __future__ import annotations
 
@@ -25,11 +23,12 @@ from boxmunge.commands.deploy_window import (
     WINDOW_ERRORS, held_binds, judge, refuse_before_install, refusal, window_failed,
 )
 from boxmunge.compose_mounts import path_within
-from boxmunge.compose_own_files import HeldWrite, writable_sources
+from boxmunge.compose_own_files import (
+    HeldWrite, pre_deploy_command, pre_deploy_files, writable_sources,
+)
 from boxmunge.compose_resolve import resolve_compose_config
 from boxmunge.fs_nofollow import chmod_nofollow
 from boxmunge.fs_tree import mkdir_nofollow, rmtree_nofollow
-from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.git_slot import (
     has_untracked, head_sha, materialise, tracked_files, untracked_files,
 )
@@ -47,7 +46,7 @@ _SHOWN = 10
 class CommitWindow(NamedTuple):
     writes: list[HeldWrite]   # deploy_window's refusals
     leftovers: list[str]      # untracked files to review, relative to repo/
-    retired: tuple[str, ...]  # repo/-relative dirs the replaced release mounted read-write
+    retired: tuple[str, ...]  # repo/-relative paths to recheck before the hook
 
 
 @contextmanager
@@ -95,11 +94,24 @@ def _retired(paths: BoxPaths, project_name: str, replaced: str | None) -> tuple[
 
 def _leftovers(paths: BoxPaths, project_name: str, tree: Path,
                retired: tuple[str, ...], found: list[str]) -> list[str]:
-    """`found` (untracked under `retired`) less those under a directory the
-    release in `tree` mounts read-write itself."""
+    """Keep hook paths strict; other current read-write mounts hold data."""
     kept = _repo_writable(paths, project_name, tree)
+    hook_paths = _hook_repo_paths(tree, paths.project_dir(project_name))
     return [f for f in found
-            if any(path_within(f, r) for r in retired if r not in kept)]
+            if any(r == "." or path_within(f, r) for r in retired
+                   if r in hook_paths or r not in kept)]
+
+
+def _hook_repo_paths(tree: Path, project_dir: Path) -> tuple[str, ...]:
+    """Hook paths and their ancestors inside repo/. Any path there reaches
+    repo/ itself, so check the whole checkout, including sibling packages.
+    A top-level hook's code also includes repo/."""
+    hook = pre_deploy_command(load_manifest(tree / "manifest.yml"))
+    for path in pre_deploy_files(hook, tree, project_dir):
+        rel = str(path.relative_to(tree))
+        if rel == "." or path_within(rel, "repo"):
+            return (".",)
+    return ()
 
 
 def candidate_commit_window(paths: BoxPaths, project_name: str, sha: str,
@@ -107,8 +119,8 @@ def candidate_commit_window(paths: BoxPaths, project_name: str, sha: str,
                             hooked: bool) -> CommitWindow:
     """Commit `sha` judged before it is checked out: against the live
     containers' read-write mounts (deploy_window), and for untracked files
-    left in what `replaced` (the release whose containers run) mounted
-    read-write, when it has a pre_deploy hook (`hooked`; without one the
+    in the hook's repo/ code paths and their ancestors, plus what `replaced`
+    mounted read-write, when it has a pre_deploy hook (`hooked`; without one the
     host runs nothing from repo/, and the image build reads it inside the
     builder). A scratch checkout is made only when one is needed. Raises as
     deploy_window's checks do."""
@@ -116,18 +128,19 @@ def candidate_commit_window(paths: BoxPaths, project_name: str, sha: str,
     repo = project_dir / "repo"
     held = held_binds(project_name)
     retired = _retired(paths, project_name, replaced) if hooked else ()
-    found = untracked_files(repo, list(retired)) if retired else []
-    if not held and not found:
+    if not held and not hooked:
         return CommitWindow([], [], retired)
 
     def code() -> list[str]:
         return [f"repo/{name}" for name in tracked_files(repo, sha)]
 
     def window(tree: Path) -> CommitWindow:
+        checked = tuple(sorted(set(retired) | set(_hook_repo_paths(tree, project_dir))))
+        found = untracked_files(repo, list(checked)) if checked else []
         writes = (judge(paths, project_name, held, tree,
                         load_manifest(tree / "manifest.yml"), code) if held else [])
-        leftovers = _leftovers(paths, project_name, tree, retired, found) if found else []
-        return CommitWindow(writes, leftovers, retired)
+        leftovers = _leftovers(paths, project_name, tree, checked, found) if found else []
+        return CommitWindow(writes, leftovers, checked)
     if candidate is not None:
         return window(candidate)
     with commit_tree(paths, project_name, sha) as tree:
@@ -147,21 +160,23 @@ def installed_leftovers(paths: BoxPaths, project_name: str,
 
 def leftover_refusal(what: str, command: str, repo: Path, leftovers: list[str],
                      retired: tuple[str, ...]) -> str:
-    """Why `what` is refused for `leftovers`, and the commands that list
-    and remove them, for the operator to run."""
-    dirs = [r for r in retired if any(path_within(f, r) for f in leftovers)]
+    """Why `what` is refused for `leftovers`, and how to review them."""
+    dirs = [r for r in retired if any(r == "." or path_within(f, r) for f in leftovers)]
+    if "." in dirs:
+        dirs = ["."]
     git = f"git -C {shlex.quote(str(repo))} clean"
     spec = " ".join(shlex.quote(f":(literal){d}") for d in dirs)
     more = f" and {len(leftovers) - _SHOWN} more" if len(leftovers) > _SHOWN else ""
     shown = ", ".join(f"repo/{f}" for f in leftovers[:_SHOWN]) + more
-    return (f"{what} would run with files its commit does not have, in directories of "
-            f"repo/ the release it replaces mounted read-write, where a container could "
-            f"write them, and its pre_deploy hook runs from repo/: {shown}. A checkout "
-            f"keeps untracked and ignored files, and boxmunge does not delete them (that "
-            f"directory held data). Review them, then move them out of repo/ or remove "
-            f"what does not belong; as the deploy user (git refuses, as root, a repository "
-            f"another user owns), `{git} -ndx -- {spec}` lists what `{git} -fdx -- {spec}` "
-            f"would remove. Then run '{command}' again.")
+    review = f"`{git} -ndx -- {spec}` lists the untracked and ignored files."
+    return (f"{what} would run its pre_deploy hook with files its commit does not have "
+            f"in checked repo/ paths: {shown}. Hook code paths and their ancestors are "
+            f"checked regardless of earlier mounts. A checkout keeps untracked and "
+            f"ignored files, and boxmunge does not delete them. These directories may "
+            f"hold data. Review the named files, then move them out of repo/ (data "
+            f"belongs under data/), or delete them by name. Run as the deploy user "
+            f"(git refuses, as root, a repository another user owns), {review} "
+            f"Then run '{command}' again.")
 
 
 def commit_refused(paths: BoxPaths, project_name: str, component: str,

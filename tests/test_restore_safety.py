@@ -223,6 +223,15 @@ class TestVerifiedBeforeStop:
 
 
 class TestAlwaysRestarted:
+    def test_incomplete_stop_refuses_restore_and_still_restarts_prod(self, box, capsys):
+        with patch("boxmunge.commands.restore.compose_down",
+                   side_effect=DockerError("compose failed; direct container stop completed")):
+            assert _restore(box) == 1
+        assert "start-db" not in box.events and "restore-cmd" not in box.events
+        assert box.events[-1] == "up-all"
+        assert "direct container stop completed" in capsys.readouterr().err
+        assert box.leftovers() == []
+
     @pytest.mark.parametrize("attr,value", [
         ("start_error", DockerError("Command timed out after 300s: docker compose up")),
         ("start_error", DockerError("Command failed: docker compose up")),
@@ -304,6 +313,14 @@ class TestMonitorStoppedStaysStopped:
         assert _restore(box) == 1
         assert box.events[-1] == "down"
         assert "up-all" not in box.events
+
+    def test_incomplete_final_stop_reports_failure_after_restoring(self, box, capsys):
+        self._monitor_stop(box)
+        with patch("boxmunge.commands.restore.compose_down", side_effect=[
+                None, DockerError("compose failed; direct container stop completed")]):
+            assert _restore(box, safety_snapshot=False) == 1
+        assert "restore-cmd" in box.events and "up-all" not in box.events
+        assert "direct container stop completed" in capsys.readouterr().err
 
 
 class TestPausedRollbackRestore:

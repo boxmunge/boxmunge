@@ -185,6 +185,28 @@ whole exchange (connect, status line, headers, redirects, body): requests go thr
 shuts down every connection the opener made, raising `ReadDeadline` (a `TimeoutError`). Release
 discovery uses it for the version-check answer and for every page of GitHub's release list.
 
+## Compose container membership
+
+Images may carry Compose's project, service and version build labels. Other
+`com.docker.compose.*` labels are reserved for container creation. Image inspection
+at deploy, start and supply-chain pull refuses those labels; remove them in the
+Dockerfile or select another image, then rebuild and redeploy. Container membership
+also requires Compose's one-off, config-hash, container-number and absolute
+project working-directory labels (one-offs have no container-number), in addition
+to project and service. Container metadata reads check available images and
+refuse an image carrying container creation labels, even when the container has
+the full creation metadata. A confirmed missing image leaves the container's
+mounts, user and start state readable so starts can recreate it. Image inventory
+still requires the image to be restored or the container recreated.
+
+Running inventory reads all creation labels from one `docker ps` per tick,
+shared across projects. Fleet image inventory uses three calls. Mount, user and
+start-state listings add one batched image inspect. Empty listings need no
+inspect. Autofix probes and version
+checks use a unique explicit container name, clear all membership labels, and
+force-remove the container in `finally`, including on timeout and interruption.
+Each output stream is limited to 64 KiB and the run to 60 seconds.
+
 ## Reader and lock inventory
 
 The `deploy` user can put anything at a name under `state/`, `projects/<p>/`, `inbox/` or

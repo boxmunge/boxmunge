@@ -5,6 +5,7 @@ Nothing in that image is executed during inspection. The same verified digest
 is later started by the generated, confined Compose model.
 """
 import io
+import json
 import re
 import tarfile
 import uuid
@@ -12,6 +13,8 @@ import uuid
 import yaml
 
 from boxmunge.bounded_run import run_bounded
+from boxmunge.compose_labels import refuse_image_labels
+from boxmunge.docker_run import DockerError
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.signatures import verify_identity
@@ -23,6 +26,22 @@ def docker(*args, budget=256 * 1024):
     if result.returncode:
         raise ValueError(f"Docker {args[0]} failed with exit {result.returncode}. Inspect Docker over SSH and retry plugin install.")
     return result.stdout
+
+
+def _refuse_reserved_labels(image):
+    """A plugin image must not carry Compose's container labels: the
+    inspection container would inherit them and count as a project's."""
+    raw = docker("image", "inspect", image)
+    try:
+        (doc,) = json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"docker image inspect {image} returned unexpected output: {exc}. "
+                         "Nothing was installed; retry plugin install.") from exc
+    try:
+        refuse_image_labels(doc, image)
+    except DockerError as exc:
+        raise ValueError(f"{str(exc).split('. Remove')[0]}. Nothing was installed. Ask the "
+                         "publisher to remove these labels and publish a new release.") from exc
 
 
 def inspect(source, version, publisher):
@@ -43,6 +62,7 @@ def inspect(source, version, publisher):
     verify_identity(publisher, parsed.repository, digest)
     image = parsed.by_digest(digest)
     docker("pull", "--quiet", image)
+    _refuse_reserved_labels(image)
     name = "boxmunge-plugin-inspect-" + uuid.uuid4().hex[:12]
     created = False
     try:
