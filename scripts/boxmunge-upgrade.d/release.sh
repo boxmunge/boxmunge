@@ -381,7 +381,7 @@ cmd_repair_deps() {
     load_active_slot
     acquire_lock
     if work_interrupted; then
-        die "Not repairing: an earlier upgrade or rollback was interrupted, and the health timer's check-probation finishes it within minutes. Retry after that."
+        die "Not repairing: an earlier upgrade or rollback was interrupted, and $(interrupted_recovery). Retry after that."
     fi
     local version running missing
     version="$(installed_version)"

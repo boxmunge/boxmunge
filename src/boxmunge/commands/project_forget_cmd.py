@@ -79,5 +79,5 @@ def run_project_forget(project: str, paths: BoxPaths) -> int:
 def cmd_project_forget(args: list[str]) -> None:
     from boxmunge.commands.argv import parse_args, require_project_name
     parsed = parse_args("project-forget", args, min_positional=1, max_positional=1)
-    project = require_project_name("project-forget", parsed.positional[0])
+    project = require_project_name("project-forget", parsed.positional[0], paths=BoxPaths())
     sys.exit(run_project_forget(project, BoxPaths()))

@@ -1,0 +1,17 @@
+[Unit]
+Description=boxmunge trusted passkey gate container
+Requires=docker.service boxmunge-apid-gate.socket
+After=docker.service boxmunge-apid-gate.socket
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+WorkingDirectory=/opt/boxmunge/gate
+ExecStart=/usr/bin/docker compose -p boxmunge-gate -f compose.yml up -d --build
+ExecStop=/usr/bin/docker compose -p boxmunge-gate -f compose.yml down
+TimeoutStartSec=180
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

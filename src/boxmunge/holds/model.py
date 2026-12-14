@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
-from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.paths import InvalidProjectName, validate_storage_project_name
 
 SOURCES = ("journal", "crowdsec", "fail2ban", "audit", "boxlogs", "containers", "caddy",
            "offsite")
@@ -88,7 +88,7 @@ def check_id(text: Any) -> str:
 
 def check_project(name: Any) -> str:
     try:
-        validate_project_name(name)
+        validate_storage_project_name(name)
     except InvalidProjectName as e:
         raise HoldError(str(e)) from e
     return name

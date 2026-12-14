@@ -18,9 +18,9 @@ GRANT_MATRIX = [
     (Principal.timer("boxmunge-health", O), False, {O}),
     (Principal.timer("boxmunge-backup", P), False, {O, P}),
     (Principal.timer("boxmunge-auto-update", P), False, {O, P, X}),
-    (Principal.plugin("webui", O), False, {O}),
-    (Principal.plugin("webui", P), False, {O, P}),
-    (Principal.plugin("webui", P), True, {O, P}),
+
+    (Principal.plugin("webui"), False, {O, P}),
+    (Principal.plugin("webui"), True, {O, P}),
     (Principal.assistant("assist"), False, {O}),
     (Principal.assistant("assist"), True, {O}),
     (Principal.gate(), False, set()),
@@ -50,7 +50,7 @@ def test_grant_matrix(principal, agent_allowed, allowed, tier) -> None:
 @pytest.mark.parametrize("kind", [PrincipalKind.PLUGIN, PrincipalKind.TIMER,
                                   PrincipalKind.ASSISTANT])
 def test_govern_and_platform_are_never_grantable(kind, tier) -> None:
-    with pytest.raises(ValueError, match="cannot be granted"):
+    with pytest.raises(ValueError, match="takes no grant" if kind is PrincipalKind.PLUGIN else "cannot be granted"):
         Principal(kind, "webui", tier)
 
 
@@ -63,15 +63,15 @@ def test_ids() -> None:
     assert Principal.operator().id == "operator:ssh"
     assert Principal.agent("claude-code").id == "agent:mcp(claude-code)"
     assert Principal.timer("boxmunge-cve-scan", Tier.OBSERVE).id == "timer:boxmunge-cve-scan"
-    assert Principal.plugin("webui", Tier.OBSERVE).id == "plugin:webui"
+    assert Principal.plugin("webui").id == "plugin:webui"
     assert Principal.assistant("assist").id == "assistant:assist"
     assert Principal.gate().id == "gate"
 
 
 @pytest.mark.parametrize("make", [
-    lambda: Principal.plugin("Web UI", Tier.OBSERVE),
-    lambda: Principal.plugin("webui\n", Tier.OBSERVE),
-    lambda: Principal.plugin("webui", None),
+    lambda: Principal.plugin("Web UI"),
+    lambda: Principal.plugin("webui\n"),
+    lambda: Principal(PrincipalKind.PLUGIN, "webui", Tier.OBSERVE),
     lambda: Principal.operator("telnet"),
     lambda: Principal.agent("bad client name"),
     lambda: Principal(PrincipalKind.OPERATOR, "ssh", Tier.OBSERVE),

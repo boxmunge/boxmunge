@@ -210,6 +210,7 @@ def test_health_warns_while_a_rotation_switches_the_log(sealed, attr, monkeypatc
     """A health tick between the old log's removal and the new log must not
     error: in probation an error rolls the upgrade back."""
     from boxmunge.health_checks.audit_log import check_audit_log
+    monkeypatch.setattr("boxmunge.health_checks.audit_log._capacity", lambda _: None)
     seen = []
     real_unlink = os.unlink
 

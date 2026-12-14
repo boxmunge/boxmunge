@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 
 import pytest
 
@@ -92,35 +91,26 @@ def test_a_clean_run_goes_through_every_phase(paths, box) -> None:
     assert calls.index("_prepare") < calls.index("quiesce")
 
 
-@pytest.mark.parametrize("restart_fails", [False, True])
-def test_migration_rearms_restored_timers_before_clearing_its_marker(
-        paths, box, monkeypatch, restart_fails) -> None:
-    from boxmunge.userns import daemon_ctl
-    from boxmunge.userns.marker import migration_in_progress
-
-    calls = []
-
-    def systemctl(*args):
-        calls.append(args)
-        if args[0] == "restart":
-            assert migration_in_progress(paths) is not None
-            assert load_journal(paths).phase == "rebuilt"
-        rc = int((args[0] == "is-enabled" and args[-1] != "boxmunge-health.timer")
-                 or (args[0] == "restart" and restart_fails))
-        return subprocess.CompletedProcess(args, rc, "", "restart failed")
-
-    monkeypatch.setattr(daemon_ctl, "_systemctl", systemctl)
-    if restart_fails:
-        with pytest.raises(daemon_ctl.ControlError, match="re-arming timers"):
-            _migrate(paths, daemon_ctl.SystemdTimers())
-        assert load_journal(paths).phase == "rebuilt"
-        assert migration_in_progress(paths) is not None
-        assert "final" not in box[0]
-    else:
-        assert _migrate(paths, daemon_ctl.SystemdTimers()).phase == "applied"
-        assert migration_in_progress(paths) is None
-    assert calls[-2:] == [("enable", "--now", "boxmunge-health.timer"),
-                          ("restart", "boxmunge-health.timer")]
+def test_running_baseline_is_journaled_before_stop_and_survives_resume(paths, box, monkeypatch):
+    from copy import deepcopy
+    from boxmunge.userns.inventory import ContainerEntry
+    inv = Inventory("overlay2", "", "/var/lib/docker", "29.9", projects=["shop"], containers=[
+        ContainerEntry("db-id", "shop-db", "shop", "db", "sha256:db", True, False, "", "", "", ""),
+        ContainerEntry("web-id", "shop-web", "shop", "web", "sha256:web", False, False, "", "", "", "")])
+    monkeypatch.setattr(en, "take_inventory", lambda paths: deepcopy(inv))
+    def stop(inventory):
+        # This is the root-only durable journal, already saved before quiesce.
+        assert [(c["service"], c["running"]) for c in load_journal(paths).inventory["containers"]] == [
+            ("db", True), ("web", False)]
+        inv.containers[0].running = False
+        raise RuntimeError("power cut during stop")
+    monkeypatch.setattr(en, "quiesce", stop)
+    with pytest.raises(RuntimeError, match="power cut"):
+        _migrate(paths)
+    monkeypatch.setattr(en, "quiesce", lambda inv: None)
+    _migrate(paths)
+    assert [(c["service"], c["running"]) for c in load_journal(paths).inventory["containers"]] == [
+        ("db", True), ("web", False)]
 
 
 @pytest.mark.parametrize("step", STEPS)
@@ -184,13 +174,13 @@ def test_a_rolled_back_box_starts_over(paths, box) -> None:
 
 
 def test_a_held_project_lock_stops_it_before_anything(paths, box, monkeypatch) -> None:
-    """Held past the bounded wait: refused before any step, saying nothing changed."""
+    """Held past the bounded wait: refused before any step, naming the retry."""
     calls, _ = box
     monkeypatch.setattr(en, "LOCK_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(fileutil, "LOCK_POLL_SECONDS", 0.01)
     monkeypatch.setattr(fileutil, "lock_holder", lambda _p: None)
     with project_lock("shop", paths):
-        with pytest.raises(en.ProjectBusy, match="Nothing has changed"):
+        with pytest.raises(en.ProjectBusy, match="Re-run when it has finished$"):
             _migrate(paths)
     assert calls == [] and load_journal(paths) is None
 

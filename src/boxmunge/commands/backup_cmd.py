@@ -226,6 +226,12 @@ def snapshot_locked(
                        f"not yet deployed. Upload its first bundle, then deploy it with: "
                        f"boxmunge prod-deploy {project_name}")
 
+    from boxmunge.plugin_store import installed
+    plugin = installed(paths).get(project_name)
+    plugin_data = plugin is not None and plugin.data_limit_bytes is not None
+    if plugin_data:
+        manifest = {"services": {"ui": {}}, "backup": {"type": "filesystem",
+                    "dump_command": "platform plugin data archive", "service": "ui"}}
     if manifest is None:
         try:
             source = backup_source(paths, project_name)
@@ -275,7 +281,7 @@ def snapshot_locked(
 
     return _run_backup_inner(
         project_name, paths, dump_command, service, kind, retention, compose_file, offline,
-        signer=signer,
+        signer=signer, **({"plugin_publisher": plugin.release["publisher"]} if plugin_data else {}),
     )
 
 
@@ -290,13 +296,14 @@ def _run_backup_inner(
     offline: bool = False,
     *,
     signer: SignerCheck | None = None,
+    plugin_publisher: dict | None = None,
 ) -> BackupResult:
     print(f"{project_name}: starting {kind.value} backup (service: {service})...")
     sweep_stale_dumps(paths, project_name)
 
     try:
         raw_path = execute_dump(paths, project_name, dump_command, service, compose_file,
-                                offline=offline)
+                                offline=offline, **({"plugin_publisher": plugin_publisher} if plugin_publisher is not None else {}))
     except BackupError as e:
         log_error("backup", f"Backup dump failed: {e}", paths, project=project_name)
         return _failed(str(e))
@@ -506,7 +513,7 @@ def _backup_all(paths: BoxPaths) -> int:
 def cmd_backup(args: list[str]) -> None:
     from boxmunge.commands.argv import parse_args, require_project_name
     parsed = parse_args("backup", args, min_positional=1, max_positional=1)
-    project = require_project_name("backup", parsed.positional[0])
+    project = require_project_name("backup", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     # An operator's backup ends upgrade probation (the operator is looking at
     # the box). run_backup itself does not: the nightly backup-all timer,

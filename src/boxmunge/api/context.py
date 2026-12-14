@@ -46,3 +46,6 @@ class ActionContext:
     result_schemas: ResultSchemas
     emit: Emit | None = None
     after_release: AfterRelease | None = None
+    plan: dict[str, Any] | None = None
+    app_relay: Any = None
+    job_id: str | None = None

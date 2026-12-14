@@ -1,0 +1,8 @@
+**
+!plugins
+!plugins/dev_server.py
+!plugins/routes.py
+!plugins/server.py
+!plugins/dashboard-starter
+!plugins/dashboard-starter/*
+plugins/**/__pycache__

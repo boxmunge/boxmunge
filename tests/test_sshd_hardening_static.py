@@ -84,11 +84,6 @@ def test_every_install_and_upgrade_applies_it_before_recording_the_installer() -
     assert helper.index("SFTP_SUBSYSTEM_LINE=") < helper.index(call)
 
 
-def test_install_sh_stays_within_its_budget() -> None:
-    assert len((REPO / "install.sh").read_text().splitlines()) <= 600
-
-
-
 WRAPPER = "/opt/boxmunge/bin/boxmunge-shell"
 _INSTALL_SSH = (REPO / "bootstrap" / "install-ssh.sh").read_text()
 

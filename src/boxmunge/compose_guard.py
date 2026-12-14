@@ -290,7 +290,8 @@ def check_start(
         if refusals or (strict and tolerated):
             raise _Unstartable((refusals or tolerated)[0])
         read_files = [*walked, *compose_resolve.model_env_files(model, project_dir)]
-        sources = bind_sources.model_sources(model, project_dir)
+        from boxmunge.admin_overlay import checked_model
+        sources = bind_sources.model_sources(checked_model(paths, manifest, model), project_dir)
         if record:
             control = (bind_sources.check_kept_control(
                 project_dir, read_files, record_path, redo=_renewal_redo(paths, project_name))
@@ -491,6 +492,9 @@ def check_containers_start(paths: BoxPaths, project_name: str, names: list[str],
         for problem in problems.tolerated:
             log_error(component, f"{project_name} starts containers 0.12 refuses at the "
                       f"next deploy: {problem}", paths, project=project_name)
+        from boxmunge.admin_overlay import existing_sources
+        if existing:
+            existing = existing_sources(paths, project_name, existing)
         sources = {bind_sources.project_rel(src, project_dir) for src, _rw in existing}
         rec = bind_sources.read_record(paths.project_bind_record(project_name),
                                        redo=redeploy_command(paths, project_name))

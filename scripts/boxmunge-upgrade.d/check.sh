@@ -46,7 +46,7 @@ cmd_check() {
     CHECK_INSTALLED="$(installed_version)"
     require_systemd_run
     # Before load_active_slot, which repairs active-slot after a cut-short swap.
-    ! check_interrupted || check_refused "an earlier upgrade or rollback was interrupted, and the health timer's check-probation finishes it within minutes; run upgrade-check --version $CHECK_VERSION again after that"
+    ! check_interrupted || check_refused "an earlier upgrade or rollback was interrupted, and $(interrupted_recovery); run upgrade-check --version $CHECK_VERSION again after that"
     load_active_slot
     take_check_lock || check_refused "a readiness check is already running; retry when it ends"
     check_refusals

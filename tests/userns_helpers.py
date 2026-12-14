@@ -39,3 +39,31 @@ def remap_box(paths, monkeypatch, s: int = S) -> int:
     paths.config_file.write_text(base + f"userns:\n  name: {offset.REMAP_NAME}\n  offset: {s}\n")
     monkeypatch.setattr(offset, "docker_info", lambda: remapped_info(s))
     return s
+
+
+def ready_box(paths, monkeypatch, s: int = S) -> int:
+    """A verified remapped box whose forward migration is committed."""
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+
+    remap_box(paths, monkeypatch, s)
+    save_journal(paths, Journal(FORWARD, "committed", s))
+    return s
+
+
+def ready_dev_box(paths, monkeypatch) -> int:
+    """Remapped key provisioning for a development fixture's local listeners.
+
+    The development builder supplies host IDs and an offset of zero because
+    its listeners run locally. Provision its keys using the remapped box's
+    offset, while leaving its local transport's peer identity checks intact.
+    Runtime ownership is simulated as in the app-key unit fixtures.
+    """
+    from boxmunge.app_keys import AppKeys
+
+    ready_box(paths, monkeypatch)
+    provision = AppKeys.provision
+    monkeypatch.setattr(AppKeys, "provision", lambda self, project, uid, gid, offset:
+                        provision(self, project, uid, gid, S))
+    monkeypatch.setattr(AppKeys, "_runtime", lambda self, project, uid, gid:
+                        self.socket_dir(project).mkdir(parents=True, exist_ok=True))
+    return S

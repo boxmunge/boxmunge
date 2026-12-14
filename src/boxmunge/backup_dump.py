@@ -32,7 +32,7 @@ DUMP_PREFIX = ".dump-"
 
 def execute_dump(
     paths: BoxPaths, project_name: str, dump_command: str, service: str,
-    compose_file: Path | None = None, *, offline: bool = False,
+    compose_file: Path | None = None, *, offline: bool = False, plugin_publisher: dict | None = None,
 ) -> Path:
     """Run the dump command inside the project container and capture output.
     ``compose_file``: see service_exec.run_in_service. ``offline``: the
@@ -60,7 +60,10 @@ def execute_dump(
         with os.fdopen(fd, "wb") as outf:
             _backup.fchown_for_system_container(outf.fileno(), paths)
             try:
-                if offline:
+                if plugin_publisher is not None:
+                    from boxmunge.plugin_storage import dump
+                    result = dump(project_name, plugin_publisher, outf, BACKUP_CMD_TIMEOUT)
+                elif offline:
                     if compose_file is not None:
                         raise BackupError("an offline dump runs production's own files; "
                                           f"{compose_file} was named instead")
@@ -81,7 +84,7 @@ def execute_dump(
                     f"Dump command {e} (service {service!r}). Check that the "
                     "service is responsive and the dump_command finishes on its own."
                 ) from e
-            except OSError as e:
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
                 raise BackupError(f"Dump command could not run: {e}") from e
             if result.returncode != 0:
                 stderr = result.stderr.decode("utf-8", errors="replace") if result.stderr else ""

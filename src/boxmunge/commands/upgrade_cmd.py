@@ -15,6 +15,8 @@ Dispatch modes:
 import subprocess
 import sys
 
+from boxmunge.state import StateError
+
 from boxmunge.backup_adopt import adopt_at_upgrade
 from boxmunge.commands.health_cmd import run_health
 from boxmunge.commands.self_test_cmd import run_self_test
@@ -194,8 +196,16 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     apply needs. A failure makes the shim roll back."""
     print(f"[{step}/{total}] Starting the boxmunge timers...")
     try:
+        from boxmunge.plugin_store import heal_installed
+        heal_installed(paths, republish_ui=False)  # platform_services republishes once after service refresh
+    except Exception as exc:
+        from boxmunge.plugin_report import report
+        report(paths, [f"Plugin repair did not finish: {type(exc).__name__}: {exc}. The platform upgrade continues; run plugin heal over SSH."])
+    try:
+        from boxmunge.platform_services import restart
+        restart(paths, tolerate_ui_failure=True)
         started, disabled = SystemdTimers().restart_enabled()
-    except (ControlError, subprocess.TimeoutExpired) as e:
+    except (ControlError, DockerError, subprocess.TimeoutExpired, OSError, ValueError, StateError) as e:
         return _gate_failed(paths, UpgradeGateError(f"starting the boxmunge timers failed: {e}"))
     print(f"  Started: {', '.join(started) or 'none'}")
     if disabled:
@@ -311,6 +321,8 @@ def _run_full(
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
     restart = _restart(paths, 4, 5, regen.refused, excluded)
+    from boxmunge.plugin_report import republish_after_upgrade
+    republish_after_upgrade(paths)
     prune_stashes(paths, keep=5)
 
     print("\n[5/5] Post-upgrade validation")

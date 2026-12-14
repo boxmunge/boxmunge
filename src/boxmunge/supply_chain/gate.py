@@ -53,12 +53,14 @@ from enum import Enum
 
 from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
+from boxmunge.paths import BoxPaths
 from boxmunge.printable_text import first_line, one_line
 from boxmunge.supply_chain.cooldown import (
     clears_at, is_candidate, moved_on, moved_on_text, newest_soaked, soaking, withdrawn,
     withdrawn_text,
 )
 from boxmunge.supply_chain.drift import DigestDrift
+from boxmunge.supply_chain.image_ids import log_refresh
 from boxmunge.supply_chain.ledger import (
     Entry, How, Ledger, Verification, approve, observe, tracked_base,
 )
@@ -165,6 +167,7 @@ def plan_target(
     pull: Callable[[str], str] | None = pull_by_digest,
     drift: Iterable[DigestDrift] = (),
     local: Callable[[str], str | None] = _local_image_id,
+    paths: BoxPaths | None = None,
 ) -> tuple[Ledger, tuple[Step, ...]]:
     """The ledger with tonight's observations and identifications recorded,
     and one Step per running service, by service. When a probe fails the
@@ -175,7 +178,7 @@ def plan_target(
     names the local image ID of a `<repository>@<digest>` (None: not
     here); by default the local image store is asked. Raises PullError
     when an identifying pull fails, DockerError when the local image store
-    cannot be asked."""
+    cannot be asked. `paths` enables operational logging of image ID refreshes."""
     drifted: dict[str, list[DigestDrift]] = {}
     for d in drift:
         drifted.setdefault(d.service, []).append(d)
@@ -204,8 +207,13 @@ def plan_target(
                                   "not judged: a probe of this target failed, so it changes "
                                   "nothing tonight")
         return ledger, tuple(steps[s] for s in sorted(steps))
+    for service, step in steps.items():
+        if step.kind is StepKind.NOT_PROBED and service in ledger.services:
+            entries[service] = _image_known(ledger.services[service], running[service], local,
+                                            paths, ledger.target, service)
     for service, digest in probed.items():
-        entry = entries[service] = _image_known(entries[service], running[service], local)
+        entry = entries[service] = _image_known(entries[service], running[service], local,
+                                               paths, ledger.target, service)
         if entry.approved is None and pull is not None:
             image_id = pull(parse_image_ref(entry.repository).by_digest(digest))
             if image_id == running[service].image_id:
@@ -276,14 +284,18 @@ def _checked_judge(target: str, service: str, entry: Entry, digest: str, *,
     return entry, step
 
 
-def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None]) -> Entry:
+def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None],
+                 paths: BoxPaths | None, target: str, service: str) -> Entry:
     """`entry` with the image ID it runs recorded, when it is approved with
-    none and the container runs the approved digest's local image."""
-    if entry.approved is None or entry.image_id is not None:
+    a missing or stale ID and the container runs the approved digest's
+    local image. Both IDs being compared here come from the current store."""
+    if entry.approved is None or entry.image_id == run.image_id:
         return entry
     ref = parse_image_ref(entry.repository).by_digest(entry.approved.digest)
     if local(ref) != run.image_id:
         return entry
+    if paths is not None:
+        log_refresh(paths, target, service, entry.approved.digest, entry.image_id, run.image_id)
     return replace(entry, image_id=run.image_id)
 
 

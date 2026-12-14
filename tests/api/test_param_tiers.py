@@ -85,7 +85,7 @@ def test_plugin_is_refused_a_govern_flag_whatever_its_grant(paths, grant) -> Non
     invoker = _invoker(paths, seen)
     with pytest.raises(ActionError) as excinfo:
         invoker.invoke("project.resume", {"project": "shop", "accept_stale": "kev"},
-                       Principal.plugin("webui", grant))
+                       Principal.plugin("webui"))
     assert excinfo.value.code is ErrorCode.FORBIDDEN
     if grant is Tier.OPERATE:
         assert excinfo.value.message.startswith("accept_stale needs the govern tier: ")

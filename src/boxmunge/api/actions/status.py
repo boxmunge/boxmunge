@@ -7,7 +7,7 @@ from typing import Any
 
 from boxmunge.api import API_VERSION
 from boxmunge.api.actions._common import (
-    AUTOFIXING_SCHEMA, NO_PARAMS, PATCHED_SCHEMA, SEVERITY, autofix_timestamps, severity_value,
+    AUTOFIXING_SCHEMA, NO_PARAMS, PROJECT_PARAM, existing_project, PATCHED_SCHEMA, SEVERITY, autofix_timestamps, severity_value,
 )
 from boxmunge.api.actions.supply_chain_views import TIER_COUNTS
 from boxmunge.api.context import ActionContext
@@ -78,7 +78,12 @@ def _platform_info(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]
 
 
 def _status_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    return {"projects": [_status_row(row, ctx.paths) for row in collect_status(ctx.paths).rows]}
+    names = None
+    if "project" in params:
+        existing_project(ctx.paths, params["project"])
+        names = (params["project"],)
+    snapshot = collect_status(ctx.paths) if names is None else collect_status(ctx.paths, projects=names)
+    return {"projects": [_status_row(row, ctx.paths) for row in snapshot.rows]}
 
 
 def _status_row(row: dict[str, Any], paths: BoxPaths) -> dict[str, Any]:
@@ -135,7 +140,7 @@ ACTIONS = (
         name="status.get", tier=Tier.OBSERVE,
         summary="One dashboard row per project: lifecycle, health, last deploy, and "
                 "whether autofix patched it or is patching it.",
-        params=NO_PARAMS, result=obj({"projects": arr(STATUS_ROW)}), handler=_status_get,
+        params=obj({"project": PROJECT_PARAM}, optional=("project",)), result=obj({"projects": arr(STATUS_ROW)}), handler=_status_get,
         cli="status", mcp=True,
     ),
     Action(

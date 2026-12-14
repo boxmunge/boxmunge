@@ -39,6 +39,24 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         check("Config file loads", False, str(e))
         config = None
 
+    if config:
+        from boxmunge.config_values import unsigned_hook_warnings
+        for warning in unsigned_hook_warnings(config.get("webhooks", []), paths.config_file):
+            warn("Webhook signing", warning.message)
+
+    from boxmunge.health_checks.appearance import check_appearance
+    try:
+        appearance = check_appearance(paths, for_doctor=True)
+    except PermissionError:
+        if os.geteuid() == 0:
+            raise
+        info("Box appearance", "needs root; run `sudo boxmunge-server doctor` to check it")
+    else:
+        if appearance.status == "warn":
+            warn("Box appearance", appearance.detail)
+        elif appearance.status == "error":
+            check("Box appearance", False, appearance.detail)
+
     # deploy's sessions, an SFTP subsystem request included, all run the
     # restricted shell (ForceCommand in 00-boxmunge.conf). Asked of sshd
     # (`sshd -T`, root only), as health does: the main sshd_config's text

@@ -1,0 +1,32 @@
+[Unit]
+Description=boxmunge private app request signer
+Requires=boxmunge-apid-worker.socket
+After=docker.service boxmunge-apid-worker.socket
+
+[Service]
+Type=exec
+User=root
+ExecStart=/opt/boxmunge/bin/boxmunge-apid --app-worker
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs /opt/boxmunge/config/ui-state
+# 256 MiB server budget + four Docker CLI allowances of 64 MiB each.
+MemoryMax=512M
+# 512 streams + 2 * (128 plugins * 4 requests + 8 host) + 32 headroom,
+# plus four storage refresh threads and four Docker CLI allowances of
+# 32 tasks each: 1716 tasks at the supported maximum (788 for twelve plugins).
+# CLI allowances are planning headroom; this cgroup enforces the total cap.
+TasksMax=1792
+# 512 streams + 512 plugin requests + 8 host requests + listeners and I/O.
+LimitNOFILE=4096
+Restart=on-failure
+TimeoutStopSec=10

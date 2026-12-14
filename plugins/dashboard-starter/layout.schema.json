@@ -1,0 +1,286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "boxmunge.layout/1",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "boxmunge.layout/1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?![\\s\\S]*(?:<|>|://|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]:|[Dd][Aa][Tt][Aa]:|[Uu][Rr][Ll]\\s*\\(|@[Ii][Mm][Pp][Oo][Rr][Tt]))[\\s\\S]*$"
+    },
+    "scope": {
+      "const": "project"
+    },
+    "grid": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "density": {
+          "enum": [
+            "compact",
+            "regular"
+          ]
+        }
+      },
+      "required": [
+        "columns",
+        "density"
+      ],
+      "additionalProperties": false
+    },
+    "panels": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "type": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^(?![\\s\\S]*(?:<|>|://|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]:|[Dd][Aa][Tt][Aa]:|[Uu][Rr][Ll]\\s*\\(|@[Ii][Mm][Pp][Oo][Rr][Tt]))[\\s\\S]*$"
+          },
+          "at": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 11
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "w": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 12
+              },
+              "h": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "additionalProperties": false
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "box": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+                  },
+                  "project": {
+                    "type": "string",
+                    "pattern": "^(@scope|[a-z0-9][a-z0-9-]{0,62})$"
+                  }
+                },
+                "required": [
+                  "box"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "app": {
+                    "type": "string",
+                    "pattern": "^(@scope|[a-z0-9][a-z0-9-]{0,62})$"
+                  },
+                  "data": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                  }
+                },
+                "required": [
+                  "app",
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "action": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "app": {
+                    "type": "string",
+                    "pattern": "^(@scope|[a-z0-9][a-z0-9-]{0,62})$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                  }
+                },
+                "required": [
+                  "app",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "params": {
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/$defs/metadata"
+              }
+            ]
+          },
+          "show": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.-]{1,128}$"
+          },
+          "format": {
+            "enum": [
+              "number",
+              "bytes",
+              "duration",
+              "percent",
+              "time",
+              "text"
+            ]
+          },
+          "live": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.-]{1,128}$"
+          },
+          "ext": {
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/$defs/metadata"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "at"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "source"
+            ],
+            "not": {
+              "required": [
+                "action"
+              ]
+            }
+          },
+          {
+            "required": [
+              "action"
+            ],
+            "not": {
+              "required": [
+                "source"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ext": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/metadata"
+        }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "id",
+    "title",
+    "grid",
+    "panels"
+  ],
+  "additionalProperties": false,
+  "$comment": "Runtime also checks positions fit columns, unique panel ids, and recursively refuses executable content in params/ext. Unknown panel types remain valid data and render broken in place.",
+  "$defs": {
+    "metadata": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "number"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^(?![\\s\\S]*(?:<|>|://|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]:|[Dd][Aa][Tt][Aa]:|[Uu][Rr][Ll]\\s*\\(|@[Ii][Mm][Pp][Oo][Rr][Tt]))[\\s\\S]*$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/metadata"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "allOf": [
+              {
+                "type": "string",
+                "pattern": "^(?![\\s\\S]*(?:<|>|://|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]:|[Dd][Aa][Tt][Aa]:|[Uu][Rr][Ll]\\s*\\(|@[Ii][Mm][Pp][Oo][Rr][Tt]))[\\s\\S]*$"
+              },
+              {
+                "not": {
+                  "pattern": "^(?:[Hh][Tt][Mm][Ll]|[Cc][Ss][Ss]|[Ss][Cc][Rr][Ii][Pp][Tt]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff]|[Ss][Tt][Yy][Ll][Ee])$"
+                }
+              }
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/metadata"
+          }
+        }
+      ]
+    }
+  }
+}

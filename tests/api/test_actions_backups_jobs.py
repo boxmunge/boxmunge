@@ -7,11 +7,11 @@ import json
 import pytest
 
 from boxmunge.api.dev.fixture_host import FixtureHost
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from tests.api.fakes import make_invoker
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 UNKNOWN_JOB = "01J" + "Z" * 23
 
 

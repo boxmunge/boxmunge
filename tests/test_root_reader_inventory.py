@@ -51,12 +51,16 @@ def _sites(helpers: set[str], *, read_only: bool = False) -> set[Site]:
 
 # Readers whose refusals are tested somewhere other than a row above.
 ELSEWHERE: dict[Site, str] = {
+    ("api/appearance.py", "theme_ids"): "test_appearance.py (checked bundled token source; symlink/FIFO refused)",
     ("root_record.py", "read_json"): "test_host_patching.py, test_regen_pending.py",
     ("host_patching.py", "reboot_time"): "test_host_patching.py",
     ("host_patching_carry.py", "carry_over_no_auto_updates"): "test_host_patching.py",
     ("health_checks/upgrade_slot.py", "check_upgrade_slot"): "test_health_checks/test_upgrade_slot.py",
     ("health_checks/platform_files.py", "_sudoers"): "test_health_checks/test_platform_files.py",
     ("crowdsec_online_run.py", "capi_deferred"): "test_crowdsec_online.py",
+    ("health_checks/ui_sites.py", "drift"): "test_health_ui_sites.py (the Caddyfile, root's)",
+    ("ui_sites.py", "_read"): "test_ui_sites.py (root's caddy/ui-sites; a link in deploy's caddy/sites refused)",
+    ("ui_sites.py", "_ensure_import"): "test_ui_sites.py (the Caddyfile, root's)",
     ("health_checks/backup_signing.py", "_sudo_entry"): "test_health_checks/test_backup_signing.py",
     ("log_bounds/files.py", "read_config"): "test_log_bounds/test_apply_config.py",
     ("commands/quarantine_gate.py", "lift_after_deploy"): "test_commands/test_quarantine_gate.py",
@@ -131,6 +135,7 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 # rise fails. A lower count is welcome, and the baseline may be lowered to
 # match when convenient.
 RAW_READS: dict[str, int] = {
+    "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
     "commands/auto_update_cmd.py": 1, "commands/bundle_cmd.py": 1,
@@ -139,6 +144,7 @@ RAW_READS: dict[str, int] = {
     "dns_preflight.py": 1,  # caddy/Caddyfile is root's: deploy cannot write it
     # The Caddyfile (root:deploy 0750 caddy/, root's file) and CrowdSec's allowlist under /etc
     "cdn_trust.py": 3, "health_checks/cdn_trust.py": 1,
+    "ui_sites.py": 1,  # the Caddyfile, rewritten in place (read by read_text_nofollow_or_none first)
     "retention/crowdsec.py": 1,  # /etc/crowdsec/config.yaml(.local): root:root 644, deploy cannot write it
     # /opt/boxmunge/caddy/compose.yml: root:deploy 640 in root:deploy 755 caddy/, deploy cannot write either;
     # /etc/docker/daemon.json: root:root 644

@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+'use strict';
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const nodes=new Map(),saved=new Map(),calls=[];
+const get=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',hidden:false,listeners:new Map(),children:[],append(value){this.children.push(value);},addEventListener(name,fn){this.listeners.set(name,fn);},focus(){}});return nodes.get(id);};
+const context={document:{getElementById:get,createElement:()=>({})},localStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)},fetch:async(path,options={})=>{calls.push([path,options]);return{ok:true,json:async()=>path==='/themes.json'?{themes:['graphite','fathom','sodium','phosphor']}: {ok:true,data:options.method==='POST'?JSON.parse(options.body):{theme:'fathom',mode:'auto'}}};},console};
+vm.runInNewContext(fs.readFileSync('plugins/dashboard-starter/appearance.js','utf8'),context);
+(async()=>{
+ assert.equal(get('dashboard').dataset.mode,'dark');
+ await new Promise(setImmediate);assert.equal(get('dashboard').dataset.theme,'fathom');assert.equal(get('dashboard').dataset.mode,'auto');assert.equal(get('theme').children.length,4);
+ get('theme').value='sodium';get('box-mode').value='dark';get('theme').listeners.get('change')();assert.equal(get('dashboard').dataset.theme,'sodium');assert.equal(calls.filter(([,options])=>options.method==='POST').length,0);
+ get('browser-mode').value='light';get('browser-mode').listeners.get('change')();assert.equal(get('dashboard').dataset.mode,'light');assert.equal(saved.get('bm.mode'),'light');
+ const button={dataset:{}};await get('appearance-form').listeners.get('submit')({preventDefault(){},submitter:button});assert.equal(button.dataset.state,'done');assert.equal(button.disabled,false);assert.equal(get('dashboard').dataset.mode,'light');
+ const post=calls.find(([,options])=>options.method==='POST');assert.equal(post[0],'/api/appearance');assert.deepEqual(JSON.parse(post[1].body),{theme:'sodium',mode:'dark'});assert.equal(calls.some(([path])=>path.includes('approval')),false);
+ get('glass').value='off';get('glass').listeners.get('change')();assert.equal(get('dashboard').dataset.glass,'off');assert.equal(saved.get('bm.glass'),'off');get('glass').value='auto';get('glass').listeners.get('change')();assert.equal(get('dashboard').dataset.glass,undefined);
+ get('welcome-dismiss').listeners.get('click')();assert.equal(get('welcome').hidden,true);get('appearance-open').listeners.get('click')();assert.equal(get('welcome').hidden,false);
+ console.log('Starter appearance: defaults, stored preference, preview, session-only save, browser override and glass passed');
+})().catch(error=>{console.error(error);process.exitCode=1;});

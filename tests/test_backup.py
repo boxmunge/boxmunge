@@ -167,7 +167,7 @@ class TestChownForSystemContainer:
         return calls
 
     def test_root_owned_tree_temp_goes_to_projects_owner(self, paths) -> None:
-        bdir = paths.project_backups("boxmunge-selftest")
+        bdir = paths.project_backups("myapp")
         bdir.mkdir(parents=True)
         f = bdir / ".dump-x.tar.gz"
         f.write_text("x")

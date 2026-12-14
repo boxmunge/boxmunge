@@ -8,10 +8,12 @@ anything else. A test keeps the keys in step with `cli.COMMANDS`.
 """
 
 from boxmunge.commands.usage_hold import HOLD_USAGE
+from boxmunge.commands.usage_plugins import PLUGIN_USAGE
 from boxmunge.commands.usage_retention import RETENTION_APPLY_USAGE
 from boxmunge.commands.usage_supply_chain import SUPPLY_CHAIN_USAGE
 
 USAGE: dict[str, str] = {
+    **PLUGIN_USAGE,
     "help": """\
 Usage: boxmunge help [command]
 
@@ -532,6 +534,12 @@ Internal: make Caddy and CrowdSec follow the `cdn` block of boxmunge.yml
 proxies, and a CrowdSec allowlist of the CDN's ranges. Run by install.sh, as
 root; run it again after editing the block. Exit 3: the Caddyfile has no
 global options block it can edit.""",
+    "_caddy-sites-check": """\
+Usage: boxmunge _caddy-sites-check
+
+Internal: exit 1, naming the file, while a site file in caddy/sites names the
+UI sign-in host or a plugin's UI host (or what reserves them cannot be read).
+Run by install.sh before it recreates or reloads Caddy itself. Reads only.""",
     "_kev-prime": """\
 Usage: boxmunge _kev-prime
 

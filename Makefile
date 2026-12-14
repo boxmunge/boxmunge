@@ -25,7 +25,7 @@ BUNDLE  := $(DIST)/boxmunge-$(VERSION).tar.gz
 # step below fails the build if a declared entry is missing from staging,
 # so the manifest cannot drift from the cp commands.
 # ---------------------------------------------------------------------------
-BUNDLE_DIRS         := bootstrap src systemd config scripts caddy canary system
+BUNDLE_DIRS         := bootstrap src systemd config scripts caddy canary system gate
 BUNDLE_RENAMED_DIRS := docs/on-server=on-server
 BUNDLE_TOP_FILES    := install.sh pyproject.toml requirements-build.txt requirements-tui.txt requirements-mcp.txt
 

@@ -16,7 +16,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 # A file of each kind install.sh installs from (the fingerprint covers them all).
 INSTALLED_FROM = ("install.sh", "bootstrap/sshd-hardening.sh", "src/boxmunge/sshd/00-boxmunge.conf",
-                  "system/Dockerfile", "systemd/boxmunge-backup.timer", "caddy/compose.yml",
+                  "system/Dockerfile", "gate/Dockerfile", "gate/static/login.js",
+                  "systemd/boxmunge-backup.timer", "caddy/compose.yml",
                   "caddy/floor/compose.yml", "caddy/maintenance/index.html")
 # The part after `cd "<bundle>" && `, up to the end of the pipeline.
 _EXPR = re.compile(r'cd "[^"]+" && (find \. .*?awk \'\{print \$1\}\')')

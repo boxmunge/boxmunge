@@ -195,6 +195,7 @@ class TestAllowedCommands:
             "_supply-chain-caddy-seed",  # install.sh's: writes Caddy's root:deploy override.
             "_supply-chain-grandfather",  # root install step
             "_caddy-trust-apply",  # root install step
+            "_caddy-sites-check",  # root install step
             "_crowdsec-apply",  # root install step
             "_backup-key-ensure",  # root install step: writes the root-only signing key
             "_kev-prime",  # root install step

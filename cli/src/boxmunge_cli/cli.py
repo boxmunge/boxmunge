@@ -11,7 +11,7 @@ import argparse
 import sys
 
 from boxmunge_cli import __version__
-from boxmunge_cli import bundle_cmd, init_cmd, project_cmds, remote_cmds
+from boxmunge_cli import bundle_cmd, init_cmd, project_cmds, remote_cmds, ui_cmd
 from boxmunge_cli.exitcodes import CliExit
 from boxmunge_cli.server_setup import args as server_setup_args
 
@@ -41,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     remote_cmds.register(subparsers)
     project_cmds.register(subparsers)
     server_setup_args.register(subparsers)
+    ui_cmd.register(subparsers)
     return parser
 
 

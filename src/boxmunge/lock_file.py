@@ -17,13 +17,18 @@ different inode and both proceed. Two kinds of lock live here:
   live in upgrade-root/, root's alone (0700, in root's /opt/boxmunge), so
   no other user can remove or replace them at all. The directory is
   refused, naming the fix, unless it is this user's and closed to others.
+  Each is made 0600 and its owner's alone, never handed to deploy: the
+  upgrade shim and every root opener refuse one that is not root's. A
+  caller who is not root cannot reach the directory, so it never makes one.
+  `LockFile` refuses a name there: it would hand the file to deploy.
 """
 from __future__ import annotations
 
 import errno
 import fcntl
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -49,6 +54,20 @@ class RootLockDirError(OSError):
     """upgrade-root/ is not this user's alone, so it cannot hold root-only locks."""
 
 
+# The directory every root-only lock lives in (BoxPaths.upgrade_root's name).
+ROOT_LOCK_DIR = "upgrade-root"
+
+
+def root_only(path: Path) -> bool:
+    """Is ``path`` a root-only lock (one in upgrade-root/)?"""
+    return path.parent.name == ROOT_LOCK_DIR
+
+
+def give_back_to_root(path: Path) -> str:
+    """The supervisor's command that makes a root-only lock root's again."""
+    return f"sudo chown root:root {path} && sudo chmod 0600 {path}"
+
+
 def share_with_deploy(fd: int, path: Path) -> None:
     """Mode 0660, group deploy: root and the deploy group can take the flock,
     nobody else (flock needs only a read-only descriptor, so a
@@ -65,6 +84,10 @@ class LockFile:
 
     def __init__(self, path: Path, *, create_dir: bool = True,
                  setup: Callable[[int, Path], None] = share_with_deploy) -> None:
+        if root_only(path):
+            raise ValueError(f"{path} is a root-only lock; take it with lock_file.root_lock, "
+                             f"which keeps it root's 0600. A shared lock file is handed to "
+                             f"deploy, and the upgrade shim and every root opener then refuse it")
         self.path = path
         self._setup = setup
         self._name = path.name
@@ -134,10 +157,10 @@ class LockFile:
         self.close()
 
 
-def _root_lock_dir(paths: BoxPaths) -> int:
+def open_root_lock_dir(where: Path) -> int:
     """upgrade-root/, made 0700 if missing, refused unless this user's and
-    closed to every other user."""
-    where = paths.upgrade_root
+    closed to every other user. A caller who is not root cannot open (or
+    make) root's, and is told to run as the supervisor."""
     parent = open_dir_path(where.parent)
     try:
         try:
@@ -145,6 +168,10 @@ def _root_lock_dir(paths: BoxPaths) -> int:
         except FileExistsError:
             pass
         fd = os.open(where.name, _DIR_FLAGS, dir_fd=parent)
+    except PermissionError as e:
+        raise RootLockDirError(e.errno, f"{where} is root's alone ({e.strerror}), so its "
+                               f"locks are taken only as root; nothing was made there. Run "
+                               f"the command as the supervisor, with sudo") from e
     except OSError as e:
         raise RootLockDirError(e.errno, f"{where} cannot be opened as a directory "
                                f"({e.strerror}); refusing to keep root-only locks there. "
@@ -170,7 +197,7 @@ def open_root_lock(paths: BoxPaths, lock_path: Path) -> int:
     but a plain file of this user's at the name."""
     if lock_path.parent != paths.upgrade_root:
         raise ValueError(f"{lock_path} is not in {paths.upgrade_root}")
-    dir_fd = _root_lock_dir(paths)
+    dir_fd = open_root_lock_dir(lock_path.parent)
     try:
         fd = open_regular_nofollow(Path(lock_path.name), os.O_CREAT | os.O_RDWR, 0o600,
                                    dir_fd=dir_fd)
@@ -180,6 +207,29 @@ def open_root_lock(paths: BoxPaths, lock_path: Path) -> int:
     if owner != os.geteuid():
         os.close(fd)
         raise RootLockDirError(errno.EPERM, f"{lock_path} is owned by uid {owner}, not "
-                               f"{os.geteuid()}; refusing to lock it. Remove it so it can "
-                               f"be recreated")
+                               f"{os.geteuid()}; refusing to lock it. Give it back to root "
+                               f"as the supervisor, then run the command again: "
+                               f"{give_back_to_root(lock_path)}")
     return fd
+
+
+@contextmanager
+def root_lock(paths: BoxPaths, lock_path: Path,
+              on_wait: Callable[[], None] | None = None) -> Iterator[None]:
+    """Hold a root-only lock (upgrade.lock, say) exclusively for the block.
+    Blocking; `on_wait` is called once, before blocking, only when it is held.
+    Opened by open_root_lock, so it stays root's 0600 and is never handed
+    to deploy (the upgrade shim refuses a lock that is not root's)."""
+    fd = open_root_lock(paths, lock_path)
+    try:
+        if on_wait is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                on_wait()
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)

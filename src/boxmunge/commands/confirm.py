@@ -11,15 +11,15 @@ from __future__ import annotations
 import sys
 
 
-def confirm(command: str) -> bool:
+def confirm(command: str, *, retry: str = "run the same command again with --yes added") -> bool:
     """Ask "Proceed? [y/N]" for `command`. False, after saying why, when the
     operator declines or when stdin is not a terminal; the caller then
-    returns without acting."""
+    returns without acting. `retry` is how to proceed without a terminal,
+    for a command that takes no --yes."""
     if sys.stdin is None or not sys.stdin.isatty():
         print(f"ERROR: '{command}' asks 'Proceed? [y/N]', but stdin is not a terminal, "
               f"so nobody can answer (ssh runs a command without one unless given -t). "
-              f"Nothing was changed. To proceed, run the same command again with "
-              f"--yes added.", file=sys.stderr)
+              f"Nothing was changed. To proceed, {retry}.", file=sys.stderr)
         return False
     try:
         answer = input("\nProceed? [y/N] ")

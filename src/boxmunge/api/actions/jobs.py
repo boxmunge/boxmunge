@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
+from copy import deepcopy
+import json
 
 from boxmunge.api.actions._common import PROJECT_PARAM
 from boxmunge.api.context import ActionContext
@@ -10,7 +12,27 @@ from boxmunge.api.jobs import EVENT_SCHEMA, JOB_ID_PATTERN, JOB_SCHEMA, JobStore
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
-from boxmunge.api.schema import STRING, arr, obj
+from boxmunge.api.schema import STRING, arr, obj, nullable
+
+# The wire view adds context without changing the persisted 0.12 job record.
+WIRE_JOB_SCHEMA = deepcopy(JOB_SCHEMA)
+WIRE_JOB_SCHEMA["properties"]["error"] = nullable(obj({
+    "code": STRING, "message": STRING, "project": STRING, "endpoint": STRING},
+    optional=("project", "endpoint")))
+
+
+def wire_job(record):
+    if (record["action"] == "app.action" and record["error"] is not None
+            and record["error"]["code"].startswith("app_")):
+        try:
+            params = json.loads(record["params"])
+            name = params.get("name", "action") if isinstance(params, dict) else "action"
+        except ValueError:
+            name = "action"
+        return {**record, "error": {**record["error"], "project": record["project"],
+                                    "endpoint": name if isinstance(name, str) else "action"}}
+    return record
+
 
 JOBS_LIMIT_DEFAULT = 50
 JOB_ID_PARAM: dict[str, Any] = {"type": "string", "pattern": JOB_ID_PATTERN,
@@ -20,18 +42,19 @@ JOB_ID_PARAM: dict[str, Any] = {"type": "string", "pattern": JOB_ID_PATTERN,
 def _jobs_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     listing = _store(ctx).recent(project=params.get("project"),
                                  limit=params.get("limit", JOBS_LIMIT_DEFAULT))
-    result: dict[str, Any] = {"jobs": listing.jobs}
+    result: dict[str, Any] = {"jobs": [wire_job(job) for job in listing.jobs]}
     if listing.unreadable:
         result["unreadable"] = listing.unreadable
     return result
 
 
 def _store(ctx: ActionContext) -> JobStore:
-    return JobStore(ctx.paths, result_schemas=ctx.result_schemas)
+    from boxmunge.api.worker_identity import PROC
+    return JobStore(ctx.paths, result_schemas=ctx.result_schemas, proc=getattr(ctx.host, "job_proc", PROC))
 
 
 def _job_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    return _require_job(_store(ctx), params["id"])
+    return wire_job(_require_job(_store(ctx), params["id"]))
 
 
 def _job_events(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
@@ -59,7 +82,7 @@ ACTIONS = (
                       "description": f"At most this many jobs. Default {JOBS_LIMIT_DEFAULT}."},
         }, optional=("project", "limit")),
         result=obj({
-            "jobs": arr(JOB_SCHEMA),
+            "jobs": arr(WIRE_JOB_SCHEMA),
             "unreadable": {**arr(obj({"id": STRING, "problem": STRING})),
                            "description": "Job records that could not be read, each "
                                           "with the problem; present only when any are."},
@@ -68,7 +91,7 @@ ACTIONS = (
     Action(
         name="job.get", tier=Tier.OBSERVE,
         summary="One job's record: action, principal, state, times and error.",
-        params=obj({"id": JOB_ID_PARAM}), result=JOB_SCHEMA, handler=_job_get, mcp=True,
+        params=obj({"id": JOB_ID_PARAM}), result=WIRE_JOB_SCHEMA, handler=_job_get, mcp=True,
     ),
     Action(
         name="job.events", tier=Tier.OBSERVE,

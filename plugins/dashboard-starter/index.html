@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>boxmunge dashboard</title>
+  <link rel="stylesheet" href="/fonts.css">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/layout.js" defer></script>
+  <script src="/panels/health-strip.js" defer></script>
+  <script src="/panels/status-grid.js" defer></script>
+  <script src="/panels/timeline.js" defer></script>
+  <script src="/panels/table.js" defer></script>
+  <script src="/panels/feed.js" defer></script>
+  <script src="/panels/stat.js" defer></script>
+  <script src="/panels/heading.js" defer></script>
+  <script src="/panels/action.js" defer></script>
+  <script src="/panels/app-panels.js" defer></script>
+  <script src="/controls.js" defer></script>
+  <script src="/appearance.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<div class="bm" id="dashboard" data-theme="graphite" data-mode="dark">
+  <div class="bm-app">
+    <header class="bm-top">
+      <a class="bm-brand" href="#overview"><i class="bm-ico" data-i="box" aria-hidden="true"></i>boxmunge</a>
+      <nav class="bm-tabs" aria-label="Dashboard"><button class="bm-tab" id="overview-tab" aria-current="page">Overview</button><button class="bm-tab" id="project-tab">Project operations</button></nav>
+      <div class="bm-top__end"><button class="bm-btn" id="appearance-open" type="button" data-protected>Appearance</button><button class="bm-btn" id="refresh" type="button" data-protected>Refresh</button></div>
+    </header>
+    <main class="bm-main">
+      <p id="environment" class="bm-small" role="status">Checking login session…</p>
+      <section class="bm-panel" id="welcome" aria-labelledby="welcome-title">
+        <div class="bm-panel__head"><h1 class="bm-h3" id="welcome-title">Your box</h1><button class="bm-btn bm-panel__end" id="welcome-dismiss" type="button" data-protected>Close welcome</button></div>
+        <p>Choose the box appearance below. Overview shows the projects and host checks your dashboard can read.</p>
+        <div id="appearance" class="bm-panel__body">
+          <form id="appearance-form" class="bm-btnrow">
+            <label class="bm-field">Box theme<select class="bm-select" id="theme" aria-label="Box theme"></select></label>
+            <label class="bm-field">Box mode<select class="bm-select" id="box-mode"><option value="dark">Dark</option><option value="light">Light</option><option value="auto">Device</option></select></label>
+            <button class="bm-btn" data-variant="primary" type="submit" data-protected>Save box appearance</button>
+          </form>
+          <div class="bm-btnrow"><label class="bm-field">This browser<select class="bm-select" id="browser-mode"><option value="box">Use box setting</option><option value="dark">Dark</option><option value="light">Light</option></select></label><label class="bm-field">Glass<select class="bm-select" id="glass"><option value="auto">On</option><option value="off">Off</option></select></label></div>
+          <p id="appearance-status" class="bm-small" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+      <div class="bm-pagehead"><h2 id="layout-title" class="bm-h2">Overview</h2><div class="bm-pagehead__end"><span class="bm-diff" id="layout-override" hidden>Differs from repo</span><label class="bm-field">Layout<select class="bm-select" id="layout-picker"></select></label><label class="bm-field" id="project-picker-label" hidden>Project<select class="bm-select" id="project-picker" data-protected></select></label></div></div>
+      <p id="error" class="bm-error" role="alert" hidden></p>
+      <p id="action-status" role="status" aria-live="polite"></p>
+      <div id="live-stream-error" class="bm-error" role="alert" hidden></div>
+      <section class="bm-grid" id="layout-grid" aria-live="polite" aria-label="Layout panels"></section>
+      <section class="bm-panel" id="events-panel" hidden><h3 class="bm-panel__title" id="events-title">Job events</h3><div id="job-stream-error" class="bm-error" role="alert" hidden></div><ol class="bm-feed" id="events"></ol></section>
+    </main>
+    <footer class="bm-statusline"><span class="bm-conn" id="connection" data-conn="reconnecting">Connecting</span><span id="updated">Waiting for snapshot</span></footer>
+  </div>
+  <dialog class="bm-dialog" id="confirm-action" aria-labelledby="confirm-title"><h2 class="bm-h3" id="confirm-title">Confirm action</h2><pre class="bm-code" id="confirm-plan" data-protected></pre><div class="bm-dialog__foot"><button class="bm-btn" type="button" id="confirm-cancel" data-protected>Cancel</button><button class="bm-btn" type="button" id="confirm-continue" data-risk="passkey" data-protected>Continue to passkey</button></div></dialog>
+</div>
+</body>
+</html>

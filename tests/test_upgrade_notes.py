@@ -398,3 +398,16 @@ def test_module_imports_nothing_from_boxmunge_but_release_version():
         "from boxmunge.release_version import ReleaseVersionError, final as _final_of"]
     assert not [i for i in imports("release_version.py") if "boxmunge" in i]
     assert imports("__init__.py") == []
+
+
+def test_0_13_notes_require_remapping_and_release_is_breaking():
+    import json
+    releases = json.loads((REPO / "services/version-check/releases.json").read_text())["releases"]
+    entry = next(r for r in releases if r["version"] == "0.13.0")
+    assert (entry["class"], entry["breaking"]) == ("feature", True)
+    notes = un.load_notes_dir(REPO / "upgrade-notes")["0.13.0"]
+    required = [e for e in notes.entries if e.kind == "required"]
+    assert len(required) == 1 and required[0].scope == "box" and required[0].when == "before"
+    for phrase in ("upgrade migrates Docker", "one to two minutes", "on top of the usual restart",
+                   "empty 502", "Free space", "backup_remote", "YES", "--accept-no-offsite-backup"):
+        assert phrase in required[0].change

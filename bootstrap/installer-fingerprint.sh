@@ -47,7 +47,7 @@ case "${1:-}" in
             rm -f "${FILE}"
             exit 0
         fi
-        (cd "${bundle}" && find . \( -path ./install.sh -o -path './bootstrap/*' -o -path './src/boxmunge/sshd/*' -o -path './system/*' -o -path './systemd/*' -o -path ./caddy/compose.yml -o -path './caddy/floor/*' -o -path './caddy/maintenance/*' \) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}' > "${FILE}.tmp"
+        (cd "${bundle}" && find . \( -path ./install.sh -o -path './bootstrap/*' -o -path './src/boxmunge/sshd/*' -o -path './system/*' -o -path './gate/*' -o -path './systemd/*' -o -path ./caddy/compose.yml -o -path './caddy/floor/*' -o -path './caddy/maintenance/*' \) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}' > "${FILE}.tmp"
         chmod 0600 "${FILE}.tmp"
         mv -f "${FILE}.tmp" "${FILE}"
         ;;

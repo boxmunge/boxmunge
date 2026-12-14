@@ -171,3 +171,26 @@ def test_sigterm_during_a_backup_unwinds_and_removes_the_plaintext(project: BoxP
     assert "stopped by signal 15" in err
     assert _dumps_left(project) == []
     assert marker.read_text() == "stopped"
+
+
+def test_plugin_archive_streams_to_normal_dump_without_using_publisher_tools(project, monkeypatch):
+    from boxmunge import plugin_storage
+    publisher = {"issuer": "https://issuer.example", "subject": "publisher"}
+    def dump(name, pin, output, timeout):
+        assert name == "myapp" and pin == publisher
+        output.write(b"plugin-data-archive")
+        return subprocess.CompletedProcess([], 0, None, b"")
+    monkeypatch.setattr(plugin_storage, "dump", dump)
+    monkeypatch.setattr(backup_dump, "run_in_service", lambda *a, **kw: pytest.fail("publisher tools were used"))
+    raw = backup_dump.execute_dump(project, "myapp", "platform archive", "ui", plugin_publisher=publisher)
+    assert raw.read_bytes() == b"plugin-data-archive"
+    raw.unlink()
+
+
+def test_failed_plugin_archive_leaves_no_plaintext(project, monkeypatch):
+    def failed(*a, **kw):
+        raise ValueError("publisher mismatch")
+    monkeypatch.setattr("boxmunge.plugin_storage.dump", failed)
+    with pytest.raises(BackupError, match="publisher mismatch"):
+        backup_dump.execute_dump(project, "myapp", "platform archive", "ui", plugin_publisher={})
+    assert not list(project.project_backups("myapp").glob(".dump-*"))

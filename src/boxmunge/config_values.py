@@ -119,6 +119,17 @@ def hook_events(hook: dict[str, Any]) -> list[str] | None:
     return None
 
 
+def hook_secret_problem(hook: dict[str, Any]) -> str | None:
+    """Absent means legacy unsigned; an invalid explicit secret never does."""
+    if "secret" not in hook:
+        return None
+    secret = hook["secret"]
+    if (not isinstance(secret, str) or len(secret) != 64
+            or any(char not in "0123456789abcdef" for char in secret)):
+        return "64 lowercase hex characters; generate with openssl rand -hex 32"
+    return None
+
+
 def hook_problems(hooks: Any) -> list[tuple[str, str, str]]:
     """`webhooks` is optional: a list of {url, events}. Each hook is
     judged on its own, as (setting, what it must be, kind found), so one
@@ -132,6 +143,9 @@ def hook_problems(hooks: Any) -> list[tuple[str, str, str]]:
             continue
         if _text(hook.get("url")) is not None:
             wrong.append((f"webhooks[{i}].url", "a non-empty string", found(hook.get("url"))))
+        secret_problem = hook_secret_problem(hook)
+        if secret_problem:
+            wrong.append((f"webhooks[{i}].secret", secret_problem, found(hook.get("secret"))))
         if hook_events(hook) is None:
             events = hook.get("events")
             wrong.append((
@@ -139,6 +153,22 @@ def hook_problems(hooks: Any) -> list[tuple[str, str, str]]:
                 f"a list of event names, or one of {', '.join(WEBHOOK_EVENTS)} on its own",
                 "another string" if isinstance(events, str) else found(events)))
     return wrong
+
+
+def unsigned_hook_warnings(hooks: Any, where: object) -> list[Problem]:
+    """Non-fatal signing advice, once per valid unsigned hook at config checks.
+
+    Keep this separate from value_problems: legacy hooks remain usable.
+    Never quote URLs or secrets in config diagnostics.
+    """
+    if not isinstance(hooks, list):
+        return []
+    return [Problem(f"webhooks[{i}].secret",
+                    f"webhooks[{i}] in {where} is a legacy unsigned webhook. "
+                    f"Set webhooks[{i}].secret using openssl rand -hex 32, then enable "
+                    "signature verification at the receiver (agent-help WEBHOOKS).")
+            for i, hook in enumerate(hooks)
+            if isinstance(hook, dict) and "secret" not in hook and not hook_problems([hook])]
 
 
 def _ip_list_problem(value: Any, example: str) -> str | None:

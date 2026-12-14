@@ -61,39 +61,46 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     """
     worst = 0
     failed: list[str] = []
+    soak_bad: list[str] = []
     if not read_only and not _host_config_usable(paths):
         worst = 1
+        soak_bad.append("host configuration unusable")
     if not read_only:
         from boxmunge.backup_alerts import alert_backups
         from boxmunge.health_checks.userns import alert_docker_userns
         ran, userns = _pre_pass(paths, "the docker-userns alert",
                                 lambda: alert_docker_userns(paths))
         if not ran:
+            soak_bad.append("docker-userns check failed")
             worst = max(worst, 1)
         elif userns.status == "error":
             worst = 2
         if not _pre_pass(paths, "the backup alerts", lambda: alert_backups(paths))[0]:
             worst = max(worst, 1)
+            soak_bad.append("backup alerts failed")
         from boxmunge.health_checks.retention_holds import alert_retention_holds
         if not _pre_pass(paths, "the hold alerts", lambda: alert_retention_holds(paths))[0]:
             worst = max(worst, 1)
+            soak_bad.append("hold alerts failed")
         if not _watch_certificates(paths):
             worst = max(worst, 1)
+            soak_bad.append("certificate watch failed")
         if running_as_root():
             from boxmunge.backup_adopt import retry_pending
             if not _pre_pass(paths, "the backup adoption retry",
                              lambda: retry_pending(paths))[0]:
                 worst = max(worst, 1)
+                soak_bad.append("backup adoption failed")
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
-        return worst
+        return _finish_tick(paths, read_only, worst, soak_bad)
 
     projects = project_dir_names(paths)
 
     if not projects:
         print("No projects to check.")
-        return worst
+        return _finish_tick(paths, read_only, worst, soak_bad)
 
     # One `docker ps` answers every project's "which containers run each
     # service", taken at the first smoke that needs it. A failed listing is
@@ -101,10 +108,14 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     tick = functools.cache(compose_inventory.running_inventory)
     for name in projects:
         try:
-            worst = max(worst, _check_project(name, paths, read_only, tick))
+            result = _check_project(name, paths, read_only, tick)
+            worst = max(worst, result)
+            if result >= 2:  # finish_tick also checks services that must stay running
+                soak_bad.append(f"{name}: status {result}")
         except Exception as e:  # noqa: BLE001 -- reported, never swallowed: the fleet goes on
             report_project_failure("check-all", name, e, paths)
             failed.append(name)
+            soak_bad.append(f"{name}: check failed")
 
     if failed:
         print(
@@ -113,6 +124,14 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             file=sys.stderr,
         )
         worst = max(worst, 1)
+    return _finish_tick(paths, read_only, worst, soak_bad)
+
+
+def _finish_tick(paths, read_only, worst, soak_bad):
+    if not read_only and running_as_root():
+        from boxmunge.userns.soak_ledger import finish_tick
+        if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
+            worst = max(worst, 1)
     return worst
 
 

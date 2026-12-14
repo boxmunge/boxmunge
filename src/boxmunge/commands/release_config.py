@@ -26,6 +26,7 @@ from typing import Any
 import yaml
 
 from boxmunge import docker_containers, user_drift
+from boxmunge.bind_sources import BindSourceError
 from boxmunge.caddy import prepare_caddy_config
 from boxmunge.commands import deploy_images, security_regression_guard
 from boxmunge.commands.deploy_images import CANDIDATE, candidate_name
@@ -64,11 +65,15 @@ def _candidate_overlay(text: str, user_compose: dict[str, Any], project: str) ->
 
 
 def _render_scratch(paths: BoxPaths, manifest: dict, user_compose: dict[str, Any],
-                    overlay: Path, approvals: dict[str, Any]) -> None:
+                    overlay: Path, approvals: dict[str, Any], *,
+                    users: dict[str, ServiceUser] | None = None) -> None:
     """The release's overlay, with candidate names and `approvals` (its
-    digests and bases), into the scratch file its build reads."""
+    digests and bases), into the scratch file its build reads. Until
+    `users` are decided, explicitly defer the admin socket owner check;
+    the final scratch render checks the decision before the release advances."""
     overlay.write_text(_candidate_overlay(
-        render_compose_override(paths, manifest, user_compose, installing=True, **approvals),
+        render_compose_override(paths, manifest, user_compose, users=users, installing=True,
+                                users_unresolved=users is None, **approvals),
         user_compose, manifest["project"]))
 
 
@@ -116,6 +121,8 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
                 render=lambda digests: _render_scratch(paths, manifest, user_compose, overlay,
                                                        digests.overlay()),
                 refetch=user_drift.held_back(paths, project_name), recorded=recorded)
+            _render_scratch(paths, manifest, user_compose, overlay, prep.digests.overlay(),
+                            users=prep.users)
             try:
                 security_regression_guard.guard_release(paths, target, manifest)
                 if not is_quarantined(project_name, paths):
@@ -129,7 +136,7 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
                     raise refused.with_extra(f"Removing its candidate images failed "
                                              f"too: {e}") from e
                 raise
-    except (RunAsError, ComposeResolveError, ComposeError) as e:
+    except (RunAsError, ComposeResolveError, ComposeError, BindSourceError) as e:
         raise DeployRefused([str(e)]) from e
 
 
@@ -141,6 +148,11 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
     pins, then record the users (the switch approves the digests). A paused project (awaiting this deploy:
     deploy_handover) keeps its maintenance site until its start has run.
     Raises OSError or ValueError."""
+    from boxmunge.reserved_hosts import refusal, release_hosts
+    reserved = refusal(paths, project_name, release_hosts(manifest))
+    if reserved is not None:
+        # Every path that prepares a release (deploy, promote, rollback) ends here.
+        raise ValueError(reserved)
     if is_paused(project_name, paths):
         if not awaiting_deploy(project_name, paths):
             raise ValueError(f"{project_name} is paused and its pause was not handed to a "
@@ -150,7 +162,7 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
         print("  Generating Caddy config...")
         prepare_caddy_config(paths, manifest)
     print("  Generating compose overlay...")
-    prepare_compose_override(paths, manifest, component=component, users=users or None,
+    prepare_compose_override(paths, manifest, component=component, users=users,
                              installing=True, **digests.overlay())
     deploy_images.record_release_users(paths, production_target(paths, project_name),
                                        manifest, users, component=component)

@@ -9,13 +9,13 @@ import json
 import pytest
 
 from boxmunge.api.dev.fixture_host import FixtureHost
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.commands.security_cmd import cmd_security
 from boxmunge.commands.status import run_status
 from tests.api.fakes import make_invoker
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 
 
 def _corrupt(path, kind: str) -> None:

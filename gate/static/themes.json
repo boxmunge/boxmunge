@@ -1,0 +1,10 @@
+{
+  "themes": [
+    "graphite",
+    "fathom",
+    "sodium",
+    "phosphor"
+  ],
+  "default_theme": "graphite",
+  "default_mode": "dark"
+}

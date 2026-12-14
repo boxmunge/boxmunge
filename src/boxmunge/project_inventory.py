@@ -24,7 +24,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from boxmunge.paths import SELF_TEST_PROJECT, InvalidProjectName
+from boxmunge.paths import InvalidProjectName
 from boxmunge.state import StateError, read_state
 
 if TYPE_CHECKING:
@@ -72,14 +72,14 @@ def damaged_among(names, paths: BoxPaths) -> list[str]:
 
 
 def project_dirs(paths: BoxPaths) -> list[Path]:
-    """Every directory under projects/, sorted, except the self-test's: that
-    one is there only while `self-test` runs and is no project's, so no
-    listing, fleet loop or health check counts it. Empty when there is no
-    projects directory."""
+    """Every directory under projects/ (BoxPaths.project_entries), sorted.
+    That leaves out the self-test's, there only while `self-test` runs, and
+    the plugin publication area: neither is a project, so no listing, fleet
+    loop or health check counts them. Empty when there is no projects
+    directory; a projects/ that is not a directory raises."""
     if not paths.projects.exists():
         return []
-    return sorted(d for d in paths.projects.iterdir()
-                  if d.is_dir() and d.name != SELF_TEST_PROJECT)
+    return sorted(d for d in paths.project_entries() if d.is_dir())
 
 
 def project_dir_names(paths: BoxPaths) -> list[str]:

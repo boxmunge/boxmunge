@@ -91,9 +91,10 @@ def autofix_view(paths: BoxPaths, name: str, records: Sequence[PatchRecord],
 def project_path(paths: BoxPaths, name: str) -> Path:
     """Where the project's directory is or would be. A reserved or invalid
     name is invalid_params and is never looked up: the admission rule, so the
-    self-test's project, which paths accept, is refused too."""
+    self-test's project, which paths accept, is refused too, while a
+    registered platform-prefixed project is accepted."""
     try:
-        validate_project_name(name)
+        validate_project_name(name, paths=paths)
         return paths.project_dir(name)
     except InvalidProjectName as e:
         raise ActionError(ErrorCode.INVALID_PARAMS, str(e)) from e

@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Bounded, authorized SSE streams over apid's existing Unix transport.
+
+Job streams replay durable events by sequence; fleet streams send current
+snapshots, not a historical change journal. Fleet and job reads go through invoke on every refresh. Approval changes
+use kernel notifications; they never depend on snapshot refresh timers.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import threading
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+from urllib.parse import urlsplit
+
+from boxmunge.api import API_VERSION
+from boxmunge.api.jobs import JOB_ID_PATTERN, TERMINAL_STATES
+from boxmunge.api.result import ActionError, ErrorCode
+
+MAX_STREAMS = 4
+MAX_DURATION = 60.0
+POLL_INTERVAL = 1.0
+FLEET_POLL_INTERVAL = 5.0
+HEARTBEAT_INTERVAL = 10.0
+WRITE_TIMEOUT = 2.0
+RETRY_MS = 2000
+_JOB = re.compile(rf"/v1/jobs/({JOB_ID_PATTERN})/events")
+_CURSOR = re.compile(r"0|[1-9][0-9]{0,15}")
+Read = Callable[[str, dict[str, Any]], dict[str, Any]]
+
+
+def is_stream(target: str) -> bool:
+    path = urlsplit(target).path
+    return path == "/v1/events" or path.startswith("/v1/jobs/") and path.endswith("/events")
+
+
+def cursor(values: list[str] | None) -> int:
+    if not values:
+        return 0
+    if len(values) != 1 or not _CURSOR.fullmatch(values[0]) or int(values[0]) > 2**53 - 1:
+        raise ActionError(ErrorCode.INVALID_PARAMS,
+                          "Last-Event-ID must be one nonnegative sequence number; "
+                          "reopen the job stream without that header to start again.")
+    return int(values[0])
+
+
+def frame(event: str, data: Any, identifier: int | str | None = None) -> bytes:
+    # event/id are server-derived constants, integers or a SHA256 hex digest.
+    payload = json.dumps({"api_version": API_VERSION, "ok": event != "api_error",
+                          "error" if event == "api_error" else "data": data},
+                         separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    header = f"id: {identifier}\n" if identifier is not None else ""
+    return f"{header}event: {event}\ndata: {payload}\n\n".encode()
+
+
+class EventStream:
+    def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None, approval_watch=None, app_events=None) -> None:
+        parsed = urlsplit(target)
+        if parsed.query or parsed.fragment:
+            raise ActionError(ErrorCode.INVALID_PARAMS,
+                              "Event streams take no query parameters; use Last-Event-ID for a job resume.")
+        match = _JOB.fullmatch(parsed.path)
+        if match is None and parsed.path != "/v1/events":
+            raise ActionError(ErrorCode.NOT_FOUND,
+                              "Unknown event stream. Use /v1/events or /v1/jobs/<id>/events.")
+        self.read, self.job_id = read, match[1] if match else None
+        self.after = cursor(last_ids) if self.job_id else 0
+        self.app_events = app_events
+        self.approvals = approvals
+        self.approval_watch = approval_watch
+        self.approval_states = {}
+        self.fingerprint: str | None = None
+        try:
+            self.initial = self._poll(initial=True) + self._approval_events()
+            if self.app_events is not None:
+                self.initial += self.app_events.poll()
+        except BaseException:
+            self.close()
+            raise
+
+    def _poll(self, *, initial: bool = False) -> list[bytes]:
+        if self.job_id is None:
+            if self.app_events is not None and not initial:
+                self.app_events.refresh()
+            data = {"status": self.read("status.get", {}), "health": self.read("health.get", {}),
+                    "jobs": self.read("jobs.list", {"limit": 12})}
+            identity = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"),
+                                                 allow_nan=False).encode()).hexdigest()
+            result = []
+            if self.fingerprint != identity:
+                self.fingerprint = identity
+                result.append(frame("snapshot", data, identity if self.app_events is None else None))
+            return result
+        job = self.read("job.get", {"id": self.job_id})
+        events = self.read("job.events", {"id": self.job_id, "after": 0 if initial else self.after})["events"]
+        if initial and self.after > max((event["seq"] for event in events), default=0):
+            raise ActionError(ErrorCode.INVALID_PARAMS,
+                              "Last-Event-ID is ahead of this job's event log; reopen without it.")
+        result = []
+        expected = 0 if initial else self.after
+        for event in events:
+            if event["seq"] != expected + 1:
+                raise ActionError(ErrorCode.FAILED,
+                                  "The job event log has a sequence gap or duplicate. Inspect job show before reconnecting.")
+            expected = event["seq"]
+            if event["seq"] > self.after:
+                result.append(frame("job", {"id": self.job_id, "event": event}, event["seq"]))
+                self.after = event["seq"]
+        if job["state"] in TERMINAL_STATES:
+            # The terminal record is authoritative: a worker can die
+            # between finishing it and appending its final state event.
+            result.append(frame("complete", job))
+            self.done = True
+        return result
+
+    def _approval_events(self):
+        if self.job_id is not None or self.approvals is None:
+            return []
+        states = {state["approval_id"]: state for state in self.approvals()["approvals"]}
+        result = [frame("approval", state) for identifier, state in states.items()
+                  if self.approval_states.get(identifier) != state]
+        for identifier in self.approval_states.keys() - states.keys():
+            result.append(frame("approval", {**self.approval_states[identifier], "status": "unavailable"}))
+        self.approval_states = states
+        return result
+
+    def close(self):
+        if getattr(self, "app_events", None) is not None:
+            self.app_events.close()
+            self.app_events = None
+        if self.approval_watch is not None:
+            self.approval_watch.close()
+            self.approval_watch = None
+
+    def frames(self, stopping: threading.Event) -> Iterator[bytes]:
+        try:
+            yield f"retry: {RETRY_MS}\n: connected\n\n".encode()
+            yield from self.initial
+            start = heartbeat = time.monotonic()
+            interval = FLEET_POLL_INTERVAL if self.job_id is None else POLL_INTERVAL
+            refresh = start + interval
+            while not getattr(self, "done", False) and not stopping.is_set():
+                now = time.monotonic()
+                pending = [state["expires"] for state in self.approval_states.values()
+                           if state["status"] in {"pending", "approved", "failed"}]
+                expiry = now + max(0, min(pending) - time.time()) if pending else start + MAX_DURATION
+                wait = max(0, min(refresh, heartbeat + HEARTBEAT_INTERVAL, start + MAX_DURATION, expiry) - now)
+                app_projects = self.app_events is not None and bool(self.app_events.projects)
+                if self.approval_watch is None:
+                    if app_projects:
+                        self.app_events.ready.wait(min(wait, 0.02))
+                    elif stopping.wait(wait):
+                        return
+                    changed = False
+                else:
+                    # Bound shutdown latency without reading ceremony state on this timer.
+                    changed = self.approval_watch.changed(min(wait, 0.02 if app_projects else 0.2))
+                now = time.monotonic()
+                if now - start >= MAX_DURATION:
+                    yield frame("reconnect", {"reason": "rotation"})
+                    return
+                if self.app_events is not None:
+                    yield from self.app_events.poll()
+                if changed or now >= expiry:
+                    yield from self._approval_events()
+                if now >= refresh:
+                    yield from self._poll()
+                    refresh = now + interval
+                if now - heartbeat >= HEARTBEAT_INTERVAL:
+                    yield b": heartbeat\n\n"
+                    heartbeat = now
+        finally:
+            self.close()

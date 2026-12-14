@@ -19,24 +19,32 @@
 # just upgraded. Run by hand, this bundle is installed into the live slot, so
 # its units are the slot's record.
 #
-# `systemctl enable --now` starts a timer that is not running, but leaves a
+# Run by hand, `systemctl enable --now` starts a timer that is not running, but leaves a
 # running one on the schedule it loaded: a release that changes a timer's
 # OnCalendar would take effect only at the next reboot. So each timer whose
 # unit file this run changes is restarted once the units are reloaded, and so
 # is a changed path unit, which keeps the watch it loaded the same way.
 #
-# Run by the upgrade shim, the timers and the path unit are only enabled
-# (they start at boot), never started or restarted here: this runs before the
-# swap, while the previous release's code is live, and a new Persistent=
-# timer with no record of a last run fires at once. It would run this
-# release's units on that code, and take the project locks the apply needs.
-# `boxmunge-server upgrade --apply` restarts them as its last step, on this
-# release's code (src/boxmunge/commands/upgrade_cmd.py).
+# Run by the upgrade shim, re-arm timers already active immediately after
+# reload, before the swap can become visible. Inactive timers and the path
+# unit are only enabled: a new Persistent= timer could otherwise fire at
+# once on the previous release's code. Apply starts those on the new code.
 set -euo pipefail
 
 SRC="${1:?Usage: systemd-units.sh <bundle_dir>}/systemd"
 DEST="${BOXMUNGE_SYSTEMD_DIR:-/etc/systemd/system}"
 SLOT_UNITS="${BOXMUNGE_SLOT_UNITS:-}"
+
+# Kept identical to scripts/boxmunge-upgrade.d/units.sh, which is inlined in
+# the shim. Do not depend on that shim being new: 0.12.8 runs this installer.
+rearm_active_timers() {
+    local unit timers=()
+    for unit in "$1"/boxmunge-*.timer; do
+        [[ -f "$unit" ]] || continue
+        if systemctl is-active --quiet "${unit##*/}"; then timers+=("${unit##*/}"); fi
+    done
+    if [[ "${#timers[@]}" -gt 0 ]]; then systemctl restart "${timers[@]}"; fi
+}
 
 # record_units <dir> <record>: <dir>'s boxmunge units, as a slot's record.
 # The record is a link to a versioned directory beside it, written in full
@@ -46,7 +54,7 @@ record_units() {
     local unit stage previous record="$2"
     mkdir -p "$(dirname "${record}")"
     stage="$(mktemp -d "$(dirname "${record}")/.boxmunge-systemd.XXXXXX")"
-    for unit in "$1"/boxmunge-*.service "$1"/boxmunge-*.timer "$1"/boxmunge-*.path; do
+    for unit in "$1"/boxmunge-*.service "$1"/boxmunge-*.timer "$1"/boxmunge-*.path "$1"/boxmunge-*.socket; do
         if [[ -f "${unit}" ]] && ! cp "${unit}" "${stage}/"; then
             rm -rf "${stage}"
             echo "ERROR: could not copy ${unit} into ${record}; the record is left as it was" >&2
@@ -59,6 +67,36 @@ record_units() {
     if [[ "${previous}" =~ ^\.boxmunge-systemd\.[A-Za-z0-9]+$ ]]; then
         rm -rf "$(dirname "${record}")/${previous}"
     fi
+}
+
+# A released shim may already have seeded a service/timer-only record.
+# Complete it BEFORE replacing live units, including existing paths/sockets.
+# After a partial install the live services/timers differ from that record:
+# never snapshot those newer units as the rollback target on a retry.
+complete_legacy_record() {
+    local unit name kind recorded live missing=0
+    [[ -d "${SLOT_UNITS}" ]] || return 0
+    for kind in path socket; do
+        recorded=0 live=0
+        for unit in "${SLOT_UNITS}"/boxmunge-*."${kind}"; do
+            [[ ! -e "${unit}" ]] || recorded=1
+        done
+        for unit in "${DEST}"/boxmunge-*."${kind}"; do
+            [[ ! -e "${unit}" ]] || live=1
+        done
+        if [[ "${recorded}" == 0 && "${live}" == 1 ]]; then missing=1; fi
+    done
+    [[ "${missing}" == 1 ]] || return 0
+    for unit in "${DEST}"/boxmunge-*.service "${DEST}"/boxmunge-*.timer; do
+        [[ -e "${unit}" ]] || continue
+        name="${unit##*/}"
+        cmp -s "${unit}" "${SLOT_UNITS}/${name}" || return 0
+    done
+    for unit in "${SLOT_UNITS}"/boxmunge-*.service "${SLOT_UNITS}"/boxmunge-*.timer; do
+        [[ -e "${unit}" ]] || continue
+        cmp -s "${unit}" "${DEST}/${unit##*/}" || return 0
+    done
+    record_units "${DEST}" "${SLOT_UNITS}"
 }
 
 # standby_slot_dir: the slot env-active does not name, which holds this
@@ -81,6 +119,7 @@ if [[ -n "${SLOT_UNITS}" ]]; then
         if [[ ! -d "${SLOT_UNITS}" ]] && compgen -G "${DEST}/boxmunge-*.timer" >/dev/null; then
             record_units "${DEST}" "${SLOT_UNITS}"
         fi
+        complete_legacy_record
         standby="$(standby_slot_dir)"
         if [[ ! -d "${standby}" ]]; then
             echo "ERROR: ${standby}, the slot this release is installed into, is missing," \
@@ -117,18 +156,23 @@ STARTED_UNITS=(
     boxmunge-kev-watch.timer
     boxmunge-log-retention.timer
     boxmunge-maintenance.timer
+    boxmunge-userns-commit.timer
 )
 changed=()
 for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do
     cmp -s "${watcher}" "${DEST}/${watcher##*/}" || changed+=("${watcher##*/}")
 done
-cp "${SRC}/"*.service "${SRC}/"*.timer "${SRC}/"*.path "${DEST}/"
+cp "${SRC}/"*.service "${SRC}/"*.timer "${SRC}/"*.path "${SRC}/"*.socket "${DEST}/"
 systemctl daemon-reload
 if [[ "${FROM_UPGRADE_SHIM:-0}" == 1 ]]; then
+    rearm_active_timers "${DEST}"
     systemctl enable "${STARTED_UNITS[@]}"   # upgrade --apply restarts them
 else
     systemctl enable --now "${STARTED_UNITS[@]}"
     if [[ "${#changed[@]}" -gt 0 ]]; then
         systemctl restart "${changed[@]}"
     fi
+    # A previously stopped timer may be enabled after its boot deadline.
+    # Health is safe to repeat; other timer jobs are left to their schedules.
+    systemctl start --no-block boxmunge-health.service
 fi

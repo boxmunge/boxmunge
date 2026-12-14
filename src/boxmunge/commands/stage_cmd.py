@@ -71,6 +71,12 @@ def _sha256(path: Path) -> str:
 
 def _eligible(project: str, paths: BoxPaths) -> bool:
     """Step 1, under the lock: not blocked, registered, no open install."""
+    from boxmunge.project_registry import require_ordinary_project
+    try:
+        require_ordinary_project(project, paths)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return False
     if refuse_if_blocked(project, paths, ships_fix=True, staging=True):
         return False
     if not is_registered(project, paths):
@@ -357,7 +363,7 @@ def cmd_stage(args: list[str]) -> None:
         "stage", args, flags={"--dry-run", "--no-pull", OVERRIDE_FLAG, DNS_PENDING, PUBLIC_STAGING},
         options={"--ref", REASON_OPTION}, min_positional=1, max_positional=1,
     )
-    project = require_project_name("stage", parsed.positional[0])
+    project = require_project_name("stage", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     with (dns_pending(parsed.has(DNS_PENDING)),
           regression_override(paths, project, override_reason("stage", parsed))):

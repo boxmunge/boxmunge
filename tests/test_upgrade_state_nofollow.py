@@ -140,5 +140,5 @@ def test_upgrade_lock_refuses_a_lock_file_of_another_user(paths, monkeypatch) ->
         return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid + 1,
                                *st[5:10]))
     monkeypatch.setattr(os, "fstat", fstat)
-    with pytest.raises(UpgradeStateError, match=f"{lock} is owned by uid {foreign.st_uid + 1}.*Remove it"):
+    with pytest.raises(UpgradeStateError, match=f"{lock} is owned by uid {foreign.st_uid + 1}.*sudo chown root:root {lock} && sudo chmod 0600 {lock}"):
         _lock(paths)

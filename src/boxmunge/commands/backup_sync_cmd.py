@@ -235,6 +235,6 @@ def cmd_backup_sync(args: list[str]) -> None:
     parsed = parse_args("backup-sync", args, max_positional=1)
     project = None
     if parsed.positional:
-        project = require_project_name("backup-sync", parsed.positional[0])
+        project = require_project_name("backup-sync", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     sys.exit(run_backup_sync(paths, project))

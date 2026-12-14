@@ -99,11 +99,11 @@ def parse_args(
     return Args(positional=positional, flags=frozenset(seen), options=values)
 
 
-def require_project_name(command: str, name: str) -> str:
+def require_project_name(command: str, name: str, *, paths=None) -> str:
     """Validate a project name argument, or exit 2."""
     from boxmunge.paths import validate_project_name
     try:
-        validate_project_name(name)
+        validate_project_name(name, paths=paths)
     except ValueError as e:
         usage_error(command, str(e))
     return name

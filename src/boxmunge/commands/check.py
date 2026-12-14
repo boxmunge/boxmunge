@@ -272,6 +272,15 @@ def check_with_reason(project_name: str, paths: BoxPaths, verbose: bool = True,
         if result.status != "ok":
             smoke_message = result.message
 
+    from boxmunge.app_health import listener
+    admin = listener(paths, project_name, manifest)
+    if admin is not None:
+        if verbose:
+            print(f"  admin:    {admin['status']}: {admin['message']}")
+        if admin["status"] != "ok":
+            worst_status = max(worst_status, 1)
+            smoke_message = smoke_message or admin["message"]
+
     if verbose:
         if worst_status == 0:
             print(f"{project_name}: OK")
@@ -332,6 +341,12 @@ def collect_check(project_name: str, paths: BoxPaths) -> dict[str, Any]:
         elif result.status == "warning":
             worst = 1
 
+    from boxmunge.app_health import listener
+    admin = listener(paths, project_name, manifest)
+    if admin is not None:
+        payload["admin"] = admin
+        if admin["status"] != "ok":
+            worst = max(worst, 1)
     payload["exit_code"] = worst
     payload["status"] = _STATUS_FROM_EXIT.get(worst, "unknown")
     if smoke_obj is not None:
@@ -351,7 +366,7 @@ def cmd_check(args: list[str]) -> None:
     parsed = parse_args(
         "check", args, flags={"--json"}, min_positional=1, max_positional=1,
     )
-    project = require_project_name("check", parsed.positional[0])
+    project = require_project_name("check", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     if parsed.has("--json"):
         sys.exit(_run_check_json(project, paths))

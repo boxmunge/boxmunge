@@ -146,3 +146,18 @@ def _advance(project_name: str, paths: BoxPaths, txn: InstallTxn,
               f"{txn.phase}.", file=sys.stderr)
         log_error("rollback", f"Recording {phase} failed: {e}", paths, project=project_name)
         return None
+
+
+def reserved_refusal(paths: BoxPaths, project_name: str, target: RollbackTarget) -> str | None:
+    """Why the rollback target must not be served (a host the UI sign-in or
+    a plugin holds: reserved_hosts), or None. Checked before the rollback
+    changes anything; generate_release_config checks again at the end."""
+    from boxmunge.manifest import load_manifest
+    from boxmunge.reserved_hosts import refusal, release_hosts
+    try:
+        manifest = (load_manifest(target.tree / "manifest.yml") if target.tree is not None else
+                    manifest_at(paths.project_dir(project_name) / "repo", target.ref,
+                                recorded_target(paths, project_name)))
+    except (GitRefError, ManifestError, StateError) as e:
+        return f"its manifest cannot be read to check its hosts: {e}"
+    return refusal(paths, project_name, release_hosts(manifest))

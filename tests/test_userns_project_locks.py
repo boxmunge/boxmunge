@@ -41,15 +41,18 @@ def test_a_lock_held_at_start_is_waited_out(
     assert "waiting up to 5s for 'b-app', in use by pid 7: boxmunge health" in capsys.readouterr().err
 
 
-def test_a_lock_held_past_the_wait_says_nothing_changed(
+def test_a_lock_held_past_the_wait_names_the_holder_and_retry(
     paths: BoxPaths, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(fileutil, "LOCK_POLL_SECONDS", 0.01)
     monkeypatch.setattr(fileutil, "lock_holder", lambda _p: "pid 7: boxmunge health")
     with project_lock("b-app", paths):
-        with pytest.raises(ProjectBusy, match="Nothing has changed; re-run"):
+        with pytest.raises(ProjectBusy) as refusal:
             with project_locks(paths, ["a-app", "b-app"], timeout=0.05):
                 pass
+    assert str(refusal.value) == (
+        "'b-app' stayed locked for 0s, held by pid 7: boxmunge health. "
+        "Re-run when it has finished")
     # Every lock it took is released: a second run gets them all at once.
     with project_locks(paths, ["a-app", "b-app"], timeout=0.05):
         pass

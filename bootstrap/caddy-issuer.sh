@@ -99,6 +99,24 @@ timed_out() {
     exit 1
 }
 
+# sites_check: refuse (exit 1) while a site file in caddy/sites names a host
+# the platform reserves (boxmunge caddy_site_guard): Caddy sorts such a site
+# ahead of the UI's own. CADDY_SITES_CHECK is the command, which install.sh
+# sets (boxmunge-server _caddy-sites-check).
+sites_check() {
+    if [[ -z "${CADDY_SITES_CHECK:-}" ]]; then
+        echo "ERROR: CADDY_SITES_CHECK is not set, so the site files cannot be checked before" \
+             "Caddy loads them; install.sh runs this script with it" >&2
+        exit 1
+    fi
+    # shellcheck disable=SC2086  # a command and its arguments
+    if ! ${CADDY_SITES_CHECK}; then
+        echo "ERROR: Caddy was not reloaded or restarted, and the Caddyfile was left as it" \
+             "was (see above). Fix the site file and run install.sh again" >&2
+        exit 1
+    fi
+}
+
 caddy_running() {
     local state rc=0
     state="$(capped docker inspect --format '{{.State.Running}}' "${CADDY_CONTAINER}" 2>/dev/null)" \
@@ -137,7 +155,9 @@ if grep -Eq '^[[:space:]]*(cert_issuer|acme_ca|local_certs)([[:space:]]|$)' "${C
     exit 0
 fi
 current="$(cat "${CADDYFILE}")"
-shape=$'^\\{\n[[:space:]]+email[[:space:]]+[^[:space:]]+\n\\}\n\nimport /etc/caddy/sites/\\*\\.conf$'
+# The UI's import (boxmunge.ui_sites) may come first: a 0.13 box gains it
+# when the UI's sites are first written, whichever of the two ran first.
+shape=$'^\\{\n[[:space:]]+email[[:space:]]+[^[:space:]]+\n\\}\n\n(import /etc/caddy/ui-sites/\\*\\.conf\n)?import /etc/caddy/sites/\\*\\.conf$'
 if ! [[ "${current}" =~ ${shape} ]]; then
     echo "ERROR: ${CADDYFILE} is not the shape install writes, so it was left as it is." \
          "Add '${DIRECTIVE}' to its global options block (the first { ... }), then" \
@@ -151,6 +171,7 @@ updated="$(printf '%s\n' "${current}" | awk -v line="${LINE}" \
 running=false
 if caddy_running; then
     running=true
+    sites_check
 fi
 printf '%s\n' "${updated}" > "${CADDYFILE}"
 echo "  Caddyfile: Let's Encrypt is now the only certificate issuer (cert_issuer acme)"
@@ -166,7 +187,7 @@ if [[ "${rc}" -ne 0 ]]; then
     printf '%s\n' "${current}" > "${CADDYFILE}"
     [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" caddy validate
     echo "ERROR: Caddy refused the configuration (see above: the cause may be a site file" \
-         "in caddy/sites/ rather than cert_issuer); the previous Caddyfile was put back." \
+         "in caddy/sites/ or caddy/ui-sites/ rather than cert_issuer); the previous Caddyfile was put back." \
          "Fix what Caddy names and run install.sh again" >&2
     exit 1
 fi

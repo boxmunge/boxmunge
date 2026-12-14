@@ -1,15 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""boxmunge-apid: serve the action API over a unix socket.
+"""Unix action APIs for installed peers and explicit marked developer fixtures.
 
-This release has two modes, both for plugin authors working on a laptop:
-
-  boxmunge-apid --make-fixture DIR
-  boxmunge-apid --dev --root DIR --socket ./api.sock [--plugin NAME]
-
-Dev mode serves only a fixture box (a directory carrying .boxmunge-fixture),
-only observe actions, and only as plugin:NAME with an observe grant.
-Serving a real box to an installed plugin, through per-plugin systemd socket
-units, arrives with plugin installation.
+Installed services use their systemd sockets. --dev serves a marked fixture;
+--dev-controls enables its test operator, and --dev-app maps explicit local
+admin listeners to generated fixture signing keys. Neither dev flag applies
+to installed mode.
 """
 from __future__ import annotations
 
@@ -28,31 +23,45 @@ from boxmunge.api.dev.fixture_host import FixtureHost
 from boxmunge.api.invoke import Invoker
 from boxmunge.api.principal import Principal, Tier
 from boxmunge.api.server import ApiApp, ServerError, UnixHTTPServer, prepare_socket_path
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.paths import BoxPaths
 
 DEV_SOCKET_MODE = 0o600
 DEV_SERVED_TIERS = frozenset({Tier.OBSERVE})
 
 
-def build_dev_app(root: Path, plugin: str) -> ApiApp:
-    """The app dev mode serves: the fixture at *root*, observe only."""
+def build_dev_app(root: Path, plugin: str, *, controls=False, dev_apps=()) -> ApiApp:
+    """Build a marked fixture, with only explicitly selected test controls/apps."""
+    if controls or dev_apps:
+        from boxmunge.api.dev.controls import build
+        app = build(root, plugin, dev_apps=dev_apps)
+        for value in dev_apps:
+            project = value.partition("=")[0]
+            print(f"TEST MODE local app {project}: BOXMUNGE_ADMIN_KEYS={root / 'state/app-public-keys' / project / 'keys.json'}", file=sys.stderr)
+        return app
     require_fixture(root)
     paths = BoxPaths(root.resolve())
     invoker = Invoker(build_registry(), paths, FixtureHost(paths),
                       AuditLog(paths.audit_log, create=True), served_tiers=DEV_SERVED_TIERS)
-    return ApiApp(invoker, Principal.plugin(plugin, Tier.OBSERVE), mode="dev")
+    return ApiApp(invoker, Principal.plugin(plugin), mode="dev")
 
 
-def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bool = False) -> None:
-    app = build_dev_app(root, plugin)
+def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bool = False, controls=False, dev_apps=()) -> None:
+    app = build_dev_app(root, plugin, controls=controls, dev_apps=dev_apps)
+    _serve(app, root, socket_path, plugin, exit_on_stdin_eof=exit_on_stdin_eof)
+
+
+def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated_fd=None):
     if exit_on_stdin_eof:
         os.fstat(_STDIN_FD)  # a closed stdin must fail now, not leave the server unwatched
-    prepare_socket_path(socket_path)
+    if activated_fd is None:
+        prepare_socket_path(socket_path)
     # Stop requests are held back until the handler is installed and we are inside
     # the try below, so a stop at any point after the bind unwinds through the
     # socket cleanup.
     held = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
-    server = UnixHTTPServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True)
+    server = UnixHTTPServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True,
+                            activated_fd=activated_fd)
     stop = _ShutdownRequest(server)
     stop.start_stopper()
     for sig in _STOP_SIGNALS:
@@ -64,13 +73,17 @@ def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bo
             if exit_on_stdin_eof:
                 threading.Thread(target=_stop_at_stdin_eof, args=(stop, watcher_failure),
                                  daemon=True).start()
-            print(f"boxmunge-apid DEV MODE: serving the fixture box {root} on {socket_path} "
-                  f"as plugin:{plugin}, observe actions only. Not a real box. Ctrl-C stops.",
-                  file=sys.stderr)
+            if activated_fd is None:
+                print(f"boxmunge-apid DEV MODE: serving the fixture box {root} on {socket_path} "
+                      f"as plugin:{plugin}, {app._mode}: fixture host; explicitly mapped local apps may receive signed requests. TEST MODE. Ctrl-C stops.",
+                      file=sys.stderr)
+            else:
+                print(f"boxmunge-apid: serving {app._mode} on its systemd socket.", file=sys.stderr)
             server.serve_forever()
         finally:
             server.server_close()
-            socket_path.unlink(missing_ok=True)
+            if activated_fd is None:
+                unlink_nofollow(socket_path, missing_ok=True)
         unwatched = (f"cannot watch stdin for --exit-on-stdin-eof: {watcher_failure[0]}"
                      if watcher_failure else None)
         try:
@@ -153,16 +166,37 @@ def _stop_at_stdin_eof(stop: _ShutdownRequest, failure: list[OSError]) -> None:
     stop.request()
 
 
+def _require_plugin_identity(parser: argparse.ArgumentParser, uid: int) -> None:
+    """The installed frontend runs as exactly its plugin's mapped host UID:
+    a remap offset (a multiple of 65536, never 0) plus a plugin UID, with
+    the same GID and no supplementary groups (setpriv in the unit)."""
+    from boxmunge.plugin_store import PLUGIN_UIDS
+    if uid < 65536 or uid % 65536 not in PLUGIN_UIDS:
+        parser.error(f"--installed-uid {uid} is not a plugin's mapped host UID "
+                     f"(remap offset + {PLUGIN_UIDS.start}..{PLUGIN_UIDS.stop - 1})")
+    ids = (os.getuid(), os.geteuid(), os.getgid(), os.getegid())
+    if ids != (uid,) * 4 or os.getgroups():
+        parser.error(f"The installed frontend must run as its plugin's dedicated UID and GID {uid} "
+                     f"with no supplementary groups; it runs as uid/euid/gid/egid {ids}, "
+                     f"groups {os.getgroups()}")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="boxmunge-apid",
-        description="Serve the boxmunge action API over a unix socket. This release "
-                    "serves fixture boxes for plugin development only.")
+        description="Serve installed peer APIs or an explicit marked developer fixture over a Unix socket.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dev", action="store_true",
                       help="serve a fixture box made by --make-fixture")
     mode.add_argument("--make-fixture", type=Path, metavar="DIR",
                       help="write a realistic fixture box into DIR (new or empty)")
+    mode.add_argument("--app-worker", action="store_true", help="serve the private worker signing socket")
+    mode.add_argument("--gate", action="store_true", help="serve the platform gate on its systemd socket")
+    mode.add_argument("--installed-uid", type=int, metavar="HOST_UID", help="serve the plugin whose registered mapped UID matches this systemd instance")
+    mode.add_argument("--installed-plugin", metavar="NAME", help="serve a root-registered plugin on its systemd socket")
+    parser.add_argument("--dev-controls", action="store_true", help="with --dev: synthetic apps, login and software approvals; never real authentication")
+    parser.add_argument("--dev-app", action="append", default=[], metavar="PROJECT=SOCKET",
+                        help="with --dev: call this explicit local admin socket with generated fixture keys")
     parser.add_argument("--root", type=Path, metavar="DIR", help="fixture box to serve")
     parser.add_argument("--socket", type=Path, metavar="PATH", help="unix socket to listen on")
     parser.add_argument("--exit-on-stdin-eof", action="store_true",
@@ -180,6 +214,10 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--make-fixture takes only its directory")
     if args.dev and (args.root is None or args.socket is None):
         parser.error("--dev needs --root DIR and --socket PATH")
+    if args.dev_app and not args.dev:
+        parser.error("--dev-app only applies to --dev fixture mode")
+    if args.dev_controls and not args.dev:
+        parser.error("--dev-controls only applies to --dev fixture mode")
     if args.exit_on_stdin_eof and not args.dev:
         parser.error("--exit-on-stdin-eof only applies to --dev")
     try:
@@ -189,8 +227,25 @@ def main(argv: list[str] | None = None) -> None:
                   f"Serve it with: boxmunge-apid --dev --root {args.make_fixture} "
                   f"--socket ./api.sock")
             return
+        if args.gate or args.app_worker or args.installed_plugin or args.installed_uid is not None:
+            from boxmunge.api.ui_runtime import build
+            if args.socket is not None or args.root is not None:
+                parser.error("Installed mode uses the host root and systemd socket, not --root or --socket")
+            if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
+                parser.error("Installed mode needs exactly one socket passed by systemd")
+            paths = BoxPaths()
+            if args.installed_uid is not None:
+                _require_plugin_identity(parser, args.installed_uid)
+                from boxmunge.api.frontend import Frontend
+                app = Frontend()
+            else:
+                if os.geteuid() != 0:
+                    parser.error("Host API services must run as root")
+                app = build(paths, plugin=args.installed_plugin, worker=args.app_worker)
+            _serve(app, paths.root, Path("systemd"), args.installed_plugin, activated_fd=3)
+            return
         run_dev(args.root, args.socket, args.plugin,
-                    exit_on_stdin_eof=args.exit_on_stdin_eof)
+                    exit_on_stdin_eof=args.exit_on_stdin_eof, controls=args.dev_controls, dev_apps=args.dev_app)
     except (FixtureError, ServerError, ValueError, OSError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)

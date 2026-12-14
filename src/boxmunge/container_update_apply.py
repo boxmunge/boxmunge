@@ -343,8 +343,15 @@ def render(paths: BoxPaths, target: UpdateTarget) -> None:
 
 def recreate(paths: BoxPaths, target: UpdateTarget) -> None:
     """Recreate the target's containers from its local images. A user
-    project goes through the start checks. Raises ComposeRefused or DockerError."""
+    project goes through the start checks, Caddy through the site files' check
+    (caddy_site_guard.before_start). Raises ComposeRefused or DockerError."""
     if target.is_caddy:
+        # A recreate loads every site file, outside caddy_reload_locked's check.
+        from boxmunge.caddy_site_guard import Unchecked, before_start
+        try:
+            before_start(paths, "Caddy was not updated; the old container keeps running")
+        except Unchecked as e:  # refused: the update is undone, nothing recreated
+            raise ComposeRefused(str(e)) from e
         compose_up_platform(target.project_dir, target.compose_files, target.name, build=False)
     else:
         recreate_project(paths, target.name, target.compose_files, component=COMPONENT)

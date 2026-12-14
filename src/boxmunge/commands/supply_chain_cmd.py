@@ -44,7 +44,7 @@ def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
     now = datetime.now(timezone.utc)
     if project is not None:
         try:
-            validate_project_name(project)
+            validate_project_name(project, paths=paths)
             if not paths.project_manifest(project).exists():
                 print(f"ERROR: project {project!r} is not deployed (no "
                       f"{paths.project_manifest(project)})", file=sys.stderr)

@@ -19,9 +19,13 @@ from contextlib import contextmanager
 from typing import Any
 
 from boxmunge.api.actions._common import PROJECT_PARAM
+from functools import partial
+
+from boxmunge.api.plans import resolve
 from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action, Handler, ParamCheck
+from boxmunge.api.risk import platform_risk
 from boxmunge.api.schema import BOOLEAN, obj
 from boxmunge.commands.security_regression_guard import regression_override
 from boxmunge.paths import BoxPaths
@@ -72,7 +76,8 @@ def regression_allowed(paths: BoxPaths, params: dict[str, Any]) -> Iterator[None
 
 def operate_job(name: str, summary: str, *, params: dict[str, dict[str, Any]],
                 result: dict[str, Any], handler: Handler, cli: str,
-                param_check: ParamCheck | None = None) -> Action:
+                param_check: ParamCheck | None = None,
+                state_check: Callable[[dict[str, Any], BoxPaths], str | None] | None = None) -> Action:
     """An operate action run as a job under the project lock. *params* are
     the properties besides project, all optional. An
     allow_security_regression among them must not be blank; *param_check*
@@ -86,7 +91,10 @@ def operate_job(name: str, summary: str, *, params: dict[str, dict[str, Any]],
         name=name, tier=Tier.OPERATE, summary=summary,
         params=obj({"project": PROJECT, **params}, optional=tuple(params)),
         result=result, handler=handler, locks=("project",), job=True, cli=cli,
+        resolve=partial(resolve, name),
+        risk=platform_risk(name),
         param_check=_first_problem(checks) if checks else None,
+        state_check=state_check,
     )
 
 

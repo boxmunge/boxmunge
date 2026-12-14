@@ -7,8 +7,9 @@
 2. A queued job older than JOB_MAX_QUEUED_AGE is failed `expired`, never
    run (exit 0). Otherwise claim the job durably; a job that is not queued
    is not ours (exit 1).
-3. Open its event log; check the action and parameters still hold on the
-   code installed now.
+3. Open its event log; validate the parameter schema, reauthorize the
+   principal, then run action parameter and state checks on the code
+   installed now.
 4. With fds 1 and 2 captured as log events, wait up to
    JOB_LOCK_WAIT_SECONDS for each lock, then run the handler. A lock held
    for the whole wait fails the job `busy` before any handler code runs.
@@ -36,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from boxmunge.api.admission import read as read_admission
 from boxmunge.api.audit import AuditError, AuditLog, audit_record, redact
 from boxmunge.api.context import ActionContext, HostProbe
 from boxmunge.api.job_capture import (
@@ -46,8 +48,9 @@ from boxmunge.api.job_gate import GateTimeout, job_gate
 from boxmunge.api.job_recovery import advice_text, retry_command
 from boxmunge.api.job_failure import COMPONENT, fail_if_expired
 from boxmunge.api.job_writer import claim, finish, load_for_recovery
+from boxmunge.api.plans import revalidate
 from boxmunge.api.param_tiers import param_tier_refusal
-from boxmunge.api.principal import Principal, Tier, refusal
+from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import validate
@@ -115,6 +118,7 @@ class _Prepared:
     action: Action
     params: dict[str, Any]
     principal: Principal
+    plan: dict[str, Any] | None = None
     after: list[Callable[[], None]] = field(default_factory=list)
     tail: OutputTail = field(default_factory=OutputTail)
     # Set once the handler is called, and once it has returned or raised:
@@ -206,9 +210,8 @@ class _Worker:
             return _failed(ErrorCode.FAILED, f"The job record's params are not JSON ({e}), "
                            f"so nothing was run. Run the call again.")
         violations = validate(action.params, params)
-        problem = None if violations or not action.param_check else action.param_check(params)
-        if violations or problem:
-            why = "; ".join(violations) or problem
+        if violations:
+            why = "; ".join(violations)
             return _failed(ErrorCode.INVALID_PARAMS,
                            f"the job's parameters no longer match {self._name} (boxmunge "
                            f"changed between publish and run): {why}. Nothing was run; "
@@ -220,9 +223,23 @@ class _Worker:
                            f"{', '.join(unknown)}, which the job worker cannot take. Nothing "
                            f"was run. This is a boxmunge bug; please report it.")
         try:
-            principal = _principal(self._record["principal"])
+            if not self._record["principal"].startswith("operator:"):
+                admission = read_admission(self._paths, self._record)
+            if self._record["principal"].startswith("plugin:"):
+                from boxmunge.api.ui_keys import worker_verifier
+                try:
+                    principal, execution, evidence = worker_verifier(self._paths, self._record, admission["plan"], action)
+                except StateError as e:
+                    return _failed(ErrorCode.FORBIDDEN, f"{e} Nothing was run.")
+            else:
+                principal = _principal(self._record["principal"])
         except StateError as e:
             return _failed(ErrorCode.FAILED, f"{e} Nothing was run.")
+        if action.kinds is not None and principal.kind not in action.kinds:
+            return _failed(ErrorCode.FORBIDDEN, "This action requires an approved plugin job. Nothing was run.")
+        if principal.kind is PrincipalKind.PLUGIN:
+            self._audited_params = {**self._audited_params, "_ui_session": evidence["session"],
+                                    "_passkey": evidence["credential"]}
         why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or \
             param_tier_refusal(action, params, principal, frozenset(Tier))
         if why is not None:
@@ -230,7 +247,21 @@ class _Worker:
                            f"{principal.id} may no longer make this {self._name} call "
                            f"(boxmunge changed between publish and run): {why} Nothing "
                            f"was run.")
-        return _Prepared(action, params, principal)
+        # Rebuild and authorize the principal (including the live plugin grant)
+        # before action checks can inspect the target project's state.
+        problem = action.param_check(params) if action.param_check else None
+        if problem is not None:
+            return _failed(ErrorCode.INVALID_PARAMS,
+                           f"the job's parameters no longer match {self._name} (boxmunge "
+                           f"changed between publish and run): {problem}. Nothing was run; "
+                           f"run the call again.")
+        problem = action.state_check(params, self._paths) if action.state_check else None
+        if problem is not None:
+            return _failed(ErrorCode.INVALID_PARAMS, f"{problem} Nothing was run.")
+        plan = admission["plan"] if not self._record["principal"].startswith("operator:") else None
+        if principal.kind is PrincipalKind.PLUGIN:
+            plan = execution
+        return _Prepared(action, params, principal, plan=plan)
 
     def _execute(self, job: _Prepared, events: EventLog) -> _Outcome:
         def on_line(line: str) -> None:
@@ -240,7 +271,7 @@ class _Worker:
         ctx = ActionContext(principal=job.principal, paths=self._paths, host=self._host,
                             result_schemas=self._result_schema_of,
                             emit=lambda event: _emit(events, event),
-                            after_release=job.after.append)
+                            after_release=job.after.append, plan=job.plan, job_id=self._id)
         outcome: _Outcome | None = None
         captured: CaptureResult | None = None
         try:
@@ -289,6 +320,18 @@ class _Worker:
                                f"{project}'s lock could not be taken: {type(e).__name__}: "
                                f"{e}. Nothing was run. Run the same call again: "
                                f"{self._retry_command()}")
+            if job.plan is not None and job.action.resolve is not None:
+                try:
+                    if job.principal.kind is PrincipalKind.PLUGIN:
+                        from boxmunge.api.ui_keys import worker_verifier
+                        worker_verifier(self._paths, self._record,
+                                        read_admission(self._paths, self._record)["plan"], job.action)
+                    revalidate(job.action.name, job.params, self._paths, job.plan,
+                               resolver=job.action.resolve)
+                except ActionError as exc:
+                    return _failed(exc.code, exc.message)
+                except StateError as exc:
+                    return _failed(ErrorCode.FORBIDDEN, str(exc))
             job.started = True
             job.returned = self._handle(job, ctx)
             return job.returned
