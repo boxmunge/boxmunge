@@ -152,3 +152,46 @@ class TestSelfTestNeverDeletesAUserProject:
         from boxmunge.paths import InvalidProjectName, SELF_TEST_PROJECT, validate_project_name
         with pytest.raises(InvalidProjectName, match="reserved"):
             validate_project_name(SELF_TEST_PROJECT)
+
+
+def test_teardown_removes_volumes_and_orphans_through_the_stop_helper(tmp_path, monkeypatch):
+    from boxmunge.commands import self_test_cmd as st
+    calls = []
+
+    def down(project_dir, **kwargs):
+        calls.append((project_dir, kwargs))
+    monkeypatch.setattr(st, "compose_down", down)
+    project_dir = tmp_path / "canary"
+    project_dir.mkdir()
+    st._teardown_canary(project_dir)
+    assert calls == [(project_dir, {"project_name": st.CANARY_PROJECT,
+                                   "remove_volumes": True, "remove_orphans": True})]
+    assert not project_dir.exists()
+
+
+def test_teardown_failure_keeps_project_files_and_returns_a_failed_report(paths, monkeypatch, capsys):
+    from boxmunge.commands import self_test_cmd as st
+    from boxmunge.docker_run import DockerError
+
+    def down(*args, **kwargs):
+        raise DockerError("Guarded Compose down failed; repair compose.yml and retry")
+    monkeypatch.setattr(st, "compose_down", down)
+    monkeypatch.setattr(st, "_step_deploy", lambda *_a: True)
+    for name in ("_step_insert_data", "_step_backup", "_step_wipe", "_step_restore"):
+        monkeypatch.setattr(st, name, lambda *_a: True)
+    state = paths.project_health_state(st.CANARY_PROJECT)
+
+    def restore(*args):
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text("{}")
+        return True
+    monkeypatch.setattr(st, "_step_restore", restore)
+    assert st.run_self_test(paths, as_json=True) == 1
+    # Progress lines precede the JSON report.
+    output = capsys.readouterr().out
+    report = json.loads(output[output.index("{"):])
+    assert report["success"] is False
+    assert report["steps"] == [{"name": "teardown", "passed": False,
+                                "detail": "Guarded Compose down failed; repair compose.yml and retry"}]
+    assert paths.project_dir(st.CANARY_PROJECT).exists()
+    assert not state.exists()

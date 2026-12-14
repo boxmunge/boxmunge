@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from boxmunge import pending_snapshot
 from boxmunge.config import DEFAULTS, ConfigError, load_config
 from boxmunge.health_record import read_health_record
-from boxmunge.docker import DockerError, compose_down
+from boxmunge.docker import DockerError
+from boxmunge.compose_stop import compose_down
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths

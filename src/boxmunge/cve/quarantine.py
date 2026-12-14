@@ -40,7 +40,8 @@ from boxmunge.cve.policy import FindingDisposition
 from boxmunge.cve.security_policy import policy_problem
 from boxmunge import restart_hold
 from boxmunge.compose_guard import compose_up_checked
-from boxmunge.docker import DockerError, caddy_reload, compose_stop
+from boxmunge.docker import DockerError, caddy_reload
+from boxmunge.compose_stop import compose_stop
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.fs_nofollow import mkdir_p_deploy, read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.pause import (

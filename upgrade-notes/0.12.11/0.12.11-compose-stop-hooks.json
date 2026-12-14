@@ -1,0 +1,12 @@
+{
+  "id": "0.12.11-compose-stop-hooks",
+  "scope": "project",
+  "when": "after",
+  "kind": "required",
+  "title": "Platform stops omit Compose lifecycle hooks",
+  "change": "Pause, quarantine, critical health stops, restore, unstage, staging cleanup, project deletion and self-test teardown reset pre_stop and post_start hooks. Move required shutdown work into the container's normal signal handling. If Compose cannot complete a stop, boxmunge attempts a direct container stop and reports an incomplete operation; repair the reported cause and retry.",
+  "verify": "Review compose.yml for pre_stop hooks used for required shutdown work. Confirm that the container handles its normal stop signal correctly, then pause and resume the project.",
+  "files": ["compose.yml"],
+  "superseded_by": null,
+  "refs": []
+}

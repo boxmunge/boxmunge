@@ -8,7 +8,8 @@ from boxmunge.commands import pause_snapshot
 from boxmunge.commands.confirm import confirm
 from boxmunge.commands.unstage_cmd import take_down_with_project
 from boxmunge.data_dirs import ReleaseStateError
-from boxmunge.docker import compose_stop, caddy_reload, DockerError
+from boxmunge.docker import caddy_reload, DockerError
+from boxmunge.compose_stop import compose_stop
 from boxmunge.fileutil import LockError, atomic_write_text, project_lock
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.manifest import load_manifest, ManifestError

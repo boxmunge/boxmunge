@@ -41,7 +41,8 @@ from boxmunge.checked_start import CheckedStart
 from boxmunge.compose_guard import (
     ComposeRefused, check_start, compose_up_canary, compose_up_checked,
 )
-from boxmunge.docker import compose_down, DockerError
+from boxmunge.docker import DockerError
+from boxmunge.compose_stop import compose_down
 from boxmunge.docker_run import docker_env
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import refuse_if_blocked

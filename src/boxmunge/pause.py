@@ -14,7 +14,7 @@ from typing import Any
 
 from boxmunge.fs_nofollow import mkdir_p_deploy, unlink_nofollow
 from boxmunge import restart_hold
-from boxmunge.docker import compose_stop
+from boxmunge.compose_stop import compose_stop
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.paths import BoxPaths
 from boxmunge.state import read_state
