@@ -48,8 +48,9 @@ def _expect(seen: DockerCalls, *, compose_config: int, docker_info: int, other: 
 
 
 @pytest.fixture
-def box(paths):
+def box(paths, tmp_path, monkeypatch):
     """A registered project with two bundles in the inbox."""
+    monkeypatch.setattr("boxmunge.bundle.BUNDLE_SCRATCH", tmp_path)
     paths.config_file.write_text("hostname: t\n")
     add_project("myapp", paths)
     place_bundle(paths, timestamp=V1, files={"VERSION": "v1\n"})
@@ -233,7 +234,11 @@ def test_fleet_containers_is_three_docker_calls_for_any_number_of_projects(
     docs = [{"Id": f"c{n}", "Name": f"/p{n}-web-1", "Image": image,
              "Config": {"Image": "nginx:1", "Labels": {
                  "com.docker.compose.project": f"p{n}",
-                 "com.docker.compose.service": "web"}},
+                 "com.docker.compose.service": "web",
+                 "com.docker.compose.oneoff": "False",
+                 "com.docker.compose.config-hash": "abc",
+                 "com.docker.compose.container-number": "1",
+                 "com.docker.compose.project.working_dir": f"/opt/projects/p{n}"}},
              "State": {"Running": True}, "HostConfig": {}} for n in range(6)]
     calls = []
 

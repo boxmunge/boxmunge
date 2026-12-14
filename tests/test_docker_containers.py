@@ -16,15 +16,22 @@ project_containers = docker_containers.project_containers
 local_image = docker_containers.local_image
 start_states = docker_containers.start_states
 running_without_image = docker_containers.running_without_image
+fleet_containers = docker_containers.fleet_containers
+container_readers = (docker_containers.container_bind_sources, docker_containers.container_mounts,
+                     docker_containers.container_users)
 
 _IMG = "sha256:" + "a" * 64
 
 
 def _container(name, service, *, image=_IMG, running=True, health=None, oneoff=False,
                restart="unless-stopped"):
-    labels = {"com.docker.compose.project": "demo", "com.docker.compose.service": service}
+    labels = {"com.docker.compose.project": "demo", "com.docker.compose.service": service,
+              "com.docker.compose.oneoff": "False", "com.docker.compose.config-hash": "abc",
+              "com.docker.compose.container-number": "1",
+              "com.docker.compose.project.working_dir": "/opt/boxmunge/projects/demo"}
     if oneoff:
         labels["com.docker.compose.oneoff"] = "True"
+        del labels["com.docker.compose.container-number"]
     state = {"Running": running, "ExitCode": 0}
     if health:
         state["Health"] = {"Status": health}
@@ -36,7 +43,7 @@ def _container(name, service, *, image=_IMG, running=True, health=None, oneoff=F
 @pytest.fixture
 def daemon(monkeypatch):
     """Answers docker ps / container inspect / image inspect from a dict."""
-    state = {"containers": [], "images": {_IMG: ["busybox@sha256:" + "b" * 64]}, "calls": []}
+    state = {"containers": [], "images": {_IMG: ["busybox@sha256:" + "b" * 64]}, "calls": [], "image_labels": {}}
 
     def run(cmd, capture=False, check=True, **kwargs):
         state["calls"].append(cmd)
@@ -47,7 +54,8 @@ def daemon(monkeypatch):
             out.stdout = json.dumps(state["containers"])
         else:
             # As the CLI does: what it found on stdout, an error per missing ID.
-            out.stdout = json.dumps([{"Id": i, "RepoDigests": d}
+            out.stdout = json.dumps([{"Id": i, "RepoDigests": d,
+                                      "Config": {"Labels": state["image_labels"].get(i)}}
                                      for i, d in state["images"].items() if i in cmd])
             missing = [i for i in cmd[3:] if i not in state["images"]]
             out.stderr = "".join(f"Error response from daemon: No such image: {i}\n"
@@ -315,7 +323,7 @@ def test_writable_binds_held_does_not_list_again_for_an_unknown_state(daemon):
     daemon["containers"] = [_with_mounts("demo-web-1", "web", "zombie", [])]
     with pytest.raises(DockerError, match="state 'zombie'"):
         writable_binds_held("demo")
-    assert len(daemon["calls"]) == 2
+    assert len(daemon["calls"]) == 3
 
 
 def test_writable_binds_held_does_not_list_again_after_a_timeout(daemon, monkeypatch):
@@ -349,3 +357,126 @@ def test_writable_binds_held_fails_naming_both_attempts(daemon, monkeypatch):
     _inspect_fails(daemon, monkeypatch, times=2)
     with pytest.raises(DockerError, match="failed twice.*removed between its listing"):
         writable_binds_held("demo")
+
+
+@pytest.mark.parametrize("label", ["oneoff", "config-hash", "container-number", "project.working_dir"])
+def test_containers_without_compose_creation_metadata_are_not_members(daemon, label):
+    doc = _container("plain", "web")
+    del doc["Config"]["Labels"]["com.docker.compose." + label]
+    daemon["containers"] = [doc]
+    assert project_containers("demo") == []
+    assert running_without_image("demo") == {}
+    assert start_states("demo") == {}
+    assert writable_binds_held("demo") == []
+
+
+@pytest.mark.parametrize("label", ["config-hash", "oneoff", "container-number", "project.working_dir", "custom"])
+def test_images_leave_container_creation_labels_to_compose(daemon, label):
+    daemon["containers"] = [_container("demo-web-1", "web")]
+    daemon["image_labels"][_IMG] = {"com.docker.compose." + label: "demo"}
+    for listing in (project_containers, running_without_image, start_states, writable_binds_held):
+        with pytest.raises(DockerError, match="Remove these labels"):
+            listing("demo")
+
+
+@pytest.mark.parametrize("reader", [local_image, docker_containers.image_facts])
+def test_local_images_with_compose_labels_are_refused_before_use(monkeypatch, reader):
+    out = json.dumps([{"Id": _IMG, "Config": {"Labels": {"com.docker.compose.config-hash": "abc"}}}])
+    monkeypatch.setattr(docker_containers, "_run", lambda cmd, **k: _completed(0, out))
+    with pytest.raises(DockerError, match="defines reserved Compose container labels"):
+        reader("example/web:1")
+
+
+def test_fleet_membership_drops_containers_without_creation_metadata(daemon):
+    plain = _container("plain", "web")
+    del plain["Config"]["Labels"]["com.docker.compose.config-hash"]
+    daemon["containers"] = [_container("demo-web-1", "web"), plain]
+    assert [c.name for c in fleet_containers().of("demo")] == ["demo-web-1"]
+    assert len(daemon["calls"]) == 3
+
+
+def test_fleet_image_label_refusal_is_limited_to_its_project(daemon):
+    other = _container("other-web-1", "web", image=_GONE)
+    other["Config"]["Labels"]["com.docker.compose.project"] = "other"
+    daemon["containers"] = [_container("demo-web-1", "web"), other]
+    daemon["images"][_GONE] = []
+    daemon["image_labels"][_IMG] = {"com.docker.compose.config-hash": "abc"}
+    fleet = fleet_containers()
+    assert [c.name for c in fleet.of("other")] == ["other-web-1"]
+    with pytest.raises(DockerError, match="Remove these labels"):
+        fleet.of("demo")
+    assert len(daemon["calls"]) == 3
+
+
+@pytest.mark.parametrize("reader", container_readers)
+def test_container_mount_and_user_readers_require_creation_metadata(daemon, reader):
+    plain = _container("plain", "web")
+    del plain["Config"]["Labels"]["com.docker.compose.config-hash"]
+    daemon["containers"] = [plain]
+    assert not reader("demo")
+
+
+@pytest.mark.parametrize("reader", container_readers)
+def test_container_mount_and_user_readers_refuse_image_compose_labels(daemon, reader):
+    daemon["containers"] = [_container("demo-web-1", "web")]
+    daemon["image_labels"][_IMG] = {"com.docker.compose.config-hash": "abc"}
+    with pytest.raises(DockerError, match="Remove these labels"):
+        reader("demo")
+
+
+def test_supply_chain_pull_refuses_image_compose_labels(monkeypatch):
+    from boxmunge.supply_chain.gate import PullError, pull_by_digest
+
+    image = {"Id": _IMG, "Config": {"Labels": {"com.docker.compose.oneoff": "False"}}}
+    monkeypatch.setattr("boxmunge.docker_run.run", lambda cmd, **kw: _completed(0))
+    monkeypatch.setattr(docker_containers, "local_image", local_image)
+    monkeypatch.setattr(docker_containers, "_run", lambda cmd, **kw: _completed(
+        0, json.dumps([image])))
+    with pytest.raises(PullError, match="Remove these labels"):
+        pull_by_digest("registry.example.test/web@sha256:" + "b" * 64)
+
+
+def test_compose_build_labels_do_not_replace_container_creation_metadata(daemon):
+    daemon["image_labels"][_IMG] = {
+        "com.docker.compose.project": "build-project",
+        "com.docker.compose.service": "build-service",
+        "com.docker.compose.version": "2.40.3"}
+    daemon["containers"] = [_container("demo-web-1", "web")]
+    assert [c.name for c in project_containers("demo")] == ["demo-web-1"]
+    del daemon["containers"][0]["Config"]["Labels"]["com.docker.compose.config-hash"]
+    assert project_containers("demo") == []
+
+
+@pytest.mark.parametrize("reader", [local_image, docker_containers.image_facts])
+def test_compose_build_labels_are_accepted_on_images(monkeypatch, reader):
+    labels = {"com.docker.compose.project": "demo", "com.docker.compose.service": "web",
+              "com.docker.compose.version": "2.40.3"}
+    out = json.dumps([{"Id": _IMG, "Config": {"Labels": labels}}])
+    monkeypatch.setattr(docker_containers, "_run", lambda cmd, **k: _completed(0, out))
+    assert reader("example/web:1").image_id == _IMG
+
+
+def test_live_oneoffs_have_no_container_number_and_still_hold_their_mounts(daemon):
+    oneoff = _with_mounts("demo-web-run-1", "web", "running", [_bind("/p/tools")])
+    labels = oneoff["Config"]["Labels"]
+    labels["com.docker.compose.oneoff"] = "True"
+    del labels["com.docker.compose.container-number"]
+    daemon["containers"] = [oneoff]
+    assert project_containers("demo")[0].oneoff
+    assert writable_binds_held("demo") == [
+        docker_containers.HeldBind("web", "demo-web-run-1", "/p/tools")]
+
+
+@pytest.mark.parametrize("reader", [start_states, *container_readers])
+def test_container_reads_refuse_when_image_labels_cannot_be_checked(daemon, reader):
+    daemon["containers"] = [_gone("demo-web-1", "web")]
+    with pytest.raises(DockerError, match=r"image labels cannot be checked.*docker rm -f demo-web-1"):
+        reader("demo")
+
+
+@pytest.mark.parametrize("labels", [["unreadable"], "unreadable"])
+def test_image_labels_must_be_a_mapping(monkeypatch, labels):
+    out = json.dumps([{"Id": _IMG, "Config": {"Labels": labels}}])
+    monkeypatch.setattr(docker_containers, "_run", lambda cmd, **k: _completed(0, out))
+    with pytest.raises(DockerError, match="Config.Labels is not an object; rebuild the image"):
+        local_image("example/web:1")

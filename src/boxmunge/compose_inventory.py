@@ -1,29 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Which containers of which Compose projects are running, from one `docker ps`.
+"""Running Compose services, with container and image label checks.
 
-`docker ps` without `-a` lists the containers Docker reports running (paused
-and restarting ones included, as `State.Running` does), and its `.Label`
-template field reads Compose's project, service and one-off labels directly.
-So the running containers of every project on the box are one CLI call, with
-no inspect and no compose file to parse. The periodic checks (check-all,
-health, the console) ask once and look each project up in the answer.
-
-This says nothing about the images the containers run: a start, which must
-know whether an image has gone from the store, asks docker_containers.
+One listing, one batched container inspect and one batched image inspect serve
+an entire tick. Images must leave container creation labels to Compose.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from boxmunge import docker_containers
+from boxmunge.compose_labels import IDENTITY_LABELS, has_identity, refuse_image_labels
 from boxmunge.docker import (
-    COMPOSE_ONEOFF_LABEL, COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL, compose_project_filter,
+    COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL, compose_project_filter,
 )
 from boxmunge.docker_run import DEFAULT_TIMEOUT, DockerError, run as _run
 
-_LABELS = (COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL, COMPOSE_ONEOFF_LABEL)
-# Without --no-trunc, .Names is the container's own name, never its legacy link aliases.
-FORMAT = "\t".join(["{{.Names}}", *(f'{{{{.Label "{label}"}}}}' for label in _LABELS)])
+_LABELS = IDENTITY_LABELS
+# Inspect by container ID; a container name may be reused after the listing.
+FORMAT = "\t".join(["{{.ID}}", *(f'{{{{.Label "{label}"}}}}' for label in _LABELS)])
 
 
 @dataclass(frozen=True)
@@ -58,7 +53,25 @@ def running_inventory(project: str | None = None, *,
     scope = (compose_project_filter(project) if project is not None
              else ["--filter", f"label={COMPOSE_PROJECT_LABEL}"])
     listed = _run(["docker", "ps", *scope, "--format", FORMAT], capture=True, timeout=timeout)
-    return parse(listed.stdout)
+    rows = parse(listed.stdout)
+    ids = [name for services in rows.by_project.values() for names in services.values()
+           for name in names]
+    docs = docker_containers._compose_docs(ids, project_name=project, timeout=timeout)
+    images = docker_containers._local_images(docs, timeout=timeout)
+    checked = parse("\n".join("\t".join([
+        docker_containers._name(doc),
+        *(doc["Config"]["Labels"].get(label, "") for label in _LABELS)]) for doc in docs))
+    unreadable = dict(rows.unreadable)
+    unreadable.update(checked.unreadable)
+    for doc in docs:
+        project_name = doc["Config"]["Labels"][COMPOSE_PROJECT_LABEL]
+        try:
+            if doc["Image"] not in images:
+                raise docker_containers._image_gone(project_name, [doc])
+            refuse_image_labels(images[doc["Image"]], doc["Image"])
+        except DockerError as e:
+            unreadable[project_name] = str(e)
+    return RunningInventory(checked.by_project, unreadable)
 
 
 def parse(stdout: str) -> RunningInventory:
@@ -72,7 +85,9 @@ def parse(stdout: str) -> RunningInventory:
         if len(fields) != 1 + len(_LABELS):
             raise DockerError(f"docker ps returned a line that is not {1 + len(_LABELS)} "
                               f"tab-separated fields: {line!r}")
-        name, project, service, oneoff = fields
+        name, project, service, oneoff, *_ = fields
+        if not has_identity(dict(zip(_LABELS, fields[1:], strict=True))):
+            continue
         if not service:
             unreadable[project] = (
                 f"container {name} carries the compose project label but no "

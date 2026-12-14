@@ -30,10 +30,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from boxmunge.compose_labels import has_identity, refuse_image_labels
 from boxmunge.docker import (
     COMPOSE_ONEOFF_LABEL as _ONEOFF_LABEL, COMPOSE_PROJECT_LABEL, compose_project_filter,
 )
-from boxmunge.docker_run import DockerError, run as _run
+from boxmunge.docker_run import DEFAULT_TIMEOUT, DockerError, run as _run
 from boxmunge.redeploy_hint import redeploy_either
 
 _SERVICE_LABEL = "com.docker.compose.service"
@@ -94,8 +95,8 @@ def _exact_ref(image_id: str, repo_digests: tuple[str, ...]) -> str:
     return repo_digests[0] if repo_digests else image_id
 
 
-def _inspect(cmd: list[str]) -> list[dict[str, Any]]:
-    return _documents(cmd, _run(cmd, capture=True).stdout)
+def _inspect(cmd: list[str], *, timeout: int = DEFAULT_TIMEOUT) -> list[dict[str, Any]]:
+    return _documents(cmd, _run(cmd, capture=True, timeout=timeout).stdout)
 
 
 def _documents(cmd: list[str], out: str) -> list[dict[str, Any]]:
@@ -127,6 +128,7 @@ def _service(doc: dict[str, Any]) -> str:
 
 def _container(doc: dict[str, Any], images: dict[str, dict[str, Any]]) -> ProjectContainer:
     name = _name(doc)
+    refuse_image_labels(images[doc["Image"]], doc["Image"])
     labels = (doc.get("Config") or {}).get("Labels") or {}
     service = _service(doc)
     image_id = doc["Image"]  # checked by _container_docs
@@ -168,11 +170,11 @@ def _container_docs(project_name: str) -> list[dict[str, Any]]:
          "--format", "{{.ID}}"],
         capture=True,
     )
-    return _checked_docs(listed.stdout.split())
+    return _compose_docs(listed.stdout.split(), project_name=project_name)
 
 
-def _checked_docs(ids: list[str]) -> list[dict[str, Any]]:
-    docs = _inspect(["docker", "container", "inspect", *ids]) if ids else []
+def _checked_docs(ids: list[str], *, timeout: int = DEFAULT_TIMEOUT) -> list[dict[str, Any]]:
+    docs = _inspect(["docker", "container", "inspect", *ids], timeout=timeout) if ids else []
     for doc in docs:
         image_id = doc.get("Image")
         if not isinstance(image_id, str) or not image_id.startswith("sha256:"):
@@ -181,7 +183,28 @@ def _checked_docs(ids: list[str]) -> list[dict[str, Any]]:
     return docs
 
 
-def _local_images(docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _compose_docs(ids: list[str], *, project_name: str | None = None,
+                  timeout: int = DEFAULT_TIMEOUT) -> list[dict[str, Any]]:
+    docs = _checked_docs(ids, timeout=timeout)
+    return [doc for doc in docs
+            if has_identity((doc.get("Config") or {}).get("Labels") or {})
+            and (project_name is None or
+                 doc["Config"]["Labels"][COMPOSE_PROJECT_LABEL] == project_name)]
+
+
+def _project_docs(project_name: str) -> list[dict[str, Any]]:
+    docs = _container_docs(project_name)
+    images = _local_images(docs)
+    missing = [doc for doc in docs if doc["Image"] not in images]
+    if missing:
+        raise _image_gone(project_name, missing)
+    for image_id, image in images.items():
+        refuse_image_labels(image, image_id)
+    return docs
+
+
+def _local_images(docs: list[dict[str, Any]], *,
+                  timeout: int = DEFAULT_TIMEOUT) -> dict[str, dict[str, Any]]:
     """{image ID: its inspect document} for the images the containers were
     created from that the local image store still has (see the module
     docstring for one that it does not). Raises DockerError for any other
@@ -190,7 +213,7 @@ def _local_images(docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     if not image_ids:
         return {}
     cmd = ["docker", "image", "inspect", *image_ids]
-    result = _run(cmd, capture=True, check=False)
+    result = _run(cmd, capture=True, check=False, timeout=timeout)
     lines = [e.strip() for e in (result.stderr or "").splitlines() if e.strip()]
     errors = [e for e in lines if "no such image" not in e.lower()]
     if result.returncode != 0 and errors:
@@ -214,10 +237,10 @@ def _image_gone(project_name: str, docs: list[dict[str, Any]]) -> DockerError:
     return DockerError(
         f"the local image store no longer has the image these containers of {project_name} "
         f"were created from: {named}. A build replaced the image their name points at "
-        f"while they kept running. The project's next start recreates a running one from "
-        f"the deployed image: {redeploy_either(project_name)}, or stage for its staged "
-        f"copy. "
-        f"A stopped one must be removed first (docker rm, as the operator).")
+        f"while they kept running. Their image labels cannot be checked. Restore the "
+        f"original image by digest, or remove these containers "
+        f"(`docker rm -f {' '.join(_name(d) for d in docs)}`) and then run "
+        f"{redeploy_either(project_name)}, or stage for its staged copy.")
 
 
 def project_containers(project_name: str) -> list[ProjectContainer]:
@@ -258,7 +281,7 @@ def fleet_containers() -> FleetContainers:
     Docker cannot be asked."""
     listed = _run(["docker", "ps", "-a", "--no-trunc", "--filter", f"label={COMPOSE_PROJECT_LABEL}",
                    "--format", "{{.ID}}"], capture=True)
-    docs = _checked_docs(listed.stdout.split())
+    docs = _compose_docs(listed.stdout.split())
     images = _local_images(docs)
     grouped: dict[str, list[dict[str, Any]]] = {}
     for doc in docs:
@@ -270,6 +293,13 @@ def fleet_containers() -> FleetContainers:
     by_project: dict[str, tuple[ProjectContainer, ...]] = {}
     gone: dict[str, DockerError] = {}
     for project, group in grouped.items():
+        try:
+            for doc in group:
+                if doc["Image"] in images:
+                    refuse_image_labels(images[doc["Image"]], doc["Image"])
+        except DockerError as e:
+            gone[project] = e
+            continue
         missing = [d for d in group if d["Image"] not in images]
         if missing:
             gone[project] = _image_gone(project, missing)
@@ -285,6 +315,8 @@ def running_without_image(project_name: str) -> dict[str, list[str]]:
     them (compose_guard). Raises DockerError when Docker cannot be asked."""
     docs = _container_docs(project_name)
     images = _local_images(docs)
+    for image_id, image in images.items():
+        refuse_image_labels(image, image_id)
     out: dict[str, list[str]] = {}
     for doc in docs:
         labels = (doc.get("Config") or {}).get("Labels") or {}
@@ -318,13 +350,8 @@ def start_states(project_name: str) -> dict[str, StartState]:
     """Each container of the compose project (running or not) -> its service,
     whether it runs and when it last started. Raises DockerError when
     Docker cannot be asked."""
-    listed = _run(["docker", "ps", "-a", "--no-trunc", *compose_project_filter(project_name),
-                   "--format", "{{.ID}}"], capture=True)
-    ids = listed.stdout.split()
-    if not ids:
-        return {}
     out = {}
-    for doc in _inspect(["docker", "container", "inspect", *ids]):
+    for doc in _project_docs(project_name):
         state = doc.get("State") or {}
         labels = (doc.get("Config") or {}).get("Labels") or {}
         out[str(doc.get("Name", "")).lstrip("/")] = StartState(
@@ -362,6 +389,7 @@ def local_image(ref: str) -> LocalImage | None:
         raise DockerError(f"docker image inspect {ref} returned unexpected output: {e}") from e
     if not isinstance(image_id, str) or not image_id.startswith("sha256:"):
         raise DockerError(f"docker image inspect {ref} reports image ID {image_id!r}")
+    refuse_image_labels(doc, ref)
     return LocalImage(image_id=image_id, repo_digests=tuple(digests))
 
 
@@ -375,16 +403,8 @@ def container_bind_sources(project_name: str) -> list[tuple[str, bool]]:
     """(host source, read-write) of every bind mount of the project's
     containers, which is what a recreate or `docker compose start` mounts
     again. Raises DockerError when Docker cannot be asked."""
-    listed = _run(
-        ["docker", "ps", "-a", "--no-trunc", *compose_project_filter(project_name),
-         "--format", "{{.ID}}"],
-        capture=True,
-    )
-    ids = listed.stdout.split()
-    if not ids:
-        return []
     sources = []
-    for doc in _inspect(["docker", "container", "inspect", *ids]):
+    for doc in _project_docs(project_name):
         for mount in doc.get("Mounts") or []:
             if isinstance(mount, dict) and mount.get("Type") == "bind":
                 source = mount.get("Source")
@@ -433,13 +453,8 @@ def writable_binds_held(project_name: str) -> list[HeldBind]:
 
 
 def _writable_binds(project_name: str) -> list[HeldBind]:
-    listed = _run(["docker", "ps", "-a", "--no-trunc", *compose_project_filter(project_name),
-                   "--format", "{{.ID}}"], capture=True)
-    ids = listed.stdout.split()
-    if not ids:
-        return []
     held = []
-    for doc in _inspect(["docker", "container", "inspect", *ids]):
+    for doc in _project_docs(project_name):
         status = (doc.get("State") or {}).get("Status")
         if status in _IDLE_STATES:
             continue
@@ -460,13 +475,8 @@ def container_mounts(project_name: str) -> list[tuple[str, str, dict[str, Any]]]
     """(container name, compose service, Mounts entry) for every mount of
     every container `up` manages in the compose project, stopped ones
     included (`compose run` one-offs are not the service's)."""
-    listed = _run(["docker", "ps", "-a", "--no-trunc", *compose_project_filter(project_name),
-                   "--format", "{{.ID}}"], capture=True)
-    ids = listed.stdout.split()
-    if not ids:
-        return []
     out = []
-    for doc in _inspect(["docker", "container", "inspect", *ids]):
+    for doc in _project_docs(project_name):
         labels = (doc.get("Config") or {}).get("Labels") or {}
         if str(labels.get(_ONEOFF_LABEL, "")).lower() == "true":
             continue
@@ -506,6 +516,7 @@ def image_facts(ref: str) -> ImageFacts:
     image_id = doc.get("Id")
     if not isinstance(image_id, str) or not image_id.startswith("sha256:"):
         raise DockerError(f"docker image inspect {ref} reports image ID {image_id!r}")
+    refuse_image_labels(doc, ref)
     config = doc.get("Config") or {}
     user = config.get("User") or ""
     volumes = config.get("Volumes") or {}
@@ -519,11 +530,8 @@ def container_users(project_name: str) -> dict[str, str]:
     """{service: Config.User} of the compose project's containers, `run`
     one-offs excluded ('' is the image's default user). Replicas share
     their service's config, so the first one found speaks for it."""
-    listed = _run(["docker", "ps", "-a", "--no-trunc", *compose_project_filter(project_name),
-                   "--format", "{{.ID}}"], capture=True)
-    ids = listed.stdout.split()
     users: dict[str, str] = {}
-    for doc in _inspect(["docker", "container", "inspect", *ids]) if ids else []:
+    for doc in _project_docs(project_name):
         config = doc.get("Config") or {}
         labels = config.get("Labels") or {}
         if str(labels.get(_ONEOFF_LABEL, "")).lower() == "true":
