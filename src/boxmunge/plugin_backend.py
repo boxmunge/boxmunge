@@ -18,6 +18,7 @@ from boxmunge.fileutil import durable_unlink
 from boxmunge.fs_tree import rmtree_beneath
 from boxmunge import plugin_ownership as ownership
 from boxmunge import plugin_storage as storage
+from boxmunge import plugin_removal
 from boxmunge.fileutil import durable_rename_dir, registry_lock
 from boxmunge.domain_index import collect, lookup, unreadable_projects
 from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
@@ -362,6 +363,14 @@ class DockerPluginBackend:
     def remove(self, name, entry, entries, *, purge=False, before_retire=None):
         runtime = ownership.runtime(self.paths, name)
         project = self.paths.project_dir(name)
+        done = plugin_removal.completed(self.paths, name, entry)
+        if done:
+            if purge and not done['purged'] and 'data_limit_bytes' in entry:
+                plugin_removal.purge_data(name, entry)
+                plugin_removal.record(self.paths, name, entry, True)
+            if os.path.lexists(ownership.marker(self.paths, name)):
+                durable_unlink(ownership.marker(self.paths, name))
+            return
         try:
             if os.path.lexists(project):
                 ownership.require(self.paths, name)
@@ -398,8 +407,9 @@ class DockerPluginBackend:
                 print(f"WARNING: {project} is on another filesystem and was left in place for inspection.")
         if name in load_registered_projects(self.paths):
             remove_project(name, self.paths)
-        durable_unlink(ownership.marker(self.paths, name))
         if purge and "data_limit_bytes" in entry:
-            storage.purge(name, entry)
+            plugin_removal.purge_data(name, entry)
         # Fully removed: its host is free again, so drop its held (503) site.
         ingress(self.paths, self.auth_host, {n: e for n, e in entries.items() if n != name}, token)
+        plugin_removal.record(self.paths, name, entry, purge)
+        durable_unlink(ownership.marker(self.paths, name))

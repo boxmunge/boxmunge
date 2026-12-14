@@ -101,11 +101,13 @@ def test_prunes_only_images_before_previous(paths, monkeypatch):
             return SimpleNamespace(stdout='\n'.join(f'{image} boxmunge-plugin/dashboard:{image[7:19]}' for image in (OLD, NEW, old)), returncode=0)
         return SimpleNamespace(stdout='', returncode=0)
     monkeypatch.setattr(images, 'run', docker)
+    for image in (OLD, NEW, old):
+        images.record_image(paths, 'dashboard', image)
     current = release(NEW)
     current['previous'] = release(OLD)
     images.prune_images(paths, 'dashboard', current)
     removes = [a for a in calls if 'rm' in a]
-    assert len(removes) == 3
+    assert len(removes) == 2
     assert any(a[-1] == old for a in removes)
     assert not any(a[-1] in (NEW, OLD) for a in removes)
 
@@ -256,7 +258,7 @@ def test_spool_permissions_enforced_for_deploy_uid(paths):
         os.close(results)
 
 
-def test_remove_includes_root_pins_even_without_discovery_labels(paths, monkeypatch):
+def test_remove_keeps_unrecorded_root_pins_without_discovery(paths, monkeypatch):
     from boxmunge import plugin_images as images
     from tests.test_plugin_redeploy import release
     calls = []
@@ -267,8 +269,7 @@ def test_remove_includes_root_pins_even_without_discovery_labels(paths, monkeypa
     record = release(NEW)
     record['previous'] = release(OLD)
     images.prune_images(paths, 'dashboard', record, remove=True)
-    assert any(a[-1] == NEW and 'rm' in a for a in calls)
-    assert any(a[-1] == OLD and 'rm' in a for a in calls)
+    assert not any(a[-1] in (NEW, OLD) and 'rm' in a for a in calls)
     assert any(a[1:3] == ['buildx', 'rm'] for a in calls)
 
 

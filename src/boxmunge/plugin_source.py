@@ -391,7 +391,10 @@ def _build(paths, name, tree, manifest, *, resources=None):
     resources = resources or ImageResources(run)
     try:
         with resources.on_failure():
-            return _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources)
+            image = _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources)
+            from boxmunge.plugin_images import record_image
+            record_image(paths, name, image)
+            return image
     finally:
         unlink_nofollow(iidfile, missing_ok=True)
 

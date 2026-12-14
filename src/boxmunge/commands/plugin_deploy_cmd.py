@@ -7,6 +7,7 @@ import time
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import BoxPaths, validate_project_name
 from boxmunge.plugin_spool import Spool
+from boxmunge.state import StateError
 
 
 def cmd_plugin_deploy(args):
@@ -25,7 +26,13 @@ def cmd_plugin_status(args):
         result = Spool(BoxPaths()).last_result(name)
         suffix = f" (follow-up {result['id']} to {result['follow_up_to']})" if result and result.get('follow_up_to') else ''
         print(f"{name}: {result['status']}: {result['reason']}{suffix}" if result else f'{name}: no request result yet.')
-    except (OSError, ValueError) as exc:
+        from boxmunge import plugin_redeploy as runner
+        if not runner.SCAN_IMPLEMENTED and (not result or runner.SCAN_NOTICE not in result['reason']):
+            from boxmunge.plugin_store import installed
+            entry = installed(BoxPaths()).get(name)
+            if entry and (entry.release or {}).get('kind') == 'source':
+                print(runner.SCAN_NOTICE)
+    except (OSError, ValueError, StateError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         sys.exit(1)
 
@@ -46,7 +53,7 @@ def _command(command, args, action):
         spool.submit(request)
         print(f"Queued {action} for {name} ({request['id']}); waiting up to 15 minutes.", flush=True)
         status = wait_result(spool, request['id'])
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, StateError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         sys.exit(1)
     sys.exit(0 if status == 'deployed' else 1)

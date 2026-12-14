@@ -5041,12 +5041,21 @@ Commands wait up to 15 minutes and print the final result. After 30 seconds with
 runner response they suggest `systemctl status boxmunge-plugin-runner.path`.
 The root service processes one request at a time, builds outside registration locks,
 checks the scan gate before changing images, and retains the current and previous image.
-The scan gate currently permits images; supply-chain enforcement plugs into that gate.
+Source-built plugin images are not CVE-scanned or quarantined in this release.
+Redeploy results and `plugin-status` say:
+`this image was not scanned for known vulnerabilities (scanning arrives in a later release)`.
+While any source plugin is installed, health reports `plugin-scan` WARN.
+Remedy: none yet; track the release notes. The later scanning package wires the scan
+function and enables `SCAN_IMPLEMENTED` before enforcing image admission.
 An interrupted swap is reconciled before another request. A failed start restores the
 previous image if it is present and its scan permits it; otherwise the host stays at 503.
 `plugin remove` also removes source image anchors, tags, images, build cache and pending
 requests. Images in use are reported and retained. A project image's plugin label
-alone never makes it eligible for cleanup. If Docker cannot be reached during removal,
+alone never makes it eligible for cleanup. Cleanup removes only exactly-named, unused images that the runner recorded.
+The root-only image ledger records image IDs and content tags after a build; exact
+Docker tag/container discovery cross-checks that ledger. A matching name alone
+confers no cleanup authority, and older unrecorded images remain for root to inspect.
+If Docker cannot be reached during removal,
 root keeps the registration and can retry. The existing data-volume retention and
 `--purge` behavior still applies.
 
@@ -5058,7 +5067,12 @@ into a root-owned 0700 `.rejected-<hex>` sibling directory without following lin
 It logs the location for root to inspect. The runner quarantines malformed directory
 requests without recursively deleting their contents. It expires up to 4096 result,
 progress and index entries older than 30 days at each start; status reads only the
-plugin's latest-result index.
+plugin's latest-result index. Each drain claims at most 64 entries and leaves the rest
+queued for the path unit to retrigger. Malformed names produce one event-log summary
+with a count per drain. Keep the last 50 results and at most 50 progress entries per
+plugin, and at most 512 result, progress and latest-index files overall; completing a
+request deletes its progress file. Count retention can remove an older result before
+30 days.
 
 Builds hold neither upgrade nor registration locks. The short swap/restore section
 takes `upgrade.lock` nonblocking, then plugins and project locks. If an upgrade holds
@@ -5086,6 +5100,19 @@ path with queued requests, and WARN for swap/cleanup records or claims stale bey
 sudo systemctl reset-failed boxmunge-plugin-runner.path boxmunge-plugin-runner.service && sudo systemctl start boxmunge-plugin-runner.path && sudo systemctl start boxmunge-plugin-runner.service
 ```
 
-Cancellation takes the runner lock with a ten-second bound before claiming requests,
-records each cancellation in the existing event log, and reports an unusable spool
-as a retryable removal error.
+Removal takes the runner lock before the upgrade, plugins and project locks, before
+reading registrations or changing phase. It waits at most 120 seconds, then refuses
+with `the plugin runner is busy with <plugin>; retry in a few minutes`, leaving the
+registration untouched. Cancellation reuses that held lock. The runner releases its
+lock between requests and during reconciliation backoffs. A failed removal keeps its
+removing revision; root's completion receipt permits a retry even after Compose is
+down, files have retired or the ownership marker is gone. An unusable spool remains
+a retryable removal error, and every cancellation is recorded.
+
+At startup the runner removes only root-owned fetch/snapshot directories with exact
+generated names older than one hour, without following links. It takes the source
+build lock for that sweep and defers it while another build is active. The service
+uses `NoNewPrivileges`, `PrivateTmp`, `ProtectHome`, `ProtectKernelTunables`,
+`ProtectControlGroups`, `RestrictSUIDSGID` and `LockPersonality`. It does not use
+`ProtectSystem=strict`; Docker and source builds still need their existing filesystem
+access.

@@ -276,7 +276,10 @@ def test_spool_refuses_untrusted_files_and_writes_result(paths, kind):
     assert list(spool.claims()) == []
     assert not target.exists() and not target.is_symlink()
     results = list(spool.results.glob('*.result.json'))
-    assert len(results) == 1 and json.loads(results[0].read_text())['status'] == 'refused'
+    if kind == 'bad-name':
+        assert not results and spool.malformed_count == 1
+    else:
+        assert len(results) == 1 and json.loads(results[0].read_text())['status'] == 'refused'
 
 
 @pytest.mark.parametrize('field,value', [('nonce', 'z'*32), ('nonce', 'f'*31), ('nonce', 42), ('manifest_host', '../x')])

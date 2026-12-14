@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Requests cross into root-held processing before they are read."""
 import fcntl
-import hashlib
 import json
 import os
 import secrets
 import stat
 import sys
 import time
+from itertools import islice
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,6 +52,8 @@ class Spool:
         self.paths, self.owner, self.on_result = paths, owner, on_result
         self.group = group if group is not None else (self._deploy_gid() if owner == 0 else os.getegid())
         self.deferred = set()
+        self.claimed_count = 0
+        self.malformed_count = 0
         self.base = paths.plugin_requests
         self.queue = self.base / 'queue'
         self.results = self.base / 'results'
@@ -166,6 +168,11 @@ class Spool:
                 from boxmunge.paths import validate_project_name
                 validate_project_name(plugin)
                 write_at(directory, plugin + '.latest.json', json.dumps({'id': request_id}).encode(), mode=0o640, owner=(self.owner, self.group))
+            try:
+                os.unlink(request_id + '.progress.json', dir_fd=directory)
+            except FileNotFoundError:
+                pass
+            self._trim(directory)
         if notify and self.on_result:
             self.on_result(result)
 
@@ -190,14 +197,22 @@ class Spool:
             rename_noreplace(directory, name, name + '-' + secrets.token_hex(16), dest_dir_fd=rejected)
             sync_dir(rejected)
 
-    def claims(self, names=None):
+    def claims(self, names=None, *, limit=64):
         """Yield (id, request, file uid); malformed entries get a refusal result."""
         from boxmunge.plugin_redeploy import parse_request
         with self.directory(self.base, 0o755), self.directory(self.queue, 0o1730) as queue, self.directory(self.processing, 0o700) as held:
-            for name in sorted(os.listdir(queue) if names is None else names):
+            if names is None:
+                with os.scandir(queue) as entries:
+                    selected = [entry.name for entry in islice(entries, limit)]
+            else:
+                selected = list(islice(names, limit))
+            for name in sorted(selected):
+                self.claimed_count += 1
                 request_id = name[:-5] if len(name) == 21 and name.endswith('.json') else ''
                 if len(request_id) != 16 or any(c not in '0123456789abcdef' for c in request_id):
-                    request_id = hashlib.sha256(name.encode()).hexdigest()[:16]
+                    self.malformed_count += 1
+                    self._discard(queue, name)
+                    continue
                 claimed = request_id + '.json'
                 try:
                     rename_noreplace(queue, name, claimed, dest_dir_fd=held)
@@ -235,18 +250,33 @@ class Spool:
                     if request_id not in self.deferred and (completed or self.result(request_id) is not None):
                         self._discard(held, claimed)
 
-    def progress(self, request_id, stage=None):
+    def progress(self, request_id, stage=None, *, plugin=None):
         from boxmunge.plugin_redeploy import valid_id
         valid_id(request_id)
         with self.directory(self.results, 0o750) as directory:
             name = request_id + '.progress.json'
             if stage is not None:
-                write_at(directory, name, json.dumps(stage).encode(), mode=0o640, owner=(self.owner, self.group))
+                value = {'stage': stage, 'plugin': plugin} if plugin else stage
+                write_at(directory, name, json.dumps(value).encode(), mode=0o640, owner=(self.owner, self.group))
+                self._trim(directory)
                 return stage
             try:
-                return json.loads(read_bytes_nofollow(Path(name), limit=4096, dir_fd=directory))
+                value = json.loads(read_bytes_nofollow(Path(name), limit=4096, dir_fd=directory))
+                return value['stage'] if isinstance(value, dict) else value
             except FileNotFoundError:
                 return None
+
+    def _trim(self, directory):
+        from boxmunge.plugin_spool_retention import trim
+        trim(directory, self.owner)
+        sync_dir(directory)
+
+    def summarize_malformed(self):
+        if self.malformed_count:
+            count, self.malformed_count = self.malformed_count, 0
+            if self.on_result:
+                self.on_result({'id': secrets.token_hex(8), 'plugin': None, 'status': 'refused',
+                                'requester_uid': None, 'reason': f'{count} malformed request names discarded in this drain.'})
 
     def cancel(self, plugin):
         from boxmunge.plugin_runner_lock import runner_lock
@@ -264,9 +294,10 @@ class Spool:
                     continue
                 if request['plugin'] == plugin:
                     names.append(name)
-        for rid, request, uid in self.claims(names):
-            self.finish(rid, {'plugin': request['plugin'], 'requester_uid': uid,
-                              'status': 'refused', 'reason': 'Plugin removed by root; reinstall before submitting a new request.'})
+        for offset in range(0, len(names), 64):
+            for rid, request, uid in self.claims(names[offset:offset + 64]):
+                self.finish(rid, {'plugin': request['plugin'], 'requester_uid': uid,
+                                  'status': 'refused', 'reason': 'Plugin removed by root; reinstall before submitting a new request.'})
 
         from boxmunge.root_record import read_json
         from boxmunge.fileutil import durable_unlink
@@ -322,4 +353,4 @@ class Spool:
                     info = entry.stat(follow_symlinks=False)
                     if stat.S_ISREG(info.st_mode) and info.st_uid == self.owner and info.st_mtime < cutoff:
                         os.unlink(entry.name, dir_fd=directory)
-            sync_dir(directory)
+            self._trim(directory)

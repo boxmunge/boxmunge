@@ -259,9 +259,15 @@ class PluginManager:
     def remove(self, name, *, purge=False):
         # No paths: this is the plugin's own name, which install never grandfathers.
         validate_project_name(name)
-        with exclusive_lock(self.paths.config / "plugins.lock"), project_lock(name, self.paths):
+        from boxmunge.plugin_runner_lock import runner_lock
+        with runner_lock(self.paths, timeout=120, plugin=name), exclusive_lock(self.paths.config / "plugins.lock"), project_lock(name, self.paths):
             entries = self.store.entries()
             if name not in entries:
+                from boxmunge.plugin_removal import finish_unregistered
+                finished = finish_unregistered(self.paths, name, purge)
+                if finished is not None:
+                    outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "succeeded", {"plugin": name, "purge": purge})
+                    return finished
                 raise ValueError("Plugin is not installed. Use plugin list to find its name.")
             purged = purge and "data_limit_bytes" in entries[name]
             metadata = {"plugin": name, "purge": purge}
@@ -270,7 +276,8 @@ class PluginManager:
                 source = entries[name]["release"].get("kind") == "source"
                 from boxmunge.plugin_source import _build_lock
                 with _build_lock(self.paths) if source else nullcontext():
-                    entries[name].update(phase="removing", revision=generate_ulid())
+                    if entries[name]['phase'] != 'removing':
+                        entries[name].update(phase="removing", revision=generate_ulid())
                     self.store.write(entries)  # deny all new reads/jobs before teardown
                     self._end_sessions(entries[name]["host"])
                     options = {"purge": True} if purge else {}
@@ -280,6 +287,8 @@ class PluginManager:
                     self.backend.remove(name, entries[name], entries, **options)
                     del entries[name]
                     self.store.write(entries)
+                    from boxmunge.plugin_removal import clear
+                    clear(self.paths, name)
             except BaseException:
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "failed", metadata)
                 raise

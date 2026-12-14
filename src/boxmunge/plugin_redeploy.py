@@ -79,8 +79,17 @@ def parse_request(raw):
     return doc
 
 
+SCAN_IMPLEMENTED = False
+SCAN_NOTICE = 'this image was not scanned for known vulnerabilities (scanning arrives in a later release)'
+scan_image = None
+
+
 def scan_gate(paths, plugin, image_id) -> None:
     """Supply-chain admission point for every image about to start."""
+    if SCAN_IMPLEMENTED:
+        if not callable(scan_image):
+            raise ValueError('Plugin scanner is not wired; refusing to start an image.')
+        return scan_image(paths, plugin, image_id)
     return None
 
 
@@ -110,7 +119,7 @@ class Runner(Swap):
         from boxmunge.plugin_lifecycle import redeploy_event
         redeploy_event(self.paths, request, uid, status, reason, revision)
         if self.spool:
-            self.spool.progress(request['id'], status)
+            self.spool.progress(request['id'], status, plugin=request['plugin'])
 
     def _entry(self, name, entries=None):
         entries = self.store.entries() if entries is None else entries
@@ -244,7 +253,7 @@ class Runner(Swap):
             deferred = True
             if self.spool:
                 self.spool.deferred.add(request['id'])
-                self.spool.progress(request['id'], 'waiting for an upgrade to finish')
+                self.spool.progress(request['id'], 'waiting for an upgrade to finish', plugin=name)
             return None
         except Exception as exc:
             if self.intent_path.exists() or self.cleanup_path.exists():
@@ -281,6 +290,8 @@ class Runner(Swap):
                 artifact.resources.cleanup()
 
     def result(self, request, uid, status, reason, revision=None, *, cleanup_marker=None):
+        if not SCAN_IMPLEMENTED:
+            reason = reason + '\n' + SCAN_NOTICE
         result = {'id': request['id'], 'plugin': request.get('plugin'), 'status': status,
                   'reason': reason, 'requester_uid': uid, 'commit_or_sha256': revision,
                   'finished': datetime.now(timezone.utc).isoformat()}
@@ -313,6 +324,8 @@ def run_runner(paths):
                            result.get('requester_uid'), result['status'], result['reason'])
     spool = Spool(paths, on_result=record_refusal)
     spool.initialize()
+    from boxmunge.plugin_scratch import sweep_startup
+    sweep_startup(paths)
     runner = Runner(paths, None, spool=spool)
     if drain_queue(paths, runner, spool, {0, deploy_account().pw_uid}):
         # Leave every lock before spacing path activations below the start limit.
@@ -325,9 +338,11 @@ def reconcile_bounded(runner):
         if delay:
             time.sleep(delay)
         try:
-            runner.reconcile()
-            if not runner.intent_path.exists() and not runner.cleanup_path.exists():
-                return True
+            from boxmunge.plugin_runner_lock import runner_lock
+            with runner_lock(runner.paths):
+                runner.reconcile()
+                if not runner.intent_path.exists() and not runner.cleanup_path.exists():
+                    return True
         except UpgradeBusy:
             return False
         except Exception as exc:
@@ -337,29 +352,44 @@ def reconcile_bounded(runner):
 
 def drain_queue(paths, runner, spool, allowed_uids):
     from boxmunge.plugin_runner_lock import runner_lock
-    with runner_lock(paths):
-        spool.expire()
-        if not reconcile_bounded(runner):
-            return True
-        ready = read_json(paths, runner.ready_path, 'prepared plugin swap')
-        if ready:
-            result = runner.run_request(ready['request'], ready['requester_uid'])
-            if result is None:
-                return True
-        spool.interrupted()
-        for rid, request, uid in spool.claims():
-            if uid not in allowed_uids:
-                spool.finish(rid, {'plugin': request['plugin'], 'status': 'refused',
-                                  'reason': 'Only deploy or root may request plugin changes.', 'requester_uid': uid})
-                continue
-            result = runner.run_request(request, uid)
-            if result is None:
-                spool.deferred.add(rid)
-                return True
+    spool.claimed_count = 0
+    try:
+        with runner_lock(paths):
+            spool.expire()
+        while spool.claimed_count < 64:
             if not reconcile_bounded(runner):
                 return True
-        with spool.directory(spool.queue, 0o1730) as queue, spool.directory(spool.processing, 0o700) as held:
-            return bool(os.listdir(queue) or os.listdir(held))
+            with runner_lock(paths):
+                # Recheck after reacquiring serialization; another drain may have run.
+                if runner.intent_path.exists() or runner.cleanup_path.exists():
+                    continue
+                ready = read_json(paths, runner.ready_path, 'prepared plugin swap')
+                if ready:
+                    result = runner.run_request(ready['request'], ready['requester_uid'])
+                    if result is None:
+                        return True
+                spool.interrupted()
+                claims = spool.claims(limit=64 - spool.claimed_count)
+                try:
+                    item = next(claims, None)
+                    if item is None:
+                        break
+                    rid, request, uid = item
+                    if uid not in allowed_uids:
+                        spool.finish(rid, {'plugin': request['plugin'], 'status': 'refused',
+                                          'reason': 'Only deploy or root may request plugin changes.', 'requester_uid': uid})
+                    elif runner.run_request(request, uid) is None:
+                        spool.deferred.add(rid)
+                        return True
+                finally:
+                    claims.close()
+        if not reconcile_bounded(runner):
+            return True
+        with runner_lock(paths):
+            with spool.directory(spool.queue, 0o1730) as queue, spool.directory(spool.processing, 0o700) as held:
+                return bool(os.listdir(queue) or os.listdir(held))
+    finally:
+        spool.summarize_malformed()
 
 
 def record_refusal(paths, result):

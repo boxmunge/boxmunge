@@ -467,7 +467,7 @@ def test_cancel_wait_is_bounded(paths, monkeypatch):
     fd = open_root_lock(paths, paths.upgrade_root / 'plugin-runner.lock')
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with pytest.raises(ValueError, match='wait and retry'):
+        with pytest.raises(ValueError, match='retry in a few minutes'):
             with runner_lock(paths, timeout=1):
                 pytest.fail('cannot take a held runner lock')
         assert now[0] <= 1.2
@@ -505,6 +505,11 @@ def test_runner_waits_outside_locks_before_path_retrigger(paths, monkeypatch):
         monkeypatch.setattr(os, 'geteuid', lambda: actual_uid)
         return True
     monkeypatch.setattr(rd, 'drain_queue', drain)
+    swept = []
+    def sweep(paths):
+        swept.append(paths)
+        monkeypatch.setattr(os, 'geteuid', lambda: actual_uid)
+    monkeypatch.setattr('boxmunge.plugin_scratch.sweep_startup', sweep)
     monkeypatch.setattr(spool, 'initialize', lambda: None)
     monkeypatch.setattr(os, 'geteuid', lambda: 0)
     monkeypatch.setattr('boxmunge.as_deploy.deploy_account', lambda: SimpleNamespace(pw_uid=os.getuid()))
@@ -518,7 +523,7 @@ def test_runner_waits_outside_locks_before_path_retrigger(paths, monkeypatch):
             finally:
                 os.close(fd)
     monkeypatch.setattr(rd.time, 'sleep', sleep)
-    assert rd.run_runner(paths) == 0 and slept == [35]
+    assert rd.run_runner(paths) == 0 and slept == [35] and swept == [paths]
 
 
 def test_in_use_root_tag_is_skipped_and_reported(monkeypatch, capsys):
@@ -557,7 +562,7 @@ def test_cleanup_after_new_root_registration_prunes_using_current_pins(runner, m
     assert spool.result(REQUEST['id']) == original
 
 
-def test_cleanup_remembers_retired_root_id_without_tags(runner, monkeypatch):
+def test_cleanup_keeps_retired_root_id_without_recorded_discovery(runner, monkeypatch):
     from boxmunge import plugin_redeploy as rd, plugin_images as images
     run, _ = runner
     retired = 'sha256:' + 'f'*64
@@ -571,7 +576,7 @@ def test_cleanup_remembers_retired_root_id_without_tags(runner, monkeypatch):
     monkeypatch.setattr(images, 'run', docker)
     monkeypatch.setattr(rd, 'prune_images', images.prune_images)
     assert run.run_request(REQUEST, os.getuid())['status'] == 'deployed'
-    assert any('rm' in a and a[-1] == retired for a in calls)
+    assert not any('rm' in a and a[-1] == retired for a in calls)
     assert not any('rm' in a and a[-1] in (OLD, NEW) for a in calls)
 
 
