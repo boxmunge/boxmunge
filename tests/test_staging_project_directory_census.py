@@ -139,6 +139,8 @@ def test_a_nested_git_slot_runs_from_its_release(paths, fake_containers) -> None
         assert run_unstage("myapp", paths) == 0
     staging = [(cmd, cwd) for cmd, cwd in calls if _staging(cmd, cwd)]
     assert staging
+    assert any(cmd[-2:] == ["config", "--services"] for cmd, _ in staging)
+    assert any(cmd[-1] == "down" for cmd, _ in staging)
     for cmd, cwd in staging:
         project_directory = cmd[cmd.index("--project-directory") + 1]
         assert project_directory.endswith(SLOT + "/release"), cmd
@@ -146,9 +148,12 @@ def test_a_nested_git_slot_runs_from_its_release(paths, fake_containers) -> None
         assert cmd[cmd.index("-p") + 1] == "myapp-staging", cmd
         files = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-f"]
         # Guarded teardown appends its private hook-reset overlay after the
-        # slot's files; it must not change their relative-path base.
+        # slot's files; discovery uses those same files without the overlay.
         assert len(files) >= 2, cmd
-        assert all(SLOT in f and "deploy/uat" not in f for f in files[:-1]), cmd
+        slot_files = files if cmd[-2:] == ["config", "--services"] else files[:-1]
+        assert all(SLOT in f and "deploy/uat" not in f for f in slot_files), cmd
+        if cmd[-2:] == ["config", "--services"]:
+            continue
         overlay = Path(files[-1])
         assert overlay.is_absolute() and overlay.name == "hooks.yml", cmd
         assert overlay.parent.name.startswith("boxmunge-stop-"), cmd

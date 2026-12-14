@@ -73,6 +73,48 @@ def _tick(paths: BoxPaths, smoke: _Smoke, down, push) -> int:
 
 
 class TestStickyCriticalStop:
+    @pytest.mark.parametrize("unreadable", [False, True])
+    def test_incomplete_stop_with_running_or_unknown_containers_stays_failing(
+            self, paths, unreadable):
+        from unittest.mock import MagicMock
+        from boxmunge.commands.health_state import update_health_state
+        from boxmunge.docker_run import DockerError
+
+        with patch("boxmunge.commands.health_state.compose_down",
+                   side_effect=DockerError("compose failed; stopping a container failed")), \
+                patch("boxmunge.notify.send_notification", MagicMock(return_value=True)):
+            if unreadable:
+                with patch("boxmunge.commands.health_state.docker_containers.project_containers",
+                           side_effect=DockerError("listing unavailable")):
+                    update_health_state(NAME, 2, "db unreachable", paths)
+            else:
+                update_health_state(NAME, 2, "db unreachable", paths)
+        state = read_state(paths.project_health_state(NAME))
+        assert state["status"] == "failing" and "stopped_at" not in state
+        assert "teardown incomplete" in state["failure_reason"]
+        if unreadable:
+            assert "could not confirm whether containers stopped" in state["failure_reason"]
+
+    def test_direct_stop_after_compose_failure_keeps_recover_available(self, paths,
+                                                                     fake_containers):
+        from unittest.mock import MagicMock
+        from boxmunge.docker_run import DockerError
+
+        def down(*args, **kwargs):
+            fake_containers.remove(NAME)
+            raise DockerError("compose failed; direct container stop completed")
+
+        push = MagicMock(return_value=True)
+        assert _tick(paths, _Smoke((2, "db unreachable")), down, push) == 2
+        state = read_state(paths.project_health_state(NAME))
+        assert state["status"] == "critical_stopped" and state["stopped_at"]
+        assert "teardown incomplete" in state["failure_reason"]
+        assert "direct container stop completed" in state["failure_reason"]
+        smoke = _Smoke((1, NO_CONTAINER))
+        assert _tick(paths, smoke, down, push) == 2
+        assert smoke.calls == 0
+        assert read_state(paths.project_health_state(NAME))["failure_reason"] == state["failure_reason"]
+
     def test_later_ticks_leave_state_alone_and_recover_still_works(self, paths):
         from unittest.mock import MagicMock
         down, push = MagicMock(), MagicMock(return_value=True)

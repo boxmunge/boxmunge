@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Platform stops omit Compose lifecycle hooks, including on changed releases.
 
-Container labels supply the services to reset; project files supply none of
-that list. The last overlay is private to the root process. Compose 2.35,
+Container labels supply the services to reset; Compose's defined services
+only narrow that list. The last overlay is private to the root process. Compose 2.35,
 boxmunge's minimum, supports !reset. If preparing or running Compose fails,
 stop the containers directly and raise: callers must report the incomplete
 operation even when the direct stop succeeded.
@@ -84,13 +84,18 @@ def _stop(project_dir: Path, compose_files: list[str] | None, *, project_name: s
     containers = None
     try:
         containers = _containers(project_name)
+        files = list(compose_files or ["compose.yml"])
+        config = docker.compose_command(project_name, files,
+                                        project_directory=project_directory, env_file=env_file)
+        defined = set(_run([*config, "config", "--services"], cwd=project_dir,
+                           capture=True).stdout.splitlines())
+        services = {service for _, service in containers} & defined
         with tempfile.TemporaryDirectory(prefix="boxmunge-stop-") as scratch:
             overlay = Path(scratch) / "hooks.yml"
             fd = open_regular_nofollow(overlay, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
             with os.fdopen(fd, "w") as stream:
-                stream.write(_overlay({service for _, service in containers}))
-            files = [*(compose_files or ["compose.yml"]), str(overlay)]
-            cmd = docker.compose_command(project_name, files,
+                stream.write(_overlay(services))
+            cmd = docker.compose_command(project_name, [*files, str(overlay)],
                                          project_directory=project_directory, env_file=env_file)
             if down:
                 cmd.append("down")
@@ -101,6 +106,14 @@ def _stop(project_dir: Path, compose_files: list[str] | None, *, project_name: s
             else:
                 cmd.extend(["stop", "-t", str(timeout)])
             _run(cmd, cwd=project_dir)
+        # Compose removes orphans only when asked; otherwise stop them by ID
+        # and retain their containers even for down without --remove-orphans.
+        orphans = [(cid, service) for cid, service in containers if service not in defined]
+        if orphans and not (down and remove_orphans):
+            result = _direct_stop(project_name, orphans, down=False,
+                                  remove_volumes=False, timeout=timeout)
+            if result != "direct container stop completed":
+                raise DockerError(result)
     except BaseException as e:
         result = _direct_stop(project_name, containers, down=down,
                               remove_volumes=remove_volumes, timeout=timeout)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from boxmunge import pending_snapshot
+from boxmunge import docker_containers, pending_snapshot
 from boxmunge.config import DEFAULTS, ConfigError, load_config
 from boxmunge.health_record import read_health_record
 from boxmunge.docker import DockerError
@@ -265,12 +265,17 @@ def _record_critical(
         stopped = True
         reason = message
     except DockerError as e:
-        # Not stopped, so not monitor-stopped: record it as failing so the
-        # next tick re-runs smoke and retries the stop.
         log_error("health", f"compose down failed during critical: {e}",
                   paths, project=project_name)
         stopped = False
-        reason = f"{message} (critical; stopping containers failed: {e})"
+        reason = f"{message} (critical; container teardown incomplete: {e})"
+        # A direct stop can succeed while Compose cleanup fails. Keep recover
+        # available and do not run smoke against containers we removed.
+        try:
+            stopped = not any(c.running for c in docker_containers.project_containers(project_name))
+        except DockerError as check_error:
+            reason += f"; could not confirm whether containers stopped: {check_error}"
+            log_error("health", reason, paths, project=project_name)
 
     alerted = state.get("alerted", False)
     alerted_reason = state.get("alerted_reason", "")

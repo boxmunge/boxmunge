@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Platform stops reset lifecycle hooks without reading service names from files."""
+"""Platform stops reset lifecycle hooks for defined, labelled services."""
 from __future__ import annotations
 
 import os
@@ -21,6 +21,8 @@ def engine(monkeypatch):
     class Engine:
         listing = f"{FIRST}\tweb\n{SECOND}\tdb\n"
         compose_error = None
+        services = "web\ndb\nnew\n"
+        config_error = None
         fail_stop = False
 
         def __init__(self):
@@ -35,6 +37,10 @@ def engine(monkeypatch):
                 output = self.listing if cmd[-1] != "{{.ID}}" else f"{FIRST}\n{SECOND}\n"
                 return subprocess.CompletedProcess(cmd, 0, output, "")
             if cmd[:2] == ["docker", "compose"]:
+                if cmd[-2:] == ["config", "--services"]:
+                    if self.config_error:
+                        raise self.config_error
+                    return subprocess.CompletedProcess(cmd, 0, self.services, "")
                 files = [Path(cmd[i + 1]) for i, word in enumerate(cmd) if word == "-f"]
                 overlay = files[-1]
                 assert stat.S_IMODE(overlay.parent.stat().st_mode) == 0o700
@@ -55,11 +61,11 @@ def engine(monkeypatch):
 
 @pytest.mark.parametrize("operation", ["stop", "down"])
 def test_stop_uses_labels_and_a_private_last_overlay(operation, engine, tmp_path):
-    # The current file adds hooks and no longer declares the db container.
+    # A newly declared service has no container and supplies no overlay key.
     (tmp_path / "compose.yml").write_text(
         "services:\n  web:\n    image: example\n"
         "    pre_stop: [{command: /bin/true, privileged: true, user: root}]\n"
-        "  new: {image: example}\n")
+        "  db: {image: example}\n  new: {image: example}\n")
     getattr(stops, f"compose_{operation}")(tmp_path, project_name="shop")
     cmd, kwargs = engine.calls[-1]
     assert cmd[:6] == ["docker", "compose", "-p", "shop", "-f", "compose.yml"]
@@ -83,6 +89,35 @@ def test_stop_preserves_target_files_directory_environment_and_timeout(engine, t
     assert cmd[8:14] == ["-f", "compose.yml", "-f", "compose.boxmunge.yml", "-f", "slot.yml"]
     assert cmd[-3:] == ["stop", "-t", "7"]
     assert files == ["compose.yml", "compose.boxmunge.yml", "slot.yml"]
+    config_cmd, config_kwargs = engine.calls[1]
+    assert config_cmd == cmd[:-5] + ["config", "--services"]
+    assert config_kwargs == {"cwd": tmp_path, "capture": True}
+
+
+@pytest.mark.parametrize("operation,remove_orphans", [("stop", False), ("down", False),
+                                                     ("down", True)])
+def test_removed_service_is_omitted_and_its_container_is_stopped(
+        operation, remove_orphans, engine, tmp_path):
+    engine.services = "web\nnew\n"
+    kwargs = {"remove_orphans": remove_orphans} if operation == "down" else {}
+    getattr(stops, f"compose_{operation}")(tmp_path, project_name="shop", **kwargs)
+    mapping = yaml.compose(engine.overlays[0][1]).value[0][1]
+    assert [key.value for key, _ in mapping.value] == ["web"]
+    assert [cmd for cmd, _ in engine.calls if cmd[:2] == ["docker", "stop"]] == (
+        [] if remove_orphans else [["docker", "stop", "--time", "15", "--", SECOND]])
+    assert not any(cmd[:2] == ["docker", "rm"] for cmd, _ in engine.calls)
+    compose_cmd = next(cmd for cmd, _ in engine.calls if "down" in cmd or "stop" in cmd
+                       if cmd[:2] == ["docker", "compose"])
+    assert ("--remove-orphans" in compose_cmd) == remove_orphans
+
+
+def test_a_failed_orphan_stop_reports_incomplete_teardown(engine, tmp_path):
+    engine.services = "web\n"
+    engine.fail_stop = True
+    with pytest.raises(DockerError, match=f"stopping {SECOND} failed: stop unavailable"):
+        stops.compose_stop(tmp_path, project_name="shop")
+    assert [cmd[-1] for cmd, _ in engine.calls if cmd[:2] == ["docker", "stop"]] == [
+        SECOND, FIRST, SECOND]
 
 
 def test_down_can_remove_volumes_and_orphans(engine, tmp_path):
@@ -100,13 +135,14 @@ def test_no_containers_still_runs_down_for_network_cleanup(engine, tmp_path):
 def test_service_labels_are_quoted_as_single_yaml_keys(engine, tmp_path):
     service = 'web: "quoted" ${NAME}'
     engine.listing = f"{FIRST}\t{service}\n"
+    engine.services = service + "\n"
     stops.compose_stop(tmp_path, project_name="shop")
     mapping = yaml.compose(engine.overlays[0][1]).value[0][1]
     assert mapping.value[0][0].value == service.replace("$", "$$")
 
 
 @pytest.mark.parametrize("operation", ["stop", "down"])
-@pytest.mark.parametrize("failure", ["listing", "labels", "scratch", "write", "compose", "cleanup"])
+@pytest.mark.parametrize("failure", ["listing", "labels", "config", "scratch", "write", "compose", "cleanup"])
 def test_failures_stop_all_containers_directly_and_report_the_cause(
         operation, failure, engine, tmp_path, monkeypatch):
     if failure == "listing":
@@ -129,6 +165,8 @@ def test_failures_stop_all_containers_directly_and_report_the_cause(
             monkeypatch.setattr(stops, "_overlay", refuse)
     elif failure == "compose":
         engine.compose_error = DockerError("compose unavailable")
+    elif failure == "config":
+        engine.config_error = DockerError("config unavailable")
     else:
         real_scratch = stops.tempfile.TemporaryDirectory
 
