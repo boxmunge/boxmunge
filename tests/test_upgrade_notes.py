@@ -400,10 +400,11 @@ def test_module_imports_nothing_from_boxmunge_but_release_version():
     assert imports("__init__.py") == []
 
 
-def test_0_13_notes_require_remapping_and_candidate_is_breaking():
+def test_0_13_notes_require_remapping_and_release_is_breaking():
     import json
-    pending = json.loads((REPO / "pending-release.json").read_text())
-    assert pending == {"version": "0.13.0", "class": "feature", "breaking": True}
+    releases = json.loads((REPO / "services/version-check/releases.json").read_text())["releases"]
+    entry = next(r for r in releases if r["version"] == "0.13.0")
+    assert (entry["class"], entry["breaking"]) == ("feature", True)
     notes = un.load_notes_dir(REPO / "upgrade-notes")["0.13.0"]
     required = [e for e in notes.entries if e.kind == "required"]
     assert len(required) == 1 and required[0].scope == "box" and required[0].when == "before"
