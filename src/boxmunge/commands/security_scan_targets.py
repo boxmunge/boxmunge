@@ -85,11 +85,19 @@ def parse_scan_targets(
     """
     from boxmunge.commands.argv import parse_args, require_project_name
     parsed = parse_args("security", args, max_positional=1)
+    from boxmunge.commands.security_scan_inputs import source_plugins, ProjectScanError
+    try:
+        plugins = source_plugins(paths)
+    except ProjectScanError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     if not parsed.positional:
         registry = read_registry(paths)
-        return (deployed_among(registry.names, paths), registry.problems,
-                missing_among(registry.names, paths))
+        return (sorted(set(deployed_among(registry.names, paths)) | set(plugins)), registry.problems,
+                [name for name in missing_among(registry.names, paths) if name not in plugins])
     project = require_project_name("security", parsed.positional[0], paths=paths)
+    if project in plugins:
+        return [project], (), []
     if not is_registered(project, paths):
         print(f"ERROR: project '{project}' is not registered.", file=sys.stderr)
         return 1

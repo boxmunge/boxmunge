@@ -79,18 +79,17 @@ def parse_request(raw):
     return doc
 
 
-SCAN_IMPLEMENTED = False
-SCAN_NOTICE = 'this image was not scanned for known vulnerabilities (scanning arrives in a later release)'
-scan_image = None
+from boxmunge.commands.security_scan_plugins import SCAN_NOTICE
+from boxmunge.commands.quarantine_gate import scan_plugin_image as scan_image
+
+SCAN_IMPLEMENTED = True
 
 
 def scan_gate(paths, plugin, image_id) -> None:
     """Supply-chain admission point for every image about to start."""
-    if SCAN_IMPLEMENTED:
-        if not callable(scan_image):
-            raise ValueError('Plugin scanner is not wired; refusing to start an image.')
-        return scan_image(paths, plugin, image_id)
-    return None
+    if not callable(scan_image):
+        raise ValueError('Plugin scanner is not wired; refusing to start an image.')
+    return scan_image(paths, plugin, image_id)
 
 
 def _git(release):

@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Source plugin scans: fixed runtime policy, admission and fleet alerts."""
+from dataclasses import replace
+
+from boxmunge.commands.security_scan_inputs import (
+    ProjectHardening, load_all_suppressions, plugin_inventory, project_meta,
+)
+from boxmunge.cve import exploited
+from boxmunge.cve.alerting import Alert, emit_scan_alerts
+from boxmunge.cve.hardening import HardeningProfile
+from boxmunge.cve.policy import Disposition
+from boxmunge.cve.scan_state import write_scan_state, ScanStateWriteError
+
+
+SCAN_NOTICE = ('Source plugin images and recorded bases are scanned; automatic plugin '
+               'quarantine is unavailable. Redeploy and rollback refuse quarantine-level '
+               'findings or incomplete scans. First installs are scanned by the next fleet scan.')
+
+
+def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=None,
+                       audit_only=False, image_id=None):
+    """Scan under the caller's project lock; candidate results never replace live state."""
+    from boxmunge.commands.security_scan_core import ProjectScan, _scan_targets, scan_clock
+    from boxmunge.commands.security_scan_evaluate import evaluate
+    from boxmunge.commands.security_scan_inputs import load_prior_decisions
+    if alerts is None and not audit_only:
+        raise ValueError('Plugin scans need an alerts list unless audit_only')
+    today, now = clock or scan_clock()
+    inventory = plugin_inventory(paths, plugin, image_id=image_id)
+    meta = project_meta(plugin, {}, [])
+    profile = ProjectHardening(HardeningProfile(True, True, False, False), None)
+    supps = load_all_suppressions(paths, plugin)
+    results, failed, skipped, warnings = _scan_targets(paths, plugin, inventory.targets, scanned)
+    complete = not (failed or skipped or inventory.unidentified)
+    decisions = evaluate(paths, plugin, meta, profile, supps, results,
+                         exploited.load_exploited(paths, today, cisa=kev), today,
+                         now=now, complete=complete, alerts=None)
+    scan = ProjectScan(plugin, meta.posture.value, False, tuple(decisions),
+                       tuple([SCAN_NOTICE, *warnings]), failed_images=tuple(failed),
+                       skipped_images=tuple(skipped), unidentified=tuple(inventory.unidentified.items()),
+                       basis=inventory.basis)
+    if audit_only:
+        return scan
+    prior, prior_date = load_prior_decisions(paths, plugin)
+    blocking = sorted({f.finding.cve_id for d in decisions for f in d.findings
+                       if f.disposition == Disposition.QUARANTINE})
+    # Fleet scans retain the policy explanation while making the actual
+    # outcome explicit: this release has no automatic plugin stop or lift.
+    actual = tuple(replace(d, findings=tuple(
+        replace(f, disposition=Disposition.STILL_RUNNING_AT_RISK,
+                explanation=f.explanation + ' Plugin is not quarantined; scan-and-alert only.')
+        if f.disposition == Disposition.QUARANTINE else f for f in d.findings),
+        quarantine_required=False,
+        at_risk_running=d.at_risk_running or d.quarantine_required) for d in decisions)
+    if blocking:
+        alerts.append(Alert('still_running', f'Plugin {plugin}: quarantine-level findings',
+                            f'Plugin {plugin} is not quarantined: {", ".join(blocking)}. '
+                            'Ship a fixed source release and run plugin-deploy. ' + SCAN_NOTICE,
+                            1, project=plugin))
+    transitions = emit_scan_alerts(project_name=plugin, posture=meta.posture,
+                                   current=actual, prior=prior, suppressions=supps,
+                                   paths=paths, today=today, prior_date=prior_date)
+    alerts.extend(a for a in transitions.alerts if not (blocking and a.kind == 'still_running'))
+    error = None
+    scan = replace(scan, decisions=actual)
+    try:
+        write_scan_state(paths.project_scan_state(plugin), decisions=actual, judged_on=today,
+                         unscanned=tuple(scan.incomplete_reasons()), basis=inventory.basis)
+    except ScanStateWriteError as exc:
+        error = str(exc)
+    return replace(scan, record_error=error)

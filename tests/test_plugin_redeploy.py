@@ -56,6 +56,7 @@ def runner(paths, monkeypatch):
         SourceArtifact(copy.deepcopy(MANIFEST), NEW, spec.get('bundle', spec.get('git_url')), spec.get('ref', ''), 'e' * 64, '2.0.0'))[1])
     monkeypatch.setattr(rd, 'prune_images', lambda *a, **kw: None)
     monkeypatch.setattr(rd, 'require_stable_platform', lambda p: None)
+    monkeypatch.setattr(rd, 'scan_image', lambda *a: None)
     return rd.Runner(paths, backend, store=store), backend
 
 
