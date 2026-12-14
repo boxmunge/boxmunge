@@ -232,7 +232,10 @@ def test_a_docker_paused_container_is_recorded_as_running(box, monkeypatch) -> N
     the real container discovery, Docker answering as for a paused one."""
     doc = {"Name": "/myapp-db-1", "Image": ID2,
            "Config": {"Image": "postgres:16", "Labels": {
-               "com.docker.compose.project": "myapp", "com.docker.compose.service": "db"}},
+               "com.docker.compose.project": "myapp", "com.docker.compose.service": "db",
+               "com.docker.compose.oneoff": "False", "com.docker.compose.config-hash": "abc",
+               "com.docker.compose.container-number": "1",
+               "com.docker.compose.project.working_dir": str(box.project_dir("myapp"))}},
            "State": {"Running": True, "Paused": True, "Status": "paused", "ExitCode": 0},
            "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}}}
 

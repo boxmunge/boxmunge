@@ -61,6 +61,8 @@ class FakeDocker:
         if verb == ["image", "ls"]:
             return _done(cmd, out="".join(f"{r}\n" for r in self.images
                                           if r.split(":", 1)[0] == cmd[-1]))
+        if cmd[1:3] == ["rm", "-f"]:
+            return _done(cmd)
         if cmd[1] == "run":
             script = cmd[cmd.index("-c") + 1]
             if "command -v" in script:
@@ -101,6 +103,7 @@ def fake(monkeypatch) -> FakeDocker:
         f = FakeDocker(**kw)
         for module in (ab, docker, docker_containers):
             monkeypatch.setattr(module, "_run", f)
+        monkeypatch.setattr(ab, "run_bounded", lambda cmd, **kw: f(cmd), raising=False)
         return f
     return install
 
@@ -193,6 +196,7 @@ def test_a_package_the_image_lacks_fails_the_build(fake, monkeypatch) -> None:
         return real(cmd, **kw)
     for module in (ab, docker, docker_containers):
         monkeypatch.setattr(module, "_run", missing)
+    monkeypatch.setattr(ab, "run_bounded", missing)
     with pytest.raises(PatchBuildError, match="curl is not installed"):
         build_patched("shop", "web", _PULLED, {"curl": "8"}, _APT)
 
@@ -341,3 +345,120 @@ def test_remove_patched_goes_by_the_stored_ref(fake) -> None:
     f.images[ref] = f.images[_BASE_ID]
     with pytest.raises(PatchBuildError, match="names another image"):
         ab.remove_patched(ImagePin("web", ref, _PATCHED_ID, "autofix"))
+
+
+@pytest.mark.parametrize("version_check", [False, True])
+@pytest.mark.parametrize("failure", [None, "timeout", "output", "interrupt"])
+def test_probe_containers_override_labels_and_are_removed_on_every_exit(
+        fake, monkeypatch, version_check, failure):
+    from boxmunge.bounded_run import OutputBudgetExceeded
+    from boxmunge.docker_run import docker_env
+
+    f = fake()
+    seen = []
+
+    def run(cmd, **kwargs):
+        seen.append((cmd, kwargs))
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(cmd, 60)
+        if failure == "output":
+            raise OutputBudgetExceeded(cmd, "stdout", ab._PROBE_OUTPUT)
+        if failure == "interrupt":
+            raise KeyboardInterrupt()
+        return f(cmd)
+
+    monkeypatch.setattr(ab, "run_bounded", run)
+
+    def invoke():
+        return (ab.check_versions(_PULLED, _APT, {"curl": "8"}) if version_check
+                else probe(_PULLED))
+
+    if failure:
+        with pytest.raises(KeyboardInterrupt if failure == "interrupt" else DockerError):
+            invoke()
+    else:
+        invoke()
+    cmd, kw = seen[0]
+    name = cmd[cmd.index("--name") + 1]
+    assert name.startswith("boxmunge-autofix-probe-")
+    for label in ("project", "service", "oneoff", "config-hash", "container-number",
+                  "project.working_dir"):
+        i = cmd.index("com.docker.compose." + label + "=")
+        assert cmd[i - 1] == "--label"
+    assert "boxmunge.autofix.probe=1" in cmd
+    assert f.calls[-1] == ["docker", "rm", "-f", name]
+    assert kw["timeout"] == 60
+    assert kw["keep"] == kw["budget"] == 65536
+    assert kw["env"] == docker_env()
+    assert kw["stdin"] == subprocess.DEVNULL
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_probe_cleanup_reports_failures_and_accepts_an_already_removed_container(
+        fake, monkeypatch, missing):
+    f = fake()
+
+    def run(cmd, **kw):
+        if cmd[1] == "rm":
+            raise DockerError("No such container: probe" if missing else "daemon unavailable")
+        return f(cmd, **kw)
+
+    monkeypatch.setattr(ab, "_run", run)
+    if missing:
+        assert isinstance(probe(_PULLED), Patchable)
+    else:
+        with pytest.raises(PatchBuildError, match="remove it with `docker rm -f"):
+            probe(_PULLED)
+
+
+def test_probe_cleanup_failure_keeps_the_original_error(fake, monkeypatch):
+    f = fake()
+
+    def cleanup(cmd, **kw):
+        if cmd[1] == "rm":
+            raise DockerError("daemon unavailable")
+        return f(cmd, **kw)
+
+    def timeout(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 60)
+
+    monkeypatch.setattr(ab, "_run", cleanup)
+    monkeypatch.setattr(ab, "run_bounded", timeout)
+    with pytest.raises(DockerError, match="could not finish") as raised:
+        probe(_PULLED)
+    assert any("docker rm -f boxmunge-autofix-probe-" in note
+               for note in raised.value.__notes__)
+
+
+def test_probe_and_build_refuse_images_defining_compose_labels(fake):
+    f = fake(labels={"com.docker.compose.config-hash": "abc"})
+    with pytest.raises(DockerError, match="Remove these labels"):
+        probe(_PULLED)
+    with pytest.raises(DockerError, match="Remove these labels"):
+        build_patched("shop", "web", _PULLED, {"curl": "8"}, _APT)
+    assert not any(cmd[1] in ("run", "buildx") for cmd in f.calls)
+
+
+@pytest.mark.parametrize("script,timeout", [("print('x' * 100000)", 60),
+                                           ("import time; time.sleep(1)", 0.05)])
+def test_output_and_time_limits_remove_the_container(fake, monkeypatch, script, timeout):
+    import sys
+
+    from boxmunge.bounded_run import run_bounded
+
+    f = fake()
+    monkeypatch.setattr(ab, "run_bounded", run_bounded)
+    monkeypatch.setattr(ab, "_PROBE_TIMEOUT", timeout)
+    monkeypatch.setattr(ab, "_in_image", lambda *args: [sys.executable, "-c", script])
+    with pytest.raises(DockerError, match="could not finish"):
+        probe(_PULLED)
+    assert f.calls[-1][:3] == ["docker", "rm", "-f"]
+    assert f.calls[-1][3].startswith("boxmunge-autofix-probe-")
+
+
+def test_probe_accepts_compose_build_labels_and_clears_them_on_its_container(fake):
+    f = fake(labels={"com.docker.compose.project": "demo", "com.docker.compose.service": "web",
+                     "com.docker.compose.version": "2.40.3"})
+    assert isinstance(probe(_PULLED), Patchable)
+    cmd = next(cmd for cmd in f.calls if cmd[1] == "run")
+    assert "com.docker.compose.project=" in cmd and "com.docker.compose.service=" in cmd
