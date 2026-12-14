@@ -23,7 +23,7 @@ MAX_FILE = 256 * 1024
 MAX_FILES = 64
 MAX_BODY = MAX_FILE + 8192
 _LOCK = threading.RLock()
-GONE_MESSAGE = 'This layout changed or was removed while saving. Reload and try again.'
+GONE_MESSAGE = 'This layout changed or was removed meanwhile. Reload and try again.'
 
 
 @cache
