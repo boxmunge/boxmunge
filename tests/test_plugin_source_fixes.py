@@ -244,8 +244,8 @@ def test_failed_build_keeps_preexisting_image_tag_and_retention(paths, tree, mon
     assert not any('rm' in c for c in calls)
 
 
-@pytest.mark.parametrize('timeout_at', [1, 2])
-def test_source_confirmation_timeout_releases_all_locks(manager, source_build, monkeypatch, capsys, timeout_at):
+def test_source_confirmation_timeout_releases_all_locks(manager, source_build, monkeypatch, capsys):
+    timeout_at = 1
     import fcntl
     from boxmunge.commands.confirm import confirm
     from boxmunge.lock_file import root_lock
@@ -273,8 +273,7 @@ def test_source_confirmation_timeout_releases_all_locks(manager, source_build, m
     monkeypatch.setattr('select.select', expired)
     with pytest.raises(ValueError, match='not confirmed'):
         with root_lock(manager.paths, manager.paths.upgrade_lock):
-            manager.install({'bundle': 'bundle.tar.gz'}, confirm=confirm,
-                            operate=['myapp'] if timeout_at == 2 else None)
+            manager.install({'bundle': 'bundle.tar.gz'}, confirm=confirm)
     assert not builds
     assert len(waits) == timeout_at and len(reads) == timeout_at - 1
     assert not manager.store.path.exists()
@@ -312,21 +311,13 @@ def test_post_load_worker_failure_removes_image_tag_and_retention(paths, tree, m
     assert ['docker', 'container', 'rm', '-f', '-v', plugin_retention_name('dashboard', IMAGE)] in calls
 
 
-@pytest.mark.parametrize('accept_operate', [False, True])
-def test_source_operate_consent_also_precedes_build(manager, source_build, accept_operate):
+def test_source_confirmation_is_single_prompt_before_build(manager, source_build):
     _, builds = source_build
     prompts = []
     def prompt(command, **kwargs):
         assert not builds
         assert kwargs == {'timeout': 300}
         prompts.append(command)
-        return len(prompts) == 1 or accept_operate
-    if accept_operate:
-        assert manager.install({'bundle': 'bundle.tar.gz'}, operate=['myapp'], confirm=prompt)['phase'] == 'active'
-        assert len(builds) == 1
-    else:
-        with pytest.raises(ValueError, match='not confirmed'):
-            manager.install({'bundle': 'bundle.tar.gz'}, operate=['myapp'], confirm=prompt)
-        assert not builds
-        assert not manager.store.path.exists()
-    assert len(prompts) == 2
+        return True
+    assert manager.install({'bundle': 'bundle.tar.gz'}, confirm=prompt)['phase'] == 'active'
+    assert len(builds) == 1 and prompts == ['plugin install']

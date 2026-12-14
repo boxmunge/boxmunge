@@ -170,34 +170,26 @@ def test_unclassified_project_enumeration_stays_refused(system, paths):
     assert invoker.invoke("project.get", {"project": "myapp"}, PLUGIN).data["project"] == "myapp"
 
 
-def test_mixed_install_update_and_explicit_override_never_widen_implicitly(manager):
+def test_legacy_manifest_grant_cannot_change_live_consent(manager):
+    from boxmunge.plugin_access import BoxConsent
+    BoxConsent.add(manager.paths, "myapp", "dashboard", "observe", "root")
     manager.backend.block["grant"] = {"operate": ["myapp"], "observe": "all"}
     first = install(manager)
-    assert first["grant"] == {"myapp": "operate"} and first["all"] == "observe"
-    assert manager.store.entries()["dashboard"]["all"] == "observe"
-    manager.backend.block["grant"] = {"operate": ["other"], "observe": "all"}
-    second = install(manager)
-    assert second["grant"] == {} and second["all"] == "observe"
-    third = install(manager, operate=["myapp"], observe=["other"])
-    assert third["grant"] == {"myapp": "observe", "other": "observe"} and "all" not in third
-    fourth = install(manager, operate=["myapp"], observe=["other"], accept_requested_grant=True)
-    assert fourth["grant"] == {"myapp": "operate", "other": "observe"}
-
-
-def test_operator_cli_accepts_the_two_tiers_and_prints_each_project(manager, monkeypatch, capsys):
-    from boxmunge.commands import plugin_cmd
+    assert first["grant"] == {} and "all" not in first
+    before = (manager.paths.config / "plugin-access.yml").read_bytes()
+    manager.backend.block["grant"] = {"operate": "all"}
     install(manager)
-    from types import SimpleNamespace
-    monkeypatch.setattr(plugin_cmd, "os", SimpleNamespace(geteuid=lambda: 0))
-    monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a, **k: manager)
-    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
-    plugin_cmd.run(["grants", "dashboard", "--operate", "myapp", "--observe", "all", "--security-view"], manager.paths)
-    entry = manager.store.entries()["dashboard"]
-    assert entry["grant"] == {"myapp": "operate"} and entry["all"] == "observe" and entry["security_view"]
-    monkeypatch.setattr(plugin_cmd, "PluginStore", lambda p: manager.store)
-    plugin_cmd.run(["list"], manager.paths)
-    printed = capsys.readouterr().out
-    assert "myapp: operate" in printed and "all other projects: observe" in printed and "security_view" in printed
+    assert (manager.paths.config / "plugin-access.yml").read_bytes() == before
+
+
+def test_operator_cli_replaces_grants_with_access(manager, monkeypatch, capsys):
+    from boxmunge.commands import plugin_cmd
+    from boxmunge.plugin_access import BoxConsent
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **kw: True)
+    plugin_cmd.run(["access", "add", "dashboard", "--project", "myapp", "--level", "manage"], manager.paths)
+    assert BoxConsent.load(manager.paths).entries["myapp"]["dashboard"].tier == "manage"
+    plugin_cmd.run(["access", "show"], manager.paths)
+    assert "myapp [unregistered project]: manage" in capsys.readouterr().out
 
 
 def test_default_fleet_events_read_all_projects_and_keep_approval_push(system, paths, monkeypatch):

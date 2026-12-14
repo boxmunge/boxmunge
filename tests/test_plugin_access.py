@@ -104,11 +104,11 @@ def test_refusal_remedy_names_manifest_line():
     assert "Project shop does not allow plugin optimus to operate" in result.reason
     assert "plugins: allow: {optimus: operate}" in result.remedy
     assert "deploy shop" in result.remedy
-    assert "sudo boxmunge-server plugin access add shop optimus operate" in result.remedy
+    assert "sudo boxmunge-server plugin access add optimus --project shop --level operate" in result.remedy
     assert "optimus: observe" in decide(need=Need.APP_DATA).remedy
     managed = decide(need=Need.PLATFORM_ACTION("project.pause"), consent=manifest("operate"))
     assert "optimus: manage" in managed.remedy
-    assert "access add shop optimus manage" in managed.remedy
+    assert "access add optimus --project shop --level manage" in managed.remedy
 
 
 def test_resolve_reads_no_files(monkeypatch):
@@ -423,3 +423,9 @@ def test_flags_resolution_reads_no_files(monkeypatch):
 def test_flag_needs_require_an_operation(kind):
     with pytest.raises(ValueError):
         Need(kind)
+
+
+@pytest.mark.parametrize('operation,read', [('project.logs', 'logs'), ('security.project', 'security')])
+def test_sensitive_remedy_uses_cli_read_alias(operation, read):
+    decision = decide(need=Need.SENSITIVE_READ(operation))
+    assert f'plugin access sensitive add optimus --read {read} --project shop`' in decision.remedy

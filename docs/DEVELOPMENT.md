@@ -354,6 +354,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `ui_sites.py` | `_read_with_stat` | a UI site file an earlier build left with the project sites, its content and owner, to put back if Caddy rejects the move (a link or FIFO is refused) | `caddy/sites/` |
 | `ui_sites.py` | `_ensure_import` | the Caddyfile, for its UI sites' import line (root's, not deploy-writable) | `caddy/` |
 | `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
+| `plugin_grant_migration.py` | `_source` | bounded no-follow descriptor under checked root config; registrations validated on the same descriptor before hashing | `config/plugins.yml` |
 | `plugin_policy.py` | `_read_document` | bounded root-owned 0644 policy and box consent, checked through no-follow descriptors | `config/plugin-policy.yml`, `config/plugin-access.yml` |
 | `plugin_consent_snapshot.py` | `_read` | bounded regular-file descriptors beneath checked no-follow directories; snapshot reads also require root ownership and mode 0644 | active deploy records, active release manifests, `config/plugin-consent/<project>.json` |
 | `api/app_worker.py` | `_active_plugin_uids` | checked registration and remap descriptors for the capacity UID cache; unchanged versions are not parsed again | `config/plugins.yml`, `config/boxmunge.yml` |

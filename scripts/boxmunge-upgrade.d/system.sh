@@ -230,6 +230,8 @@ installer_fingerprint() {
 # back) and the operator diagnoses it.
 # Called with --upgrade-shim, install.sh touches no venv: the shim has built
 # the standby from the bundle's hash-pinned requirements already.
+# Its plugin-access bootstrap publishes every project and commits migration
+# before units start. A fingerprint skip is covered by upgrade --apply.
 system_upgrade() {
     local bundle="$1" version="$2" from_version="$3" previous_shim="$4"
     local new_install_sh="$1/install.sh" new_hash current_hash sysup_exit=0

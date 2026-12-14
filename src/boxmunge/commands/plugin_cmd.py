@@ -11,7 +11,6 @@ from boxmunge.paths import BoxPaths
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore, require_stable_platform
-from boxmunge.plugin_grant_map import describe
 from boxmunge.state import StateError
 from boxmunge.userns.offset import RemapError
 from boxmunge.supply_chain.verify import Identity, VerifyError
@@ -31,17 +30,23 @@ def cmd_plugin(args):
 
 def run(args, paths):
     if not args:
-        usage_error("plugin", "Choose install, list, grants, remove or heal.")
+        usage_error("plugin", "Choose install, list, access, remove or heal.")
     sub = args[0]
     if sub == "list":
         parsed = parse_args("plugin", args[1:], flags={"--json"})
         records = PluginStore(paths).entries()
         print(json.dumps(records, indent=2) if parsed.has("--json") else
-              "\n".join(f"{name}  {entry['phase']}  {describe(entry)}  {entry['host']}{'  security_view' if entry.get('security_view') else ''}" for name, entry in records.items())
+              "\n".join(f"{name}  {entry['phase']}  {entry['host']}" for name, entry in records.items())
               or "No plugins installed.")
         return
-    if sub not in {"install", "grants", "remove", "heal"}:
-        usage_error("plugin", "Choose install, list, grants, remove or heal.")
+    if sub == "access":
+        from boxmunge.commands.plugin_access_cmd import run as access
+        access(args[1:], paths)
+        return
+    if sub == "grants":
+        usage_error("plugin", "plugin grants was removed; use plugin access show or plugin access add.")
+    if sub not in {"install", "remove", "heal"}:
+        usage_error("plugin", "Choose install, list, access, remove or heal.")
     if os.geteuid() != 0:
         raise PermissionError("Plugin changes need the supervisor account. Run sudo boxmunge-server plugin " + sub)
     if sub == "install":
@@ -58,8 +63,8 @@ def run(args, paths):
     with admission, root_lock(paths, paths.upgrade_lock):
         if sub == "install":
             parsed = parse_args("plugin", args[1:], max_positional=1,
-                options={"--source", "--ref", "--path", "--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib", "--operate", "--observe"},
-                flags={"--confirm-all-projects", "--accept-requested-grant", "--yes", "--security-view"})
+                options={"--source", "--ref", "--path", "--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib"},
+                flags={"--yes"})
             version, identity = parsed.get("--version"), None
             if parsed.get("--source") is not None:
                 registry_flags = {"--version", "--publisher-issuer", "--publisher-subject", "--publisher-repository"}
@@ -83,7 +88,7 @@ def run(args, paths):
                 if os.path.lexists(paths.config / "ui.json"):
                     raise ValueError("The auth host is already configured. Omit --auth-host; use ui auth-host set over SSH to change it.")
                 ui_config.validate_host(auth_host)
-                # Set up once every check has passed and the grant is confirmed,
+                # Set up once every check has passed and the source is confirmed,
                 # so a refusal leaves no UI config or keys behind.
                 def setup():
                     ui_config.setup(paths, auth_host)
@@ -91,28 +96,14 @@ def run(args, paths):
                                     else DockerPluginBackend(paths))
             from boxmunge.commands.confirm import confirm
             record = manager.install(source, version, identity, host=parsed.get("--host"),
-                                     confirm_all=parsed.has("--confirm-all-projects"),
-                                     accept_requested_grant=parsed.has("--accept-requested-grant"),
                                      confirm_operate=parsed.has("--yes"), confirm=confirm, before_changes=setup,
-                                     security_view=True if parsed.has("--security-view") else None,
-                                     operate=scope(parsed.get("--operate")), observe=scope(parsed.get("--observe")),
                                      data_limit_bytes=int(parsed.get("--data-limit-mib")) * 1024**2 if parsed.get("--data-limit-mib") is not None else None)
             print(f"Plugin {record['name']} installed at https://{record['host']}. Sign in with your passkey.")
-        elif sub == "grants":
-            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
-                                options={"--operate", "--observe"}, flags={"--confirm-all-projects", "--security-view", "--no-security-view"})
-            if parsed.has("--security-view") and parsed.has("--no-security-view"):
-                usage_error("plugin", "Choose --security-view or --no-security-view, not both.")
-            manager = PluginManager(paths, _existing_backend(paths))
-            manager.grants(parsed.positional[0], operate=scope(parsed.get("--operate")), observe=scope(parsed.get("--observe")),
-                           confirm_all=parsed.has("--confirm-all-projects"),
-                           security_view=True if parsed.has("--security-view") else False if parsed.has("--no-security-view") else None)
-            print("Plugin grant updated. Queued jobs and sessions still obey the current project scope.")
         elif sub == "remove":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1, flags={"--purge"})
             manager = PluginManager(paths, _existing_backend(paths))
             purged = manager.remove(parsed.positional[0], purge=parsed.has("--purge"))
-            print("Plugin removed. Its grant, route, socket and running container are gone. Project files and backups remain for inspection.")
+            print("Plugin removed. Its access entries, route, socket and running container are gone. Project files and backups remain for inspection.")
             from boxmunge.plugin_storage import name as volume_name
             volume = volume_name(parsed.positional[0])
             if purged:
@@ -130,17 +121,13 @@ def run(args, paths):
                 raise ValueError("Some plugins need attention; see the messages above. Fix them and retry plugin heal.")
             print("Plugin units, mapped identities and private ingress are restored.")
         else:
-            usage_error("plugin", "Choose install, list, grants, remove or heal.")
+            usage_error("plugin", "Choose install, list, access, remove or heal.")
 
 
 def _existing_backend(paths):
-    """grants and remove work on an unremapped box; install and heal do not."""
+    """Remove works on an unremapped box; install and heal do not."""
     backend = DockerPluginBackend(paths, existing_only=True)
     if backend.offset == 0:
         from boxmunge.userns.requirement import UNREMAPPED_CLEANUP
         print(UNREMAPPED_CLEANUP)
     return backend
-
-
-def scope(value):
-    return None if value is None else "all" if value == "all" else value.split(",")

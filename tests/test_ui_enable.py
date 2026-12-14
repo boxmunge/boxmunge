@@ -597,7 +597,7 @@ def test_starter_needs_no_confirmation_and_prints_access_hint(
     ui_cmd.run(["enable", HOST], box)
     entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
     assert entry["grant"] == {}
-    assert entry.get("all") == (None if use_published_manifest else "observe")
+    assert "all" not in entry
     hint = "Access comes from box policy and each project's `plugins:` block."
     assert hint in capsys.readouterr().out
     ui_cmd.run(["enable", HOST], box)
@@ -613,15 +613,12 @@ def test_starter_needs_no_confirmation_and_prints_access_hint(
 ])
 def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, capsys, granted, schema):
     from dataclasses import replace
-    if granted.get("operate") == "all":
-        published[0].block["grant"] = {"observe": "all"}
-        ui_cmd.run(["enable", HOST], box)
-        manager = PluginManager(box, published[0], store=PluginStore(box, owner=os.getuid()))
-        manager.grants("dashboard", operate="all", observe=["blog"], confirm_all=True)
-    else:
-        published[0].block["grant"] = granted
-        ui_cmd.run(["enable", HOST], box)
+    ui_cmd.run(["enable", HOST], box)
     store = PluginStore(box, owner=os.getuid())
+    from boxmunge.plugin_grant_map import request
+    entries = store.entries()
+    entries["dashboard"].update(request(granted))
+    store.write(entries)
     before = store.entries()["dashboard"]
     monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
     if schema == 4:
@@ -684,3 +681,10 @@ def test_ui_enable_recreates_absent_consent_on_successful_rerun(box, published):
     (box.config / "plugin-access.yml").unlink()
     ui_cmd.run(["enable", HOST], box)
     assert BoxConsent.load(box).entries == {}
+
+
+def test_ui_setup_creates_empty_access_file(box, monkeypatch):
+    monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: None)
+    from boxmunge.plugin_access import BoxConsent
+    ui_cmd.run(['setup', '--auth-host', HOST], box)
+    assert not BoxConsent.load(box).entries

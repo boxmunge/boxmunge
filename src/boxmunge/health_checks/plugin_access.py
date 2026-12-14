@@ -47,6 +47,8 @@ def check_plugin_access(paths):
     except AccessUnavailable as exc:
         errors.append(f"{exc}; plugins have no access until the file is repaired.")
     if box is not None:
+        from boxmunge.plugin_grant_migration import migration_notices
+        warnings.extend(line for line in migration_notices(paths) if line.startswith("WARNING:"))
         for project, entries in box.entries.items():
             if project != "*" and project not in projects:
                 warnings.append(f"plugin-access.yml names missing project {project}.")

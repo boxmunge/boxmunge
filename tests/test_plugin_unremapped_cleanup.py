@@ -19,9 +19,6 @@ class Manager:
     def remove(self, name, purge=False):
         return False
 
-    def grants(self, name, **kwargs):
-        pass
-
 
 @pytest.fixture
 def root(monkeypatch):
@@ -34,13 +31,26 @@ def root(monkeypatch):
 
 
 @pytest.mark.parametrize("journal", [None, "rolled-back"])
-@pytest.mark.parametrize("args", [["remove", "dashboard"], ["grants", "dashboard", "--observe", "shop"]])
-def test_remove_and_grants_work_on_a_verified_unremapped_box(paths, root, capsys, journal, args):
+def test_remove_works_on_a_verified_unremapped_box(paths, root, capsys, journal):
     if journal:
         save_journal(paths, Journal(ROLLBACK, journal, S))
-    plugin_cmd.run(args, paths)
+    plugin_cmd.run(["remove", "dashboard"], paths)
     assert Manager.backend.offset == 0
     assert "this box is not remapped" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("journal", [None, "rolled-back"])
+def test_access_works_unremapped_without_a_runtime_backend(paths, root, monkeypatch, journal):
+    from boxmunge import plugin_policy
+    from boxmunge.plugin_access import BoxConsent
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **kw: True)
+    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: pytest.fail("access needs no Docker backend"))
+    if journal:
+        save_journal(paths, Journal(ROLLBACK, journal, S))
+    plugin_cmd.run(["access", "add", "dashboard", "--project", "shop", "--level", "observe"], paths)
+    assert BoxConsent.load(paths).entries["shop"]["dashboard"].tier == "observe"
 
 
 def test_install_and_heal_are_still_refused_unremapped(paths, root):

@@ -1,0 +1,12 @@
+{
+  "id": "0.13.1-private-plugin-access",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Plugin access now comes from policy and project consent",
+  "change": "Legacy named observe grants become observe entries; named operate becomes manage for existing projects. Missing-project grants are reported, not migrated. All-projects observe expands over existing projects. All-projects operate becomes root project * manage, unless named observe exceptions require expansion over existing projects: future projects then need explicit consent. Project manifest plugin * observe covers later-installed plugins; installs print existing coverage. Legacy security_view migrates only if it also permitted ending sessions. Otherwise the upgrade warns and names plugin access security NAME on as the opt-in remedy. The single security flag covers all /v1/security/* views, supply_chain.summary, supply_chain.project and ending other sessions; every use needs a passkey. Every registered project's consent snapshot is published before access is activated.",
+  "verify": "Run sudo boxmunge-server plugin access show for levels, origins, sensitive reads, security flags and migration warnings. Change consent with plugin access add NAME --project PROJECT --level observe|operate|manage. After considering a former observe exception, --project \"*\" --level manage restores future-project coverage. Downgrade: 0.13.0 ignores the new files; migration leaves plugins.yml byte-for-byte untouched.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

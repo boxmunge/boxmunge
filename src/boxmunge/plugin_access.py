@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 SECURITY_COMMAND = "sudo boxmunge-server plugin access security {plugin} on"
 SENSITIVE_ADD_COMMAND = "sudo boxmunge-server plugin access sensitive add {plugin} --read {read} --project {project}"
 
-ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {project} {plugin} {tier}"
+ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {plugin} --project {project} --level {tier}"
 
 
 def check_project(name):
@@ -142,7 +142,14 @@ class BoxConsent:
 
     @classmethod
     def _from_document(cls, doc):
-        check_fields(doc, "plugin-access", {"version", "entries"})
+        check_fields(doc, "plugin-access", {"version", "entries"}, {"migration_0130"})
+        if "migration_0130" in doc:
+            marker = doc["migration_0130"]
+            check_fields(marker, "plugin-access.migration_0130", {"source_revision", "notices"})
+            if (not isinstance(marker["source_revision"], str) or not marker["source_revision"]
+                    or not isinstance(marker["notices"], list)
+                    or any(not isinstance(line, str) for line in marker["notices"])):
+                raise ValueError("Invalid plugin-access migration marker.")
         if type(doc["version"]) is not int or doc["version"] != 1:
             raise ValueError("plugin-access.version must be 1.")
         if not isinstance(doc["entries"], dict):
@@ -169,6 +176,9 @@ class BoxConsent:
                 project: {plugin: {"tier": entry.tier, "origin": entry.origin}
                           for plugin, entry in plugins.items()}
                 for project, plugins in result.entries.items()}}
+            original = plugin_policy._read_document(paths, "plugin-access.yml")
+            if original is not None and "migration_0130" in original:
+                doc["migration_0130"] = original["migration_0130"]
             body = yaml.safe_dump(doc, sort_keys=True).encode("utf-8")
             if len(body) > plugin_policy.MAX_BYTES:
                 raise ValueError("Box consent exceeds 64 KiB. Remove unused entries before adding more.")
@@ -269,7 +279,7 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
         if flags.permits_sensitive(project, plugin, need.op):
             return Decision(True, "Root permits this sensitive read within box policy.", "")
         command = SENSITIVE_ADD_COMMAND.format(plugin=plugin, project=project,
-                                               read="logs" if need.op == "project.logs" else need.op)
+                                               read={"project.logs": "logs", "security.project": "security"}[need.op])
         return Decision(False, f"{need.op} needs root's sensitive-read entry for plugin {plugin} and project {project}.",
                         f"Ask root: `{command}`.")
     if need.kind == "security_view":
