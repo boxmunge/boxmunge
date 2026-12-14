@@ -301,7 +301,13 @@ def _substitute_hostname(text: str) -> str:
     return text.replace("deploy@<host>:", f"deploy@{hostname}:")
 
 
-def cmd_help(args: list[str]) -> None:
+OPERATOR_HEADING = "Operator only (as root, not in the deploy shell):"
+SHELL_OPERATOR_HEADING = "Operator-only (run as root):"
+SHELL_OPERATOR_NOTE = ("Operator-only: not available in this shell; "
+                       "run as root with sudo boxmunge-server.")
+
+
+def cmd_help(args: list[str], deploy_shell: bool = False) -> None:
     """Show the overview, or one command's usage. Never runs the command.
 
     Usage comes from the static table in ``commands.usage``. Calling a
@@ -318,9 +324,16 @@ def cmd_help(args: list[str]) -> None:
             print(f"ERROR: Unknown command '{args[0]}'. "
                   "Run 'help' for the command list.", file=sys.stderr)
             sys.exit(2)
+        if deploy_shell:
+            from boxmunge.shell import OPERATOR_ONLY_COMMANDS
+            if args[0] in OPERATOR_ONLY_COMMANDS:
+                print(SHELL_OPERATOR_NOTE)
         print(USAGE[args[0]])
         sys.exit(0)
-    print(_substitute_hostname(HELP_TEXT))
+    text = HELP_TEXT
+    if deploy_shell:
+        text = text.replace(OPERATOR_HEADING, SHELL_OPERATOR_HEADING)
+    print(_substitute_hostname(text))
     sys.exit(0)
 
 
