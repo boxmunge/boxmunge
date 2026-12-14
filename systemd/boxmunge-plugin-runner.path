@@ -1,0 +1,13 @@
+[Unit]
+Description=boxmunge source plugin request trigger
+
+[Path]
+DirectoryNotEmpty=/opt/boxmunge/spool/plugin-requests/queue
+DirectoryNotEmpty=/opt/boxmunge/spool/plugin-requests/processing
+PathExists=/opt/boxmunge/upgrade-root/plugin-swap.json
+PathExists=/opt/boxmunge/upgrade-root/plugin-prune.json
+PathExists=/opt/boxmunge/upgrade-root/plugin-ready.json
+Unit=boxmunge-plugin-runner.service
+
+[Install]
+WantedBy=paths.target

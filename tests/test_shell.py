@@ -205,6 +205,7 @@ class TestAllowedCommands:
             "retention",         # Operator-only (root): reads docker's and the journal's files.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.
             "docker-patch",      # Installs the Docker packages: root's (its timer, the supervisor).
+            "_plugin-runner",    # Internal: root source-plugin queue runner.
             "_job-runner",       # Internal: boxmunge-jobs.service's queue runner.
             "stash",             # Root-context only; reached via the upgrade shim.
             "container-update",  # Triggered by systemd timer, not by operators.

@@ -285,7 +285,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `start_alerts.py` | `alerted_recently`, `record`, `forget` | `start-refused/<p>.json` | `state/` |
 | `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |
 | `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check, beneath the same descriptor | `state/` |
-| `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) and `upgrade-root/adopt-pending.json` (the snapshots an upgrade could not adopt yet, retried by root's `check-all`: `backup_adopt`) | `upgrade-root/` |
+| `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) and `upgrade-root/adopt-pending.json` (the snapshots an upgrade could not adopt yet, retried by root's `check-all`: `backup_adopt`); `upgrade-root/plugin-swap.json` and `upgrade-root/plugin-prune.json` hold the root plugin swap and its repeatable image cleanup; `upgrade-root/plugin-ready.json` holds a prepared image waiting for the upgrade lock; `upgrade-root/plugin-images.json` records built image IDs and exact content tags, and `upgrade-root/plugin-removed-<plugin>.json` permits removal to finish after ownership retirement | `upgrade-root/` |
 | `host_patching.py` | `reboot_time` | `/etc/apt/apt.conf.d/20auto-upgrades`, the OS reboot time a patch window must not hold | `/etc/` |
 | `host_patching_carry.py` | `carry_over_no_auto_updates` | `boxmunge.yml`, before the upgrade writes the held `host_patching` block of a box without automatic updates | `config/` |
 | `cve/breaker.py` | `read_held`, `alert_pending` | `cve-breaker.json` | `state/` |
@@ -343,6 +343,8 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
 | `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
+| `plugin_spool_retention.py` | `trim` | Root-owned regular result and progress files, bounded to 16 KiB and read without following links; keep at most 50 per plugin and 512 total result, progress and index entries. Tested in test_plugin_redeploy_fixes2.py | `spool/plugin-requests/results/` |
+| `plugin_spool.py` | `claims`, `interrupted`, `last_result`, `progress`, `_cancel`, `result` | Descriptor-relative, single-link regular files only; 4 KiB requests and progress, 16 KiB results. Interrupted claims supply reporting labels only. Root owns the 0755 spool parent; processing and rejected entries are 0700; queue/staging are root:deploy 1730, results root:deploy 0750 and files 0640. Status uses a bounded per-plugin index; startup expires old records; each drain claims at most 64 entries and logs one malformed-name count; malformed directories are renamed into rejected/. Tested in test_plugin_redeploy.py | `spool/plugin-requests/` |
 | `plugin_source.py` | `_manifest`, `build_source`, `_build_image`, `walk` | Root-held manifest (64 KiB), rate stamp and image ID (128 bytes); deploy's source copied through descriptors, with no links, at most 512 MiB and 20,000 entries. Tested in test_plugin_source.py | `upgrade-root/`, private deploy staging |
 | `plugin_artifact.py` | `_load_runtime_image` | Root-held OCI manifest/config (4 MiB each); remove image-declared volumes before pinning the source image | private image export |
 | `plugin_ownership.py` | `record` | Root-owned plugin project identity; tested in test_plugin_ownership.py |
@@ -491,6 +493,8 @@ There are two kinds, and every new lock is one of them:
 
 | Lock file | Taken with | Guards | Lifetime |
 |---|---|---|---|
+| `upgrade-root/plugin-runner.lock` | `plugin_runner_lock.runner_lock`, root-only 0600, reentrant within one call context | acquired before upgrade, plugins and project locks for removal (120-second bound); runner releases between requests and during reconciliation backoffs | kept for good |
+| `upgrade-root/plugin-images.lock` | `lock_file.root_lock`, root-only 0600 | serialize root image ledger updates | kept for good |
 | `state/<project>.lock` | `fileutil.project_lock` (doesn't wait: `LockError`) | every command that changes the project | kept for good, after `project-delete` and `project-forget` too |
 | `state/secrets-locks/<project>.lock` | `SecretsFile.locked` | writes of the project's secrets file | kept for good, as above |
 | `state/secrets-locks/.host.lock` | `SecretsFile.locked` | writes of the host secrets file | kept for good |

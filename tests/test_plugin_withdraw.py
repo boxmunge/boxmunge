@@ -53,4 +53,5 @@ def test_remove_holds_the_host_while_tearing_down_and_frees_it_at_the_end(paths,
     ingresses = [c[1] for c in calls if c[0] == "ingress"]
     # First held (503 site) while its container stops, then dropped once it is gone.
     assert ingresses == [{"dashboard": "removing", "other": "active"}, {"other": "active"}]
-    assert calls[-1][0] == "ingress" and ("docker", "compose", "-p") in calls
+    assert calls[-2][0] == "ingress" and calls[-1] == ("unlink", "project-owner.json")
+    assert ("docker", "compose", "-p") in calls

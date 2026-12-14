@@ -1,6 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """UI and plugin command help."""
 PLUGIN_USAGE = {
+    "plugin-deploy": """Usage: boxmunge plugin-deploy NAME [--ref REF | --bundle FILE]
+
+Queue a source plugin deploy, keeping root's name, role, host and source location.
+FILE is a plain inbox filename. Wait up to 15 minutes for the root runner.""",
+    "plugin-rollback": """Usage: boxmunge plugin-rollback NAME
+
+Restore the previous source image through the root runner, after its scan gate.""",
+    "plugin-status": """Usage: boxmunge plugin-status NAME
+
+Show the last root runner result for a source plugin.""",
+    "_plugin-runner": """Usage: boxmunge _plugin-runner [--initialize]
+
+Internal: reconcile any interrupted swap, then drain the source plugin queue as root.
+--initialize only makes and checks the spool directories during install.""",
     "plugin": """Usage: boxmunge plugin list [--json]
        sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z
            --publisher-issuer URL --publisher-subject '^EXPECTED$'
