@@ -78,6 +78,7 @@ def manager(paths, monkeypatch):
     monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
     monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     ready_box(paths, monkeypatch)
+    monkeypatch.setattr("boxmunge.commands.quarantine_gate.scan_plugin_image", lambda *a: None, raising=False)
     paths.audit_log.touch()
     return PluginManager(paths, Backend(), store=PluginStore(paths, owner=os.getuid()))
 
@@ -92,12 +93,12 @@ def test_schema4_install_update_heal_remove_without_grant(manager, monkeypatch):
     del manifest["plugin"]["grant"]
     monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
     first = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
-    assert first["grant"] == {} and "all" not in first
-    assert manager.store.entries()["dashboard"]["grant"] == {}
-    assert manager.store.entries()["dashboard"]["grant"] == {}
+    assert first["grant"] == {"dashboard": "observe"} and "all" not in first
+    assert manager.store.entries()["dashboard"]["grant"] == {"dashboard": "observe"}
+    assert manager.store.entries()["dashboard"]["grant"] == {"dashboard": "observe"}
     assert "all" not in manager.store.entries()["dashboard"]
     second = install(manager, confirm_operate=False)
-    assert second["uid"] == first["uid"] and second["grant"] == {}
+    assert second["uid"] == first["uid"] and second["grant"] == {"dashboard": "observe"}
     assert "all" not in second
     assert manager.heal() == []
     manager.remove("dashboard")
@@ -109,47 +110,46 @@ def test_checked_in_starter_installs_without_access_prompt(manager, monkeypatch)
     manifest = yaml.safe_load(path.read_text())
     monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
     result = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
-    assert result["grant"] == {} and result["phase"] == "active"
+    assert result["grant"] == {result["name"]: "observe"} and result["phase"] == "active"
     assert "all" not in result
 
 
 def test_schema3_install_prints_access_model_notice_once(manager, capsys):
-    installed = install(manager)
-    assert installed["grant"] == {"myapp": "operate"}
-    assert capsys.readouterr().out.count("plugin.grant is ignored for access; access comes from box policy and project consent.") == 1
+    installed = install(manager, confirm_operate=False, confirm=lambda *a: pytest.fail("grant prompt"))
+    assert installed["grant"] == {"dashboard": "observe"}
+    output = capsys.readouterr().out
+    assert output.count("plugin.grant is ignored for access") == 1
+    assert "Legacy registration" not in output
 
 
-def test_install_grant_change_remove_and_heal(manager):
+def test_install_remove_and_heal(manager):
     result = install(manager)
     assert result["uid"] == 62000 and result["phase"] == "active"
-    assert manager.store.entries()["dashboard"]["grant"]["myapp"] == "operate"
+    assert manager.store.entries()["dashboard"]["grant"] == {"dashboard": "observe"}
     manager.heal()
-    manager.grants("dashboard", observe=["myapp"])
-    assert manager.store.get("dashboard").revision != result["revision"]
     manager.remove("dashboard")
     assert not manager.store.entries()
     assert manager.backend.calls == ["artifact", "preflight", "check_provision", "provision", "activate", "refresh",
-        "provision", "activate", "refresh", "remove"]
+        "provision", "activate", "remove"]
 
 
-def test_preserve_grants_uses_installed_scope_not_new_manifest(manager):
-    before = install(manager, operate=["shop"], observe="all")
-    manager.backend.block["grant"] = {"observe": "all"}
-    after = install(manager, preserve_grants=True)
+def test_update_keeps_legacy_bytes_for_downgrade_without_grant_prompt(manager):
+    install(manager)
+    entries = manager.store.entries()
+    entries["dashboard"].update(grant={"shop": "operate"}, all="observe")
+    manager.store.write(entries)
+    before = manager.store.entries()["dashboard"]
+    manager.backend.block["grant"] = {"observe": ["another"]}
+    after = install(manager, confirm_operate=False, confirm=lambda *a: pytest.fail("grant prompt"))
     assert after["grant"] == before["grant"] == {"shop": "operate"}
     assert after["all"] == before["all"] == "observe"
 
 
-def test_preserve_grants_on_first_install_uses_manifest(manager):
-    manager.backend.block["grant"] = {"observe": "all"}
-    assert install(manager, preserve_grants=True)["grant"] == {}
-
-
-def test_preserve_grants_still_refuses_operate_for_assistant(manager):
-    install(manager)
-    manager.backend.block.update(role="assistant", grant={"observe": "all"})
-    with pytest.raises(ValueError, match="Assistant plugins may hold observe only"):
-        install(manager, preserve_grants=True)
+def test_schema4_install_has_empty_request(manager):
+    manager.backend.schema = 4
+    manager.backend.block.pop("grant")
+    installed = install(manager, confirm_operate=False, confirm=lambda *a: pytest.fail("grant prompt"))
+    assert installed["grant"] == {"dashboard": "observe"} and "all" not in installed
 
 
 def test_registered_namespace_project_cannot_be_installed_as_a_plugin(manager, paths, monkeypatch):
@@ -169,15 +169,14 @@ def test_registered_namespace_project_cannot_be_installed_as_a_plugin(manager, p
     assert manager.store.entries() == {}
 
 
-@pytest.mark.parametrize("operation", ["grants", "remove", "storage", "network", "overlay"])
+@pytest.mark.parametrize("operation", ["remove", "storage", "network", "overlay"])
 def test_plugin_operations_do_not_grandfather_registered_project_names(manager, paths, operation):
     from boxmunge.plugin_overlay import ingress_network
     from boxmunge.plugin_storage import name as volume_name
     name = "boxmunge-web"
     (paths.state / "projects.txt").write_text(name + "\n")
     validate_project_name(name, paths=paths)
-    calls = {"grants": lambda: manager.grants(name, observe=["myapp"]),
-             "remove": lambda: manager.remove(name), "storage": lambda: volume_name(name),
+    calls = {"remove": lambda: manager.remove(name), "storage": lambda: volume_name(name),
              "network": lambda: ingress_network(name),
              "overlay": lambda: generate(name, IMAGE, 62000, 227536)}
     with pytest.raises(InvalidProjectName, match="reserved"):
@@ -227,14 +226,6 @@ def test_failed_remove_revokes_first_and_can_be_retried(manager):
     assert manager.store.entries() == {}
 
 
-def test_all_projects_requires_explicit_operator_confirmation(manager):
-    manager.backend.block["grant"] = {"operate": "all"}
-    with pytest.raises(ValueError, match="confirm-all-projects"):
-        install(manager)
-    assert not manager.store.entries()
-    assert install(manager, confirm_all=True)["all"] == "operate"
-
-
 def test_upgrade_cannot_change_the_publisher_pin(manager):
     install(manager)
     with pytest.raises(ValueError, match="publisher differs"):
@@ -248,13 +239,6 @@ def test_no_plugin_grant_value_can_reach_privileged_actions(grant):
     block["grant"] = grant
     with pytest.raises(ValueError, match="observe or operate"):
         validate(block)
-
-
-def test_assistant_cannot_be_upgraded_to_operate(manager):
-    manager.backend.block.update(role="assistant", grant={"observe": ["myapp"]})
-    install(manager)
-    with pytest.raises(ValueError, match="observe only"):
-        manager.grants("dashboard", operate=["myapp"])
 
 
 def test_generated_model_has_one_socket_mount_and_no_project_network():
@@ -286,41 +270,11 @@ def test_unreadable_probation_does_not_allow_plugin_activation(manager, paths, t
     assert manager.backend.calls == []
 
 
-def test_update_keeps_the_operator_tier_and_intersects_scope(manager):
-    install(manager)
-    manager.grants("dashboard", observe=["myapp"])
-    manager.backend.block.update(grant={"operate": ["myapp", "other"]})
-    record = install(manager)
-    assert record["grant"] == {"myapp": "observe"}
-    record = install(manager, accept_requested_grant=True)
-    assert record["grant"] == {"myapp": "operate", "other": "operate"}
-    manager.backend.block.update(grant={"observe": ["other"]})
-    record = install(manager)
-    assert record["grant"] == {"other": "observe"}
-
-
-def test_operate_all_is_confirmed_and_a_named_update_narrows_it(manager):
+def test_all_operate_in_legacy_manifest_needs_no_grant_confirmation(manager, capsys):
     manager.backend.block["grant"] = {"operate": "all"}
-    install(manager, confirm_all=True)
-    with pytest.raises(ValueError, match="confirm-all-projects"):
-        install(manager)
-    assert install(manager, confirm_all=True)["all"] == "operate"
-    manager.backend.block["grant"] = {"operate": ["myapp"]}
-    assert install(manager)["grant"] == {"myapp": "operate"}
-
-
-def test_assistant_role_change_narrows_the_kept_grant(manager):
-    install(manager)
-    manager.backend.block.update(role="assistant", grant={"observe": ["myapp"]})
-    assert install(manager)["grant"] == {"myapp": "observe"}
-
-
-def test_first_operate_install_prints_grant_and_requires_confirmation(manager, capsys):
-    with pytest.raises(ValueError, match="not confirmed"):
-        install(manager, confirm_operate=False)
-    assert "myapp: operate" in capsys.readouterr().out
-    assert not manager.store.entries()
-    assert "provision" not in manager.backend.calls
+    result = install(manager, confirm_operate=False, confirm=lambda *a: pytest.fail("grant prompt"))
+    assert result["grant"] == {"dashboard": "observe"} and "all" not in result
+    assert "all other projects" not in capsys.readouterr().out
 
 
 def test_preconditions_run_before_a_registration_is_published(manager):
@@ -375,19 +329,15 @@ def test_remove_retains_data_by_default_and_only_passes_purge_explicitly(manager
     assert observed == [{}, {"purge": True}]
 
 
-def test_security_view_is_explicit_kept_on_update_and_can_be_revoked(manager, monkeypatch, capsys):
-    from boxmunge.commands import plugin_cmd
+def test_install_does_not_set_or_revoke_root_security_flag(manager):
+    from boxmunge.plugin_root_flags import RootFlags
     install(manager)
-    assert not manager.store.get("dashboard").security_view
-    install(manager, security_view=True)
-    assert manager.store.get("dashboard").security_view
+    assert not RootFlags.load(manager.paths).security
+    RootFlags.set_security(manager.paths, "dashboard", True)
     install(manager)
-    assert manager.store.get("dashboard").security_view
-    monkeypatch.setattr(plugin_cmd, "PluginStore", lambda paths: manager.store)
-    plugin_cmd.run(["list"], manager.paths)
-    assert "security_view" in capsys.readouterr().out
-    manager.grants("dashboard", observe=["myapp"], security_view=False)
-    assert not manager.store.get("dashboard").security_view
+    assert RootFlags.load(manager.paths).security == {"dashboard"}
+    manager.remove("dashboard")
+    assert not RootFlags.load(manager.paths).security
 
 
 def test_install_reserves_name_atomically_with_its_provision_check(manager):
@@ -614,3 +564,38 @@ def test_corrupt_snapshot_does_not_block_install_or_remove(manager, paths, capsy
     manager.remove('dashboard')
     text = capsys.readouterr()
     assert 'myapp.json' in text.err + text.out
+
+
+@pytest.mark.parametrize('operation', ['install', 'heal'])
+@pytest.mark.parametrize('refuse', [False, True])
+def test_source_scan_precedes_activation_and_refusal_stops_it(manager, monkeypatch, operation, refuse):
+    from boxmunge import plugin_source
+    from boxmunge.commands import quarantine_gate
+    from tests.test_plugin_source import MANIFEST, IMAGE as SOURCE_IMAGE, stub_source_artifact
+    artifact = plugin_source.SourceArtifact(MANIFEST, SOURCE_IMAGE, 'bundle.tar.gz', '', 'b' * 64, '1.2.3')
+    monkeypatch.setattr(plugin_source, 'build_source', stub_source_artifact(artifact))
+    scans = []
+    def scan(paths, name, image):
+        scans.append((name, image))
+        manager.backend.calls.append('scan')
+        if refuse:
+            raise ValueError('scan refused image')
+    monkeypatch.setattr(quarantine_gate, 'scan_plugin_image', scan, raising=False)
+    if operation == 'heal':
+        monkeypatch.setattr(quarantine_gate, 'scan_plugin_image', lambda *a: None)
+        manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
+        monkeypatch.setattr(quarantine_gate, 'scan_plugin_image', scan)
+        manager.backend.calls.clear()
+        problems = manager.heal()
+        assert bool(problems) is refuse
+    elif refuse:
+        with pytest.raises(InstallFailed, match='scan refused image'):
+            manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
+    else:
+        manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
+    assert scans == [('dashboard', SOURCE_IMAGE)]
+    calls = manager.backend.calls
+    if refuse and operation == 'install':
+        assert 'activate' not in calls
+    else:
+        assert calls.index('scan') + 1 == calls.index('activate')

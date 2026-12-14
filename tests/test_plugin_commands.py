@@ -67,11 +67,11 @@ def test_remove_returns_registered_data_purge_result(manager, has_volume, purge,
 
 
 @pytest.mark.parametrize("answer", ["no-terminal", "declined", "yes"])
-def test_install_auth_host_is_set_up_only_after_the_grant_is_confirmed(box, monkeypatch, capsys, answer):  # noqa: F811
+def test_registry_install_sets_auth_host_without_a_grant_prompt(box, monkeypatch, capsys, answer):  # noqa: F811
     import os
     import sys
     from boxmunge.commands import confirm
-    from boxmunge.plugin_lifecycle import GrantNotConfirmed, PluginManager
+    from boxmunge.plugin_lifecycle import PluginManager
     from boxmunge.plugin_store import PluginStore
     from tests.test_plugin_lifecycle import Backend
     from boxmunge import plugin_policy
@@ -92,12 +92,7 @@ def test_install_auth_host_is_set_up_only_after_the_grant_is_confirmed(box, monk
     args = ["install", "registry.example.com/plugins/dashboard", "--version", "1.2.3",
             "--publisher-issuer", "https://issuer.example.com", "--publisher-subject", "^publisher$",
             "--auth-host", "auth.example.com"] + (["--yes"] if answer == "yes" else [])
-    if answer == "yes":
-        plugin_cmd.run(args, box)
-        assert (box.config / "ui.json").exists()
-    else:
-        with pytest.raises(GrantNotConfirmed):
-            plugin_cmd.run(args, box)
-        assert not (box.config / "ui.json").exists() and not list(box.config.glob("ui-*.key"))
-        assert PluginStore(box, owner=os.getuid()).entries() == {}
+    plugin_cmd.run(args, box)
+    assert (box.config / "ui.json").exists()
+    assert PluginStore(box, owner=os.getuid()).entries()["dashboard"]["grant"] == {"dashboard": "observe"}
     assert seen == {"auth_host": "auth.example.com"}

@@ -572,6 +572,8 @@ fi
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" \
     bash "${SCRIPT_DIR}/bootstrap/audit-seal.sh"
 
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" \
+    bash "${SCRIPT_DIR}/bootstrap/plugin-access.sh"
 # ---------------------------------------------------------------------------
 # The job queue (state/jobs/, state/jobs/queue/) and the jobs gate, deploy's,
 # before the units: boxmunge-jobs.path watches the queue. See the script.

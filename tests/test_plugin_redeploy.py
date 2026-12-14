@@ -30,6 +30,9 @@ def release(image=OLD):
 
 @pytest.fixture
 def runner(paths, monkeypatch):
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     from boxmunge import plugin_redeploy as rd
     from boxmunge.plugin_store import PluginStore
     from boxmunge.plugin_source import SourceArtifact

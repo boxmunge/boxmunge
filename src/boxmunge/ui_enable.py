@@ -226,8 +226,7 @@ def enable(paths, host):
             backend = DockerPluginBackend(paths) if config is not None else DockerPluginBackend(paths, auth_host=host)
             return PluginManager(paths, backend).install(
                 pin.image_reference, pin.version, pin.identity(), host=starter_host,
-                confirm_operate=True, before_changes=setup if config is None else None,
-                preserve_grants=True)
+                before_changes=setup if config is None else None)
         record = _step("starter install", _install_command(pin), install)
         access_hint()
         if config and existing:

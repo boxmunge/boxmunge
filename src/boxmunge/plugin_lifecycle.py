@@ -20,14 +20,9 @@ from boxmunge.plugin_access import BoxConsent
 from boxmunge.plugin_consent_notices import existing_consent_notice, removal_consent_notice
 from boxmunge.plugin_publisher import for_version
 from boxmunge.plugin_heal_check import record_problem
-from boxmunge.plugin_grant_map import request, registration, intersection, describe
 from boxmunge.plugin_store import PluginStore, allocate_uid, require_stable_platform
 from boxmunge.ui_config import validate_host
 from boxmunge.ulid import generate_ulid
-
-
-class GrantNotConfirmed(ValueError):
-    """The operator did not confirm an operate grant; nothing was changed."""
 
 
 class InstallFailed(ValueError):
@@ -56,13 +51,11 @@ class PluginManager:
         self.store = store or PluginStore(paths)
         self.audit = AuditLog(paths.audit_log, create=False)
 
-    def install(self, source, version=None, publisher=None, *, host=None, confirm_all=False,
-                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None,
-                before_changes=None, preserve_grants=False):
-        """`before_changes`, if given, runs once every check has passed and the
-        grant is confirmed, before the first registration or host change.
-        `preserve_grants` keeps installed project tiers for starter updates;
-        the new role must still permit them. First installs use the request.
+    def install(self, source, version=None, publisher=None, *, host=None,
+                confirm_operate=False, confirm=None, data_limit_bytes=None, before_changes=None):
+        """Confirm source builds before changes; access comes from consent stores.
+
+        confirm_operate is the existing source-build --yes switch.
         """
         source_kind = isinstance(source, dict)
         if source_kind:
@@ -72,27 +65,6 @@ class PluginManager:
         # Stored: the stable publisher pin. Verified: that pin at this version's tag.
         signer = None if source_kind else for_version(publisher, version)
         metadata = {"source": source, "version": version, "host": host}
-
-        def approve_grant(manifest, block, previous):
-            override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
-            requested = block.get("grant")
-            # Access no longer comes from a plugin grant; the registration grant is legacy and ignored by apid.
-            granted = request(override or requested, role=block["role"])
-            if previous and preserve_grants:
-                # Starter updates retain the operator's installed scope under this lock.
-                granted = registration(previous["grant"], previous.get("all"), role=block["role"])
-            elif previous and not accept_requested_grant:
-                granted = intersection(previous, granted)
-            registration(granted["grant"], granted.get("all"), role=block["role"])
-            view = security_view if security_view is not None else (previous or {}).get("security_view", False)
-            print(f"Legacy registration for plugin {block['name']} (ignored for access): {describe(granted)}" + ("; security_view" if view else ""))
-            if granted.get("all") == "operate" and not confirm_all and not (previous and preserve_grants):
-                raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
-            has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
-            if has_operate and not confirm_operate and (confirm is None or not confirm(
-                    "plugin install", **({"timeout": 300} if source_kind else {}))):
-                raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
-            return granted
 
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
@@ -104,9 +76,9 @@ class PluginManager:
                 entries = self.store.entries() if os.path.lexists(self.store.path) else {}
                 if source_kind:
                     from boxmunge.plugin_source import build_source
-                    confirmed, source_grant = False, None
+                    confirmed = False
                     def confirm_source(prepared):
-                        nonlocal confirmed, source_grant
+                        nonlocal confirmed
                         validate_source({'git_url' if 'git_url' in source else 'bundle': prepared.source})
                         block = release_manifest(prepared.manifest)
                         name = block['name']
@@ -126,7 +98,6 @@ class PluginManager:
                         if not confirm_operate and (confirm is None or not confirm('plugin install', timeout=300)):
                             raise ValueError('Source plugin installation was not confirmed. Rerun with --yes if intended.')
                         confirmed = True
-                        source_grant = approve_grant(prepared.manifest, block, previous)
                     built = build_source(self.paths, None, source, confirm_source)
                     validate_source({'git_url' if 'git_url' in source else 'bundle': built.source})
                     if not confirmed:
@@ -151,10 +122,8 @@ class PluginManager:
                 from boxmunge.plugin_storage import DEFAULT_LIMIT, limit
                 data_limit_bytes = limit(data_limit_bytes if data_limit_bytes is not None else
                                          (previous or {}).get("data_limit_bytes", DEFAULT_LIMIT))
-                if security_view is not None and type(security_view) is not bool:
-                    raise ValueError("security_view must be explicitly enabled or disabled.")
-                security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
-                granted = source_grant if source_kind else approve_grant(artifact["manifest"], block, previous)
+                granted = {key: previous[key] for key in ("grant", "all") if key in previous} if previous else {"grant": {name: "observe"}}
+                security_view = (previous or {}).get("security_view", False)
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
                 if source_kind:
                     if previous and any(previous["release"][key] != value for key, value in
@@ -166,7 +135,10 @@ class PluginManager:
                 require_plugin_names(self.paths, name, installed_plugins=entries)
                 self.backend.preflight(ui_host)
                 BoxConsent.create_empty(self.paths)
-                existing_consent_notice(self.paths, name)
+                if previous is None:
+                    existing_consent_notice(self.paths, name)
+                if source_kind:
+                    print("Downgrade: remove source plugins before rolling back to 0.13.0.")
                 if before_changes is not None:
                     before_changes()
                     set_up = True
@@ -188,7 +160,13 @@ class PluginManager:
                         self.store.write(entries)  # pending names are visible to deploy admission
                         published = True
                     self.backend.provision(name, entry, artifact["manifest"])
+                    if entry['release'].get('kind') == 'source':
+                        from boxmunge.commands.quarantine_gate import scan_plugin_image
+                        scan_plugin_image(self.paths, name, entry['release']['image_id'])
                     self.backend.activate(name, entry, entries)
+                    if source_kind:
+                        from boxmunge.plugin_admission import admit
+                        admit(self.paths, name, entry['release']['image_id'])
                     entry["phase"] = "active"
                     self.store.write(entries)
                     self.backend.refresh(name, entry)
@@ -227,37 +205,6 @@ class PluginManager:
             return f"{type(exc).__name__}: {exc}"
         return None
 
-    def grants(self, name, *, operate=None, observe=None, confirm_all=False, security_view=None):
-        # No paths: this is the plugin's own name, which install never grandfathers.
-        validate_project_name(name)
-        if security_view is not None and type(security_view) is not bool:
-            raise ValueError("security_view must be boolean.")
-        with exclusive_lock(self.paths.config / "plugins.lock"):
-            entries = self.store.entries()
-            if name not in entries or entries[name]["phase"] != "active":
-                raise ValueError("Plugin is not active. Inspect plugin list and complete its install first.")
-            role = entries[name]["release"]["role"]
-            raw = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
-            granted = request(raw, role=role) if raw else registration(entries[name]["grant"], entries[name].get("all"), role=role)
-            if not raw and security_view is None:
-                raise ValueError("Choose --operate, --observe or an explicit security-view change.")
-            if granted.get("all") == "operate" and not confirm_all:
-                raise ValueError("Operate on all projects needs --confirm-all-projects.")
-            print(f"Plugin {name}: {describe(granted)}")
-            metadata = {"plugin": name, **granted, "security_view": security_view}
-            self.audit.append(audit_record("operator:supervisor", "plugin.grants", "accepted", params=metadata))
-            try:
-                if security_view is not None:
-                    entries[name]["security_view"] = security_view
-                entries[name].pop("all", None)
-                entries[name].update(**granted, revision=generate_ulid())
-                self.store.write(entries)
-                self.backend.refresh(name, entries[name])
-            except BaseException:
-                outcome(self.audit, self.paths, "operator:supervisor", "plugin.grants", "failed", metadata)
-                raise
-            outcome(self.audit, self.paths, "operator:supervisor", "plugin.grants", "succeeded", metadata)
-
     def remove(self, name, *, purge=False):
         # No paths: this is the plugin's own name, which install never grandfathers.
         validate_project_name(name)
@@ -292,6 +239,9 @@ class PluginManager:
                     self.store.write(entries)
                     from boxmunge.plugin_removal import clear
                     clear(self.paths, name)
+                    if source:
+                        from boxmunge.plugin_admission import forget
+                        forget(self.paths, name)
             except BaseException:
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "failed", metadata)
                 raise
@@ -331,6 +281,8 @@ class PluginManager:
                         self.backend.provision(name, entry, {"schema_version": 4, "project": name,
                             "plugin": {"name": name, "api": ">=1.0,<2.0", "role": entry["release"]["role"],
                             "routes": {"host": "ui"}}})
+                        if entry['release'].get('kind') == 'source':
+                            self._heal_scan(name, entry, problems)
                         self.backend.activate(name, entry, routing)
                         rendered = True
                     outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "succeeded", metadata)
@@ -358,9 +310,51 @@ class PluginManager:
                 report(self.paths, problems)
         return problems
 
+    def _heal_scan(self, name, entry, problems):
+        from boxmunge.commands.quarantine_gate import scan_plugin_image
+        from boxmunge.plugin_admission import admit, admitted_image, scan_warning
+        image = entry['release']['image_id']
+        previous = admitted_image(self.paths, name)
+        new = previous is not None and previous != image
+        warning = (f'Plugin {name}: admitted image unknown; keeping the registered image running. '
+                   'Run boxmunge security scan; ship fixes with plugin-deploy.' if previous is None else None)
+        try:
+            scan_plugin_image(self.paths, name, image)
+        except Exception as exc:
+            result = f'{type(exc).__name__}: {exc}'
+            if new:
+                raise ValueError(f'new image scan refused: {result}. Run boxmunge security scan; '
+                                 'ship a fixed image with plugin-deploy, then retry plugin heal') from exc
+            warning = (f'Plugin {name}: {"admitted image unknown; " if previous is None else ""}'
+                       f'heal scan alert: {result}; keeping the admitted image running. '
+                       'Run boxmunge security scan; ship fixes with plugin-deploy.')
+        else:
+            if new or previous is None:
+                admit(self.paths, name, image)
+            warning = None  # a clean scan admits an image with no record and clears the unknown-image notice
+        try:
+            scan_warning(self.paths, name, warning)
+        except Exception as exc:
+            problems.append(f'Plugin {name}: heal scan report could not be saved: {exc}. '
+                            'Run sudo boxmunge-server plugin heal to retry reporting.')
+        if warning:
+            problems.append(warning)
+            try:
+                self.audit.append(audit_record('operator:supervisor', 'plugin.heal.scan', 'failed',
+                                               params={'plugin': name, 'image': image, 'reason': warning}))
+            except Exception as exc:
+                problems.append(f'Plugin {name}: heal scan alert could not be logged: {exc}. '
+                                'Run sudo boxmunge-server plugin heal to retry reporting.')
+
 
 def redeploy_event(paths, request, uid, status, reason='', revision=None):
     """Record request ownership and source revision at every runner outcome."""
+    if status in {'swapped', 'rolled_back'}:
+        from boxmunge import plugin_policy
+        from boxmunge.plugin_admission import admit
+        name = request['plugin']
+        entry = PluginStore(paths, owner=plugin_policy.OWNER).entries()[name]
+        admit(paths, name, entry['release']['image_id'])
     AuditLog(paths.audit_log, create=False).append(audit_record(
         f"uid:{uid}", "plugin.redeploy." + status,
         status if status in ("accepted", "refused", "failed") else "succeeded", params={
