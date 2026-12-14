@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from boxmunge.compose_own_files import held_write_problems
+from boxmunge.compose_own_files import held_write_problems, pre_deploy_files
 from boxmunge.git_target import GitTarget
 
 P = Path("/srv/bm/projects/myapp")
@@ -67,6 +67,22 @@ def test_running_rw_bind_of_an_unrelated_data_dir_is_allowed() -> None:
     assert _hits(_held("data", "uploads"), _model(["./data:/data"]),
                  read_files=[P / "compose.yml"], run_files=[P / "tools/migrate.sh"],
                  code_rels=["tools", "compose.yml"]) == []
+
+
+def test_top_level_hook_protects_siblings_while_allowing_data_input() -> None:
+    run_files = pre_deploy_files("./manage.py migrate", P)
+    assert _hits(_held("redis"), _model(), run_files=run_files) == ["."]
+    assert _hits(_held("data"), _model(), run_files=run_files) == []
+
+
+def test_explicit_hook_code_under_data_is_still_protected(tmp_path) -> None:
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/task.py").write_text("")
+    run_files = pre_deploy_files("./manage.py data/task.py", tmp_path)
+    found = held_write_problems(
+        [("web", "myapp-web-1", str(tmp_path / "data"))], _model(),
+        tmp_path, tmp_path, [], run_files, target=GitTarget())
+    assert [w.hit for w in found] == ["data/task.py"]
 
 
 def test_running_rw_bind_of_commit_scripts_is_refused_and_of_backups_left_alone() -> None:

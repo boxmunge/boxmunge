@@ -77,6 +77,14 @@ most an empty placeholder for it. A directory bind-mounted **read-only** (`:ro`,
 other file. If boxmunge cannot read the live `compose.yml` well enough to tell which directories
 hold data, the deploy is refused before anything changes.
 
+A top-level `pre_deploy` program or first script argument (for example `python3 manage.py
+migrate`), or a Python module command (`python3 -m app.migrate`), makes the project top level
+hook code. Keep read-write bind sources under `./data/`; other top-level entries must be
+read-only. Alternatively, put the hook and its code in a dedicated subdirectory. Explicit hook
+code under `data/` is still refused read-write. Host commands run with `PYTHONSAFEPATH=1` and
+`PYTHONDONTWRITEBYTECODE=1`: install Python hook packages and dependencies into the interpreter's
+environment instead of relying on the script directory being added to its import path.
+
 Once a directory has been a data directory it stays one, even after a later release drops the
 mount (the same holds for a bind-mounted file): boxmunge records it in
 `.releases/data-dirs.json`, and no deploy, stage or rollback removes, overwrites or copies it. A
@@ -117,13 +125,18 @@ it again, deploy another release, or roll back).
 For a git project two releases are not enough on their own: a checkout replaces tracked files only,
 and keeps untracked and ignored files (a `repo/lib/json.py` left where `python3 repo/lib/migrate.py`
 would import it). So when the incoming release sets `pre_deploy`, a deploy, promote or rollback is
-also refused, before the checkout and again before the hook, while a `repo/` directory the replaced
-release mounted read-write, and the incoming one does not, holds files the commit does not have
-(without a hook the host runs nothing from `repo/`). The message names them; boxmunge never deletes
-them, since that directory held data. Review them, then move them out of `repo/` or remove what does
-not belong, as the deploy user (git refuses, as root, a repository another user owns): `git -C
-<project>/repo clean -ndx -- ':(literal)<dir>'` lists what the same command with `-fdx` removes (the
-message gives it, quoted). Then run the command again.
+also refused, before the checkout and again before the hook, while the hook's named `repo/` code
+paths or their ancestors hold untracked or ignored files, regardless of which release mounted
+them. An ancestor at the checkout root means the whole checkout is checked. A top-level hook
+also includes `repo/`; keep caches, environments, generated files and data outside that checkout.
+The check also covers directories the replaced release mounted read-write and the incoming one
+does not. Without a hook the host runs nothing from `repo/`. The message names the files;
+boxmunge never deletes them. These directories may hold data. Review the named files, then move
+them out of `repo/` (data belongs under `data/`), or delete them by name. As the deploy user
+(git refuses, as root, a repository another user owns), `git -C <project>/repo clean -ndx --
+':(literal)<dir>'` lists untracked and ignored files. When `<dir>` is `.`, this lists the whole
+checkout, including writable data directories and `.env`; the message gives only the listing
+command. Then run the deploy, promote or rollback command again.
 
 ---
 

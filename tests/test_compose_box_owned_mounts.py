@@ -100,9 +100,35 @@ class TestPreDeployScript:
     def test_program_on_path_protects_nothing(self, paths: BoxPaths) -> None:
         _validate(paths, ["./data:/data"], pre_deploy="migrate --now")
 
-    def test_program_in_the_project_root_protects_no_directory(self, paths: BoxPaths) -> None:
-        _validate(paths, ["./data:/data", "./uploads:/uploads"], pre_deploy="./seed.sh",
-                  files={"seed.sh": "#!/bin/sh\n"})
+    def test_program_in_the_project_root_protects_sibling_directories(self, paths) -> None:
+        with pytest.raises(ComposeSecurityError, match=r"uploads.*pre_deploy"):
+            _validate(paths, ["./uploads:/uploads"], pre_deploy="./seed.sh",
+                      files={"seed.sh": "#!/bin/sh\n"})
+
+    @pytest.mark.parametrize("hook", ["python3 manage.py migrate", "./manage.py migrate",
+                                      "python3 -m app.migrate", "python3 -m missing.module",
+                                      "python3 -mapp.migrate", "python3 -Bm app.migrate",
+                                      "sh -c 'python3 -m app.migrate'"])
+    def test_top_level_hook_refuses_writable_sibling_packages(self, paths, hook) -> None:
+        with pytest.raises(ComposeSecurityError, match=r"redis.*pre_deploy"):
+            _validate(paths, ["./redis:/data"], pre_deploy=hook,
+                      files={"manage.py": "print()\n", "app/__init__.py": ""})
+
+    @pytest.mark.parametrize("hook,script", [("python3 manage.py migrate", "manage.py"),
+                                             ("./bin/rails db:migrate", "bin/rails")])
+    def test_framework_hooks_allow_data_and_read_only_code(self, paths, hook, script) -> None:
+        _validate(paths, ["./data:/data", "./app:/app:ro"], pre_deploy=hook,
+                  files={script: "", "app/__init__.py": ""})
+
+    def test_subdirectory_hook_allows_unrelated_writable_data(self, paths) -> None:
+        _validate(paths, ["./uploads:/uploads"], pre_deploy="./bin/rails db:migrate",
+                  files={"bin/rails": ""})
+
+    @pytest.mark.parametrize("hook", ["python3 -m data.task", "python3 -mdata.task"])
+    def test_module_code_under_data_is_refused_read_write(self, paths, hook) -> None:
+        with pytest.raises(ComposeSecurityError, match=r"data.*pre_deploy"):
+            _validate(paths, ["./data:/data"], pre_deploy=hook,
+                      files={"data/task.py": ""})
 
     @pytest.mark.parametrize("hook", ["tool --script=ops/x.sh", "env OPS=ops/x.sh ./run.sh",
                                       "make -C ops migrate", "npm --prefix ops run migrate"])
@@ -192,7 +218,7 @@ def test_pre_deploy_assignment_word_is_judged_by_its_value_alone(tmp_path) -> No
 def test_pre_deploy_module_package_is_protected(tmp_path) -> None:
     bundle, project = tmp_path / "bundle", tmp_path / "projects" / "myapp"
     (bundle / "pkg").mkdir(parents=True)
-    assert _files("python3 -m pkg.migrate", bundle, project) == ["pkg"]
+    assert _files("python3 -m pkg.migrate", bundle, project) == [".", "pkg"]
 
 
 def test_pre_deploy_intake_and_installed_judge_a_directory_argument_alike(tmp_path) -> None:
@@ -202,5 +228,5 @@ def test_pre_deploy_intake_and_installed_judge_a_directory_argument_alike(tmp_pa
     (bundle / "seed.sh").write_text("#!/bin/sh\n")
     (project / "uploads").mkdir(parents=True)
     (project / "seed.sh").write_text("#!/bin/sh\n")
-    assert _files("./seed.sh uploads", bundle, project) == ["seed.sh", "uploads"]
-    assert _files("./seed.sh uploads", project, project) == ["seed.sh", "uploads"]
+    assert _files("./seed.sh uploads", bundle, project) == ["seed.sh", ".", "uploads"]
+    assert _files("./seed.sh uploads", project, project) == ["seed.sh", ".", "uploads"]
