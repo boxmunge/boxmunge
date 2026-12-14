@@ -25,8 +25,10 @@ def _library(name: str) -> str:
 
 
 @pytest.mark.parametrize("target", ["0.13.0", "0.13.0-rc.1"])
-def test_0128_gate_refuses_the_real_floor_answer_before_migration(tmp_path, monkeypatch, target):
-    paths = make_box(tmp_path / "bm", installed="0.12.8")
+@pytest.mark.parametrize("installed", ["0.12.8", "0.12.9", "0.12.9+abc1234"])
+def test_0128_gate_refuses_the_real_floor_answer_before_migration(tmp_path, monkeypatch, target, installed):
+    paths = make_box(tmp_path / "bm", installed=installed)
+    paths.version_file.write_text(installed + "\n")
     monkeypatch.setattr(readiness, "get_build_version", lambda: target)
     answer = readiness.evaluate(paths)
     (tmp_path / "answer.json").write_text(json.dumps(to_json(answer)))

@@ -470,3 +470,69 @@ def test_a_wrongly_typed_manifest_field_is_an_error_line(registry, one_image, tm
         {"mediaType": MANIFEST, "config": "not an object", "layers": []}).encode())
     assert ci._each(registry.url, tmp_path / "digests.json", fetch=True) == 1
     assert "::error::CI image x:1:" in capsys.readouterr().out
+
+
+def test_retained_images_need_no_upstream_requests(registry, one_image, tmp_path,
+                                                   monkeypatch) -> None:
+    record = tmp_path / "digests.json"
+    assert ci._each(registry.url, record, fetch=True) == 0
+    assert ci.retain(registry.url, record) == 0
+    registry.seen.clear()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a verified image must not request Docker Hub or the proxy")
+
+    monkeypatch.setattr(ci, "_request", unexpected)
+    monkeypatch.setattr(ci, "_hub_token", unexpected)
+    assert ci._each(registry.url, record, fetch=True, missing_only=True) == 0
+    assert not registry.seen
+
+
+@pytest.mark.parametrize("missing", ["image", "referrer", "blob"])
+def test_incomplete_restored_storage_is_repaired(registry, one_image, tmp_path,
+                                                 missing) -> None:
+    record = tmp_path / "digests.json"
+    assert ci._each(registry.url, record, fetch=True) == 0
+    saved_manifests, saved_blobs = registry.manifests.copy(), registry.blobs.copy()
+    if missing == "image":
+        del registry.manifests["1"]
+    elif missing == "referrer":
+        del registry.manifests[registry.signature]
+    else:
+        registry.blobs.clear()
+    assert ci.retain(registry.url, record) == 0
+    assert json.loads(record.read_text()) == {"images": {}, "referrers": {}}
+    registry.manifests, registry.blobs = saved_manifests, saved_blobs
+    assert ci._each(registry.url, record, fetch=True, missing_only=True) == 0
+    assert ci._each(registry.url, record, fetch=False) == 0
+
+
+def test_retaining_an_old_list_prunes_removed_images(registry, one_image, tmp_path) -> None:
+    record = tmp_path / "digests.json"
+    assert ci._each(registry.url, record, fetch=True) == 0
+    doc = json.loads(record.read_text())
+    doc["images"]["removed:1"] = "sha256:" + "0" * 64
+    doc["referrers"]["library/removed"] = ["sha256:" + "1" * 64]
+    record.write_text(json.dumps(doc))
+    assert ci.retain(registry.url, record) == 0
+    assert ci._each(registry.url, record, fetch=False) == 0
+
+
+def test_retaining_a_cold_cache_creates_an_empty_record(registry, tmp_path) -> None:
+    record = tmp_path / "digests.json"
+    assert ci.retain(registry.url, record) == 0
+    assert json.loads(record.read_text()) == {"images": {}, "referrers": {}}
+
+
+def test_a_changed_list_fetches_only_the_added_image(registry, one_image, tmp_path,
+                                                     monkeypatch) -> None:
+    record = tmp_path / "digests.json"
+    assert ci._each(registry.url, record, fetch=True) == 0
+    registry.manifests["2"] = registry.manifests["1"]
+    monkeypatch.setattr(ci, "images", lambda: ["x:1", "x:2"])
+    assert ci.retain(registry.url, record) == 0
+    registry.seen.clear()
+    assert ci._each(registry.url, record, fetch=True, missing_only=True) == 0
+    assert ("GET", "/v2/library/x/manifests/2") in registry.seen
+    assert ("GET", "/v2/library/x/manifests/1") not in registry.seen
+    assert ci._each(registry.url, record, fetch=False) == 0
