@@ -5,7 +5,7 @@
   "kind": "required",
   "title": "Remove SYS_TIME grants before the next deploy",
   "change": "Under the default security profile, remove SYS_TIME from compose.yml cap_add and manifest.yml security.cap_add at both project and service level. This capability changes the host clock. New deploys are refused with it. Installed releases keep starting and upgrade regeneration continues, with a warning and an alert on starts. A service that requires it must explicitly use security.profile: off with a reason and declare the grant in compose.yml.",
-  "verify": "Run boxmunge validate on the updated release before deploying; check reports remaining grants on installed projects.",
+  "verify": "Run boxmunge validate on the updated release before deploying; health warns about remaining grants on installed projects.",
   "files": ["compose.yml", "manifest.yml"],
   "superseded_by": null,
   "refs": []
