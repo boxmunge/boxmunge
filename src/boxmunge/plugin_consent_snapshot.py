@@ -182,7 +182,7 @@ def publish(paths, project):
     validate_project_name(project)
     with consent_lock(paths, "plugin-consent-snapshot.lock"), record_operation(paths, "publish", project) as record:
         if not _registered(paths, project):
-            raise ValueError(f"Project {project} is not registered.")
+            raise ValueError(f"Project {project} is not registered; check the project name or register it first.")
         release_id, switch_id, consent, manifest_hash = _active_consent(paths, project)
         allow = dict(consent.allow)
         if consent.wildcard:

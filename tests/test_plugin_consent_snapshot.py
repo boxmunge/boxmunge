@@ -224,7 +224,7 @@ def test_snapshot_listing_reports_invalid_project_names(paths):
         snapshot_projects(paths)
 
 
-def test_plugin_consent_cli_is_root_only_and_uses_only_project(paths, monkeypatch):
+def test_plugin_consent_cli_is_root_only_and_uses_only_project(paths, monkeypatch, capsys):
     from boxmunge.commands import plugin_consent_cmd
     calls = []
     monkeypatch.setattr(plugin_consent_cmd, "BoxPaths", lambda: paths)
@@ -235,9 +235,10 @@ def test_plugin_consent_cli_is_root_only_and_uses_only_project(paths, monkeypatc
         plugin_consent_cmd.cmd_plugin_consent(["publish", "shop", "/some/manifest.yml"])
     assert exc.value.code == 2
     monkeypatch.setattr(plugin_policy, "OWNER", os.getuid() + 1)
-    with pytest.raises(PermissionError) as caught:
+    with pytest.raises(SystemExit) as caught:
         plugin_consent_cmd.cmd_plugin_consent(["publish", "shop"])
-    assert str(paths.bin / "boxmunge-consent-snapshot") in str(caught.value)
+    assert caught.value.code == 1
+    assert str(paths.bin / "boxmunge-consent-snapshot") in capsys.readouterr().err
 
 
 @pytest.mark.parametrize('name', ['missing', 'shop-staging', 'boxmunge-selftest', 'caddy', '../shop', '-shop'])

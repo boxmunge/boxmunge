@@ -142,6 +142,11 @@
   }
 
   const platform = new Set(["project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"]);
+  function accessNote(project, block, reason) {
+    const need = BM.grant(project, "manage"), note = document.createElement("div"); note.className = "bm-access";
+    note.append(node("p", `Platform actions (pause, backup, deploy, rollback, restore) ${need.title.toLowerCase()}.${reason ? " " + reason : ""}`), node("pre", need.command));
+    block.append(note);
+  }
   async function platformButtons(project, block, grants, read) {
     const ui = await configuration();
     if (ui.fixture) return; // fixture workers only change synthetic app counters
@@ -151,9 +156,7 @@
     const actions = listed.filter(action => BM.actionAllowed(action, project));
     if (!actions.length) {
       // Not-permitted controls stay explained, never silently absent.
-      const need = BM.grant(project, "manage"), note = document.createElement("div"); note.className = "bm-access";
-      note.append(node("p", `Platform actions (pause, backup, deploy, rollback, restore) ${need.title.toLowerCase()}.`), node("pre", need.command));
-      block.append(note); return;
+      accessNote(project, block); return;
     }
     const section = node("div"); section.className = "bm-actions"; section.append(node("h4", "Platform actions"));
     const detail = await read("/api/project?" + new URLSearchParams({project}));
@@ -218,12 +221,13 @@
     const block = node("section");
     block.append(node("p", "Reading the project's declared admin endpoints…"));
     parent.append(block);
-    const platformBlock = node("section"); parent.prepend(platformBlock);
+    const platformBlock = node("section"); platformBlock.className = "bm-platform"; parent.prepend(platformBlock);
     try {
       // Reads work without controls; only actions need the control configuration.
       const unavailable = await configuration().then(() => null, error => error.message);
       const grants = BM.get("/api/catalog").then((r) => BM.body(r)); // one grant read per render
-      if (!unavailable) await platformButtons(project, platformBlock, grants, read).catch((error) => { platformBlock.append(node("p", error.message)); });
+      if (unavailable) accessNote(project, platformBlock, `Controls are unavailable: ${unavailable}`);
+      else await platformButtons(project, platformBlock, grants, read).catch((error) => { platformBlock.append(node("p", error.message)); });
       const response = await BM.get(`/api/app-catalog?project=${encodeURIComponent(project)}`);
       const result = await BM.body(response);
       if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");
