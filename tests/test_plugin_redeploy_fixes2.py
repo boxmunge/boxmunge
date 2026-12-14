@@ -170,8 +170,10 @@ def test_scan_upgrade_note():
 def test_service_hardening():
     root = Path(__file__).resolve().parents[1]
     unit = (root / 'systemd/boxmunge-plugin-runner.service').read_text()
-    for option in ('NoNewPrivileges', 'PrivateTmp', 'ProtectHome', 'ProtectKernelTunables', 'ProtectControlGroups', 'RestrictSUIDSGID', 'LockPersonality'):
+    for option in ('NoNewPrivileges', 'PrivateTmp', 'ProtectKernelTunables', 'ProtectControlGroups', 'RestrictSUIDSGID', 'LockPersonality'):
         assert f'{option}=yes' in unit
+    # Git-over-SSH fetches run as deploy with its own ~/.ssh key and known_hosts.
+    assert 'ProtectHome=read-only' in unit
 
 
 @pytest.mark.parametrize('prefix,location', [('boxmunge-plugin-fetch-', 'fetch'), ('plugin-source-', 'root')])
