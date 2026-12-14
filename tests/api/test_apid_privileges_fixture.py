@@ -7,7 +7,9 @@ from boxmunge.api.plugin_permissions import enforce
 from boxmunge.api.plugin_grants import PluginGrants
 from boxmunge.api.result import ActionError
 from boxmunge.manifest import load_manifest
-from tests.api.test_plugin_access_enforcement import installed
+from tests.api import test_plugin_access_enforcement as _enforcement
+
+installed = _enforcement.installed  # the shared pytest fixture
 from tests.integration.apid_privileges_fixture import setup_access
 
 
