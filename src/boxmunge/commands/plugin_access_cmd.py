@@ -2,7 +2,7 @@
 """Operator access choices use the consent stores' root-only locked mutations."""
 import os
 
-from boxmunge import plugin_policy
+from boxmunge import plugin_policy, plugin_store
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import validate_project_name, validate_storage_project_name
 from boxmunge.plugin_access import BoxConsent, ConsentEntry, check_project
@@ -78,6 +78,12 @@ def run(args, paths):
         if sub == 'add':
             level = parsed.get('--level')
             ConsentEntry(level, 'operator via plugin access')
+            if plugin not in plugin_store.installed(paths):
+                print(f'WARNING: {plugin} is not installed.')
+            with read_only_registry():
+                projects = load_registered_projects(paths)
+            if project != '*' and project not in projects:
+                print(f'WARNING: {project} is not a registered project.')
             consequence = f'Allow {plugin} to {level} on {project} within box policy. '
             consequence += {'observe': 'This permits app data reads.', 'operate': 'This also permits app actions.',
                             'manage': 'This also permits project platform actions with their session or passkey checks.'}[level]

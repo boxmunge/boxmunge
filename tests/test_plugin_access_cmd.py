@@ -104,3 +104,18 @@ def test_nonroot_mutation_refused_before_prompt(paths, monkeypatch):
     monkeypatch.setattr('boxmunge.commands.confirm.confirm', lambda *a, **kw: pytest.fail('nonroot prompted'))
     with pytest.raises(PermissionError, match='sudo boxmunge-server plugin access'):
         run(['access', 'init'], paths)
+
+
+@pytest.mark.parametrize('installed,project', [(False, 'shop'), (True, 'gone'), (False, 'gone'), (True, 'shop'), (True, '*')])
+def test_add_warns_about_missing_names_before_confirmation(paths, monkeypatch, capsys, installed, project):
+    from boxmunge import plugin_store
+    monkeypatch.setattr(plugin_store, 'installed', lambda p: {'dashboard': object()} if installed else {})
+    def confirm(*args, **kwargs):
+        output = capsys.readouterr().out
+        assert ('WARNING: dashboard is not installed.' in output) is (not installed)
+        assert (f'WARNING: {project} is not a registered project.' in output) is (project == 'gone')
+        assert 'Allow dashboard' in output
+        return False
+    monkeypatch.setattr('boxmunge.commands.confirm.confirm', confirm)
+    run(['access', 'add', 'dashboard', '--project', project, '--level', 'observe'], paths)
+    assert not (paths.config / 'plugin-access.yml').exists()

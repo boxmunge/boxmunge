@@ -429,3 +429,9 @@ def test_flag_needs_require_an_operation(kind):
 def test_sensitive_remedy_uses_cli_read_alias(operation, read):
     decision = decide(need=Need.SENSITIVE_READ(operation))
     assert f'plugin access sensitive add optimus --read {read} --project shop`' in decision.remedy
+
+
+def test_box_consent_rejects_old_in_file_migration_marker():
+    with pytest.raises(ValueError, match="migration_0130"):
+        BoxConsent._from_document({"version": 1, "entries": {},
+                                   "migration_0130": {"source_revision": "absent", "notices": []}})

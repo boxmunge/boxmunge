@@ -84,9 +84,10 @@ def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkey
     for module in (ui_cmd, ui_cmd.ui_config):
         monkeypatch.setattr(module, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0}))
     monkeypatch.setattr(ui_cmd.ui_config, "setup", lambda *a: calls.append("keys"))
+    monkeypatch.setattr("boxmunge.plugin_access.BoxConsent.create_empty", lambda p: calls.append("consent"))
     monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: calls.append(a))
     ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
-    assert calls == ["keys", ("enable", "--now", "boxmunge-apid-worker.socket")]
+    assert calls == ["keys", "consent", ("enable", "--now", "boxmunge-apid-worker.socket")]
     assert "Waiting" not in capsys.readouterr().out  # no upgrade held the lock
 
 

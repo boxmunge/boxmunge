@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The 0.13.0 decision table, including the two deliberate narrowings."""
 import importlib.util
+import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -34,9 +36,14 @@ legacy_map = legacy_module('legacy_plugin_grant_map')
 @pytest.fixture
 def migration(paths, monkeypatch):
     from boxmunge import plugin_grant_migration as migration
+    from boxmunge import plugin_store
+    from functools import partial
     monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid())
     monkeypatch.setattr(plugin_policy, 'GROUP', os.getgid())
+    monkeypatch.setattr(plugin_store, 'PluginStore', partial(plugin_store.PluginStore, owner=os.getuid()))
     (paths.state / 'projects.txt').write_text('shop\nblog\n')
+    for project in ('shop', 'blog'):
+        paths.project_deploy_state(project).write_text('{}')
     monkeypatch.setattr(migration, 'publish', lambda paths, project: None)
     return migration
 
@@ -240,3 +247,217 @@ def test_all_observe_expansion_reports_future_scope_and_remedy(paths, migration)
     assert '2 existing projects' in lines
     assert 'future projects need explicit consent' in lines
     assert '--project "*" --level observe' in lines
+
+
+@pytest.mark.parametrize('shape', ['never-deployed', 'git', 'failed-first-deploy'])
+def test_real_publish_skips_only_undeployed_project_and_continues(paths, migration, monkeypatch, shape):
+    from boxmunge.plugin_consent_snapshot import publish, read_snapshot
+    from tests.test_plugin_consent_snapshot import active
+    active(paths, {'allow': {'dashboard': 'observe'}})
+    registration(paths, default='observe')
+    (paths.state / 'projects.txt').write_text('blog\nshop\n')
+    paths.project_deploy_state('blog').unlink()
+    if shape != 'never-deployed':
+        project = paths.project_dir('blog')
+        project.mkdir()
+        if shape == 'git':
+            (project / 'repo').mkdir()
+        (project / 'manifest.yml').write_text('plugins: {allow: {dashboard: manage}}')
+    monkeypatch.setattr(migration, 'publish', publish)
+    lines = migration.migrate_grants(paths)
+    assert 'blog: no active release; custom consent starts empty until its first deploy' in '\n'.join(lines)
+    assert not (paths.config / 'plugin-consent/blog.json').exists()
+    assert read_snapshot(paths, 'shop')[1].allow == {'dashboard': 'observe'}
+    assert (paths.state / 'plugin-access-migrated').exists()
+
+
+def test_real_publish_skips_project_when_deploy_directory_is_absent(paths, migration, monkeypatch):
+    from boxmunge.plugin_consent_snapshot import publish
+    monkeypatch.setattr(migration, 'publish', publish)
+    registration(paths, default='observe')
+    for record in paths.deploy_state.iterdir():
+        record.unlink()
+    paths.deploy_state.rmdir()
+    assert not paths.deploy_state.exists()
+    lines = migration.migrate_grants(paths)
+    assert sum('no active release' in line for line in lines) == 2
+
+
+def test_real_publish_skips_legacy_name_and_continues(paths, migration, monkeypatch):
+    from boxmunge.plugin_consent_snapshot import publish, read_snapshot
+    from tests.test_plugin_consent_snapshot import active
+    active(paths)
+    registration(paths, default='observe')
+    (paths.state / 'projects.txt').write_text('boxmunge-legacy\nshop\n')
+    monkeypatch.setattr(migration, 'publish', publish)
+    lines = '\n'.join(migration.migrate_grants(paths))
+    assert 'boxmunge-legacy' in lines and 'skipped' in lines and 'reserved' in lines
+    assert read_snapshot(paths, 'shop')[0] == 'release-one'
+
+
+@pytest.mark.parametrize('broken', ['missing-manifest', 'missing-audit', 'bad-state', 'bad-consent'])
+def test_real_publish_unexpected_error_still_aborts(paths, migration, monkeypatch, broken):
+    from boxmunge.plugin_consent_snapshot import publish
+    from tests.test_plugin_consent_snapshot import active
+    project = active(paths)
+    registration(paths, default='operate', security=True)
+    if broken == 'missing-manifest':
+        (project / 'manifest.yml').unlink()
+    elif broken == 'missing-audit':
+        paths.audit_log.unlink()
+    elif broken == 'bad-state':
+        paths.project_deploy_state('shop').write_text('{}')
+    else:
+        (project / 'manifest.yml').write_text('plugins: {allow: {"*": manage}}')
+    monkeypatch.setattr(migration, 'publish', publish)
+    with pytest.raises((OSError, ValueError)):
+        migration.migrate_grants(paths)
+    assert not (paths.state / 'plugin-access-migrated').exists()
+    assert not (paths.config / 'plugin-access.yml').exists()
+    assert not RootFlags.load(paths).security
+
+
+@pytest.mark.parametrize('broken', ['malformed', 'symlink', 'fifo'])
+def test_completed_migration_does_not_read_later_bad_registrations(paths, migration, broken):
+    registration(paths, default='operate')
+    migration.migrate_grants(paths)
+    source = paths.config / 'plugins.yml'
+    source.unlink()
+    if broken == 'malformed':
+        source.write_text('[')
+    elif broken == 'symlink':
+        source.symlink_to(paths.config / 'missing')
+    else:
+        os.mkfifo(source)
+    assert migration.migrate_grants(paths) == []
+
+
+def test_completion_is_separate_atomic_owned_record(paths, migration, monkeypatch):
+    registration(paths, default='operate')
+    revision = 'sha256:' + hashlib.sha256((paths.config / 'plugins.yml').read_bytes()).hexdigest()
+    write = migration.atomic_write_bytes
+    writes = []
+    def record(path, body, **kwargs):
+        writes.append((path, kwargs))
+        return write(path, body, **kwargs)
+    monkeypatch.setattr(migration, 'atomic_write_bytes', record)
+    migration.migrate_grants(paths)
+    marker = paths.state / 'plugin-access-migrated'
+    assert writes[-1] == (marker, {'mode': 0o644, 'owner': (os.getuid(), os.getgid()), 'refuse_link': True})
+    assert marker.stat().st_uid == os.getuid()
+    assert marker.stat().st_mode & 0o777 == 0o644
+    assert yaml.safe_load(marker.read_text())['source_revision'] == revision
+    assert set(yaml.safe_load((paths.config / 'plugin-access.yml').read_text())) == {'version', 'entries'}
+
+
+def test_deleted_consent_does_not_replay_migration(paths, migration):
+    registration(paths, default='operate', security=True)
+    migration.migrate_grants(paths)
+    (paths.config / 'plugin-access.yml').unlink()
+    RootFlags.set_security(paths, 'dashboard', False)
+    assert migration.migrate_grants(paths) == []
+    assert not (paths.config / 'plugin-access.yml').exists()
+    assert not RootFlags.load(paths).security
+    BoxConsent.create_empty(paths)
+    assert migration.migrate_grants(paths) == []
+    assert not BoxConsent.load(paths).entries
+
+
+def test_crash_after_consent_before_separate_marker_can_resume(paths, migration, monkeypatch):
+    registration(paths, default='operate', security=True)
+    write = migration.atomic_write_bytes
+    def crash(path, *args, **kwargs):
+        if path.name == 'plugin-access-migrated':
+            raise OSError('crash before separate marker')
+        return write(path, *args, **kwargs)
+    monkeypatch.setattr(migration, 'atomic_write_bytes', crash)
+    with pytest.raises(OSError, match='crash before separate marker'):
+        migration.migrate_grants(paths)
+    assert not (paths.state / 'plugin-access-migrated').exists()
+    assert BoxConsent.load(paths).entries['*']['dashboard'].tier == 'manage'
+    BoxConsent.add(paths, 'shop', 'dashboard', 'observe', 'explicit root choice')
+    monkeypatch.setattr(migration, 'atomic_write_bytes', write)
+    migration.migrate_grants(paths)
+    assert BoxConsent.load(paths).entries['shop']['dashboard'].origin == 'explicit root choice'
+    assert migration.migrate_grants(paths) == []
+
+
+@pytest.mark.parametrize('kind', ['symlink', 'fifo', 'hardlink', 'oversize', 'malformed', 'mode', 'owner'])
+def test_invalid_completion_record_fails_without_regranting(paths, migration, monkeypatch, tmp_path, kind):
+    registration(paths, default='operate')
+    migration.migrate_grants(paths)
+    BoxConsent.remove(paths, '*', 'dashboard')
+    marker = paths.state / 'plugin-access-migrated'
+    marker.write_text(yaml.safe_dump({'source_revision': 'absent', 'notices': []}))
+    if kind == 'symlink':
+        target = tmp_path / 'original-marker'
+        marker.rename(target)
+        marker.symlink_to(target)
+    elif kind == 'fifo':
+        marker.unlink()
+        os.mkfifo(marker)
+    elif kind == 'hardlink':
+        os.link(marker, tmp_path / 'second-marker')
+    elif kind == 'oversize':
+        marker.write_bytes(b'x' * (plugin_policy.MAX_BYTES + 1))
+    elif kind == 'malformed':
+        marker.write_text('{}')
+    elif kind == 'mode':
+        marker.chmod(0o666)
+    else:
+        monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid() + 1)
+    with pytest.raises((OSError, ValueError)):
+        migration.migration_notices(paths)
+    with pytest.raises((OSError, ValueError)):
+        migration.migrate_grants(paths)
+    assert not BoxConsent.load(paths, owner=os.getuid()).entries
+
+
+def test_completed_migration_does_not_validate_later_consent(paths, migration):
+    migration.migrate_grants(paths)
+    (paths.config / 'plugin-access.yml').write_text('[')
+    assert migration.migrate_grants(paths) == []
+
+
+@pytest.mark.parametrize('named,default,operate', [({'shop': 'observe'}, None, False),
+    ({'shop': 'operate'}, None, True), ({}, 'observe', False), ({}, 'operate', True),
+    ({'shop': 'observe'}, 'operate', True)])
+def test_narrowing_is_one_warning_per_plugin_and_persists_in_health(paths, migration, monkeypatch, named, default, operate):
+    from boxmunge import plugin_store
+    from boxmunge.api.actions import build_registry
+    from boxmunge.health_checks.plugin_access import check_plugin_access
+    registration(paths, named, default)
+    lines = migration.migrate_grants(paths)
+    warnings = [line for line in lines if 'legacy access narrowed' in line]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.startswith('WARNING: dashboard:')
+    assert 'project.logs' in warning and 'security.project' in warning
+    for alias in ('logs', 'security'):
+        assert f'plugin access sensitive add dashboard --read {alias} --project <p>' in warning
+    refused = {a.name for a in build_registry().actions()
+               if a.name.startswith('project.') and a.tier in {Tier.OPERATE, Tier.GOVERN}
+               and 'project' in a.params.get('required', []) and a.name not in plugin_policy.ACTION_TIERS}
+    assert {'project.stage', 'project.promote', 'project.recover', 'project.rescan'} <= refused
+    for op in refused:
+        assert (op in warning) is operate
+    for op in plugin_policy.ACTION_TIERS:
+        assert op not in warning
+    monkeypatch.setattr(plugin_store, 'installed', lambda p: {'dashboard': object()})
+    assert warning in check_plugin_access(paths).detail
+    assert warning in migration.migration_notices(paths)
+
+
+def test_empty_or_missing_only_grants_have_no_narrowing_warning(paths, migration):
+    registration(paths, {'missing': 'operate'})
+    assert not any('legacy access narrowed' in line for line in migration.migrate_grants(paths))
+
+
+def test_upgrade_note_describes_once_only_migration_and_default_reads():
+    note = json.loads((Path(__file__).parents[1] / 'upgrade-notes/0.13.1/0.13.1-private-plugin-access.json').read_text())
+    text = note['change']
+    assert 'once' in text and 'state/plugin-access-migrated' in text
+    assert 'never widens custom data and actions' in text
+    assert 'all projects' in text
+    for read in ('status', 'health', 'jobs', 'project', 'backups', 'cosmetic'):
+        assert read in text
