@@ -69,7 +69,7 @@ def run(args, paths):
         from boxmunge.commands.confirm import confirm
         print("This stops the gate and API units and removes UI keys, passkeys and sessions. Remove plugins and app keys first.")
         if not parsed.has("--yes") and not confirm("ui teardown"):
-            return
+            raise SystemExit(1)
         from boxmunge.ui_teardown import teardown
         from boxmunge.lock_file import root_lock
         with root_lock(paths, paths.upgrade_lock):
