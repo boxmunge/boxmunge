@@ -27,7 +27,7 @@ def cmd_plugin_status(args):
         suffix = f" (follow-up {result['id']} to {result['follow_up_to']})" if result and result.get('follow_up_to') else ''
         print(f"{name}: {result['status']}: {result['reason']}{suffix}" if result else f'{name}: no request result yet.')
         from boxmunge import plugin_redeploy as runner
-        if not runner.SCAN_IMPLEMENTED and (not result or runner.SCAN_NOTICE not in result['reason']):
+        if not result or runner.SCAN_NOTICE not in result['reason']:
             from boxmunge.plugin_store import installed
             entry = installed(BoxPaths()).get(name)
             if entry and (entry.release or {}).get('kind') == 'source':

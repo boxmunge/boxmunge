@@ -61,6 +61,7 @@ from boxmunge.docker_run import DockerError
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
 from boxmunge.project_alerts import alert_once
+from boxmunge import plugin_store
 from boxmunge.state import StateError
 
 _COMPONENT = "autofix"
@@ -115,6 +116,8 @@ def prepare_urgent(paths: BoxPaths, project: str, meta: ProjectMeta,
     """Queue the project's urgent findings, or say why autofix cannot help.
     The caller holds the project lock. Appends the started notice to
     ``alerts`` when it queues something new."""
+    if project in plugin_store.installed(paths):
+        return NOTHING_URGENT
     urgent = [(d, fd) for d in decisions for fd in d.findings
               if urgency(fd, meta.posture) is AutofixUrgency.URGENT]
     if not urgent:
@@ -194,7 +197,7 @@ def held_for_patch(paths: BoxPaths, held: Collection[str]) -> list[Alert]:
     this run stay up while they are patched: record that, and the started
     notice for each (no QUARANTINED alert said it)."""
     notices = []
-    for project in sorted(held):
+    for project in sorted(set(held) - plugin_store.installed(paths).keys()):
         try:
             entry = read_queue_entry(paths, project)
             if entry is None or not entry.downtime or is_quarantined(project, paths):
@@ -212,6 +215,10 @@ def queue_urgent(paths: BoxPaths, project: str, *, downtime: bool, now: datetime
     """Mark the project autofixing and queue ``keys`` (the findings, by
     image), detected ``now``, with those of the ``existing`` entry and its
     detection time when there is one. Raises StateError."""
+    if project in plugin_store.installed(paths):
+        log_warning(_COMPONENT, f"Plugin {project}: urgent autofix skipped; ship fixes with plugin-deploy", paths,
+                    project=project)
+        return
     merged = sorted({*keys, *(existing.findings if existing else ())},
                     key=lambda k: (k.cve_id, k.package, k.image_ref))
     entry = QueueEntry(existing.detected_at if existing else now, now, tuple(merged), downtime)

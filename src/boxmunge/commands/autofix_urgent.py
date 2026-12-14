@@ -89,6 +89,7 @@ from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.manifest import ManifestError
 from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.project_alerts import alert_once
+from boxmunge import plugin_store
 from boxmunge.state import StateError
 
 _COMPONENT = "autofix"
@@ -111,8 +112,9 @@ def run_urgent_queue(paths: BoxPaths, now: datetime, *,
         _problem(paths, None, str(e))
         return []
     outcomes = []
+    plugins = plugin_store.installed(paths)
     for project in projects:
-        if only is not None and project not in only:
+        if project in plugins or (only is not None and project not in only):
             continue
         try:
             with project_lock(project, paths):
