@@ -559,7 +559,6 @@ platform actions. A manifest wildcard can only expose observe. Consent is read
 from root-held deployed-release snapshots, never the editable live manifest.
 A deploy user who controls a project's release can change what that project
 exposes on deployment; the plugin cannot expose other projects for itself.
-<!-- VERIFY-AFTER-A4 -->
 
 Logs and per-project security results require separate root per-plugin/project
 flags; box-wide security views and ending other sessions require the separate
@@ -567,18 +566,22 @@ per-plugin security flag. Every sensitive read/security use requires a passkey.
 Consent at any level cannot grant those flags or box-wide actions. Approvals
 bind the registered plugin, action, project and parameters and retain their own
 ceremony. Self sign-out is session-owned and independent of plugin access.
-<!-- VERIFY-AFTER-A4 -->
 
 Missing/unreadable box consent or malformed policy denies plugin access and
 appears in health. Missing project snapshots contribute no manifest consent;
 default platform reads remain available. See [the access contract](../PLUGIN_API.md#project-consent-and-box-policy-in-0131)
 and [operator controls](OPERATIONS.md#plugin-access-in-0131).
-<!-- VERIFY-AFTER-A4 -->
 
-Source images are planned to use the built tier and the project scan/quarantine
-policy. Confirm B3 before release: scan before swap and rollback; quarantine
-keeps consent but holds the plugin behind 503. If release scope becomes
-scan-and-alert only, say so in the release notes. <!-- VERIFY-AFTER-A4 -->
+Source plugin images, existing containers and recorded pinned build bases are
+scanned under the balanced policy. Install, redeploy, rollback and heal of a new
+image scan before start and refuse quarantine-level CVEs or incomplete scans.
+Heal of an already-admitted image scans and alerts while keeping it running;
+older images without admission records are treated as admitted-unknown and
+alert. Fleet scans alert and keep plugins running. Automatic plugin quarantine,
+its held 503 and automatic lift are unavailable in 0.13.1; consent is retained.
+Interrupted swap recovery can restore the previously running image after an
+incomplete scan with an alert; a quarantine-level CVE still prevents recovery.
+See [runner recovery](OPERATIONS.md#source-plugin-redeploy-runner).
 
 ## Cooldown
 

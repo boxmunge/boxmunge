@@ -55,7 +55,6 @@ Default platform reads need no project consent: `status.get`, `health.get`,
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
-<!-- VERIFY-AFTER-A4 -->
 
 In an ordinary schema-3 project manifest, merge this block:
 
@@ -74,56 +73,60 @@ supplied in a request. Plugin and project names share a namespace: an app
 `shop` and plugin `shop-ui` are distinct names.
 
 Root records consent from a successful deployed release in
-`config/plugin-consent/<project>.json` with `{release_id, consent}`; apid never
-uses the deploy user's editable live manifest. Rollback restores the restored
-release's consent, and project deletion clears it. A missing/unreadable snapshot
-supplies no manifest consent and raises a health warning; default platform reads
-remain available. Malformed consent fails deployment. <!-- VERIFY-AFTER-A4 -->
+`config/plugin-consent/<project>.json` with `release_id`, `switch_id`,
+`consent`, `manifest_sha256` and `published_at`; apid never uses the deploy
+user's editable live manifest. Rollback restores the restored release's consent,
+and project deletion clears it. A missing, unreadable or stale snapshot supplies
+no manifest consent and raises a health warning; default platform reads remain
+available. Malformed consent fails deployment.
 
 Root's `config/plugin-access.yml` adds per-project, per-plugin entries with a
 visible origin. Manifest and box consent combine at the higher level, then
 `config/plugin-policy.yml` caps them. A root project `"*"` entry may name a
-plugin at any level and covers current and future projects. This differs from
-a manifest's plugin wildcard. Removing a box entry does not revoke remaining
+plugin at any level and covers current and future projects. This differs from a
+manifest's plugin wildcard. Removing a box entry does not revoke remaining
 manifest exposure; deploy the project with its named/wildcard consent removed
-too. Neither source changes nor approval can widen consent. <!-- VERIFY-AFTER-A4 -->
+too. Neither source changes nor approval can widen consent.
 
 Box policy permits only its built-in operation lists and can narrow them; an
-absent policy uses the built-in ceiling. It can disable `app_data`, `app_action`,
-platform actions or reads, sensitive reads and security views. It cannot add new
-operations or change their ceremony. Invalid/unreadable policy or box-consent
-state denies plugin access and appears in health; a missing box-consent file is
-an error, never an allow-all default. Root initializes it with
-`sudo boxmunge-server plugin access init`. <!-- VERIFY-AFTER-A4 -->
+absent policy uses the built-in ceiling. It can disable `app_data`,
+`app_action`, platform actions or reads, sensitive reads and security views. It
+cannot add new operations or change their ceremony. Invalid/unreadable policy or
+box-consent state denies plugin access and appears in health; a missing
+box-consent file is an error, never an allow-all default. Root initializes it
+with `sudo boxmunge-server plugin access init`.
 
-`project.backup` and `project.health` require manage plus a live gate-session
-proof. `project.pause`, `project.resume`, `project.rollback`, `project.restore`,
-`project.deploy`, `supply_chain.pin`, `supply_chain.unpin` and
-`supply_chain.approve` require manage plus a passkey-approved pinned plan.
-Other platform actions are unavailable unless explicitly classified; general
-project/wildcard consent never grants box-wide actions. <!-- VERIFY-AFTER-A4 -->
+`project.backup`, `project.health` and `project.resume` require manage plus a
+live gate-session proof. `project.pause`, `project.rollback`, `project.restore`,
+`project.deploy` require manage plus a passkey-approved pinned plan. Policy also
+classifies `supply_chain.pin`, `supply_chain.unpin` and `supply_chain.approve`
+at manage/passkey, but they have no complete execution plan in this tree:
+invocation returns HTTP 503 `unavailable`; run them over SSH. Other platform
+actions are unavailable unless explicitly classified; general project/wildcard
+consent never grants box-wide actions.
 
 Sensitive reads `project.logs` and `security.project` require a separate root
-flag per plugin and project in `config/plugin-root-flags.yml`, plus a passkey
-on **every use**. Neither manage consent nor a security flag substitutes for
-that sensitive-read entry. Root enables them with `plugin access sensitive add
+flag per plugin and project in `config/plugin-root-flags.yml`, plus a passkey on
+**every use**. Neither manage consent nor a security flag substitutes for that
+sensitive-read entry. Root enables them with `plugin access sensitive add
 ops-dashboard --read logs --project shop` or `--read security` and revokes with
-`sensitive remove`. <!-- VERIFY-AFTER-A4 -->
+`sensitive remove`.
 
 The separate root per-plugin security flag covers all `/v1/security/*` views,
 `security.summary`, `supply_chain.summary`, `supply_chain.project` and ending
 other sessions. Each use needs a passkey. Set it with `plugin access security
 ops-dashboard on` or revoke with `off`. Self sign-out requires neither flag nor
-project consent. All flags remain subject to box policy. <!-- VERIFY-AFTER-A4 -->
+project consent. All flags remain subject to box policy.
 
-Refusals retain HTTP 403 and `error.code: forbidden`. The human-readable
-`error.message` contains the reason and remedy, rather than a new reserved
-machine-readable remedy field. For missing consent, deploy the project's
-`plugins.allow` change or ask root to add box consent; for a policy ceiling,
-root must adjust policy; for sensitive/security access, root sets the named
-flag; a missing/expired proof or approval requires fresh ceremony. Corrupt
-configuration needs root repair. Display the message; never parse its wording
-as an outcome or permission code. <!-- VERIFY-AFTER-A4 -->
+Policy, consent and root-flag refusals use HTTP 403 and `error.code: forbidden`.
+The human-readable `error.message` contains the reason and remedy, rather than a
+new reserved machine-readable remedy field. For missing consent, deploy the
+project's `plugins.allow` change or ask root to add box consent; for a policy
+ceiling, root must adjust policy; for sensitive/security access, root sets the
+named flag; a missing/expired proof or approval requires fresh ceremony (HTTP
+401, `approval_required` or `approval_invalid`). Corrupt configuration needs
+root repair. Display the message; never parse its wording as an outcome or
+permission code.
 
 ## Plugins display; projects do work
 
@@ -207,13 +210,13 @@ Failure:
 
 | Method and path | Served | Purpose |
 |---|---|---|
-| `GET /v1/actions` | yes | The catalog: permitted operations and project coverage, with schemas <!-- VERIFY-AFTER-A4 --> |
+| `GET /v1/actions` | yes | The catalog: permitted operations and project coverage, with schemas |
 | `GET /v1/appearance` | yes | Box appearance, also available as `appearance.get`; no all-project coverage required |
 | `GET /v1/themes` | yes | Built-in and installed themes, including broken entries; `themes.list`, no all-project coverage required |
 | `GET /v1/themes/<id>/<asset>` | yes | Indexed custom theme bytes, checked size and SHA-256; `themes.asset`, no all-project coverage required |
 | `POST /v1/actions/<name>` | yes | Invoke. Body: `{"params": {...}}` |
 | `GET /v1/jobs/<id>` | yes | One job record (same as `job.get`) |
-| `GET /v1/jobs/<id>/events` | yes | Server-sent events for one job; `Last-Event-ID` resumes |
+| `GET /v1/jobs/<id>/events` | operator callers | Job SSE; installed plugins currently get 403 `forbidden` because the stream calls refused `job.events` |
 | `GET /v1/events` | yes | Status, health, recent-job snapshots and own approval state changes |
 | `POST /v1/approvals` | yes, installed plugins | Request an approval with a fresh live-session proof |
 | `GET /v1/approvals` | yes | Current states of this plugin’s own approvals for reconnect catch-up |
@@ -227,8 +230,9 @@ Failure:
 | `GET /v1/security/signins` | yes, opted-in plugins | Paged sign-in outcomes |
 | `GET /v1/security/audit` | yes, opted-in plugins | Paged action log; see [security views](#opt-in-security-views) |
 
-An endpoint that is not served yet answers `404 not_found`. JSON clients can also poll
-`job.events` with `after` set to the last `seq` you saw.
+An endpoint that is not served yet answers `404 not_found`. Operator JSON
+clients can also poll `job.events` with `after` set to the last `seq` they saw.
+Installed plugins use `job.get` polling instead.
 
 ### The catalog
 
@@ -241,21 +245,24 @@ An endpoint that is not served yet answers `404 not_found`. JSON clients can als
                        "params": {...}, "result": {...}, "job": false}]}}
 ```
 
-`mode` is `installed`, `dev` (observe-only fixture), or `dev-controls` (explicit test controls or local apps).
-Installed catalog coverage is computed separately for each operation using
-the same decisions as admission. `project_tiers` is on each `data.actions`
-entry, not on `data`: it maps the projects permitted for that operation to its
-required level (`observe`, `operate` or `manage`). It is not one global access
-map. `effective_tier` is retained; do not infer app exposure from default reads
-or depend on an `all_tier` being present. An operation with no permitted project
-is omitted. A catalog entry is not a reusable authorization: the live check and
-ceremony still apply on invocation. <!-- VERIFY-AFTER-A4 -->
+`mode` is `installed`, `dev` (observe-only fixture), or `dev-controls` (explicit
+test controls or local apps). Installed catalog coverage is computed separately
+for each operation using the same decisions as admission. `project_tiers` is on
+each `data.actions` entry, not on `data`: it maps the projects permitted for
+that operation to its required level (`observe`, `operate` or `manage`). Default
+and root-enabled reads are labelled observe; sensitive/security flags remain
+separate from consent. Operations without a required project have an empty map.
+It is not one global access map. `effective_tier` is retained; do not infer app
+exposure from default reads or depend on an `all_tier` being present. An
+operation requiring a project is omitted when no project is permitted. Catalog
+coverage describes policy/consent; it does not check whether an execution plan
+exists. A catalog entry is not a reusable authorization: the live check and
+ceremony still apply on invocation.
 
 Entries carry trusted `risk` (`low` or `high`). For `app.action`, the catalog
 conservatively says `high`; read each declared app action's risk from
 `app.catalog`. Local controls remain a demo until their consent/proof integration
 lands; do not infer installed permissions from fixture success.
-<!-- VERIFY-AFTER-A4 -->
 
 `job: true` marks an action that runs as a job. Project operate actions are jobs. The cosmetic `appearance.set` action
 is the inline exception described under "Box appearance". Invoking a job returns HTTP 202, and
@@ -276,7 +283,7 @@ server passes the proof received from the gate; it must never put it in a page o
 Invoking a job action does not run it. Once the call is admitted, the server checks that the
 project exists (`not_found`), writes the accepted audit record naming the new job's id, and queues
 the job durably before it answers: `data` is the job record, in state `queued`. Follow it with
-`job.get` and `job.events`. The job runner takes the project lock and writes the outcome to the
+`job.get`; operator callers can also read `job.events`. The job runner takes the project lock and writes the outcome to the
 audit log when the job ends. While a boxmunge upgrade is running, a new job is refused with
 `unavailable` and a message that says the upgrade is under way, how to follow it
 (`boxmunge log --component upgrade`), and to make the same call again once it finishes. Jobs
@@ -356,7 +363,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `themes.list` | none | `themes`: `{id, name, version, licence, builtin}` records, with `error` for a broken installed theme |
 | `themes.asset` | `id`, `asset` | Base64 `content`, fixed `content_type`, `sha256`; the GET route returns the decoded bytes |
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
-| `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins <!-- VERIFY-AFTER-A4 --> |
+| `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
 | `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
@@ -379,7 +386,6 @@ The catalog is the authority on parameters and result fields; this table is the 
 snapshots and targeted `project.get`; use each operation's `project_tiers` for
 app/platform coverage. The table describes registered action shapes, including
 actions unavailable to plugins. Listing a shape is not permission to invoke it.
-<!-- VERIFY-AFTER-A4 -->
 
 `project.health` runs the project's smoke checks inside its containers each time it is called:
 its registry tier is observe, but it is not free of side effects, so call it when someone asks rather than
@@ -419,16 +425,18 @@ Events have `seq` (from 1), `ts` and `type`:
   `message`;
 - `state`: the job entered `state`.
 
-Installed operate calls publish jobs after authorization. Explicit fixture controls simulate app jobs for the local demo.
+Installed job actions publish jobs after authorization; `project.health` runs
+inline. Explicit fixture controls simulate app jobs for the local demo.
 
 ## Operate actions and approvals
 
 The registry defines these operate-tier actions for operator callers. Installed
-plugins can use only the policy-classified subset described in the access
-model above, with manage consent for project platform actions and a complete
-pinned execution plan. Stage, promote, unstage, rescan and certs retry are not
-made available by manage consent. Each supported platform job holds the project
-lock and performs its CLI operation without a dry run. <!-- VERIFY-AFTER-A4 -->
+plugins can use only the policy-classified subset described in the access model
+above, with manage consent for project platform actions. Supported platform jobs
+require a complete pinned execution plan; `project.health` runs inline with a
+session proof. Stage, promote, unstage, rescan and certs retry are not made
+available by manage consent. Each supported platform job holds the project lock
+and performs its CLI operation without a dry run.
 
 | Action | Parameters | Returns | CLI |
 |---|---|---|---|
@@ -540,7 +548,7 @@ deploy that would change the project's policy is `governed_change`.
 
 The 0.13.1 policy-classified subset supports pause, resume, backup, signed
 restore, app actions and pinned deploy/rollback plans. Other registered release
-operations remain SSH-only for plugins. <!-- VERIFY-AFTER-A4 -->
+operations remain SSH-only for plugins.
 
 Release plans compare the full manifest, all raw Compose documents, the resolved
 model and Caddy settings. Unknown policy fields stay governed. Workers check the
@@ -552,7 +560,7 @@ hooks, explicit redeploy, open-install recovery and Git rollback without an
 isolated candidate tree stay on SSH. Existing SSH hook behavior is unchanged.
 Certificate changes stay on SSH. Supply-chain operations require both explicit
 classification in policy and a supported pinned plan. Ceremony never bypasses
-these checks. <!-- VERIFY-AFTER-A4 -->
+these checks.
 
 
 ## Dev mode: build without a server
@@ -678,13 +686,13 @@ plugin:
 ```
 
 `project` equals `plugin.name`; `api` is exactly `>=1.0,<2.0`; `role` is `ui`,
-`assistant` or `service`. `routes` contains only `host`. Without install `--host`,
-the host becomes `<routes.host>.<box hostname>`. Optional `plugin.version` is
-semver and `plugin.source` contains only `dockerfile`. Optional `services` is
-exactly `{ui: {port: 8000, internal: true}}`; optional `build.network` is
-`default` or `none`, defaulting to `default`. Ordinary project settings, hooks
-and admin declarations are refused. Schema 3 is legacy; its old grant fields
-do not control 0.13.1 consent. <!-- VERIFY-AFTER-A4 -->
+`assistant` or `service`. `routes` contains only `host`. Without install
+`--host`, the host becomes `<routes.host>.<box hostname>`. Optional
+`plugin.version` is semver and `plugin.source` contains only `dockerfile`.
+Optional `services` is exactly `{ui: {port: 8000, internal: true}}`; optional
+`build.network` is `default` or `none`, defaulting to `default`. Ordinary
+project settings, hooks and admin declarations are refused. Schema 3 is legacy;
+its old grant fields do not control 0.13.1 consent.
 
 The image's `/boxmunge/manifest.yml` must be a regular file at most 64 KiB.
 Validate with `python -m boxmunge.plugin_manifest PATH`. The runtime supplies
@@ -695,12 +703,18 @@ The root filesystem is read-only, with persistent `/data` and a 16 MiB `/tmp`
 threads, and 0.5 CPU. Capabilities are dropped and new privileges disabled.
 The image cannot override platform mounts, identity or runtime networking.
 
+Before rolling back to 0.13.0, remove source plugins. Legacy registration grants
+apply again on downgrade; grants changed there are not re-migrated on
+re-upgrade. New installs carry a self-named observe placeholder for 0.13.0
+readers, granting no real project in the shared namespace. See [migration
+details](on-server/OPERATIONS.md#plugin-access-in-0131).
+
 `plugin access`, `plugin remove` and `plugin heal` are SSH-only. Removal clears
 box consent and root flags and reports project snapshots still naming the
 plugin; those projects must redeploy to remove that exposure. Install reports
-existing consent for a reused name. Health continues reporting dangling
-manifest consent until it is removed. Project deletion clears its box-side and
-sensitive entries too. <!-- VERIFY-AFTER-A4 -->
+existing consent for a reused name. Health continues reporting dangling manifest
+consent until it is removed. Project deletion clears its box-side and sensitive
+entries too.
 
 The gate and plugins use private ingress networks, mapped numeric UIDs and
 systemd sockets. Units ship inactive. Installation, `ui setup` and app-key
@@ -723,10 +737,14 @@ apply refreshes running API services and the enabled gate independently of plugi
 
 The [starter and badge](../plugins/README.md) run locally or as reviewed plugin
 images behind the gate. The starter has app panels, risk-based actions, a
-confirmation modal, an approval popup and live SSE snapshots/job progress.
-The [coding-agent guide](plugins/BUILD_A_DASHBOARD.md) walks through both sides.
+confirmation modal, an approval popup and live fleet SSE snapshots. Installed
+job progress has the limitation below. The [coding-agent
+guide](plugins/BUILD_A_DASHBOARD.md) walks through both sides.
 
 ### Live event streams
+
+Installed plugins can use fleet `/v1/events`. The job-stream format below is
+served to operator callers; installed job streams currently return 403.
 
 `GET /v1/jobs/<id>/events` sends SSE `job` messages with numeric `id: <seq>` and
 `data: {"api_version":"1.0","ok":true,"data":{"id":"<job>","event":{...}}}`.
@@ -743,15 +761,21 @@ and approval changes do not overwrite it.
 Snapshots are checked every five seconds. Every connection begins with a fresh snapshot; this stream is not a historical event journal,
 and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed.
 
-Both streams check authorization on every read, emit a heartbeat comment every 10 seconds,
-provide `retry: 2000` and a `reconnect` rotation message before closing after 60 seconds to bound connection lifetimes. EventSource
-reconnects automatically. At most four streams are open per daemon, within its 16-connection
-transport limit. The host service admits up to 512 streams separately from ordinary requests,
-and shares one state notification watcher among subscribers. Slow receivers are disconnected after two seconds
-blocked writing. Shutdown wakes streams immediately. Before HTTP 200, errors use the usual JSON
-status/envelope; after headers, `api_error` messages carry an error envelope and the stream closes.
-A browser should show disconnection/stale data and retry; it must not silently show old data as live.
-JSON `job.events` remains available.
+Both streams check authorization on every read, emit a heartbeat comment every
+10 seconds, provide `retry: 2000` and a `reconnect` rotation message before
+closing after 60 seconds to bound connection lifetimes. EventSource reconnects
+automatically. At most four streams are open per daemon, within its
+16-connection transport limit. The host service admits up to 512 streams
+separately from ordinary requests, and shares one state notification watcher
+among subscribers. Slow receivers are disconnected after two seconds blocked
+writing. Shutdown wakes streams immediately. Before HTTP 200, errors use the
+usual JSON status/envelope; after headers, `api_error` messages carry an error
+envelope and the stream closes. A browser should show disconnection/stale data
+and retry; it must not silently show old data as live. JSON `job.events` remains
+available to operator callers. Installed job SSE also calls `job.events`, which
+policy refuses, so it currently returns HTTP 403 `forbidden`. Installed plugins
+must poll `job.get` for the final job record; they cannot receive job-event
+progress in this tree.
 
 ## Risk and the gate trust boundary
 
@@ -762,11 +786,11 @@ The gate uses its own static files and a strict Content-Security-Policy. Its con
 read-only root filesystem and no passkey store or admission signing key.
 
 Action definitions and plugin policy fix ceremony; plugins cannot lower it in
-request parameters. Restore, rollback, deploy, pause and resume need a fresh
-passkey. Backup and smoke checks use the current login session. App actions
-need a fresh passkey unless the project declares `risk: low`; missing or unknown
-app risk means high risk. Stage, unstage, promote and rescan remain unavailable
-to plugins in this access model. <!-- VERIFY-AFTER-A4 -->
+request parameters. Restore, rollback, deploy and pause need a fresh passkey.
+Resume, backup and smoke checks use the current login session. App actions need
+a fresh passkey unless the project declares `risk: low`; missing or unknown app
+risk means high risk. Stage, unstage, promote and rescan remain unavailable to
+plugins in this access model.
 
 A routine action needs a fresh, plugin-specific proof from the gate. Apid verifies its MAC
 (a message authentication code), expiry, one-use nonce and live session. Proofs last at most
@@ -1096,13 +1120,14 @@ return navigation supplies no authorization. The starter sends its current path.
 
 ### Opt-in security views
 
-Root enables the per-plugin security flag with `plugin access security NAME
-on` and revokes it with `off`. Each view and session-ending call requires a
-fresh passkey approval even while the flag is on. The flag gives box-wide
-security visibility beyond project consent; policy still caps it. It never
-permits passkey enrollment/removal, which remain SSH-only govern commands.
-The legacy registration `security_view` is migrated to this root flag.
-<!-- VERIFY-AFTER-A4 -->
+Root enables the per-plugin security flag with `plugin access security NAME on`
+and revokes it with `off`. Each view and session-ending call requires a fresh
+passkey approval even while the flag is on. The flag gives box-wide security
+visibility beyond project consent; policy still caps it. It never permits
+passkey enrollment/removal, which remain SSH-only govern commands. The legacy
+registration `security_view` migrates only with unrestricted all-project operate
+and no named observe exceptions. Otherwise root must opt in because the flag
+also permits ending sessions.
 
 | Endpoint | Result |
 | --- | --- |
@@ -1112,42 +1137,45 @@ The legacy registration `security_view` is migrated to this root flag.
 | `GET /v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
 | `GET /v1/security/audit` | The apid action log, already redacted at write time. |
 
-For each `/v1/security/<view>` GET, request an approval through
-`POST /v1/approvals` with `action: "security.summary"`,
-`params: {"view":"sessions"}` (or `passkeys`, `signins`, `audit`) and a fresh
-session proof. After gate passkey approval, pass its ID as the GET query field
-`approval_id`. Only log views also accept `cursor` and `limit`. Each GET consumes
-its approval, including each subsequent page. <!-- VERIFY-AFTER-A4 -->
+For each `/v1/security/<view>` GET, request an approval through `POST
+/v1/approvals` with `action: "security.summary"`, `params: {"view":"sessions"}`
+(or `passkeys`, `signins`, `audit`) and a fresh session proof. After gate
+passkey approval, pass its ID as the GET query field `approval_id`. Only log
+views also accept `cursor` and `limit`. Each GET consumes its approval,
+including each subsequent page.
 
-For sensitive reads and security summary/supply-chain actions, approve the
-exact action and parameters, then invoke `POST /v1/actions/<name>` with
-`params` and `approval: {approval_id}`. These read ceremonies run inline;
-normal job approval deduplication is not permission to reuse a read approval.
-Check the final A3 adapter integration before wiring starter security buttons.
-<!-- VERIFY-AFTER-A4 -->
+For sensitive reads and security summary/supply-chain actions, approve the exact
+action and parameters, then invoke `POST /v1/actions/<name>` with `params` and
+`approval: {approval_id}`. These read ceremonies run inline; normal job approval
+deduplication is not permission to reuse a read approval. Custom browser
+adapters must carry `approval_id` on each security GET and forward approvals for
+sensitive action reads. The starter's `/api/security?project=…` route cannot
+carry a sensitive-read approval and is refused on installed apid. Its
+`/api/approval` route also refuses security/supply-chain read action names, so
+the starter cannot prepare these read approvals. A custom adapter must add
+bounded routes for this flow.
 
-The four security endpoints require the root security flag and a passkey per use. <!-- VERIFY-AFTER-A4 -->
-The two log views accept
-`limit` (1–200, default 50) and opaque `cursor`; they scan at most that many log
-records per page and stop scanning after 512 KiB, so a filtered sign-in page can
-be empty. `next_cursor` is null
-at the current end; reads start oldest-first when no cursor is supplied.
-Reading a fixed number of pages does not guarantee recent sign-ins on a busy
-log. `cursor` always marks the last complete line for later
-catch-up. A rotated/truncated log refuses its old cursor: restart without one.
-Incomplete appends are retried on the next request. A line over 256 KiB asks the
-operator to inspect it over SSH. The preview adapters expose `/api/session` and
+The four security endpoints require the root security flag and a passkey per
+use. The two log views accept `limit` (1–200, default 50) and opaque `cursor`;
+they scan at most that many log records per page and stop scanning after 512
+KiB, so a filtered sign-in page can be empty. `next_cursor` is null at the
+current end; reads start oldest-first when no cursor is supplied. Reading a
+fixed number of pages does not guarantee recent sign-ins on a busy log. `cursor`
+always marks the last complete line for later catch-up. A rotated/truncated log
+refuses its old cursor: restart without one. Incomplete appends are retried on
+the next request. A line over 256 KiB asks the operator to inspect it over SSH.
+The preview adapters expose `/api/session` and
 `/api/security/{sessions,passkeys,signins,audit}` at the plugin's own host.
 
 `sessions.end` takes `{id}` (a 64-character lowercase hex session hash) from the
 session listing and is always a high-risk job requiring the root security flag
-and a fresh passkey approval, independently of project consent. <!-- VERIFY-AFTER-A4 -->
-Use the normal
-approval/SSE flow, then invoke it with that approval id (`/api/session-end` in the
-browser adapter). Root verifies the worker identity, signed admission, current
-permission and credential before changing the private session store. No project
-lock applies to a gate session; the store has its own stable lock. Duplicate
-worker delivery is refused. Ending a session never removes its passkey.
+and a fresh passkey approval, independently of project consent. Use the normal
+approval/SSE flow, then invoke it with that approval id (`/api/session-end` in
+the browser adapter). Root verifies the worker identity, signed admission,
+current permission and credential before changing the private session store. No
+project lock applies to a gate session; the store has its own stable lock.
+Duplicate worker delivery is refused. Ending a session never removes its
+passkey.
 
 ### Sign out of the current browser
 
@@ -1193,7 +1221,7 @@ envelope. Preserve a visible failure if a request fails.
 Installed code is in `gate/app.py` and `gate/security.py`. The loopback gate's
 `--dashboard-origin` is a return destination, not a backend proxy; installed
 logout/proof forwarding needs its own test. The existing demo does not supply
-these two production logout routes. <!-- VERIFY-AFTER-A4 -->
+these two production logout routes.
 
 ### Box appearance
 

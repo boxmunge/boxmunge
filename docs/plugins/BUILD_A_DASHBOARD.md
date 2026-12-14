@@ -83,9 +83,9 @@ panels. Use Edit layout to save, duplicate, download or revert layouts; see the
 |---|---|---|
 | GET `/api/live` | GET `/v1/events` | Fleet snapshots, own approval changes and app events through SSE |
 | GET `/api/approvals` | GET `/v1/approvals` | Current own approval states after SSE reconnect |
-| GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Job progress; resume with Last-Event-ID |
+| GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Installed requests currently get 403 `forbidden`; poll `job.get` for completion |
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
-| GET `/api/security?project=…` | `security.project` | CVE results as plain text |
+| GET `/api/security?project=…` | `security.project` | Installed requests cannot carry the required sensitive-read approval and are refused |
 | GET `/api/app-catalog?project=…` | `app.catalog` | Named app data and actions, schemas and trusted risk |
 | GET `/api/app-data?project=…&name=…[&arguments=…][&cursor=…]` | `app.data` | A bounded JSON result in a `json` string; arguments is one JSON object string validated against the declared schema |
 | GET `/api/catalog` | GET `/v1/actions` | Current action definitions and trusted risk |
@@ -97,8 +97,15 @@ panels. Use Edit layout to save, duplicate, download or revert layouts; see the
 | POST `/api/appearance` | `appearance.set` | Store the UI-role plugin's choice with a live-session proof |
 | GET `/api/layouts` | Local files only | Loaded layouts and visible override errors |
 | GET `/api/session` | POST `/v1/session` | Current session, with the gate proof forwarded by the backend |
-| GET `/api/security/{sessions,passkeys,signins,audit}` | GET `/v1/security/…` | Opt-in security views; only log views accept `limit` and `cursor` |
-| POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires the root security flag and a passkey <!-- VERIFY-AFTER-A4 --> |
+| GET `/api/security/{sessions,passkeys,signins,audit}` | GET `/v1/security/…` | Needs `approval_id` per GET; only log views accept `limit` and `cursor` |
+| POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires the root security flag and a passkey |
+
+The starter's `/api/approval` allowlist does not include security or
+supply-chain reads. Those views need a custom bounded adapter that prepares the
+exact apid approval and forwards its ID. Root flags alone do not make the
+starter's CVE route work. Installed job streams also currently fail the
+`job.events` check; poll `job.get` for final status. See the [API
+limitations](../PLUGIN_API.md#live-event-streams).
 
 The fixed platform actions are `project.pause`, `project.resume`, `project.backup`,
 `project.unstage`, `project.rescan`, `project.deploy`, `project.stage`,
@@ -135,7 +142,7 @@ platform adds the verified host remap offset. Do not add that offset yourself.
    service's numeric user, then deploy the manifest with its `admin:` block.
    The platform mounts only its socket directory and public verification files.
    See [the sample](../../sample-project/admin/README.md).
-4. Deploy observe consent for the plugin in this project. <!-- VERIFY-AFTER-A4 --> Discover its `app.catalog`, then
+4. Deploy observe consent for the plugin in this project. Discover its `app.catalog`, then
    fetch the named data through apid. Do not add an arbitrary URL proxy.
 5. Render the result as text. Test no admin block, absent listener, invalid JSON,
    wrong schema, timeout, over-large response and another project's name.
@@ -165,10 +172,11 @@ listener verifies signed requests and returns a bounded result such as:
 {"checks":[{"site":"https://shop.example.com","healthy":true,"checked_at":"2026-12-09T10:00:00Z"}]}
 ```
 
-Declare `admin.data.checks` at `/admin/checks`, as shown in the
-[API example](../PLUGIN_API.md#plugins-display-projects-do-work), and expose `uptime` to the
-dashboard with observe consent. <!-- VERIFY-AFTER-A4 --> The starter discovers the endpoint and
-adds a data panel in the project's **Project operations** layout. A custom panel can use the same local route:
+Declare `admin.data.checks` at `/admin/checks`, as shown in the [API
+example](../PLUGIN_API.md#plugins-display-projects-do-work), and expose `uptime`
+to the dashboard with observe consent. The starter discovers the endpoint and
+adds a data panel in the project's **Project operations** layout. A custom panel
+can use the same local route:
 
 ```javascript
 const response = await fetch("/api/app-data?" + new URLSearchParams({
@@ -274,17 +282,16 @@ first: it covers a schema-4 selected tree, private Git credentials, bundles,
 A plugin cannot request access in schema 4. Deploy the app project's own
 `plugins: {allow: {dashboard: observe}}` for app catalog/data, `operate` for app
 actions, or `manage` for project platform actions. Each level includes the
-previous one. The key is the registered plugin name: for an app named `shop`,
-a plugin might be `shop-ui`; the names share one namespace and cannot collide.
-A manifest `"*"` can be observe only. Root box entries can separately expose
-projects, capped by policy. <!-- VERIFY-AFTER-A4 -->
+previous one. The key is the registered plugin name: for an app named `shop`, a
+plugin might be `shop-ui`; the names share one namespace and cannot collide. A
+manifest `"*"` can be observe only. Root box entries can separately expose
+projects, capped by policy.
 
 `GET /v1/actions` reports coverage per operation. Default platform visibility
 does not imply access to an app's data or actions. Apid checks current consent
 at admission and execution; source redeploys cannot expand it. `ui enable`
 installs the signed starter without an access question. Root access controls
 are described in [operations](../on-server/OPERATIONS.md#plugin-access-in-0131).
-<!-- VERIFY-AFTER-A4 -->
 
 Enroll a real passkey with `ui enroll` over SSH and open the printed enrollment
 link. The gate uses a separate HTTPS host and its own static assets. Keep a

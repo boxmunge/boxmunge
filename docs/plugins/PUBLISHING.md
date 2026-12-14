@@ -41,7 +41,6 @@ build: {network: default}
 to `0.0.0+` followed by the first 12 characters of the commit or bundle SHA256.
 Schema 4 has no `grant` field. Access belongs to the exposing project and root,
 as described in the [access model](../PLUGIN_API.md#project-consent-and-box-policy-in-0131).
-<!-- VERIFY-AFTER-A4 -->
 
 An example Dockerfile for this tree is:
 
@@ -106,14 +105,15 @@ Builds use the rootless worker and a per-plugin `boxmunge-build-<name>` builder.
 Only one plugin build runs at a time; each build has a 30-minute timeout and
 successive builds of the same plugin must be at least 60 seconds apart. The
 worker prunes its cache toward a 5000 MB maximum with 1000 MB reserved; failed
-pruning warns and is retried after the next build. This is not a hard disk quota.
-The runtime is pinned to a local `sha256:…` image ID with pull disabled, tagged
-`boxmunge-plugin/<name>:<suffix>` and retained against ordinary pruning. Root
-registration has `release.kind: source`, `source`, `path`, `ref`,
+pruning warns and is retried after the next build. This is not a hard disk
+quota. The runtime is pinned to a local `sha256:…` image ID with pull disabled,
+tagged `boxmunge-plugin/<name>:<suffix>` and retained against ordinary pruning.
+Root registration has `release.kind: source`, `source`, `path`, `ref`,
 `commit_or_sha256`, `image_id`, `version`, `previous` and `role`; absent kind
-means registry. B2 adds its installed nonce and source-selector metadata. Its template
-overrides image `USER` and removes image `VOLUME` declarations: source cannot add
-mounts, capabilities or network access. Persistent UI files belong in `/data`.
+means registry. Registration also records `nonce` and `manifest_host`; redeploys
+record `selector`. Its template overrides image `USER` and removes image
+`VOLUME` declarations: source cannot add mounts, capabilities or network access.
+Persistent UI files belong in `/data`.
 
 The merged redeploy runner supports these commands as the deploy user:
 
@@ -135,15 +135,30 @@ it explicitly with `--bundle FILE`; a silent selector reuse is refused.
 Swaps are journalled; recovery reconciles an interrupted
 swap before new work. A failed start/health check attempts the previous image.
 
-Scanning and quarantine integration are pending B3: require scanning before
-swap and apply the same scan rule to fallback/rollback. If no acceptable image
-can start, retain the held 503 and report why. Do not treat the B2 branch's
-unscanned-image notice as evidence of a successful scan. <!-- VERIFY-AFTER-A4 -->
+Install, redeploy, rollback and heal of a new image scan before start and refuse
+quarantine-level CVEs or incomplete scans. Heal of an already-admitted image
+scans and alerts while keeping it running; older images without admission
+records are admitted-unknown and alert. Fleet scans cover source images,
+existing containers and recorded pinned build bases under the balanced policy.
+The base ledger holds only the latest build's bases, not image-bound base
+history. They alert and keep plugins running. Automatic plugin quarantine, its
+held 503 and automatic lift are unavailable in 0.13.1. Consent is retained.
+Interrupted swap recovery can restore the previously running image after an
+incomplete scan with an alert; a quarantine-level CVE still prevents recovery.
+`plugin-status` describes these limits; run `boxmunge security scan` and check
+health's `plugin-scan` row. See [runner
+operations](../on-server/OPERATIONS.md#source-plugin-redeploy-runner) for
+recovery and cleanup. Images built before the image ledger existed are never
+pruned automatically; remove unused ones explicitly with `docker image rm` when
+reclaiming disk space.
 
-Registry-to-source conversion with `--replace-registry` is a planned root-only,
-confirmed operation retaining UID, host and data; it is not implemented in the
-inspected source-install CLI. There is no source-to-registry conversion.
-<!-- VERIFY-AFTER-A4 -->
+A source install over a registry plugin of the same name is refused. Remove it
+with `sudo boxmunge-server plugin remove NAME`, then install from source. Data
+is not carried over: retained registry `/data` is bound to its publisher and
+blocks the new source install. Inspect it, then explicitly remove the retained
+volume as directed by the refusal, or choose `plugin remove NAME --purge` when
+deleting that data is intended. Source-to-registry also requires removal and a
+fresh install; there is no in-place conversion.
 
 ## Public signed registry images
 

@@ -54,7 +54,6 @@ catalog and data; `operate` includes those reads and adds app actions; `manage`
 also permits project platform actions within box policy. Publish consent by
 deploying the app. A manifest wildcard `"*"` can only be `observe`. Root may add
 box-side consent independently; see the [access model](../PLUGIN_API.md#project-consent-and-box-policy-in-0131).
-<!-- VERIFY-AFTER-A4 -->
 
 Serve HTTP on `0.0.0.0:8000` as the assigned numeric UID. Do not require an entry
 in `/etc/passwd`. Read `BOXMUNGE_API_SOCKET` and `BOXMUNGE_UI_HOST` from the
@@ -123,10 +122,11 @@ token; that token is not an app credential or an apid session proof.
 ### Sign-out and local backend setup
 
 Use the gate's same-origin CSRF GET then logout POST, checking a 2xx response
-before navigating. The [complete sign-out contract](../PLUGIN_API.md#sign-out-of-the-current-browser)
-includes response bodies, cookie lifetime and token reuse. This ends the current
-browser session without a security flag. Ending other sessions requires the
-root security flag and a passkey on each use. <!-- VERIFY-AFTER-A4 -->
+before navigating. The [complete sign-out
+contract](../PLUGIN_API.md#sign-out-of-the-current-browser) includes response
+bodies, cookie lifetime and token reuse. This ends the current browser session
+without a security flag. Ending other sessions requires the root security flag
+and a passkey on each use.
 
 Installed routed plugins receive the registered `BOXMUNGE_UI_HOST`. For a custom
 local server, explicitly configure its expected Host and loopback origin; do not
@@ -139,13 +139,14 @@ requests do not prove missing, expired, reused or wrong-plugin proofs are refuse
 
 Controls inject a default `admin:` contract into unmapped fixture projects at
 startup. To retain a real contract, edit that fixture project's manifest before
-starting apid and map its actual project name with `--dev-app PROJECT=/absolute/socket`.
-To add a fixture project, put its ordinary project manifest in the fixture's
-`projects/<name>/manifest.yml` before startup, then map it. The current demo's
-operate scope is `shop`; the [local test guide](DEV_TESTING.md) describes that
-workaround. Schema-4 consent snapshots, strict proof forwarding, explicit
-security-view fixture opt-in and local logout are pending fixture integration;
-do not assume they work from schema parsing alone. <!-- VERIFY-AFTER-A4 -->
+starting apid and map its actual project name with `--dev-app
+PROJECT=/absolute/socket`. To add a fixture project, put its ordinary project
+manifest in the fixture's `projects/<name>/manifest.yml` before startup, then
+map it. The current demo's operate scope is `shop`; the [local test
+guide](DEV_TESTING.md) describes that workaround. The controls fixture injects
+proofs rather than checking browser-supplied proofs. It does not provide
+project-consent snapshots, root-flag setup or the installed logout routes. Test
+those contracts separately against installed apid and the gate.
 
 ### Bound app reads and render partial results
 
@@ -200,9 +201,16 @@ Disable backup buttons when `backup_available` is `false`.
 
 | Action family | Admission |
 |---|---|
-| Backup and smoke checks | Manage consent and a fresh session proof. <!-- VERIFY-AFTER-A4 --> |
-| Deploy, rollback, signed restore, pause, resume | Manage consent and a fresh passkey approval of the pinned plan. <!-- VERIFY-AFTER-A4 --> |
-| Declared app action | Operate consent; passkey by default, session only for declared `risk: low`. <!-- VERIFY-AFTER-A4 --> |
+| Backup, resume and smoke checks | Manage consent and a fresh session proof. |
+| Deploy, rollback, signed restore, pause | Manage consent and a fresh passkey approval of the pinned plan. |
+| Declared app action | Operate consent; passkey by default, session only for declared `risk: low`. |
+
+Installed job SSE currently returns 403 `forbidden` because its internal
+`job.events` read is unavailable to plugins. Poll `job.get` for completion. The
+starter's project-CVE route cannot carry sensitive-read approvals, and its
+approval route refuses security/supply-chain read actions. A custom backend can
+implement the [apid read ceremony](../PLUGIN_API.md#opt-in-security-views) with
+bounded routes; the supplied starter does not expose that complete flow.
 
 For a high-risk call:
 
@@ -293,13 +301,14 @@ plugin identity. Send initial state on each connection; use a provider name
 such as `state`, since `snapshot` and `dropped` are reserved relay markers.
 Send heartbeat comments while idle. Do not personalise the shared stream.
 
-Your existing `/v1/events` subscription receives `app.shop.changed`, for example.
-Preserve its opaque resume ID as `Last-Event-ID`. A scoped
+Your existing `/v1/events` subscription receives `app.shop.changed`, for
+example. Preserve its opaque resume ID as `Last-Event-ID`. A scoped
 `app.shop.snapshot` with `reload: true` means reload paged state.
-`app.shop.dropped` gives a missed-event count; show it and reload state as needed.
-Events are notifications, not durable history or authorization to run actions.
-Use a separate job event stream for job progress and its numeric sequence IDs.
-See [app events](APP_EVENTS.md) for framing and recovery.
+`app.shop.dropped` gives a missed-event count; show it and reload state as
+needed. Events are notifications, not durable history or authorization to run
+actions. The job stream uses numeric sequence IDs for operator callers.
+Installed plugins currently get 403 on that stream; poll `job.get` for
+completion. See [app events](APP_EVENTS.md) for framing and recovery.
 
 ### Theming tokens: available in 0.13
 
@@ -369,14 +378,15 @@ backup button:
 ```
 
 The chosen project must declare `summary` returning `orders_today`. Its backup
-action also needs manage consent <!-- VERIFY-AFTER-A4 -->, and `project.get` must report
+action also needs manage consent, and `project.get` must report
 `backup_available: true`. `backup_available` uses the same rule the action
 checks: a manifest with `backup: {type: none}` is unavailable unless the project
 is a plugin with a data volume. `backup_type` is the manifest label only.
-Disable the button when `backup_available` is `false`. The picker contains
-only projects available to that operation. `@scope` is substituted in box source projects, app
-sources/actions and platform `params.project` before permission checks. It is
-not substituted in titles, `ext`, literal app arguments or `live` event names.
+Disable the button when `backup_available` is `false`. The picker contains only
+projects available to that operation. `@scope` is substituted in box source
+projects, app sources/actions and platform `params.project` before permission
+checks. It is not substituted in titles, `ext`, literal app arguments or `live`
+event names.
 
 Layouts are data. Titles render as text. No URLs, markup, CSS or scripts are
 allowed, including in metadata. Files are at most 256 KiB and contain at most
@@ -434,7 +444,7 @@ here are feature floors, not a promise about every device's passkey setup.
 | App deadlines | 2000 ms default; data 100–15000 ms, actions 100–5000 ms. |
 | Pagination | Opaque UTF-8 `cursor`/`next_cursor`, up to 512 bytes. Omit `next_cursor` on the final page. |
 | App events | 10/s and 4 KiB default; configurable up to 50/s and 16 KiB. Bounded replay: up to 256 records or five minutes per provider, under a shared 64 MiB ceiling. |
-| Approvals | Four pending approvals per plugin. Each approval is valid for two minutes. |
+| Approvals | Four unexpired approvals per plugin, including completed or failed ones. Each approval is valid for two minutes. |
 
 Keep large collections in app storage and page them through `app.data`.
 Display API error messages and preserve failures visibly. Retry reads with
@@ -452,7 +462,6 @@ Use this checklist for an existing operations dashboard for a family of sites.
 2. **Create a separate plugin.** Give it its own manifest, image and UI host.
    Build its frontend into that image. Start with observe consent while porting
    reads; use operate for app actions and manage for platform actions.
-   <!-- VERIFY-AFTER-A4 -->
 3. **Replace your login.** Remove the old login form and cookie middleware.
    Let Caddy and the gate admit browser requests. Forward each fresh proof
    only inside the backend call that consumes it. Keep gate approval navigation
@@ -472,7 +481,6 @@ Use this checklist for an existing operations dashboard for a family of sites.
    Apid checks current policy/consent again on every call. Use one fleet stream
    for authorised app events. Durable deploy/release notifications are deferred;
    five-second fleet snapshots and targeted details remain the current route.
-   <!-- VERIFY-AFTER-A4 -->
 6. **Develop and test locally.** Follow [local browser testing](DEV_TESTING.md)
    for the marked fixture API, loopback test gate and optional
    `--dev-app shop=/private/socket/path` mapping to a real local app. Plain
