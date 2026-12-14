@@ -74,6 +74,9 @@ class Backend:
 
 @pytest.fixture
 def manager(paths, monkeypatch):
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     ready_box(paths, monkeypatch)
     paths.audit_log.touch()
     return PluginManager(paths, Backend(), store=PluginStore(paths, owner=os.getuid()))
@@ -89,13 +92,13 @@ def test_schema4_install_update_heal_remove_without_grant(manager, monkeypatch):
     del manifest["plugin"]["grant"]
     monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
     first = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
-    assert first["grant"] == {} and first["all"] == "observe"
+    assert first["grant"] == {} and "all" not in first
     assert manager.store.entries()["dashboard"]["grant"] == {}
-    assert manager.store.get("dashboard").tier_for("myapp").value == "observe"
-    assert manager.store.get("dashboard").tier_for(None).value == "observe"
+    assert manager.store.entries()["dashboard"]["grant"] == {}
+    assert "all" not in manager.store.entries()["dashboard"]
     second = install(manager, confirm_operate=False)
     assert second["uid"] == first["uid"] and second["grant"] == {}
-    assert second["all"] == "observe"
+    assert "all" not in second
     assert manager.heal() == []
     manager.remove("dashboard")
     assert manager.store.entries() == {}
@@ -107,19 +110,19 @@ def test_checked_in_starter_installs_without_access_prompt(manager, monkeypatch)
     monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
     result = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
     assert result["grant"] == {} and result["phase"] == "active"
-    assert result["all"] == "observe"
+    assert "all" not in result
 
 
 def test_schema3_install_prints_access_model_notice_once(manager, capsys):
     installed = install(manager)
     assert installed["grant"] == {"myapp": "operate"}
-    assert capsys.readouterr().out.count("plugin.grant will be ignored in a later release; access will come from box policy and project consent.") == 1
+    assert capsys.readouterr().out.count("plugin.grant is ignored for access; access comes from box policy and project consent.") == 1
 
 
 def test_install_grant_change_remove_and_heal(manager):
     result = install(manager)
     assert result["uid"] == 62000 and result["phase"] == "active"
-    assert manager.store.get("dashboard").tier_for("myapp").value == "operate"
+    assert manager.store.entries()["dashboard"]["grant"]["myapp"] == "operate"
     manager.heal()
     manager.grants("dashboard", observe=["myapp"])
     assert manager.store.get("dashboard").revision != result["revision"]
@@ -518,3 +521,96 @@ def test_an_interrupt_names_why_the_plugin_could_not_be_stopped(manager, capsys)
     with pytest.raises(KeyboardInterrupt):
         install(manager)
     assert "could not be stopped after the interruption (ValueError: docker is down)" in capsys.readouterr().err
+
+
+def test_install_creates_empty_consent_file(manager, paths):
+    from boxmunge.plugin_access import BoxConsent
+    install(manager)
+    assert BoxConsent.load(paths).entries == {}
+    assert (paths.config / "plugin-access.yml").stat().st_mode & 0o777 == 0o644
+
+
+def test_install_preserves_existing_consent(manager, paths):
+    from boxmunge.plugin_access import BoxConsent
+    BoxConsent.add(paths, "shop", "dashboard", "operate", "root consent")
+    before = (paths.config / "plugin-access.yml").read_bytes()
+    install(manager)
+    assert (paths.config / "plugin-access.yml").read_bytes() == before
+
+
+def test_install_reports_existing_consent_for_name(manager, paths, capsys):
+    import json
+    from boxmunge.plugin_access import BoxConsent
+    BoxConsent.add(paths, "*", "dashboard", "operate", "root wildcard")
+    BoxConsent.add(paths, "shop", "dashboard", "observe", "root consent")
+    directory = paths.config / "plugin-consent"
+    directory.mkdir(mode=0o755)
+    (directory / "warehouse.json").write_text(json.dumps({"release_id": "release-1", "consent": {"allow": {"dashboard": "observe"}}}))
+    (directory / "warehouse.json").chmod(0o644)
+    install(manager)
+    output = capsys.readouterr().out
+    assert "Existing consent for plugin dashboard" in output
+    assert "shop" in output and "warehouse" in output and "all projects (*)" in output
+
+
+def test_plugin_remove_lists_projects_naming_it(manager, paths, capsys):
+    import json
+    from boxmunge.plugin_access import BoxConsent
+    install(manager)
+    BoxConsent.add(paths, "shop", "dashboard", "observe", "root consent")
+    BoxConsent.add(paths, "shop", "another", "observe", "other plugin")
+    directory = paths.config / "plugin-consent"
+    directory.mkdir(mode=0o755)
+    file = directory / "warehouse.json"
+    file.write_text(json.dumps({"release_id": "release-1", "consent": {"allow": {"dashboard": "observe"}}}))
+    file.chmod(0o644)
+    capsys.readouterr()
+    manager.remove("dashboard")
+    output = capsys.readouterr().out
+    assert "shop" in output and "warehouse" in output
+    assert "still name plugin dashboard" in output
+    assert BoxConsent.entries_naming_plugin(paths, "dashboard") == []
+    assert BoxConsent.entries_naming_plugin(paths, "another") == ["shop"]
+    assert file.exists()
+
+
+def test_plugin_remove_with_missing_consent_still_removes_registration(manager, paths):
+    from boxmunge.plugin_access import BoxConsent
+    install(manager)
+    (paths.config / "plugin-access.yml").unlink()
+    manager.remove("dashboard")
+    assert manager.store.entries() == {}
+    assert BoxConsent.load(paths).entries == {}
+
+
+def test_remove_then_reinstall_name_clears_root_flags(manager, paths, capsys):
+    from boxmunge.plugin_root_flags import RootFlags
+    install(manager)
+    RootFlags.set_security(paths, 'dashboard', True)
+    RootFlags.grant_sensitive(paths, 'myapp', 'dashboard', 'project.logs')
+    capsys.readouterr()
+    manager.remove('dashboard')
+    text = capsys.readouterr().out
+    assert 'myapp' in text and 'security' in text.lower()
+    assert RootFlags.entries_naming_plugin(paths, 'dashboard') == {'sensitive': [], 'security': False}
+    install(manager)
+    assert RootFlags.entries_naming_plugin(paths, 'dashboard') == {'sensitive': [], 'security': False}
+
+
+def test_install_reports_existing_root_flags(manager, paths, capsys):
+    from boxmunge.plugin_root_flags import RootFlags
+    RootFlags.set_security(paths, 'dashboard', True)
+    RootFlags.grant_sensitive(paths, 'myapp', 'dashboard', 'project.logs')
+    install(manager)
+    text = capsys.readouterr().out
+    assert 'myapp' in text and 'security' in text.lower()
+
+
+def test_corrupt_snapshot_does_not_block_install_or_remove(manager, paths, capsys):
+    directory = paths.config / 'plugin-consent'
+    directory.mkdir(mode=0o755)
+    (directory / 'myapp.json').write_text('{')
+    install(manager)
+    manager.remove('dashboard')
+    text = capsys.readouterr()
+    assert 'myapp.json' in text.err + text.out

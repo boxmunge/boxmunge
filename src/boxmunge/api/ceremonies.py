@@ -22,6 +22,7 @@ from boxmunge.api.plans import resolution_lock, require_plugin_plan
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
+from boxmunge.api.security_ceremony import SECURITY_READS, approval_schema, plan as security_plan
 from boxmunge.api.schema import validate
 from boxmunge.api.webauthn import VerificationError, decode, encode, registration
 from boxmunge.api import root_state
@@ -134,19 +135,17 @@ class Ceremonies:
 
     def request_approval(self, principal: Principal, name: str, params: dict[str, Any], *, authorize=None, return_to=None) -> dict[str, Any]:
         action = self.registry.get(name)
-        if principal.kind is not PrincipalKind.PLUGIN or action.tier is not Tier.OPERATE:
+        if principal.kind is not PrincipalKind.PLUGIN or (action.tier is not Tier.OPERATE and name not in SECURITY_READS):
             raise VerificationError("Only plugin operate calls may request an action approval.")
-        violations = validate(action.params, params)
+        violations = validate(approval_schema(action), params)
         if violations:
             raise VerificationError("Invalid action parameters; read the action catalog schema.")
         why = refusal(principal, action.tier) or param_tier_refusal(action, params, principal, frozenset(Tier))
         if why:
             raise VerificationError(why)
         grant = self.authorize_resource(principal, params)
-        if name == "sessions.end":
-            from boxmunge.api.plugin_grants import require_session_end
-            require_session_end(grant)
-        grant.require(action.tier, params.get("project"))
+        from boxmunge.api.plugin_permissions import enforce
+        enforce(self.paths, grant, name, params)
         # Project-name and action checks may read project state. Authorize first.
         if isinstance(params.get("project"), str):
             try:
@@ -164,14 +163,16 @@ class Ceremonies:
             destination = {"return_to": return_path(return_to), "return_host": grant.host}
         if action.risk_level(params, self.paths) is not Risk.HIGH:
             raise VerificationError("This action uses your login session. Send it through the UI without an approval.")
-        require_plugin_plan(name)
-        if action.resolve is None:
+        if name not in SECURITY_READS:
+            require_plugin_plan(name)
+        resolver = (lambda p, paths: security_plan(name, p)) if name in SECURITY_READS else action.resolve
+        if resolver is None:
             raise VerificationError("Action has no pinned resolver; use its command over SSH.")
         record = self._issue("approve", {"principal": principal.id, "action": name,
             "params": params, "plan": None, **destination}, 120, before_issue=authorize)
         try:
             with resolution_lock(params, self.paths):
-                plan = action.resolve(params, self.paths)
+                plan = resolver(params, self.paths)
             with exclusive_lock(self.lock):
                 records = self._read()
                 current = self._require(records, record["id"], "approve")
@@ -239,14 +240,15 @@ class Ceremonies:
             outcome(audit, self.paths, "gate", action, "succeeded", metadata)
             return {"id": identifier, "credential": key.credential_id, "status": "approved"}
 
-    def states(self, principal, *, allows=lambda project: True):
+    def states(self, principal, *, allows=lambda name, params: True):
         with exclusive_lock(self.lock):
             version = root_state.version(self.file)
             if version != self._states_version:
-                # Share only the small state projection across subscribers. The
-                # full ceremony store is validated once for each file generation.
+                # Cache admission inputs and the small state projection. The
+                # full ceremony store is validated once for each file generation;
+                # action parameters remain private and never enter the response.
                 self._states_cache = tuple((record["payload"].get("principal"),
-                    record["payload"]["params"].get("project"), record["id"], record["expires"],
+                    record["payload"]["action"], record["payload"]["params"], record["id"], record["expires"],
                     record["status"], record["used"]) for record in self._read().values()
                     if record["purpose"] == "approve")
                 self._states_version = version
@@ -254,8 +256,8 @@ class Ceremonies:
             return [{"approval_id": identifier, "expires": expires,
                      "status": "expired" if expires <= now else
                          "approved" if status == "approved" else "failed" if used else "pending"}
-                    for owner, project, identifier, expires, status, used in self._states_cache
-                    if owner == principal.id and allows(project)]
+                    for owner, name, params, identifier, expires, status, used in self._states_cache
+                    if owner == principal.id and allows(name, params)]
 
     def approved(self, identifier: str, principal: Principal, name: str, params: dict[str, Any]) -> dict:
         with exclusive_lock(self.lock):
@@ -268,7 +270,9 @@ class Ceremonies:
             with exclusive_lock(self.keys.lock):
                 if not any(entry["credential_id"] == record["credential"] for entry in self.keys._read()):
                     raise VerificationError("Approval's passkey was removed; request a new approval with an active key.")
-            self.authorize_resource(principal, params)
+            grant = self.authorize_resource(principal, params)
+            from boxmunge.api.plugin_permissions import enforce
+            enforce(self.paths, grant, name, params)
             return record
 
 

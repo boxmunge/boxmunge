@@ -43,7 +43,7 @@ class Tier(str, Enum):
 # excluded: root flags grant them separately, still capped by policy.
 DEFAULT_READS = frozenset({
     "status.get", "health.get", "jobs.list", "job.get", "project.get",
-    "backups.list",
+    "backups.list", "appearance.get", "themes.list", "themes.asset",
 })
 # These reads need a separate root-held per-plugin/project flag, never consent.
 SENSITIVE_READS = frozenset({"project.logs", "security.project"})
@@ -59,7 +59,11 @@ SECURITY_OPERATIONS = frozenset({
 # chooses to expose: it is custom app data (needs observe consent), not a default read.
 APP_DATA_OPERATIONS = frozenset({"app.catalog", "app.data"})
 
+# Cosmetic writes use registration role and a live session, separately from consent.
+UI_ROLE_OPERATIONS = MappingProxyType({"appearance.set": "ui"})
+
 # Catalogue operations with supervisor_only or without a required project.
+# This set only refuses platform ACTION Needs; reads use DEFAULT_READS.
 # Kept explicit so this module does not import the API package. New catalogue
 # operations remain unavailable until deliberately classified here.
 BOX_WIDE_ACTIONS = frozenset({
@@ -78,7 +82,7 @@ ACTION_TIERS = MappingProxyType({
     "project.backup": Tier.SESSION,
     "project.health": Tier.SESSION,
     "project.pause": Tier.PASSKEY,
-    "project.resume": Tier.PASSKEY,
+    "project.resume": Tier.SESSION,
     "project.rollback": Tier.PASSKEY,
     "project.restore": Tier.PASSKEY,
     "project.deploy": Tier.PASSKEY,
@@ -88,12 +92,13 @@ ACTION_TIERS = MappingProxyType({
 })
 
 
-def _open_config(paths):
+def _open_config(paths, *, owner=None):
     """Open config beneath the box root, refusing links within it."""
+    owner = OWNER if owner is None else owner
     fd = open_dir_beneath(paths.root, ["config"])
     try:
         st = os.fstat(fd)
-        if st.st_uid != OWNER or st.st_mode & 0o022:
+        if st.st_uid != owner or st.st_mode & 0o022:
             raise ValueError("Plugin access needs a root-owned config directory without group or other write permission.")
     except BaseException:
         os.close(fd)
@@ -101,10 +106,10 @@ def _open_config(paths):
     return fd
 
 
-def _read_document(paths, name):
+def _read_document(paths, name, *, owner=None):
     """Read a bounded root-owned 0644 file; only absence means no document."""
     try:
-        parent = _open_config(paths)
+        parent = _open_config(paths, owner=owner)
     except FileNotFoundError:
         return None
     try:
@@ -114,7 +119,7 @@ def _read_document(paths, name):
             return None
         with os.fdopen(fd, "rb") as stream:
             st = os.fstat(stream.fileno())
-            if st.st_uid != OWNER or stat.S_IMODE(st.st_mode) != 0o644:
+            if st.st_uid != (OWNER if owner is None else owner) or stat.S_IMODE(st.st_mode) != 0o644:
                 raise ValueError(f"{name} must be root-owned with mode 0644. Correct it as root before using plugin access.")
             if st.st_size > MAX_BYTES:
                 raise ValueError(f"{name} exceeds 64 KiB.")
@@ -166,9 +171,10 @@ class BoxPolicy:
             raise ValueError("app_data and app_action must be booleans.")
 
     @classmethod
-    def load(cls, paths):
+    def load(cls, paths, *, owner=None):
+        """Installed readers use root; explicit dev fixtures use their fixed owner."""
         try:
-            doc = _read_document(paths, "plugin-policy.yml")
+            doc = _read_document(paths, "plugin-policy.yml", owner=owner)
             if doc is None:
                 return cls()
             check_fields(doc, "plugin-policy", {"version"}, {"platform_reads", "platform_actions", "app_data", "app_action", "sensitive_reads", "security_views"})

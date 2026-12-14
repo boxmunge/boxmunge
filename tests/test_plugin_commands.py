@@ -74,7 +74,10 @@ def test_install_auth_host_is_set_up_only_after_the_grant_is_confirmed(box, monk
     from boxmunge.plugin_lifecycle import GrantNotConfirmed, PluginManager
     from boxmunge.plugin_store import PluginStore
     from tests.test_plugin_lifecycle import Backend
-    from tests.test_ui_enable import REAL_CONFIRM
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
+    from boxmunge.commands.confirm import confirm as REAL_CONFIRM
     monkeypatch.setattr(plugin_cmd, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0}))
     monkeypatch.setattr(plugin_cmd, "root_lock", lambda *a: nullcontext())
     seen = {}

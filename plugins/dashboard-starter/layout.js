@@ -3,7 +3,7 @@
 window.BM = (() => {
   const types = new Map();
   const readRoutes = {"status.get": "/api/status", "health.get": "/api/health", "jobs.list": "/api/jobs",
-    "project.get": "/api/project", "security.project": "/api/security", "backups.list": "/api/backups", "app.catalog": "/api/app-catalog"};
+    "project.get": "/api/project", "backups.list": "/api/backups", "app.catalog": "/api/app-catalog"};
   const actionNames = ["app.action", "project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"];
   function node(tag, text, className = "") {
     const value = document.createElement(tag); value.className = className;

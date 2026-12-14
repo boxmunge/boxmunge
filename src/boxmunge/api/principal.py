@@ -149,7 +149,7 @@ def refusal(principal: Principal, tier: Tier, *, agent_allowed: bool = False) ->
     if kind is PrincipalKind.ASSISTANT and tier is Tier.OPERATE:
         return "Assistants propose operate actions; the operator applies the proposal."
     if kind is PrincipalKind.PLUGIN:
-        return None  # Root registration supplies the tier for each request project.
+        return None  # Installed plugin access is resolved from root policy and consent.
     return _within_grant(principal, tier)
 
 

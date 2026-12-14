@@ -88,7 +88,7 @@ def test_health_reports_it_and_exits_warn_not_error(box, capsys):
     from boxmunge.commands import health_cmd
     from boxmunge.commands.health_cmd import HealthCheck, run_health
     from boxmunge.health_checks import (
-        audit_log, container_updates, hardening, jobs_runner, security, sshd,
+        audit_log, container_updates, hardening, jobs_runner, plugin_access, security, sshd,
     )
 
     ok = HealthCheck("stub", "ok", "")
@@ -96,7 +96,7 @@ def test_health_reports_it_and_exits_warn_not_error(box, capsys):
     with ExitStack() as stack:
         # jobs_runner asks systemd for boxmunge-jobs.path: on a host with
         # systemd and no such unit, that is an error of its own.
-        for module in (health_cmd, audit_log, container_updates, hardening, jobs_runner,
+        for module in (health_cmd, audit_log, container_updates, hardening, jobs_runner, plugin_access,
                        security, sshd):
             for name in dir(module):
                 if name.startswith("check_"):

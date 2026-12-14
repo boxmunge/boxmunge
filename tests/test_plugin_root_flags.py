@@ -62,11 +62,11 @@ def test_roundtrip_mutations_and_modes(paths):
 
 
 def test_clear_and_references_preserve_other_flags(paths):
-    for project, plugin in (("shop", "optimus"), ("shop", "another"), ("blog", "optimus"), ("*", "optimus")):
+    for project, plugin in (("shop", "optimus"), ("shop", "another"), ("blog", "optimus")):
         RootFlags.grant_sensitive(paths, project, plugin, "project.logs")
     for plugin in ("optimus", "another"):
         RootFlags.set_security(paths, plugin, True)
-    assert RootFlags.entries_naming_plugin(paths, "optimus") == {"sensitive": ["*", "blog", "shop"], "security": True}
+    assert RootFlags.entries_naming_plugin(paths, "optimus") == {"sensitive": ["blog", "shop"], "security": True}
     RootFlags.clear_project(paths, "shop")
     RootFlags.clear_project(paths, "shop")
     assert RootFlags.entries_naming_plugin(paths, "another") == {"sensitive": [], "security": True}
@@ -255,3 +255,17 @@ def test_oversize_write_keeps_previous_document(paths):
     with pytest.raises(AccessUnavailable, match="64 KiB"):
         RootFlags.grant_sensitive(paths, "shop", "x" * 63, "project.logs")
     assert file.read_bytes() == body
+
+
+@pytest.mark.parametrize('operation', ['load', 'grant', 'of'])
+def test_sensitive_flags_refuse_wildcard_projects(paths, operation):
+    if operation == 'load':
+        write_flags(paths, {'version': 1, 'sensitive': {'*': {'optimus': ['project.logs']}}, 'security': []})
+        with pytest.raises(AccessUnavailable):
+            RootFlags.load(paths)
+    else:
+        with pytest.raises(ValueError):
+            if operation == 'grant':
+                RootFlags.grant_sensitive(paths, '*', 'optimus', 'project.logs')
+            else:
+                RootFlags.of({'*': {'optimus': ['project.logs']}})

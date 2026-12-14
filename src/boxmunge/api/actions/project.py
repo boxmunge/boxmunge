@@ -11,6 +11,7 @@ from boxmunge.api.actions._common import (
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
+from boxmunge.api.risk import Risk
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import (
     BOOLEAN, INTEGER, NULLABLE_INTEGER, NULLABLE_STRING, STRING, arr, enum, nullable, obj,
@@ -205,7 +206,7 @@ ACTIONS = (
         name="project.health", tier=Tier.OBSERVE,
         summary="Run the project's smoke checks now and report the worst result.",
         params=obj({"project": PROJECT_PARAM}), result=CHECK_RESULT,
-        handler=_project_health, cli="check", mcp=True,
+        handler=_project_health, cli="check", mcp=True, risk=Risk.LOW,
     ),
     Action(
         name="inbox.list", tier=Tier.OBSERVE,
