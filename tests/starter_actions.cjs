@@ -16,9 +16,9 @@ const context={document:{getElementById:get,createElement:t=>new Element(t)},loc
  setTimeout:()=>1,clearTimeout(){},setInterval:()=>2,clearInterval(){},open:()=>popup,addEventListener:(k,v)=>{listeners[k]=v;},dispatchEvent(){},
  fetch:async(path,options)=>{
   calls.push([path,options]);
-  if(path==='/api/approval')return new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true,data:{approval_id:'01ARZ3NDEKTSV4RRFFQ69G5FAV',approve_url:'https://auth.example.com/approve/01ARZ3NDEKTSV4RRFFQ69G5FAV'}})});});
+  if(path==='/api/approval')return new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true,data:{approval_id:'01ARZ3NDEKTSV4RRFFQ69G5FAV',approve_url:'https://auth.example.com/approve/01ARZ3NDEKTSV4RRFFQ69G5FAV'}}), text: async () => JSON.stringify(({ok:true,data:{approval_id:'01ARZ3NDEKTSV4RRFFQ69G5FAV',approve_url:'https://auth.example.com/approve/01ARZ3NDEKTSV4RRFFQ69G5FAV'}}))});});
   const data=path==='/api/ui'?{fixture:false,auth_origin:'https://auth.example.com'}:path==='/api/catalog'?catalog:path.startsWith('/api/backups')?{snapshots:[{name:'backup-one',status:'signed',taken_at:'today'}]}:path.startsWith('/api/project')?{project:'shop',lifecycle:'running',backup_available:true}:path.startsWith('/api/app-catalog')?{data:[],actions:[{name:'recount',description:'Recount',risk:'low',params_schema:'{"type":"object","properties":{}}'}]}:{id:'job',state:'queued'};
-  return {ok:true,json:async()=>({ok:true,data})};
+  return {ok:true,json:async()=>({ok:true,data}), text: async () => JSON.stringify(({ok:true,data}))};
  }};context.window=context;vm.createContext(context);
 for(const file of ['layout.js','controls.js'])vm.runInContext(fs.readFileSync('plugins/dashboard-starter/'+file,'utf8'),context);
 (async()=>{

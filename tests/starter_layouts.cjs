@@ -9,7 +9,7 @@ class Element {
   querySelector(selector){return this.all().find(child=>selector[0]==='.'?child.className?.split(' ').includes(selector.slice(1)):child.tagName===selector.toUpperCase()) || null;}
   all(){return this.children.flatMap(child=>[child,...child.all()]);}
 }
-const context={document:{createElement:tag=>new Element(tag)},URLSearchParams,Intl,Date,console};context.window=context;
+const events=[],context={document:{createElement:tag=>new Element(tag)},URLSearchParams,Intl,Date,console,CustomEvent:class{constructor(type){this.type=type;}},dispatchEvent:event=>events.push(event.type)};context.window=context;
 vm.createContext(context);for(const name of ['layout.js',...fs.readdirSync('plugins/dashboard-starter/panels').map(name=>'panels/'+name)])vm.runInContext(fs.readFileSync('plugins/dashboard-starter/'+name,'utf8'),context);
 const BM=context.BM;
 const catalog={actions:[{name:'project.get',project_tiers:{shop:'observe'}},{name:'project.pause',project_tiers:{shop:'manage'},risk:'low',summary:'Pause shop'},{name:'app.action',project_tiers:{shop:'manage'},risk:'high'}]};
@@ -45,7 +45,7 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  grid=new Element('section');await BM.renderLayout(record([{...panel('table'),format:'bytes'}]),grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/does not support format/);
  const overview=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/overview.json'));let apps=[];context.appPanels=async name=>{apps.push(name);};grid=new Element('section');await BM.renderLayout({document:overview},grid,ctx);assert.equal(grid.children.length,overview.panels.length);assert.equal(grid.all().filter(node=>node.dataset.state==='broken').length,0);assert.deepEqual(apps,['shop']);assert.ok(grid.all().some(node=>node.textContent==='shop'&&node.dataset.protected!==undefined));
  grid=new Element('section');await BM.renderLayout({override:true,error:'Invalid override: fix overview.json'},grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/Invalid override/);
- let release;context.fetch=()=>new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true,data:{health:'new result'}})});});
+ let release;context.fetch=()=>new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true,data:{health:'new result'}}), text: async () => JSON.stringify(({ok:true,data:{health:'new result'}}))});});
  grid=new Element('section');const previous=new Element('p');previous.textContent='previous complete panel';grid.append(previous);const pending=BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,ctx);assert.equal(grid.children[0].dataset.state,'loading');assert.equal(grid.inert,false);release();await pending;assert.equal(grid.inert,false);assert.match(grid.textContent,/new result/);assert.equal(grid.textContent.includes('previous complete panel'),false);
  let current=true;grid=new Element('section');grid.append(previous);const stale=BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,{...ctx,current:()=>current});current=false;release();await stale;assert.equal(grid.children[0].dataset.state,'loading');
  const positions=[[3,2],[4,0],[0,0],[4,0]];
@@ -56,10 +56,18 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  assert.equal(JSON.stringify(specs),unchanged);assert.equal(grid.children[0].style.gridColumn,'1 / span 1');
  const css=fs.readFileSync('plugins/dashboard-starter/style.css','utf8');assert.match(css,/@container bm \(max-width: 720px\)/);assert.match(css,/grid-row:auto!important/);
  // A failed read is a retryable error, not a broken layout; the retry re-renders.
- let retried=0;context.fetch=async()=>({ok:false,status:503,json:async()=>({ok:false,error:{message:'apid is restarting. Retry in a moment.'}})});
+ let retried=0;context.fetch=async()=>({ok:false,status:503,json:async()=>({ok:false,error:{message:'apid is restarting. Retry in a moment.'}}), text: async () => JSON.stringify(({ok:false,error:{message:'apid is restarting. Retry in a moment.'}}))});
  grid=new Element('section');await BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,{...ctx,retry:()=>retried++});
  assert.equal(grid.children[0].dataset.state,'error');assert.match(grid.textContent,/apid is restarting/);
  grid.querySelector('button').listeners.get('click')();assert.equal(retried,1);
  assert.match(grid.children[0].querySelector('.bm-panel__src').textContent,/project.get · shop/);
- console.log('Starter layout renderer: 12 behavioral groups passed');
+ // The gate answers an expired session with plain text: expiry is announced, never a parse error.
+ context.fetch=async()=>({ok:false,status:401,text:async()=>'Signed out. Open the dashboard to sign in again.'});
+ grid=new Element('section');await BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,ctx);
+ assert.deepEqual(events,['boxmunge-session-expired']);assert.match(grid.textContent,/Session expired/);assert.doesNotMatch(grid.textContent,/Unexpected token/);
+ // Other non-JSON error bodies show their status and text.
+ context.fetch=async()=>({ok:false,status:500,text:async()=>'upstream exploded'});
+ grid=new Element('section');await BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,ctx);
+ assert.match(grid.textContent,/HTTP 500: upstream exploded/);assert.deepEqual(events,['boxmunge-session-expired']);
+ console.log('Starter layout renderer: 14 behavioral groups passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

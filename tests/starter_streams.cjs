@@ -19,11 +19,13 @@ class Stream {
   refuse() { this.readyState = Stream.CLOSED; this.onerror(); }
 }
 const reason = '4 event streams are already open through this dashboard; close another dashboard tab and reload.';
-let response = () => ({ok: false, status: 503, json: async () => ({ok: false, error: {message: reason}})});
+let response = () => ({ok: false, status: 503, json: async () => ({ok: false, error: {message: reason}}), text: async () => JSON.stringify(({ok: false, error: {message: reason}}))});
 const context = {
+  dispatched: [],
   document: {getElementById: get, hidden: false, addEventListener() {}},
   EventSource: Stream, URLSearchParams, AbortController, console, setTimeout, clearTimeout,
   BM: {
+    body: async r => { if (r.status === 401) { context.dispatched.push('expired'); throw new Error('Session expired. Sign in again.'); } return JSON.parse(await r.text()); },
     api: async path => path === '/api/layouts' ? {layouts: [{id: 'overview'}]} : {actions: []},
     node: (tag, text) => { const node = new Element(tag); node.textContent = text; return node; },
     protectedText: (tag, text) => { const node = new Element(tag); node.textContent = text; return node; }
@@ -70,5 +72,11 @@ const retryButton = id => get(id).children.find(child => child.tagName === 'butt
   await tick();
   assert.equal(canceled, true, 'release a diagnostic stream accepted after capacity changed');
   assert.ok(get('live-stream-error').textContent.includes('Retry to reconnect'));
+  response = () => ({ok: false, status: 401, text: async () => 'Signed out. Open the dashboard to sign in again.'});
+  retryButton('live-stream-error').listeners.get('click')();
+  streams.at(-1).refuse();
+  await tick();
+  assert.deepEqual(context.dispatched, ['expired'], 'a 401 on the follow-up fetch surfaces session expiry');
+  assert.ok(get('live-stream-error').textContent.includes('Session expired'));
   console.log('Starter streams: fleet and job refusal reasons, explicit retry and diagnostic stream cleanup passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

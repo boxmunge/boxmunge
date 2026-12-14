@@ -36,7 +36,7 @@ for(const file of ['layout.js','ux.js','panels/table.js','panels/timeline.js','p
  assert.match(body.textContent,/fixed_version/); assert.match(body.textContent,/complete/); assert.ok(body.querySelector('caption'));
  body=new Element('div'); BM.types.get('timeline').render(body,{deploy:{history:[{ref:'v2',deployed_at:'today'}]}},{},ctx); assert.match(body.textContent,/v2.*today/);
  body=new Element('div'); BM.types.get('feed').render(body,{}, {},{...ctx,events:[{project:'shop',stream_event:'app.shop.dropped',payload:{dropped:3}}]}); assert.match(body.textContent,/dropped|Dropped/);
- let calls=0; context.fetch=async path=>({ok:true,json:async()=>({ok:true,data:{json:JSON.stringify([{name:++calls}]),...(calls===1?{next_cursor:'next'}:{})}})});
+ let calls=0; context.fetch=async path=>({ok:true,json:async()=>({ok:true,data:{json:JSON.stringify([{name:++calls}]),...(calls===1?{next_cursor:'next'}:{})}}), text: async () => JSON.stringify(({ok:true,data:{json:JSON.stringify([{name:++calls}]),...(calls===1?{next_cursor:'next'}:{})}}))});
  const grid=new Element('section'), record={document:{grid:{columns:12},panels:[{id:'app',type:'table',title:'Orders',at:{x:0,y:0,w:12,h:1},source:{app:'shop',data:'orders'}}]}};
  await BM.renderLayout(record,grid,{...ctx,catalog:{actions:[]},current:()=>true});
  const more=grid.all().find(n=>n.tagName==='button'&&n.textContent==='Load more'); assert.ok(more); await more.listeners.click(); assert.equal(calls,2); assert.match(grid.textContent,/1[\s\S]*2/); assert.equal(more.hidden,true);

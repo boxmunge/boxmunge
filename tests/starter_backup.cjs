@@ -26,7 +26,7 @@ async function scenario(backupType, backupAvailable) {
     throw new Error('Unexpected read: ' + path);
   };
   const context = {document, console, URLSearchParams, URL, setTimeout, clearTimeout,
-    fetch: async path => ({ok: true, json: async () => ({ok: true, data: data(path)})}),
+    fetch: async path => ({ok: true, json: async () => ({ok: true, data: data(path)}), text: async () => JSON.stringify(({ok: true, data: data(path)}))}),
     addEventListener() {}};
   context.window = context;
   vm.createContext(context);

@@ -5,12 +5,13 @@
   async function identity() {
     try {
       const response = await fetch("/api/session", {cache: "no-store"});
-      const body = await response.json();
+      const body = await BM.body(response);
       if (!response.ok || !body.ok) throw new Error(body.error?.message || "Session unavailable. Sign in again.");
       const session = body.data;
       $("session-identity").textContent = session.test_mode ? "TEST MODE · Test operator" : session.host ? `${session.host} · ${String(session.id || "").slice(0, 8)}` : session.role || "Current session";
       $("sign-out").hidden = false;
     } catch (error) {
+      if (error.expired) return; // the boxmunge-session-expired listener below shows the state
       // Keep the header compact; the full reason stays one hover or focus away and in the status line.
       $("session-identity").textContent = "No gate session";
       $("session-identity").title = error.message;

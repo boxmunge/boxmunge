@@ -23,10 +23,20 @@ window.BM = (() => {
     try { return await fetch(path, {cache: "no-store", ...(controller ? {signal: controller.signal} : {})}); }
     finally { if (timeout) clearTimeout(timeout); const next = waiting.shift(); if (next) next(); else reading--; }
   }
+  // The one place a response body is read. The gate answers an expired session with plain text, so
+  // 401 is checked before any parse; other non-JSON bodies surface their status and text.
+  async function body(response) {
+    if (response.status === 401) {
+      window.dispatchEvent(new CustomEvent("boxmunge-session-expired"));
+      throw Object.assign(new Error("Session expired. Sign in again."), {expired: true});
+    }
+    const text = await response.text();
+    try { return JSON.parse(text); }
+    catch { throw new Error(`HTTP ${response.status}: ${text.trim() || "empty response"}`); }
+  }
   async function api(path) {
     const response = await get(path);
-    const value = await response.json();
-    if (response.status === 401) window.dispatchEvent(new CustomEvent("boxmunge-session-expired"));
+    const value = await body(response);
     if (!response.ok || !value.ok) throw new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH.");
     return value.data;
   }
@@ -235,5 +245,5 @@ window.BM = (() => {
     }
   }
   function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
-  return {clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
+  return {clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
 })();

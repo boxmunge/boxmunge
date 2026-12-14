@@ -64,25 +64,26 @@ BM.editorForm = (() => {
       if (type.sources.includes("app")) for (const item of catalog.data) result.push({label: `${S.app} · ${app} · ${item.name}`, source: {app, data: item.name}});
       if (type.sources.includes("action")) {
         const grant = context.catalog.actions.find(item => item.name === "app.action");
-        if (BM.actionAllowed(grant, project)) for (const item of catalog.actions) result.push({label: `${S.action} · ${app} · ${item.name}`, action: {app, name: item.name}, schema: item.params_schema});
+        for (const item of catalog.actions) result.push({label: `${S.action} · ${app} · ${item.name}`, action: {app, name: item.name}, schema: item.params_schema, needs: BM.actionAllowed(grant, project) ? null : "operate"});
       }
     }
     if (type.sources.includes("action")) for (const item of context.catalog.actions.filter(item => BM.actionNames.includes(item.name) && item.name !== "app.action")) {
       for (const project of names) {
         const actual = project === S.scope ? context.project : project;
-        if (BM.actionAllowed(item, actual)) result.push({label: `${S.action} · ${item.name} · ${project}`, action: item.name, params: {project}, schema: item.params});
+        result.push({label: `${S.action} · ${item.name} · ${project}`, action: item.name, params: {project}, schema: item.params, needs: BM.actionAllowed(item, actual) ? null : "manage"});
       }
     }
     return result;
   }
   async function panel(parent, type, existing, context, api, submit, cancel, failure) {
     const choices = await bindings(type, context, api);
-    if (!choices.length) throw new Error(S.noSources);
+    if (!choices.some(choice => !choice.needs)) throw new Error(S.noSources);
     const form = node("form", undefined, "bm-editor-form"), readTitle = field(form, "title", {type: "string", maxLength: 256}, existing?.title || type.name, true);
     const label = node("label", S.binding, "bm-field"), select = node("select", undefined, "bm-select"); select.name = "binding"; label.append(select); form.append(label);
-    choices.forEach((choice, index) => { const option = node("option", choice.label); option.value = String(index); select.append(option); });
-    let index = existing ? choices.findIndex(choice => JSON.stringify(choice.source || choice.action) === JSON.stringify(existing.source || existing.action) && (!choice.params || choice.params.project === existing.params?.project)) : 0;
-    if (index < 0) { choices.unshift({label: JSON.stringify(existing.source || existing.action), source: existing.source, action: existing.action, params: existing.params}); select.replaceChildren(); choices.forEach((choice, i) => { const opt = node("option", choice.label); opt.value = String(i); select.append(opt); }); index = 0; }
+    const fill = () => choices.forEach((choice, i) => { const option = node("option", choice.needs ? `${choice.label} (needs ${choice.needs})` : choice.label); option.value = String(i); option.disabled = !!choice.needs; select.append(option); });
+    fill();
+    let index = existing ? choices.findIndex(choice => !choice.needs && JSON.stringify(choice.source || choice.action) === JSON.stringify(existing.source || existing.action) && (!choice.params || choice.params.project === existing.params?.project)) : choices.findIndex(choice => !choice.needs);
+    if (index < 0) { choices.unshift({label: JSON.stringify(existing.source || existing.action), source: existing.source, action: existing.action, params: existing.params}); select.replaceChildren(); fill(); index = 0; }
     select.value = String(index);
     const params = node("fieldset"), options = node("fieldset"); form.append(params, options);
     let readParams = () => ({});

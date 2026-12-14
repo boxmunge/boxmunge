@@ -37,8 +37,8 @@ let widthObserver, calls = [], reply = null, catalogs = [], downloads = [];
 const context = {document, URLSearchParams, console, Intl, Date, Blob, URL: {createObjectURL(blob) { downloads.push(blob); return 'blob:draft'; }, revokeObjectURL() {}}, setTimeout, clearTimeout,
   getComputedStyle: () => ({columnGap: '0px', rowGap: '0px', gridAutoRows: '160px'}),
   ResizeObserver: class { constructor(fn) { widthObserver = fn; } observe() {} }, addEventListener() {},
-  fetch: async (path, init = {}) => { if (init.method) calls.push({path, ...init}); if (reply && init.method) { const r = reply; reply = null; return {ok: false, status: r.status, json: async () => ({ok: false, error: r.error})}; }
-    return {ok: true, json: async () => ({ok: true, data: {revision: 'r2', id: 'copy', json: '{"orders":42}'}})}; }};
+  fetch: async (path, init = {}) => { if (init.method) calls.push({path, ...init}); if (reply && init.method) { const r = reply; reply = null; return {ok: false, status: r.status, json: async () => ({ok: false, error: r.error}), text: async () => JSON.stringify(({ok: false, error: r.error}))}; }
+    return {ok: true, json: async () => ({ok: true, data: {revision: 'r2', id: 'copy', json: '{"orders":42}'}}), text: async () => JSON.stringify(({ok: true, data: {revision: 'r2', id: 'copy', json: '{"orders":42}'}}))}; }};
 context.window = context; vm.createContext(context);
 for (const file of ['layout.js', 'panels/stat.js', 'panels/action.js', 'panels/chart.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + file, 'utf8'), context, {filename: file});
 const BM = context.BM, S = BM.editorStrings;
@@ -60,7 +60,11 @@ const tick = () => new Promise(setImmediate);
     await BM.editorForm.panel(formHost, BM.types.get('action'), null, {...ctx, catalog: grants},
       async () => ({data: [], actions: [{name: 'recount', params_schema: '{}'}]}), () => {}, () => {}, error => { throw error; });
     const choices = field(formHost, 'binding');
-    assert.equal(choices.textContent.includes('project.pause'), tier === 'manage');
+    const pause = choices.children.find(n => n.textContent.includes('project.pause'));
+    assert.equal(pause.disabled, tier !== 'manage', 'unallowed actions stay listed but disabled');
+    assert.equal(pause.textContent.includes('(needs manage)'), tier !== 'manage');
+    assert.equal(choices.children.find(n => n.textContent.includes('recount')).disabled, false);
+    assert.equal(choices.value, String(choices.children.findIndex(n => !n.disabled)), 'default is the first enabled entry');
     assert.equal(choices.textContent.includes('recount'), true);
   }
   editor = BM.createEditor({host, grid, container, context: () => ctx, render: draw, reload: async id => { reloads++; selected = id; }, api: async path => { catalogs.push(path); return {data: [{name: 'summary'}], actions: []}; }});
@@ -148,7 +152,7 @@ async function appIntegration() {
     fetch: async (path, init = {}) => {
       if (init.method) { mutations.push({path, ...init}); const body = JSON.parse(init.body); records[0] = {...records[0], document: body.layout, revision: 'two', differs: true}; }
       const data = path === '/api/layouts' ? {layouts: clone(records)} : path === '/api/catalog' ? {actions: [{name: 'project.get', project_tiers: {shop: 'observe'}}]} : {revision: 'two'};
-      return {ok: true, json: async () => ({ok: true, data})};
+      return {ok: true, json: async () => ({ok: true, data}), text: async () => JSON.stringify(({ok: true, data}))};
     }};
   c.window = c; vm.createContext(c);
   for (const file of ['layout.js', 'panels/stat.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'app.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + file, 'utf8'), c, {filename: file});

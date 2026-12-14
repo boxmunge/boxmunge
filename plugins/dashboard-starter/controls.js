@@ -10,7 +10,7 @@
   function configuration() {
     if (config) return config;
     config = BM.get("/api/ui").then(async (r) => {
-    const body = await r.json();
+    const body = await BM.body(r);
     if (!body.ok) throw new Error(body.error?.message || "Controls are unavailable.");
     const ui = body.data;
     if (!ui.fixture && !/^https:\/\/[a-z0-9.-]+$/.test(ui.auth_origin)) throw new Error("The API returned an invalid gate origin. Ask the operator to check ui setup.");
@@ -32,7 +32,7 @@
   }
   async function request(path, body) {
     const response = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), cache: "no-store"});
-    const result = await response.json();
+    const result = await BM.body(response);
     if (!response.ok || !result.ok) throw new Error(result.error?.message || "Action failed. Inspect the job and app state before trying again.");
     return result.data;
   }
@@ -222,10 +222,10 @@
     try {
       // Reads work without controls; only actions need the control configuration.
       const unavailable = await configuration().then(() => null, error => error.message);
-      const grants = BM.get("/api/catalog").then((r) => r.json()); // one grant read per render
+      const grants = BM.get("/api/catalog").then((r) => BM.body(r)); // one grant read per render
       if (!unavailable) await platformButtons(project, platformBlock, grants, read).catch((error) => { platformBlock.append(node("p", error.message)); });
       const response = await BM.get(`/api/app-catalog?project=${encodeURIComponent(project)}`);
-      const result = await response.json();
+      const result = await BM.body(response);
       if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");
       if (!isCurrent()) return;
       const permission = await grants;
@@ -252,7 +252,7 @@
             if (cursor !== undefined) params.cursor = cursor;
             if (argumentsInput) { frozenArguments ??= JSON.stringify(JSON.parse(argumentsInput.value)); params.arguments = frozenArguments; }
             const response = await BM.get(`/api/app-data?${new URLSearchParams(params)}`);
-            const body = await response.json();
+            const body = await BM.body(response);
             if (!body.ok) throw new Error(body.error?.message || "App data is unavailable.");
             if (!isCurrent()) return;
             const text = JSON.stringify(JSON.parse(body.data.json), null, 2);

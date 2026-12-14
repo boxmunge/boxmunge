@@ -63,7 +63,7 @@
       const response = await fetch(path, {cache: "no-store", headers: {Accept: "text/event-stream"}, signal: controller.signal});
       if (response.ok) await response.body.cancel();
       else {
-        const value = await response.json();
+        const value = await BM.body(response);
         message = value.error?.message || `Event stream refused (HTTP ${response.status}). Retry or inspect the plugin logs.`;
       }
     } catch (value) { message = `Cannot reconnect the event stream: ${value.message}`; }
