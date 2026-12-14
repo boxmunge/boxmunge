@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import threading
@@ -328,3 +329,12 @@ def test_editor_assets_and_accessible_responsive_controls():
     assert 'prefers-reduced-motion' in css and 'prefers-reduced-transparency' in css
     assert 'data-glass="off"' in css and ':focus-visible' in css
     assert 'touch-action:none' in css
+
+
+def test_starter_css_is_served_and_uses_theme_tokens_only():
+    html = (ASSETS / 'index.html').read_text()
+    assert dev_server.ASSETS['/starter.css'] == ('starter.css', 'text/css; charset=utf-8')
+    assert html.index('/style.css') < html.index('/starter.css')
+    css = (ASSETS / 'starter.css').read_text()
+    assert '.bm-dialog:not([open]){display:none}' in css
+    assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css), 'the gate takes theme tokens only'

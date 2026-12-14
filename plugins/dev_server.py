@@ -44,6 +44,7 @@ ASSETS = {
     "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
     "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/starter.css": ("starter.css", "text/css; charset=utf-8"),
     "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
     "/fonts.css": ("fonts.css", "text/css; charset=utf-8"),
     "/themes.json": ("themes.json", "application/json"),

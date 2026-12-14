@@ -18,7 +18,8 @@ const panel=(type,source={box:'health.get'})=>({id:'test',type,title:'<script>al
 const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
 (async()=>{
  assert.equal(BM.readRoutes['security.project'],undefined);
- assert.throws(()=>BM.resolve(panel('table',{box:'security.project',project:'shop'}),ctx),/Unknown apid read/);
+ assert.match(BM.resolve(panel('table',{box:'security.project',project:'shop'}),ctx).panel.accessRequired.command,/plugin access sensitive add dashboard --read security.project --project shop/);
+ assert.throws(()=>BM.resolve(panel('table',{box:'no.such.read'}),ctx),/Unknown apid read/);
  for(const file of fs.readdirSync('plugins/dashboard-starter/layouts')) {
   const shipped=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/'+file));
   assert.equal(shipped.panels.some(panel=>panel.source?.box==='security.project'),false);
@@ -35,7 +36,7 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
   const limited={...ctx,catalog:{actions:entry?[entry]:[]}};
   assert.doesNotThrow(()=>BM.resolve(saved,limited));
   grid=new Element('section');await BM.renderLayout(record([saved]),grid,limited);
-  assert.equal(grid.children[0].dataset.state,'needs-access');assert.match(grid.textContent,/Needs manage on shop/);
+  assert.equal(grid.children[0].dataset.state,'needs-access');assert.match(grid.textContent,/Needs manage on shop/);assert.match(grid.textContent,/sudo boxmunge-server plugin access add shop dashboard manage/);
   assert.equal(grid.querySelector('button'),null);assert.equal(calls,0);
  }
  grid=new Element('section');await BM.renderLayout(record([saved]),grid,ctx);
@@ -54,5 +55,11 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  assert.deepEqual(grid.all().filter(item=>item.tagName==='BUTTON').map(item=>item.textContent),[2,1,3,0].map(i=>'Action '+i+'session'));
  assert.equal(JSON.stringify(specs),unchanged);assert.equal(grid.children[0].style.gridColumn,'1 / span 1');
  const css=fs.readFileSync('plugins/dashboard-starter/style.css','utf8');assert.match(css,/@container bm \(max-width: 720px\)/);assert.match(css,/grid-row:auto!important/);
- console.log('Starter layout renderer: 11 behavioral groups passed');
+ // A failed read is a retryable error, not a broken layout; the retry re-renders.
+ let retried=0;context.fetch=async()=>({ok:false,status:503,json:async()=>({ok:false,error:{message:'apid is restarting. Retry in a moment.'}})});
+ grid=new Element('section');await BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,{...ctx,retry:()=>retried++});
+ assert.equal(grid.children[0].dataset.state,'error');assert.match(grid.textContent,/apid is restarting/);
+ grid.querySelector('button').listeners.get('click')();assert.equal(retried,1);
+ assert.match(grid.children[0].querySelector('.bm-panel__src').textContent,/project.get · shop/);
+ console.log('Starter layout renderer: 12 behavioral groups passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

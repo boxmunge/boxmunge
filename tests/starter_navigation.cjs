@@ -21,7 +21,7 @@ const flush=()=>new Promise(setImmediate);
  assert.match(get('updated').textContent,/Updates waiting/);assert.equal(get('connection-banner').hidden,false);
  grid.contains=()=>false;documentListeners.get('focusout')();await new Promise(resolve=>setTimeout(resolve,5));await flush();
  assert.equal(get('updated').textContent.includes('Updates waiting'),false);
- source.readyState=0;source.onerror();assert.equal(get('connection').dataset.conn,'disconnected');assert.equal(get('connection-banner').hidden,false);
+ source.readyState=0;source.onerror();assert.equal(get('connection').dataset.conn,'reconnecting');assert.equal(get('connection-banner').hidden,false);
  location.hash='#layout=overview&project=shop';windowListeners.get('popstate')();await flush();assert.equal(get('layout-title').textContent,'Overview');
  location.hash='#layout=project-ops&project=outside';windowListeners.get('popstate')();await flush();assert.equal(get('project-picker').value,'shop');
  const html=fs.readFileSync('plugins/dashboard-starter/index.html','utf8');

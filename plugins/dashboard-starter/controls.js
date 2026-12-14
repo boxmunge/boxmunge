@@ -147,9 +147,15 @@
     if (ui.fixture) return; // fixture workers only change synthetic app counters
     const result = await grants;
     if (!result.ok) throw new Error(result.error?.message || "Platform actions are unavailable.");
-    const actions = result.data.actions.filter(action => platform.has(action.name) && BM.actionAllowed(action, project));
-    if (!actions.length) return;
-    const section = node("div"); section.append(node("h4", "Platform actions"));
+    const listed = result.data.actions.filter(action => platform.has(action.name));
+    const actions = listed.filter(action => BM.actionAllowed(action, project));
+    if (!actions.length) {
+      // Not-permitted controls stay explained, never silently absent.
+      const need = BM.grant(project, "manage"), note = document.createElement("div"); note.className = "bm-access";
+      note.append(node("p", `Platform actions (pause, backup, deploy, rollback, restore) ${need.title.toLowerCase()}.`), node("pre", need.command));
+      block.append(note); return;
+    }
+    const section = node("div"); section.className = "bm-actions"; section.append(node("h4", "Platform actions"));
     const detail = await read("/api/project?" + new URLSearchParams({project}));
     for (const action of actions) {
       const form = node("div"), fields = new Map();
@@ -210,13 +216,14 @@
   window.appPanels = async (project, parent, isCurrent, read = BM.api) => {
     const reads = [];
     const block = node("section");
-    block.append(node("h3", "App data and actions"), node("p", "Reading the project's declared admin endpoints…"));
+    block.append(node("p", "Reading the project's declared admin endpoints…"));
     parent.append(block);
     const platformBlock = node("section"); parent.prepend(platformBlock);
     try {
-      await configuration();
+      // Reads work without controls; only actions need the control configuration.
+      const unavailable = await configuration().then(() => null, error => error.message);
       const grants = BM.get("/api/catalog").then((r) => r.json()); // one grant read per render
-      await platformButtons(project, platformBlock, grants, read).catch((error) => { platformBlock.append(node("p", error.message)); });
+      if (!unavailable) await platformButtons(project, platformBlock, grants, read).catch((error) => { platformBlock.append(node("p", error.message)); });
       const response = await BM.get(`/api/app-catalog?project=${encodeURIComponent(project)}`);
       const result = await response.json();
       if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");
@@ -224,7 +231,7 @@
       const permission = await grants;
       if (!permission.ok) throw new Error(permission.error?.message || "Plugin grant is unavailable.");
       const canOperate = BM.actionAllowed(permission.data.actions.find((a) => a.name === "app.action"), project);
-      block.replaceChildren(node("h3", "App data and actions"));
+      block.replaceChildren();
       for (const item of result.data.data) {
         const panel = node("div"); panel.append(node("h4", item.name));
         const output = node("pre", "Loading…"); panel.append(output); block.append(panel);
@@ -266,9 +273,10 @@
         const button = node("button", action.description); button.type = "button";
         button.dataset.risk = action.risk === "low" ? "session" : "passkey";
         const risk = node("span", button.dataset.risk); risk.className = "bm-btn__risk"; risk.dataset.risk = button.dataset.risk; button.append(risk);
-        if (!canOperate) { button.setAttribute("aria-disabled", "true"); button.title = "This plugin has observe access to this project."; form.append(node("p", button.title)); }
+        const blocked = unavailable || (!canOperate && `${BM.grant(project, "operate").title}. Run as root: ${BM.grant(project, "operate").command}`);
+        if (blocked) { button.setAttribute("aria-disabled", "true"); button.title = blocked; form.append(node("p", blocked)); }
         button.addEventListener("click", () => {
-          if (!canOperate) return;
+          if (blocked) return;
           try {
             const args = JSON.parse(input.value);
             if (!args || Array.isArray(args) || typeof args !== "object") throw new Error("Arguments must be a JSON object.");
@@ -277,9 +285,9 @@
         });
         form.append(label, button); block.append(form); bindAction(button, "app.action", project, action.name);
       }
-      if (!result.data.data.length && !result.data.actions.length) block.append(node("p", "This project declares no app data or actions."));
+      if (!result.data.data.length && !result.data.actions.length) { const none = node("p", "No admin data or actions declared. Add an admin: section to this project's manifest.yml to show them here."); none.className = "bm-small bm-t3"; block.append(none); }
       await Promise.all(reads);
-    } catch (error) { if (isCurrent()) block.replaceChildren(node("h3", "App data and actions"), node("p", error.message)); }
+    } catch (error) { if (isCurrent()) { const line = node("p", error.message); line.className = "bm-error"; block.replaceChildren(line); } }
   };
   window.bmBindAction = bindAction;
   window.bmStartAction = start;

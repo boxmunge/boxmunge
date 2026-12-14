@@ -9,9 +9,13 @@
       if (!response.ok || !body.ok) throw new Error(body.error?.message || "Session unavailable. Sign in again.");
       const session = body.data;
       $("session-identity").textContent = session.test_mode ? "TEST MODE · Test operator" : session.host ? `${session.host} · ${String(session.id || "").slice(0, 8)}` : session.role || "Current session";
+      $("sign-out").hidden = false;
     } catch (error) {
-      $("session-identity").textContent = error.message;
-      $("sign-in").hidden = false;
+      // Keep the header compact; the full reason stays one hover or focus away and in the status line.
+      $("session-identity").textContent = "No gate session";
+      $("session-identity").title = error.message;
+      $("action-status").textContent = `Session: ${error.message}`;
+      $("sign-out").hidden = true; $("sign-in").hidden = false;
     }
   }
   $("sign-out").addEventListener("click", async () => {
@@ -23,12 +27,13 @@
       if (typeof csrf !== "string" || !csrf) throw new Error("Sign-out did not receive a CSRF token. Reload and try again.");
       const logout = await fetch("/__boxmunge/logout", {method: "POST", credentials: "same-origin", redirect: "manual", headers: {"X-CSRF-Token": csrf}});
       if (!logout.ok) throw new Error(`Sign-out failed (HTTP ${logout.status}). Reload and try again.`);
+      $("session-identity").textContent = "Signed out";
       location.assign("/" + location.search + location.hash);
-    } catch (error) { $("action-status").textContent = error.message; }
+    } catch (error) { $("action-status").textContent = `Sign-out did not complete: ${error.message}`; }
     finally { $("sign-out").disabled = false; }
   });
   window.addEventListener("boxmunge-session-expired", () => {
-    $("session-identity").textContent = "Session expired. Sign in again."; $("sign-in").hidden = false;
+    $("session-identity").textContent = "Session expired"; $("sign-in").hidden = false; $("sign-out").hidden = true;
     $("sign-in").href = "/" + location.search + location.hash;
   });
   identity();

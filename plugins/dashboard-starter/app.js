@@ -17,13 +17,20 @@
     $("updated").textContent = `Received: ${receivedAt || "waiting"} · Displayed: ${displayedAt || "waiting"}${deferred ? " · Updates waiting for editing to finish" : ""}`;
     const stale = !connected || deferred;
     $("connection-banner").hidden = !stale;
-    $("connection-banner").textContent = connected ? "New data is waiting. Finish editing to display it." : `Connection interrupted. Displayed data as of ${displayedAt || "not yet received"}.`;
+    $("connection-banner-title").textContent = connected ? "New data is waiting" : "Connection lost";
+    $("connection-banner-line").textContent = connected ? "Panels hold still while you edit or focus them. Show the latest now, or finish editing." : `Panels show data as of ${displayedAt || "no snapshot yet"}; nothing on screen is live. Reconnect, or check the plugin logs if this persists.`;
+    $("connection-retry").textContent = connected ? "Show latest" : "Reconnect";
     $("connection-banner").dataset.conn = connected ? "snapshot" : "disconnected";
     for (const panel of $("layout-grid").children) if (stale && !["broken", "error"].includes(panel.dataset.state)) panel.dataset.state = "stale";
   }
   function openIssue(check) {
     const target = $("issue-detail"); target.hidden = false;
-    target.replaceChildren(BM.protectedText("h3", `${check.name || check.check} · ${check.status}`), BM.protectedText("p", check.detail || check.message || "No detail reported. Inspect boxmunge doctor over SSH."));
+    const head = BM.node("div", undefined, "bm-panel__head"), badge = BM.protectedText("span", check.status, "bm-badge"), close = BM.node("button", "Close", "bm-btn");
+    badge.dataset.status = check.status; close.type = "button"; close.dataset.size = "sm";
+    close.addEventListener("click", () => { target.hidden = true; $("layout-title").focus?.(); });
+    const end = BM.node("span", undefined, "bm-panel__end"); end.append(close);
+    head.append(BM.protectedText("h3", `Host check: ${check.name || check.check}`, "bm-h4"), badge, end);
+    target.replaceChildren(head, BM.protectedText("p", check.detail || check.message || "No detail reported."), BM.node("p", "For the full diagnosis run boxmunge doctor over SSH.", "bm-small bm-t3"));
     target.tabIndex = -1; target.focus?.(); target.scrollIntoView?.({block: "nearest"});
   }
   const editor = BM.createEditor?.({host: $("layout-editor"), grid: $("layout-grid"), container: document.querySelector(".bm-app"),
@@ -38,6 +45,7 @@
     }});
   function navigate(next) { if (editor) editor.leave(next); else next(); }
   function error(value) { $("error").textContent = value.message; $("error").hidden = false; }
+  function connState(state, text) { $("connection").dataset.conn = state; $("connection-text").textContent = text; }
   function envelope(event) { const value = JSON.parse(event.data); if (!value.ok) throw new Error(value.error?.message || "Event stream failed."); return value.data; }
   function streamError(source, target, message, reconnect) {
     source.onerror = null; source.close();
@@ -92,7 +100,7 @@
     try {
       editor?.beforeRender();
       await BM.renderLayout(record, $("layout-grid"), {editing: editor?.editing, snapshot, catalog, project: selectedProject,
-        projects: allowedProjects(), current: () => current === generation,
+        projects: allowedProjects(), current: () => current === generation, retry: () => render(true),
         events: recentEvents.get(selectedProject) || [], includeInfrastructure, openProject, openJob, openIssue});
       if (current === generation) {
         editor?.rendered(); displayedAt = received;
@@ -117,7 +125,7 @@
     $("job-detail").textContent = "Loading job target and timing…";
     BM.api("/api/job?" + new URLSearchParams({id})).then(job => {
       if (jobStream !== source) return;
-      $("job-detail").replaceChildren(BM.protectedText("p", BM.ux?.eventText(job) || JSON.stringify(job)), BM.protectedText("pre", JSON.stringify(job, null, 2), "bm-code"));
+      $("job-detail").replaceChildren(BM.ux?.jobSummary ? BM.ux.jobSummary(job, BM) : BM.protectedText("p", JSON.stringify(job)));
     }).catch(value => { if (jobStream === source) $("job-detail").textContent = value.message; });
     source.addEventListener("job", event => {
       if (jobStream !== source) return;
@@ -125,7 +133,7 @@
         $("events").append(BM.protectedText("li", BM.ux?.eventText(update) || update.message || update.step || update.state || update.type, "bm-feed__ev")); $("events-title").textContent = `Job ${id} · live`;
       } catch (value) { error(value); }
     });
-    source.addEventListener("complete", event => { if (jobStream !== source) return; try { const job = envelope(event); window.dispatchEvent(new CustomEvent("boxmunge-job-result", {detail: {...job, id}})); $("events-title").textContent = `Job ${id} · ${job.state} · ${BM.ux?.eventText(job) || JSON.stringify(job)}`; source.close(); } catch (value) { error(value); } });
+    source.addEventListener("complete", event => { if (jobStream !== source) return; try { const job = envelope(event); window.dispatchEvent(new CustomEvent("boxmunge-job-result", {detail: {...job, id}})); $("events-title").textContent = `Job ${id} · ${job.state}`; source.close(); } catch (value) { error(value); } });
     source.addEventListener("api_error", event => { if (jobStream !== source) return; try { envelope(event); } catch (value) { $("events-title").textContent = `Job ${id} · disconnected`; streamError(source, $("job-stream-error"), value.message, () => openJob(id, false)); } });
     source.onerror = () => {
       if (jobStream !== source || document.hidden) return;
@@ -137,14 +145,14 @@
     fleet?.close();
     $("live-stream-error").hidden = true;
     const source = new EventSource("/api/live"); fleet = source;
-    $("connection").dataset.conn = "reconnecting"; $("connection").textContent = "Connecting";
+    connState("reconnecting", "Connecting");
     source.addEventListener("open", async () => {
       if (fleet !== source) return;
       try { const states = await BM.api("/api/approvals"); for (const state of states.approvals) window.dispatchEvent(new CustomEvent("boxmunge-approval", {detail: state})); } catch (value) { error(value); }
     });
     source.addEventListener("snapshot", event => {
       if (fleet !== source) return;
-      try { snapshot = envelope(event); connected = true; receivedAt = new Date().toLocaleTimeString(); picker(); render(); $("connection").dataset.conn = "live"; $("connection").textContent = "Live"; freshness(); $("error").hidden = true; }
+      try { snapshot = envelope(event); connected = true; receivedAt = new Date().toLocaleTimeString(); picker(); render(); connState("live", "Live"); freshness(); $("error").hidden = true; }
       catch (value) { error(value); }
     });
     source.addEventListener("approval", event => { if (fleet !== source) return; try { window.dispatchEvent(new CustomEvent("boxmunge-approval", {detail: envelope(event)})); } catch (value) { error(value); } });
@@ -154,8 +162,8 @@
         const events = recentEvents.get(data.project) || []; events.push(data); if (/\.(dropped|reload|snapshot)$/.test(data.stream_event) || data.payload?.dropped) BM.clearAppPages?.(data.project); recentEvents.set(data.project, events.slice(-100)); render();
       } catch (value) { error(value); }
     });
-    source.addEventListener("api_error", event => { if (fleet !== source) return; try { envelope(event); } catch (value) { connected = false; freshness(); $("connection").dataset.conn = "disconnected"; $("connection").textContent = "Disconnected"; streamError(source, $("live-stream-error"), value.message, connect); } });
-    source.addEventListener("reconnect", () => { $("connection").dataset.conn = "reconnecting"; $("connection").textContent = "Renewing connection"; });
+    source.addEventListener("api_error", event => { if (fleet !== source) return; try { envelope(event); } catch (value) { connected = false; freshness(); connState("disconnected", "Disconnected"); streamError(source, $("live-stream-error"), value.message, connect); } });
+    source.addEventListener("reconnect", () => connState("reconnecting", "Renewing"));
     const liveNames = new Set(records.flatMap(record => record.document?.panels.map(panel => panel.live).filter(name => name && name !== "snapshot") || []));
     for (const name of liveNames) source.addEventListener(name, event => {
       if (fleet !== source) return;
@@ -164,8 +172,8 @@
     });
     source.onerror = () => {
       if (fleet !== source || document.hidden) return;
-      connected = false; freshness(); $("connection").dataset.conn = "disconnected";
-      $("connection").textContent = source.readyState === EventSource.CLOSED ? "Disconnected" : "Disconnected; reconnecting";
+      connected = false; freshness();
+      connState(source.readyState === EventSource.CLOSED ? "disconnected" : "reconnecting", source.readyState === EventSource.CLOSED ? "Disconnected" : "Reconnecting");
       if (source.readyState === EventSource.CLOSED) closedStream(source, source.url, $("live-stream-error"), connect, () => fleet === source);
       else error(new Error("The event stream disconnected. Reconnecting automatically; inspect the plugin logs if it persists."));
     };
@@ -175,6 +183,7 @@
   $("overview-tab").addEventListener("click", () => navigate(() => { active = "overview"; issueSection = null; focusAfterRender = true; saveLocation(); render(true); }));
   $("project-tab").addEventListener("click", () => navigate(() => { active = "project-ops"; focusAfterRender = true; saveLocation(); render(true); }));
   $("refresh").addEventListener("click", bootstrap);
+  $("connection-retry").addEventListener("click", () => { if (connected) render(true); else connect(); });
   $("include-infrastructure").addEventListener("change", () => { includeInfrastructure = $("include-infrastructure").checked; picker(); render(true); });
   $("job-close").addEventListener("click", () => { jobStream?.close(); selectedJob = null; $("events-panel").hidden = true; saveLocation(); $("layout-title").focus?.(); });
   document.addEventListener("focusout", () => setTimeout(() => { if (deferred) render(); }, 0));

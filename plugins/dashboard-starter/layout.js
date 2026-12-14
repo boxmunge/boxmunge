@@ -52,6 +52,37 @@ window.BM = (() => {
     }
     return resolved; // ext, titles and literal app arguments are never substituted.
   }
+  // The manifest installs this starter as plugin "dashboard"; refusals name the exact root command.
+  const plugin = "dashboard";
+  function grant(project, level) {
+    return {title: `Needs ${level} on ${project}`,
+      line: `This plugin has no ${level} access to ${project}. Grant it as root over SSH, or add plugins: allow: {${plugin}: ${level}} to ${project}'s manifest.yml and redeploy.`,
+      command: `sudo boxmunge-server plugin access add ${project} ${plugin} ${level}`};
+  }
+  const sensitive = {"security.project": project => ({title: `CVE findings for ${project} need a passkey`,
+    line: `Findings are a sensitive read: root must allow it, and each view needs a fresh passkey, which this starter cannot request yet. Read them over SSH with boxmunge security ${project}; to allow the read for a future dashboard, run:`,
+    command: `sudo boxmunge-server plugin access sensitive add ${plugin} --read security.project --project ${project}`})};
+  function when(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT/.test(value)) return value;
+    const time = new Date(value);
+    return Number.isNaN(time.valueOf()) ? value : time.toLocaleString(undefined, {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  }
+  function icon(name) { const value = node("i", undefined, "bm-ico"); value.dataset.i = name; value.setAttribute("aria-hidden", "true"); return value; }
+  function access(body, info) {
+    const box = node("div", undefined, "bm-access"), head = node("p", undefined, "bm-access__title");
+    head.append(icon("lock"), protectedText("span", info.title));
+    box.append(head, protectedText("p", info.line, "bm-small"), protectedText("pre", info.command, "bm-code"));
+    body.replaceChildren(box);
+  }
+  function empty(body, label, iconName = "info") {
+    const box = node("div", undefined, "bm-empty"), line = node("p", undefined, "bm-empty__label");
+    line.append(icon(iconName), node("span", label)); box.append(line); body.append(box); return box;
+  }
+  function skeleton(body, title) {
+    const rows = [node("span", undefined, "bm-skel"), node("span", undefined, "bm-skel"), node("span", undefined, "bm-skel")];
+    rows[0].style.width = "38%"; rows[1].style.width = "82%"; rows[2].style.width = "64%";
+    body.replaceChildren(node("span", `Loading ${title || "panel"}…`, "bm-sr"), ...rows);
+  }
   function projectTier(entry, project) {
     return entry?.project_tiers?.[project] ?? entry?.all_tier ?? (!entry?.project_tiers ? entry?.effective_tier : undefined);
   }
@@ -69,12 +100,13 @@ window.BM = (() => {
     if (!type.sources.includes(kind)) throw new Error(`${panel.type} does not accept a ${kind} source.`);
     const project = resolved.source?.app || resolved.source?.project || resolved.action?.app || resolved.params?.project;
     if (project !== undefined && (!project || !context.projects.some(item => item.project === project))) throw new Error(`Project ${project || "@scope"} is outside this plugin's grant. Choose a granted project.`);
+    if (kind === "box" && sensitive[binding.box] && project) return {panel: {...resolved, accessRequired: sensitive[binding.box](project)}, type, project};
     if (kind === "box" && !readRoutes[binding.box]) throw new Error(`Unknown apid read: ${binding.box}. Choose a published read name.`);
     if (kind === "action") {
       const name = typeof resolved.action === "string" ? resolved.action : "app.action";
       if (!actionNames.includes(name)) throw new Error(`Unknown dashboard action: ${name}. Choose a supported apid action.`);
       const action = context.catalog.actions.find(item => item.name === name);
-      if (!actionAllowed(action, project)) resolved.accessRequired = `Needs ${name === "app.action" ? "operate" : "manage"} on ${project}. Ask the operator to check plugin access.`;
+      if (!actionAllowed(action, project)) resolved.accessRequired = grant(project, name === "app.action" ? "operate" : "manage");
       resolved.actionInfo = action;
     }
     return {panel: resolved, type, project};
@@ -102,10 +134,21 @@ window.BM = (() => {
     if (source.project && source.box === "jobs.list") value = {...value, jobs: value.jobs.filter(job => job.project === source.project)};
     return value;
   }
-  function broken(panel, message) {
-    panel.dataset.state = "broken";
-    const body = panel.querySelector(".bm-panel__body");
-    body.replaceChildren(node("p", message, "bm-broken"));
+  // broken = the layout or binding needs fixing; error = a read failed and can be retried.
+  function broken(panel, message, failedRead = false, retry = null) {
+    panel.dataset.state = failedRead ? "error" : "broken";
+    const body = panel.querySelector(".bm-panel__body"), line = node("p", undefined, failedRead ? "bm-error" : "bm-broken");
+    line.append(icon(failedRead ? "fail" : "warn"), protectedText("span", message)); body.replaceChildren(line);
+    if (retry) {
+      const button = node("button", undefined, "bm-iconbtn"); button.type = "button"; button.dataset.size = "sm";
+      button.setAttribute("aria-label", "Retry this panel"); button.title = "Retry this panel"; button.append(icon("refresh"));
+      button.addEventListener("click", retry); line.append(button);
+    }
+  }
+  function sourceLabel(spec) {
+    const binding = spec.source || {};
+    if (spec.action) return typeof spec.action === "string" ? spec.action : `${spec.action.app} · ${spec.action.name}`;
+    return [binding.box || binding.data, binding.app || binding.project].filter(Boolean).join(" · ");
   }
   async function renderLayout(record, grid, context) {
     if (record.error || !record.document) {
@@ -125,7 +168,8 @@ window.BM = (() => {
       panel.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
       panel.style.gridRow = `${spec.at.y + 1} / span ${spec.at.h}`;
       const header = node("div", undefined, "bm-panel__head"); header.append(node("h3", spec.title, "bm-panel__title"));
-      const body = node("div", "Loading…", "bm-panel__body"); body.inert = !!context.editing && spec.type === "action"; panel.append(header, body); stage.append(panel);
+      const label = sourceLabel(scope(spec, context.project || "@scope")); if (label && spec.type !== "heading") header.append(protectedText("span", label, "bm-panel__src"));
+      const body = node("div", undefined, "bm-panel__body"); skeleton(body, spec.title); body.inert = !!context.editing && spec.type === "action"; panel.append(header, body); stage.append(panel);
       const binding = scope(spec, context.project);
       panel.dataset.binding = JSON.stringify([binding.source, binding.action, binding.params]);
       if (previous.get(spec.id)?.dataset.binding !== panel.dataset.binding) previous.delete(spec.id);
@@ -136,9 +180,11 @@ window.BM = (() => {
         const resolved = resolve(spec, context);
         if (resolved.panel.accessRequired) {
           panel.dataset.state = "needs-access";
-          body.replaceChildren(protectedText("p", resolved.panel.accessRequired));
+          access(body, resolved.panel.accessRequired);
         } else {
-          const value = await read(resolved.panel, context, shared);
+          let value;
+          try { value = await read(resolved.panel, context, shared); }
+          catch (error) { error.retry = true; throw error; }
           if (context.current && !context.current()) return;
           body.replaceChildren();
           const renderContext = {...context, node, protectedText, api: shared};
@@ -168,7 +214,7 @@ window.BM = (() => {
           } else await resolved.type.render(body, value, resolved.panel, renderContext);
           delete panel.dataset.state;
         }
-      } catch (error) { broken(panel, error.message); }
+      } catch (error) { broken(panel, error.message, !!error.retry, error.retry && context.retry ? () => context.retry() : null); }
       if (!context.current || context.current()) {
         const retained = previous.get(spec.id);
         if (retained && retained.parentNode === grid) {
@@ -189,5 +235,5 @@ window.BM = (() => {
     }
   }
   function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
-  return {clearAppPages, register, types, readRoutes, actionNames, node, protectedText, get, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
+  return {clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
 })();
