@@ -168,6 +168,7 @@ The prompt needs a terminal. Over `ssh deploy@<host> <command>` without `-t` the
 ### Flags are strict
 
 - `help <command>` or `<command> --help` shows a command's usage. Neither runs the command.
+- An operator-only command typed in the deploy shell is refused with a plain line that names the form to run as root. `help <command>` for one says so before the usage, and the `help` overview lists them under "Operator-only (run as root)".
 - A flag a command does not implement is an error (exit 2) and nothing runs. Read the usage
   rather than guessing flags.
 - `--dry-run` exists only on `prod-deploy`, `stage`, `promote`, `unstage` and `upgrade`

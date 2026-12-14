@@ -5191,6 +5191,7 @@ before submitting another request. Status reports the last request result, not a
 live health probe. After 30 seconds without a runner response they suggest
 `systemctl status boxmunge-plugin-runner.path`. The root
 `boxmunge-plugin-runner.path` triggers `boxmunge-plugin-runner.service`. It
+runs as root with no `User=` line, and may write only the registry login (`/root/.docker`) and the scanner cache (`/root/.cache/trivy`) under the home directory. It
 processes one request at a time, builds outside registration locks, checks the
 scan gate before changing images and retains the current and previous image.
 
