@@ -2,7 +2,7 @@
 
 This is the contract between boxmunge and its plugins: a web UI, an assistant, or any service that
 runs on a box and reads or drives the platform. Installed plugins use root-owned
-grants and private sockets. A separate local fixture mode supports laptop development.
+policy, consent and private sockets. A separate local fixture mode supports laptop development.
 
 API version: **1.0**.
 
@@ -39,9 +39,91 @@ connects through. Nothing you send can change it. An MCP session is `agent:mcp(<
 over the deploy shell, the deploy key is the operator (`operator:ssh`), so an agent using that
 key has the operator's authority, short of the supervisor-only actions.
 
-**Grant.** The operator sets `observe` or `operate` for each project, with an optional
-all-project default. The catalog reports each effective project tier. Take operate
-only where the plugin actually runs actions.
+**Consent.** Project exposure has three levels, separate from the action tiers
+above. The plugin cannot request access in its own schema-4 manifest.
+
+## Project consent and box policy in 0.13.1
+
+| Level | Includes |
+|---|---|
+| `observe` | App catalog and app data reads. |
+| `operate` | Observe plus that project's declared app actions. |
+| `manage` | Operate plus permitted platform actions on that project. |
+
+Default platform reads need no project consent: `status.get`, `health.get`,
+`jobs.list`, `job.get`, `project.get` and `backups.list`. This list excludes app
+catalog/data, logs, environment, config, secrets and raw files. Platform actions
+are off until manage consent exists. There is no `platform` manifest key.
+Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
+<!-- VERIFY-AFTER-A4 -->
+
+In an ordinary schema-3 project manifest, merge this block:
+
+```yaml
+plugins:
+  allow:
+    ops-dashboard: operate
+    "*": observe
+```
+
+The named level overrides that manifest's wildcard for that plugin. Both
+`operate` and `manage` inherit app reads. A manifest `"*": operate` or
+`"*": manage` is refused; observe wildcard exposure includes plugins installed
+later. Keys identify the apid-authenticated registered plugin, never an identity
+supplied in a request. Plugin and project names share a namespace: an app
+`shop` and plugin `shop-ui` are distinct names.
+
+Root records consent from a successful deployed release in
+`config/plugin-consent/<project>.json` with `{release_id, consent}`; apid never
+uses the deploy user's editable live manifest. Rollback restores the restored
+release's consent, and project deletion clears it. A missing/unreadable snapshot
+supplies no manifest consent and raises a health warning; default platform reads
+remain available. Malformed consent fails deployment. <!-- VERIFY-AFTER-A4 -->
+
+Root's `config/plugin-access.yml` adds per-project, per-plugin entries with a
+visible origin. Manifest and box consent combine at the higher level, then
+`config/plugin-policy.yml` caps them. A root project `"*"` entry may name a
+plugin at any level and covers current and future projects. This differs from
+a manifest's plugin wildcard. Removing a box entry does not revoke remaining
+manifest exposure; deploy the project with its named/wildcard consent removed
+too. Neither source changes nor approval can widen consent. <!-- VERIFY-AFTER-A4 -->
+
+Box policy permits only its built-in operation lists and can narrow them; an
+absent policy uses the built-in ceiling. It can disable `app_data`, `app_action`,
+platform actions or reads, sensitive reads and security views. It cannot add new
+operations or change their ceremony. Invalid/unreadable policy or box-consent
+state denies plugin access and appears in health; a missing box-consent file is
+an error, never an allow-all default. Root initializes it with
+`sudo boxmunge-server plugin access init`. <!-- VERIFY-AFTER-A4 -->
+
+`project.backup` and `project.health` require manage plus a live gate-session
+proof. `project.pause`, `project.resume`, `project.rollback`, `project.restore`,
+`project.deploy`, `supply_chain.pin`, `supply_chain.unpin` and
+`supply_chain.approve` require manage plus a passkey-approved pinned plan.
+Other platform actions are unavailable unless explicitly classified; general
+project/wildcard consent never grants box-wide actions. <!-- VERIFY-AFTER-A4 -->
+
+Sensitive reads `project.logs` and `security.project` require a separate root
+flag per plugin and project in `config/plugin-root-flags.yml`, plus a passkey
+on **every use**. Neither manage consent nor a security flag substitutes for
+that sensitive-read entry. Root enables them with `plugin access sensitive add
+ops-dashboard --read logs --project shop` or `--read security` and revokes with
+`sensitive remove`. <!-- VERIFY-AFTER-A4 -->
+
+The separate root per-plugin security flag covers all `/v1/security/*` views,
+`security.summary`, `supply_chain.summary`, `supply_chain.project` and ending
+other sessions. Each use needs a passkey. Set it with `plugin access security
+ops-dashboard on` or revoke with `off`. Self sign-out requires neither flag nor
+project consent. All flags remain subject to box policy. <!-- VERIFY-AFTER-A4 -->
+
+Refusals retain HTTP 403 and `error.code: forbidden`. The human-readable
+`error.message` contains the reason and remedy, rather than a new reserved
+machine-readable remedy field. For missing consent, deploy the project's
+`plugins.allow` change or ask root to add box consent; for a policy ceiling,
+root must adjust policy; for sensitive/security access, root sets the named
+flag; a missing/expired proof or approval requires fresh ceremony. Corrupt
+configuration needs root repair. Display the message; never parse its wording
+as an outcome or permission code. <!-- VERIFY-AFTER-A4 -->
 
 ## Plugins display; projects do work
 
@@ -65,7 +147,7 @@ admin:
 ```
 
 The listener verifies signed requests with the app SDK. Give the dashboard an
-observe grant covering `uptime`. It discovers `checks` through `app.catalog` and
+observe consent covering `uptime`. It discovers `checks` through `app.catalog` and
 reads it with `app.data`; it needs no network permission or copy of the probe's
 credentials. See the [worked panel example](plugins/BUILD_A_DASHBOARD.md#an-uptime-panel).
 
@@ -125,7 +207,7 @@ Failure:
 
 | Method and path | Served | Purpose |
 |---|---|---|
-| `GET /v1/actions` | yes | The catalog: every action your grant allows, with schemas |
+| `GET /v1/actions` | yes | The catalog: permitted operations and project coverage, with schemas <!-- VERIFY-AFTER-A4 --> |
 | `GET /v1/appearance` | yes | Box appearance, also available as `appearance.get`; no all-project coverage required |
 | `GET /v1/themes` | yes | Built-in and installed themes, including broken entries; `themes.list`, no all-project coverage required |
 | `GET /v1/themes/<id>/<asset>` | yes | Indexed custom theme bytes, checked size and SHA-256; `themes.asset`, no all-project coverage required |
@@ -160,11 +242,20 @@ An endpoint that is not served yet answers `404 not_found`. JSON clients can als
 ```
 
 `mode` is `installed`, `dev` (observe-only fixture), or `dev-controls` (explicit test controls or local apps).
-For installed plugins and controls fixtures, grant metadata is on each entry in `data.actions`,
-not on `data` itself: `project_tiers` maps project names to tiers, `all_tier` is the optional
-all-project default, and `effective_tier` is the lowest tier held. Entries also carry trusted
-`risk` (`low` or `high`). For `app.action`, this entry conservatively says `high`;
-read the named action's actual risk from `app.catalog`.
+Installed catalog coverage is computed separately for each operation using
+the same decisions as admission. `project_tiers` is on each `data.actions`
+entry, not on `data`: it maps the projects permitted for that operation to its
+required level (`observe`, `operate` or `manage`). It is not one global access
+map. `effective_tier` is retained; do not infer app exposure from default reads
+or depend on an `all_tier` being present. An operation with no permitted project
+is omitted. A catalog entry is not a reusable authorization: the live check and
+ceremony still apply on invocation. <!-- VERIFY-AFTER-A4 -->
+
+Entries carry trusted `risk` (`low` or `high`). For `app.action`, the catalog
+conservatively says `high`; read each declared app action's risk from
+`app.catalog`. Local controls remain a demo until their consent/proof integration
+lands; do not infer installed permissions from fixture success.
+<!-- VERIFY-AFTER-A4 -->
 
 `job: true` marks an action that runs as a job. Project operate actions are jobs. The cosmetic `appearance.set` action
 is the inline exception described under "Box appearance". Invoking a job returns HTTP 202, and
@@ -235,10 +326,10 @@ Parameter and result schemas use a small JSON Schema subset: `type`, `properties
 |---|---|---|
 | `invalid_params` | 422 | Parameters or the request body fail validation; `details.violations` lists each |
 | `not_found` | 404 | Unknown action, endpoint, project, job, or snapshot |
-| `forbidden` | 403 | Your grant does not allow this action, or this server does not serve its tier |
+| `forbidden` | 403 | Policy, consent or root flags refuse this operation, or this server does not serve its tier; display the remedy |
 | `approval_required` | 401 | A high-risk operate call arrived without an approval |
 | `approval_invalid` | 401 | The approval sent cannot be used: unknown, expired, already used, or bound to another call |
-| `busy` | 409 | The project lock is held by another operation; retry shortly |
+| `busy` | 409 | Project lock contention or app-read slot exhaustion; back off and retry reads without parsing the message |
 | `conflict` | 409 | The project's state forbids it: not yet deployed, quarantined, paused, staged |
 | `stale_approval` | 409 | The project changed after the operator approved; request a new approval |
 | `governed_change` | 403 | A plugin deploy would change the project's policy; the operator deploys it over SSH |
@@ -265,7 +356,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `themes.list` | none | `themes`: `{id, name, version, licence, builtin}` records, with `error` for a broken installed theme |
 | `themes.asset` | `id`, `asset` | Base64 `content`, fixed `content_type`, `sha256`; the GET route returns the decoded bytes |
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
-| `projects.list` | none | `projects`: registered project names; requires an all-project default |
+| `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins <!-- VERIFY-AFTER-A4 --> |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
 | `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
@@ -284,13 +375,20 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `job.get` | `id` | One job record |
 | `job.events` | `id`, `after`? (default 0) | `events` with `seq` greater than `after` |
 
-`projects.list` needs an all-project default and accepts no `project` parameter.
-With named-only grants, use the names in the catalog's `project_tiers`, or the
-authorized per-project fleet snapshot, then call `project.get` for a chosen name.
+`projects.list` is unavailable to 0.13.1 plugins. Use `status.get` fleet
+snapshots and targeted `project.get`; use each operation's `project_tiers` for
+app/platform coverage. The table describes registered action shapes, including
+actions unavailable to plugins. Listing a shape is not permission to invoke it.
+<!-- VERIFY-AFTER-A4 -->
 
 `project.health` runs the project's smoke checks inside its containers each time it is called:
-it is an observe action, but not free of side effects, so call it when someone asks rather than
+its registry tier is observe, but it is not free of side effects, so call it when someone asks rather than
 polling it. `project.get` and `status.get` report the result of the platform's own periodic checks.
+
+`project.get.health.status` uses `ok`, `failing`, `critical_stopped` or `unknown`.
+Backup `kind` is `nightly`, `predeploy`, `preupdate`, `plugin`, `manual`,
+`prerestore`, `premigrate`, `prechown` or `prepause`. Job states are listed in
+[Jobs](#jobs). Retain the unknown-enum tolerance above.
 
 ### Jobs
 
@@ -325,10 +423,12 @@ Installed operate calls publish jobs after authorization. Explicit fixture contr
 
 ## Operate actions and approvals
 
-Operate actions (stage, promote, unstage, deploy, rollback, pause, resume, backup, restore,
-certs retry, and the supply-chain pin, unpin and approve) are defined for callers granted `operate`. Plugin calls also need a complete pinned
-execution plan; availability is listed below. Each runs as a job holding the project lock and does what
-its CLI command does, without a dry run. These are defined:
+The registry defines these operate-tier actions for operator callers. Installed
+plugins can use only the policy-classified subset described in the access
+model above, with manage consent for project platform actions and a complete
+pinned execution plan. Stage, promote, unstage, rescan and certs retry are not
+made available by manage consent. Each supported platform job holds the project
+lock and performs its CLI operation without a dry run. <!-- VERIFY-AFTER-A4 -->
 
 | Action | Parameters | Returns | CLI |
 |---|---|---|---|
@@ -438,10 +538,9 @@ spent preparing and confirming it. It is good for one call and only for exactly
 the parameters and plan the operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
 deploy that would change the project's policy is `governed_change`.
 
-Plugin execution supports pause, resume, backup, unstage, signed restore,
-re-scan, app actions and pinned deploy/stage/promote/rollback plans. Re-scan
-uses the normal project security checks and may enforce their quarantine policy.
-It refuses while another fleet scan holds the security lock.
+The 0.13.1 policy-classified subset supports pause, resume, backup, signed
+restore, app actions and pinned deploy/rollback plans. Other registered release
+operations remain SSH-only for plugins. <!-- VERIFY-AFTER-A4 -->
 
 Release plans compare the full manifest, all raw Compose documents, the resolved
 model and Caddy settings. Unknown policy fields stay governed. Workers check the
@@ -451,8 +550,9 @@ Admission does not pull or build images: a registry image absent from the local
 store needs an SSH pull or stage first. Unpinned build inputs, host pre_deploy
 hooks, explicit redeploy, open-install recovery and Git rollback without an
 isolated candidate tree stay on SSH. Existing SSH hook behavior is unchanged.
-Certificate and supply-chain changes also stay on SSH until their target plans
-are connected. Risk tiers never bypass these checks.
+Certificate changes stay on SSH. Supply-chain operations require both explicit
+classification in policy and a supported pinned plan. Ceremony never bypasses
+these checks. <!-- VERIFY-AFTER-A4 -->
 
 
 ## Dev mode: build without a server
@@ -561,118 +661,56 @@ Challenges are single-use. The verified credential counter and nightly digest
 are durable before an approval becomes usable. Only high-risk approvals enter
 that normal nightly digest; there is no per-action push or phone approval step.
 
-`plugin install` verifies a signed OCI image against the explicitly chosen
-publisher. The published starter asks only for `observe: all`, with no operate
-access or operate confirmation on first install:
+Source-first installation is described in [PUBLISHING](plugins/PUBLISHING.md#private-plugins-from-source).
+Root installs from private Git or a bundle; the deploy user redeploys through the
+root runner. Public registry installs still verify a signed OCI digest against
+an explicitly chosen publisher. Source and registry plugins share runtime and
+gate protection. A schema-4 release manifest is:
 
 ```yaml
-schema_version: 3
+schema_version: 4
 project: dashboard
 plugin:
   name: dashboard
   api: ">=1.0,<2.0"
   role: ui
   routes: {host: ui}
-  grant:
-    observe: all
-services:
-  ui: {port: 8000, internal: true}
 ```
 
-This is a complete plugin release manifest. `project` must equal `plugin.name`;
-the optional `services` block permits only the fixed `ui` value shown above.
-Serve HTTP on `0.0.0.0:8000` as the platform-assigned numeric UID. The platform
-supplies `BOXMUNGE_API_SOCKET` and `BOXMUNGE_UI_HOST`, a read-only root filesystem,
-persistent `/data` and a 16 MiB temporary `/tmp`. Validate locally with
-`python -m boxmunge.plugin_manifest plugins/dashboard-starter/manifest.yml` from
-the [repository development environment](#dev-mode-build-without-a-server).
-See the [starter manifest](../plugins/dashboard-starter/manifest.yml) and the
-[publishing recipe](plugins/PUBLISHING.md) before distributing an image.
+`project` equals `plugin.name`; `api` is exactly `>=1.0,<2.0`; `role` is `ui`,
+`assistant` or `service`. `routes` contains only `host`. Without install `--host`,
+the host becomes `<routes.host>.<box hostname>`. Optional `plugin.version` is
+semver and `plugin.source` contains only `dockerfile`. Optional `services` is
+exactly `{ui: {port: 8000, internal: true}}`; optional `build.network` is
+`default` or `none`, defaulting to `default`. Ordinary project settings, hooks
+and admin declarations are refused. Schema 3 is legacy; its old grant fields
+do not control 0.13.1 consent. <!-- VERIFY-AFTER-A4 -->
 
-The release manifest is a closed object: only `project`, `plugin`, optional
-`schema_version` (integer `3`, also the default), and optional fixed `services` are accepted.
-The `plugin` object requires exactly `name`, `api`, `role`, `routes` and `grant`.
-`api` must be the exact string `>=1.0,<2.0`; `role` is `ui`, `assistant` or `service`.
-`routes` contains only `host`, a name subject to the same rules as a new plugin name.
-Without `plugin install --host`, it becomes `<routes.host>.<box hostname>`.
-Plugins cannot declare `admin` endpoints. The image manifest must be one regular
-file of at most 64 KiB. The box supports at most 128 installed plugin identities.
+The image's `/boxmunge/manifest.yml` must be a regular file at most 64 KiB.
+Validate with `python -m boxmunge.plugin_manifest PATH`. The runtime supplies
+`BOXMUNGE_API_SOCKET` and the registered `BOXMUNGE_UI_HOST`; serve on
+`0.0.0.0:8000` as the assigned numeric UID without requiring `/etc/passwd`.
+The root filesystem is read-only, with persistent `/data` and a 16 MiB `/tmp`
+(`noexec`, `nosuid`, `nodev`). Limits are 256 MiB memory, 64 tasks including
+threads, and 0.5 CPU. Capabilities are dropped and new privileges disabled.
+The image cannot override platform mounts, identity or runtime networking.
 
-The container has a 256 MiB memory limit, a limit of 64 tasks (including threads),
-and a 0.5-CPU quota.
-Its `/tmp` is `noexec`, `nosuid` and `nodev`. All capabilities are dropped and
-new privileges are disabled. Keep worker and thread counts within those bounds.
+`plugin access`, `plugin remove` and `plugin heal` are SSH-only. Removal clears
+box consent and root flags and reports project snapshots still naming the
+plugin; those projects must redeploy to remove that exposure. Install reports
+existing consent for a reused name. Health continues reporting dangling
+manifest consent until it is removed. Project deletion clears its box-side and
+sensitive entries too. <!-- VERIFY-AFTER-A4 -->
 
-Either tier may be omitted; at least one is required. Lists are nonempty and
-unique, with at most 256 named projects across both tiers. A named project under
-both tiers is an error; only one tier may be `all`.
-That default covers every other project, including projects added later. Assistant
-plugins can request only observe. The scalar grant and separate projects field
-are no longer accepted.
-
-Take operate only where the plugin actually runs actions. The operator can
-replace a request with `plugin install ... --operate shop --observe all`, or set
-it later with `plugin grants dashboard --operate shop --observe all`.
-For a starter enabled with `ui enable`, grant a chosen project deliberately over SSH:
-
-```sh
-sudo boxmunge-server plugin grants dashboard --operate PROJECT --observe all
-```
-
-Replace `PROJECT` with the project name. This command replaces the installed
-grant; include every project that should retain operate access. `ui enable`
-accepts no `--operate` flag; use the existing `plugin install` override above
-if operate is needed during a manual first install.
-
-Any operate install prints the complete grant and asks for confirmation; `--yes`
-confirms unattended use. `operate: all` also requires `--confirm-all-projects`.
-An observe default alone needs no operate confirmation.
-
-Updates take the pointwise lower tier on the intersection of the operator's
-kept grant and the new request. Named entries resolve against the other side's
-`all` default. A project present on only one side is dropped; an assistant update
-narrows operate entries to observe. Widening requires `--accept-requested-grant`
-and the normal operate/all confirmations. Explicit install overrides also obey
-that update rule. `plugin grants` is the operator's explicit grant change.
-
-`ui enable` starter updates never change the grant. Updates and retries preserve
-the installed project grants exactly, including grants from an earlier release
-candidate. They do not add operate access or remove an existing operate grant. Existing operate grants
-still require confirmation when reinstalling; existing fleet operate access
-keeps its prior all-project confirmation. An ordinary manual `plugin install`
-uses the intersection rule above; use `ui enable` to retain starter grants.
-
-Root registrations contain `grant: {shop: operate}` plus optional `all: observe`;
-the default is a separate field so a project literally named `all` remains
-unambiguous. A plugin principal has no fixed tier. Every authorization, approval,
-worker execution and backup request checks the current tier for its project.
-Requests with no project use the lowest tier held anywhere. Box-wide reads also
-need an `all` default; `status.get` and `jobs.list` can instead name one project.
-Job reads derive their project from the stored record. Named-scope SSE snapshots
-assemble authorized per-project reads and mark box health unavailable. App events
-need observe on their provider; narrowing access is checked before each batch.
-Each action catalog entry reports `project_tiers`, `all_tier` when present, and the
-no-project `effective_tier`. Read access never implies permission to use an
-app action shown by `app.catalog`; the starter disables its button on observe
-projects. A plugin with `observe: all` plus `security_view` can show sessions,
-but ending them also requires `operate: all` with no observe-only overrides.
-
- Root-owned registration determines the live
-grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
-and `plugin heal` are SSH-only. The gate and plugins use private ingress
-networks, mapped numeric UIDs, systemd sockets and read-only root filesystems.
-The installer records socket units in upgrade slots and restores their wiring
-after a swap. Units ship inactive. Plugin install, `ui setup` and app-key provisioning refuse
-while an upgrade is in health probation, so the first opt-in cannot race an
-automatic rollback to a release without these features. Before forcing a
-downgrade below 0.13, run `sudo boxmunge-server plugin remove NAME` for each plugin,
-`sudo boxmunge-server ui app-keys remove PROJECT` for each app key, remove admin declarations
-and redeploy those projects, then `sudo boxmunge-server ui teardown --yes`. The shim refuses
-the downgrade while registrations, signing keys or active/enabled UI units remain. Teardown
-removes UI keys, passkeys and sessions. Reinstall/setup and re-enrollment are needed to enable
-these features again after returning to 0.13. Removed plugins lose their grant, route and socket;
-project/container teardown requires the private ownership record. A project without that record
-is left untouched and reported for supervisor inspection.
+The gate and plugins use private ingress networks, mapped numeric UIDs and
+systemd sockets. Units ship inactive. Installation, `ui setup` and app-key
+provisioning refuse during upgrade health probation. Before forcing a downgrade
+below 0.13, remove every plugin (`plugin remove NAME`), every app key
+(`ui app-keys remove PROJECT`), remove admin declarations and redeploy, then run
+`sudo boxmunge-server ui teardown --yes`. Teardown removes keys, passkeys and
+sessions; reinstall/setup and re-enrollment are needed to enable them again.
+Retained project files and backups require the private ownership record before
+container teardown; unowned projects are left for supervisor inspection.
 
 Provision records the identity of the project directory it creates. A retained runtime directory
 alone cannot claim a project. Ordinary project registration, deployment and deletion refuse
@@ -723,10 +761,12 @@ not prove which words the browser displayed. Keep plugin HTML, scripts and style
 The gate uses its own static files and a strict Content-Security-Policy. Its container has a
 read-only root filesystem and no passkey store or admission signing key.
 
-Action definitions set risk. Plugins cannot lower it in request parameters. Restore, rollback,
-deploy, promote and pause require a fresh passkey. Resume, backup, stage, unstage and re-scan use
-the current login session. App actions require a fresh passkey unless the project's action
-declaration says `risk: low`. A missing or unknown app risk means high risk.
+Action definitions and plugin policy fix ceremony; plugins cannot lower it in
+request parameters. Restore, rollback, deploy, pause and resume need a fresh
+passkey. Backup and smoke checks use the current login session. App actions
+need a fresh passkey unless the project declares `risk: low`; missing or unknown
+app risk means high risk. Stage, unstage, promote and rescan remain unavailable
+to plugins in this access model. <!-- VERIFY-AFTER-A4 -->
 
 A routine action needs a fresh, plugin-specific proof from the gate. Apid verifies its MAC
 (a message authentication code), expiry, one-use nonce and live session. Proofs last at most
@@ -873,6 +913,25 @@ snapshots. Nightly and other safety snapshots keep their existing separate reten
 The `backups.list` result reports the kind, and ordinary signed restore can select a plugin snapshot.
 
 
+Provision app keys before merging/deploying `admin:`. `--uid` and `--gid`
+are the image/compose service's numeric, non-root **container** IDs, for example
+`--uid 1000 --gid 1000`. The platform adds the verified remap offset; operators
+must not add it themselves.
+
+The Go receiver's replay interface is
+`Claim(scope, value string, expires int64) (bool, error)`. It must atomically
+insert a unique unexpired pair into one durable store shared by all workers:
+true/nil means inserted, false/nil means already claimed, and any storage error
+denies the request. Store Unix-second expiry; keep nonce claims under key-ID
+scope until signed `expires + 5`, and approval claims under
+`approval:<audience>` until request `timestamp + 86400`. Crash/restart must not
+lose claims. The signed request still expires after 60 seconds; 24-hour approval
+retention does not extend request validity. Preserve live replay state across
+app-data restores (for example in separately retained storage). Refuse verified
+traffic while restore leaves claims uncertain and reconcile before reopening;
+never clear claims while accepting live requests. See
+[request signing](plugins/APP_REQUEST_SIGNING.md) and [SDK code](../sdk/go/verify.go).
+
 ### Persistent plugin storage and paged app data
 
 Every installed plugin receives its own persistent Docker volume at `/data`,
@@ -922,7 +981,7 @@ application-level consistency (for example SQLite transactions/checkpoints).
 Removal retains project files and backups for inspection even with `--purge`.
 
 For large data reads, return one JSON object with your page data and an optional
-`next_cursor` string. Apid preserves the complete JSON and also returns
+`next_cursor` string. Apid preserves the full validated JSON value and also returns
 `next_cursor` beside `json`. Send that exact value in the next `app.data`
 request's `cursor`, or in `GET /v1/apps/PROJECT/data/NAME?cursor=...` using normal
 query encoding. Cursors are opaque UTF-8 strings of at most 512 bytes, including
@@ -932,6 +991,21 @@ must fit the endpoint's `max_bytes` (64 KiB default, 1 MiB maximum). See the
 [sample history endpoint](../sample-project/admin/README.md).
 
 
+Key order, whitespace, escapes and number spellings may change during JSON
+re-encoding. Never compare or authenticate original response bytes using
+`app.data.json`. `max_bytes` counts HTTP response payload bytes read after
+transfer framing, before JSON decoding/canonicalisation: headers/chunk framing
+and outer apid string escapes do not count; escapes in the app payload do.
+Content-Encoding other than identity is refused. Build each page within budget,
+putting the cursor at the last included row. An oversized body is discarded;
+`app_too_large` cannot return its content or an app-owned explanation.
+
+Every page must supply schema-valid `arguments`, even with a cursor. Repeat
+the same filters; restart without a cursor when they change. Bind cursor/filter
+consistency on the app server when relevant. The starter reads arguments from
+the live textarea; it does not freeze first-page filters. App final pages omit
+`next_cursor`; security log pages instead use null at the current end (below).
+
 App notifications can be pushed through the existing plugin SSE stream. See
 [app event declarations, SDK writers, resume and measured delivery guarantees](plugins/APP_EVENTS.md).
 
@@ -940,7 +1014,9 @@ For a slow read, **page it, or declare a longer timeout** in the data endpoint's
 `timeout_ms` (2000 default, 15000 maximum). The timeout applies to the connect
 phase and the response phase separately, so a call can take up to about twice
 the declared value end to end. Long reads consume the same two
-concurrent app-read slots per plugin; a third read refuses promptly as busy.
+concurrent app-read slots per plugin; a third read refuses promptly with HTTP
+409 `busy`, also used for project locks. Retry reads with bounded backoff for
+either case; do not parse messages to distinguish them.
 They do not hold the project lock during socket I/O. Action timeouts remain
 limited to 5000 ms. Set a realistic data deadline; pagination is usually better
 for long histories and large payloads.
@@ -961,6 +1037,29 @@ with a bounded message; after streaming begins, failures use `api_error`.
 Failed app jobs expose the same context through `job.get` and `jobs.list`;
 the stored job format remains compatible with earlier readers. Never retry an
 action automatically after an unknown outcome: inspect the job and app first.
+
+An action outcome is unknown after a timeout, lost reply, unreachable listener
+after possible delivery, bad/oversized response, or `app_rejected` after possible
+delivery. Codes alone cannot prove non-execution: `app_rejected` also covers
+pre-send refusals. A complete received pre-dispatch authorization/validation or
+queue refusal can prove nothing was dispatched; an absent response cannot.
+The complete apid HTTP 429 `invalid_params` rate response is pre-dispatch:
+reconnect/back off, retry reads, and require deliberate action resubmission.
+A proxy's 429, connection reset or missing response has no such guarantee.
+
+Non-2xx app response bodies are not forwarded as business messages. To expose
+a business refusal, declare a bounded app-owned `response_schema`, for example
+an object with required boolean `refused` and string `reason` (`maxLength: 160`,
+`additionalProperties: false`), and return a 2xx JSON value:
+
+```json
+{"refused":true,"reason":"The reporting period is closed."}
+```
+
+This is successful transport: a data call exposes the value in `data.json`,
+or a successful app-action job in `result.json`. Parse that string and map the
+app's own schema to a visible message. `refused` is not a platform-reserved field
+or proof of non-execution; your endpoint defines its business semantics.
 
 `check PROJECT --json` and `project.health` include an `admin` result when the
 manifest declares a listener. A dead or incorrectly owned listener warns with
@@ -997,14 +1096,13 @@ return navigation supplies no authorization. The starter sends its current path.
 
 ### Opt-in security views
 
-`plugin install ... --security-view` or `plugin grants NAME --operate all
---confirm-all-projects --security-view` explicitly grants the separate `security_view`
-permission. It grants **box-wide** reads of sessions, passkeys, sign-ins and the
-apid audit log, including records for projects outside the plugin's project
-grant. `plugin list` shows it. Omit it to keep security records private;
-`plugin grants ... --no-security-view` revokes it. Updates keep the operator's
-choice. This permission never permits passkey enrollment or removal: those stay
-SSH-only govern commands.
+Root enables the per-plugin security flag with `plugin access security NAME
+on` and revokes it with `off`. Each view and session-ending call requires a
+fresh passkey approval even while the flag is on. The flag gives box-wide
+security visibility beyond project consent; policy still caps it. It never
+permits passkey enrollment/removal, which remain SSH-only govern commands.
+The legacy registration `security_view` is migrated to this root flag.
+<!-- VERIFY-AFTER-A4 -->
 
 | Endpoint | Result |
 | --- | --- |
@@ -1014,25 +1112,88 @@ SSH-only govern commands.
 | `GET /v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
 | `GET /v1/security/audit` | The apid action log, already redacted at write time. |
 
-The four security endpoints require `security_view`. The two log views accept
+For each `/v1/security/<view>` GET, request an approval through
+`POST /v1/approvals` with `action: "security.summary"`,
+`params: {"view":"sessions"}` (or `passkeys`, `signins`, `audit`) and a fresh
+session proof. After gate passkey approval, pass its ID as the GET query field
+`approval_id`. Only log views also accept `cursor` and `limit`. Each GET consumes
+its approval, including each subsequent page. <!-- VERIFY-AFTER-A4 -->
+
+For sensitive reads and security summary/supply-chain actions, approve the
+exact action and parameters, then invoke `POST /v1/actions/<name>` with
+`params` and `approval: {approval_id}`. These read ceremonies run inline;
+normal job approval deduplication is not permission to reuse a read approval.
+Check the final A3 adapter integration before wiring starter security buttons.
+<!-- VERIFY-AFTER-A4 -->
+
+The four security endpoints require the root security flag and a passkey per use. <!-- VERIFY-AFTER-A4 -->
+The two log views accept
 `limit` (1–200, default 50) and opaque `cursor`; they scan at most that many log
 records per page and stop scanning after 512 KiB, so a filtered sign-in page can
 be empty. `next_cursor` is null
-at the current end; `cursor` always marks the last complete line for later
+at the current end; reads start oldest-first when no cursor is supplied.
+Reading a fixed number of pages does not guarantee recent sign-ins on a busy
+log. `cursor` always marks the last complete line for later
 catch-up. A rotated/truncated log refuses its old cursor: restart without one.
 Incomplete appends are retried on the next request. A line over 256 KiB asks the
 operator to inspect it over SSH. The preview adapters expose `/api/session` and
 `/api/security/{sessions,passkeys,signins,audit}` at the plugin's own host.
 
 `sessions.end` takes `{id}` (a 64-character lowercase hex session hash) from the
-session listing and is always a high-risk operate job requiring `security_view`,
-`operate: all` with no observe-only overrides, and a fresh passkey approval.
+session listing and is always a high-risk job requiring the root security flag
+and a fresh passkey approval, independently of project consent. <!-- VERIFY-AFTER-A4 -->
 Use the normal
 approval/SSE flow, then invoke it with that approval id (`/api/session-end` in the
 browser adapter). Root verifies the worker identity, signed admission, current
 permission and credential before changing the private session store. No project
 lock applies to a gate session; the store has its own stable lock. Duplicate
 worker delivery is refused. Ending a session never removes its passkey.
+
+### Sign out of the current browser
+
+Self sign-out is a gate operation on the **plugin origin**, independent of
+project consent and remote `sessions.end`. These routes are intercepted before
+the plugin backend. From the plugin page:
+
+```javascript
+async function signOut() {
+  const csrfReply = await fetch("/__boxmunge/csrf", {
+    credentials: "same-origin", cache: "no-store", redirect: "manual"
+  });
+  if (!csrfReply.ok) throw new Error("Sign-out token unavailable; sign in again.");
+  const {csrf} = await csrfReply.json();
+  const reply = await fetch("/__boxmunge/logout", {
+    method: "POST", credentials: "same-origin", redirect: "manual",
+    headers: {"X-CSRF-Token": csrf}
+  });
+  if (!reply.ok) throw new Error("Sign-out failed. Try again.");
+  location.replace("/");
+}
+```
+
+`GET /__boxmunge/csrf` checks the current host-bound session, returns HTTP 200
+with JSON `{"csrf":"<token>"}`, and sets `__Host-boxmunge-csrf` as Secure,
+HttpOnly, SameSite=Strict, Path=/, Max-Age=604800 (seven days). Each GET replaces
+the cookie token. This is a double-submit token: there is no separate server-side
+expiry or single-use consumption. It remains reusable while it matches the
+cookie; another token fetch can invalidate a token held by another tab. It is
+not the single-use, 60-second gate session proof.
+
+`POST /__boxmunge/logout` requires the exact HTTPS plugin Origin, a matching
+`X-CSRF-Token` and cookie, and absent or same-origin `Sec-Fetch-Site`. On success
+it revokes the presented session, returns HTTP 200 with JSON `{}`, and clears
+`__Host-boxmunge-session` with Max-Age=0. It does not redirect or clear the CSRF
+cookie. The client navigates afterward; opening `/` without a session starts
+the gate sign-in flow. Do not treat a followed login page or manual opaque
+redirect as logout success. Gate responses are JSON with Cache-Control=no-store;
+browser check/session errors become 400 `{"error":"…"}`, upstream busy or
+connection failures 503, and a gate contract error 500. None uses apid's `ok`
+envelope. Preserve a visible failure if a request fails.
+
+Installed code is in `gate/app.py` and `gate/security.py`. The loopback gate's
+`--dashboard-origin` is a return destination, not a backend proxy; installed
+logout/proof forwarding needs its own test. The existing demo does not supply
+these two production logout routes. <!-- VERIFY-AFTER-A4 -->
 
 ### Box appearance
 

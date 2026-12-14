@@ -540,6 +540,46 @@ Where this sits in the trust model:
 - Approvals cover agents and plugins acting through the action API.
 - The `deploy` account is the box owner's, and is root-equivalent: a project's `pre_deploy` hook runs as `deploy`, which can use Docker (TRUST_MODEL.md, "What We Don't Isolate"). So giving an agent or a CI key deploy rights gives it the box; choose what you delegate accordingly.
 
+## Private plugins: source ownership and project exposure
+
+Source plugin code comes from the deploy user: private Git is fetched with that
+account's credentials, or a bundle is unpacked as that account. Root makes a
+bounded, no-follow copy and builds only that tree in the rootless worker.
+The selected subtree must be self-contained; its compose files and app admin
+contract cannot replace the platform template. Image USER and VOLUME settings
+cannot change the generated runtime identity or mounts. Registry plugins retain
+signature/publisher verification; private source plugins use the recorded commit
+or bundle SHA256 and local image ID. Both use the same isolated runtime and gate.
+
+Access comes from the **exposing project**, through its deployed consent, and
+from root's box-side entries, capped by root's policy. Source changes by the
+deploy user cannot expand access. Ordinary project `observe` exposes app data,
+`operate` includes reads and app actions, and `manage` also permits project
+platform actions. A manifest wildcard can only expose observe. Consent is read
+from root-held deployed-release snapshots, never the editable live manifest.
+A deploy user who controls a project's release can change what that project
+exposes on deployment; the plugin cannot expose other projects for itself.
+<!-- VERIFY-AFTER-A4 -->
+
+Logs and per-project security results require separate root per-plugin/project
+flags; box-wide security views and ending other sessions require the separate
+per-plugin security flag. Every sensitive read/security use requires a passkey.
+Consent at any level cannot grant those flags or box-wide actions. Approvals
+bind the registered plugin, action, project and parameters and retain their own
+ceremony. Self sign-out is session-owned and independent of plugin access.
+<!-- VERIFY-AFTER-A4 -->
+
+Missing/unreadable box consent or malformed policy denies plugin access and
+appears in health. Missing project snapshots contribute no manifest consent;
+default platform reads remain available. See [the access contract](../PLUGIN_API.md#project-consent-and-box-policy-in-0131)
+and [operator controls](OPERATIONS.md#plugin-access-in-0131).
+<!-- VERIFY-AFTER-A4 -->
+
+Source images are planned to use the built tier and the project scan/quarantine
+policy. Confirm B3 before release: scan before swap and rollback; quarantine
+keeps consent but holds the plugin behind 503. If release scope becomes
+scan-and-alert only, say so in the release notes. <!-- VERIFY-AFTER-A4 -->
+
 ## Cooldown
 
 Every registry image a project runs is identified by a digest the box approved,

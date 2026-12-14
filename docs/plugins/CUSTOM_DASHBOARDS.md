@@ -5,12 +5,12 @@ starter with the layout editor, chart panels and installed theme packages in
 0.13.1. This guide covers both paths. The [plugin API](../PLUGIN_API.md)
 remains the authority for installed behaviour.
 
-## 1. Which path to take: available in 0.13
+## 1. Which path to take
 
 | Path | Choose it when | What you own |
 |---|---|---|
 | Templated dashboard using the starter | Project health, app data panels and action buttons cover most of the job. | App admin declarations, layout JSON and any added panel modules. Adapt the starter in your own image. |
-| Fully custom dashboard plugin | You are porting an existing frontend, need different navigation, or have workflows that do not fit panels. | Your frontend, its browser adapter, packaging and release. Use the same gate, API, grants and app bridge. |
+| Fully custom dashboard plugin | You are porting an existing frontend, need different navigation, or have workflows that do not fit panels. | Your frontend, its browser adapter, packaging and release. Use the same gate, API, consent and app bridge. |
 
 The starter uses vanilla JavaScript and CSS without a frontend build step.
 That is the starter's design, not a required frontend stack for every plugin.
@@ -18,56 +18,43 @@ A custom plugin can bundle a compiled frontend in its image. Serve all runtime
 scripts, fonts and images locally. Keep network clients, scheduled collectors
 and long histories in ordinary projects.
 
-A custom plugin has its own name, image, hostname, grant and `/data` volume.
+A custom plugin has its own name, image, hostname, consent scope and `/data` volume.
 It does not have to run inside, or extend, `dashboard-starter`. Neither the
 starter's layout JSON nor its panel system is required for a custom UI.
 Use them if you want the designer to understand your panels.
 
 See [Build a dashboard](BUILD_A_DASHBOARD.md) for the starter walkthrough.
 
-## 2. Building a fully custom dashboard plugin: available in 0.13
+## 2. Building a fully custom dashboard plugin
 
-### Manifest and runtime: available in 0.13
+### Manifest and runtime in 0.13.1
 
-Put a complete release manifest at `/boxmunge/manifest.yml` in your image:
+Start with [Private plugins from source](PUBLISHING.md#private-plugins-from-source)
+for a private Git subtree or bundle; public signed images remain supported.
+Use a complete schema-4 manifest (also placed at `/boxmunge/manifest.yml` when
+packaging a registry image):
 
 ```yaml
-schema_version: 3
+schema_version: 4
 project: ops-dashboard
 plugin:
   name: ops-dashboard
   api: ">=1.0,<2.0"
   role: ui
   routes: {host: ops}
-  grant:
-    observe: [blog]
-services:
-  ui: {port: 8000, internal: true}
 ```
 
-`project` must equal `plugin.name`. The optional `services` block permits only
-the value shown. Do not add ordinary project hooks, mounts or an `admin` block
-to the plugin manifest. The platform generates the container configuration.
-The manifest requests a grant; the operator chooses the installed grant.
-The published dashboard starter requests only `observe: all`, with no operate
-confirmation. This custom example narrows reads to `blog`. To grant a chosen
-project operate access to the starter later, run over SSH:
+`project` must equal `plugin.name`. The minimal example omits `services`; the
+compatibility-only optional value is exactly `ui: {port: 8000, internal: true}`.
+Do not add ordinary project hooks, mounts, an `admin:` block or `plugin.grant`.
+The platform generates the runtime. Ordinary app projects remain schema 3.
 
-```sh
-sudo boxmunge-server plugin grants dashboard --operate PROJECT --observe all
-```
-
-Replace `PROJECT` with the chosen project name; include every project that
-should retain operate because this command replaces the grant. For this custom
-plugin, use `ops-dashboard` as the plugin name and choose its observe scope.
-A manual first install can use the existing `plugin install ... --operate PROJECT
---observe all` override. `ui enable` accepts no `--operate` flag and preserves
-installed starter grants during updates, including grants from earlier release
-candidates.
-Use `observe: all` instead of `[blog]` only if you need every other project,
-including future projects. Named lists cannot overlap, and only one tier may
-be `all`. Updates keep or narrow grants unless the operator explicitly accepts
-the requested widening.
+The app project's own `plugins: {allow: {ops-dashboard: observe}}` exposes its
+catalog and data; `operate` includes those reads and adds app actions; `manage`
+also permits project platform actions within box policy. Publish consent by
+deploying the app. A manifest wildcard `"*"` can only be `observe`. Root may add
+box-side consent independently; see the [access model](../PLUGIN_API.md#project-consent-and-box-policy-in-0131).
+<!-- VERIFY-AFTER-A4 -->
 
 Serve HTTP on `0.0.0.0:8000` as the assigned numeric UID. Do not require an entry
 in `/etc/passwd`. Read `BOXMUNGE_API_SOCKET` and `BOXMUNGE_UI_HOST` from the
@@ -133,6 +120,73 @@ Keep CSRF protection when adding a local save route. The gate's own forms use
 its browser-bound CSRF
 token; that token is not an app credential or an apid session proof.
 
+### Sign-out and local backend setup
+
+Use the gate's same-origin CSRF GET then logout POST, checking a 2xx response
+before navigating. The [complete sign-out contract](../PLUGIN_API.md#sign-out-of-the-current-browser)
+includes response bodies, cookie lifetime and token reuse. This ends the current
+browser session without a security flag. Ending other sessions requires the
+root security flag and a passkey on each use. <!-- VERIFY-AFTER-A4 -->
+
+Installed routed plugins receive the registered `BOXMUNGE_UI_HOST`. For a custom
+local server, explicitly configure its expected Host and loopback origin; do not
+assume the local gate sets that environment variable. The loopback gate's
+`--dashboard-origin` chooses where to return after its demonstration approval;
+it does not proxy your backend or forward installed proofs. Implement the
+bounded browser adapter above and test real gate proof forwarding separately.
+The existing controls fixture supplies proofs automatically; its successful
+requests do not prove missing, expired, reused or wrong-plugin proofs are refused.
+
+Controls inject a default `admin:` contract into unmapped fixture projects at
+startup. To retain a real contract, edit that fixture project's manifest before
+starting apid and map its actual project name with `--dev-app PROJECT=/absolute/socket`.
+To add a fixture project, put its ordinary project manifest in the fixture's
+`projects/<name>/manifest.yml` before startup, then map it. The current demo's
+operate scope is `shop`; the [local test guide](DEV_TESTING.md) describes that
+workaround. Schema-4 consent snapshots, strict proof forwarding, explicit
+security-view fixture opt-in and local logout are pending fixture integration;
+do not assume they work from schema parsing alone. <!-- VERIFY-AFTER-A4 -->
+
+### Bound app reads and render partial results
+
+Apid admits two concurrent app reads per plugin. Both a third read and project
+lock contention return HTTP 409 `busy`. Retry reads with bounded backoff and
+jitter without parsing the message; never automatically retry an action.
+Other tabs and background refreshes share the budget, so a two-worker queue
+still needs to handle refusals. Keep the queue itself bounded too:
+
+```javascript
+async function renderPanels(panels, loadRead, render, renderError) {
+  if (panels.length > 64) throw new Error("Too many panels in one refresh.");
+  let next = 0;
+  async function worker() {
+    while (next < panels.length) {
+      const panel = panels[next++];
+      try {
+        let value;
+        for (let attempt = 0; ; attempt++) {
+          try { value = await loadRead(panel); break; }
+          catch (error) {
+            if (error.code !== "busy" || attempt === 2) throw error;
+            await new Promise(resolve => setTimeout(resolve,
+              200 * 2 ** attempt + Math.random() * 100));
+          }
+        }
+        render(panel, value);
+      } catch (error) { renderError(panel, error.message); }
+    }
+  }
+  await Promise.all([worker(), worker()]);
+}
+```
+
+`loadRead` checks HTTP status and `ok`, parses `data.json` once, and raises an
+error with apid's `code`/message. Render each completed panel immediately and
+keep stale results visibly dated. Coalesce refreshes so queues do not overlap.
+Use bounded pages for histories: `max_bytes` counts HTTP payload bytes, and
+repeat the same schema-valid arguments on every cursor page. Changing filters
+starts a new read without the old cursor. See [paging and failure semantics](../PLUGIN_API.md#persistent-plugin-storage-and-paged-app-data).
+
 ### Calling project actions: available in 0.13
 
 Read `GET /v1/actions` for action names, parameter schemas, risk and effective
@@ -146,9 +200,9 @@ Disable backup buttons when `backup_available` is `false`.
 
 | Action family | Admission |
 |---|---|
-| Resume, backup, stage, unstage, re-scan | Operate grant on the project and a fresh session proof. |
-| Deploy, promote, rollback, signed restore, pause | Operate grant and a fresh passkey approval of the pinned plan. |
-| Declared app action | Operate grant; passkey by default, session only for declared `risk: low`. |
+| Backup and smoke checks | Manage consent and a fresh session proof. <!-- VERIFY-AFTER-A4 --> |
+| Deploy, rollback, signed restore, pause, resume | Manage consent and a fresh passkey approval of the pinned plan. <!-- VERIFY-AFTER-A4 --> |
+| Declared app action | Operate consent; passkey by default, session only for declared `risk: low`. <!-- VERIFY-AFTER-A4 --> |
 
 For a high-risk call:
 
@@ -183,6 +237,10 @@ SSH. Govern and platform powers, secrets and plugin management stay outside
 the plugin. See the API contract for the full release-plan restrictions.
 
 ### Signed requests into your own apps: available in 0.13
+
+Provision keys **before merging or deploying `admin:`**; deployment refuses an
+admin declaration without keys. Use the service's non-root numeric container UID
+and GID, never host IDs with a remap offset added.
 
 Add private admin endpoints to each ordinary app project. For example, merge
 this into a project manifest that already declares the `web` service:
@@ -311,12 +369,12 @@ backup button:
 ```
 
 The chosen project must declare `summary` returning `orders_today`. Its backup
-action also needs operate access, and `project.get` must report
+action also needs manage consent <!-- VERIFY-AFTER-A4 -->, and `project.get` must report
 `backup_available: true`. `backup_available` uses the same rule the action
 checks: a manifest with `backup: {type: none}` is unavailable unless the project
 is a plugin with a data volume. `backup_type` is the manifest label only.
 Disable the button when `backup_available` is `false`. The picker contains
-only granted projects. `@scope` is substituted in box source projects, app
+only projects available to that operation. `@scope` is substituted in box source projects, app
 sources/actions and platform `params.project` before permission checks. It is
 not substituted in titles, `ext`, literal app arguments or `live` event names.
 
@@ -324,7 +382,7 @@ Layouts are data. Titles render as text. No URLs, markup, CSS or scripts are
 allowed, including in metadata. Files are at most 256 KiB and contain at most
 64 panels; duplicate fields, unsafe links and positions outside the grid are
 refused. Unknown types and refused sources/actions show a broken panel with
-a remedy. A layout cannot widen a grant or choose an action's risk.
+a remedy. A layout cannot widen consent or choose an action's risk.
 
 The current renderer supports `health-strip`, `status-grid`, `timeline`, `table`,
 `feed`, `stat`, `heading`, `action` and `app-panels`. Each module registers
@@ -392,8 +450,9 @@ Use this checklist for an existing operations dashboard for a family of sites.
    `admin.actions`, and live notifications to `admin.events`. Move collectors
    and cross-site aggregation that need credentials into ordinary projects.
 2. **Create a separate plugin.** Give it its own manifest, image and UI host.
-   Build its frontend into that image. Start with observe grants while porting
-   reads, then request operate only for projects whose actions it will run.
+   Build its frontend into that image. Start with observe consent while porting
+   reads; use operate for app actions and manage for platform actions.
+   <!-- VERIFY-AFTER-A4 -->
 3. **Replace your login.** Remove the old login form and cookie middleware.
    Let Caddy and the gate admit browser requests. Forward each fresh proof
    only inside the backend call that consumes it. Keep gate approval navigation
@@ -406,13 +465,14 @@ Use this checklist for an existing operations dashboard for a family of sites.
    before an installed admin declaration exists. Then deploy the manifest with
    `admin:` to mount its private socket and public keys. The box must be remapped
    and outside upgrade health probation. Test signatures and durable replay.
-5. **Build the multi-project view.** With named-only grants, derive names from
-   the catalog's `project_tiers` or authorised per-project fleet snapshots,
-   then call `project.get` and `app.catalog` for each. `projects.list` accepts
-   no project parameter and needs an all-project default. Named-scope snapshots
-   do not provide box-wide health. Keep actions disabled on observe projects;
-   apid rechecks grants on every request. Use one fleet
-   stream for all authorised app events, rather than a stream per panel.
+5. **Build the multi-project view.** Use default `status.get` snapshots for
+   fleet visibility and targeted `project.get` for details. Consult each
+   operation's catalog coverage before app calls; general visibility does not
+   imply app exposure. Keep refused actions visibly disabled with their reason.
+   Apid checks current policy/consent again on every call. Use one fleet stream
+   for authorised app events. Durable deploy/release notifications are deferred;
+   five-second fleet snapshots and targeted details remain the current route.
+   <!-- VERIFY-AFTER-A4 -->
 6. **Develop and test locally.** Follow [local browser testing](DEV_TESTING.md)
    for the marked fixture API, loopback test gate and optional
    `--dev-app shop=/private/socket/path` mapping to a real local app. Plain
@@ -421,16 +481,17 @@ Use this checklist for an existing operations dashboard for a family of sites.
    `plugins.dev_server` CLI selects only the starter or badge. For your own
    assets and routes, adapt its adapter or supply your own loopback backend;
    it must preserve the same origin, proof and test-mode boundaries.
-7. **Exercise the failure paths.** Check out-of-grant projects, expired proofs,
+7. **Exercise the failure paths.** Check projects without consent, expired proofs,
    stale approvals, missing listeners, invalid JSON, pagination, app timeouts,
    stream gaps and reconnects. Test keyboard use, phone width, both colour
    modes, reduced motion and visible stale data. Run the SDK vectors. Qualify
    real passkey login and approvals separately on installed HTTPS hosts.
-8. **Publish and install.** Follow [publishing](PUBLISHING.md): publish an
-   explicit version, sign the exact image digest and record the publisher pin.
-   The operator installs it over SSH with the chosen host and grants. Keep
-   the publisher pin stable across versions. `/data` survives normal removal;
-   `--purge` explicitly removes the volume. Backups include plugin data.
+8. **Deliver and install.** Follow [source delivery](PUBLISHING.md#private-plugins-from-source)
+   for a private Git subtree or self-contained bundle. Root chooses the host on
+   first install, and the deploy user uses the registered source runner for
+   redeploy/status/rollback. Public signed images remain an alternative with a
+   stable publisher pin. `/data` survives normal removal; `--purge` removes it.
+   Backups include plugin data.
 
 Do not add `shareable` fields from early previews. Project-to-project reads
 are not part of the current admin declaration. A multi-project plugin reads
@@ -552,5 +613,5 @@ texture load failures alone do not raise the starter's theme banner.
 
 SSH layout retrieval commands, project-to-project reads and long-lived status-wall
 sessions are not part of this release. Their interfaces are not specified. Use
-Download for layouts, the plugin's existing project grants for reads and normal
+Download for layouts, the plugin's existing project consent for reads and normal
 interactive sessions.
