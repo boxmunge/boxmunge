@@ -329,8 +329,9 @@ class PluginManager:
                        f'heal scan alert: {result}; keeping the admitted image running. '
                        'Run boxmunge security scan; ship fixes with plugin-deploy.')
         else:
-            if new:
+            if new or previous is None:
                 admit(self.paths, name, image)
+            warning = None  # a clean scan admits an image with no record and clears the unknown-image notice
         try:
             scan_warning(self.paths, name, warning)
         except Exception as exc:

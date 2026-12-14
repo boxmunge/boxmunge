@@ -86,18 +86,28 @@ def test_list_json_includes_root_opt_ins(manager, paths, monkeypatch, capsys):
     assert entry['root_wildcard'] == 'manage' and entry['security_flag'] is True
 
 
-def test_unknown_admission_clear_scan_still_alerts_and_remove_forgets(manager, paths, monkeypatch):
-    from boxmunge.plugin_admission import admitted_image, forget
+def test_unknown_admission_clean_scan_admits_the_image_and_clears_the_notice(manager, paths, monkeypatch):
+    from boxmunge.plugin_admission import admitted_image, forget, warnings
     source_install(manager, monkeypatch)
     forget(paths, 'dashboard')
     problems = manager.heal(republish_ui=False)
-    assert any('admitted image unknown' in problem for problem in problems)
-    assert admitted_image(paths, 'dashboard') is None
-    # A fresh confirmed install establishes admission again.
-    source_install(manager, monkeypatch)
-    assert admitted_image(paths, 'dashboard') is not None
+    assert not any('admitted image unknown' in problem for problem in problems)
+    assert admitted_image(paths, 'dashboard') is not None and 'dashboard' not in warnings(paths)
+    assert not any('admitted image unknown' in problem for problem in manager.heal(republish_ui=False))
     monkeypatch.setattr(manager.backend, 'remove', lambda *a, **kw: None)
     manager.remove('dashboard')
+    assert admitted_image(paths, 'dashboard') is None
+
+
+def test_unknown_admission_failed_scan_alerts_and_does_not_admit(manager, paths, monkeypatch):
+    from boxmunge.plugin_admission import admitted_image, forget
+    source_install(manager, monkeypatch)
+    forget(paths, 'dashboard')
+    def refuse(*args):
+        raise ValueError('scanner offline')
+    monkeypatch.setattr('boxmunge.commands.quarantine_gate.scan_plugin_image', refuse)
+    problems = manager.heal(republish_ui=False)
+    assert any('admitted image unknown' in problem and 'scanner offline' in problem for problem in problems)
     assert admitted_image(paths, 'dashboard') is None
 
 
