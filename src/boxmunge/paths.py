@@ -211,6 +211,8 @@ class BoxPaths:
         self.container_update_lock = self.upgrade_root / "container-update.lock"
         # One Docker patch run at a time (docker_patch), and its record.
         self.docker_patch_lock = self.upgrade_root / "docker-patch.lock"
+        # One `backup-remote set` at a time, from its probe to its writes.
+        self.backup_remote_lock = self.upgrade_root / "backup-remote.lock"
         self.docker_patch_state = self.upgrade_root / "docker-patch.json"
         # Projects an upgrade apply could not regenerate (regen_pending).
         self.regen_pending = self.upgrade_root / "regen-pending.json"

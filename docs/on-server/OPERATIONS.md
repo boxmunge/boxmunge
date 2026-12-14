@@ -2029,7 +2029,45 @@ Backend notes: on S3 with versioning a delete leaves a noncurrent version, so th
 
 The copy runs with `--immutable`. A snapshot is written once, under a unique name, and never rewritten, so a remote object with the same name but different content is not a normal event: it means the remote copy differs from the local file. The sync refuses to overwrite it and fails, naming the object, with the usual failure alert and `backup-freshness` warning. Investigate before syncing again: compare the two copies, and check who has write access to the remote. Nothing in boxmunge rewrites an off-site object in place.
 
-`backup-sync` needs `backup_remote` in `boxmunge.yml` (for example `offsite:my-bucket/box1`, a path of this box's own). A named remote such as `offsite` is defined in `/opt/boxmunge/config/rclone/rclone.conf`, which `install.sh` creates empty (`root:deploy`, mode 0640). Edit it as root, for example:
+On a box with no `backup_remote` the nightly all-projects `backup-sync` prints `No remote backup configured; nothing to sync.` and exits 0: no failed unit, no alert, and `health` does not report it. Setting `backup_remote` is all it takes to start copying; a remote that is set but fails (bad name, unreachable, rejected credentials) still fails and alerts. `backup-sync <project>` with no remote is an error, since you asked for a copy.
+
+age and rclone run only inside the `boxmunge-system` container. If it is not running, `backup`, `backup-all`, `restore`, `test-restore` and `backup-sync` fail with an error rather than falling back to host tools. Start it with:
+
+```
+sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build
+```
+
+#### Setting up the remote
+
+`backup-sync` needs a remote: `backup_remote` in `boxmunge.yml` (a path of this box's own, such as `offsite:my-bucket/box1`), a section of that name in `/opt/boxmunge/config/rclone/rclone.conf`, and a retention setting. One command, as the supervisor account, sets all three, and proves the remote works first:
+
+```
+sudo boxmunge-server backup-remote set
+```
+
+It asks for the backend (`b2` or `s3`), the bucket, the key ID and the key (typed without echo), and for S3 the region. The path inside the bucket defaults to this box's `hostname`, and retention to `backup_remote_max_age: 35d`; answer `external` instead to have the bucket's own lifecycle rule expire snapshots (`backup_remote_lifecycle: external`). Before writing anything it runs rclone where `backup-sync` runs it, in the `boxmunge-system` container: it lists the bucket, then writes, reads back and deletes a small test file under the path. The candidate config goes to the container on stdin, into a 0600 file in the container's private `/tmp`, and is removed afterwards; the key is never on a command line.
+
+- **The check fails:** nothing is changed. The error says which step failed (listing, writing, reading back, deleting), what that most likely means (key rejected, bucket missing, remote unreachable) and rclone's own lines, with the key struck out.
+- **The check passes:** it writes the `[offsite]` section into `rclone.conf` and the keys into `boxmunge.yml`, each by an atomic rename that keeps the file's owner and mode (`rclone.conf` stays `root:deploy` 0640; a wider mode is narrowed to 0640). Other sections of `rclone.conf`, and the rest of `boxmunge.yml` with its comments, are kept as written. On B2 with a max age the section sets `hard_delete = true`, so expired snapshots are deleted rather than hidden. The change is logged (`log --component backup-remote`), without the key.
+- **A key that may not delete:** with a max age that fails the check, since the nightly expiry deletes. With `external` it is fine (an append-only key is a sound choice): the test file stays, and the command says where.
+- **Replacing a remote** (a different `backup_remote`, or an existing section of the same name) shows what is replaced and asks first; `--yes` skips the question. Snapshots already at the old path are not moved.
+
+For scripts, give every value as a flag and the key on stdin or in a file:
+
+```
+printf '%s\n' "$KEY" | sudo boxmunge-server backup-remote set --backend b2 \
+    --bucket my-bucket --key-id 005abc... --key-stdin --max-age 35d --yes
+```
+
+(`--key-file FILE` reads it from a file; `--path`, `--remote-name` (default `offsite`), `--lifecycle-external`, and for S3 `--region`, `--provider` (default `AWS`) and `--endpoint` are the other flags.) With no terminal, a value that is missing is refused, naming the flag.
+
+`backup-remote show` (also in the deploy shell) prints the remote, backend, bucket and path, the retention and the last all-projects sync: when it last succeeded, and a failure in progress with its cause. Keys show only their last four characters. Run as deploy it still shows everything but the backend and keys when it cannot read `rclone.conf`.
+
+The 03:00 `backup-sync` then copies the snapshots; run `backup-sync` in the deploy shell to copy them at once.
+
+#### Setting up off-site backup by hand
+
+For a backend `backup-remote set` does not offer, edit the files as root. Add the remote to `/opt/boxmunge/config/rclone/rclone.conf` (which `install.sh` creates empty, `root:deploy`, mode 0640), for example:
 
 ```ini
 [offsite]
@@ -2040,15 +2078,7 @@ secret_access_key = ...
 region = eu-west-1
 ```
 
-The directory is mounted read-only into the `boxmunge-system` container, so edits take effect on the next sync without a restart. Backends that rewrite their config to refresh OAuth tokens cannot save the refreshed token there; prefer static-key backends (S3, B2 and similar).
-
-On a box with no `backup_remote` the nightly all-projects `backup-sync` prints `No remote backup configured; nothing to sync.` and exits 0: no failed unit, no alert, and `health` does not report it. Setting `backup_remote` is all it takes to start copying; a remote that is set but fails (bad name, unreachable, rejected credentials) still fails and alerts. `backup-sync <project>` with no remote is an error, since you asked for a copy.
-
-age and rclone run only inside the `boxmunge-system` container. If it is not running, `backup`, `backup-all`, `restore`, `test-restore` and `backup-sync` fail with an error rather than falling back to host tools. Start it with:
-
-```
-sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build
-```
+Then set `backup_remote: offsite:<bucket>/<this box's path>` in `boxmunge.yml`, with `backup_remote_max_age` (for example `35d`) or `backup_remote_lifecycle: external`, and run `backup-sync` to check it. The directory is mounted read-only into the `boxmunge-system` container, so edits take effect on the next sync without a restart. Backends that rewrite their config to refresh OAuth tokens cannot save the refreshed token there; prefer static-key backends (S3, B2 and similar).
 
 ### Restoring
 

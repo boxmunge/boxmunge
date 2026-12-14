@@ -13,6 +13,7 @@ from boxmunge.commands.console import cmd_console
 from boxmunge.commands.backup_cmd import cmd_backup, cmd_backup_all
 from boxmunge.commands.backup_sync_cmd import cmd_backup_sync
 from boxmunge.commands.backup_key_cmd import cmd_backup_key, cmd_backup_key_ensure
+from boxmunge.commands.backup_remote_cmd import cmd_backup_remote
 from boxmunge.commands.caddy_status import cmd_caddy_status
 from boxmunge.commands.certs_cmd import cmd_certs
 from boxmunge.commands.check import cmd_check
@@ -107,6 +108,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "backup-all": cmd_backup_all,
     "backup-sync": cmd_backup_sync,
     "backup-key": cmd_backup_key,
+    "backup-remote": cmd_backup_remote,
     "restore": cmd_restore,
     "validate": cmd_validate,
     "caddy-status": cmd_caddy_status,

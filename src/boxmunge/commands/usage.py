@@ -310,6 +310,12 @@ show: the box's backup signing key (public), its fingerprint, the box ID and
 retired keys: the lines to keep in your recovery notes beside backup.key.
 rotate (root): a new signing key under the same box ID. The old key stays
 trusted at restore, unless --distrust-old (after a deploy compromise).""",
+    "backup-remote": """\
+Usage: boxmunge backup-remote show    (remote, retention, last sync; keys show 4 characters)
+       boxmunge backup-remote set [--backend b2|s3] [--bucket B] [--key-id ID] [--key-file F |
+           --key-stdin] [--path P] [--max-age 35d | --lifecycle-external] [--region R]
+           [--provider P] [--endpoint E] [--remote-name N] [--yes]   (root: sudo boxmunge-server)
+set asks for what no flag gives (the key without echo), probes the bucket, then writes both files.""",
     "_backup-key-ensure": """\
 Usage: boxmunge _backup-key-ensure
 

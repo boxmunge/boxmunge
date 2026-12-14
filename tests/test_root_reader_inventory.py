@@ -78,6 +78,8 @@ ELSEWHERE: dict[Site, str] = {
     ("release_txn.py", "_sha"): "test_release_record_reads.py",
     ("start_alerts.py", "record"): "test_root_state_reads.py (recorded over a link)",
     ("commands/caddy_status.py", "_sites"): "test_remaining_raw_reads.py",
+    ("commands/backup_remote_cmd.py", "_stat_and_text"): "test_commands/test_backup_remote.py (root's rclone.conf and boxmunge.yml, not deploy-writable; read the same way all the same)",
+    ("commands/backup_remote_show.py", "_backend"): "test_commands/test_backup_remote.py (rclone.conf, root:deploy 0640; unreadable is shown, not fatal)",
     ("commands/diff_cmd.py", "run_diff"): "test_remaining_raw_reads.py",
     ("commands/logs.py", "_show_boxmunge_logs"): "test_remaining_raw_reads.py",
     ("compose_up_steps.py", "sweep_live_scripts"): "test_remaining_raw_reads.py",
@@ -150,6 +152,7 @@ RAW_READS: dict[str, int] = {
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
     "commands/auto_update_cmd.py": 1, "commands/bundle_cmd.py": 1,
     "commands/doctor.py": 1, "commands/health_cmd.py": 1, "commands/help.py": 1,
+    "commands/backup_remote_cmd.py": 1,  # --key-file: the file the operator names, read as root at their word
     "config.py": 1, "cve/kev_http.py": 1,
     "dns_preflight.py": 1,  # caddy/Caddyfile is root's: deploy cannot write it
     # The Caddyfile (root:deploy 0750 caddy/, root's file) and CrowdSec's allowlist under /etc
