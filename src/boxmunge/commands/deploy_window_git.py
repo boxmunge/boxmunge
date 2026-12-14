@@ -160,8 +160,7 @@ def installed_leftovers(paths: BoxPaths, project_name: str,
 
 def leftover_refusal(what: str, command: str, repo: Path, leftovers: list[str],
                      retired: tuple[str, ...]) -> str:
-    """Why `what` is refused for `leftovers`, and the commands that list
-    and remove them, for the operator to run."""
+    """Why `what` is refused for `leftovers`, and how to review them."""
     dirs = [r for r in retired if any(r == "." or path_within(f, r) for f in leftovers)]
     if "." in dirs:
         dirs = ["."]
@@ -169,14 +168,17 @@ def leftover_refusal(what: str, command: str, repo: Path, leftovers: list[str],
     spec = " ".join(shlex.quote(f":(literal){d}") for d in dirs)
     more = f" and {len(leftovers) - _SHOWN} more" if len(leftovers) > _SHOWN else ""
     shown = ", ".join(f"repo/{f}" for f in leftovers[:_SHOWN]) + more
+    review = f"`{git} -ndx -- {spec}` lists the untracked and ignored files."
+    if "." not in dirs:
+        review += f" It lists what `{git} -fdx -- {spec}` would remove."
     return (f"{what} would run its pre_deploy hook with files its commit does not have "
             f"in checked repo/ paths: {shown}. Hook code paths and their ancestors are "
             f"checked regardless of earlier mounts. A checkout keeps untracked and "
-            f"ignored files, and boxmunge does not delete them. Review them, then move "
-            f"them out of repo/ or remove "
-            f"what does not belong; as the deploy user (git refuses, as root, a repository "
-            f"another user owns), `{git} -ndx -- {spec}` lists what `{git} -fdx -- {spec}` "
-            f"would remove. Then run '{command}' again.")
+            f"ignored files, and boxmunge does not delete them. These directories may "
+            f"hold data. Review the named files, then move them out of repo/ (data "
+            f"belongs under data/), or delete them by name. Run as the deploy user "
+            f"(git refuses, as root, a repository another user owns), {review} "
+            f"Then run '{command}' again.")
 
 
 def commit_refused(paths: BoxPaths, project_name: str, component: str,

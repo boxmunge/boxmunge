@@ -11,6 +11,7 @@ import pytest
 from boxmunge import docker_containers
 from boxmunge.commands import release_config
 from boxmunge.commands.deploy import run_deploy
+from boxmunge.commands.deploy_window_git import leftover_refusal
 from boxmunge.docker_containers import HeldBind
 from boxmunge.project_registry import add_project
 from boxmunge.release_txn import load_txn
@@ -23,6 +24,19 @@ from tests.txn_helpers import crash_at, docker_off, hook_manifest
 V1, V2 = "2026-10-16T090000000000", "2026-10-16T100000000000"
 HOOK = "tools/migrate.sh"
 SCRIPT = {HOOK: "#!/bin/sh\necho v2\n"}
+
+
+@pytest.mark.parametrize("checked", [(".",), ("lib", ".")])
+def test_whole_checkout_refusal_lists_files_and_preserves_data(tmp_path, checked) -> None:
+    repo = tmp_path / "repo"
+    message = leftover_refusal("Deploy", "prod-deploy myapp", repo,
+                               ["lib/extra.py", ".env", "uploads/photo.jpg"], checked)
+    assert "-fdx" not in message
+    assert f"git -C {repo} clean -ndx -- ':(literal).'" in message
+    assert "directories may hold data" in message
+    assert "move them out of repo/" in message
+    assert "data belongs under data/" in message
+    assert "delete them by name" in message
 
 
 @pytest.fixture(autouse=True)
@@ -223,7 +237,11 @@ def test_git_hook_checks_leftovers_after_an_intermediate_hookless_release(
         assert run_deploy("myapp", paths) == 1
     hook.assert_not_called()
     assert git("rev-parse", "HEAD", cwd=pdir / "repo") == before
-    assert f"repo/{leftover}" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"repo/{leftover}" in err
+    assert "-fdx" not in err
+    assert f"git -C {pdir / 'repo'} clean -ndx -- ':(literal).'" in err
+    assert "directories may hold data" in err
     target.unlink()
     with staging_docker_off(), \
             patch("boxmunge.commands.deploy_tree.run_pre_deploy_hook", return_value=0) as hook:

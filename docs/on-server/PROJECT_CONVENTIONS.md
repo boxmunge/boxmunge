@@ -131,10 +131,12 @@ them. An ancestor at the checkout root means the whole checkout is checked. A to
 also includes `repo/`; keep caches, environments, generated files and data outside that checkout.
 The check also covers directories the replaced release mounted read-write and the incoming one
 does not. Without a hook the host runs nothing from `repo/`. The message names the files;
-boxmunge never deletes them. Review them, then move them out of `repo/` or remove what does
-not belong, as the deploy user (git refuses, as root, a repository another user owns): `git -C
-<project>/repo clean -ndx -- ':(literal)<dir>'` lists what the same command with `-fdx` removes (the
-message gives it, quoted). Then run the command again.
+boxmunge never deletes them. These directories may hold data. Review the named files, then move
+them out of `repo/` (data belongs under `data/`), or delete them by name. As the deploy user
+(git refuses, as root, a repository another user owns), `git -C <project>/repo clean -ndx --
+':(literal)<dir>'` lists untracked and ignored files. When `<dir>` is `.`, this lists the whole
+checkout, including writable data directories and `.env`; the message gives only the listing
+command. Then run the deploy, promote or rollback command again.
 
 ---
 
