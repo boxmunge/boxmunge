@@ -20,7 +20,17 @@ def check_plugin_scan(paths):
     if not source:
         return HealthCheck('plugin-scan', 'ok', 'No source plugins installed.')
     details = []
+    from boxmunge.plugin_admission import warnings
+    try:
+        heal_warnings = warnings(paths)
+    except (OSError, ValueError) as exc:
+        details.append(f'Heal scan record unreadable ({exc}); run sudo boxmunge-server plugin heal')
+        heal_warnings = {}
     for name, entry in source.items():
+        warning = heal_warnings.get(name)
+        if warning:
+            details.append(warning['detail'])
+        prior_count = len(details)
         try:
             state = read_scan_state(paths.project_scan_state(name))
             if state is None:
@@ -38,8 +48,13 @@ def check_plugin_scan(paths):
                 details.append(f'{name}: installed image has no recorded scan')
             if cves:
                 details.append(f'{name}: not quarantined ({", ".join(cves)})')
+            if (warning and len(details) == prior_count
+                    and 'admitted image unknown' not in warning['detail']
+                    and stamp >= datetime.fromisoformat(warning['checked_at'])):
+                details.remove(warning['detail'])
         except (StateError, OSError, ValueError, TypeError, KeyError) as exc:
             details.append(f'{name}: scan record unreadable ({exc})')
-    return HealthCheck('plugin-scan', 'warn', runner.SCAN_NOTICE + ' ' +
-                       '; '.join(details or [', '.join(sorted(source)) + ': last scan clear']) +
+    if not details:
+        return HealthCheck('plugin-scan', 'ok', ', '.join(sorted(source)) + ': last scan clear and fresh.')
+    return HealthCheck('plugin-scan', 'warn', '; '.join(details) +
                        '. Remedy: boxmunge security scan; ship fixes with plugin-deploy.')

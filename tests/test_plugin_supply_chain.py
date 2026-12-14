@@ -20,6 +20,9 @@ CVE = 'CVE-2026-12345'
 
 @pytest.fixture
 def source_plugin(paths, monkeypatch):
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     from boxmunge.plugin_store import PluginStore
     store = PluginStore(paths, owner=os.getuid())
     store.write({'dashboard': {'revision': 'before', 'grant': {}, 'all': 'observe',

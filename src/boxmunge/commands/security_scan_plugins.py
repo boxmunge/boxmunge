@@ -13,8 +13,9 @@ from boxmunge.cve.scan_state import write_scan_state, ScanStateWriteError
 
 
 SCAN_NOTICE = ('Source plugin images and recorded bases are scanned; automatic plugin '
-               'quarantine is unavailable. Redeploy and rollback refuse quarantine-level '
-               'findings or incomplete scans. First installs are scanned by the next fleet scan.')
+               'quarantine is unavailable. Install, redeploy, rollback and heal of a new image '
+               'scan before start and refuse quarantine-level findings or incomplete scans. '
+               'Heal of an admitted image scans and alerts while keeping it running.')
 
 
 def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=None,

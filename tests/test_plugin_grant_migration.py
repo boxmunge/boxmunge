@@ -121,8 +121,10 @@ def test_rerun_same_revision_noop(paths, migration, monkeypatch):
     BoxConsent.remove(paths, '*', 'dashboard')
     RootFlags.set_security(paths, 'dashboard', False)
     before = (paths.config / 'plugin-access.yml').read_bytes()
-    monkeypatch.setattr(migration, 'publish', lambda *a: pytest.fail('republished completed migration'))
+    publications = []
+    monkeypatch.setattr(migration, 'publish', lambda p, name: publications.append(name))
     assert migration.migrate_grants(paths) == []
+    assert publications == ['blog', 'shop']
     assert (paths.config / 'plugin-access.yml').read_bytes() == before
     assert not RootFlags.load(paths).security
 
@@ -155,12 +157,12 @@ def test_publish_for_every_project_before_access_is_written(paths, migration, mo
     assert seen == ['blog', 'shop']
 
 
-def test_publish_failure_leaves_no_completion_marker(paths, migration, monkeypatch):
+def test_publish_failure_warns_and_commits_completion(paths, migration, monkeypatch):
     registration(paths, default='operate')
     monkeypatch.setattr(migration, 'publish', lambda *a: (_ for _ in ()).throw(ValueError('bad snapshot')))
-    with pytest.raises(ValueError, match='bad snapshot'):
-        migration.migrate_grants(paths)
-    assert not (paths.config / 'plugin-access.yml').exists()
+    lines = migration.migrate_grants(paths)
+    assert sum('consent snapshot skipped: ValueError: bad snapshot' in line for line in lines) == 2
+    assert (paths.state / 'plugin-access-migrated').exists()
 
 
 def test_empty_migration_creates_gate(paths, migration):
@@ -236,7 +238,7 @@ def test_later_registry_edits_do_not_replay_revoked_legacy_access(paths, migrati
     migration.migrate_grants(paths)
     BoxConsent.remove(paths, '*', 'dashboard')
     registration(paths, default='operate', security=True)
-    assert migration.migrate_grants(paths) == []
+    assert any('legacy grants changed since migration' in line for line in migration.migrate_grants(paths))
     assert not BoxConsent.load(paths).entries
     assert not RootFlags.load(paths).security
 
@@ -265,7 +267,7 @@ def test_real_publish_skips_only_undeployed_project_and_continues(paths, migrati
         (project / 'manifest.yml').write_text('plugins: {allow: {dashboard: manage}}')
     monkeypatch.setattr(migration, 'publish', publish)
     lines = migration.migrate_grants(paths)
-    assert 'blog: no active release; custom consent starts empty until its first deploy' in '\n'.join(lines)
+    assert 'WARNING: blog: consent snapshot skipped: FileNotFoundError:' in '\n'.join(lines)
     assert not (paths.config / 'plugin-consent/blog.json').exists()
     assert read_snapshot(paths, 'shop')[1].allow == {'dashboard': 'observe'}
     assert (paths.state / 'plugin-access-migrated').exists()
@@ -280,7 +282,7 @@ def test_real_publish_skips_project_when_deploy_directory_is_absent(paths, migra
     paths.deploy_state.rmdir()
     assert not paths.deploy_state.exists()
     lines = migration.migrate_grants(paths)
-    assert sum('no active release' in line for line in lines) == 2
+    assert sum('consent snapshot skipped: FileNotFoundError:' in line for line in lines) == 2
 
 
 def test_real_publish_skips_legacy_name_and_continues(paths, migration, monkeypatch):
@@ -296,7 +298,7 @@ def test_real_publish_skips_legacy_name_and_continues(paths, migration, monkeypa
 
 
 @pytest.mark.parametrize('broken', ['missing-manifest', 'missing-audit', 'bad-state', 'bad-consent'])
-def test_real_publish_unexpected_error_still_aborts(paths, migration, monkeypatch, broken):
+def test_real_publish_project_error_warns_without_aborting(paths, migration, monkeypatch, broken):
     from boxmunge.plugin_consent_snapshot import publish
     from tests.test_plugin_consent_snapshot import active
     project = active(paths)
@@ -310,15 +312,15 @@ def test_real_publish_unexpected_error_still_aborts(paths, migration, monkeypatc
     else:
         (project / 'manifest.yml').write_text('plugins: {allow: {"*": manage}}')
     monkeypatch.setattr(migration, 'publish', publish)
-    with pytest.raises((OSError, ValueError)):
-        migration.migrate_grants(paths)
-    assert not (paths.state / 'plugin-access-migrated').exists()
-    assert not (paths.config / 'plugin-access.yml').exists()
-    assert not RootFlags.load(paths).security
+    lines = migration.migrate_grants(paths)
+    assert any(line.startswith('WARNING: shop: consent snapshot skipped:') for line in lines)
+    assert (paths.state / 'plugin-access-migrated').exists()
+    assert (paths.config / 'plugin-access.yml').exists()
+    assert RootFlags.load(paths).security == {'dashboard'}
 
 
 @pytest.mark.parametrize('broken', ['malformed', 'symlink', 'fifo'])
-def test_completed_migration_does_not_read_later_bad_registrations(paths, migration, broken):
+def test_completed_migration_still_rejects_bad_registrations(paths, migration, broken):
     registration(paths, default='operate')
     migration.migrate_grants(paths)
     source = paths.config / 'plugins.yml'
@@ -329,7 +331,8 @@ def test_completed_migration_does_not_read_later_bad_registrations(paths, migrat
         source.symlink_to(paths.config / 'missing')
     else:
         os.mkfifo(source)
-    assert migration.migrate_grants(paths) == []
+    with pytest.raises((OSError, ValueError, StateError)):
+        migration.migrate_grants(paths)
 
 
 def test_completion_is_separate_atomic_owned_record(paths, migration, monkeypatch):

@@ -94,5 +94,5 @@ def test_registry_install_sets_auth_host_without_a_grant_prompt(box, monkeypatch
             "--auth-host", "auth.example.com"] + (["--yes"] if answer == "yes" else [])
     plugin_cmd.run(args, box)
     assert (box.config / "ui.json").exists()
-    assert PluginStore(box, owner=os.getuid()).entries()["dashboard"]["grant"] == {}
+    assert PluginStore(box, owner=os.getuid()).entries()["dashboard"]["grant"] == {"dashboard": "observe"}
     assert seen == {"auth_host": "auth.example.com"}

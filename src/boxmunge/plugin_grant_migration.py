@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """One-time conversion of legacy grants without rewriting registrations."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -11,13 +12,12 @@ from boxmunge import plugin_policy
 from boxmunge.fileutil import atomic_write_bytes, exclusive_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import open_dir_beneath
-from boxmunge.paths import InvalidProjectName, validate_project_name
 from boxmunge.plugin_access import BoxConsent, ConsentEntry, consent_lock
 from boxmunge.plugin_consent_snapshot import _read, publish
 from boxmunge.plugin_grant_map import registration
 from boxmunge.plugin_root_flags import RootFlags
 from boxmunge.plugin_store import PluginStore
-from boxmunge.project_registry import load_registered_projects, read_only_registry
+from boxmunge.project_registry import read_registry, read_only_registry
 
 MARKER = 'plugin-access-migrated'
 
@@ -45,6 +45,8 @@ def _plan(plugins, projects):
     entries, security, lines = {}, set(), []
     for name, plugin in sorted(plugins.items()):
         raw = plugin.registration()
+        if not _legacy_grant(name, raw, plugin.security_view):
+            continue
         registration(raw['grant'], raw.get('all'), role=(plugin.release or {}).get('role', 'ui'))
         if type(plugin.security_view) is not bool:
             raise ValueError(f'Invalid security_view for {name}.')
@@ -120,38 +122,44 @@ def _completion(paths):
         doc = yaml.safe_load(body.decode('utf-8'))
     except (yaml.YAMLError, UnicodeError, RecursionError) as exc:
         raise ValueError(f'{MARKER} could not be parsed as UTF-8 YAML.') from exc
-    if (not isinstance(doc, dict) or set(doc) != {'source_revision', 'notices'}
+    if (not isinstance(doc, dict) or not {'source_revision', 'notices'} <= set(doc)
+            or set(doc) - {'source_revision', 'notices', 'legacy_grants'}
             or not isinstance(doc['source_revision'], str)
             or not re.fullmatch(r'absent|sha256:[0-9a-f]{64}', doc['source_revision'])
             or not isinstance(doc['notices'], list)
             or any(not isinstance(line, str) for line in doc['notices'])):
         raise ValueError(f'Invalid {MARKER} completion record.')
+    projection = doc.get('legacy_grants', {})
+    if (not isinstance(projection, dict) or any(
+            not isinstance(name, str) or not isinstance(digest, str)
+            or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest)
+            for name, digest in projection.items())):
+        raise ValueError(f'Invalid {MARKER} legacy grant projection.')
     return doc
 
 
 def _publish_project(paths, project):
-    """Skip only an inadmissible legacy name or an absent deploy record."""
+    """A project's unavailable consent never blocks other projects or the upgrade."""
     try:
-        validate_project_name(project)
-    except InvalidProjectName as exc:
-        return f'WARNING: {project}: consent snapshot skipped: {exc}'
-    try:
-        directory = open_dir_beneath(paths.root, ['state', 'deploy'])
-    except FileNotFoundError:
-        directory = None
-    missing = directory is None
-    if directory is not None:
-        try:
-            try:
-                os.stat(project + '.json', dir_fd=directory, follow_symlinks=False)
-            except FileNotFoundError:
-                missing = True
-        finally:
-            os.close(directory)
-    if missing:
-        return f'{project}: no active release; custom consent starts empty until its first deploy'
-    publish(paths, project)
+        publish(paths, project)
+    except Exception as exc:
+        return f'WARNING: {project}: consent snapshot skipped: {type(exc).__name__}: {exc}'
     return None
+
+
+def _legacy_grant(name, raw, security):
+    """Self-only placeholders cannot name a project in the shared namespace."""
+    return bool(raw.get('all') or security or (raw['grant'] and raw['grant'] != {name: 'observe'}))
+
+
+def _projection(plugins):
+    result = {}
+    for name, plugin in sorted(plugins.items()):
+        raw = plugin.registration()
+        if _legacy_grant(name, raw, plugin.security_view):
+            body = json.dumps({**raw, 'security_view': plugin.security_view}, sort_keys=True, separators=(',', ':')).encode()
+            result[name] = 'sha256:' + hashlib.sha256(body).hexdigest()
+    return result
 
 
 def migration_notices(paths):
@@ -170,20 +178,36 @@ def migrate_grants(paths) -> list[str]:
     if os.geteuid() != plugin_policy.OWNER:
         raise PermissionError('Plugin grant migration needs root.')
     with exclusive_lock(paths.config / 'plugins.lock'):
-        if _completion(paths) is not None:
-            return []
+        completed = _completion(paths)
         revision, plugins = _source(paths)
-        doc = plugin_policy._read_document(paths, 'plugin-access.yml')
-        if doc is not None:
-            BoxConsent._from_document(doc)
         with read_only_registry():
-            projects = load_registered_projects(paths) - plugins.keys()
-        entries, security, lines = _plan(plugins, projects)
+            registry = read_registry(paths)
+            projects = registry.names - plugins.keys()
+        lines = [f'WARNING: {name.strip()}: consent snapshot skipped: {reason}'
+                 for name, reason in zip(registry.unparsed, registry.problems)]
         for project in sorted(projects):
             notice = _publish_project(paths, project)
             if notice:
                 lines.append(notice)
-        marker_body = yaml.safe_dump({'source_revision': revision, 'notices': lines}, sort_keys=True).encode()
+        projection = _projection(plugins)
+        if completed is not None:
+            previous = completed.get('legacy_grants')
+            if previous is None:
+                lines.append('WARNING: legacy grant projection was not recorded by the earlier migration; '
+                             'inspect plugin access show. Legacy grants are not re-migrated.')
+            else:
+                for name in sorted(previous.keys() | projection.keys()):
+                    if previous.get(name) != projection.get(name):
+                        lines.append(f'WARNING: {name}: legacy grants changed since migration; '
+                                     'not re-migrated. Inspect plugin access show and add explicit consent if intended.')
+            return lines
+        doc = plugin_policy._read_document(paths, 'plugin-access.yml')
+        if doc is not None:
+            BoxConsent._from_document(doc)
+        entries, security, planned = _plan(plugins, projects)
+        lines = planned + lines
+        marker_body = yaml.safe_dump({'source_revision': revision, 'legacy_grants': projection,
+                                     'notices': lines}, sort_keys=True).encode()
         if len(marker_body) > plugin_policy.MAX_BYTES:
             raise ValueError('Plugin migration notices exceed 64 KiB; access was not enabled.')
         for plugin in sorted(security):

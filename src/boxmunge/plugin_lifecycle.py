@@ -122,7 +122,7 @@ class PluginManager:
                 from boxmunge.plugin_storage import DEFAULT_LIMIT, limit
                 data_limit_bytes = limit(data_limit_bytes if data_limit_bytes is not None else
                                          (previous or {}).get("data_limit_bytes", DEFAULT_LIMIT))
-                granted = {key: previous[key] for key in ("grant", "all") if key in previous} if previous else {"grant": {}}
+                granted = {key: previous[key] for key in ("grant", "all") if key in previous} if previous else {"grant": {name: "observe"}}
                 security_view = (previous or {}).get("security_view", False)
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
                 if source_kind:
@@ -135,7 +135,10 @@ class PluginManager:
                 require_plugin_names(self.paths, name, installed_plugins=entries)
                 self.backend.preflight(ui_host)
                 BoxConsent.create_empty(self.paths)
-                existing_consent_notice(self.paths, name)
+                if previous is None:
+                    existing_consent_notice(self.paths, name)
+                if source_kind:
+                    print("Downgrade: remove source plugins before rolling back to 0.13.0.")
                 if before_changes is not None:
                     before_changes()
                     set_up = True
@@ -161,6 +164,9 @@ class PluginManager:
                         from boxmunge.commands.quarantine_gate import scan_plugin_image
                         scan_plugin_image(self.paths, name, entry['release']['image_id'])
                     self.backend.activate(name, entry, entries)
+                    if source_kind:
+                        from boxmunge.plugin_admission import admit
+                        admit(self.paths, name, entry['release']['image_id'])
                     entry["phase"] = "active"
                     self.store.write(entries)
                     self.backend.refresh(name, entry)
@@ -233,6 +239,9 @@ class PluginManager:
                     self.store.write(entries)
                     from boxmunge.plugin_removal import clear
                     clear(self.paths, name)
+                    if source:
+                        from boxmunge.plugin_admission import forget
+                        forget(self.paths, name)
             except BaseException:
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "failed", metadata)
                 raise
@@ -273,8 +282,7 @@ class PluginManager:
                             "plugin": {"name": name, "api": ">=1.0,<2.0", "role": entry["release"]["role"],
                             "routes": {"host": "ui"}}})
                         if entry['release'].get('kind') == 'source':
-                            from boxmunge.commands.quarantine_gate import scan_plugin_image
-                            scan_plugin_image(self.paths, name, entry['release']['image_id'])
+                            self._heal_scan(name, entry, problems)
                         self.backend.activate(name, entry, routing)
                         rendered = True
                     outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "succeeded", metadata)
@@ -302,9 +310,50 @@ class PluginManager:
                 report(self.paths, problems)
         return problems
 
+    def _heal_scan(self, name, entry, problems):
+        from boxmunge.commands.quarantine_gate import scan_plugin_image
+        from boxmunge.plugin_admission import admit, admitted_image, scan_warning
+        image = entry['release']['image_id']
+        previous = admitted_image(self.paths, name)
+        new = previous is not None and previous != image
+        warning = (f'Plugin {name}: admitted image unknown; keeping the registered image running. '
+                   'Run boxmunge security scan; ship fixes with plugin-deploy.' if previous is None else None)
+        try:
+            scan_plugin_image(self.paths, name, image)
+        except Exception as exc:
+            result = f'{type(exc).__name__}: {exc}'
+            if new:
+                raise ValueError(f'new image scan refused: {result}. Run boxmunge security scan; '
+                                 'ship a fixed image with plugin-deploy, then retry plugin heal') from exc
+            warning = (f'Plugin {name}: {"admitted image unknown; " if previous is None else ""}'
+                       f'heal scan alert: {result}; keeping the admitted image running. '
+                       'Run boxmunge security scan; ship fixes with plugin-deploy.')
+        else:
+            if new:
+                admit(self.paths, name, image)
+        try:
+            scan_warning(self.paths, name, warning)
+        except Exception as exc:
+            problems.append(f'Plugin {name}: heal scan report could not be saved: {exc}. '
+                            'Run sudo boxmunge-server plugin heal to retry reporting.')
+        if warning:
+            problems.append(warning)
+            try:
+                self.audit.append(audit_record('operator:supervisor', 'plugin.heal.scan', 'failed',
+                                               params={'plugin': name, 'image': image, 'reason': warning}))
+            except Exception as exc:
+                problems.append(f'Plugin {name}: heal scan alert could not be logged: {exc}. '
+                                'Run sudo boxmunge-server plugin heal to retry reporting.')
+
 
 def redeploy_event(paths, request, uid, status, reason='', revision=None):
     """Record request ownership and source revision at every runner outcome."""
+    if status in {'swapped', 'rolled_back'}:
+        from boxmunge import plugin_policy
+        from boxmunge.plugin_admission import admit
+        name = request['plugin']
+        entry = PluginStore(paths, owner=plugin_policy.OWNER).entries()[name]
+        admit(paths, name, entry['release']['image_id'])
     AuditLog(paths.audit_log, create=False).append(audit_record(
         f"uid:{uid}", "plugin.redeploy." + status,
         status if status in ("accepted", "refused", "failed") else "succeeded", params={

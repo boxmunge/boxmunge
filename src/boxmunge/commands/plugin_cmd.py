@@ -35,9 +35,22 @@ def run(args, paths):
     if sub == "list":
         parsed = parse_args("plugin", args[1:], flags={"--json"})
         records = PluginStore(paths).entries()
-        print(json.dumps(records, indent=2) if parsed.has("--json") else
-              "\n".join(f"{name}  {entry['phase']}  {entry['host']}" for name, entry in records.items())
-              or "No plugins installed.")
+        from boxmunge.plugin_access import BoxConsent
+        from boxmunge.plugin_root_flags import RootFlags
+        box = BoxConsent.load(paths) if records else BoxConsent.of()
+        flags = RootFlags.load(paths)
+        if parsed.has('--json'):
+            print(json.dumps({name: {**entry,
+                'root_wildcard': box.entries['*'][name].tier if name in box.entries.get('*', {}) else None,
+                'security_flag': name in flags.security} for name, entry in records.items()}, indent=2))
+        else:
+            for name, entry in records.items():
+                wildcard = box.entries.get('*', {}).get(name)
+                print(f"{name}  {entry['phase']}  {entry['host']}  "
+                      f"root *: {wildcard.tier if wildcard else 'none'}  "
+                      f"security: {'on' if name in flags.security else 'off'}")
+            if not records:
+                print('No plugins installed.')
         return
     if sub == "access":
         from boxmunge.commands.plugin_access_cmd import run as access

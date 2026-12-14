@@ -6,10 +6,11 @@ from boxmunge import plugin_policy, plugin_store
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import validate_project_name, validate_storage_project_name
 from boxmunge.plugin_access import BoxConsent, ConsentEntry, check_project
-from boxmunge.plugin_consent_snapshot import read_snapshot, snapshot_projects, SnapshotUnavailable
+from boxmunge.plugin_consent_snapshot import current_snapshot, snapshot_projects, SnapshotUnavailable
 from boxmunge.plugin_grant_migration import migration_notices
 from boxmunge.plugin_root_flags import RootFlags
 from boxmunge.project_registry import load_registered_projects, read_only_registry
+from boxmunge.project_inventory import _records_a_deploy
 
 SECURITY_SCOPE = ('The security flag covers all /v1/security/* views, supply_chain.summary and '
                   'supply_chain.project, and ending other sessions. Every use needs a passkey.')
@@ -20,30 +21,60 @@ def _show(paths, plugin):
         projects = load_registered_projects(paths)
     def scope(project):
         return project + (' [unregistered project]' if project != '*' and project not in projects else '')
-    box, flags = BoxConsent.load(paths), RootFlags.load(paths)
+    box, flags, policy = BoxConsent.load(paths), RootFlags.load(paths), plugin_policy.BoxPolicy.load(paths)
+    installed = plugin_store.installed(paths)
+    def identity(name):
+        return name + (' [not installed]' if name not in installed else '')
+    disabled = []
+    for field in ('app_data', 'app_action', 'platform_reads', 'platform_actions', 'sensitive_reads', 'security_views'):
+        value, default = getattr(policy, field), getattr(plugin_policy.BoxPolicy(), field)
+        if not value:
+            disabled.append(field)
+        elif isinstance(value, frozenset) and value != default:
+            disabled.append(field + ' (' + ', '.join(sorted(default - value)) + ')')
+    print('Box policy: disabled classes/operations: ' + (', '.join(disabled) or 'none') + '.')
+    def capped(tier):
+        classes = [name for name, enabled in (
+            ('app_data', policy.app_data),
+            ('app_action', tier in {'operate', 'manage'} and policy.app_action),
+            ('platform_actions', tier == 'manage' and policy.platform_actions)) if enabled]
+        effective = ('manage' if 'platform_actions' in classes else 'operate' if 'app_action' in classes
+                     else 'observe' if 'app_data' in classes else 'none')
+        return f'{effective} (capped from {tier}; enabled: {", ".join(classes) or "none"})' if disabled else tier
     for project, values in sorted(box.entries.items()):
         for name, entry in sorted(values.items()):
             if plugin is None or plugin == name:
-                print(f'Box: {name} / {scope(project)}: {entry.tier}; origin: {entry.origin}')
-    for project in snapshot_projects(paths):
+                print(f'Box: {identity(name)} / {scope(project)}: {capped(entry.tier)}; origin: {entry.origin}')
+    try:
+        snapshots = snapshot_projects(paths)
+    except SnapshotUnavailable as exc:
+        print(f'WARNING: {exc}')
+        snapshots = []
+    for project in sorted(set(snapshots) | (projects - installed.keys())):
+        if project not in snapshots and not _records_a_deploy(paths.project_deploy_state(project)):
+            print(f'Project: {scope(project)}: not deployed yet.')
+            continue
         try:
-            _, consent = read_snapshot(paths, project)
+            _, consent = current_snapshot(paths, project)
         except SnapshotUnavailable as exc:
-            print(f'WARNING: {exc}')
+            print(f'Project: {scope(project)}: STALE: not applied; run '
+                  f'`{paths.bin / "boxmunge-consent-snapshot"} publish {project}`. {exc}')
             continue
         for name, tier in sorted(consent.allow.items()):
             if plugin is None or name == plugin:
-                print(f'Project: {name} / {scope(project)}: {tier}; origin: published project plugins: block')
+                print(f'Project: {identity(name)} / {scope(project)}: {capped(tier)}; origin: published project plugins: block')
         if consent.wildcard:
-            print(f'Project: * / {scope(project)}: {consent.wildcard}; origin: published project plugins: block; '
+            print(f'Project: * / {scope(project)}: {capped(consent.wildcard)}; origin: published project plugins: block; '
                   'covers later-installed plugins')
     for project, values in sorted(flags.sensitive.items()):
         for name, reads in sorted(values.items()):
             if plugin is None or plugin == name:
-                print(f'Root sensitive reads: {name} / {scope(project)}: {", ".join(sorted(reads))}; origin: root flag')
+                enabled = reads & policy.sensitive_reads
+                print(f'Root sensitive reads: {identity(name)} / {scope(project)}: {", ".join(sorted(enabled)) or "none (capped by box policy)"}; origin: root flag')
     for name in sorted(flags.security):
         if plugin is None or plugin == name:
-            print(f'Root security flag: {name}: on; origin: root flag. {SECURITY_SCOPE}')
+            print(f'Root security flag: {identity(name)}: on; origin: root flag; '
+                  f'policy permits: {", ".join(sorted(policy.security_views)) or "none"}. {SECURITY_SCOPE}')
     for notice in migration_notices(paths):
         print(notice)
     print('Levels: observe reads app data; operate also runs app actions; manage also runs project platform actions. '
@@ -100,6 +131,8 @@ def run(args, paths):
         parsed = parse_args('plugin', tail[1:], min_positional=1, max_positional=1, options={'--read', '--project'})
         plugin, project, read = parsed.positional[0], parsed.get('--project'), parsed.get('--read')
         validate_project_name(plugin)
+        if project is None or read is None:
+            usage_error('plugin', 'Sensitive access needs --project NAME and --read logs|security.')
         validate_storage_project_name(project)
         if read not in {'logs', 'security'}:
             usage_error('plugin', 'Sensitive --read must be logs or security.')

@@ -93,12 +93,12 @@ def test_schema4_install_update_heal_remove_without_grant(manager, monkeypatch):
     del manifest["plugin"]["grant"]
     monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
     first = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
-    assert first["grant"] == {} and "all" not in first
-    assert manager.store.entries()["dashboard"]["grant"] == {}
-    assert manager.store.entries()["dashboard"]["grant"] == {}
+    assert first["grant"] == {"dashboard": "observe"} and "all" not in first
+    assert manager.store.entries()["dashboard"]["grant"] == {"dashboard": "observe"}
+    assert manager.store.entries()["dashboard"]["grant"] == {"dashboard": "observe"}
     assert "all" not in manager.store.entries()["dashboard"]
     second = install(manager, confirm_operate=False)
-    assert second["uid"] == first["uid"] and second["grant"] == {}
+    assert second["uid"] == first["uid"] and second["grant"] == {"dashboard": "observe"}
     assert "all" not in second
     assert manager.heal() == []
     manager.remove("dashboard")
@@ -110,13 +110,13 @@ def test_checked_in_starter_installs_without_access_prompt(manager, monkeypatch)
     manifest = yaml.safe_load(path.read_text())
     monkeypatch.setattr(manager.backend, "artifact", lambda *a: {"image": IMAGE, "manifest": manifest})
     result = install(manager, confirm_operate=False, confirm=lambda _: pytest.fail("unexpected access prompt"))
-    assert result["grant"] == {} and result["phase"] == "active"
+    assert result["grant"] == {result["name"]: "observe"} and result["phase"] == "active"
     assert "all" not in result
 
 
 def test_schema3_install_prints_access_model_notice_once(manager, capsys):
     installed = install(manager, confirm_operate=False, confirm=lambda *a: pytest.fail("grant prompt"))
-    assert installed["grant"] == {}
+    assert installed["grant"] == {"dashboard": "observe"}
     output = capsys.readouterr().out
     assert output.count("plugin.grant is ignored for access") == 1
     assert "Legacy registration" not in output
@@ -125,7 +125,7 @@ def test_schema3_install_prints_access_model_notice_once(manager, capsys):
 def test_install_remove_and_heal(manager):
     result = install(manager)
     assert result["uid"] == 62000 and result["phase"] == "active"
-    assert manager.store.entries()["dashboard"]["grant"] == {}
+    assert manager.store.entries()["dashboard"]["grant"] == {"dashboard": "observe"}
     manager.heal()
     manager.remove("dashboard")
     assert not manager.store.entries()
@@ -149,7 +149,7 @@ def test_schema4_install_has_empty_request(manager):
     manager.backend.schema = 4
     manager.backend.block.pop("grant")
     installed = install(manager, confirm_operate=False, confirm=lambda *a: pytest.fail("grant prompt"))
-    assert installed["grant"] == {} and "all" not in installed
+    assert installed["grant"] == {"dashboard": "observe"} and "all" not in installed
 
 
 def test_registered_namespace_project_cannot_be_installed_as_a_plugin(manager, paths, monkeypatch):
@@ -273,7 +273,7 @@ def test_unreadable_probation_does_not_allow_plugin_activation(manager, paths, t
 def test_all_operate_in_legacy_manifest_needs_no_grant_confirmation(manager, capsys):
     manager.backend.block["grant"] = {"operate": "all"}
     result = install(manager, confirm_operate=False, confirm=lambda *a: pytest.fail("grant prompt"))
-    assert result["grant"] == {} and "all" not in result
+    assert result["grant"] == {"dashboard": "observe"} and "all" not in result
     assert "all other projects" not in capsys.readouterr().out
 
 
@@ -595,7 +595,7 @@ def test_source_scan_precedes_activation_and_refusal_stops_it(manager, monkeypat
         manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
     assert scans == [('dashboard', SOURCE_IMAGE)]
     calls = manager.backend.calls
-    if refuse:
+    if refuse and operation == 'install':
         assert 'activate' not in calls
     else:
         assert calls.index('scan') + 1 == calls.index('activate')

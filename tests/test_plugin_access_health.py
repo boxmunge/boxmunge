@@ -45,8 +45,8 @@ def test_missing_snapshot_fails_closed_with_health_warning(paths):
     BoxConsent.create_empty(paths)
     (paths.state / "projects.txt").write_text("shop\n")
     check = health(paths)
-    assert check.status == "warn"
-    assert "shop.json" in check.detail
+    assert check.status == "ok"
+    assert "not deployed yet" in check.detail
 
 
 def test_unreadable_snapshot_warns(paths):

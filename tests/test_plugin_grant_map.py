@@ -175,7 +175,7 @@ def test_legacy_manifest_grant_cannot_change_live_consent(manager):
     BoxConsent.add(manager.paths, "myapp", "dashboard", "observe", "root")
     manager.backend.block["grant"] = {"operate": ["myapp"], "observe": "all"}
     first = install(manager)
-    assert first["grant"] == {} and "all" not in first
+    assert first["grant"] == {"dashboard": "observe"} and "all" not in first
     before = (manager.paths.config / "plugin-access.yml").read_bytes()
     manager.backend.block["grant"] = {"operate": "all"}
     install(manager)

@@ -336,7 +336,7 @@ def test_checked_in_schema4_starter_enables_without_access_question(box, publish
     monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **k: pytest.fail("unexpected access question"))
     ui_cmd.run(["enable", HOST], box)
     entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
-    assert entry["phase"] == "active" and entry["grant"] == {}
+    assert entry["phase"] == "active" and entry["grant"] == {"dashboard": "observe"}
     assert "all" not in entry
     from boxmunge.plugin_access import BoxConsent
     assert BoxConsent.load(box).entries == {}
@@ -560,7 +560,7 @@ def test_schema4_starter_needs_no_access_question(box, published, monkeypatch, t
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: terminal))
     monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **kw: pytest.fail("unexpected access prompt"))
     ui_cmd.run(["enable", HOST], box)
-    assert PluginStore(box, owner=os.getuid()).entries()["dashboard"]["grant"] == {}
+    assert PluginStore(box, owner=os.getuid()).entries()["dashboard"]["grant"] == {"dashboard": "observe"}
     from boxmunge.plugin_access import BoxConsent
     assert BoxConsent.load(box).entries == {}
 
@@ -596,7 +596,7 @@ def test_starter_needs_no_confirmation_and_prints_access_hint(
                         lambda *a, **kw: pytest.fail("observe-only install must not prompt"))
     ui_cmd.run(["enable", HOST], box)
     entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
-    assert entry["grant"] == {}
+    assert entry["grant"] == {"dashboard": "observe"}
     assert "all" not in entry
     hint = "Access comes from box policy and each project's `plugins:` block."
     assert hint in capsys.readouterr().out
