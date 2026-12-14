@@ -125,6 +125,8 @@ window.BM = (() => {
   async function read(panel, context, api) {
     const source = panel.source;
     if (!source) return null;
+    // app-panels reads its own catalog and explains a refusal beside the platform-actions card; a pre-read here would replace both.
+    if (panel.type === "app-panels" && source.project) return null;
     if (source.app) {
       const path = "/api/app-data?" + new URLSearchParams({project: source.app, name: source.data});
       const value = await api(path);

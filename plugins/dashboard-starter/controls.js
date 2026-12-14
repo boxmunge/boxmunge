@@ -221,7 +221,7 @@
     const block = node("section");
     block.append(node("p", "Reading the project's declared admin endpoints…"));
     parent.append(block);
-    const platformBlock = node("section"); parent.prepend(platformBlock);
+    const platformBlock = node("section"); platformBlock.className = "bm-platform"; parent.prepend(platformBlock);
     try {
       // Reads work without controls; only actions need the control configuration.
       const unavailable = await configuration().then(() => null, error => error.message);
