@@ -87,6 +87,7 @@ def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> None:
     or live scan-state write can authorize another image.
     """
     from boxmunge.commands.security_scan_plugins import PluginScanIncomplete, scan_plugin_locked
+    from boxmunge.cve.scan_state import ScanStateWriteError, write_scan_state
     try:
         refresh_db(strict=True)
         scan = scan_plugin_locked(paths, plugin, image_id=image_id, kev=load_kev(paths),
@@ -101,6 +102,13 @@ def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> None:
     if not scan.complete:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan; refusing image change: "
                                    + "; ".join([*scan.incomplete_reasons(), *scan.warnings]))
+    # A clean, complete pre-start scan is recorded as the fleet scan records it,
+    # so health has a scan for the image about to run. It never authorizes a start.
+    try:
+        write_scan_state(paths.project_scan_state(plugin), decisions=scan.decisions,
+                         unscanned=(), basis=scan.basis)
+    except ScanStateWriteError as exc:
+        raise PluginScanIncomplete(f"Plugin {plugin}: scan was clean but could not be recorded: {exc}") from exc
 
 
 @dataclass(frozen=True)
