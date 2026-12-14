@@ -17,7 +17,7 @@ from boxmunge.api.root_requests import RootRequests
 from boxmunge.api.sessions import make_proof
 from boxmunge.health_checks.appearance import check_appearance
 from tests.api.test_appearance import observe_only, shared
-from tests.api.test_theme_delivery import installed, system
+from tests.api.test_theme_delivery import installed as installed, system as system
 from tests.userns_helpers import S, ready_box
 
 
@@ -123,11 +123,107 @@ def test_doctor_output_reports_same_size_damage(paths, installed, capsys):
     assert 'sha256' in record['detail'] and 'reinstall' in record['detail']
 
 
-def test_shared_lock_does_not_change_legacy_private_mode(paths, installed, readonly_store):
+def test_root_reader_opens_existing_private_lock_readonly(paths, installed, readonly_store, monkeypatch):
     lock = paths.root / 'ui/.themes.lock'
     lock.chmod(0o600)
+    opened = []
+    real_open = os.open
+
+    def track_open(name, flags, *args, **kwargs):
+        if name == '.themes.lock':
+            opened.append(flags)
+        return real_open(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, 'open', track_open)
     assert 'error' not in theme_store.listing(paths)[0]
+    assert len(opened) == 1
+    assert opened[0] & os.O_ACCMODE == os.O_RDONLY
+    assert not opened[0] & os.O_CREAT
     assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize('read', ['listing', 'asset', 'selection', 'health', 'cli'])
+def test_nonroot_reader_never_opens_lock(paths, installed, monkeypatch, read, capsys):
+    real_open = os.open
+    if read == 'health':
+        monkeypatch.setattr(appearance, 'stored', lambda _: {'theme': 'custom-theme', 'mode': 'dark'})
+    monkeypatch.setattr(os, 'geteuid', lambda: theme_store.OWNER + 1)
+
+    def forbid_lock(name, flags, *args, **kwargs):
+        if name == '.themes.lock':
+            pytest.fail('non-root reader opened the private themes lock')
+        return real_open(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, 'open', forbid_lock)
+    if read == 'listing':
+        assert 'error' not in theme_store.listing(paths)[0]
+    elif read == 'asset':
+        assert theme_store.read_asset(paths, 'custom-theme', 'tokens.css')[0] == (installed / 'tokens.css').read_bytes()
+    elif read == 'selection':
+        with theme_store.locked(paths) as parent:
+            assert theme_store.valid_installed(parent, 'custom-theme')['id'] == 'custom-theme'
+    elif read == 'health':
+        assert check_appearance(paths).status == 'ok'
+    else:
+        from boxmunge.commands.ui_theme import run_theme
+        run_theme(['list'], paths)
+        assert 'custom-theme  Custom theme' in capsys.readouterr().out
+
+
+def test_second_listing_reuses_unchanged_asset_digests(paths, installed, monkeypatch):
+    hashed = []
+    real_sha256 = theme_store.hashlib.sha256
+
+    def track_hash(data):
+        hashed.append(data)
+        return real_sha256(data)
+
+    monkeypatch.setattr(theme_store.hashlib, 'sha256', track_hash)
+    records = theme_store.listing(paths)
+    assert 'error' not in records[0]
+    assert len(hashed) == len(records[0]['assets'])
+    hashed.clear()
+    assert theme_store.listing(paths) == records
+    assert hashed == []
+
+
+@pytest.mark.parametrize('change', ['mtime', 'inode'])
+def test_listing_detects_same_size_damage_after_caching(paths, installed, change):
+    assert 'error' not in theme_store.listing(paths)[0]
+    target = installed / 'tokens.css'
+    before = target.stat()
+    data = b'x' * before.st_size
+    if change == 'mtime':
+        target.write_bytes(data)
+        os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+        assert target.stat().st_ino == before.st_ino
+    else:
+        replacement = installed / 'replacement.css'
+        replacement.write_bytes(data)
+        os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+        replacement.replace(target)
+        assert target.stat().st_ino != before.st_ino
+        assert target.stat().st_mtime_ns == before.st_mtime_ns
+    assert 'sha256' in theme_store.listing(paths)[0]['error']
+
+
+def test_cached_digest_still_checks_current_index(paths, installed):
+    assert 'error' not in theme_store.listing(paths)[0]
+    index_path = installed / 'index.json'
+    index = json.loads(index_path.read_text())
+    index['assets']['tokens.css']['sha256'] = '0' * 64
+    index_path.write_text(json.dumps(index))
+    assert 'sha256' in theme_store.listing(paths)[0]['error']
+
+
+def test_asset_delivery_verifies_bytes_after_cached_listing(paths, installed):
+    assert 'error' not in theme_store.listing(paths)[0]
+    target = installed / 'tokens.css'
+    before = target.stat()
+    target.write_bytes(b'x' * before.st_size)
+    os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(ValueError, match='sha256'):
+        theme_store.read_asset(paths, 'custom-theme', 'tokens.css')
 
 
 @pytest.mark.parametrize('damage', ['writable', 'symlink', 'hardlink', 'fifo'])

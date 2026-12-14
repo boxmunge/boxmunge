@@ -212,7 +212,7 @@ def installed_theme(paths, identity):
     dest.mkdir(parents=True, mode=0o755)
     lock = paths.root / 'ui/.themes.lock'
     lock.touch(exist_ok=True)
-    lock.chmod(0o644)
+    lock.chmod(0o600)
     index = dict(format="boxmunge.theme-index/1", id=identity,
                  name="Custom theme", version="1.2.3", licence="MIT", assets={
                      name: {"size": 0, "sha256": hashlib.sha256(b"").hexdigest()}
@@ -406,14 +406,17 @@ def test_list_permission_denial_explains_deploy_access(paths, monkeypatch, capsy
     assert 'Errno' not in detail
 
 
-def test_install_creates_readable_lock_under_private_umask(tmp_path, paths):
+@pytest.mark.parametrize('mask', [0o022, 0o077])
+def test_install_creates_private_lock(tmp_path, paths, mask):
     root, _ = package(tmp_path)
-    old = os.umask(0o077)
+    old = os.umask(mask)
     try:
         run_theme(['install', str(root), '--yes'], paths)
     finally:
         os.umask(old)
-    assert stat.S_IMODE((paths.root / 'ui/.themes.lock').stat().st_mode) == 0o644
+    info = (paths.root / 'ui/.themes.lock').stat()
+    assert stat.S_IMODE(info.st_mode) == 0o600
+    assert info.st_uid == theme_store.OWNER
 
 
 def test_list_same_size_damage_exits_nonzero(tmp_path, paths, capsys):

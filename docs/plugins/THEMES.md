@@ -470,7 +470,12 @@ broken-theme  ERROR: <reason>
 An empty store prints `No installed themes.`. If any record is broken, list
 prints all rows and exits 1. Catalog/list reads, health, selection and asset
 serving check file structure, sizes and recorded SHA-256 digests, including
-same-size content damage. Deploy can list readable installed packages; if store
+same-size content damage. Catalog/list, health and selection reuse cached asset
+digests while device, inode, nanosecond modification time and size are unchanged;
+asset serving always hashes the bytes returned. The root-owned `.themes.lock`
+has mode 0600. Root readers open the existing lock read-only. Non-root readers
+skip it, relying on atomic directory publication and indexed digest checks.
+Deploy can list readable installed packages; if store
 permissions prevent this, the command names `sudo boxmunge-server ui theme list`.
 Installation and removal require root.
 Remove prints `Removed theme <id>.`. Removing the selected theme is refused;
