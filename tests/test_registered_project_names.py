@@ -31,6 +31,7 @@ def register(paths, name=LEGACY):
 def grant(paths, doc, project):
     doc['plugins']['dashboard']['grant'] = {project: 'operate'}
     (paths.config / 'plugins.yml').write_text(yaml.safe_dump(doc))
+    shared.consent(paths, {project: {'dashboard': 'manage'}})
 
 
 def test_api_and_approvals_accept_registered_namespace(system, paths):
@@ -87,7 +88,8 @@ def test_grants_refer_to_legacy_projects_without_relaxing_plugin_names(system, p
     _, auth, _, _, doc = system
     register(paths)
     grant(paths, doc, LEGACY)
-    assert auth.grants.read()['dashboard'].allows(LEGACY)
+    from boxmunge.api.plugin_permissions import enforce
+    enforce(paths, auth.grants.get('dashboard'), 'project.backup', {'project': LEGACY})
     block = {'name': 'dashboard', 'api': '>=1.0,<2.0', 'grant': {'observe': [LEGACY]},
              'role': 'ui', 'routes': {'host': 'ui'}}
     assert plugin_manifest(block)['grant'] == {'observe': [LEGACY]}

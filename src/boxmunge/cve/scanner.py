@@ -221,21 +221,26 @@ class TrivyNotInstalledError(ScannerError):
     """Trivy CLI not on PATH."""
 
 
-def refresh_db() -> None:
+def refresh_db(*, strict: bool = False) -> None:
     """Download the latest Trivy vulnerability DB. Best-effort.
 
     A failed refresh is logged at WARNING and swallowed: a stale DB still
     permits a scan, and we'd rather scan with old data than skip the scan
     entirely. The operator sees the warning in the boxmunge log if it
-    becomes a recurring problem.
+    becomes a recurring problem. With strict=True a failure raises instead,
+    so admission can require a successful refresh.
     """
     cmd = ["trivy", "image", "--download-db-only"]
     try:
         subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=TRIVY_CWD,
                        timeout=_DB_REFRESH_TIMEOUT)
-    except FileNotFoundError:
+    except FileNotFoundError as e:
+        if strict:
+            raise TrivyNotInstalledError(_TRIVY_NOT_FOUND_MSG) from e
         _LOGGER.warning("trivy DB refresh skipped: %s", _TRIVY_NOT_FOUND_MSG, extra=_extra())
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
+        if strict:
+            raise ScannerError(f"Trivy DB refresh timed out after {_DB_REFRESH_TIMEOUT}s") from e
         _LOGGER.warning(
             "trivy DB refresh timed out after %ds — continuing with existing DB",
             _DB_REFRESH_TIMEOUT,
@@ -243,6 +248,8 @@ def refresh_db() -> None:
         )
     except subprocess.CalledProcessError as e:
         stderr = (e.stderr or "").strip()
+        if strict:
+            raise ScannerError(f"Trivy DB refresh failed (exit {e.returncode}): {stderr}") from e
         _LOGGER.warning(
             "trivy DB refresh failed (exit %d): %s — continuing with existing DB",
             e.returncode, stderr,

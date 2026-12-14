@@ -23,6 +23,9 @@ AUTH = "auth.example.com"
 
 @pytest.fixture
 def box(paths, monkeypatch):
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     # Test-owned files stand in for the root-owned ones.
     reader = ui_config.read
     monkeypatch.setattr(ui_config, "read", lambda p, **kw: reader(p, owner=os.getuid()))

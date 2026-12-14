@@ -25,7 +25,8 @@ def theme_owner(monkeypatch):
 def observe_only(system, paths, *, role='ui'):
     invoker, auth, _, session, doc = system
     entry = doc['plugins']['dashboard']
-    entry['grant'] = {'myapp': 'observe'}
+    entry['grant'] = {}
+    shared.consent(paths, {})
     entry['release'] = {'role': role}
     (paths.config / 'plugins.yml').write_text(yaml.safe_dump(doc))
     return invoker, auth, session
@@ -38,9 +39,7 @@ def test_observe_reads_without_all_coverage_and_defaults_dark(system, paths):
     assert status == 200 and doc['data'] == {'theme': 'graphite', 'mode': 'dark'}
     names = {action['name'] for action in invoker.catalog(PLUGIN)}
     assert {'appearance.get', 'appearance.set'} <= names
-    # The cosmetic exception never widens ordinary box-wide reads.
-    with pytest.raises(ActionError):
-        invoker.invoke('health.get', {}, PLUGIN)
+    assert invoker.invoke('health.get', {}, PLUGIN).data == {'healthy': True, 'exit_code': 0, 'checks': []}
 
 
 def test_ui_writes_with_session_without_project_operate_grant_and_is_audited(system, paths):

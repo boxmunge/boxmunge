@@ -12,7 +12,9 @@ import secrets
 import shutil
 import stat
 import sys
+from collections import OrderedDict
 from contextlib import contextmanager
+from threading import Lock
 
 from boxmunge.fs_walk import open_dir_path, rename_noreplace
 from boxmunge.plugin_host import exact_mode
@@ -69,9 +71,14 @@ def _root(paths, create=False):
 
 @contextmanager
 def _locked(ui, *, shared=False):
+    # Non-root readers use atomic directory publication and indexed digests.
+    if shared and os.geteuid() != OWNER:
+        yield
+        return
     fd = os.open(
         ".themes.lock",
-        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+        (os.O_RDONLY if shared else os.O_CREAT | os.O_RDWR)
+        | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
         0o600,
         dir_fd=ui,
     )
@@ -79,7 +86,9 @@ def _locked(ui, *, shared=False):
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != OWNER or info.st_nlink != 1:
             raise ValueError("theme lock must be a plain root-owned file")
-        exact_mode(fd, ".themes.lock", 0o600)
+        _trusted(fd, ".themes.lock")
+        if not shared:
+            exact_mode(fd, ".themes.lock", 0o600)
         # Take the themes lock before the appearance lock held by selection_locked.
         # appearance.set must use this same order for custom IDs, never the reverse.
         fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
@@ -246,7 +255,7 @@ def listing(paths):
                     if not valid_id(identity):
                         raise ValueError("invalid installed theme directory")
                     record = _index(parent, identity)
-                    result.append(valid_installed(parent, identity, verify=False))
+                    result.append(valid_installed(parent, identity))
                 except (OSError, ValueError) as exc:
                     result.append({**record, "error": str(exc)})
             return result
@@ -285,6 +294,9 @@ def remove(paths, identity, selection_locked):
 MAX_ASSET = 1024 * 1024
 CONTENT_TYPES = {'.css': 'text/css', '.woff2': 'font/woff2',
                  '.png': 'image/png', '.webp': 'image/webp'}
+_DIGESTS = OrderedDict()
+_DIGEST_LOCK = Lock()
+_DIGEST_CACHE_SIZE = 1024
 
 
 def asset_kind(name):
@@ -301,12 +313,12 @@ def asset_kind(name):
 
 @contextmanager
 def locked(paths):
-    """Hold the shared themes lock before taking any appearance lock."""
+    """Open the theme store, holding the shared lock for root readers."""
     with _root(paths) as (ui, parent), _locked(ui, shared=True):
         yield parent
 
 
-def _asset(child, name, entry, *, verify=True):
+def _asset(child, name, entry, *, verify=True, cached=False):
     if not re.fullmatch(r'(?:fonts/|tex/)?[A-Za-z0-9][A-Za-z0-9._-]{0,127}', name):
         raise ValueError('invalid indexed asset path')
     if (not isinstance(entry, dict) or set(entry) != {'size', 'sha256'}
@@ -331,16 +343,34 @@ def _asset(child, name, entry, *, verify=True):
                 raise ValueError(f'{name}: asset size mismatch or limit exceeded')
             if not verify:
                 return None
+            # Trust and size checks run even when the root-held file is unchanged.
+            key = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
+            if cached:
+                with _DIGEST_LOCK:
+                    digest = _DIGESTS.get(key)
+                    if digest is not None:
+                        _DIGESTS.move_to_end(key)
+                if digest is not None:
+                    if digest != entry['sha256']:
+                        raise ValueError(f'{name}: asset size or sha256 mismatch')
+                    return None
             data = stream.read(entry['size'] + 1)
-            if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
+            digest = hashlib.sha256(data).hexdigest()
+            if len(data) != entry['size'] or digest != entry['sha256']:
                 raise ValueError(f'{name}: asset size or sha256 mismatch')
+            if cached:
+                with _DIGEST_LOCK:
+                    _DIGESTS[key] = digest
+                    _DIGESTS.move_to_end(key)
+                    if len(_DIGESTS) > _DIGEST_CACHE_SIZE:
+                        _DIGESTS.popitem(last=False)
             return data
     finally:
         os.close(parent)
 
 
 def valid_installed(parent, identity, *, verify=True):
-    """Check indexed asset metadata and optionally contents under the themes lock."""
+    """Check indexed asset metadata and optionally cached content digests."""
     if not valid_id(identity):
         raise ValueError('unknown custom theme id')
     index = _index(parent, identity)
@@ -351,7 +381,7 @@ def valid_installed(parent, identity, *, verify=True):
     child = _directory(parent, identity, False)
     try:
         for name, entry in assets.items():
-            _asset(child, name, entry, verify=verify)
+            _asset(child, name, entry, verify=verify, cached=True)
     finally:
         os.close(child)
     return index

@@ -1,19 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
 """UI and plugin command help."""
 PLUGIN_USAGE = {
+    "plugin-deploy": """Usage: boxmunge plugin-deploy NAME [--ref REF | --bundle FILE]
+
+Queue a source plugin deploy, keeping root's name, role, host and source location.
+FILE is a plain inbox filename. Wait up to 15 minutes for the root runner.""",
+    "plugin-rollback": """Usage: boxmunge plugin-rollback NAME
+
+Restore the previous source image through the root runner, after its scan gate.""",
+    "plugin-status": """Usage: boxmunge plugin-status NAME
+
+Show the last root runner result for a source plugin.""",
+    "_plugin-runner": """Usage: boxmunge _plugin-runner [--initialize]
+
+Internal: reconcile any interrupted swap, then drain the source plugin queue as root.
+--initialize only makes and checks the spool directories during install.""",
     "plugin": """Usage: boxmunge plugin list [--json]
        sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z
            --publisher-issuer URL --publisher-subject '^EXPECTED$'
            [--publisher-repository owner/repository] [--host ui.example.com]
            [--auth-host auth.example.com]  # first UI setup only
-           [--operate myapp,other|all] [--observe myapp,other|all]
-           [--confirm-all-projects] [--security-view] [--data-limit-mib N]
+           [--data-limit-mib N]
        sudo boxmunge-server plugin install --source BUNDLE_OR_GIT_URL
            [--ref REF] [--path DIR] [--host ui.example.com] [--yes]
-           [--auth-host auth.example.com] [--security-view] [--data-limit-mib N]
-       sudo boxmunge-server plugin grants NAME [--operate myapp,other|all]
-           [--observe myapp,other|all] [--confirm-all-projects]
-           [--security-view|--no-security-view]
+           [--auth-host auth.example.com] [--data-limit-mib N]
+       boxmunge-server plugin access show|list [NAME]
+       sudo boxmunge-server plugin access init
+       sudo boxmunge-server plugin access add NAME --project PROJECT|"*"
+           --level observe|operate|manage
+       sudo boxmunge-server plugin access remove NAME --project PROJECT|"*"
+       sudo boxmunge-server plugin access sensitive add|remove NAME
+           --read logs|security --project PROJECT
+       sudo boxmunge-server plugin access security NAME on|off
        sudo boxmunge-server plugin remove NAME [--purge]
        sudo boxmunge-server plugin heal
 
@@ -32,7 +50,15 @@ Install a signed OCI image with /boxmunge/manifest.yml inside it. Publisher
 flags pin the identity you reviewed. Floating releases are refused. Set up
 ui first, or pass --auth-host on the first install. DNS must point at this box. Plugins get only their own socket mount
 and private ingress, plus a persistent /data volume (256 MiB admission limit by default).
---security-view grants box-wide session, passkey, sign-in and audit reads, regardless of the project grant.
+Access comes from box policy and each project's plugins: block. Legacy grants
+are ignored. observe reads app data; operate also runs app actions; manage also
+runs project platform actions with their session/passkey checks. Root project
+"*" accepts any level and covers future projects. A manifest plugin "*" accepts
+observe only and covers later-installed plugins. Sensitive reads need a named
+project, never "*". All access changes ask for terminal confirmation.
+plugin access security controls one per-plugin root flag for all /v1/security/*
+views, supply_chain.summary and supply_chain.project, and ending other sessions.
+Every use needs a passkey. Use plugin access show to inspect entries and origins.
 Removal keeps /data unless --purge, and keeps project files/backups for inspection; heal restores host
 wiring from root-owned registrations after an interrupted install or upgrade.""",
     "ui": """Usage: sudo boxmunge-server ui enable auth.example.com

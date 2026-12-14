@@ -77,12 +77,16 @@ from boxmunge.commands.staging_teardown_cmd import cmd_staging_teardown_all
 from boxmunge.commands.userns_cmd import cmd_userns
 from boxmunge.commands.version_cmd import cmd_version
 from boxmunge.commands.ui_cmd import cmd_ui
+from boxmunge.commands.plugin_deploy_cmd import cmd_plugin_deploy, cmd_plugin_rollback, cmd_plugin_status
+from boxmunge.commands.plugin_runner_cmd import cmd_plugin_runner
 from boxmunge.commands.plugin_cmd import cmd_plugin
+from boxmunge.commands.plugin_consent_cmd import cmd_plugin_consent
 
 # Command registry: name -> handler function
 COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "ui": cmd_ui,
     "plugin": cmd_plugin,
+    "plugin-consent": cmd_plugin_consent,
     "help": cmd_help,
     "agent-help": cmd_agent_help,
     "init-host": cmd_init_host,  # explains that init-host is the shell bootstrap
@@ -150,6 +154,10 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "job": cmd_job,
     "jobs": cmd_jobs,
     "_job-runner": cmd_job_runner,
+    "_plugin-runner": cmd_plugin_runner,
+    "plugin-deploy": cmd_plugin_deploy,
+    "plugin-rollback": cmd_plugin_rollback,
+    "plugin-status": cmd_plugin_status,
     "upgrade-readiness": cmd_upgrade_readiness,
     "mcp-serve": cmd_mcp_serve,
     "project-add": cmd_project_add,
@@ -175,7 +183,7 @@ UNWIND_ON_SIGTERM = frozenset({
     "backup", "backup-all", "restore", "test-restore", "self-test",
     "check", "check-all", "security", "container-update", "upgrade", "auto-update", "userns",
     "docker-patch",
-    "_run-job", "certs", "supply-chain",
+    "_run-job", "_plugin-runner", "certs", "supply-chain",
 })
 
 

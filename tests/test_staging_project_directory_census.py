@@ -65,6 +65,7 @@ def test_every_staging_invocation_names_the_slot(paths, fake_containers) -> None
     fake_containers.run("myapp-staging", "web", "sha256:2")
     calls: list[tuple[list[str], str]] = []
     spawned: list[list[str]] = []
+    consent_entries: list[str] = []
 
     def run(cmd, cwd=None, **kw):
         calls.append((list(cmd), str(cwd or "")))
@@ -78,7 +79,12 @@ def test_every_staging_invocation_names_the_slot(paths, fake_containers) -> None
         return real_config(project_dir, compose_files, **kw)
 
     def spawn(cmd, *a, **kw):
-        spawned.append(list(cmd))
+        if len(cmd) >= 3 and cmd[-3] == str(paths.bin / "boxmunge-consent-snapshot"):
+            assert list(cmd[:-3]) in ([], ["sudo", "-n"])
+            assert cmd[-2] in ("publish", "remove") and cmd[-1] == "myapp"
+            consent_entries.append(cmd[-2])
+        else:
+            spawned.append(list(cmd))
         raise OSError("the census runs no real process")
 
     # Every module's binding of docker_run.run, so no seam is missed.
@@ -94,17 +100,21 @@ def test_every_staging_invocation_names_the_slot(paths, fake_containers) -> None
                 patch("boxmunge.commands.deploy.caddy_reload"), \
                 patch("boxmunge.staging_bringup.caddy_reload"), \
                 patch("boxmunge.commands.unstage_cmd.caddy_reload"), \
-                patch("boxmunge.commands.project_delete_cmd.caddy_reload"):
+                patch("boxmunge.commands.project_delete_cmd.caddy_reload"), \
+                patch("boxmunge.commands.project_delete_cmd.clear_project_consent") as clear:
             assert run_stage("myapp", paths, ref=V3) == 0     # re-stage: down + up
             assert run_promote("myapp", paths) == 0           # deploy + teardown
             place_bundle(paths, timestamp="2026-10-16T120000000000", files=SMOKED)
             assert run_stage("myapp", paths) == 0
             assert run_unstage("myapp", paths) == 0
-            delete_locked("myapp", paths, force=True)
+            with patch("boxmunge.commands.project_delete_cmd.os.geteuid", return_value=0):
+                delete_locked("myapp", paths, force=True)
     finally:
         for seam in seams:
             seam.stop()
     assert spawned == []
+    assert consent_entries == ["publish"]
+    clear.assert_called_once_with(paths, "myapp")
     staging = [cmd for cmd, cwd in calls if _staging(cmd, cwd)]
     assert len(staging) >= 4
     assert any("logs" in cmd for cmd in staging), "the smoke failure's log fetch did not run"

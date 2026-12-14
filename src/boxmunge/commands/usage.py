@@ -14,6 +14,13 @@ from boxmunge.commands.usage_supply_chain import SUPPLY_CHAIN_USAGE
 
 USAGE: dict[str, str] = {
     **PLUGIN_USAGE,
+    "plugin-consent": """Usage: boxmunge plugin-consent publish <project>
+       boxmunge plugin-consent remove <project>
+
+Run as root with sudo boxmunge-server plugin-consent. Root publishes consent
+from the project's recorded active release, or removes
+its snapshot and project box-consent entries. No release, path or consent
+can be supplied. Deploy, rollback and delete use the installed sudoers helper.""",
     "help": """\
 Usage: boxmunge help [command]
 

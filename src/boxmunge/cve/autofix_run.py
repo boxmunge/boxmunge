@@ -185,6 +185,9 @@ def repatch_on_upstream_locked(paths: BoxPaths, project: str,
 def _autofix(paths: BoxPaths, project: str, findings: Sequence[FindingDisposition],
              trigger: Trigger, deadline: datetime, *, quarantined_for_patch: bool,
              upstream: Mapping[str, LocalImage]) -> AutofixOutcome:
+    from boxmunge.plugin_store import installed
+    if project in installed(paths):
+        return AutofixOutcome(False, None, f"Plugin {project}: ship fixes with plugin-deploy", ())
     if deadline.tzinfo is None:
         raise ValueError(f"deadline {deadline.isoformat()} has no timezone")
     cves = tuple(sorted({fd.finding.cve_id for fd in findings}))

@@ -522,6 +522,8 @@ source "${SCRIPT_DIR}/bootstrap/install-ssh.sh"
 # the system account every project's build worker runs as.
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/backup-signer.sh" \
     || note_incomplete "the backup signer is not ready (see above); backups fail until install.sh runs again"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/consent-snapshot.sh" \
+    || note_incomplete "the consent snapshot helper is not ready (see above); plugin consent needs publication after install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/build-worker-user.sh" \
     || note_incomplete "the build workers' account is not ready (see above); project builds fail until install.sh runs again"
 
@@ -570,6 +572,8 @@ fi
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" \
     bash "${SCRIPT_DIR}/bootstrap/audit-seal.sh"
 
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" \
+    bash "${SCRIPT_DIR}/bootstrap/plugin-access.sh"
 # ---------------------------------------------------------------------------
 # The job queue (state/jobs/, state/jobs/queue/) and the jobs gate, deploy's,
 # before the units: boxmunge-jobs.path watches the queue. See the script.
@@ -579,6 +583,8 @@ echo "========================================================"
 echo "  Making the job queue"
 echo "========================================================"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/jobs-dirs.sh"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" \
+    bash "${SCRIPT_DIR}/bootstrap/plugin-requests.sh"
 
 # ---------------------------------------------------------------------------
 # Systemd units

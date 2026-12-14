@@ -32,6 +32,7 @@ ALLOWED_COMMANDS: set[str] = {
     # Project lifecycle
     "add-git-project", "stage", "promote", "unstage",
     "prod-deploy", "rollback", "project-delete", "diff",
+    "plugin-deploy", "plugin-rollback", "plugin-status",
     "project-add", "project-list",
     "pause", "resume", "recover",
     # Data: `data adopt` names an anonymous volume; `data chown` gives a
@@ -168,6 +169,9 @@ This is a restricted shell. Available commands:
   agent-help          AI agent orientation
   version             Show installed boxmunge version
   status              Dashboard of all projects
+  plugin-deploy <name>   Redeploy a source plugin through the root runner
+  plugin-rollback <name> Restore the previous source image
+  plugin-status <name>   Show the last plugin request result
   prod-deploy <project>  Deploy to production (skip staging)
   stage <project>     Stage for verification
   promote <project>   Promote staging to production

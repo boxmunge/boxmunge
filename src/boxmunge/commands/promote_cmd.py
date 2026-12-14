@@ -17,6 +17,8 @@ _teardown (in _teardown_after on success).
 """
 from __future__ import annotations
 
+from boxmunge.consent_snapshot_client import update as update_consent_snapshot
+
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -190,6 +192,7 @@ def _finish_retired(project: str, paths: BoxPaths, found: _Promotion) -> int:
     left. The slot records how the switch ended, and live.json what runs
     now (a deploy may have replaced it since), so a rerun says both."""
     if found.resuming:
+        update_consent_snapshot(paths, "publish", project)
         close_txn(paths, project, found.txn)
     ref = found.meta.ref
     try:

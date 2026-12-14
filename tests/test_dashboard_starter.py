@@ -282,7 +282,9 @@ def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path
                         break
                     time.sleep(.01)
                 assert result["state"] == "succeeded", result
-                assert fetch(ui, server, "/api/job-stream?id=" + job)[0] == 200
+                status, _, response = fetch(ui, server, "/api/job-stream?id=" + job)
+                assert status == 502
+                assert "job.events is unavailable to plugins" in json.loads(response)["error"]["message"]
             finally:
                 server.shutdown()
                 server.server_close()

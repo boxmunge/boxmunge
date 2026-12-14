@@ -5,7 +5,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.passkeys import PasskeyStore
-from boxmunge.api.plugin_grants import require_security
+from boxmunge.api.plugin_permissions import enforce
+from boxmunge.api.security_ceremony import SECURITY_VIEWS, consume
 from boxmunge.api.principal import Principal, PrincipalKind
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.webauthn import VerificationError, decode, encode
@@ -80,18 +81,24 @@ def route(app, method, target, body):
         except (ValueError, UnicodeError, VerificationError) as exc:
             raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
     else:
-        require_security(grant)
+        enforce(auth.paths, grant, "security.summary", {})
         if method != "GET":
             raise ActionError(ErrorCode.FORBIDDEN, "Security views are read-only. Session endings need sessions.end approval; passkeys remain SSH-only.")
         try:
-            query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True, max_num_fields=2)
-            if set(query) - {"cursor", "limit"} or any(len(v) != 1 for v in query.values()):
+            query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True, max_num_fields=3)
+            if set(query) - {"cursor", "limit", "approval_id"} or any(len(v) != 1 for v in query.values()):
                 raise ValueError("unknown or repeated field")
             limit = int(query.get("limit", ["50"])[0])
             if not 1 <= limit <= 200:
                 raise ValueError("limit")
         except ValueError as exc:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Use cursor and limit (1–200) at most once.") from exc
+        approval_id = query.pop("approval_id", [None])[0]
+        view = parsed.path.removeprefix("/v1/security/")
+        if view not in SECURITY_VIEWS or (query and view in {"sessions", "passkeys"}):
+            raise ActionError(ErrorCode.NOT_FOUND, "Choose sessions, passkeys, signins or audit log; only log views take pagination fields.")
+        consume(auth, app._principal, "security.summary", {"view": view},
+                {"approval_id": approval_id} if approval_id else None)
         operator = Principal.operator("ssh")
         if parsed.path == "/v1/security/sessions" and not query:
             result = {"sessions": [{**auth.sessions.info(s["id"], host=s["host"]), "credential": s["credential"]}
@@ -102,7 +109,9 @@ def route(app, method, target, body):
             result = log_page(auth.paths.audit_log, query.get("cursor", [None])[0], limit,
                               signins=parsed.path.endswith("/signins"))
         else:
-            raise ActionError(ErrorCode.NOT_FOUND, "Choose sessions, passkeys, signins or audit; only log views take pagination fields.")
+            raise ActionError(ErrorCode.NOT_FOUND, "Choose sessions, passkeys, signins or audit log; only log views take pagination fields.")
+    if not own:
+        enforce(auth.paths, grant, "security.summary", {})
     if auth.grants.authorize(app._principal, {}) != grant:
         raise ActionError(ErrorCode.FORBIDDEN, "Plugin permission changed. Reconnect and retry.")
     from boxmunge.api.server import ok_body

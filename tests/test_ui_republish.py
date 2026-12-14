@@ -23,6 +23,9 @@ from tests.userns_helpers import ready_box
 
 @pytest.fixture
 def configured(paths, monkeypatch, box):  # noqa: F811 (fixture)
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     ready_box(paths, monkeypatch)
     paths.audit_log.touch()
     manager = PluginManager(paths, Backend(), store=PluginStore(paths, owner=os.getuid()))

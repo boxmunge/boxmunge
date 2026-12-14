@@ -95,7 +95,7 @@ def validate_release(release):
     if kind == 'registry':
         return
     fields = {'kind', 'source', 'path', 'ref', 'commit_or_sha256', 'image_id', 'version', 'previous', 'role'}
-    if set(release) != fields:
+    if set(release) - {'nonce', 'manifest_host', 'selector'} != fields:
         raise ValueError('Source plugin release must carry source, path, ref, commit_or_sha256, image_id, version, previous and role, with no publisher pin.')
     for field in ('source', 'path', 'ref', 'commit_or_sha256', 'image_id', 'version', 'role'):
         if not isinstance(release[field], str) or (not release[field] and field != 'ref'):
@@ -111,8 +111,32 @@ def validate_release(release):
         raise ValueError('Source plugin release.role is invalid.')
     if not _SEMVER.fullmatch(release['version']):
         raise ValueError('Source plugin release.version must be semver.')
-    if release['previous'] is not None:
-        raise ValueError('Source first install requires previous: null; redeploy is not supported here.')
+    if 'nonce' in release and (not isinstance(release['nonce'], str) or not re.fullmatch('[0-9a-f]{32}', release['nonce'])):
+        raise ValueError('Source plugin release.nonce must be 32 hex characters.')
+    if 'manifest_host' in release:
+        validate_project_name(release['manifest_host'])
+    if 'selector' in release:
+        selector = release['selector']
+        if not isinstance(selector, dict):
+            raise ValueError('Source selector must be a Git ref or bundle and sha256.')
+        from boxmunge.plugin_redeploy import valid_ref, valid_bundle
+        if set(selector) == {'ref'} and len(release['commit_or_sha256']) == 40:
+            if selector['ref']:
+                valid_ref(selector['ref'])
+        elif set(selector) == {'bundle', 'sha256'} and len(release['commit_or_sha256']) == 64:
+            valid_bundle(selector['bundle'])
+            if selector['sha256'] != release['commit_or_sha256']:
+                raise ValueError('Source selector sha256 differs from the recorded content.')
+        else:
+            raise ValueError('Source selector must match the recorded source kind.')
+    previous = release['previous']
+    if previous is not None:
+        if not isinstance(previous, dict) or previous.get('previous') is not None or previous.get('kind') != 'source':
+            raise ValueError('Source plugin previous must be one source release without history.')
+        validate_release(previous)
+        for key in ('source', 'path', 'role', 'nonce', 'manifest_host'):
+            if previous.get(key) != release.get(key):
+                raise ValueError(f'Source plugin previous differs in {key}.')
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -33,6 +33,7 @@ from boxmunge.platform_names import plugin_builder_name, plugin_image_tag, plugi
 from boxmunge.plugin_artifact import ImageResources, runtime_image
 from boxmunge.plugin_manifest import release_manifest
 from boxmunge.release_target import DeployRefused
+from boxmunge.safe_text import line
 
 MAX_TREE_BYTES = 512 * 1024**2
 MAX_TREE_FILES = 20_000
@@ -146,13 +147,14 @@ def check_dockerfile(tree: Path, value: str) -> None:
 
 @contextmanager
 def _staging():
-    # Only the child is deploy-owned; deploy cannot replace its parent's name.
+    # The walk opens each parent for reading. Only the private child is
+    # deploy-owned; deploy cannot replace it in the root-owned parent.
     parent = Path(tempfile.mkdtemp(prefix='boxmunge-plugin-fetch-', dir=STAGING_ROOT))
     try:
         fd = open_dir_path(parent)
         stage = parent / 'stage'
         try:
-            os.fchmod(fd, 0o711)
+            os.fchmod(fd, 0o755)
             os.mkdir('stage', mode=0o700, dir_fd=fd)
             child = os.open('stage', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             try:
@@ -196,8 +198,23 @@ def _fetch(paths, spec: SourceSpec, staging: Path):
         bundle = Path(spec['bundle'])
         if not bundle.is_absolute():
             bundle = paths.inbox / bundle
-        result = run_as_deploy([sys.executable, '-I', '-c', _BUNDLE_SCRIPT, str(bundle), str(staging)],
-                               STAGING_ROOT, supplementary_groups=False, timeout=300)
+        try:
+            result = run_as_deploy([sys.executable, '-I', '-c', _BUNDLE_SCRIPT, str(bundle), str(staging)],
+                                   STAGING_ROOT, supplementary_groups=False, timeout=300)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+            if isinstance(exc, subprocess.CalledProcessError):
+                stderr = exc.stderr or ''
+                if isinstance(stderr, bytes):
+                    stderr = stderr.decode(errors='replace')
+                reasons = stderr.strip().splitlines()
+                reason = reasons[-1] if reasons else f'helper exited with status {exc.returncode}'
+            elif isinstance(exc, subprocess.TimeoutExpired):
+                reason = f'helper timed out after {exc.timeout} seconds'
+            else:
+                reason = str(exc)
+            raise ValueError(f'Plugin source fetch failed: {line(reason, limit=1000)}. '
+                             'Check that the bundle is valid and readable by the deploy user, '
+                             'then retry plugin install --source.') from exc
         found = json.loads(result.stdout)
         top = found['top']
         if not isinstance(top, str) or '/' in top or top in ('', '.', '..'):
@@ -307,7 +324,7 @@ def _build_lock(paths):
         os.close(fd)
 
 
-def build_source(paths, plugin_name: str | None, spec: SourceSpec, before_build=None) -> SourceArtifact:
+def build_source(paths, plugin_name: str | None, spec: SourceSpec, before_build=None, *, lock_during_build=True) -> SourceArtifact:
     validate_source(spec)
     if plugin_name is not None:
         validate_project_name(plugin_name)
@@ -331,6 +348,9 @@ def build_source(paths, plugin_name: str | None, spec: SourceSpec, before_build=
                 with project_lock(name, paths):
                     with registry_lock(paths):
                         require_plugin_names(paths, name, installed_plugins=installed(paths))
+                # Installs retain their existing lock contract. Redeploy admission is
+                # short; its root registration is checked again after the build.
+                with project_lock(name, paths) if lock_during_build else nullcontext():
                     if before_build is not None:
                         before_build(prepared)
                     stamp = paths.upgrade_root / f'plugin-build-{name}.time'
@@ -388,7 +408,10 @@ def _build(paths, name, tree, manifest, *, resources=None):
     resources = resources or ImageResources(run)
     try:
         with resources.on_failure():
-            return _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources)
+            image = _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources)
+            from boxmunge.plugin_images import record_image
+            record_image(paths, name, image)
+            return image
     finally:
         unlink_nofollow(iidfile, missing_ok=True)
 

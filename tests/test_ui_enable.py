@@ -13,7 +13,6 @@ import yaml
 
 from boxmunge import ui_config, ui_enable
 from boxmunge.commands import ui_cmd
-from boxmunge.commands.confirm import confirm as REAL_CONFIRM
 from boxmunge.dns_preflight import DnsReport, HostCheck
 from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore
@@ -29,6 +28,9 @@ PIN = ui_enable.StarterPin("registry.example.com/plugins/dashboard", "1.2.3",
 
 @pytest.fixture
 def box(paths, monkeypatch):
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     # Keep real setup, root-state, plugin lifecycle and enrollment writes;
     # the test runner owns their temporary tree instead of the real root.
     for module in (ui_enable, ui_config):
@@ -334,8 +336,10 @@ def test_checked_in_schema4_starter_enables_without_access_question(box, publish
     monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **k: pytest.fail("unexpected access question"))
     ui_cmd.run(["enable", HOST], box)
     entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
-    assert entry["phase"] == "active" and entry["grant"] == {}
-    assert entry["all"] == "observe"
+    assert entry["phase"] == "active" and entry["grant"] == {"dashboard": "observe"}
+    assert "all" not in entry
+    from boxmunge.plugin_access import BoxConsent
+    assert BoxConsent.load(box).entries == {}
     assert ui_config.read(box)["auth_host"] == HOST
 
 
@@ -348,7 +352,7 @@ def test_successful_rerun_changes_nothing_and_does_not_mint_another_link(box, pu
     ui_cmd.run(["enable", HOST], box)
     output = capsys.readouterr().out
     assert "already configured" in output and "already installed" in output
-    assert "No change was made" in output and "#token=" not in output
+    assert "#token=" not in output
     assert tree_state(box.root) == before and published[0].calls == calls
 
 
@@ -550,24 +554,15 @@ def test_a_failed_update_is_retried_as_an_update_without_a_new_link(box, publish
 
 
 @pytest.mark.parametrize("terminal", [False, True])
-def test_unconfirmed_starter_grant_stops_before_any_setup(box, published, monkeypatch, capsys, terminal):
-    from boxmunge.commands import confirm
-    monkeypatch.setattr(confirm, "confirm", REAL_CONFIRM)
+def test_schema4_starter_needs_no_access_question(box, published, monkeypatch, terminal):
+    published[0].schema = 4
+    published[0].block.pop("grant", None)
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: terminal))
-    monkeypatch.setattr("builtins.input", lambda prompt: "n")
-    backend, systemctl = published
-    with pytest.raises(StateError) as refused:
-        ui_cmd.run(["enable", HOST], box)
-    assert str(refused.value) == ("UI enable stopped at the starter's operate grant: it was not confirmed. "
-                                  "Nothing was changed.")
-    # Nothing was changed: no UI config, keys, registration or units.
-    assert not (box.config / "ui.json").exists() and not list(box.config.glob("ui-*.key"))
-    assert PluginStore(box, owner=os.getuid()).entries() == {}
-    assert systemctl == [] and backend.calls == ["artifact"]
-    err = capsys.readouterr().err
-    if not terminal:
-        assert "'ui enable' asks" in err and "run ui enable again from a terminal (over SSH, use ssh -t)" in err
-        assert "--yes" not in err
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **kw: pytest.fail("unexpected access prompt"))
+    ui_cmd.run(["enable", HOST], box)
+    assert PluginStore(box, owner=os.getuid()).entries()["dashboard"]["grant"] == {"dashboard": "observe"}
+    from boxmunge.plugin_access import BoxConsent
+    assert BoxConsent.load(box).entries == {}
 
 
 def test_messages_that_embed_a_sentence_have_one_full_stop(box, published, monkeypatch):
@@ -586,7 +581,7 @@ def test_messages_that_embed_a_sentence_have_one_full_stop(box, published, monke
 
 @pytest.mark.parametrize("configured", [False, True])
 @pytest.mark.parametrize("use_published_manifest", [False, True])
-def test_observe_only_starter_needs_no_confirmation_and_prints_grant_hint(
+def test_starter_needs_no_confirmation_and_prints_access_hint(
         box, published, monkeypatch, capsys, configured, use_published_manifest):
     import yaml
     manifest = Path(__file__).resolve().parents[1] / "plugins/dashboard-starter/manifest.yml"
@@ -601,8 +596,9 @@ def test_observe_only_starter_needs_no_confirmation_and_prints_grant_hint(
                         lambda *a, **kw: pytest.fail("observe-only install must not prompt"))
     ui_cmd.run(["enable", HOST], box)
     entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
-    assert entry["grant"] == {} and entry["all"] == "observe"
-    hint = "sudo boxmunge-server plugin grants dashboard --operate <project> --observe all"
+    assert entry["grant"] == {"dashboard": "observe"}
+    assert "all" not in entry
+    hint = "Access comes from box policy and each project's `plugins:` block."
     assert hint in capsys.readouterr().out
     ui_cmd.run(["enable", HOST], box)
     assert hint in capsys.readouterr().out
@@ -617,15 +613,12 @@ def test_observe_only_starter_needs_no_confirmation_and_prints_grant_hint(
 ])
 def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, capsys, granted, schema):
     from dataclasses import replace
-    if granted.get("operate") == "all":
-        published[0].block["grant"] = {"observe": "all"}
-        ui_cmd.run(["enable", HOST], box)
-        manager = PluginManager(box, published[0], store=PluginStore(box, owner=os.getuid()))
-        manager.grants("dashboard", operate="all", observe=["blog"], confirm_all=True)
-    else:
-        published[0].block["grant"] = granted
-        ui_cmd.run(["enable", HOST], box)
+    ui_cmd.run(["enable", HOST], box)
     store = PluginStore(box, owner=os.getuid())
+    from boxmunge.plugin_grant_map import request
+    entries = store.entries()
+    entries["dashboard"].update(request(granted))
+    store.write(entries)
     before = store.entries()["dashboard"]
     monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
     if schema == 4:
@@ -642,13 +635,8 @@ def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, caps
 
 
 @pytest.mark.parametrize("mode", ["fresh", "update", "rerun", "retry"])
-@pytest.mark.parametrize("project_exists", [False, True])
-def test_starter_dangling_operate_notice(box, published, monkeypatch, capsys, mode, project_exists):
+def test_legacy_grants_produce_no_dangling_access_notice(box, published, monkeypatch, capsys, mode):
     from dataclasses import replace
-    from boxmunge.project_registry import add_project
-    if project_exists:
-        add_project("shop", box)
-        add_project("warehouse", box)
     published[0].block["grant"] = {"operate": ["warehouse", "shop"], "observe": "all"}
     if mode != "fresh":
         ui_cmd.run(["enable", HOST], box)
@@ -663,18 +651,12 @@ def test_starter_dangling_operate_notice(box, published, monkeypatch, capsys, mo
     capsys.readouterr()
     ui_cmd.run(["enable", HOST], box)
     output = capsys.readouterr().out
-    notice = ("Plugin dashboard keeps operate on `shop`, `warehouse`, which are not projects on this box. "
-              "Projects created later with those names would get operate; to remove it run "
-              "`sudo boxmunge-server plugin grants dashboard --observe all`.")
-    assert output.count(notice) == (0 if project_exists else 1)
-    if project_exists:
-        assert "not a project on this box" not in output
-        assert "not projects on this box" not in output
+    assert "would get operate" not in output and "plugin grants" not in output
+    assert "Access comes from box policy" in output
 
 
 @pytest.mark.parametrize("mode", ["update", "retry"])
-@pytest.mark.parametrize("terminal", [False, True])
-def test_retained_operate_named_before_confirm(box, published, monkeypatch, capsys, mode, terminal):
+def test_retained_legacy_operate_needs_no_access_confirmation(box, published, monkeypatch, mode):
     from dataclasses import replace
     published[0].block["grant"] = {"operate": ["shop"], "observe": "all"}
     ui_cmd.run(["enable", HOST], box)
@@ -685,27 +667,24 @@ def test_retained_operate_named_before_confirm(box, published, monkeypatch, caps
         entries = store.entries()
         entries["dashboard"]["phase"] = "failed"
         store.write(entries)
-    before = store.entries()
+    before = store.entries()["dashboard"]
     published[0].block["grant"] = {"observe": "all"}
-    monkeypatch.setattr("boxmunge.commands.confirm.confirm", REAL_CONFIRM)
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: terminal))
-    capsys.readouterr()
-    seen = []
-    def answer(prompt):
-        seen.append(capsys.readouterr().out)
-        return "y"
-    monkeypatch.setattr("builtins.input", answer)
-    if terminal:
-        ui_cmd.run(["enable", HOST], box)
-        output = seen[0]
-    else:
-        with pytest.raises(StateError, match="not confirmed"):
-            ui_cmd.run(["enable", HOST], box)
-        captured = capsys.readouterr()
-        output = captured.out
-        assert "needs a terminal to confirm keeping the retained operate grant" in captured.err
-        assert "ssh -t" in captured.err
-        assert "sudo boxmunge-server plugin grants dashboard --observe all" in captured.err
-        assert "--yes" not in captured.err
-        assert store.entries() == before
-    assert "Keeping the dashboard's existing grant: shop: operate; all other projects: observe." in output
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **kw: pytest.fail("unexpected access prompt"))
+    ui_cmd.run(["enable", HOST], box)
+    after = store.entries()["dashboard"]
+    assert after["grant"] == before["grant"] and after.get("all") == before.get("all")
+
+
+def test_ui_enable_recreates_absent_consent_on_successful_rerun(box, published):
+    from boxmunge.plugin_access import BoxConsent
+    ui_cmd.run(["enable", HOST], box)
+    (box.config / "plugin-access.yml").unlink()
+    ui_cmd.run(["enable", HOST], box)
+    assert BoxConsent.load(box).entries == {}
+
+
+def test_ui_setup_creates_empty_access_file(box, monkeypatch):
+    monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: None)
+    from boxmunge.plugin_access import BoxConsent
+    ui_cmd.run(['setup', '--auth-host', HOST], box)
+    assert not BoxConsent.load(box).entries

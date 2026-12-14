@@ -104,11 +104,11 @@ def test_refusal_remedy_names_manifest_line():
     assert "Project shop does not allow plugin optimus to operate" in result.reason
     assert "plugins: allow: {optimus: operate}" in result.remedy
     assert "deploy shop" in result.remedy
-    assert "sudo boxmunge-server plugin access add shop optimus operate" in result.remedy
+    assert "sudo boxmunge-server plugin access add optimus --project shop --level operate" in result.remedy
     assert "optimus: observe" in decide(need=Need.APP_DATA).remedy
     managed = decide(need=Need.PLATFORM_ACTION("project.pause"), consent=manifest("operate"))
     assert "optimus: manage" in managed.remedy
-    assert "access add shop optimus manage" in managed.remedy
+    assert "access add optimus --project shop --level manage" in managed.remedy
 
 
 def test_resolve_reads_no_files(monkeypatch):
@@ -367,14 +367,13 @@ def test_sensitive_reads_require_flags_whatever_the_consent(op, tier, source):
 
 
 @pytest.mark.parametrize("op", ["project.logs", "security.project"])
-@pytest.mark.parametrize("scope", ["shop", "*"])
-def test_sensitive_flags_are_scoped_and_below_policy(op, scope):
+def test_sensitive_flags_are_scoped_and_below_policy(op):
     from boxmunge.plugin_root_flags import RootFlags
-    flags = RootFlags.of({scope: {"optimus": [op]}})
+    flags = RootFlags.of({"shop": {"optimus": [op]}})
     need = Need.SENSITIVE_READ(op)
     assert decide(flags=flags, need=need).allowed
     assert not decide(flags=flags, need=need, plugin="other").allowed
-    assert decide(flags=flags, need=need, project="other").allowed is (scope == "*")
+    assert not decide(flags=flags, need=need, project="other").allowed
     assert not decide(flags=flags, need=Need.SENSITIVE_READ("security.project" if op == "project.logs" else "project.logs")).allowed
     policy = replace(BoxPolicy(), sensitive_reads=frozenset())
     result = decide(policy=policy, flags=flags, need=need)
@@ -405,7 +404,7 @@ def test_security_flag_requires_named_operation_and_policy(op, tier):
 @pytest.mark.parametrize("op", ["new.action", "security_view", "sessions.signout", "supply_chain.trust_host", "project.get"])
 def test_unknown_flag_operations_cannot_gain_access(op):
     from boxmunge.plugin_root_flags import RootFlags
-    flags = RootFlags.of({"*": {"optimus": ["project.logs", "security.project"]}}, ["optimus"])
+    flags = RootFlags.of({"shop": {"optimus": ["project.logs", "security.project"]}}, ["optimus"])
     for kind in (Need.SENSITIVE_READ, Need.SECURITY_VIEW):
         assert not decide(flags=flags, consent=manifest("manage"), need=kind(op)).allowed
 
@@ -424,3 +423,15 @@ def test_flags_resolution_reads_no_files(monkeypatch):
 def test_flag_needs_require_an_operation(kind):
     with pytest.raises(ValueError):
         Need(kind)
+
+
+@pytest.mark.parametrize('operation,read', [('project.logs', 'logs'), ('security.project', 'security')])
+def test_sensitive_remedy_uses_cli_read_alias(operation, read):
+    decision = decide(need=Need.SENSITIVE_READ(operation))
+    assert f'plugin access sensitive add optimus --read {read} --project shop`' in decision.remedy
+
+
+def test_box_consent_rejects_old_in_file_migration_marker():
+    with pytest.raises(ValueError, match="migration_0130"):
+        BoxConsent._from_document({"version": 1, "entries": {},
+                                   "migration_0130": {"source_revision": "absent", "notices": []}})

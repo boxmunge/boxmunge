@@ -10,8 +10,9 @@
    and the SSH command). Check the target project grant and scope before
    project-name validation or any action param_check or state_check
    (invalid_params with its message).
-4. A plugin's operate call needs a verified approval (approval_required,
-   approval_invalid). This build has no verifier, so none can pass.
+4. Installed plugins resolve policy and project consent before action state.
+   Permitted operations still need a live session or verified passkey approval
+   according to the action risk; smoke execution uses the session ceremony.
 5. For any tier but observe, write the "accepted" audit record; if it
    cannot be written, refuse with unavailable and run nothing.
 6. Inline actions: take the locks, run the handler, validate its result.
@@ -44,6 +45,7 @@ from datetime import datetime, timezone
 from typing import Any
 import threading
 
+from boxmunge.api.security_ceremony import INLINE_CEREMONIES, evidence_params
 from boxmunge.api.admission import write as write_admission
 from boxmunge.api import plugin_scope
 from boxmunge.api.authorization import Authorized, seal
@@ -55,7 +57,7 @@ from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.job_gate import UPGRADE_REFUSAL, upgrade_holds_gate
 from boxmunge.api.job_retention import prune
 from boxmunge.api.job_writer import new_record, publish
-from boxmunge.api.param_tiers import param_tier_refusal, effective_tier
+from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supervisor_refusal
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ActionResult, ErrorCode
@@ -97,44 +99,22 @@ class Invoker:
 
     def catalog(self, principal: Principal) -> list[dict[str, Any]]:
         """Catalog entries for every action *principal* may call here."""
-        grant, projects = None, {}
+        grant = None
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
             grant = self._authorization.grants.authorize(principal, {})
-            names = set(grant.project_tiers)
-            if grant.all_tier is not None:
-                from boxmunge.project_registry import load_registered_projects
-                names |= load_registered_projects(self._paths)
-            projects = {name: grant.tier_for(name).value for name in sorted(names)}
         result = []
         for action in self._registry.available_to(principal):
             if action.tier not in self._served or action.name.startswith("app.") and self._app_relay is None:
                 continue
-            if action.name == "appearance.set" and (grant is None or (grant.release or {}).get("role", "ui") != "ui"):
-                continue
-            if action.name == "sessions.end":
-                if grant is None:
-                    continue
-                from boxmunge.api.plugin_grants import require_session_end
-                try:
-                    require_session_end(grant)
-                except ActionError:
-                    continue
-            if grant is None and principal.kind is PrincipalKind.PLUGIN and action.tier is Tier.OPERATE:
-                continue  # an observe-only dev API has no plugin approval verifier
-            entry = action.catalog_entry()
             if grant is not None:
-                project_action = "project" in action.params["properties"]
-                tiers = [*grant.project_tiers.values(), *([grant.all_tier] if grant.all_tier else [])]
-                actual = max(tiers, key=lambda t: t.rank, default=None) if project_action else grant.tier_for(None)
-                if action.name != "appearance.set" and (actual is None or actual.rank < action.tier.rank):
-                    continue
-                if not project_action and action.name not in {"job.get", "job.events", "sessions.end", "appearance.get", "appearance.set", "themes.list", "themes.asset"} and grant.all_tier is None:
-                    continue
-                tier = grant.tier_for(None)
-                entry.update(project_tiers=projects, effective_tier=tier.value if tier is not None else None)
-                if grant.all_tier is not None:
-                    entry["all_tier"] = grant.all_tier.value
-            result.append(entry)
+                from boxmunge.api.plugin_catalog import entry_for
+                entry = entry_for(self._paths, grant, action)
+                if entry is not None:
+                    result.append(entry)
+                continue
+            if principal.kind is PrincipalKind.PLUGIN and action.tier is Tier.OPERATE:
+                continue
+            result.append(action.catalog_entry())
         return result
 
     def invoke(self, name: str, params: Any, principal: Principal,
@@ -145,9 +125,7 @@ class Invoker:
         action = self._admit(name, params, principal, approval, command)
         authorized = None
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
-            if name == "appearance.set":
-                # Root-held cosmetics use the same live session verifier, then
-                # the ordinary inline accepted/outcome audit path.
+            if name in INLINE_CEREMONIES:
                 try:
                     authorized = self._authorization.check(action, params, principal, approval, session_proof)
                 except ActionError as exc:
@@ -175,11 +153,11 @@ class Invoker:
                         self._refusal(principal, name, error)
                         raise error from exc
         safe_params = redact(action.params, params)
-        if name == "appearance.set" and authorized is not None:
-            safe_params = {**safe_params, "_ui_session": authorized.evidence["session"]}
+        if name in INLINE_CEREMONIES and authorized is not None:
+            safe_params = {**safe_params, **evidence_params(authorized)}
         if action.job and not action.supervisor_only:
             return self._publish(action, params, safe_params, principal)
-        audited = action.tier is not Tier.OBSERVE
+        audited = action.tier is not Tier.OBSERVE or (name in INLINE_CEREMONIES and principal.kind is PrincipalKind.PLUGIN)
         if audited:
             self._accepted(principal, name, safe_params)
         try:
@@ -199,7 +177,9 @@ class Invoker:
             # Re-read the grant after the handler too. A revocation cannot leak a
             # response assembled under a grant that has since been narrowed.
             grant = self._authorization.grants.authorize(principal, params)
-            data = plugin_scope.filter_result(grant, name, data)
+            from boxmunge.api.plugin_permissions import enforce
+            enforce(self._paths, grant, name, params)
+            data = plugin_scope.filter_result(grant, name, data, self._paths)
         return ActionResult(action=name, data=data)
 
     def _existing_plugin_job(self, action, params, principal, approval):
@@ -246,11 +226,8 @@ class Invoker:
                 raise ActionError(ErrorCode.FORBIDDEN, why)
             if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
                 grant = self._authorization.grants.authorize(principal, params)
-                if action.name == "sessions.end":
-                    from boxmunge.api.plugin_grants import require_session_end
-                    require_session_end(grant)
-                if name != "appearance.set":
-                    grant.require(effective_tier(action, params)[0], params.get("project"))
+                from boxmunge.api.plugin_permissions import enforce
+                enforce(self._paths, grant, name, params)
                 plugin_scope.check(grant, name, params, self._paths,
                                    self._result_schema_of, proc=self._proc)
             if name == "appearance.set" and self._authorization is None:

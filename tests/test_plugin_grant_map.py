@@ -12,7 +12,7 @@ from boxmunge.api.sessions import make_proof
 from boxmunge.plugin_grant_map import intersection, registration, request
 from boxmunge.plugin_manifest import validate
 from boxmunge.state import StateError
-from tests.api.test_plugin_authorization import KEY, PLUGIN, system as system_fixture
+from tests.api.test_plugin_authorization import KEY, PLUGIN, consent, system as system_fixture
 from tests.test_plugin_lifecycle import manager as manager_fixture, install
 
 system, manager = system_fixture, manager_fixture
@@ -68,6 +68,7 @@ def mixed(paths, doc):
     entry.update(grant={"myapp": "operate", "other": "observe"}, security_view=True)
     entry.pop("all", None)
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+    consent(paths, {"myapp": {"dashboard": "manage"}, "other": {"dashboard": "observe"}})
 
 
 def test_plugin_identity_carries_no_fixed_tier():
@@ -81,7 +82,6 @@ def test_plugin_identity_carries_no_fixed_tier():
     ("project.backup", {"project": "other"}),
     ("project.pause", {"project": "unlisted"}),
     ("sessions.end", {"id": "a" * 64}),
-    ("health.get", {}),
     ("app.action", {"project": "other", "name": "reset", "arguments": "{}"}),
 ])
 def test_operate_on_one_project_never_authorizes_another_or_a_global_call(system, paths, action, params, monkeypatch):
@@ -97,7 +97,7 @@ def test_operate_on_one_project_never_authorizes_another_or_a_global_call(system
 def test_approval_creation_checks_the_named_project_tier(system, paths, project):
     _, auth, _, _, doc = system
     mixed(paths, doc)
-    with pytest.raises(ActionError, match="grant"):
+    with pytest.raises(ActionError, match="does not allow"):
         auth.ceremonies.request_approval(PLUGIN, "project.pause", {"project": project})
 
 
@@ -108,100 +108,98 @@ def test_worker_rechecks_project_tier_even_when_revision_was_not_changed(system,
                          session_proof=make_proof(KEY, session, "dashboard")).data
     from boxmunge.api.admission import read
     admission = read(paths, job)
-    doc["plugins"]["dashboard"]["grant"]["myapp"] = "observe"
-    (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
-    with pytest.raises(StateError, match="operate grant"):
+    consent(paths, {"myapp": {"dashboard": "observe"}})
+    with pytest.raises(StateError, match="does not allow"):
         verify_worker(paths, job, admission["plan"], invoker._registry.get("project.backup"),
                       grants=auth.grants, public_key=auth.key.public_key(), sessions=auth.sessions)
 
 
-@pytest.mark.parametrize("change", [lambda e: e.update(grant="operate"), lambda e: e.update(projects=["myapp"]),
+@pytest.mark.parametrize("change", [lambda e: e.update(grant="operate"),
     lambda e: e.update(grant=[]), lambda e: e.update(grant={"myapp": "govern"}),
     lambda e: e.update(grant={"../other": "observe"}), lambda e: e.update(all=True)])
-def test_root_registration_refuses_old_or_malformed_shapes(system, paths, change):
-    _, auth, _, _, doc = system
+def test_legacy_grant_fields_are_ignored_for_access(system, paths, change):
+    invoker, auth, _, _, doc = system
     entry = copy.deepcopy(doc["plugins"]["dashboard"])
     change(entry)
     doc["plugins"]["dashboard"] = entry
+    (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+    assert auth.grants.get("dashboard").principal == PLUGIN
+    consent(paths, {})
+    with pytest.raises(ActionError) as caught:
+        invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN)
+    assert caught.value.code is ErrorCode.FORBIDDEN
+
+
+def test_registration_still_refuses_unrecognized_identity_fields(system, paths):
+    _, auth, _, _, doc = system
+    doc["plugins"]["dashboard"]["projects"] = ["myapp"]
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
     with pytest.raises(StateError):
         auth.grants.read()
 
 
-def test_catalog_reports_the_effective_tier_for_each_project(system, paths):
+def test_catalog_reports_consent_for_actions_and_default_reads_for_every_project(system, paths):
     invoker, _, _, _, doc = system
     mixed(paths, doc)
+    (paths.state / "projects.txt").write_text("myapp\nother\nunlisted\n")
     entries = {entry["name"]: entry for entry in invoker.catalog(PLUGIN)}
-    assert entries["project.pause"]["project_tiers"] == {"myapp": "operate", "other": "observe"}
-    assert entries["project.pause"]["effective_tier"] == "observe"
-    assert "sessions.end" not in entries and "health.get" not in entries
+    assert entries["project.pause"]["project_tiers"] == {"myapp": "manage"}
+    assert set(entries["project.get"]["project_tiers"]) == {"myapp", "other", "unlisted"}
+    assert "sessions.end" not in entries and "health.get" in entries
 
 
-def test_empty_registration_catalog_and_calls_fail_closed(system, paths):
-    invoker, auth, _, _, doc = system
+def test_empty_consent_keeps_default_reads_and_refuses_custom_actions(system, paths):
+    invoker, _, _, _, doc = system
     doc["plugins"]["dashboard"]["grant"] = {}
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
-    assert auth.grants.get("dashboard").tier_for(None) is None
-    assert all(not entry.get("project_tiers") for entry in invoker.catalog(PLUGIN))
-    with pytest.raises(ActionError) as exc:
+    consent(paths, {})
+    entries = {entry["name"] for entry in invoker.catalog(PLUGIN)}
+    assert "project.get" in entries and "health.get" in entries
+    assert "project.pause" not in entries and "app.catalog" not in entries
+    with pytest.raises(ActionError) as caught:
         invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN)
-    assert exc.value.code is ErrorCode.FORBIDDEN
+    assert caught.value.code is ErrorCode.FORBIDDEN
 
 
-def test_named_scope_project_enumeration_explains_its_recovery(system, paths):
+def test_unclassified_project_enumeration_stays_refused(system, paths):
     invoker, _, _, _, doc = system
     mixed(paths, doc)
-    with pytest.raises(ActionError) as exc:
+    with pytest.raises(ActionError) as caught:
         invoker.invoke("projects.list", {}, PLUGIN)
-    assert exc.value.code is ErrorCode.FORBIDDEN
-    message = str(exc.value)
-    assert "accepts no project parameter" in message
-    assert "project_tiers" in message and "project.get" in message
-    entries = {entry["name"]: entry for entry in invoker.catalog(PLUGIN)}
-    assert set(entries["project.get"]["project_tiers"]) == {"myapp", "other"}
+    assert caught.value.code is ErrorCode.FORBIDDEN
     assert invoker.invoke("project.get", {"project": "myapp"}, PLUGIN).data["project"] == "myapp"
 
 
-def test_mixed_install_update_and_explicit_override_never_widen_implicitly(manager):
+def test_legacy_manifest_grant_cannot_change_live_consent(manager):
+    from boxmunge.plugin_access import BoxConsent
+    BoxConsent.add(manager.paths, "myapp", "dashboard", "observe", "root")
     manager.backend.block["grant"] = {"operate": ["myapp"], "observe": "all"}
     first = install(manager)
-    assert first["grant"] == {"myapp": "operate"} and first["all"] == "observe"
-    assert manager.store.get("dashboard").tier_for("future-project") is Tier.OBSERVE
-    manager.backend.block["grant"] = {"operate": ["other"], "observe": "all"}
-    second = install(manager)
-    assert second["grant"] == {} and second["all"] == "observe"
-    third = install(manager, operate=["myapp"], observe=["other"])
-    assert third["grant"] == {"myapp": "observe", "other": "observe"} and "all" not in third
-    fourth = install(manager, operate=["myapp"], observe=["other"], accept_requested_grant=True)
-    assert fourth["grant"] == {"myapp": "operate", "other": "observe"}
-
-
-def test_operator_cli_accepts_the_two_tiers_and_prints_each_project(manager, monkeypatch, capsys):
-    from boxmunge.commands import plugin_cmd
+    assert first["grant"] == {"dashboard": "observe"} and "all" not in first
+    before = (manager.paths.config / "plugin-access.yml").read_bytes()
+    manager.backend.block["grant"] = {"operate": "all"}
     install(manager)
-    from types import SimpleNamespace
-    monkeypatch.setattr(plugin_cmd, "os", SimpleNamespace(geteuid=lambda: 0))
-    monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a, **k: manager)
-    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
-    plugin_cmd.run(["grants", "dashboard", "--operate", "myapp", "--observe", "all", "--security-view"], manager.paths)
-    grant = manager.store.get("dashboard")
-    assert grant.tier_for("myapp") is Tier.OPERATE and grant.tier_for("other") is Tier.OBSERVE and grant.security_view
-    monkeypatch.setattr(plugin_cmd, "PluginStore", lambda p: manager.store)
-    plugin_cmd.run(["list"], manager.paths)
-    printed = capsys.readouterr().out
-    assert "myapp: operate" in printed and "all other projects: observe" in printed and "security_view" in printed
+    assert (manager.paths.config / "plugin-access.yml").read_bytes() == before
 
 
-def test_named_scope_events_use_project_reads_and_keep_approval_push(system, paths, monkeypatch):
+def test_operator_cli_replaces_grants_with_access(manager, monkeypatch, capsys):
+    from boxmunge.commands import plugin_cmd
+    from boxmunge.plugin_access import BoxConsent
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **kw: True)
+    plugin_cmd.run(["access", "add", "dashboard", "--project", "myapp", "--level", "manage"], manager.paths)
+    assert BoxConsent.load(manager.paths).entries["myapp"]["dashboard"].tier == "manage"
+    plugin_cmd.run(["access", "show"], manager.paths)
+    assert "myapp [unregistered project]: manage" in capsys.readouterr().out
+
+
+def test_default_fleet_events_read_all_projects_and_keep_approval_push(system, paths, monkeypatch):
     from boxmunge.api.server import ApiApp
     invoker, auth, _, _, doc = system
     mixed(paths, doc)
-    (paths.state / "projects.txt").write_text("myapp\n")
     original, seen = invoker.invoke, []
     def invoked(name, params, *args, **kwargs):
         if name in {"status.get", "health.get", "jobs.list"}:
-            assert "project" in params, "named-scope events must not execute box-wide reads"
-            seen.append((name, params["project"]))
+            seen.append((name, params.get("project")))
         return original(name, params, *args, **kwargs)
     monkeypatch.setattr(invoker, "invoke", invoked)
     request = auth.ceremonies.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
@@ -210,7 +208,7 @@ def test_named_scope_events_use_project_reads_and_keep_approval_push(system, pat
     try:
         assert b'"status":"pending"' in b"".join(stream.initial)
         assert request["approval_id"].encode() in b"".join(stream.initial)
-        assert ("status.get", "myapp") in seen and ("jobs.list", "myapp") in seen
+        assert ("status.get", None) in seen and ("jobs.list", None) in seen
     finally:
         stream.close()
 

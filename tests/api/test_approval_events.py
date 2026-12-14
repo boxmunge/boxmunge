@@ -52,8 +52,7 @@ def test_approval_reads_are_own_principal_and_current_scope_only(system, paths):
     assert other.handle("GET", "/v1/approvals/" + identifier, None)[0] == 404
     app = ApiApp(invoker, shared.PLUGIN, mode="installed")
     stream = app.event_stream("/v1/events", None)
-    doc["plugins"]["dashboard"]["grant"] = {"myapp": "observe"}
-    (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+    shared.consent(paths, {"myapp": {"dashboard": "observe"}})
     stream._poll()
     assert app.handle("GET", "/v1/approvals", None)[1]["data"] == {"approvals": []}
 
@@ -117,9 +116,7 @@ def test_approval_admission_refuses_internal_project_names(system, paths):
     from boxmunge.api.webauthn import VerificationError
     # Reach name validation through an authorized scope; a plugin without that
     # scope is refused before the name can reveal anything about the project.
-    doc = system[4]
-    doc["plugins"]["dashboard"]["all"] = "operate"
-    (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+    shared.consent(paths, {"*": {"dashboard": "manage"}})
     with pytest.raises(VerificationError, match="reserved"):
         system[1].ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "boxmunge-selftest"})
 
