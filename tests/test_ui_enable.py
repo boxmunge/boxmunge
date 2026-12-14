@@ -621,14 +621,14 @@ def test_starter_upgrade_keeps_operator_grants(box, published, monkeypatch, caps
 
 
 @pytest.mark.parametrize("mode", ["fresh", "update", "rerun", "retry"])
-@pytest.mark.parametrize("project_exists", [False, True])
-def test_starter_dangling_operate_notice(box, published, monkeypatch, capsys, mode, project_exists):
+@pytest.mark.parametrize("projects", [[], ["shop", "warehouse"], ["blog", "shop"]])
+def test_starter_dangling_operate_notice(box, published, monkeypatch, capsys, mode, projects):
     from dataclasses import replace
     from boxmunge.project_registry import add_project
-    if project_exists:
-        add_project("shop", box)
-        add_project("warehouse", box)
-    published[0].block["grant"] = {"operate": ["warehouse", "shop"], "observe": "all"}
+    for project in projects:
+        add_project(project, box)
+    targets = ["warehouse", "shop", *(["blog"] if "blog" in projects else [])]
+    published[0].block["grant"] = {"operate": targets, "observe": "all"}
     if mode != "fresh":
         ui_cmd.run(["enable", HOST], box)
         if mode == "update":
@@ -642,20 +642,26 @@ def test_starter_dangling_operate_notice(box, published, monkeypatch, capsys, mo
     capsys.readouterr()
     ui_cmd.run(["enable", HOST], box)
     output = capsys.readouterr().out
-    notice = ("Plugin dashboard keeps operate on `shop`, `warehouse`, which are not projects on this box. "
-              "Projects created later with those names would get operate; to remove it run "
-              "`sudo boxmunge-server plugin grants dashboard --observe all`.")
-    assert output.count(notice) == (0 if project_exists else 1)
-    if project_exists:
+    command = "sudo boxmunge-server plugin grants dashboard "
+    command += "--operate blog,shop " if "blog" in projects else ""
+    command += "--observe all"
+    if set(targets) - set(projects):
+        assert output.count(f"to remove it run `{command}`.") == 1
+        assert "`warehouse`" in output
+    else:
         assert "not a project on this box" not in output
         assert "not projects on this box" not in output
 
 
 @pytest.mark.parametrize("mode", ["update", "retry"])
 @pytest.mark.parametrize("terminal", [False, True])
-def test_retained_operate_named_before_confirm(box, published, monkeypatch, capsys, mode, terminal):
+@pytest.mark.parametrize("real_target", [False, True])
+def test_retained_operate_named_before_confirm(box, published, monkeypatch, capsys, mode, terminal, real_target):
     from dataclasses import replace
-    published[0].block["grant"] = {"operate": ["shop"], "observe": "all"}
+    from boxmunge.project_registry import add_project
+    if real_target:
+        add_project("blog", box)
+    published[0].block["grant"] = {"operate": ["shop", *(["blog"] if real_target else [])], "observe": "all"}
     ui_cmd.run(["enable", HOST], box)
     store = PluginStore(box, owner=os.getuid())
     if mode == "update":
@@ -684,7 +690,66 @@ def test_retained_operate_named_before_confirm(box, published, monkeypatch, caps
         output = captured.out
         assert "needs a terminal to confirm keeping the retained operate grant" in captured.err
         assert "ssh -t" in captured.err
-        assert "sudo boxmunge-server plugin grants dashboard --observe all" in captured.err
+        command = "sudo boxmunge-server plugin grants dashboard "
+        command += "--operate blog " if real_target else ""
+        assert command + "--observe all" in captured.err
         assert "--yes" not in captured.err
         assert store.entries() == before
-    assert "Keeping the dashboard's existing grant: shop: operate; all other projects: observe." in output
+    retained = "blog: operate; " if real_target else ""
+    assert f"Keeping the dashboard's existing grant: {retained}shop: operate; all other projects: observe." in output
+
+
+@pytest.mark.parametrize("mode", ["fresh", "update", "rerun", "retry"])
+@pytest.mark.parametrize("error", [OSError, ValueError, StateError])
+def test_operate_notice_failure_warns_and_succeeds(box, published, monkeypatch, capsys, mode, error):
+    from dataclasses import replace
+    published[0].block["grant"] = {"operate": ["shop"], "observe": "all"}
+    if mode != "fresh":
+        ui_cmd.run(["enable", HOST], box)
+        if mode == "update":
+            monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", replace(PIN, version="1.2.4"))
+        if mode == "retry":
+            store = PluginStore(box, owner=os.getuid())
+            entries = store.entries()
+            entries["dashboard"]["phase"] = "failed"
+            store.write(entries)
+    def unreadable(paths):
+        raise error("registry unreadable\ncheck permissions")
+    monkeypatch.setattr(ui_enable, "load_registered_projects", unreadable)
+    monkeypatch.setattr(ui_cmd, "BoxPaths", lambda: box)
+    before = tree_state(box.root) if mode == "rerun" else None
+    capsys.readouterr()
+    ui_cmd.cmd_ui(["enable", HOST])
+    captured = capsys.readouterr()
+    warning = ("Could not check the dashboard's operate grant against the project list: "
+               "registry unreadable check permissions; run `sudo boxmunge-server plugin list` to check it.")
+    assert captured.out.splitlines().count(warning) + captured.err.splitlines().count(warning) == 1
+    expected = "No change was made." if mode == "rerun" else "Starter dashboard"
+    assert expected in captured.out
+    if mode == "rerun":
+        assert tree_state(box.root) == before
+    assert PluginStore(box, owner=os.getuid()).entries()["dashboard"]["phase"] == "active"
+
+
+@pytest.mark.parametrize("observe", [None, ["blog", "shop"]])
+def test_fleet_operate_advice_keeps_fleet_and_observe_exceptions(box, published, monkeypatch, capsys, observe):
+    import shlex
+    from boxmunge.commands.plugin_cmd import scope
+    published[0].block["grant"] = {"observe": "all"}
+    ui_cmd.run(["enable", HOST], box)
+    store = PluginStore(box, owner=os.getuid())
+    manager = PluginManager(box, published[0], store=store)
+    manager.grants("dashboard", operate="all", observe=observe, confirm_all=True)
+    entry = {"name": "dashboard", **store.entries()["dashboard"]}
+    command = ui_enable._drop_operate_command(entry, set())
+    exceptions = "--observe blog,shop " if observe else ""
+    assert command == f"sudo boxmunge-server plugin grants dashboard --operate all {exceptions}--confirm-all-projects"
+    args = shlex.split(command)
+    manager.grants("dashboard", operate=scope(args[args.index("--operate") + 1]),
+                   observe=scope(args[args.index("--observe") + 1]) if observe else None,
+                   confirm_all="--confirm-all-projects" in args)
+    assert store.entries()["dashboard"]["all"] == "operate"
+    assert store.entries()["dashboard"]["grant"] == entry["grant"]
+    capsys.readouterr()
+    ui_cmd.run(["enable", HOST], box)
+    assert "not projects on this box" not in capsys.readouterr().out

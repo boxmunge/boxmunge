@@ -68,7 +68,7 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
             lines += ["    @gate path /login /enroll/* /approve/* /api/* " + GATE_ASSET_PATHS,
                       "    handle @gate {", "        request_body {", "            max_size 16KB", "        }", "        reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 12)
-            lines += ["        }", "    }", '    respond "Open /login to sign in." 404']
+            lines += ["        }", "    }", '    respond "Open your dashboard to sign in." 404']
         elif host in held:
             validate_project_name(held[host])
             lines += [f'    respond "{HELD_RESPONSE}" 503']

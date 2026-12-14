@@ -157,23 +157,50 @@ def _existing(paths, pin):
     return None
 
 
-def _drop_operate_command(name):
-    return f"sudo boxmunge-server plugin grants {name} --observe all"
+def _drop_operate_command(entry, registered):
+    command = ["sudo", "boxmunge-server", "plugin", "grants", entry["name"]]
+    if entry.get("all") == "operate":
+        command += ["--operate", "all"]
+        observe = sorted(name for name, tier in entry["grant"].items() if tier == "observe")
+        if observe:
+            command += ["--observe", ",".join(observe)]
+        command += ["--confirm-all-projects"]
+    else:
+        kept = sorted(name for name, tier in entry["grant"].items() if tier == "operate" and name in registered)
+        if kept:
+            command += ["--operate", ",".join(kept)]
+        command += ["--observe", "all"]
+    return shlex.join(command)
 
 
 def _dangling_notice(paths, entry):
+    # Fleet operate already covers future names; named operate adds no access.
+    if entry.get("all") == "operate":
+        return _drop_operate_command(entry, set())
     targets = {name for name, tier in entry["grant"].items() if tier == "operate"}
     if not targets:
         return
-    missing = sorted(targets - load_registered_projects(paths))
+    registered = load_registered_projects(paths)
+    command = _drop_operate_command(entry, registered)
+    missing = sorted(targets - registered)
     if not missing:
-        return
+        return command
     names = ", ".join(f"`{name}`" for name in missing)
     absent = "is not a project" if len(missing) == 1 else "are not projects"
     future = ("A project created later with that name" if len(missing) == 1
               else "Projects created later with those names")
     print(f"Plugin {entry['name']} keeps operate on {names}, which {absent} on this box. "
-          f"{future} would get operate; to remove it run `{_drop_operate_command(entry['name'])}`.")
+          f"{future} would get operate; to remove it run `{command}`.")
+    return command
+
+
+def _operate_advice(paths, entry):
+    try:
+        return _dangling_notice(paths, entry)
+    except (ValueError, OSError, StateError, ActionError, VerifyError) as exc:
+        reason = " ".join(str(exc).split())
+        print("Could not check the dashboard's operate grant against the project list: "
+              f"{reason}; run `sudo boxmunge-server plugin list` to check it.")
 
 
 def enable(paths, host):
@@ -209,7 +236,7 @@ def enable(paths, host):
               f"sudo boxmunge-server plugin grants {name} --operate <project> --observe all "
               "(replace <project> with the chosen project name).")
     def already_enabled(existing):
-        _step("starter grant", "sudo boxmunge-server project-list", lambda: _dangling_notice(paths, existing))
+        _operate_advice(paths, existing)
         print(f"Auth host {host} is already configured; starter {existing['name']} {pin.version} is already "
               f"installed at https://{existing['host']}. No change was made.")
         print("For another one-time enrollment link, run ui enroll over SSH.")
@@ -250,12 +277,13 @@ def enable(paths, host):
             retained = _existing(paths, pin)
             if retained:
                 print(f"Keeping the {retained['name']}'s existing grant: {describe(retained)}.")
-                _dangling_notice(paths, retained)
+                command = _operate_advice(paths, retained)
                 noticed = True
+                remedy = (f"set the grant explicitly with `{command}`" if command else
+                          "check the grant with `sudo boxmunge-server plugin list`")
                 return confirm.confirm("ui enable", retry=(
                     "ui enable needs a terminal to confirm keeping the retained operate grant; "
-                    "rerun with ssh -t, or remove the grant first with "
-                    f"`{_drop_operate_command(retained['name'])}` then rerun ui enable"))
+                    f"rerun with ssh -t, or {remedy} then rerun ui enable"))
             return confirm.confirm("ui enable", retry="run ui enable again from a terminal (over SSH, use ssh -t)")
         def install():
             backend = DockerPluginBackend(paths) if config is not None else DockerPluginBackend(paths, auth_host=host)
@@ -268,7 +296,7 @@ def enable(paths, host):
                               "Nothing was changed.") from exc
         record = _step("starter install", _install_command(pin), install)
         if not noticed:
-            _step("starter grant", "sudo boxmunge-server project-list", lambda: _dangling_notice(paths, record))
+            _operate_advice(paths, record)
         grant_hint(record['name'])
         if config and existing:
             # Passkeys enrolled for this auth host still work: no new link.

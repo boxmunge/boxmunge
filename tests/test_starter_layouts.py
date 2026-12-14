@@ -271,3 +271,13 @@ def test_component_css_has_no_token_blocks_or_reference_sheet_classes():
     html = (ASSETS / 'index.html').read_text()
     assert 'class="bm"' in html and 'data-theme="graphite" data-mode="dark"' in html
     assert 'id="confirm-plan" data-protected' in html
+
+
+def test_closed_confirmation_dialog_stays_hidden_despite_component_display():
+    import re
+    css = (ASSETS / 'style.css').read_text()
+    html = (ASSETS / 'index.html').read_text()
+    dialog = re.search(r'<dialog\b[^>]*id="confirm-action"[^>]*>', html).group()
+    assert not re.search(r'\bopen\b', dialog)
+    # Author display:flex overrides the browser's default closed-dialog rule.
+    assert re.search(r'\.bm-dialog:not\(\[open\]\)\s*\{\s*display:\s*none\s*[;}]', css)
