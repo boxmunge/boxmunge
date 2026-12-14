@@ -23,6 +23,7 @@ MAX_FILE = 256 * 1024
 MAX_FILES = 64
 MAX_BODY = MAX_FILE + 8192
 _LOCK = threading.RLock()
+GONE_MESSAGE = 'This layout changed or was removed while saving. Reload and try again.'
 
 
 @cache
@@ -357,6 +358,9 @@ def layout_route(handler, method):
             handler._json(200, {'ok': True, 'data': result})
     except StoreError as exc:
         handler._json(exc.status, {'ok': False, 'error': exc.error})
+    except FileNotFoundError:
+        # A concurrent save, revert or duplicate removed a file or directory under this one.
+        handler._json(409, {'ok': False, 'error': {'message': GONE_MESSAGE}})
     except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
         handler._json(400, {'ok': False, 'error': {'message': str(exc)}})
     return True

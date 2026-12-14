@@ -76,7 +76,9 @@ def test_every_mutation_requires_confirmation(paths, monkeypatch, args):
     before = (paths.config / 'plugin-access.yml').read_bytes()
     asked = []
     monkeypatch.setattr('boxmunge.commands.confirm.confirm', lambda *a, **kw: asked.append(a) or False)
-    run(['access', *args], paths)
+    with pytest.raises(SystemExit) as exit_info:
+        run(['access', *args], paths)
+    assert exit_info.value.code == 1
     assert len(asked) == 1
     assert (paths.config / 'plugin-access.yml').read_bytes() == before
     assert not (paths.config / 'plugin-root-flags.yml').exists()
@@ -117,5 +119,25 @@ def test_add_warns_about_missing_names_before_confirmation(paths, monkeypatch, c
         assert 'Allow dashboard' in output
         return False
     monkeypatch.setattr('boxmunge.commands.confirm.confirm', confirm)
-    run(['access', 'add', 'dashboard', '--project', project, '--level', 'observe'], paths)
+    with pytest.raises(SystemExit):
+        run(['access', 'add', 'dashboard', '--project', project, '--level', 'observe'], paths)
     assert not (paths.config / 'plugin-access.yml').exists()
+
+
+@pytest.mark.parametrize('args', [['init'], ['add', 'dashboard', '--project', 'shop', '--level', 'manage'],
+    ['remove', 'dashboard', '--project', 'shop'],
+    ['sensitive', 'add', 'dashboard', '--read', 'logs', '--project', 'shop'],
+    ['security', 'dashboard', 'on']])
+def test_no_terminal_exits_nonzero_and_changes_nothing(paths, monkeypatch, capsys, args):
+    import sys
+    monkeypatch.undo()
+    monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid())
+    monkeypatch.setattr(plugin_policy, 'GROUP', os.getgid())
+    (paths.state / 'projects.txt').write_text('shop\n')
+    monkeypatch.setattr(sys, 'stdin', None)
+    with pytest.raises(SystemExit) as exit_info:
+        run(['access', *args], paths)
+    assert exit_info.value.code == 1
+    assert 'Nothing was changed' in capsys.readouterr().err
+    assert not (paths.config / 'plugin-access.yml').exists()
+    assert not (paths.config / 'plugin-root-flags.yml').exists()
