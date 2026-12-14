@@ -741,10 +741,13 @@ def test_the_real_probe_decides_queueing(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(autofix_build, "_image_doc", lambda ref: {"Config": {"User": ""}})
     ran: list = []
     monkeypatch.setattr(autofix_build, "_run", lambda argv, **kw: ran.append(argv) or
+                        subprocess.CompletedProcess(argv, 0, "", ""))
+    monkeypatch.setattr(autofix_build, "run_bounded", lambda argv, **kw: ran.append(argv) or
                         subprocess.CompletedProcess(argv, 0, "apt\n", ""))
     box.scan()
     assert read_queue_entry(box.paths, "demo") is not None
     assert ran and ran[0][:2] == ["docker", "run"]
+    assert ran[1] == ["docker", "rm", "-f", ran[0][ran[0].index("--name") + 1]]
 
 
 # ---------- fix round 2 ----------

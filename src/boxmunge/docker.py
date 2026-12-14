@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterator
 
 from boxmunge.caddy_journal import JournalError, commit_sites, restore_sites
+from boxmunge.compose_labels import IDENTITY_LABELS
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.lock_file import LockFile
 from boxmunge.paths import (
@@ -183,8 +184,13 @@ def compose_stop(
 
 
 def create_image_retention(name: str, image: str, *, runner=None) -> None:
-    """Create the checked image anchor without starting or mounting host files."""
-    (runner or _run)(["docker", "create", "--name", name, "--network", "none", "--read-only",
+    """Create the checked image anchor without starting or mounting host files.
+
+    Compose's identity labels are blanked so an image carrying them cannot
+    make the anchor count as a project's container.
+    """
+    blanked = [arg for label in IDENTITY_LABELS for arg in ("--label", f"{label}=")]
+    (runner or _run)(["docker", "create", "--name", name, *blanked, "--network", "none", "--read-only",
                       "--cap-drop", "ALL", "--user", "65534:65534", "--entrypoint", "/bin/false", image],
                      capture=True)
 

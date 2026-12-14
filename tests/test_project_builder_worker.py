@@ -35,8 +35,9 @@ def done(out='', rc=0, err=''):
 
 class FakeDocker:
     def __init__(self, *, spec=None, builder=None, bootstrap_fails=0, fail=None, remapped=True,
-                 owner=OWNER, old_cache=False):
+                 owner=OWNER, old_cache=False, worker_changes=None):
         self.remapped = remapped
+        self.worker_changes = worker_changes or {}
         self.workers = {} if spec is None else {WORKER: spec}
         # volume -> its boxmunge.build-cache label; '' for none (before 0.12.8 the cache was
         # named like the worker, with no labels)
@@ -59,9 +60,10 @@ class FakeDocker:
         match args:
             case ['info', '--format', _]:
                 return done('["name=seccomp,profile=builtin"' + (',"name=userns"' if self.remapped else '') + ']\n')
-            case ['container', 'inspect', '--format', _, name]:
+            case ['container', 'inspect', name]:
                 if name in self.workers:
-                    return done(self.workers[name] + '\n')
+                    changes = {'Labels': {builders.WORKER_LABEL: self.workers[name]}, **self.worker_changes}
+                    return done(json.dumps([_worker_doc(name, **changes)]))
                 return done(rc=1, err=f'Error: No such container: {name}')
             case ['volume', 'inspect', '--format', _, name]:
                 if name in self.volumes:
@@ -569,3 +571,47 @@ def test_deleting_a_registered_platform_prefixed_project_removes_its_worker(monk
     monkeypatch.setattr(delete, 'remove_built_images', lambda compose_project: None)
     assert delete._teardown(LEGACY, BoxPaths(root=tmp_path)) == []
     assert fake.workers == {} and fake.volumes == {} and fake.builders == {}
+
+
+@pytest.mark.parametrize('operation', ['ensure', 'remove'])
+@pytest.mark.parametrize('spec', [CURRENT, 'older-settings'])
+@pytest.mark.parametrize('changes', [
+    {'Image': 'alpine:3.20'},
+    {'Image': 'moby/buildkit@sha256:' + '0' * 64},
+    {'Labels': {}},
+    {'Labels': None},
+    {'Labels': {builders.WORKER_LABEL: CURRENT, 'com.docker.compose.project': 'other'}},
+    {'Labels': {builders.WORKER_LABEL: CURRENT, 'com.docker.compose.project': ''}},
+])
+def test_same_named_container_without_worker_identity_is_refused(monkeypatch, operation, spec, changes):
+    fake = FakeDocker(spec=spec, builder=REGISTERED, worker_changes=changes)
+    _use(monkeypatch, fake)
+    with pytest.raises(DockerError, match='not a boxmunge build worker') as raised:
+        getattr(builders, operation)('shop')
+    assert str(raised.value) == (
+        f'Container {WORKER} is not a boxmunge build worker. '
+        'Rename or remove it with Docker, then retry.')
+    assert fake.verbs() == (['info', 'container inspect'] if operation == 'ensure'
+                            else ['container inspect'])
+    assert fake.workers == {WORKER: spec} and fake.running == set()
+    assert fake.volumes == {CACHE: OWNER} and fake.builders == {BUILDER: REGISTERED}
+
+
+def test_remove_clears_resources_when_the_worker_is_already_missing(monkeypatch):
+    fake = FakeDocker(builder=REGISTERED, old_cache=True)
+    _use(monkeypatch, fake)
+    builders.remove('shop')
+    assert fake.builders == {} and fake.volumes == {} and fake.workers == {}
+
+
+@pytest.mark.parametrize('operation', ['ensure', 'remove'])
+def test_worker_inspection_failure_leaves_all_resources_unchanged(monkeypatch, operation):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED,
+                      fail={'container inspect': done(rc=1, err='permission denied')})
+    _use(monkeypatch, fake)
+    with pytest.raises(DockerError, match='Check docker ps -a and retry'):
+        getattr(builders, operation)('shop')
+    assert fake.workers == {WORKER: CURRENT} and fake.builders == {BUILDER: REGISTERED}
+    assert fake.volumes == {CACHE: OWNER} and fake.running == set()
+    assert fake.verbs() == (['info', 'container inspect'] if operation == 'ensure'
+                            else ['container inspect'])

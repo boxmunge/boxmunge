@@ -195,6 +195,8 @@ class Spool:
     def _quarantine(self, directory, name):
         with self.directory(self.rejected, 0o700) as rejected:
             rename_noreplace(directory, name, name + '-' + secrets.token_hex(16), dest_dir_fd=rejected)
+            from boxmunge.plugin_spool_retention import trim_rejected
+            trim_rejected(rejected, self.owner, self.rejected)
             sync_dir(rejected)
 
     def claims(self, names=None, *, limit=64):

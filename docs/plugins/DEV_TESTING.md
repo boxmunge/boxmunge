@@ -130,3 +130,59 @@ Stop the three dev processes after the test. Production passkey and HTTPS
 acceptance still needs its own qualification. This example assumes the synthetic
 `shop` admin contract; if you mapped a real `shop` listener, use that app's declared
 action label and arguments instead. The preview's `--port` must be 47000–47999.
+
+## Strict custom-backend test gate
+
+`plugins.strict_dev` adds a separate loopback harness for proof forwarding.
+It builds a strict fixture API that leaves supplied proofs intact and uses the
+installed session verifier. Missing, expired, reused and other-plugin proofs
+are refused. The existing `--dev-controls` demo still supplies proofs itself;
+its successful actions do not establish that a custom backend forwards proofs.
+
+**Current prerequisite:** this checkout's core dev-controls builder passes
+zero to `AppKeys.provision`, which now requires a verified remapped host.
+The strict launcher reports this as a fixture bootstrap error. The core fixture
+builder must support local key provisioning before the following recipe runs
+on an ordinary laptop. Do not remap the laptop as a workaround. The isolated
+unit tests simulate that prerequisite and exercise the real proof consumer.
+
+After that core fix, stop other fixture API processes and run:
+
+```sh
+python -m plugins.strict_dev --fixture .cache/dev-box \
+  --socket /tmp/bm-strict-api.sock --plugin dashboard \
+  --backend http://127.0.0.1:47479 --port 47480
+```
+
+Point your custom backend's API client at `/tmp/bm-strict-api.sock`. For the
+starter backend, start it with `--controls --socket /tmp/bm-strict-api.sock
+--dev-gate-origin http://127.0.0.1:47480`; open port **47480** in the browser.
+The harness owns the API socket; do not start another apid on that path.
+An optional `--dev-app shop=/absolute/path/admin.sock` uses the local listener
+contract above. The harness does not change the fixture's project grants.
+
+The selected backend must be an explicit literal loopback HTTP origin with a
+port. No browser-selected backend or external URL is accepted. Browser Host,
+Origin and fetch-site checks happen before forwarding. A document request
+without a test session receives 303 to `/__boxmunge/test-login`; an API request
+receives 401. This local entry point creates a test operator session without a
+passkey. Backend requests receive their backend Host and Origin and a fresh,
+one-use `X-Boxmunge-Session-Proof`. A custom backend must copy that header into
+`session_proof` on API actions, approvals and the current-session read. Browser
+cookies belonging to the test gate and forwarding headers are removed before
+proxying; other backend cookies and response headers are retained. Response
+redirects to the selected backend origin are mapped back to the test origin.
+HTML receives a visible TEST MODE marker; every response has
+`X-Boxmunge-Test-Mode: strict-loopback`. SSE streams are relayed incrementally.
+
+On the plugin origin, `GET /__boxmunge/csrf` returns `{csrf, test_mode: true}`
+and a cookie. The token lasts 60 seconds and is single-use.
+`POST /__boxmunge/logout`, with that cookie, the exact Origin and
+`X-CSRF-Token`, revokes the actual test session, clears its cookie and returns
+200 `{}`. Failure does not imply logout. The browser chooses its next page;
+the starter navigates to its current destination through `/` after success.
+
+The ordinary starter `--controls` preview also serves these two plugin-origin
+paths as an explicitly marked **fake** for sign-out UI testing. That fake
+consumes its token and clears its CSRF cookie, but does not revoke the legacy
+demo's synthetic login. It is not a strict proof or session test.

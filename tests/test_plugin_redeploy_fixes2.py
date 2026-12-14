@@ -468,3 +468,21 @@ def test_scan_health_and_status_accept_non_source_records(paths, monkeypatch, ca
     assert plugin_scan.check_plugin_scan(paths).status == 'ok'
     cmd.cmd_plugin_status(['dashboard'])
     assert NOTICE not in capsys.readouterr().out
+
+
+def test_rejected_directory_is_capped(paths, monkeypatch):
+    from boxmunge.plugin_spool import Spool
+    from boxmunge import plugin_spool_retention as retention
+    monkeypatch.setattr(retention, 'MAX_REJECTED', 3)
+    spool = Spool(paths, owner=os.getuid())
+    spool.initialize()
+    names = [f'{n:016x}.json' for n in range(8)]
+    for n, name in enumerate(names):
+        (spool.queue / name).mkdir()
+        (spool.queue / name / 'f').write_text('x')
+        os.utime(spool.queue / name, ns=(n, n))
+        with spool.directory(spool.queue, 0o1730) as queue:
+            spool._quarantine(queue, name)
+    kept = list(spool.rejected.iterdir())
+    assert len(kept) == 3
+    assert all(p.name.startswith(tuple(names[-3:])) for p in kept)

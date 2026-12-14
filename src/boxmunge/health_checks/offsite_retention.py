@@ -45,7 +45,8 @@ def check_offsite_retention(paths: BoxPaths) -> HealthCheck:
         if journal and "offsite-ack" in journal.items:
             return HealthCheck(NAME, "warn", "The userns migration proceeded without an off-site backup. "
                                "Local backups and the rollback cannot protect against disk loss. "
-                               "Set backup_remote in boxmunge.yml; this warning stays until it is set.")
+                               "Set one up with sudo boxmunge-server backup-remote set; this warning stays until "
+                               "backup_remote is set.")
         return HealthCheck(NAME, "ok", "no off-site remote is set")
     if config["backup_remote_max_age"] is not None:
         try:

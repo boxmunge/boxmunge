@@ -39,7 +39,7 @@ def _remove(kind, name):
     raise ValueError(f'Cannot remove plugin {kind} {name}; inspect Docker and retry.')
 
 
-def prune_images(paths, plugin, release=None, retired=(), *, remove=False):
+def prune_images(paths, plugin, release=None, *, remove=False):
     ledger = read_json(paths, paths.upgrade_root / 'plugin-images.json', 'plugin image ledger').get(plugin, {})
     recorded = {image for image, tag in ledger.items() if re.fullmatch(r'sha256:[0-9a-f]{64}', image)
                 and tag == plugin_image_tag(plugin, image)}

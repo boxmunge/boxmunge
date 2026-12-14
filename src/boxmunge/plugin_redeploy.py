@@ -308,8 +308,8 @@ class Runner(Swap):
     def scan(self, name, image):
         scan_gate(self.paths, name, image)
 
-    def prune(self, name, release, retired=()):
-        prune_images(self.paths, name, release, retired)
+    def prune(self, name, release):
+        prune_images(self.paths, name, release)
 
 
 def run_runner(paths):

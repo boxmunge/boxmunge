@@ -5,6 +5,7 @@ class Element {
   constructor(tag = 'div') { this.tagName = tag; this.dataset = {}; this.children = []; this.listeners = {}; this._text = ''; }
   set textContent(value) { this._text = String(value); this.children = []; }
   get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
+  setAttribute(key, value) { this[key] = value; }
   append(...children) { this.children.push(...children); }
   prepend(...children) { this.children.unshift(...children); }
   replaceChildren(...children) { this._text = ''; this.children = children; }
@@ -19,13 +20,13 @@ async function scenario(backupType, backupAvailable) {
   const data = path => {
     paths.push(path);
     if (path === '/api/ui') return {fixture: false, auth_origin: 'https://auth.example.com'};
-    if (path === '/api/catalog') return {actions: ['project.backup', 'project.pause'].map(name => ({name, risk: 'high', summary: name, project_tiers: {shop: 'operate'}}))};
+    if (path === '/api/catalog') return {actions: ['project.backup', 'project.pause'].map(name => ({name, risk: 'high', summary: name, project_tiers: {shop: 'manage'}}))};
     if (path.startsWith('/api/project?')) return {project: 'shop', backup_type: backupType, backup_available: backupAvailable};
     if (path.startsWith('/api/app-catalog?')) return {actions: [], data: []};
     throw new Error('Unexpected read: ' + path);
   };
   const context = {document, console, URLSearchParams, URL, setTimeout, clearTimeout,
-    fetch: async path => ({ok: true, json: async () => ({ok: true, data: data(path)})}),
+    fetch: async path => ({ok: true, json: async () => ({ok: true, data: data(path)}), text: async () => JSON.stringify(({ok: true, data: data(path)}))}),
     addEventListener() {}};
   context.window = context;
   vm.createContext(context);

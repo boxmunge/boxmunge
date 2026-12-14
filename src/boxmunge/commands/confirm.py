@@ -41,3 +41,40 @@ def confirm(command: str, *, retry: str = "run the same command again with --yes
         print("Aborted.")
         return False
     return True
+
+
+def _no_terminal(command: str, retry: str) -> None:
+    print(f"ERROR: '{command}' asks for values, but stdin is not a terminal, so nobody can "
+          f"answer. Nothing was changed. To proceed, {retry}.", file=sys.stderr)
+
+
+def ask(command: str, question: str, *, retry: str, default: str | None = None) -> str | None:
+    """A line typed at the terminal for `question`, stripped; `default`
+    when left empty (shown in brackets). None, after saying why, when stdin
+    is not a terminal or is closed: the caller then changes nothing."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        _no_terminal(command, retry)
+        return None
+    suffix = f" [{default}]" if default else ""
+    try:
+        answer = input(f"{question}{suffix}: ").strip()
+    except EOFError:
+        print()
+        print("Aborted.")
+        return None
+    return answer or default or ""
+
+
+def ask_secret(command: str, question: str, *, retry: str) -> str | None:
+    """A secret typed at the terminal without echo. None, after saying why,
+    when stdin is not a terminal: a secret is never read from argv."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        _no_terminal(command, retry)
+        return None
+    import getpass
+    try:
+        return getpass.getpass(f"{question} (not shown): ")
+    except EOFError:
+        print()
+        print("Aborted.")
+        return None

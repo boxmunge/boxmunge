@@ -1,11 +1,18 @@
 # Upgrading to 0.13.0
 
-Docker user-namespace remapping is required from 0.13.0. Install the **0.12.9 bridge**
-first (`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.12.9`). A 0.12.8 box is
+Docker user-namespace remapping is required from 0.13.0. Install the **0.12.10 bridge**
+first (`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.12.10`). A box below 0.12.10 is
 refused before the 0.13 upgrade changes it, naming that bridge. Auto-update never
 crosses from 0.12.x into 0.13.x automatically.
 
-On 0.12.9 run `upgrade-howto --version 0.13.0`, then `upgrade-check --version 0.13.0`.
+Don't force-target 0.13 from below the floor, even if the old shim suggests it:
+the release's own floor still refuses it, and the failed dry run blocklists the
+target. If you did and it was blocklisted, run
+`sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist 0.13.0`, upgrade to 0.12.10,
+then retry. Use the exact target version in clear-blocklist if you tried a release
+candidate.
+
+On 0.12.10 run `upgrade-howto --version 0.13.0`, then `upgrade-check --version 0.13.0`.
 Follow their `[required]` migration item before explicitly running `upgrade --target
 0.13.0`. The bridge shim migrates Docker during the upgrade, before switching releases.
 Each site is unavailable for roughly one to two minutes while Docker switches storage
@@ -13,6 +20,14 @@ Each site is unavailable for roughly one to two minutes while Docker switches st
 get an empty 502, then no answer; the 503 maintenance page appears only near the end. A
 later 0.12.x bridge release may improve this. An already remapped box needs no migration
 or additional downtime.
+
+If you ran `userns-migrate` by hand before upgrading, the box is still inside its
+48-hour soak, so the dashboard, plugins and app keys stay off until the automatic
+commit; health shows when that will be. If a migration you ran by hand stopped
+part-way, the upgrade refuses and prints the commands to resume or roll back, the same
+as after a crash. If you set up Docker's user remapping yourself with a different
+identity, data root or storage driver, boxmunge can't migrate it and the box stays on
+0.12.x; OPERATIONS.md explains how to move it to the standard layout.
 
 Free space must cover image tarballs, their import, rollback tarballs and orphan
 archives, plus 10%; the migration preflight reports the actual need. With
@@ -26,7 +41,7 @@ is configured.
 Health reports the soak deadline. After 48 hours the hourly timer commits
 automatically when its health record and a fresh health check are clean; a blocked
 commit names the reason and alerts daily. Until commit begins, the supervisor can
-run `userns-rollback`. A platform probation rollback to 0.12.9 keeps the box remapped.
+run `userns-rollback`. A platform probation rollback to 0.12.10 keeps the box remapped.
 New plugin, UI and app-key setup waits for commit and the end of probation. Fresh
 installations are already remapped and need no migration. See OPERATIONS.md,
 “User-namespace remapping”, for recovery and manual commands.
@@ -50,8 +65,8 @@ finishes or rolls back the upgrade within minutes. If the upgrade instead prints
 `sudo systemctl restart boxmunge-health.timer` as the remedy, run it, then wait for
 the health timer to finish recovery.
 
-A platform rollback from 0.13 to 0.12.9 on a box with the UI enabled stops the UI
-and plugins. Their config and data are kept. 0.12.9 may print `REFUSED` lines for
+A platform rollback from 0.13 to 0.12.10 on a box with the UI enabled stops the UI
+and plugins. Their config and data are kept. 0.12.10 may print `REFUSED` lines for
 plugin projects; that is expected.
 
 # Upgrading from 0.9 or 0.10
@@ -106,6 +121,17 @@ over anything older than 0.11.0, so a 0.9 or 0.10 box goes to 0.11.6 first.
 Once you are on 0.11.6, upgrade to 0.11.12 (`sudo /opt/boxmunge/bin/boxmunge-upgrade target
 0.11.12`, or let auto-update install it: it is a break-fix release). From 0.12 on, a release
 installs only over 0.11.12 or later. Then `upgrade` takes you the rest of the way.
+
+For the later upgrade from 0.12 to 0.13, see
+[User-namespace remapping](OPERATIONS.md#user-namespace-remapping). An interrupted migration
+requires the supervisor to run `userns-migrate` to resume, or `userns-rollback` to undo it,
+before re-running the upgrade. An interrupted rollback must be finished with `userns-rollback`.
+`userns-rollback` exits 0 when complete without failed projects, or 4 when the
+prior store is restored but some projects failed to come back. Exit 4 is a completed
+rollback: timers are restored and project commands are available. Follow each
+project's printed logs and redeploy instructions. Exit 1 means refusal or incomplete
+recovery. Repeating a completed rollback only reports its saved result with the
+same status; it changes nothing and does not retry failed projects.
 
 **0.7.0 to 0.9.1:** 0.11.6 is also the only 0.11 release you can install. The upgrader those
 releases installed checks every new release in a way that 0.9.1 to 0.11.5 fail
@@ -387,7 +413,7 @@ deploy> log --tail 60
 - `upgrade-probation -- 0.11.x on probation until <time>`: see "Probation" below.
 - `service-users -- users not decided for ...`, and in `doctor`, `Service users declared` with
   a list of services: see "Redeploy each project" below.
-- `docker-userns -- userns remapping is off`: migrate through the 0.12.9 bridge before
+- `docker-userns -- userns remapping is off`: migrate through the 0.12.10 bridge before
   upgrading to 0.13.0, as described in
   OPERATIONS.md ("Migrating an existing box"). It's not needed for this upgrade.
 - `cve-scan -- ... never scanned`: clears after the nightly scan.

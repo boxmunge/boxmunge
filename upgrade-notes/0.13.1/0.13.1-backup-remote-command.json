@@ -1,0 +1,12 @@
+{
+ "id": "0.13.1-backup-remote-command",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Off-site backup is set up with one command",
+ "change": "sudo boxmunge-server backup-remote set asks for the backend (b2 or s3), bucket, key ID and key (typed without echo, or read with --key-file or --key-stdin), checks the remote from the boxmunge-system container (lists the bucket, writes, reads back and deletes a test file), and only then writes the rclone.conf section and the backup_remote keys in boxmunge.yml. A failed check changes nothing and says why. backup-remote show, also in the deploy shell, prints the remote, retention and last sync, with keys masked to their last four characters. A remote set up by hand keeps working unchanged.",
+ "verify": "Run backup-remote show in the deploy shell; on a box with a remote it names the bucket, path, retention and the last sync.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

@@ -41,7 +41,8 @@ class Docker:
             names = self.running if len(scope) == 2 else [p for p in self.running
                                                           if p == scope[2]]
             return subprocess.CompletedProcess(
-                cmd, 0, "".join(f"{p}-web-1\t{p}\tweb\tFalse\n" for p in names), "")
+                cmd, 0, "".join(f"{p}-web-1\t{p}\tweb\tFalse\tabc\t1\t/opt/projects/{p}\n"
+                               for p in names), "")
         assert cmd[1] == "exec", cmd
         return subprocess.CompletedProcess(cmd, 0, "", "")
 

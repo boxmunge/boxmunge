@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, MutableMapping
 
 from boxmunge.as_deploy import shell_environment
+from boxmunge.commands.usage import USAGE
 from boxmunge.shell_history import open_history
 
 if TYPE_CHECKING:
@@ -59,6 +60,11 @@ ALLOWED_COMMANDS: set[str] = {
     "backup", "backup-all", "backup-sync",
     # The signing key's public half; `rotate` is refused by operator_only_reason
     "backup-key",
+    # `backup-remote show` is read-only and masks every credential to its last
+    # four characters, so deploy may see where its backups go and how the last
+    # sync went. `set` writes root's rclone.conf and boxmunge.yml: refused by
+    # operator_only_reason below (and by the command itself when not root).
+    "backup-remote",
     "restore", "validate",
     "caddy-status", "test-restore",
     # Domains and certificates (read-only; tls-log shows one project's entries)
@@ -84,6 +90,22 @@ ALLOWED_COMMANDS: set[str] = {
     # MCP server
     "mcp-serve",
 }
+
+# USAGE entries that are not box commands for an operator to run: the root
+# bootstrap script, the commands the upgrade shim, a timer or the job runner
+# run, and the userns migration (the shim's userns-* subcommands).
+NOT_OPERATOR_COMMANDS: frozenset[str] = frozenset({
+    "init-host", "userns", "staging-teardown-all",
+    "_discover-update", "_audit-rotate", "_run-job", "_job-runner",
+    "_plugin-runner", "_supply-chain-caddy-seed", "_supply-chain-grandfather",
+    "_caddy-trust-apply", "_caddy-sites-check", "_crowdsec-apply", "_kev-prime",
+    "_backup-key-ensure", "_audit-seal",
+})
+
+# Commands the deploy shell refuses outright: documented, but run as root.
+OPERATOR_ONLY_COMMANDS: frozenset[str] = frozenset(
+    set(USAGE) - ALLOWED_COMMANDS - NOT_OPERATOR_COMMANDS)
+
 
 def _supervisor_only(action: str) -> bool:
     """Whether `action` names a supervisor_only action. The registry is
@@ -141,6 +163,9 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
     if command == "backup-key" and args and args[0] not in ("show", "-h", "--help"):
         return ("rotating the backup signing key is root's: sudo boxmunge-server "
                 "backup-key rotate")
+    if command == "backup-remote" and args and args[0] not in ("show", "-h", "--help"):
+        return ("setting the off-site remote writes root's rclone.conf and boxmunge.yml: "
+                "sudo boxmunge-server backup-remote set")
     if command == "job" and args[:1] == ["run"]:
         named = [a for a in args[1:] if not a.startswith("-")][:1]
         if named and _supervisor_only(named[0]):
@@ -348,6 +373,14 @@ def run_command(command: str, args: list[str]) -> int:
         print(SFTP_REFUSAL, file=sys.stderr)
         return 1
 
+    if command in OPERATOR_ONLY_COMMANDS:
+        print(
+            f"ERROR: {command} is operator-only: run it on the box as root: "
+            f"sudo boxmunge-server {shlex.join([command, *args])}",
+            file=sys.stderr,
+        )
+        return 1
+
     if command not in ALLOWED_COMMANDS:
         print(
             f"ERROR: Unknown command '{command}'. "
@@ -367,9 +400,21 @@ def run_command(command: str, args: list[str]) -> int:
 
     if command == "upgrade":
         return _run_upgrade(args)
+    if command == "help":
+        return _run_help(args)
 
     result = subprocess.run(["boxmunge-server", command] + args)
     return result.returncode
+
+
+def _run_help(args: list[str]) -> int:
+    """Run `help` in-process, so it can say which commands this shell refuses."""
+    from boxmunge.commands.help import cmd_help
+    try:
+        cmd_help(args, deploy_shell=True)
+    except SystemExit as e:
+        return int(e.code or 0)
+    raise AssertionError("cmd_help returned instead of exiting")
 
 
 # `upgrade` forms deploy may use. --dry-run and --help run in-process and

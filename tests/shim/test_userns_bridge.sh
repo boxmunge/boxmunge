@@ -16,7 +16,8 @@ printf "%s fd9=%s\n" "$*" "$([[ -e /dev/fd/9 ]] && echo yes || echo no)" >> "$BO
 case "$*" in
     "userns check") echo "${USERNS_TEST_CHECK_OUTPUT-VERDICT: ready}" ;;
     "userns migrate --upgrade-target "*)
-        printf "%s\n" "${MIGRATE_OUT-}"
+        [[ -z "${MIGRATE_OUT-}" ]] || printf "%s\n" "$MIGRATE_OUT"
+        [[ -z "${MIGRATE_ERR-}" ]] || printf "%s\n" "$MIGRATE_ERR" >&2
         [[ -z "${FAIL_MIGRATE:-}" ]] || exit 1 ;;
 esac'
 }
@@ -65,6 +66,53 @@ BRIDGE_HEALTH=ok run_step
     && pass "an error gone after the migration leaves the baseline" || fail "baseline: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 
+# A lock wait must reach the operator before migrate returns. The mock
+# waits for this test to see its stderr, so a buffered shim cannot pass.
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"
+mock_server a 'case "$*" in
+    "userns check") echo "VERDICT: ready" ;;
+    "userns migrate --upgrade-target "*)
+        echo "waiting up to 300s for '\''shop'\'', in use by health" >&2
+        for ((i=0; i<200; i++)); do
+            [[ ! -e "$BOXMUNGE_ROOT/release-migration" ]] || break
+            sleep 0.05
+        done
+        touch "$BOXMUNGE_ROOT/migration-finished" ;;
+esac'
+with_shim_functions step >"$BOXMUNGE_ROOT/live-output" 2>&1 &
+step_pid=$!
+for ((i=0; i<200; i++)); do
+    if grep -q "waiting up to 300s for 'shop'" "$BOXMUNGE_ROOT/live-output"; then break; fi
+    [[ ! -e "$BOXMUNGE_ROOT/migration-finished" ]] || break
+    sleep 0.05
+done
+if grep -q "waiting up to 300s for 'shop'" "$BOXMUNGE_ROOT/live-output" \
+    && [[ ! -e "$BOXMUNGE_ROOT/migration-finished" ]]; then
+    pass "the wait reaches the operator while migration is still running"
+else
+    fail "the wait was buffered until migration returned"
+fi
+touch "$BOXMUNGE_ROOT/release-migration"
+if wait "$step_pid"; then pass "live stderr preserves migration success"; else fail "live stderr changed migration status"; fi
+drop_root
+
+# stderr is also retained in the refusal and alert, with one unchanged
+# claim and no period immediately before a semicolon.
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+busy="FATAL: 'shop' stayed locked for 300s, held by health. Re-run when it has finished"
+MIGRATE_ERR="$busy" FAIL_MIGRATE=1 run_step
+expect 1 "$busy; the migration had not started, so nothing changed; re-run the upgrade" "a lock timeout keeps stderr and the retry remedy"
+alert="$(cat "$BOXMUNGE_ROOT/alerts")"
+[[ "$alert" == "Not upgrading to 0.13.0 (0.13.0 is not blocklisted). $busy; the migration had not started, so nothing changed; re-run the upgrade" ]] \
+    && pass "the alert says nothing changed once, with clean punctuation" || fail "busy alert: $alert"
+drop_root
+
+# Other core refusals may still end in a period.
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+MIGRATE_ERR='FATAL: preflight refused.' FAIL_MIGRATE=1 run_step
+expect 1 'FATAL: preflight refused; the migration had not started' "a refusal period is removed before the remedy's semicolon"
+drop_root
+
 for mode in target force; do
     new_root a; journal rollback rolled-back; bridge_server
     STEP_MODE="$mode" run_step
@@ -82,6 +130,19 @@ for phase in applied committed; do
     run_step
     expect 0 "already remapped; nothing to migrate" "$phase journal is a no-op"
     [[ "$(cat "$BOXMUNGE_ROOT/calls")" != *userns* && "$(cat "$BOXMUNGE_ROOT/calls")" != *health* ]] && pass "$phase does not check, back up or restart" || fail "$phase ran core"
+    drop_root
+done
+
+new_root a; journal rollback rolled-back; bridge_server
+FAIL_MIGRATE=1 run_step
+expect 1 "had not started, so nothing changed; re-run the upgrade" "a failure after an earlier completed rollback says nothing changed"
+[[ "$OUT" != *'run userns-migrate to resume'* ]] && pass "a rolled-back journal gets no resume remedy" || fail "rolled-back remedy: $OUT"
+drop_root
+
+for phase in started quiesced; do
+    new_root a; journal forward "$phase"; bridge_server
+    FAIL_MIGRATE=1 run_step
+    expect 1 "run userns-migrate to resume, or userns-rollback" "a failed resume from $phase keeps the resume-or-rollback remedy"
     drop_root
 done
 
@@ -107,6 +168,11 @@ for refusal in preflight migration health invalid invalid-note; do
     if [[ "$refusal" == preflight ]]; then
         [[ "$OUT" == *'free space first'* ]] && pass "the preflight refusal retains its remedy" \
             || fail "the preflight refusal lost its remedy: $OUT"
+    fi
+    if [[ "$refusal" == migration ]]; then
+        [[ "$OUT" == *'had not started, so nothing changed; re-run the upgrade'* && "$OUT" != *'run userns-migrate to resume'* ]] \
+            && pass "a migration that failed before its journal says nothing changed" \
+            || fail "pre-journal failure remedy: $OUT"
     fi
     if [[ "$refusal" == health ]]; then
         [[ "$OUT" == *'new-database-error'*'userns-rollback, or fix and re-run'* ]] \

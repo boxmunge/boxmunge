@@ -629,3 +629,18 @@ def test_chart_editor_options_round_trip_to_store(storage):
     assert status == 200, raw
     panel = next(panel for panel in json.loads(storage.download('shop'))['panels'] if panel['type'] == 'chart')
     assert panel['kind'] == 'area' and panel['y'] == 'auto'
+
+
+@pytest.mark.parametrize('method', ['PUT', 'POST', 'DELETE'])
+def test_file_vanishing_mid_mutation_gives_plain_reload_message(storage, monkeypatch, method):
+    from plugins.layout_store import LayoutStore
+    target, body = mutation(storage, method)
+    def vanished(*args, **kwargs):
+        raise FileNotFoundError(2, 'No such file or directory', 'shop.json')
+    for name in ('save', 'duplicate', 'revert'):
+        monkeypatch.setattr(LayoutStore, name, vanished)
+    status, _, raw, _ = request(storage, method, target, body)
+    message = json.loads(raw)['error']['message']
+    assert status == 409
+    assert 'Errno' not in message and 'shop.json' not in message
+    assert 'Reload and try again' in message

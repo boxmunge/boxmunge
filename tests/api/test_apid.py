@@ -304,6 +304,7 @@ API_FRONTENDS = frozenset({
     "commands/supply_chain_decide.py",  # supply-chain pin/unpin/approve/...: decisions for the CLI and MCP
     "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
     "userns/offsite_ack.py",  # migrating without an off-site backup: recorded in the audit log
+    "plugin_grant_migration.py",  # reads the action registry to name the operations legacy operate loses
 })
 
 

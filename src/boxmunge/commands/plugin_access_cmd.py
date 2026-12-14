@@ -152,6 +152,7 @@ def run(args, paths):
         usage_error('plugin', 'Choose plugin access show, list, add, remove, init, sensitive or security.')
     print(consequence)
     from boxmunge.commands.confirm import confirm
-    if confirm('plugin access ' + sub, retry='run the same command in a terminal (ssh -t)'):
-        change()
-        print('Plugin access updated.')
+    if not confirm('plugin access ' + sub, retry='run the same command in a terminal (ssh -t)'):
+        raise SystemExit(1)
+    change()
+    print('Plugin access updated.')

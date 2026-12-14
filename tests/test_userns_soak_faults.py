@@ -113,7 +113,8 @@ def test_installer_gate_sources_do_not_add_a_required_soak_service(paths, soakin
 
 def test_recreated_service_is_identified_by_compose_labels(paths, soaking, monkeypatch):
     monkeypatch.setattr(compose_inventory, "running_inventory",
-                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\n"))
+                        lambda: compose_inventory.parse(
+                            "new-db\tpgapp\tdb\tFalse\tabc123\t1\t/opt/boxmunge/projects/pgapp\n"))
     soak_ledger.finish_tick(paths, 0, [])
     assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"] is None
 
@@ -123,7 +124,7 @@ def test_losing_one_running_replica_is_a_fault(paths, soaking, monkeypatch):
                                           "id": "other-id", "name": "old-db-2"})
     save_journal(paths, soaking)
     monkeypatch.setattr(compose_inventory, "running_inventory",
-                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\n"))
+                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\tabc123\t1\t/opt/boxmunge/projects/pgapp\n"))
     soak_ledger.finish_tick(paths, 0, [])
     bad = soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"]["what"]
     assert any("pgapp/db" in reason and "1 of 2 containers running" in reason for reason in bad)
@@ -256,7 +257,7 @@ def test_missing_baseline_cannot_become_a_clean_tick(paths, soaking):
 ])
 def test_running_but_faulty_container_resets_the_soak(paths, soaking, monkeypatch, state, reason):
     monkeypatch.setattr(compose_inventory, "running_inventory",
-                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\n"))
+                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\tabc123\t1\t/opt/boxmunge/projects/pgapp\n"))
     monkeypatch.setattr(soak_faults, "_run", lambda *a, **kw: Mock(stdout=json.dumps([
         {"Name": "/new-db", "State": {"Running": True, "Restarting": False,
                                        "Paused": False, **state}}])))
@@ -286,7 +287,7 @@ def test_monitor_stopped_project_is_not_owner_paused(paths, soaking):
 @pytest.mark.parametrize("response", ["{}", "[]", '[{"Name":"new-db","State":{}}]'])
 def test_missing_or_invalid_inspect_evidence_is_a_fault(paths, soaking, monkeypatch, response):
     monkeypatch.setattr(compose_inventory, "running_inventory",
-                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\n"))
+                        lambda: compose_inventory.parse("new-db\tpgapp\tdb\tFalse\tabc123\t1\t/opt/boxmunge/projects/pgapp\n"))
     monkeypatch.setattr(soak_faults, "_run", lambda *a, **kw: Mock(stdout=response))
     assert any("cannot verify migration-time running services" in reason
                for reason in soak_faults.running_faults(paths, soaking))

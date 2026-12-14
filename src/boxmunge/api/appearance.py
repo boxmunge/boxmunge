@@ -112,8 +112,9 @@ def write(paths, params):
                 parent = stack.enter_context(theme_store.locked(paths))
                 theme_store.valid_installed(parent, params['theme'])
             except (OSError, ValueError) as exc:
+                why = 'theme is not installed' if isinstance(exc, FileNotFoundError) else str(exc)
                 raise ActionError(ErrorCode.INVALID_PARAMS,
-                    f"Cannot select theme {params['theme']!r}: {exc}. Valid built-ins: "
+                    f"Cannot select theme {params['theme']!r}: {why}. Valid built-ins: "
                     + ', '.join(theme_ids()) + '. Run sudo boxmunge-server ui theme list for installed themes.') from exc
             _write_locked(paths, params)
     return dict(params)
