@@ -69,6 +69,11 @@ class RootRequests:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid plugin request body.") from exc
         status, response = app.handle(
             doc["method"], doc["target"], body)
+        from boxmunge.api.themes import AssetResponse
+        if isinstance(response, AssetResponse):
+            return {"status": status, "asset": {
+                "content": base64.b64encode(response.body).decode('ascii'),
+                "headers": response.headers}}
         return {"status": status, "response": response}
 
     def worker(self, doc, peer):
