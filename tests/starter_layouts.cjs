@@ -18,7 +18,7 @@ const panel=(type,source={box:'health.get'})=>({id:'test',type,title:'<script>al
 const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
 (async()=>{
  assert.equal(BM.readRoutes['security.project'],undefined);
- assert.match(BM.resolve(panel('table',{box:'security.project',project:'shop'}),ctx).panel.accessRequired.command,/plugin access sensitive add dashboard --read security.project --project shop/);
+ assert.match(BM.resolve(panel('table',{box:'security.project',project:'shop'}),ctx).panel.accessRequired.command,/plugin access sensitive add dashboard --read security --project shop/);
  assert.throws(()=>BM.resolve(panel('table',{box:'no.such.read'}),ctx),/Unknown apid read/);
  for(const file of fs.readdirSync('plugins/dashboard-starter/layouts')) {
   const shipped=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/'+file));
@@ -36,7 +36,7 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
   const limited={...ctx,catalog:{actions:entry?[entry]:[]}};
   assert.doesNotThrow(()=>BM.resolve(saved,limited));
   grid=new Element('section');await BM.renderLayout(record([saved]),grid,limited);
-  assert.equal(grid.children[0].dataset.state,'needs-access');assert.match(grid.textContent,/Needs manage on shop/);assert.match(grid.textContent,/sudo boxmunge-server plugin access add shop dashboard manage/);
+  assert.equal(grid.children[0].dataset.state,'needs-access');assert.match(grid.textContent,/Needs manage on shop/);assert.match(grid.textContent,/sudo boxmunge-server plugin access add dashboard --project shop --level manage/);
   assert.equal(grid.querySelector('button'),null);assert.equal(calls,0);
  }
  grid=new Element('section');await BM.renderLayout(record([saved]),grid,ctx);
