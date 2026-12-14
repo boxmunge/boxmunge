@@ -79,6 +79,27 @@ class QuarantineRefused(DeployRefused):
     """The release cannot ship as a quarantine's fix; nothing was started."""
 
 
+def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> None:
+    """Rescan a source image and recorded bases before any swap or restart.
+
+    B2's runner serializes image changes and calls this again immediately
+    before starting, including recovery and rollback. No cached clearance
+    or live scan-state write can authorize another image.
+    """
+    from boxmunge.commands.security_scan_plugins import scan_plugin_locked
+    refresh_db()
+    scan = scan_plugin_locked(paths, plugin, image_id=image_id, kev=load_kev(paths),
+                              audit_only=True)
+    if not scan.complete:
+        raise ProjectScanError(f"Plugin {plugin}: incomplete scan; refusing image change: "
+                               + "; ".join(scan.incomplete_reasons()))
+    blocking = sorted({f.finding.cve_id for d in scan.decisions for f in d.findings
+                       if f.disposition == Disposition.QUARANTINE})
+    if blocking:
+        raise ProjectScanError(f"Plugin {plugin}: image {image_id} is still quarantinable "
+                               f"({', '.join(blocking)}); ship a fixed source release")
+
+
 @dataclass(frozen=True)
 class StartImage:
     scan_ref: str   # the image as it is named now (a candidate until the switch)

@@ -15,7 +15,7 @@ from tests.test_plugin_lifecycle import manager as manager_fixture, install
 
 runner = runner_fixture
 manager = manager_fixture
-NOTICE = 'this image was not scanned for known vulnerabilities (scanning arrives in a later release)'
+from boxmunge.commands.security_scan_plugins import SCAN_NOTICE as NOTICE
 
 
 def test_remove_takes_runner_before_registry_and_refuses_without_changes(manager, monkeypatch):
@@ -132,19 +132,19 @@ def test_scan_notice_in_result_and_status(runner, monkeypatch, capsys):
     run, _ = runner
     spool = attach(run)
     result = run.run_request(REQUEST, os.getuid())
-    assert NOTICE in result['reason'].splitlines()
+    assert result['status'] == 'deployed' and NOTICE not in result['reason']
     monkeypatch.setattr(cmd, 'Spool', lambda _: spool)
+    monkeypatch.setattr('boxmunge.plugin_store.installed', lambda _: run.store.read())
     cmd.cmd_plugin_status(['dashboard'])
     assert NOTICE in capsys.readouterr().out
 
 
 def test_scan_flag_cannot_enable_a_stub(monkeypatch):
     from boxmunge import plugin_redeploy as rd
-    assert rd.SCAN_IMPLEMENTED is False or callable(rd.scan_image)
-    if not rd.SCAN_IMPLEMENTED:
-        monkeypatch.setattr(rd, 'SCAN_IMPLEMENTED', True)
-        with pytest.raises(ValueError, match='scanner.*wired'):
-            rd.scan_gate(None, 'dashboard', NEW)
+    assert rd.SCAN_IMPLEMENTED is True and callable(rd.scan_image)
+    monkeypatch.setattr(rd, 'scan_image', None)
+    with pytest.raises(ValueError, match='scanner.*wired'):
+        rd.scan_gate(None, 'dashboard', NEW)
 
 
 def test_scan_health_warns_only_for_source_plugins(runner, monkeypatch):
@@ -154,7 +154,7 @@ def test_scan_health_warns_only_for_source_plugins(runner, monkeypatch):
     monkeypatch.setattr('boxmunge.health_checks.plugin_scan.installed', lambda _: run.store.read())
     check = check_plugin_scan(run.paths)
     assert check.status == 'warn' and NOTICE in check.detail
-    assert 'none yet; track the release notes' in check.detail
+    assert 'boxmunge security scan' in check.detail and 'dashboard' in check.detail
     assert 'plugin-scan' in dict(_checks(run.paths))
     run.store.write({})
     assert check_plugin_scan(run.paths).status == 'ok'
@@ -164,7 +164,7 @@ def test_scan_upgrade_note():
     root = Path(__file__).resolve().parents[1]
     note = json.loads((root / 'upgrade-notes/0.13.1/0.13.1-source-plugin-scanning.json').read_text())
     assert (note['scope'], note['when'], note['kind']) == ('box', 'after', 'fact')
-    assert 'not CVE-scanned or quarantined' in note['change']
+    assert 'rescan before starting' in note['change'] and '0.13.x' in note['change']
 
 
 def test_service_hardening():
