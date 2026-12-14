@@ -29,6 +29,7 @@ from boxmunge.cve.autofix_run import AutofixOutcome
 from boxmunge.log import log_error, log_operation
 from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.project_alerts import alert_once
+from boxmunge import plugin_store
 from boxmunge.state import StateError
 
 AUTOFIX_UNIT = "boxmunge-autofix.service"
@@ -43,7 +44,7 @@ def _pending(paths: BoxPaths) -> set[str]:
     """The names with a queued patch or a journal; a queue that cannot be
     listed counts as pending, so the unit runs and reports it."""
     try:
-        return set(queued_projects(paths)) | set(journaled_projects(paths))
+        return (set(queued_projects(paths)) | set(journaled_projects(paths))) - plugin_store.installed(paths).keys()
     except StateError:
         return {"(unlistable)"}
 

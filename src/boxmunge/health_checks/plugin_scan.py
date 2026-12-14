@@ -40,6 +40,8 @@ def check_plugin_scan(paths):
                 details.append(f'{name}: not quarantined ({", ".join(cves)})')
         except (StateError, OSError, ValueError, TypeError, KeyError) as exc:
             details.append(f'{name}: scan record unreadable ({exc})')
+    if not details:
+        return HealthCheck('plugin-scan', 'ok', ', '.join(sorted(source)) +
+                           ': last scan clear. ' + runner.SCAN_NOTICE)
     return HealthCheck('plugin-scan', 'warn', runner.SCAN_NOTICE + ' ' +
-                       '; '.join(details or [', '.join(sorted(source)) + ': last scan clear']) +
-                       '. Remedy: boxmunge security scan; ship fixes with plugin-deploy.')
+                       '; '.join(details) + '. Remedy: boxmunge security scan; ship fixes with plugin-deploy.')
