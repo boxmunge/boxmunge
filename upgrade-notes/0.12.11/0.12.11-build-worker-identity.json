@@ -1,0 +1,12 @@
+{
+  "id": "0.12.11-build-worker-identity",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Build workers must match the pinned image and worker identity",
+  "change": "Builds and project-delete refuse a container named boxmunge-build-<project> unless it carries the worker label, uses this release's pinned BuildKit image and has no Compose project label. If refused, inspect the named container and rename or remove it with Docker before retrying. Workers using an older image pin also need manual removal; keep the .cache volume to retain the build cache.",
+  "verify": "Retry the build or project-delete and confirm there is no worker identity refusal.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}
