@@ -5,13 +5,21 @@ import os
 from contextlib import contextmanager
 
 from boxmunge.api.audit import audit_record
+from boxmunge.api.audit_seal import SealError, seal
 from boxmunge.fs_nofollow import open_regular_nofollow
 
 
 @contextmanager
 def record_operation(paths, operation, project):
     """Pin a writable audit log before changing consent; record the outcome after."""
-    fd = open_regular_nofollow(paths.audit_log, os.O_WRONLY | os.O_APPEND)
+    try:
+        fd = open_regular_nofollow(paths.audit_log, os.O_WRONLY | os.O_APPEND)
+    except FileNotFoundError:
+        try:
+            seal(paths)
+        except SealError as exc:
+            raise OSError(str(exc)) from exc
+        fd = open_regular_nofollow(paths.audit_log, os.O_WRONLY | os.O_APPEND)
     params = {'project': project, 'sudo_uid': os.environ.get('SUDO_UID'),
               'sudo_user': os.environ.get('SUDO_USER'), 'old_hash': None, 'new_hash': None}
     def append(outcome, message=None):

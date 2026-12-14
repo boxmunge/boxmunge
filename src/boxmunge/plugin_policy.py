@@ -82,7 +82,7 @@ ACTION_TIERS = MappingProxyType({
     "project.backup": Tier.SESSION,
     "project.health": Tier.SESSION,
     "project.pause": Tier.PASSKEY,
-    "project.resume": Tier.PASSKEY,
+    "project.resume": Tier.SESSION,
     "project.rollback": Tier.PASSKEY,
     "project.restore": Tier.PASSKEY,
     "project.deploy": Tier.PASSKEY,

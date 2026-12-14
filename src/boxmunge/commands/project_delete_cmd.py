@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from boxmunge.plugin_consent_snapshot import clear_project as clear_project_consent
+from boxmunge import consent_snapshot_client
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.fs_tree import rmdir_nofollow, rmtree_nofollow
 from boxmunge.fs_nofollow import unlink_nofollow
@@ -357,7 +358,10 @@ def cmd_project_delete(args: list[str]) -> None:
 
 def _clear_consent(paths, project):
     try:
-        clear_project_consent(paths, project)
+        if os.geteuid() == 0:
+            clear_project_consent(paths, project)
+        else:
+            consent_snapshot_client.update(paths, "remove", project)
     except (OSError, ValueError) as exc:
         print(f"{exc}; project removed but plugin consent not cleared; run "
               f"`sudo {paths.bin / 'boxmunge-consent-snapshot'} remove {project}`", file=sys.stderr)

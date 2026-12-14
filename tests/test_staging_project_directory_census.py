@@ -107,7 +107,8 @@ def test_every_staging_invocation_names_the_slot(paths, fake_containers) -> None
             place_bundle(paths, timestamp="2026-10-16T120000000000", files=SMOKED)
             assert run_stage("myapp", paths) == 0
             assert run_unstage("myapp", paths) == 0
-            delete_locked("myapp", paths, force=True)
+            with patch("boxmunge.commands.project_delete_cmd.os.geteuid", return_value=0):
+                delete_locked("myapp", paths, force=True)
     finally:
         for seam in seams:
             seam.stop()

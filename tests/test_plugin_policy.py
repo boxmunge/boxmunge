@@ -53,8 +53,16 @@ def test_every_action_has_a_tier(paths):
         assert name == "project.health" or actions[name].tier is not CatalogueTier.OBSERVE
         assert tier in (Tier.SESSION, Tier.PASSKEY)
         assert policy.platform_action(name) is tier
-    assert {name for name, tier in ACTION_TIERS.items() if tier is Tier.SESSION} == {"project.backup", "project.health"}
+    assert {name for name, tier in ACTION_TIERS.items() if tier is Tier.SESSION} == {"project.backup", "project.health", "project.resume"}
     assert {"project.pause", "project.resume", "project.rollback", "project.restore", "project.deploy"} <= ACTION_TIERS.keys()
+
+
+@pytest.mark.parametrize("operation", ACTION_TIERS)
+def test_action_ceremony_matches_registry_risk(paths, operation):
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.risk import Risk
+    risk = build_registry().get(operation).risk_level({"project": "shop"}, paths)
+    assert ACTION_TIERS[operation] is (Tier.PASSKEY if risk is Risk.HIGH else Tier.SESSION)
 
 
 def test_unlisted_action_unavailable(paths):
