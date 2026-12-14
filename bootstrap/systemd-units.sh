@@ -166,7 +166,7 @@ for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do
 done
 # The plugin runner's sandbox (ProtectHome=read-only) can write only these two
 # root directories: buildx state with root's docker config, and Trivy's DB.
-for dir in "${ROOT_HOME}/.docker" "${ROOT_HOME}/.cache/trivy"; do
+for dir in "${ROOT_HOME}/.docker" "${ROOT_HOME}/.cache" "${ROOT_HOME}/.cache/trivy"; do
     [[ -d "${dir}" ]] || install -d -m 0700 "${dir}"
 done
 cp "${SRC}/"*.service "${SRC}/"*.timer "${SRC}/"*.path "${SRC}/"*.socket "${DEST}/"

@@ -72,7 +72,7 @@ def test_units_exist_and_root_single_instance():
     assert 'ReadWritePaths=-/root/.docker -/root/.cache/trivy' in unit
     assert 'Environment=TRIVY_CACHE_DIR=/root/.cache/trivy' in unit
     installer = (root / 'bootstrap/systemd-units.sh').read_text()
-    assert 'for dir in "${ROOT_HOME}/.docker" "${ROOT_HOME}/.cache/trivy"; do' in installer
+    assert 'for dir in "${ROOT_HOME}/.docker" "${ROOT_HOME}/.cache" "${ROOT_HOME}/.cache/trivy"; do' in installer
     assert 'ROOT_HOME="${BOXMUNGE_ROOT_HOME:-/root}"' in installer
     assert '[Install]' not in unit and 'TimeoutStopSec=' in unit
     assert 'ExecStart=/opt/boxmunge/bin/boxmunge-server _plugin-runner' in unit

@@ -336,4 +336,5 @@ def test_install_creates_the_plugin_runner_writable_root_dirs(tmp_path):
     _run(tmp_path, _bundle(tmp_path))
     assert (home / ".cache" / "trivy").is_dir()
     assert ((home / ".cache" / "trivy").stat().st_mode & 0o777) == 0o700
+    assert ((home / ".cache").stat().st_mode & 0o777) == 0o700
     assert ((home / ".docker").stat().st_mode & 0o777) == 0o755
