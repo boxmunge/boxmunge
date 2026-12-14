@@ -34,13 +34,16 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from boxmunge.bounded_run import OutputError, run_bounded
 from boxmunge.compose_images import built_image_name
+from boxmunge.compose_labels import IDENTITY_LABELS, refuse_image_labels
 from boxmunge.docker import build_image, tag_image
 from boxmunge.docker_containers import local_image
-from boxmunge.docker_run import DockerError, run as _run
+from boxmunge.docker_run import DockerError, docker_env, run as _run
 from boxmunge.image_pins import pin_ref
 
 if TYPE_CHECKING:
@@ -55,6 +58,7 @@ _NO_SHELL = "no shell or package manager in the image"
 _ON_BUILD = ("the image declares build triggers (ONBUILD), which a patch build "
              "would run")
 _PROBE_TIMEOUT = 60
+_PROBE_OUTPUT = 64 * 1024
 # Debian and Alpine package names: lower case (Alpine allows upper),
 # digits and + . _ -, never a leading '-' that a package manager would
 # read as an option.
@@ -144,16 +148,51 @@ def _image_doc(ref: str) -> dict[str, Any]:
     if not isinstance(config, dict) or not isinstance(layers, list) \
             or not isinstance(config.get("User") or "", str):
         raise DockerError(f"docker image inspect {ref}: unreadable Config or RootFS")
+    refuse_image_labels(doc, ref)
     return doc
 
 
-def _in_image(image: str, script: str, *args: str) -> list[str]:
+def _in_image(name: str, image: str, script: str, *args: str) -> list[str]:
     """`docker run` of `image` with /bin/sh -c `script` as root, with no
     network, capabilities or pull."""
-    return ["docker", "run", "--rm", "--pull", "never", "--network", "none",
+    labels = [arg for label in IDENTITY_LABELS for arg in ("--label", f"{label}=")]
+    return ["docker", "run", "--rm", "--name", name, *labels,
+            "--label", "boxmunge.autofix.probe=1", "--pull", "never", "--network", "none",
             "--user", "0:0", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--pids-limit", "64", "--memory", "256m", "--no-healthcheck",
             "--entrypoint", "/bin/sh", image, "-c", script, "sh", *args]
+
+
+def _run_in_image(image: str, script: str, *args: str,
+                  check: bool = True) -> subprocess.CompletedProcess[str]:
+    name = f"boxmunge-autofix-probe-{secrets.token_hex(16)}"
+    failed: BaseException | None = None
+    try:
+        try:
+            result = run_bounded(_in_image(name, image, script, *args),
+                                 timeout=_PROBE_TIMEOUT, keep=_PROBE_OUTPUT,
+                                 budget=_PROBE_OUTPUT, env=docker_env(),
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        except (subprocess.TimeoutExpired, OutputError) as e:
+            raise DockerError(f"autofix probe of {image} could not finish: {e}. "
+                              "Use an image whose package checks finish within 60s "
+                              "and print at most 65536 bytes per stream.") from e
+        if check and result.returncode != 0:
+            raise DockerError(f"autofix version check of {image} failed "
+                              f"(exit {result.returncode}): {result.stderr}. "
+                              "Use an image with working package version tools.")
+        return result
+    except BaseException as e:
+        failed = e
+        raise
+    finally:
+        def remove() -> None:
+            try:
+                _run(["docker", "rm", "-f", name], capture=True)
+            except DockerError as e:
+                if "no such container" not in str(e).lower():
+                    raise DockerError(f"remove it with `docker rm -f {name}`: {e}") from e
+        _cleanup([("remove probe container " + name, remove)], failed)
 
 
 def probe(image_ref: str) -> Patchability:
@@ -163,8 +202,7 @@ def probe(image_ref: str) -> Patchability:
     if config.get("OnBuild"):
         return NotPatchable(_ON_BUILD)
     user = config.get("User") or ""
-    result = _run(_in_image(image_ref, _PROBE_SCRIPT), capture=True, check=False,
-                  timeout=_PROBE_TIMEOUT)
+    result = _run_in_image(image_ref, _PROBE_SCRIPT, check=False)
     if result.returncode in (126, 127):   # docker run: the shell cannot be run
         return NotPatchable(_NO_SHELL)
     if result.returncode != 0:
@@ -277,8 +315,7 @@ def check_versions(image: str, patchability: Patchable,
     version by the distro's own ordering."""
     names = _checked_packages(packages)
     pairs = [arg for n in names for arg in (n, packages[n])]
-    out = _run(_in_image(image, _CHECK_SCRIPTS[patchability.manager], *pairs),
-               capture=True, timeout=_PROBE_TIMEOUT).stdout or ""
+    out = _run_in_image(image, _CHECK_SCRIPTS[patchability.manager], *pairs).stdout or ""
     found: dict[str, list[tuple[str, str]]] = {}
     for line in out.splitlines():
         parts = line.split("\t")
