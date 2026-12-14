@@ -21,6 +21,14 @@ get an empty 502, then no answer; the 503 maintenance page appears only near the
 later 0.12.x bridge release may improve this. An already remapped box needs no migration
 or additional downtime.
 
+If you ran `userns-migrate` by hand before upgrading, the box is still inside its
+48-hour soak, so the dashboard, plugins and app keys stay off until the automatic
+commit; health shows when that will be. If a migration you ran by hand stopped
+part-way, the upgrade refuses and prints the commands to resume or roll back, the same
+as after a crash. If you set up Docker's user remapping yourself with a different
+identity, data root or storage driver, boxmunge can't migrate it and the box stays on
+0.12.x; OPERATIONS.md explains how to move it to the standard layout.
+
 Free space must cover image tarballs, their import, rollback tarballs and orphan
 archives, plus 10%; the migration preflight reports the actual need. With
 `backup_remote` set, pre-migration backups sync off-site before downtime. Without it,
