@@ -53,7 +53,7 @@
   }
   async function json(path, options = {}) {
     const response = await fetch(path, {cache: "no-store", ...options});
-    const body = await response.json();
+    const body = await BM.body(response);
     if (!response.ok || body.ok === false) throw new Error(body.error?.message || strings.failed);
     return body.data || body;
   }
@@ -61,7 +61,7 @@
   $("glass").value = preference("glass") === "off" ? "off" : "auto";
   $("welcome").hidden = preference("welcome") === "dismissed";
   $("appearance-open").addEventListener("click", () => { $("welcome").hidden = false; $("theme").focus(); });
-  $("welcome-dismiss").addEventListener("click", () => { $("welcome").hidden = true; save("welcome", "dismissed"); });
+  $("welcome-dismiss").addEventListener("click", () => { $("welcome").hidden = true; save("welcome", "dismissed"); $("appearance-open").focus(); });
   $("browser-mode").addEventListener("change", () => { save("mode", $("browser-mode").value); applyMode(); });
   $("glass").addEventListener("change", () => { save("glass", $("glass").value); applyMode(); });
   $("theme").addEventListener("change", () => select({theme: $("theme").value, mode: $("box-mode").value}));
@@ -94,6 +94,12 @@
     for (const record of catalog.themes) {
       const option = document.createElement("option");
       option.value = record.id; option.textContent = record.name || record.id;
+      if (record.builtin) {
+        const preview = document.createElement("button"); preview.type = "button"; preview.className = "bm-theme-preview";
+        preview.dataset.theme = record.id; preview.dataset.mode = "dark"; preview.textContent = record.name || record.id;
+        preview.addEventListener("click", () => { $("theme").value = record.id; select({theme: record.id, mode: $("box-mode").value}); });
+        $("theme-previews").append(preview);
+      }
       option.disabled = Boolean(record.error); $("theme").append(option);
     }
     stored = value; $("theme").value = stored.theme; $("box-mode").value = stored.mode; await select();

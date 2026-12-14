@@ -35,7 +35,7 @@
         "h": 2
       },
       "source": {
-        "box": "jobs.list",
+        "box": "project.get",
         "project": "@scope"
       },
       "live": "snapshot"

@@ -14,7 +14,7 @@ const sandbox={document:{createElement:tag=>new Element(tag),createElementNS:(ns
 vm.createContext(sandbox);
 for(const file of ['layout.js',...fs.readdirSync('plugins/dashboard-starter/panels').map(file=>'panels/'+file)])vm.runInContext(fs.readFileSync('plugins/dashboard-starter/'+file,'utf8'),sandbox);
 async function render(type,data,options={}){
- sandbox.fetch=async()=>({ok:true,json:async()=>({ok:true,data})});
+ sandbox.fetch=async()=>({ok:true,json:async()=>({ok:true,data}), text: async () => JSON.stringify(({ok:true,data}))});
  const grid=new Element('section');await sandbox.BM.renderLayout({document:{grid:{columns:12,density:'regular'},panels:[{id:'series',type,title:'Orders',at:{x:0,y:0,w:4,h:2},source:{box:'health.get'},...options}]}},grid,{projects:[],snapshot:{health:data}});return grid;
 }
 (async()=>{

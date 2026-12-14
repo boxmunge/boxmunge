@@ -89,7 +89,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     busy = true; sync();
     try {
       const response = await fetch("/api/layouts/" + encodeURIComponent(record.id) + suffix, {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-      const value = await response.json();
+      const value = await BM.body(response);
       if (!response.ok || !value.ok) throw Object.assign(new Error(value.error?.message || S.failed), {status: response.status, reasons: value.error?.reasons});
       return value.data;
     } finally { busy = false; sync(); }

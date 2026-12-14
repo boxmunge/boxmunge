@@ -601,3 +601,26 @@ body{margin:0}
 .bm-select option{background:var(--bm-surface-solid);color:var(--bm-text)}
 button.bm-tab{border:0;background:transparent;cursor:pointer;font-family:inherit}
 .bm-grid[aria-busy="true"]{cursor:progress}
+
+.bm-banner{--c:var(--bm-info);position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:var(--bm-s2) var(--bm-s3);padding:var(--bm-s3) var(--bm-s4);
+  border-radius:var(--bm-r-md);background:color-mix(in srgb,var(--c) 9%,var(--bm-surface-solid));border:var(--bm-bw) solid color-mix(in srgb,var(--c) 38%,transparent);
+  box-shadow:inset 0 1px 0 var(--bm-surface-highlight),var(--bm-elev-1);animation:bm-in var(--bm-dur-standard) var(--bm-ease-enter)}
+.bm-banner[data-tone="warn"],.bm-banner[data-conn="reconnecting"]{--c:var(--bm-warn)}
+.bm-banner[data-tone="error"],.bm-banner[data-conn="disconnected"]{--c:var(--bm-danger)}
+.bm-banner[data-tone="ok"],.bm-banner[data-conn="live"]{--c:var(--bm-ok)}
+.bm-banner[data-conn="snapshot"]{--c:var(--bm-info)}
+.bm-banner > .bm-ico,.bm-banner > .bm-dot,.bm-banner > .bm-ring{color:var(--c);font-size:17px}
+.bm-banner > .bm-ring{width:14px;height:14px}
+.bm-banner[data-conn="disconnected"] > .bm-dot{border-radius:1px;box-shadow:none}
+.bm-banner__title{font-weight:var(--bm-w-strong);color:var(--bm-text);white-space:nowrap}
+.bm-banner__line{flex:1 1 220px;min-width:0;font-size:var(--bm-size-2);color:var(--bm-text-2)}
+.bm-banner__end{margin-left:auto;display:flex;align-items:center;gap:var(--bm-s2)}
+.bm-banner[data-tone="error"]::after{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
+  box-shadow:0 0 var(--bm-glow-r) var(--bm-danger-glow);animation:bm-breathe var(--bm-pulse) ease-in-out infinite}
+
+
+.bm-theme-preview{background:var(--bm-surface-solid);color:var(--bm-text);border:1px solid var(--bm-accent);border-radius:var(--bm-r-md);padding:var(--bm-s3) var(--bm-s4)}
+.bm-btn[aria-disabled="true"]{border-style:dashed;cursor:not-allowed}
+.bm-table td pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.bm-risk{flex-wrap:wrap}
+@container bm (max-width: 720px){.bm-tab,.bm-select,.bm-theme-preview{min-height:44px}.bm-risk span{flex-basis:100%}}
