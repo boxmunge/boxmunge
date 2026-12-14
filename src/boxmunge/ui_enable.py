@@ -169,7 +169,12 @@ def _drop_operate_command(entry, registered):
         kept = sorted(name for name, tier in entry["grant"].items() if tier == "operate" and name in registered)
         if kept:
             command += ["--operate", ",".join(kept)]
-        command += ["--observe", "all"]
+        if entry.get("all") == "observe":
+            command += ["--observe", "all"]
+        else:  # keep the grant's own named observe scope; never widen it
+            observe = sorted(name for name, tier in entry["grant"].items() if tier == "observe")
+            if observe:
+                command += ["--observe", ",".join(observe)]
     return shlex.join(command)
 
 

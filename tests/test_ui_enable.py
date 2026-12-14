@@ -753,3 +753,13 @@ def test_fleet_operate_advice_keeps_fleet_and_observe_exceptions(box, published,
     capsys.readouterr()
     ui_cmd.run(["enable", HOST], box)
     assert "not projects on this box" not in capsys.readouterr().out
+
+
+def test_drop_operate_advice_keeps_a_named_observe_scope():
+    entry = {"name": "dashboard", "all": None,
+             "grant": {"blog": "operate", "shop": "observe", "wiki": "observe"}}
+    command = ui_enable._drop_operate_command(entry, {"blog"})
+    assert command.endswith("--operate blog --observe shop,wiki")
+    assert "--observe all" not in command
+    entry_all = {"name": "dashboard", "all": "observe", "grant": {"blog": "operate"}}
+    assert ui_enable._drop_operate_command(entry_all, {"blog"}).endswith("--operate blog --observe all")
