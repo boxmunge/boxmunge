@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.caddy_journal import remove_site
 from boxmunge.data_dirs import ReleaseStateError
-from boxmunge.docker import DockerError, caddy_config_lock, caddy_reload, compose_down
+from boxmunge.docker import DockerError, caddy_config_lock, caddy_reload
+from boxmunge.compose_stop import compose_down
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.log import log_error, log_operation
 from boxmunge.lifecycle import migration_refusal

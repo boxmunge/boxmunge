@@ -41,7 +41,8 @@ from boxmunge.checked_start import CheckedStart
 from boxmunge.compose_guard import (
     ComposeRefused, check_start, compose_up_canary, compose_up_checked,
 )
-from boxmunge.docker import compose_down, DockerError
+from boxmunge.docker import DockerError
+from boxmunge.compose_stop import compose_down
 from boxmunge.docker_run import docker_env
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import refuse_if_blocked
@@ -363,11 +364,8 @@ def _replace_data(
     restored = False
     try:
         print("  Stopping project...")
-        try:
-            compose_down(project_dir, compose_files=compose_files,
-                         project_name=project_name)
-        except DockerError as e:
-            print(f"  WARN: Stop failed (may not be running): {e}")
+        compose_down(project_dir, compose_files=compose_files,
+                     project_name=project_name)
         print(f"  Starting {service} for restore...")
         _start_service(paths, project_name, compose_files, service, canary, txn, checked)
         _wait_ready(project_name, service)

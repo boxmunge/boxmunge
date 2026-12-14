@@ -2564,6 +2564,25 @@ Containers are stopped via `docker compose stop`, so state is preserved on disk 
 - Platform upgrades keep it paused: the maintenance page stays in place and the containers stay stopped
 - A Docker restart or reboot keeps it stopped: pause sets each container's restart policy to `no` (saving the original), and `resume` restores the originals before starting the containers
 
+Platform stops omit Compose `pre_stop` and `post_start` hooks. This applies to pause,
+quarantine, critical health stops, restore, unstage, staging-slot cleanup, project deletion
+and self-test teardown. A private overlay resets both hook lists for services named by the
+existing containers' Compose labels, limited to services the current Compose files define.
+Containers whose service was removed are stopped directly and retained, unless a teardown
+requests `--remove-orphans`, in which case Compose removes them.
+Put required shutdown work in the container's normal signal handling.
+
+If container discovery, overlay preparation or Compose fails, boxmunge attempts a direct
+Docker stop of every project container, and removal for a teardown. It still reports the
+operation as incomplete. Repair the reported cause and retry the command; use the
+`docker ps -a --filter label=com.docker.compose.project=<project>` command in the error to
+check remaining containers, and check the project's networks and volumes. Self-test keeps
+its project files when teardown fails so the next run can retry.
+Restore refuses to write data after an incomplete stop and still attempts to return the
+project to its previous running or stopped state. When a critical health teardown reports
+an error but no containers remain running, the monitor keeps the project stopped for
+`recover` and records the incomplete teardown in its failure reason.
+
 The pause is recorded first, so automation leaves the project alone from the start, but it is only
 marked complete once the maintenance page is live, the containers are stopped and their restart
 policies are held. If a step fails (Caddy cannot reload, `docker compose stop` errors), `pause`
