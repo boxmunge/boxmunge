@@ -10,18 +10,30 @@ class Element {
 }
 const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
 const listeners={},calls=[];let release;
-const catalog={actions:[{name:'project.restore',risk:'high',summary:'Restore',project_tiers:{shop:'operate'},params:{properties:{project:{type:'string'},snapshot:{type:'string'}}}},{name:'project.pause',risk:'high',summary:'Pause',project_tiers:{shop:'operate'},params:{properties:{reason:{type:'string'}}}}]};
+const catalog={actions:[{name:'project.restore',risk:'high',summary:'Restore',project_tiers:{shop:'manage'},params:{properties:{project:{type:'string'},snapshot:{type:'string'}}}},{name:'project.pause',risk:'high',summary:'Pause',project_tiers:{shop:'manage'},params:{properties:{reason:{type:'string'}}}}]};
 const popup={location:{replace(){}},close(){this.closed=true;},closed:false};
 const context={document:{getElementById:get,createElement:t=>new Element(t)},location:{origin:'https://ui.example.com',pathname:'/',search:'',hash:'#layout=project-ops&project=shop'},URL,URLSearchParams,console,
  setTimeout:()=>1,clearTimeout(){},setInterval:()=>2,clearInterval(){},open:()=>popup,addEventListener:(k,v)=>{listeners[k]=v;},dispatchEvent(){},
  fetch:async(path,options)=>{
   calls.push([path,options]);
   if(path==='/api/approval')return new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true,data:{approval_id:'01ARZ3NDEKTSV4RRFFQ69G5FAV',approve_url:'https://auth.example.com/approve/01ARZ3NDEKTSV4RRFFQ69G5FAV'}})});});
-  const data=path==='/api/ui'?{fixture:false,auth_origin:'https://auth.example.com'}:path==='/api/catalog'?catalog:path.startsWith('/api/backups')?{snapshots:[{name:'backup-one',status:'signed',taken_at:'today'}]}:path.startsWith('/api/project')?{project:'shop',lifecycle:'running',backup_available:true}:path.startsWith('/api/app-catalog')?{data:[],actions:[]}:{id:'job',state:'queued'};
+  const data=path==='/api/ui'?{fixture:false,auth_origin:'https://auth.example.com'}:path==='/api/catalog'?catalog:path.startsWith('/api/backups')?{snapshots:[{name:'backup-one',status:'signed',taken_at:'today'}]}:path.startsWith('/api/project')?{project:'shop',lifecycle:'running',backup_available:true}:path.startsWith('/api/app-catalog')?{data:[],actions:[{name:'recount',description:'Recount',risk:'low',params_schema:'{"type":"object","properties":{}}'}]}:{id:'job',state:'queued'};
   return {ok:true,json:async()=>({ok:true,data})};
  }};context.window=context;vm.createContext(context);
 for(const file of ['layout.js','controls.js'])vm.runInContext(fs.readFileSync('plugins/dashboard-starter/'+file,'utf8'),context);
 (async()=>{
+ const appGrant={name:'app.action',project_tiers:{shop:'operate'}};catalog.actions.push(appGrant);
+ for(const name of ['project.backup','project.rollback']) catalog.actions.push({name,risk:'high',summary:name,project_tiers:{shop:'manage'},params:{properties:{}}});
+ for(const tier of ['manage','operate','observe']) {
+  for(const action of catalog.actions) action.project_tiers.shop=tier;
+  const view=new Element();await context.appPanels('shop',view,()=>true);
+  const buttons=view.all().filter(n=>n.tagName==='button');
+  assert.equal(buttons.some(n=>n.textContent.startsWith('pause')),tier==='manage');
+  for(const name of ['restore','backup','rollback']) assert.equal(buttons.some(n=>n.textContent.startsWith(name)),tier==='manage');
+  const app=buttons.find(n=>n.textContent.startsWith('Recount'));assert.ok(app);
+  assert.equal(app['aria-disabled']==='true',tier==='observe');
+ }
+ for(const action of catalog.actions) action.project_tiers.shop='manage';
  const parent=new Element();await context.appPanels('shop',parent,()=>true);
  const snapshot=parent.all().find(n=>n.tagName==='select');assert.ok(snapshot,'restore must choose a snapshot');
  assert.match(parent.textContent,/backup-one/);assert.match(parent.textContent,/reason/i);

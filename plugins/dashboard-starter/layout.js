@@ -52,6 +52,13 @@ window.BM = (() => {
     }
     return resolved; // ext, titles and literal app arguments are never substituted.
   }
+  function projectTier(entry, project) {
+    return entry?.project_tiers?.[project] ?? entry?.all_tier ?? (!entry?.project_tiers ? entry?.effective_tier : undefined);
+  }
+  function actionAllowed(entry, project) {
+    const tier = projectTier(entry, project);
+    return entry?.name === "app.action" ? ["operate", "manage"].includes(tier) : tier === "manage";
+  }
   function resolve(panel, context) {
     const type = types.get(panel.type);
     if (!type) throw new Error(`Unknown panel type: ${panel.type}. Fix the layout or install its panel module.`);
@@ -67,8 +74,7 @@ window.BM = (() => {
       const name = typeof resolved.action === "string" ? resolved.action : "app.action";
       if (!actionNames.includes(name)) throw new Error(`Unknown dashboard action: ${name}. Choose a supported apid action.`);
       const action = context.catalog.actions.find(item => item.name === name);
-      const tier = project ? action?.project_tiers?.[project] ?? action?.all_tier ?? (!action?.project_tiers ? action?.effective_tier : undefined) : action?.effective_tier;
-      if (!action || !["operate", "govern"].includes(tier)) throw new Error(`Action ${name} is outside this plugin's grant.`);
+      if (!actionAllowed(action, project)) resolved.accessRequired = `Needs ${name === "app.action" ? "operate" : "manage"} on ${project}. Ask the operator to check plugin access.`;
       resolved.actionInfo = action;
     }
     return {panel: resolved, type, project};
@@ -128,35 +134,40 @@ window.BM = (() => {
       if (retained) retained.dataset.state = "stale";
       try {
         const resolved = resolve(spec, context);
-        const value = await read(resolved.panel, context, shared);
-        if (context.current && !context.current()) return;
-        body.replaceChildren();
-        const renderContext = {...context, node, protectedText, api: shared};
-        if (resolved.panel.source?.app && resolved.panel.type === "table") {
-          const slot = node("div"); body.append(slot);
-          const draw = () => {
-            slot.replaceChildren();
-            const combined = [value.value, ...value.extra];
-            const rows = combined.every(Array.isArray) ? combined.flat() : combined;
-            resolved.type.render(slot, combined.length === 1 ? combined[0] : rows, resolved.panel, renderContext);
-          };
-          draw();
-          const more = node("button", "Load more", "bm-btn"), status = node("p", "", "bm-small");
-          status.setAttribute("role", "status"); more.type = "button"; more.hidden = !value.cursor;
-          more.addEventListener("click", async () => {
-            more.disabled = true; status.textContent = "Loading next page…";
-            try {
-              const next = await api(value.path + "&" + new URLSearchParams({cursor: value.cursor}));
-              if (context.current && !context.current()) return;
-              if (next.next_cursor && next.next_cursor === value.cursor) throw new Error("The app repeated its pagination cursor. Restart this read and inspect its admin endpoint.");
-              value.extra.push(JSON.parse(next.json)); value.cursor = next.next_cursor;
-              pages.set(value.path, value); draw(); more.hidden = !value.cursor;
-              status.textContent = value.cursor ? "More records available." : "All pages loaded.";
-            } catch (error) { status.textContent = error.message; }
-            finally { more.disabled = false; }
-          }); body.append(more, status);
-        } else await resolved.type.render(body, value, resolved.panel, renderContext);
-        delete panel.dataset.state;
+        if (resolved.panel.accessRequired) {
+          panel.dataset.state = "needs-access";
+          body.replaceChildren(protectedText("p", resolved.panel.accessRequired));
+        } else {
+          const value = await read(resolved.panel, context, shared);
+          if (context.current && !context.current()) return;
+          body.replaceChildren();
+          const renderContext = {...context, node, protectedText, api: shared};
+          if (resolved.panel.source?.app && resolved.panel.type === "table") {
+            const slot = node("div"); body.append(slot);
+            const draw = () => {
+              slot.replaceChildren();
+              const combined = [value.value, ...value.extra];
+              const rows = combined.every(Array.isArray) ? combined.flat() : combined;
+              resolved.type.render(slot, combined.length === 1 ? combined[0] : rows, resolved.panel, renderContext);
+            };
+            draw();
+            const more = node("button", "Load more", "bm-btn"), status = node("p", "", "bm-small");
+            status.setAttribute("role", "status"); more.type = "button"; more.hidden = !value.cursor;
+            more.addEventListener("click", async () => {
+              more.disabled = true; status.textContent = "Loading next page…";
+              try {
+                const next = await api(value.path + "&" + new URLSearchParams({cursor: value.cursor}));
+                if (context.current && !context.current()) return;
+                if (next.next_cursor && next.next_cursor === value.cursor) throw new Error("The app repeated its pagination cursor. Restart this read and inspect its admin endpoint.");
+                value.extra.push(JSON.parse(next.json)); value.cursor = next.next_cursor;
+                pages.set(value.path, value); draw(); more.hidden = !value.cursor;
+                status.textContent = value.cursor ? "More records available." : "All pages loaded.";
+              } catch (error) { status.textContent = error.message; }
+              finally { more.disabled = false; }
+            }); body.append(more, status);
+          } else await resolved.type.render(body, value, resolved.panel, renderContext);
+          delete panel.dataset.state;
+        }
       } catch (error) { broken(panel, error.message); }
       if (!context.current || context.current()) {
         const retained = previous.get(spec.id);
@@ -178,5 +189,5 @@ window.BM = (() => {
     }
   }
   function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
-  return {clearAppPages, register, types, readRoutes, actionNames, node, protectedText, get, api, backupReason, resolve, renderLayout};
+  return {clearAppPages, register, types, readRoutes, actionNames, node, protectedText, get, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
 })();

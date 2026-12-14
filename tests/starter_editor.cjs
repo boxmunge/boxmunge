@@ -46,7 +46,7 @@ BM.register({name: 'custom', sources: ['app'], optionsSchema: {properties: {show
 const clone = value => JSON.parse(JSON.stringify(value));
 const spec = (id, x, y) => ({id, type: 'stat', title: id, at: {x, y, w: 3, h: 1}, source: {box: 'health.get'}, ext: {vendor: [false, {keep: '@scope'}]}, future: {keep: 4}});
 const record = {id: 'shop', revision: 'r1', differs: true, status: 'override', document: {format: 'boxmunge.layout/1', id: 'shop', title: 'Shop', grid: {columns: 12, density: 'regular'}, ext: {root: [1, null]}, future: 'keep', panels: [spec('first', 0, 0), spec('second', 6, 0), {...spec('act', 0, 3), type: 'action', source: undefined, action: 'project.pause', params: {project: 'shop'}}]}};
-const ctx = {projects: [{project: 'shop'}], project: 'shop', snapshot: {health: {value: 42}}, catalog: {actions: [{name: 'project.pause', risk: 'low', project_tiers: {shop: 'operate'}}]}};
+const ctx = {projects: [{project: 'shop'}], project: 'shop', snapshot: {health: {value: 42}}, catalog: {actions: [{name: 'project.pause', risk: 'low', project_tiers: {shop: 'manage'}}]}};
 const host = new Element(), grid = new Element('section'), container = new Element();
 let editor, draws = 0, reloads = 0, selected;
 async function draw() { draws++; const rec = editor.viewRecord(record); await BM.renderLayout(rec, grid, {...ctx, editing: editor.editing}); editor.rendered(); }
@@ -54,6 +54,15 @@ const button = (root, text) => root.all().find(n => n.tagName === 'BUTTON' && n.
 const field = (root, name) => root.all().find(n => n.name === name);
 const tick = () => new Promise(setImmediate);
 (async () => {
+  // Only manage offers platform bindings; operate continues to offer app actions.
+  for (const tier of ['manage', 'operate']) {
+    const formHost = new Element(), grants = {actions: ['project.pause', 'app.action'].map(name => ({name, project_tiers: {shop: tier}}))};
+    await BM.editorForm.panel(formHost, BM.types.get('action'), null, {...ctx, catalog: grants},
+      async () => ({data: [], actions: [{name: 'recount', params_schema: '{}'}]}), () => {}, () => {}, error => { throw error; });
+    const choices = field(formHost, 'binding');
+    assert.equal(choices.textContent.includes('project.pause'), tier === 'manage');
+    assert.equal(choices.textContent.includes('recount'), true);
+  }
   editor = BM.createEditor({host, grid, container, context: () => ctx, render: draw, reload: async id => { reloads++; selected = id; }, api: async path => { catalogs.push(path); return {data: [{name: 'summary'}], actions: []}; }});
   editor.viewRecord(record); await draw();
   assert.equal(button(host, S.save).disabled, true); await button(host, S.edit).emit('click'); await tick();

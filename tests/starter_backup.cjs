@@ -20,7 +20,7 @@ async function scenario(backupType, backupAvailable) {
   const data = path => {
     paths.push(path);
     if (path === '/api/ui') return {fixture: false, auth_origin: 'https://auth.example.com'};
-    if (path === '/api/catalog') return {actions: ['project.backup', 'project.pause'].map(name => ({name, risk: 'high', summary: name, project_tiers: {shop: 'operate'}}))};
+    if (path === '/api/catalog') return {actions: ['project.backup', 'project.pause'].map(name => ({name, risk: 'high', summary: name, project_tiers: {shop: 'manage'}}))};
     if (path.startsWith('/api/project?')) return {project: 'shop', backup_type: backupType, backup_available: backupAvailable};
     if (path.startsWith('/api/app-catalog?')) return {actions: [], data: []};
     throw new Error('Unexpected read: ' + path);

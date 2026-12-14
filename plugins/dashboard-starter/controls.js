@@ -132,9 +132,6 @@
     } catch (error) { popup.close(); clearPending(); busy = false; message(error.message, call, "failed"); }
   });
 
-  function projectTier(entry, project) {
-    return entry?.project_tiers?.[project] ?? entry?.all_tier ?? entry?.effective_tier;
-  }
   function example(schema) {
     const value = {};
     for (const key of schema.required || []) {
@@ -150,12 +147,13 @@
     if (ui.fixture) return; // fixture workers only change synthetic app counters
     const result = await grants;
     if (!result.ok) throw new Error(result.error?.message || "Platform actions are unavailable.");
+    const actions = result.data.actions.filter(action => platform.has(action.name) && BM.actionAllowed(action, project));
+    if (!actions.length) return;
     const section = node("div"); section.append(node("h4", "Platform actions"));
     const detail = await read("/api/project?" + new URLSearchParams({project}));
-    for (const name of platform) {
-      const action = result.data.actions.find(a => a.name === name) || {name, summary: name, risk: "high", params: {properties: {}}};
+    for (const action of actions) {
       const form = node("div"), fields = new Map();
-      let reason = projectTier(action, project) !== "operate" ? "This action is not permitted for this project. Ask the operator to check plugin access." : null;
+      let reason = null;
       if (detail.lifecycle && action.name === "project.resume" && detail.lifecycle !== "paused") reason = "Resume is available when the project is paused.";
       if (detail.lifecycle === "paused" && action.name === "project.pause") reason = "This project is already paused.";
       if (["project.promote", "project.unstage"].includes(action.name) && detail.staging?.active === false) reason = "No staged release is available.";
@@ -225,7 +223,7 @@
       if (!isCurrent()) return;
       const permission = await grants;
       if (!permission.ok) throw new Error(permission.error?.message || "Plugin grant is unavailable.");
-      const canOperate = projectTier(permission.data.actions.find((a) => a.name === "app.action"), project) === "operate";
+      const canOperate = BM.actionAllowed(permission.data.actions.find((a) => a.name === "app.action"), project);
       block.replaceChildren(node("h3", "App data and actions"));
       for (const item of result.data.data) {
         const panel = node("div"); panel.append(node("h4", item.name));

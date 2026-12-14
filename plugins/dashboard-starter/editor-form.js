@@ -63,14 +63,14 @@ BM.editorForm = (() => {
     for (const {project, catalog} of catalogs) for (const app of [project, ...(project === context.project ? [S.scope] : [])]) {
       if (type.sources.includes("app")) for (const item of catalog.data) result.push({label: `${S.app} · ${app} · ${item.name}`, source: {app, data: item.name}});
       if (type.sources.includes("action")) {
-        const grant = context.catalog.actions.find(item => item.name === "app.action"), tier = grant?.project_tiers?.[project] ?? grant?.all_tier ?? (!grant?.project_tiers ? grant?.effective_tier : undefined);
-        if (["operate", "govern"].includes(tier)) for (const item of catalog.actions) result.push({label: `${S.action} · ${app} · ${item.name}`, action: {app, name: item.name}, schema: item.params_schema});
+        const grant = context.catalog.actions.find(item => item.name === "app.action");
+        if (BM.actionAllowed(grant, project)) for (const item of catalog.actions) result.push({label: `${S.action} · ${app} · ${item.name}`, action: {app, name: item.name}, schema: item.params_schema});
       }
     }
     if (type.sources.includes("action")) for (const item of context.catalog.actions.filter(item => BM.actionNames.includes(item.name) && item.name !== "app.action")) {
       for (const project of names) {
-        const actual = project === S.scope ? context.project : project, tier = item.project_tiers?.[actual] ?? item.all_tier ?? (!item.project_tiers ? item.effective_tier : undefined);
-        if (["operate", "govern"].includes(tier)) result.push({label: `${S.action} · ${item.name} · ${project}`, action: item.name, params: {project}, schema: item.params});
+        const actual = project === S.scope ? context.project : project;
+        if (BM.actionAllowed(item, actual)) result.push({label: `${S.action} · ${item.name} · ${project}`, action: item.name, params: {project}, schema: item.params});
       }
     }
     return result;

@@ -20,7 +20,7 @@ BM.register({name: "table", optionsSchema: {type: "object", properties: {show: {
     const entry = ctx.catalog?.actions.find(a => a.name === "project.rescan");
     if (entry) {
       const button = ctx.node("button", "Rescan", "bm-btn"); button.type = "button";
-      const allowed = (entry.project_tiers?.[data.project] ?? entry.all_tier) === "operate";
+      const allowed = BM.actionAllowed(entry, data.project);
       button.setAttribute("aria-disabled", String(!allowed));
       button.addEventListener("click", () => { if (allowed) window.bmStartAction({action: entry.name, params: {project: data.project}, risk: entry.risk, description: entry.summary, button}); }); body.append(button);
     }
