@@ -106,7 +106,7 @@ class Swap:
     def _complete_cleanup(self, doc, entry):
         try:
             release = entry['release'] if entry and entry['release'].get('kind') == 'source' else None
-            self.prune(doc['plugin'], release, doc.get('images', ()))
+            self.prune(doc['plugin'], release)
         except Exception as exc:
             reason = doc['reason'] + f'\npruning old images failed; will retry: {exc}'
             # The committed outcome is final even when Docker cleanup is deferred.
