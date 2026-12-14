@@ -173,7 +173,8 @@ def test_the_deploy_shell_cannot_run_hold(args, capsys) -> None:
     from boxmunge.shell import ALLOWED_COMMANDS, run_command
     assert "hold" not in ALLOWED_COMMANDS
     assert run_command("hold", args) == 1
-    assert "Unknown command 'hold'" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "hold is operator-only" in err and f"sudo boxmunge-server hold {' '.join(args)}" in err
 
 
 @pytest.mark.parametrize("project", ["system", "caddy", "myapp-staging"])
