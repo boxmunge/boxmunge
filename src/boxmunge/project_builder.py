@@ -24,9 +24,10 @@ the container, its cache volume and their removal belong to boxmunge, not
 to whichever buildx store (deploy's or root's) registered it first.
 
 A worker runs only for a build: `session` starts it and stops it after
-pruning its cache to the limit. A worker made from another image or
-configuration is recreated, keeping its cache volume when it was made for
-the same ids."""
+pruning its cache to the limit. A recognised worker with different settings
+is recreated, keeping its cache volume when it was made for the same ids.
+A container without the worker identity is refused; the operator must
+rename or remove it first."""
 import hashlib
 import json
 import os
@@ -119,15 +120,18 @@ def _missing(stderr: str | None) -> bool:
 
 
 def _worker_spec(worker: str) -> str | None:
-    """The worker's recorded spec ('' if it has none), or None if it does not exist."""
-    state = run(['docker', 'container', 'inspect', '--format',
-                 f'{{{{index .Config.Labels "{WORKER_LABEL}"}}}}', worker], capture=True, check=False)
+    """Inspect and validate the worker; None means it does not exist."""
+    state = run(['docker', 'container', 'inspect', worker], capture=True, check=False)
     if state.returncode:
         if _missing(state.stderr):
             return None
         raise DockerError(f"Cannot inspect build worker {worker}: {state.stderr}. "
                           f"Check docker ps -a and retry.")
-    return state.stdout.strip()
+    doc = json.loads(state.stdout)[0]
+    if not is_worker(doc) or doc.get("Name") != f"/{worker}":
+        raise DockerError(f"Container {worker} is not a boxmunge build worker. "
+                          "Rename or remove it with Docker, then retry.")
+    return doc["Config"]["Labels"][WORKER_LABEL]
 
 
 def _has_image() -> bool:
@@ -353,7 +357,7 @@ def is_worker(doc: dict) -> bool:
     labels = config.get("Labels") or {}
     return (WORKER_LABEL in labels and COMPOSE_PROJECT_LABEL not in labels
             and str(doc.get("Name", "")).lstrip("/").startswith("boxmunge-build-")
-            and str(config.get("Image", "")).startswith("moby/buildkit@sha256:"))
+            and config.get("Image") == BUILDKIT_IMAGE)
 
 
 def remove_all_workers() -> list[str]:
@@ -382,6 +386,7 @@ def remove(project: str) -> None:
     """Remove the project's worker, its cache volume (and an earlier release's)
     and this user's builder entry."""
     name, worker = builder_name(project), worker_name(project)
+    _worker_spec(worker)  # Refuse a different container before removing any project resources.
     cache, legacy = cache_name(project), legacy_cache_name(project)
     _remove_chown_containers(cache)  # a leaked one would hold the cache
     for cmd, what in (
