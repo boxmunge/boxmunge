@@ -71,15 +71,18 @@ def _root(paths, create=False):
 def _locked(ui, *, shared=False):
     fd = os.open(
         ".themes.lock",
-        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
-        0o600,
+        (os.O_RDONLY if shared else os.O_CREAT | os.O_RDWR)
+        | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+        0o644,
         dir_fd=ui,
     )
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != OWNER or info.st_nlink != 1:
             raise ValueError("theme lock must be a plain root-owned file")
-        exact_mode(fd, ".themes.lock", 0o600)
+        _trusted(fd, ".themes.lock")
+        if not shared:
+            exact_mode(fd, ".themes.lock", 0o644)
         # Take the themes lock before the appearance lock held by selection_locked.
         # appearance.set must use this same order for custom IDs, never the reverse.
         fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
@@ -246,7 +249,7 @@ def listing(paths):
                     if not valid_id(identity):
                         raise ValueError("invalid installed theme directory")
                     record = _index(parent, identity)
-                    result.append(valid_installed(parent, identity, verify=False))
+                    result.append(valid_installed(parent, identity))
                 except (OSError, ValueError) as exc:
                     result.append({**record, "error": str(exc)})
             return result

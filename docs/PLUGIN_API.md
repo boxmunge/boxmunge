@@ -1060,8 +1060,10 @@ A theme id must be built-in or installed and valid at the moment of writing;
 broken or missing IDs and unknown modes are refused. For a custom selection,
 apid holds `ui/.themes.lock`, validates every indexed asset, then takes
 `config/ui-state/appearance.lock` through the write. Theme removal takes the
-same locks in the same order and refuses the selected theme. No plugin gets
-write access to the installed theme store.
+same locks in the same order and refuses the selected theme. The root-owned host
+API validates and writes the selection; the unprivileged plugin frontend relays
+the request. Readers open the root-created theme lock read-only and never change
+its permissions. No plugin gets write access to the installed theme store.
 
 The gate reads appearance directly from apid's root side. Plugin headers,
 responses and assets cannot supply its theme. The gate and starter ship their
@@ -1087,10 +1089,10 @@ without hiding the state error.
 `GET /v1/themes` returns the usual envelope with `data.themes`, containing the
 four built-ins and every installed theme. Each record has `id`, `name`, `version`,
 `licence` and `builtin`. Built-in version `"1"` identifies the shipped token
-format. An installed theme with an unreadable index or an asset failing structure or
-size checks also has `error` and cannot be selected; metadata unavailable from
-its index is empty. Catalog reads check asset metadata without hashing contents.
-Selection and asset serving additionally verify SHA-256.
+format. An installed theme with an unreadable index or an asset failing structure,
+size or SHA-256 checks also has `error` and cannot be selected; metadata unavailable
+from its index is empty. Catalog reads, health, selection and asset serving verify
+the recorded SHA-256 digests.
 The gate socket and every admitted plugin peer may read this catalog and its
 assets without project coverage, with the same admission as appearance reads.
 Unknown plugin peers are refused before the store is read.

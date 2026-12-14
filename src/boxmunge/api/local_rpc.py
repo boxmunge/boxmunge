@@ -48,6 +48,11 @@ class Client:
     def request(self, method, target, body):
         result = self.call("plugin", {"method": method, "target": target,
                                      "body": base64.b64encode(body or b"").decode("ascii")})
+        if "asset" in result:
+            from boxmunge.api.themes import AssetResponse
+            asset = result["asset"]
+            return result["status"], AssetResponse(
+                base64.b64decode(asset["content"], validate=True), asset["headers"])
         return result["status"], result["response"]
 
 

@@ -392,8 +392,8 @@ sudo boxmunge-server ui theme remove <id>
 `<dir>` and `<id>` are placeholders. Installation validates and snapshots the
 package, prints a warning that its CSS runs in the dashboard page and that the
 checks cannot catch everything, then asks `Proceed? [y/N]`. Only `y` installs.
-Declining prints `Aborted.`. Without a terminal, it refuses before changing
-anything and names `--yes`; append `--yes` to install unattended. The warning
+Declining prints `Aborted.` and exits 1. Without a terminal, it exits 1 before
+changing anything and names `--yes`; append `--yes` to install unattended. The warning
 still prints, including for packages downloaded by an agent. Check the CSS
 before installing a package you did not write.
 
@@ -468,9 +468,11 @@ broken-theme  ERROR: <reason>
 ```
 
 An empty store prints `No installed themes.`. If any record is broken, list
-prints all rows and exits 1. Catalog/list reads check file structure and sizes;
-selection and asset serving also verify SHA-256. Same-size content damage may
-therefore be detected on selection or serving rather than listing.
+prints all rows and exits 1. Catalog/list reads, health, selection and asset
+serving check file structure, sizes and recorded SHA-256 digests, including
+same-size content damage. Deploy can list readable installed packages; if store
+permissions prevent this, the command names `sudo boxmunge-server ui theme list`.
+Installation and removal require root.
 Remove prints `Removed theme <id>.`. Removing the selected theme is refused;
 select and save another theme first. Removal does not prompt.
 

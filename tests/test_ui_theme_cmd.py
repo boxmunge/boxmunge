@@ -56,7 +56,12 @@ def test_terminal_confirmation(tmp_path, paths, monkeypatch, capsys, answer, ins
     root, _ = package(tmp_path)
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda _: answer)
-    run_theme(["install", str(root)], paths)
+    if installed:
+        run_theme(["install", str(root)], paths)
+    else:
+        with pytest.raises(SystemExit) as exc:
+            run_theme(["install", str(root)], paths)
+        assert exc.value.code == 1
     assert (paths.root / "ui/themes/custom-theme").exists() == installed
     assert "dashboard" in capsys.readouterr().out.lower()
 
@@ -205,6 +210,9 @@ def test_theme_commands_in_ui_help():
 def installed_theme(paths, identity):
     dest = paths.root / "ui" / "themes" / identity
     dest.mkdir(parents=True, mode=0o755)
+    lock = paths.root / 'ui/.themes.lock'
+    lock.touch(exist_ok=True)
+    lock.chmod(0o644)
     index = dict(format="boxmunge.theme-index/1", id=identity,
                  name="Custom theme", version="1.2.3", licence="MIT", assets={
                      name: {"size": 0, "sha256": hashlib.sha256(b"").hexdigest()}
@@ -375,12 +383,48 @@ def test_nonterminal_install_refuses_without_reading(tmp_path, paths, monkeypatc
     root, _ = package(tmp_path)
     monkeypatch.setattr("sys.stdin", io.StringIO("yes\n"))
     monkeypatch.setattr("builtins.input", lambda _: pytest.fail("read without terminal"))
-    run_theme(["install", str(root)], paths)
+    with pytest.raises(SystemExit) as exc:
+        run_theme(["install", str(root)], paths)
+    assert exc.value.code == 1
     output = capsys.readouterr()
     assert "dashboard CSS" in output.out
     assert "--yes" in output.err
     assert "Nothing was changed" in output.err
     assert not (paths.root / "ui").exists()
+
+
+def test_list_permission_denial_explains_deploy_access(paths, monkeypatch, capsys):
+    def denied(_):
+        raise PermissionError(13, 'Permission denied', '.themes.lock')
+    monkeypatch.setattr(theme_store, 'listing', denied)
+    with pytest.raises(SystemExit) as exc:
+        run_theme(['list'], paths)
+    assert exc.value.code == 1
+    detail = capsys.readouterr().err
+    assert 'deploy' in detail.lower() and 'root' in detail.lower()
+    assert 'sudo boxmunge-server ui theme list' in detail
+    assert 'Errno' not in detail
+
+
+def test_install_creates_readable_lock_under_private_umask(tmp_path, paths):
+    root, _ = package(tmp_path)
+    old = os.umask(0o077)
+    try:
+        run_theme(['install', str(root), '--yes'], paths)
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((paths.root / 'ui/.themes.lock').stat().st_mode) == 0o644
+
+
+def test_list_same_size_damage_exits_nonzero(tmp_path, paths, capsys):
+    root, _ = package(tmp_path)
+    run_theme(['install', str(root), '--yes'], paths)
+    target = paths.root / 'ui/themes/custom-theme/tokens.css'
+    target.write_bytes(b'x' * target.stat().st_size)
+    with pytest.raises(SystemExit) as exc:
+        run_theme(['list'], paths)
+    assert exc.value.code == 1
+    assert 'sha256' in capsys.readouterr().out
 
 
 def test_remove_requires_selection_factory(paths):
