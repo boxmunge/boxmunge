@@ -111,7 +111,7 @@ class SystemdTimers:
         unit, so each runs on the schedule or watch its unit file now holds.
         A disabled one is left as it is (a userns migration cut short leaves
         them so). Returns (restarted, disabled)."""
-        units = (*BOXMUNGE_TIMERS, JOBS_PATH_UNIT)
+        units = (*BOXMUNGE_TIMERS, JOBS_PATH_UNIT, "boxmunge-plugin-runner.path")
         enabled = [u for u in units if _systemctl("is-enabled", "--quiet", u).returncode == 0]
         disabled = [u for u in units if u not in enabled]
         if enabled:

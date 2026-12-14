@@ -36,7 +36,7 @@ def test_remove_reports_whether_a_registered_volume_was_purged(paths, monkeypatc
     def remove(name, **kwargs):
         observed.append((name, kwargs))
         return purged
-    monkeypatch.setattr(plugin_cmd.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(plugin_cmd, "os", SimpleNamespace(**{**vars(plugin_cmd.os), "geteuid": lambda: 0}))
     monkeypatch.setattr(plugin_cmd, "root_lock", lambda *a: nullcontext())
     monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a: SimpleNamespace(remove=remove))

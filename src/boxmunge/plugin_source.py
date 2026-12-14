@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -307,7 +307,7 @@ def _build_lock(paths):
         os.close(fd)
 
 
-def build_source(paths, plugin_name: str | None, spec: SourceSpec, before_build=None) -> SourceArtifact:
+def build_source(paths, plugin_name: str | None, spec: SourceSpec, before_build=None, *, lock_during_build=True) -> SourceArtifact:
     validate_source(spec)
     if plugin_name is not None:
         validate_project_name(plugin_name)
@@ -331,6 +331,9 @@ def build_source(paths, plugin_name: str | None, spec: SourceSpec, before_build=
                 with project_lock(name, paths):
                     with registry_lock(paths):
                         require_plugin_names(paths, name, installed_plugins=installed(paths))
+                # Installs retain their existing lock contract. Redeploy admission is
+                # short; its root registration is checked again after the build.
+                with project_lock(name, paths) if lock_during_build else nullcontext():
                     if before_build is not None:
                         before_build(prepared)
                     stamp = paths.upgrade_root / f'plugin-build-{name}.time'
@@ -388,7 +391,10 @@ def _build(paths, name, tree, manifest, *, resources=None):
     resources = resources or ImageResources(run)
     try:
         with resources.on_failure():
-            return _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources)
+            image = _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources)
+            from boxmunge.plugin_images import record_image
+            record_image(paths, name, image)
+            return image
     finally:
         unlink_nofollow(iidfile, missing_ok=True)
 

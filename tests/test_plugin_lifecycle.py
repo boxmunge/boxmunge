@@ -65,9 +65,11 @@ class Backend:
         assert entry["phase"] == "failed"
         self._call("withdraw")
 
-    def remove(self, name, entry, entries):
+    def remove(self, name, entry, entries, *, before_retire=None):
         assert entry["phase"] == "removing"
         self._call("remove")
+        if before_retire:
+            before_retire()
 
 
 @pytest.fixture

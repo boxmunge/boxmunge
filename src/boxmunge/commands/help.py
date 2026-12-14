@@ -78,6 +78,9 @@ Project operations:
   job show <id>           One job's record (--events, --json)
   jobs                    Recent jobs (--running, --project P, --json)
   ui                      Enroll, list and remove passkeys; configure the gate
+  plugin-deploy NAME [--ref REF | --bundle FILE]
+  plugin-rollback NAME
+  plugin-status NAME
   plugin                  List plugins; install and manage them as supervisor
   console                 Open the boxmunge TUI
 
@@ -165,7 +168,7 @@ Operator only (as root, not in the deploy shell):
 
 Internal (run by the upgrade shim, a timer or the job runner, not by hand):
 stash, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
-_job-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
+_job-runner, _plugin-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
 _caddy-trust-apply, _caddy-sites-check, _crowdsec-apply, _kev-prime,
 _backup-key-ensure
 
