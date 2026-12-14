@@ -40,11 +40,12 @@ class NoDeployUser(RuntimeError):
 
 
 def shell_environment(source: Mapping[str, str], account: pwd.struct_passwd) -> dict[str, str]:
-    """KEPT_ENV and LC_* from `source`, with PATH and `account`'s own variables."""
+    """KEPT_ENV and LC_* from `source`, account variables, and fixed Python settings."""
     env = {name: value for name, value in source.items()
            if name in KEPT_ENV or name.startswith("LC_")}
     env.update(PATH=SHELL_PATH, HOME=account.pw_dir, USER=account.pw_name,
-               LOGNAME=account.pw_name, SHELL=account.pw_shell)
+               LOGNAME=account.pw_name, SHELL=account.pw_shell,
+               PYTHONSAFEPATH="1", PYTHONDONTWRITEBYTECODE="1")
     return env
 
 

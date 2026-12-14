@@ -33,7 +33,8 @@ VALID_CAP_NAMES: frozenset[str] = frozenset({
 # namespace control (SYS_ADMIN), reading any file (DAC_READ_SEARCH), kernel
 # programs and tracing (BPF, PERFMON), kernel modules (SYS_MODULE), raw I/O
 # and /dev/mem (SYS_RAWIO), kexec (SYS_BOOT), disabling AppArmor
-# (MAC_ADMIN, MAC_OVERRIDE), and bypassing resource limits (SYS_RESOURCE).
+# (MAC_ADMIN, MAC_OVERRIDE), changing the host clock (SYS_TIME), and
+# overriding resource limits (SYS_RESOURCE).
 # `ALL` grants every one of them.
 #
 # Capabilities with legitimate uses (NET_ADMIN for internal VPN software,
@@ -46,7 +47,7 @@ VALID_CAP_NAMES: frozenset[str] = frozenset({
 DENIED_CAPS: frozenset[str] = frozenset({
     "ALL",
     "SYS_ADMIN", "DAC_READ_SEARCH", "BPF", "PERFMON", "SYS_RESOURCE",
-    "SYS_MODULE", "SYS_RAWIO", "SYS_BOOT", "MAC_ADMIN", "MAC_OVERRIDE",
+    "SYS_MODULE", "SYS_RAWIO", "SYS_BOOT", "SYS_TIME", "MAC_ADMIN", "MAC_OVERRIDE",
 })
 
 

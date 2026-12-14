@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 SECURITY_COMMAND = "sudo boxmunge-server plugin access security {plugin} on"
 SENSITIVE_ADD_COMMAND = "sudo boxmunge-server plugin access sensitive add {plugin} --read {read} --project {project}"
 
-ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {project} {plugin} {tier}"
+ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {plugin} --project {project} --level {tier}"
 
 
 def check_project(name):
@@ -269,7 +269,7 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
         if flags.permits_sensitive(project, plugin, need.op):
             return Decision(True, "Root permits this sensitive read within box policy.", "")
         command = SENSITIVE_ADD_COMMAND.format(plugin=plugin, project=project,
-                                               read="logs" if need.op == "project.logs" else need.op)
+                                               read={"project.logs": "logs", "security.project": "security"}[need.op])
         return Decision(False, f"{need.op} needs root's sensitive-read entry for plugin {plugin} and project {project}.",
                         f"Ask root: `{command}`.")
     if need.kind == "security_view":

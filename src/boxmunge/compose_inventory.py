@@ -1,28 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Which containers of which Compose projects are running, from one `docker ps`.
+"""Running Compose services, identified by Compose's creation labels.
 
-`docker ps` without `-a` lists the containers Docker reports running (paused
-and restarting ones included, as `State.Running` does), and its `.Label`
-template field reads Compose's project, service and one-off labels directly.
-So the running containers of every project on the box are one CLI call, with
-no inspect and no compose file to parse. The periodic checks (check-all,
-health, the console) ask once and look each project up in the answer.
-
-This says nothing about the images the containers run: a start, which must
-know whether an image has gone from the store, asks docker_containers.
+One listing serves an entire tick. Image labels are checked at deploy,
+start and supply-chain pull; probes clear their own membership labels.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from boxmunge.compose_labels import IDENTITY_LABELS, has_identity
 from boxmunge.docker import (
-    COMPOSE_ONEOFF_LABEL, COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL, compose_project_filter,
+    COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL, compose_project_filter,
 )
 from boxmunge.docker_run import DEFAULT_TIMEOUT, DockerError, run as _run
 
-_LABELS = (COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL, COMPOSE_ONEOFF_LABEL)
-# Without --no-trunc, .Names is the container's own name, never its legacy link aliases.
+_LABELS = IDENTITY_LABELS
 FORMAT = "\t".join(["{{.Names}}", *(f'{{{{.Label "{label}"}}}}' for label in _LABELS)])
 
 
@@ -72,7 +65,9 @@ def parse(stdout: str) -> RunningInventory:
         if len(fields) != 1 + len(_LABELS):
             raise DockerError(f"docker ps returned a line that is not {1 + len(_LABELS)} "
                               f"tab-separated fields: {line!r}")
-        name, project, service, oneoff = fields
+        name, project, service, oneoff, *_ = fields
+        if not has_identity(dict(zip(_LABELS, fields[1:], strict=True))):
+            continue
         if not service:
             unreadable[project] = (
                 f"container {name} carries the compose project label but no "

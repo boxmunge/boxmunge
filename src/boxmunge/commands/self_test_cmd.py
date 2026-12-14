@@ -20,9 +20,10 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from boxmunge.compose_stop import compose_down
+from boxmunge.docker_run import DockerError, docker_env
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.fs_tree import copytree_nofollow, rmtree_nofollow
-from boxmunge.docker_run import docker_env
 from boxmunge.log import log_operation, log_error
 from boxmunge.paths import SELF_TEST_PROJECT, BoxPaths
 
@@ -217,12 +218,8 @@ def _step_restore(report: SelfTestReport, paths: BoxPaths) -> bool:
 def _teardown_canary(project_dir: Path) -> None:
     """Tear down canary containers and clean up."""
     if project_dir.exists():
-        subprocess.run(
-            ["docker", "compose", "-f", "compose.yml",
-             "-p", CANARY_PROJECT, "down", "-v", "--remove-orphans"],
-            cwd=project_dir, check=False, capture_output=True, timeout=60,
-            env=docker_env(),
-        )
+        compose_down(project_dir, project_name=CANARY_PROJECT,
+                     remove_volumes=True, remove_orphans=True)
         rmtree_nofollow(project_dir, missing_ok=True)
 
 
@@ -304,8 +301,13 @@ def run_self_test(paths: BoxPaths, as_json: bool = False) -> int:
         if passed:
             print("  [6/6] Tearing down canary...")
     finally:
-        _teardown_canary(project_dir)
-        problem = _reset_canary_state(paths)
+        problem = None
+        try:
+            _teardown_canary(project_dir)
+        except (DockerError, OSError) as e:
+            problem = str(e)
+        state_problem = _reset_canary_state(paths)
+        problem = "; ".join(p for p in (problem, state_problem) if p) or None
 
     if problem:
         report.steps.append(SelfTestStep("teardown", False, problem))

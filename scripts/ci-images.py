@@ -4,8 +4,9 @@
 
 Docker Hub caps the pulls CI may make, and every Docker job used to pull the
 same images. The `images` job fetches each image the Docker jobs use from
-Docker Hub once, through a pull-through registry, and the Actions cache
-carries that registry's storage to every Docker job. There a plain registry
+Docker Hub once, through a pull-through registry, and a shared Actions cache
+(or a one-day artifact on a cache miss) carries that registry's storage to
+every Docker job. There a plain registry
 serves it as the daemons' Docker Hub mirror (scripts/ci-image-mirror.sh), so
 a test's pull is a real registry pull: the same manifests, digests and
 RepoDigests as from Docker Hub, which `docker load` could not give.
@@ -19,6 +20,10 @@ Subcommands:
                        URL, with the artifacts Docker Hub lists as referring
                        to it (signatures: Docker 29 fetches them); write each
                        image's top-level digest and the referrers to RECORD
+  retain URL RECORD    offline: retain only current images and referrers that
+                       verify; an absent record starts empty
+  populate-missing URL RECORD
+                       fetch only images absent from the retained record
   verify URL RECORD    fail unless the registry at URL serves every image and
                        referrer whole, under the digests RECORD holds
   canary LOG RECORD    pull two images and build FROM one through this host's
@@ -291,11 +296,42 @@ FAILURES = (urllib.error.URLError, RuntimeError, KeyError, ValueError, TypeError
             AttributeError)
 
 
-def _each(base: str, path: Path, fetch: bool) -> int:
+def retain(base: str, path: Path) -> int:
+    """Check restored storage offline before enabling any upstream requests.
+
+    A missing image or referrer makes its repository eligible for repair;
+    removed images are omitted from the new record. Invalid records fail closed.
+    """
+    try:
+        record = load_record(path) if path.exists() else {"images": {}, "referrers": {}}
+        kept = {"images": {}, "referrers": {}}
+        for ref in images():
+            if ref not in record["images"]:
+                continue
+            repo = split(ref)[0]
+            try:
+                _verify(base, ref, record)
+                for digest in record["referrers"].get(repo, []):
+                    walk_artifact(base, repo, digest, fetch=False)
+            except FAILURES as e:
+                print(f"Repair {ref}: {e}", flush=True)
+                continue
+            kept["images"][ref] = record["images"][ref]
+            if repo in record["referrers"]:
+                kept["referrers"][repo] = record["referrers"][repo]
+        path.write_text(json.dumps(kept, indent=1, sort_keys=True) + "\n")
+    except (OSError, ValueError, RuntimeError) as e:
+        print(f"::error::CI image record: {e}")
+        return 1
+    return 0
+
+
+def _each(base: str, path: Path, fetch: bool, missing_only: bool = False) -> int:
     """populate (fetch, then write the record) or verify (against it)."""
     refs = images()
     try:
-        record = {"images": {}, "referrers": {}} if fetch else load_record(path)
+        record = ({"images": {}, "referrers": {}}
+                  if fetch and not missing_only else load_record(path))
     except (OSError, ValueError, RuntimeError) as e:
         print(f"::error::CI image record: {e}")
         return 1
@@ -304,6 +340,9 @@ def _each(base: str, path: Path, fetch: bool) -> int:
         return 1
     bad = []
     for ref in refs:
+        if missing_only and ref in record["images"]:
+            print(f"{ref}: already verified locally", flush=True)
+            continue
         try:
             print(f"{ref}: {(_populate if fetch else _verify)(base, ref, record)}", flush=True)
         except FAILURES as e:
@@ -421,6 +460,10 @@ def main(argv: list[str]) -> int:
             print(key())
         case ["populate", url, record]:
             return _each(url.rstrip("/"), Path(record), fetch=True)
+        case ["retain", url, record]:
+            return retain(url.rstrip("/"), Path(record))
+        case ["populate-missing", url, record]:
+            return _each(url.rstrip("/"), Path(record), fetch=True, missing_only=True)
         case ["verify", url, record]:
             return _each(url.rstrip("/"), Path(record), fetch=False)
         case ["canary", log, record]:

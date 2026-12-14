@@ -14,10 +14,9 @@ from boxmunge.cve import suppressions
 
 
 SCAN_NOTICE = ('Source plugin images and recorded bases are scanned; automatic plugin '
-               'quarantine is unavailable. Redeploy and rollback candidates refuse quarantine-level '
-               'findings or incomplete scans. Automatic restore of the previously running image '
-               'alerts on an incomplete scan and refuses quarantine-level findings. '
-               'First installs are scanned by the next fleet scan.')
+               'quarantine is unavailable. Install, redeploy, rollback and heal of a new image '
+               'scan before start and refuse quarantine-level findings or incomplete scans. '
+               'Heal of an admitted image scans and alerts while keeping it running.')
 
 
 class PluginScanIncomplete(ProjectScanError):

@@ -176,7 +176,9 @@ class SecurityValidationError(ValueError):
     """Raised when a security: block is malformed."""
 
 
-def _validate_cap(cap: Any, cap_field: str, context: str) -> None:
+def _validate_cap(
+    cap: Any, cap_field: str, context: str, tolerated: list[str] | None = None,
+) -> None:
     """Reject a manifest capability that is unknown, misspelt, or denied.
 
     Manifest entries must use the canonical spelling (upper case, no
@@ -190,12 +192,16 @@ def _validate_cap(cap: Any, cap_field: str, context: str) -> None:
         )
     canonical = normalise_cap(cap)
     if cap_field == "cap_add" and canonical in DENIED_CAPS:
-        raise SecurityValidationError(
+        problem = (
             f"{context}: cap_add {cap!r} is never allowed under the default "
             f"profile (it lets a container reach the host). Remove it; a "
             f"service that truly needs it must use profile: \"off\" with a "
             f"reason. Denied: {sorted(DENIED_CAPS)}."
         )
+        if cap == "SYS_TIME" and tolerated is not None:
+            tolerated.append(problem)
+            return
+        raise SecurityValidationError(problem)
     if canonical not in VALID_CAP_NAMES:
         raise SecurityValidationError(
             f"{context}: Unknown capability {cap!r} in {cap_field}. "
@@ -209,12 +215,14 @@ def _validate_cap(cap: Any, cap_field: str, context: str) -> None:
 
 
 def validate_security_block(
-    block: dict[str, Any] | None, context: str
+    block: dict[str, Any] | None, context: str, *, tolerated: list[str] | None = None,
 ) -> None:
     """Validate a security: block. Raises SecurityValidationError on problems.
 
     `context` is "project" or a service name like "service:web", used in
     error messages so the operator can locate the offending block.
+    Supplying `tolerated` keeps an installed SYS_TIME grant as a warning;
+    all other validation remains strict.
     """
     if block is None:
         return
@@ -276,7 +284,7 @@ def validate_security_block(
                 f"{context}: {cap_field} must be a list, got {type(caps).__name__}"
             )
         for cap in caps:
-            _validate_cap(cap, cap_field, context)
+            _validate_cap(cap, cap_field, context, tolerated)
 
     if "pids_limit" in block:
         v = block["pids_limit"]

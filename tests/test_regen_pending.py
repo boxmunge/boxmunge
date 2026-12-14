@@ -108,6 +108,7 @@ def test_a_lock_held_past_the_wait_is_retried_recorded_and_said_last(
     holder = _held(paths, release)
     try:
         with patch("boxmunge.commands.upgrade_cmd.caddy_reload"), \
+                patch("boxmunge.plugin_grant_migration.upgrade_access"), \
                 patch("boxmunge.commands.upgrade_cmd.restart_projects", return_value=Restart()), \
                 patch("boxmunge.upgrade_exclusions.notify",
                       lambda p, title, body, **k: alerts.append(body)):

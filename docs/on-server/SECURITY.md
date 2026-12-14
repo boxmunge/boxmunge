@@ -263,9 +263,13 @@ active or not: a profiled service still starts when something names it
 These capabilities let a container reach the host, so neither `compose.yml`
 `cap_add` nor the manifest's `security.cap_add` may grant them under the
 default profile: `ALL`, `SYS_ADMIN`, `DAC_READ_SEARCH`, `BPF`, `PERFMON`,
-`SYS_RESOURCE`, `SYS_MODULE`, `SYS_RAWIO`, `SYS_BOOT`, `MAC_ADMIN`,
+`SYS_RESOURCE`, `SYS_MODULE`, `SYS_RAWIO`, `SYS_BOOT`, `SYS_TIME`, `MAC_ADMIN`,
 `MAC_OVERRIDE`. A service that truly needs one must use `profile: "off"` with a
-reason. Capabilities that are dropped by default but have real uses
+reason and declare the grant in `compose.yml`. Installed releases with
+`SYS_TIME` in Compose or manifest grants keep starting and upgrade
+regeneration continues; starts log an ERROR and send one alert per episode
+until the grant is removed before the next deploy.
+Capabilities that are dropped by default but have real uses
 (`NET_ADMIN`, `SYS_PTRACE`, and the rest of the default `cap_drop`
 list) can be added back on internal services. Routed services and any service
 sharing their network namespace cannot add `NET_RAW`, `NET_ADMIN` or `ALL`,

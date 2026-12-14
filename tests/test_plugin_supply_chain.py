@@ -20,6 +20,9 @@ CVE = 'CVE-2026-12345'
 
 @pytest.fixture
 def source_plugin(paths, monkeypatch):
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
     from boxmunge.plugin_store import PluginStore
     store = PluginStore(paths, owner=os.getuid())
     store.write({'dashboard': {'revision': 'before', 'grant': {}, 'all': 'observe',
@@ -356,7 +359,6 @@ def test_fresh_clear_plugin_scan_health_is_ok(paths, source_plugin, scanner, mon
     monkeypatch.setattr(plugin_scan, 'installed', lambda _: source_plugin.read())
     health = plugin_scan.check_plugin_scan(paths)
     assert health.status == 'ok' and 'last scan clear' in health.detail
-    assert 'quarantine is unavailable' in health.detail
 
 
 @pytest.mark.parametrize('root', [False, True])

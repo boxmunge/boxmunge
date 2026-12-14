@@ -20,7 +20,7 @@ USAGE: dict[str, str] = {
 Run as root with sudo boxmunge-server plugin-consent. Root publishes consent
 from the project's recorded active release, or removes
 its snapshot and project box-consent entries. No release, path or consent
-can be supplied. Deploy, rollback and delete wiring awaits its sudoers rule.""",
+can be supplied. Deploy, rollback and delete use the installed sudoers helper.""",
     "help": """\
 Usage: boxmunge help [command]
 

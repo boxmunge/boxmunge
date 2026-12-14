@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from boxmunge.capabilities import is_denied_cap
+from boxmunge.capabilities import is_denied_cap, normalise_cap
 from boxmunge.compose_mounts import check_volumes
 from boxmunge.paths import BoxPaths
 
@@ -269,7 +269,7 @@ def _check_cap_add(svc: dict[str, Any]) -> list[Finding]:
     if not isinstance(cap_add, list):
         return []
     return [
-        Finding("cap_add", cap)
+        Finding("cap_add", cap, tolerated=normalise_cap(cap) == "SYS_TIME")
         for cap in cap_add
         if isinstance(cap, str) and is_denied_cap(cap)
     ]

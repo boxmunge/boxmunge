@@ -233,6 +233,10 @@ def test_legacy_container_mounting_the_project_rw_is_refused(tmp_path, compose_c
             ["docker", "run", "-d", "--name", f"{compose_project}-web-1",
              "--label", f"com.docker.compose.project={compose_project}",
              "--label", "com.docker.compose.service=web",
+             "--label", "com.docker.compose.oneoff=False",
+             "--label", "com.docker.compose.config-hash=legacy",
+             "--label", "com.docker.compose.container-number=1",
+             "--label", f"com.docker.compose.project.working_dir={project_dir}",
              "--network", "none", "-v", f"{project_dir}:/app",
              "busybox:1.36", "sleep", "600"],
             check=True, capture_output=True, timeout=120)

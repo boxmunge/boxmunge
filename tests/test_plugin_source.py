@@ -221,7 +221,7 @@ def test_source_install_and_heal(manager, monkeypatch):
     artifact = source.SourceArtifact(MANIFEST, IMAGE, 'bundle.tar.gz', '', 'b' * 64, '1.2.3')
     monkeypatch.setattr(source, 'build_source', stub_source_artifact(artifact))
     result = manager.install({'bundle': 'bundle.tar.gz'}, confirm_operate=True)
-    assert result['grant'] == {} and result['release'] == {
+    assert result['grant'] == {'dashboard': 'observe'} and result['release'] == {
         'kind': 'source', 'source': 'bundle.tar.gz', 'path': '.', 'ref': '',
         'commit_or_sha256': 'b' * 64, 'image_id': IMAGE, 'version': '1.2.3', 'previous': None, 'role': 'ui',
         'nonce': result['release']['nonce'], 'manifest_host': 'ui'}

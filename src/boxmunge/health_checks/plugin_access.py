@@ -9,6 +9,7 @@ from boxmunge.plugin_policy import AccessUnavailable, BoxPolicy
 from boxmunge.plugin_root_flags import RootFlags
 from boxmunge import plugin_store
 from boxmunge.project_registry import load_registered_projects, read_only_registry
+from boxmunge.project_inventory import _records_a_deploy
 from boxmunge.paths import validate_project_name, InvalidProjectName
 from boxmunge.state import StateError
 
@@ -47,6 +48,36 @@ def check_plugin_access(paths):
     except AccessUnavailable as exc:
         errors.append(f"{exc}; plugins have no access until the file is repaired.")
     if box is not None:
+        from boxmunge.plugin_grant_migration import migration_notices
+        import re
+        for line in migration_notices(paths):
+            if not line.startswith('WARNING:'):
+                continue
+            missing = re.match(r'WARNING: (\S+): grant on nonexistent project (\S+) not migrated', line)
+            if missing and (missing[1] not in plugins or missing[1] in box.entries.get(missing[2], {})
+                            or missing[1] in box.entries.get('*', {})):
+                continue
+            if missing and missing[2] in projects:
+                try:
+                    _, consent = current_snapshot(paths, missing[2])
+                except SnapshotUnavailable:
+                    pass
+                else:
+                    if missing[1] in consent.allow or consent.wildcard:
+                        continue
+            skipped = re.match(r'WARNING: (\S+): consent snapshot skipped:', line)
+            if skipped:
+                if skipped[1] not in projects:
+                    continue
+                try:
+                    current_snapshot(paths, skipped[1])
+                except SnapshotUnavailable:
+                    pass
+                else:
+                    continue
+                if not _records_a_deploy(paths.project_deploy_state(skipped[1])):
+                    continue
+            warnings.append(line)
         for project, entries in box.entries.items():
             if project != "*" and project not in projects:
                 warnings.append(f"plugin-access.yml names missing project {project}.")
@@ -67,6 +98,10 @@ def check_plugin_access(paths):
                                 "is reserved by the platform. Custom project consent is unavailable; "
                                 "root box consent remains available.")
                 continue
+        if (project in projects and project not in snapshots
+                and not _records_a_deploy(paths.project_deploy_state(project))):
+            grants.append(f'{project}: not deployed yet; custom consent starts empty until its first deploy.')
+            continue
         try:
             _, consent = read_snapshot(paths, project)
         except SnapshotUnavailable as exc:

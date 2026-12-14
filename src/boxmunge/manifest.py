@@ -107,6 +107,7 @@ def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
 
 def validate_manifest(
     manifest: Any, expected_name: str, *, lenient_values: bool = False,
+    tolerated: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Validate a parsed manifest against the boxmunge project conventions.
 
@@ -117,8 +118,9 @@ def validate_manifest(
     must not stop a running project over a value it has always been allowed
     to carry, so the checks added for values once accepted unchecked
     (internal with routes, container_updates.strategy, backup.type,
-    backup.retention) are warnings there. Deploy, stage, promote and
-    validate keep them errors.
+    backup.retention), and SYS_TIME grants are warnings there. Deploy,
+    stage, promote and validate keep them errors. Installed SYS_TIME grants
+    also go to `tolerated` for the starter to log and alert.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -297,17 +299,24 @@ def validate_manifest(
             f"existing v1 manifests automatically; the migration is a no-op."
         )
 
+    security_kept: list[str] | None = [] if lenient_values else None
     try:
-        validate_security_block(project_security, context="project")
+        validate_security_block(project_security, context="project", tolerated=security_kept)
     except SecurityValidationError as e:
         errors.append(str(e))
 
     for svc_name, svc in services.items():
         svc_security = svc.get("security") if isinstance(svc, dict) else None
         try:
-            validate_security_block(svc_security, context=f"service:{svc_name}")
+            validate_security_block(svc_security, context=f"service:{svc_name}",
+                                    tolerated=security_kept)
         except SecurityValidationError as e:
             errors.append(str(e))
+
+    if security_kept:
+        warnings.extend(security_kept)
+        if tolerated is not None:
+            tolerated.extend(security_kept)
 
     # Writable: block — per-service, optional. Requires schema_version 3.
     # Lazy import keeps writable as an independent module without circular dep.

@@ -17,6 +17,30 @@ def _setup(tmp_path: Path) -> BoxPaths:
     return paths
 
 
+@pytest.mark.parametrize("caller", ["resume", "deploy"])
+def test_a_failed_stop_after_direct_stopping_marks_the_pause_incomplete(
+        tmp_path, monkeypatch, capsys, caller):
+    from boxmunge.commands import deploy_handover, resume_cmd
+    from boxmunge.docker_run import DockerError
+    from boxmunge.pause import mark_pause_complete, pause_action_complete
+
+    paths = _setup(tmp_path)
+    write_paused_state("myapp", paths)
+    mark_pause_complete("myapp", paths)
+
+    def stop(*args, **kwargs):
+        raise DockerError("compose failed; direct container stop completed")
+
+    monkeypatch.setattr("boxmunge.pause.compose_stop", stop)
+    if caller == "resume":
+        resume_cmd._stop_again("myapp", paths)
+    else:
+        deploy_handover.failed_start(paths, "myapp", "deploy")
+    assert is_paused("myapp", paths) and not pause_action_complete("myapp", paths)
+    error = capsys.readouterr().err
+    assert "direct container stop completed" in error and "boxmunge pause myapp" in error
+
+
 class TestIsPaused:
     def test_false_when_no_file(self, tmp_path: Path) -> None:
         paths = _setup(tmp_path)

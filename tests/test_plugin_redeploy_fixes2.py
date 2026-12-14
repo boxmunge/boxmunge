@@ -153,7 +153,7 @@ def test_scan_health_warns_only_for_source_plugins(runner, monkeypatch):
     run, _ = runner
     monkeypatch.setattr('boxmunge.health_checks.plugin_scan.installed', lambda _: run.store.read())
     check = check_plugin_scan(run.paths)
-    assert check.status == 'warn' and NOTICE in check.detail
+    assert check.status == 'warn' and 'no fleet scan recorded' in check.detail
     assert 'boxmunge security scan' in check.detail and 'dashboard' in check.detail
     assert 'plugin-scan' in dict(_checks(run.paths))
     run.store.write({})

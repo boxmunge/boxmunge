@@ -33,6 +33,8 @@ def cmd_ui(args):
 def setup_locked(paths, host):
     """Set up keys and the host listener while the caller holds upgrade.lock."""
     ui_config.setup(paths, host)
+    from boxmunge.plugin_access import BoxConsent
+    BoxConsent.create_empty(paths)
     from boxmunge.plugin_host import systemctl
     systemctl("enable", "--now", "boxmunge-apid-worker.socket")
     print("UI keys created. Install the gate, then run ui enroll over SSH.")

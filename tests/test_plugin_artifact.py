@@ -31,6 +31,8 @@ def test_image_manifest_must_be_a_small_plain_file(monkeypatch, kind):
     monkeypatch.setattr(plugin_artifact, "verify_identity", lambda *args: None)
     def docker(*args, **kwargs):
         calls.append(args[0])
+        if args[0] == "image":
+            return b"[{}]"
         return (b"invalid archive" if kind == "broken" else archive(kind)) if args[0] == "cp" else b""
     monkeypatch.setattr(plugin_artifact, "docker", docker)
     with pytest.raises(ValueError, match="manifest"):
@@ -61,3 +63,20 @@ def test_missing_release_tag_is_refused_with_what_to_check(monkeypatch):
     assert message.startswith("The registry did not resolve registry.example.com/plugins/dashboard:9.9.9: ")
     assert "not found. Nothing was installed." in message and "published under the tag 9.9.9" in message
     assert "docker buildx imagetools inspect registry.example.com/plugins/dashboard:9.9.9" in message
+
+
+@pytest.mark.parametrize("labels", [{"com.docker.compose.oneoff": "False"},
+                                    {"com.docker.compose.config-hash": "abc"}])
+def test_image_with_compose_container_labels_is_refused_before_any_container(monkeypatch, labels):
+    import json
+    calls = []
+    monkeypatch.setattr(plugin_artifact, "probe_digest", lambda _: "sha256:" + "a" * 64)
+    monkeypatch.setattr(plugin_artifact, "verify_identity", lambda *args: None)
+    def docker(*args, **kwargs):
+        calls.append(args[0])
+        return json.dumps([{"Config": {"Labels": labels}}]).encode() if args[0] == "image" else b""
+    monkeypatch.setattr(plugin_artifact, "docker", docker)
+    with pytest.raises(ValueError, match="reserved Compose container labels") as refused:
+        plugin_artifact.inspect("registry.example.com/plugins/dashboard", "1.2.3", IDENTITY)
+    assert "Nothing was installed" in str(refused.value)
+    assert calls == ["pull", "image"]
