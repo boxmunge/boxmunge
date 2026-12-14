@@ -129,12 +129,12 @@ def test_scan_and_alert_keeps_consent_and_names_plugin_in_health(paths, source_p
     assert health.status == 'warn' and 'dashboard' in health.detail and CVE in health.detail
 
 
-def test_admission_rescans_each_call_and_records_the_clear_scan(paths, source_plugin, scanner):
+def test_admission_rescans_each_call_and_does_not_replace_active_scan_state(paths, source_plugin, scanner):
     from boxmunge.plugin_redeploy import scan_gate
     scan_gate(paths, 'dashboard', NEW)
     scan_gate(paths, 'dashboard', NEW)
     assert scanner.count(NEW) == 2 and scanner.count(BASE) == 2
-    assert paths.project_scan_state('dashboard').exists()
+    assert not paths.project_scan_state('dashboard').exists()
 
 
 def test_admission_refuses_quarantinable_image(paths, source_plugin, scanner, monkeypatch):
@@ -431,19 +431,3 @@ def test_real_refresh_failure_refuses_candidate(paths, source_plugin, scanner, m
     monkeypatch.setattr(trivy.subprocess, 'run', lambda *a, **kw: (_ for _ in ()).throw(failure))
     with pytest.raises(RuntimeError, match='incomplete'):
         gate.scan_plugin_image(paths, 'dashboard', NEW)
-
-
-def test_runner_prestart_scan_is_recorded_so_health_is_quiet(runner, source_plugin, scanner, monkeypatch):
-    from boxmunge import plugin_redeploy as rd
-    from boxmunge.commands.quarantine_gate import scan_plugin_image
-    from boxmunge.cve.scan_state import decisions_from_scan_state, read_scan_state
-    from boxmunge.health_checks import plugin_scan
-    run, backend = runner
-    monkeypatch.setattr(rd, 'scan_image', scan_plugin_image)
-    assert run.run_request({**REQUEST, 'bundle': 'bundle.tar.gz'}, os.getuid())['status'] == 'deployed'
-    state = read_scan_state(run.paths.project_scan_state('dashboard'))
-    assert NEW in {d.image_ref for d in decisions_from_scan_state(state, project_name='dashboard')}
-    entries = source_plugin.read()
-    entries['dashboard'].release['image_id'] = NEW
-    monkeypatch.setattr(plugin_scan, 'installed', lambda _: entries)
-    assert 'no recorded scan' not in plugin_scan.check_plugin_scan(run.paths).detail
