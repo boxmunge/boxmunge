@@ -7,7 +7,7 @@ custom frontends, the layout editor and installed theme packages.
 Read [the API contract](../PLUGIN_API.md), [the starter](../../plugins/README.md)
 and [the app SDK](../../sdk/README.md). Keep the browser on its UI host. The
 plugin's small HTTP server calls apid through its private Unix socket. Apid
-checks the plugin's grant and project scope. It then calls named app endpoints;
+checks box policy and project consent. It then calls named app endpoints;
 the plugin never receives an app signing key or a direct app connection.
 
 ## Try it on a laptop
@@ -83,9 +83,9 @@ panels. Use Edit layout to save, duplicate, download or revert layouts; see the
 |---|---|---|
 | GET `/api/live` | GET `/v1/events` | Fleet snapshots, own approval changes and app events through SSE |
 | GET `/api/approvals` | GET `/v1/approvals` | Current own approval states after SSE reconnect |
-| GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Job progress; resume with Last-Event-ID |
+| GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Installed requests currently get 403 `forbidden`; poll `job.get` for completion |
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
-| GET `/api/security?project=…` | `security.project` | CVE results as plain text |
+| GET `/api/security?project=…` | `security.project` | Installed requests cannot carry the required sensitive-read approval and are refused |
 | GET `/api/app-catalog?project=…` | `app.catalog` | Named app data and actions, schemas and trusted risk |
 | GET `/api/app-data?project=…&name=…[&arguments=…][&cursor=…]` | `app.data` | A bounded JSON result in a `json` string; arguments is one JSON object string validated against the declared schema |
 | GET `/api/catalog` | GET `/v1/actions` | Current action definitions and trusted risk |
@@ -97,8 +97,15 @@ panels. Use Edit layout to save, duplicate, download or revert layouts; see the
 | POST `/api/appearance` | `appearance.set` | Store the UI-role plugin's choice with a live-session proof |
 | GET `/api/layouts` | Local files only | Loaded layouts and visible override errors |
 | GET `/api/session` | POST `/v1/session` | Current session, with the gate proof forwarded by the backend |
-| GET `/api/security/{sessions,passkeys,signins,audit}` | GET `/v1/security/…` | Opt-in security views; only log views accept `limit` and `cursor` |
-| POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires fleet operate and security-view permission |
+| GET `/api/security/{sessions,passkeys,signins,audit}` | GET `/v1/security/…` | Needs `approval_id` per GET; only log views accept `limit` and `cursor` |
+| POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires the root security flag and a passkey |
+
+The starter's `/api/approval` allowlist does not include security or
+supply-chain reads. Those views need a custom bounded adapter that prepares the
+exact apid approval and forwards its ID. Root flags alone do not make the
+starter's CVE route work. Until then, read them over SSH: `boxmunge security PROJECT` for CVE findings, and the `supply-chain` views for supply-chain state, in the deploy shell or as root. Installed job streams also currently fail the
+`job.events` check; poll `job.get` for final status. See the [API
+limitations](../PLUGIN_API.md#live-event-streams).
 
 The fixed platform actions are `project.pause`, `project.resume`, `project.backup`,
 `project.unstage`, `project.rescan`, `project.deploy`, `project.stage`,
@@ -120,6 +127,11 @@ ignore unfamiliar result fields. Build elements with `textContent`, never
 
 ## Add an app data panel
 
+Provision keys **before merging or deploying `admin:`**. An established app
+will refuse that deploy if its keys do not exist. `--uid` and `--gid` are the
+service's non-root numeric container IDs (for example 1000 and 1000); the
+platform adds the verified host remap offset. Do not add that offset yourself.
+
 1. In the app manifest, declare `admin.service` and one named `admin.data`
    endpoint. Choose a simple GET path, a timeout and a response size limit.
    The optional response schema lets apid check the reply.
@@ -130,7 +142,7 @@ ignore unfamiliar result fields. Build elements with `textContent`, never
    service's numeric user, then deploy the manifest with its `admin:` block.
    The platform mounts only its socket directory and public verification files.
    See [the sample](../../sample-project/admin/README.md).
-4. Grant the plugin access to this project. Discover its `app.catalog`, then
+4. Deploy observe consent for the plugin in this project. Discover its `app.catalog`, then
    fetch the named data through apid. Do not add an arbitrary URL proxy.
 5. Render the result as text. Test no admin block, absent listener, invalid JSON,
    wrong schema, timeout, over-large response and another project's name.
@@ -160,10 +172,11 @@ listener verifies signed requests and returns a bounded result such as:
 {"checks":[{"site":"https://shop.example.com","healthy":true,"checked_at":"2026-12-09T10:00:00Z"}]}
 ```
 
-Declare `admin.data.checks` at `/admin/checks`, as shown in the
-[API example](../PLUGIN_API.md#plugins-display-projects-do-work), and grant the
-dashboard observe access to `uptime`. The starter discovers the endpoint and
-adds a data panel in the project's **Project operations** layout. A custom panel can use the same local route:
+Declare `admin.data.checks` at `/admin/checks`, as shown in the [API
+example](../PLUGIN_API.md#plugins-display-projects-do-work), and expose `uptime`
+to the dashboard with observe consent. The starter discovers the endpoint and
+adds a data panel in the project's **Project operations** layout. A custom panel
+can use the same local route:
 
 ```javascript
 const response = await fetch("/api/app-data?" + new URLSearchParams({
@@ -259,77 +272,26 @@ Wait for the platform upgrade to finish its health probation before enabling
 plugins or app admin keys. Remove plugins and app admin opt-ins before a forced
 downgrade to a version that does not support them.
 
-The operator runs `plugin install` over SSH with the image, version, publisher
-issuer and subject. On first installation, `--auth-host` creates the gate's
-host identity. The published starter requests only `observe: all`; it requests
-no operate access. Take operate only where an action is needed.
+For your own dashboard, use [Private plugins from source](PUBLISHING.md#private-plugins-from-source)
+first: it covers a schema-4 selected tree, private Git credentials, bundles,
+`--path`, builds, redeploy/status and rollback. The runtime listens on
+`0.0.0.0:8000` as the platform-assigned numeric UID, with
+`BOXMUNGE_API_SOCKET`, `BOXMUNGE_UI_HOST`, persistent `/data` and a bounded
+16 MiB `/tmp`; the root filesystem is read-only.
 
-For example, this complete plugin release manifest requests that grant; `project` must equal
-`plugin.name`. If `services` is present, its only allowed value is
-`ui: {port: 8000, internal: true}`.
+A plugin cannot request access in schema 4. Deploy the app project's own
+`plugins: {allow: {dashboard: observe}}` for app catalog/data, `operate` for app
+actions, or `manage` for project platform actions. Each level includes the
+previous one. The key is the registered plugin name: for an app named `shop`, a
+plugin might be `shop-ui`; the names share one namespace and cannot collide. A
+manifest `"*"` can be observe only. Root box entries can separately expose
+projects, capped by policy.
 
-```yaml
-schema_version: 3
-project: dashboard
-plugin:
-  name: dashboard
-  api: ">=1.0,<2.0"
-  role: ui
-  routes: {host: ui}
-  grant:
-    observe: all
-services:
-  ui: {port: 8000, internal: true}
-```
-
-Serve HTTP on `0.0.0.0:8000`; the platform assigns a numeric UID and supplies
-`BOXMUNGE_API_SOCKET` and `BOXMUNGE_UI_HOST`. Support the assigned UID without
-requiring an entry in `/etc/passwd`. Keep the root filesystem read-only; write
-persistent data to `/data` and temporary files to the bounded 16 MiB `/tmp`.
-See the [complete starter manifest](../../plugins/dashboard-starter/manifest.yml)
-and [Dockerfile](../../plugins/dashboard-starter/Dockerfile).
-
-Plugin names use 1–63 lowercase letters, digits or hyphens, starting with a
-letter or digit. `caddy`, `system`, `boxmunge`, names beginning `boxmunge-`,
-and names ending `-staging` are reserved. Validate a release without Docker:
-
-```sh
-python -m boxmunge.plugin_manifest plugins/dashboard-starter/manifest.yml
-```
-
-Use `plugin install ... --operate shop --observe all` to override the request,
-or `plugin grants dashboard --operate shop --observe all` to change it later.
-For a starter enabled with `ui enable`, grant a chosen project deliberately over SSH:
-
-```sh
-sudo boxmunge-server plugin grants dashboard --operate PROJECT --observe all
-```
-
-Replace `PROJECT` with the project name. This command replaces the installed
-grant; include every project that should retain operate access. `ui enable`
-accepts no `--operate` flag; use the existing `plugin install` override above
-if operate is needed during a manual first install.
-
-Any operate install prints the full grant and prompts (`--yes` for unattended
-confirmation). `operate: all` also needs `--confirm-all-projects`; an observe
-fleet default does not. Updates keep the lower tier per project and drop projects
-outside either side; widening needs `--accept-requested-grant`. Only one tier may
-be all; named lists cannot overlap. Assistant plugins can request observe only.
-The separate `projects` field and scalar grant are refused.
-
-`ui enable` starter updates never change the grant. Updates and retries preserve
-the installed project grants exactly, including grants from an earlier release
-candidate. They do not add operate access or remove an existing operate grant. Existing operate grants
-still require confirmation when reinstalling; existing fleet operate access
-keeps its prior all-project confirmation. An ordinary manual `plugin install`
-uses the intersection rule above; use `ui enable` to retain starter grants.
-
-`GET /v1/actions` reports effective per-project tiers. The starter keeps data
-panels readable and disables action buttons for observe projects. A named-only
-scope receives per-project SSE snapshots; box-wide reads require all coverage.
-Do not infer authorization from a visible button: apid checks the live grant
-again for approvals, queued jobs, app actions, backups and event batches.
-`plugin grants`, `plugin remove` and `plugin heal` are SSH-only operations.
+`GET /v1/actions` reports coverage per operation. Default platform visibility
+does not imply access to an app's data or actions. Apid checks current consent
+at admission and execution; source redeploys cannot expand it. `ui enable`
+installs the signed starter without an access question. Root access controls
+are described in [operations](../on-server/OPERATIONS.md#plugin-access-in-0131).
 
 Enroll a real passkey with `ui enroll` over SSH and open the printed enrollment
 link. The gate uses a separate HTTPS host and its own static assets. Keep a
@@ -347,7 +309,7 @@ synthetic approval flow do not replace a real passkey/browser check on HTTPS.
 
 | Problem | Fix |
 |---|---|
-| No app panel | Check the admin declaration, project grant and private listener |
+| No app panel | Check the admin declaration, project consent and private listener |
 | Signature or nonce refused | Reload public keys; share durable replay storage across all workers |
 | Low-risk action needs login | Sign in again; the plugin server needs the gate's fresh proof |
 | High-risk action runs without a passkey | Fix the declaration and API checks; never let the plugin choose risk |

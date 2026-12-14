@@ -1,8 +1,170 @@
-# Publish a signed plugin image
+# Deliver a plugin
+
+## Private plugins from source
+
+Keep a private dashboard in your own repository. Root installs it once; the
+existing deploy user fetches private Git source with its own SSH key and
+`known_hosts`, as for Git projects. Do not put passwords or tokens in the URL.
+Private unsigned registry images and private registry credentials are not a
+supported install route. The public signed registry route below remains useful
+for shared plugins; its public package and keyless signing identity disclose
+release metadata.
+
+The selected plugin tree is the Git `--path` subtree, or the bundle's single
+top-level directory. It contains `manifest.yml`, `Dockerfile` and all application
+files needed by the build. For example:
+
+```text
+dashboard/
+  manifest.yml
+  Dockerfile
+  server.py
+  static/
+```
+
+A minimal `manifest.yml` (the server must listen on port 8000):
+
+```yml
+schema_version: 4
+project: ops-dashboard
+plugin:
+  name: ops-dashboard
+  api: ">=1.0,<2.0"
+  role: ui
+  routes: {host: ops}
+  version: 1.0.0
+  source: {dockerfile: Dockerfile}
+build: {network: default}
+```
+
+`plugin.source.dockerfile` defaults to `Dockerfile`; `plugin.version` defaults
+to `0.0.0+` followed by the first 12 characters of the commit or bundle SHA256.
+Schema 4 has no `grant` field. Access belongs to the exposing project and root,
+as described in the [access model](../PLUGIN_API.md#project-consent-and-box-policy-in-0131).
+
+An example Dockerfile for this tree is:
+
+```dockerfile
+FROM python:3.14-slim
+WORKDIR /app
+COPY manifest.yml /boxmunge/manifest.yml
+COPY server.py /app/server.py
+COPY static /app/static
+CMD ["python", "/app/server.py"]
+```
+
+A base may instead be explicitly digest-pinned (`FROM image:tag@sha256:…`, with
+a full digest). The platform records and pins registry bases through its ledger;
+you do not maintain a second base manifest. `FROM scratch` and references to
+previous build stages are not registry bases. A scratch image must supply a
+working executable itself. Build dependencies must be available inside this tree.
+
+`build.network` is author-selected `default` (the default) or `none`. The default
+allows dependency downloads during build; `none` disables build-step networking.
+Base-image resolution/fetching is separate. Runtime plugins have no outbound
+network access in either case. The source Dockerfile must be a regular file
+inside the selected tree, reached without symlinks. The copied tree refuses
+symlinks, hardlinks and special files, exceeds neither 512 MiB nor 20,000 entries,
+and has a maximum directory depth of 64. A `compose.yml` anywhere in the selected
+tree and a top-level `admin:` in its manifest are refused. Unrelated project
+files outside a selected Git subtree do not disqualify it. `COPY ../shared`
+cannot reach sibling code: vendor shared modules/assets into this tree or prepare
+a self-contained bundle. Bundling the whole project with forbidden declarations
+is not a shortcut.
+
+Install over supervisor SSH after the box's user-namespace migration and upgrade
+health probation. Before building, install prints the source, resolved revision,
+plugin name, role and host and asks for terminal confirmation. `--yes` confirms
+unattended source installation; a refusal builds nothing. With the gate configured:
+
+```console
+sudo boxmunge-server plugin install --source git@example.com:owner/private-app.git --ref main --path dashboard --host ops.example.com
+```
+
+On first UI setup, add `--auth-host auth.example.com`, then use `ui enroll` to
+enroll a passkey. Omit `--auth-host` once configured. Install checks DNS for both
+the auth and plugin host before changing state. Caddy `local_certs` skips public
+DNS preflight; clients must trust that local CA. Certificate issuance happens
+asynchronously after configuration: install success does not promise an issued
+certificate. Correct DNS/reachability and inspect Caddy's certificate logs if
+HTTPS is not ready; retain the configured host identity while fixing it.
+
+For a bundle, archive one top-level directory and upload it to the normal inbox:
+
+```console
+tar -czf ops-dashboard.tar.gz dashboard
+sudo boxmunge-server plugin install --source ops-dashboard.tar.gz --host ops.example.com
+```
+
+Relative bundle names resolve beneath `/opt/boxmunge/inbox`; an absolute bundle
+path must be readable by the deploy user. `--ref` and `--path` accept Git sources
+only. Git hooks, submodules and file transport are disabled. Root copies the
+fetched tree to a bounded root-held build tree before BuildKit reads it.
+
+Builds use the rootless worker and a per-plugin `boxmunge-build-<name>` builder.
+Only one plugin build runs at a time; each build has a 30-minute timeout and
+successive builds of the same plugin must be at least 60 seconds apart. The
+worker prunes its cache toward a 5000 MB maximum with 1000 MB reserved; failed
+pruning warns and is retried after the next build. This is not a hard disk
+quota. The runtime is pinned to a local `sha256:…` image ID with pull disabled,
+tagged `boxmunge-plugin/<name>:<suffix>` and retained against ordinary pruning.
+Root registration has `release.kind: source`, `source`, `path`, `ref`,
+`commit_or_sha256`, `image_id`, `version`, `previous` and `role`; absent kind
+means registry. Registration also records `nonce` and `manifest_host`; redeploys
+record `selector`. Its template overrides image `USER` and removes image
+`VOLUME` declarations: source cannot add mounts, capabilities or network access.
+Persistent UI files belong in `/data`.
+
+The merged redeploy runner supports these commands as the deploy user:
+
+```console
+boxmunge plugin-deploy ops-dashboard --ref main
+boxmunge plugin-status ops-dashboard
+boxmunge plugin-rollback ops-dashboard
+```
+
+For a bundle-installed plugin, upload a replacement inbox archive and use
+`boxmunge plugin-deploy ops-dashboard --bundle ops-dashboard.tar.gz`. With no
+selector flag, the runner reuses the registered selector. `plugin-status` reports
+the last request result, rather than live HTTP health. A CLI wait timeout does
+not cancel the request: inspect its result before submitting again. The runner
+refuses registry plugins and changes to source URL, path, name, role or host;
+those need root. Requests bind to the installed identity, including its
+first-install nonce. If a recorded bundle is absent or its hash changed, select
+it explicitly with `--bundle FILE`; a silent selector reuse is refused.
+Swaps are journalled; recovery reconciles an interrupted
+swap before new work. A failed start/health check attempts the previous image.
+
+Install, redeploy, rollback and heal of a new image scan before start and refuse
+quarantine-level CVEs or incomplete scans. Heal of an already-admitted image
+scans and alerts while keeping it running; older images without admission
+records are admitted-unknown and alert. Fleet scans cover source images,
+existing containers and recorded pinned build bases under the balanced policy.
+The base ledger holds only the latest build's bases, not image-bound base
+history. They alert and keep plugins running. Automatic plugin quarantine, its
+held 503 and automatic lift are unavailable in 0.13.1. Consent is retained.
+Interrupted swap recovery can restore the previously running image after an
+incomplete scan with an alert; a quarantine-level CVE still prevents recovery.
+`plugin-status` describes these limits; run `boxmunge security scan` and check
+health's `plugin-scan` row. See [runner
+operations](../on-server/OPERATIONS.md#source-plugin-redeploy-runner) for
+recovery and cleanup. Images built before the image ledger existed are never
+pruned automatically; remove unused ones explicitly with `docker image rm` when
+reclaiming disk space.
+
+A source install over a registry plugin of the same name is refused. Remove it
+with `sudo boxmunge-server plugin remove NAME`, then install from source. Data
+is not carried over: retained registry `/data` is bound to its publisher and
+blocks the new source install. Inspect it, then explicitly remove the retained
+volume as directed by the refusal, or choose `plugin remove NAME --purge` when
+deleting that data is intended. Source-to-registry also requires removal and a
+fresh install; there is no in-place conversion.
+
+## Public signed registry images
 
 A local image tag is a build check. Installation needs a canonical registry
 repository, an explicit release version, a digest and a publisher identity.
-The image must contain a [complete release manifest](BUILD_A_DASHBOARD.md#install-a-reviewed-image)
+The image must contain a [complete release manifest](BUILD_A_DASHBOARD.md#install-a-signed-image)
 at `/boxmunge/manifest.yml`, as a regular file of at most 64 KiB. Unknown release
 fields, hooks and ordinary project settings are refused; use only the plugin
 release fields in the linked example.
@@ -97,8 +259,7 @@ sudo boxmunge-server plugin install ghcr.io/owner/dashboard --version 1.2.3 \
   --publisher-issuer https://token.actions.githubusercontent.com \
   --publisher-subject '^https://github\.com/owner/dashboard/\.github/workflows/publish-plugin\.yml@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$' \
   --publisher-repository owner/dashboard \
-  --auth-host auth.example.com --host ui.example.com \
-  --operate shop --observe all
+  --auth-host auth.example.com --host ui.example.com
 ```
 
 Replace the source/image identities and hostnames before running this command.
@@ -171,4 +332,4 @@ for the image, and to `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for t
 signature check (see the egress table in
 [SECURITY.md](../on-server/SECURITY.md)). See
 [plugin installation](../on-server/OPERATIONS.md#plugin-installation)
-for grant confirmation, updates and recovery.
+for access settings, updates and recovery.

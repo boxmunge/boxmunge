@@ -3335,7 +3335,7 @@ can still roll back); remove plugins with `plugin remove`, app keys with
 `ui app-keys remove`, and UI state with `ui teardown` on 0.13 or later first (a box back on
 0.12 has no such commands: the supervisor removes each path the refusal names with
 `sudo rm -r <path>`). Those removals work
-on a box that is not remapped yet: `plugin remove` and `plugin grants` then say so and
+on a box that is not remapped yet: `plugin remove` then says so and
 use the unshifted ids, once the journal and every remap source agree the box was never
 remapped (or was rolled back). `plugin install`, `plugin heal` and UI setup still
 refuse. During the soak nothing new can be set up, so nothing new blocks a rollback.
@@ -4930,9 +4930,8 @@ If an earlier attempt set up the auth host but did not install the starter, fix
 DNS and rerun the same enable command; it reuses the keys and setup, installs
 the starter and prints enrollment. An installed starter keeps its existing host,
 which enable checks in place of the default host.
-It prints the starter's grant and asks you to confirm it before it creates keys
-or changes anything, so run it from a terminal (`ssh -t`; the client adds `-t`
-when it has one). Without one, it stops and nothing is changed.
+In 0.13.1, enable installs the starter without an access question. Project
+exposure and root flags are separate; inspect them with `plugin access show`.
 
 The auth host and each plugin's UI host belong to the gate. Deploy, stage,
 promote and rollback refuse a release whose `hosts` (or their `staging.` names)
@@ -4958,11 +4957,11 @@ Development versions have no starter pin: enable refuses without creating keys,
 lock files, routes or services and gives the manual `plugin install` route.
 
 **After a platform upgrade**, the starter keeps running the version it was
-installed at. Run `sudo boxmunge-server ui enable AUTH_HOST` again: it reinstalls
-the starter at the running release's version (a candidate's final release
-included), keeps its host, data and grant, and mints no enrollment link, since
-enrolled passkeys still work. Once the starter matches the running release, a
-rerun changes nothing.
+installed at. Run `sudo boxmunge-server ui enable AUTH_HOST` again: it
+reinstalls the starter at the running release's version (a candidate's final
+release included), keeps its host and data, and mints no enrollment link because
+enrolled passkeys still work. Consent remains separate. Once the starter matches
+the running release, a rerun changes nothing.
 
 Before changing anything, enable checks the four hosts the install needs (the
 egress table in `docs/on-server/SECURITY.md`, "Egress"): on `ghcr.io` it fetches an
@@ -4990,14 +4989,14 @@ The new host needs valid DNS and HTTPS before browser enrollment can work.
 
 ## Plugin installation
 
-`plugin list --json` shows each project's tier, the optional all-project default,
-security_view permission and install state. Changes need the
-supervisor account. For first setup, use `ui enable` as described above, or supply
-`--auth-host auth.example.com` on your manual publisher-pinned install, then
-enroll a passkey.
-Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
-`--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
-you reviewed. GitHub publishers also need `--publisher-repository owner/repository`.
+`plugin list --json` shows registration and install state. For consent levels,
+origins and root flags use `plugin access show`/`list`. Changes need the
+supervisor account. For first setup, use `ui enable` as described above, or
+supply `--auth-host auth.example.com` on your manual publisher-pinned install,
+then enroll a passkey. Use `sudo boxmunge-server plugin install REPOSITORY
+--version X.Y.Z` with `--publisher-issuer URL --publisher-subject '^EXPECTED$'`.
+These flags pin the publisher you reviewed. GitHub publishers also need
+`--publisher-repository owner/repository`.
 
 The subject is recorded as the plugin's publisher and must stay the same for every
 later install of it, so pin the publisher's release workflow at any release tag. The
@@ -5041,20 +5040,15 @@ Use your running release's version in `--version` (a candidate's, for example
 verifies the image against exactly `refs/tags/v<version>`. Omit `--auth-host` when it
 is already configured. Then run `ui enroll` over SSH.
 
-The default storage admission limit is 256 MiB; raise it with `--data-limit-mib N`.
-The portable local Docker driver has no hard write quota: health warns at 80%, and API requests
-and starts refuse at the limit. An already running plugin can still write files; keep host disk headroom.
-Project backups include `/data` through the platform helper, encrypted and signed as usual.
-The UI and auth hosts must have DNS records pointing to this box. `--host` sets the UI host.
-An operate default for all projects needs `--confirm-all-projects`. Any operate
-install prints the complete grant and prompts; `--yes` confirms unattended use.
+The default storage admission limit is 256 MiB; raise it with `--data-limit-mib
+N`. The portable local Docker driver has no hard write quota: health warns at
+80%, and API requests and starts refuse at the limit. An already running plugin
+can still write files; keep host disk headroom. Project backups include `/data`
+through the platform helper, encrypted and signed as usual. The UI and auth
+hosts must have DNS records pointing to this box. `--host` sets the UI host.
+Plugin access in 0.13.1 is independent of the plugin release; use the access
+commands below instead of legacy grant overrides.
 
-`sudo boxmunge-server plugin grants NAME --operate myapp --observe all`
-grants operate on myapp and observe elsewhere, and revokes earlier queued authority.
-Take operate only where the plugin runs actions. Use `--operate all --confirm-all-projects`
-only after reviewing that wider access. `--security-view` explicitly opts into session,
-passkey-label, sign-in and paged apid-log views; `--no-security-view` revokes that permission.
-Updates take the lower tier per project and cannot widen without `--accept-requested-grant`. Plugins can never receive govern or platform authority.
 `sudo boxmunge-server plugin remove NAME` revokes access before removing routes, sockets and
 containers. It retains `/data`; add `--purge` to delete that volume explicitly.
 Project files and backups remain for inspection in either case. Retained data is bound to its
@@ -5066,11 +5060,9 @@ Retry installation or removal for a listed failed entry.
 `sudo boxmunge-server plugin heal` rebuilds host
 wiring from the root-owned registrations after an interrupted install or platform upgrade.
 
-Plugin updates preserve the operator grant, intersected with the release request. Use
-`--accept-requested-grant` only after reviewing a wider request. The first operate install
-prints its tier and projects and asks for confirmation (`--yes` for an intentional unattended
-install). Heal reports each inactive, busy or failed plugin and continues; it cannot block a
-platform upgrade. Project ownership needs the private record created during provision.
+Plugin updates cannot expand project consent. Heal reports each inactive, busy
+or failed plugin and continues; it cannot block a platform upgrade. Project
+ownership needs the private record created during provision.
 
 Before forcing a target below 0.13, remove plugins with `sudo boxmunge-server plugin remove NAME`,
 remove app keys with `sudo boxmunge-server ui app-keys remove PROJECT`, remove admin declarations
@@ -5078,41 +5070,162 @@ and redeploy those projects, then run `sudo boxmunge-server ui teardown --yes`. 
 UI keys, passkeys and sessions and stops the UI units; re-enrollment is needed if re-enabled later.
 The downgrade guard names these steps until the features are retired.
 
+## Plugin access in 0.13.1
 
-### Source plugin redeploys
+Access mutations are root-only and require typed terminal confirmation; `show`
+and `list` inspect consent levels, origins, sensitive flags and the security
+flag.
 
-Root first installs a source plugin with `sudo boxmunge-server plugin install --source SOURCE`.
-The deploy shell can then run `plugin-deploy NAME [--ref REF | --bundle FILE]`,
-`plugin-rollback NAME`, and `plugin-status NAME`. FILE is a plain filename in inbox/.
-A Git redeploy uses the installed URL and path. A bundle's filename and content hash
-are labels; root binds the request to the installed plugin name and first-install nonce.
-Redeploys preserve the installed role, host, source location, identity and access settings.
-Each redeploy records its selected Git ref, or bundle filename and SHA256 label, in
-`release.selector`. Without flags, the next request uses that recorded selector.
-An absent or changed recorded bundle requires an explicit `--bundle FILE` selection.
-An older source installation without a nonce needs a source reinstall by root first.
+```console
+sudo boxmunge-server plugin access init
+sudo boxmunge-server plugin access show ops-dashboard
+sudo boxmunge-server plugin access list
+sudo boxmunge-server plugin access add ops-dashboard --project shop --level observe
+sudo boxmunge-server plugin access add ops-dashboard --project shop --level operate
+sudo boxmunge-server plugin access add ops-dashboard --project shop --level manage
+sudo boxmunge-server plugin access remove ops-dashboard --project shop
+```
 
-Commands wait up to 15 minutes and print the final result. After 30 seconds without a
-runner response they suggest `systemctl status boxmunge-plugin-runner.path`.
-The root service processes one request at a time, builds outside registration locks,
-checks the scan gate before changing images, and retains the current and previous image.
-Source-built plugin images are not CVE-scanned or quarantined in this release.
-Redeploy results and `plugin-status` say:
-`this image was not scanned for known vulnerabilities (scanning arrives in a later release)`.
-While any source plugin is installed, health reports `plugin-scan` WARN.
-Remedy: none yet; track the release notes. The later scanning package wires the scan
-function and enables `SCAN_IMPLEMENTED` before enforcing image admission.
-An interrupted swap is reconciled before another request. A failed start restores the
-previous image if it is present and its scan permits it; otherwise the host stays at 503.
-`plugin remove` also removes source image anchors, tags, images, build cache and pending
-requests. Images in use are reported and retained. A project image's plugin label
-alone never makes it eligible for cleanup. Cleanup removes only exactly-named, unused images that the runner recorded.
-The root-only image ledger records image IDs and content tags after a build; exact
-Docker tag/container discovery cross-checks that ledger. A matching name alone
-confers no cleanup authority, and older unrecorded images remain for root to inspect.
-If Docker cannot be reached during removal,
-root keeps the registration and can retry. The existing data-volume retention and
-`--purge` behavior still applies.
+`add` sets that box entry's level; the three lines show alternatives, rather
+than levels you must add individually. Observe permits app reads; operate
+includes them and adds app actions; manage includes both and adds permitted
+project platform actions. The project may separately deploy a `plugins: {allow:
+{ops-dashboard: observe}}` block. Manifest and box entries combine at the higher
+level and remain capped by `config/plugin-policy.yml`. Removing box consent
+leaves manifest consent effective until the project deploys its removal. `init`
+creates empty box consent if absent; it does not repair malformed state or grant
+custom access.
+
+Root's all-project shortcut is:
+
+```console
+sudo boxmunge-server plugin access add ops-dashboard --project '*' --level manage
+```
+
+This names the plugin and covers current and future projects. A project
+manifest's plugin wildcard instead accepts observe only; `operate` and `manage`
+are refused. Root entries are stored with origins in `config/plugin-access.yml`.
+Deployment publishes root-held `config/plugin-consent/<project>.json`; rollback
+restores the restored release's consent. Editing a live manifest without
+redeployment does not change exposure.
+
+Sensitive reads and the separate security flag are independent of consent:
+
+```console
+sudo boxmunge-server plugin access sensitive add ops-dashboard --read logs --project shop
+sudo boxmunge-server plugin access sensitive add ops-dashboard --read security --project shop
+sudo boxmunge-server plugin access sensitive remove ops-dashboard --read logs --project shop
+sudo boxmunge-server plugin access security ops-dashboard on
+sudo boxmunge-server plugin access security ops-dashboard off
+```
+
+The root flags live in `config/plugin-root-flags.yml`. Logs maps to
+`project.logs`, security to `security.project`; both need a passkey every use.
+The security flag covers `/v1/security/*`, `security.summary`,
+`supply_chain.summary`, `supply_chain.project` and ending other sessions; each
+use still needs a passkey. It does not grant passkey enrollment/removal or
+replace per-project sensitive flags. `show`/`list` and health expose the flags.
+Self sign-out uses the gate without either flag.
+
+Migration from 0.13.0 is once-only and crash-safe, retaining legacy grant fields
+in `config/plugins.yml` for downgrade. Named operate becomes manage for existing
+projects; all-project operate without named observe exceptions becomes root
+`"*"` manage with a prominent origin. Named observe exceptions require expansion
+over existing projects to preserve their narrower level. Named/all observe
+becomes observe entries on existing projects, rather than adding future-project
+app exposure. Migration converts old `security_view` to the root flag only with
+unrestricted all-project operate and no named observe exception; otherwise it
+prints an opt-in notice because the new flag also permits ending sessions. Logs
+and `security.project` are not migrated to sensitive flags: root must opt in per
+plugin/project. Manage also refuses former operations such as stage, promote,
+unstage, rescan, certs retry and recovery. Migration notices name these narrower
+permissions and skipped grants on nonexistent projects.
+
+Migration completion is recorded in root-owned `state/plugin-access-migrated`.
+Every upgrade refreshes project snapshots; individual publication failures warn
+and continue. Deleting box consent does not rerun grant migration. Grants
+changed under 0.13.0 after rollback are not re-migrated on re-upgrade; changed
+legacy grants produce a warning. Before rolling back to 0.13.0, remove source
+plugins. New first-install registrations carry only a self-named observe
+placeholder for 0.13.0 readers. Plugin/project namespace separation means that
+placeholder grants no real project; a new install does not gain legacy
+all-project access. Existing registrations retain their legacy fields for
+downgrade.
+
+Removal clears root box entries and flags and lists remaining project manifest
+references; deploy those projects to remove them. New installs report existing
+consent for a reused name. Project deletion clears its snapshot, box entries and
+sensitive flags. An absent/corrupt box-consent file denies all plugin access;
+missing project snapshots instead remove only manifest consent and warn. Repair
+state as root; messages name the missing layer. Never widen policy or add manage
+just to silence a sensitive-read refusal.
+
+## Source plugin redeploy runner
+
+See [Private plugins from
+source](../plugins/PUBLISHING.md#private-plugins-from-source) for the first root
+install. A source install over an installed registry plugin of the same name is
+refused. Run `plugin remove NAME`, then install from source. Data is not carried
+over: retained `/data` is bound to the old publisher and blocks source
+installation until explicitly removed after inspection. Use `plugin remove NAME
+--purge` only when deleting that data is intended.
+
+Root first installs a source plugin with `sudo boxmunge-server plugin install
+--source SOURCE`. The deploy shell can then run `plugin-deploy NAME [--ref REF |
+--bundle FILE]`, `plugin-rollback NAME`, and `plugin-status NAME`. FILE is a
+plain filename in inbox/. A Git redeploy uses the installed URL and path. A
+bundle's filename and content hash are labels; root binds the request to the
+installed plugin name and first-install nonce. Redeploys preserve the installed
+role, host, Git URL/path and identity; they cannot expand consent.
+Reinstallation/removal or a changed registration can refuse queued requests.
+Requests are consumed once and root re-derives their source identity from
+registration. Each redeploy records its selected Git ref, or bundle filename and
+SHA256 label, in `release.selector`. Without flags, the next request uses that
+recorded selector. An absent or changed recorded bundle requires an explicit
+`--bundle FILE` selection. An older source installation without a nonce needs a
+source reinstall by root first.
+
+Commands wait up to 15 minutes, report progress and return success only for a
+`deployed` result. A wait timeout does not cancel work; check `plugin-status`
+before submitting another request. Status reports the last request result, not a
+live health probe. After 30 seconds without a runner response they suggest
+`systemctl status boxmunge-plugin-runner.path`. The root
+`boxmunge-plugin-runner.path` triggers `boxmunge-plugin-runner.service`. It
+runs as root with no `User=` line, and may write only the registry login (`/root/.docker`) and the scanner cache (`/root/.cache/trivy`) under the home directory. It
+processes one request at a time, builds outside registration locks, checks the
+scan gate before changing images and retains the current and previous image.
+
+Install, redeploy, rollback and heal of a new image scan before start and refuse
+quarantine-level CVEs or incomplete scans. Heal of an already-admitted image
+scans and alerts while keeping it running. Older images without admission
+records are admitted-unknown and alert. Fleet scans cover source images,
+existing containers and recorded pinned build bases with the balanced policy.
+The base ledger holds the latest build's bases, not image-bound base history;
+fleet scans alert and keep plugins running. Automatic plugin quarantine, its
+held 503 and automatic lift are unavailable in 0.13.1. Consent is retained.
+`plugin-status` explains these limits. Run `boxmunge security scan`; health's
+`plugin-scan` row is OK after a clear, fresh fleet scan, WARN for missing,
+stale, incomplete or at-risk results or heal warnings, and ERR if the scanner is
+disabled or unwired. Ship fixes with `plugin-deploy`.
+
+An interrupted swap is reconciled before another request. A failed start/health
+check restores the previous image if present and its scan permits it. Recovery
+of that previously running image may proceed after an incomplete scan, with an
+alert; quarantine-level CVEs still refuse it. If recovery cannot start it, the
+failed registration stays behind a held 503 and reports the root source-install
+command for recovery. This swap-failure hold is separate from automatic CVE
+quarantine.
+
+`plugin remove` also removes source image anchors, tags, images, build cache and
+pending requests. Images in use are reported and retained. A project image's
+plugin label alone never makes it eligible for cleanup. Cleanup removes only
+exactly-named, unused images that the runner recorded. The root-only image
+ledger records image IDs and content tags after a build; exact Docker
+tag/container discovery cross-checks that ledger. A matching name alone confers
+no cleanup authority. Images built before the ledger existed are never pruned
+automatically; root can remove unused ones with `docker image rm`. If Docker
+cannot be reached during removal, root keeps the registration and can retry. The
+existing data-volume retention and `--purge` behavior still applies.
 
 The spool is `/opt/boxmunge/spool/plugin-requests/`, under root:root 0755 `spool/`.
 Queue and staging are root:deploy 1730; results are root:deploy 0750 with 0640 files.
@@ -5147,12 +5260,15 @@ reconciliation corrects an outcome, `plugin-status` identifies the separate foll
 result and the original request ID. A held 503 and later refusals name the root source
 install command that recovers the plugin.
 
-The `plugin-runner` health check reports ERR for a failed path unit, or an inactive
-path with queued requests, and WARN for swap/cleanup records or claims stale beyond
-30 minutes. After checking `journalctl -u boxmunge-plugin-runner.service`, recover with:
+The `plugin-runner` health check reports ERR for a failed path unit, or an
+inactive path with queued or claimed requests. It reports WARN for claims and
+swap/prepared/cleanup records older than 30 minutes, or when inspection fails.
+After checking `journalctl -u boxmunge-plugin-runner.service`, recover with:
 
 ```sh
-sudo systemctl reset-failed boxmunge-plugin-runner.path boxmunge-plugin-runner.service && sudo systemctl start boxmunge-plugin-runner.path && sudo systemctl start boxmunge-plugin-runner.service
+sudo systemctl reset-failed boxmunge-plugin-runner.path boxmunge-plugin-runner.service
+sudo systemctl start boxmunge-plugin-runner.path
+sudo systemctl start boxmunge-plugin-runner.service
 ```
 
 Removal takes the runner lock before the upgrade, plugins and project locks, before
@@ -5164,10 +5280,11 @@ removing revision; root's completion receipt permits a retry even after Compose 
 down, files have retired or the ownership marker is gone. An unusable spool remains
 a retryable removal error, and every cancellation is recorded.
 
-At startup the runner removes only root-owned fetch/snapshot directories with exact
-generated names older than one hour, without following links. It takes the source
-build lock for that sweep and defers it while another build is active. The service
-uses `NoNewPrivileges`, `PrivateTmp`, `ProtectHome`, `ProtectKernelTunables`,
-`ProtectControlGroups`, `RestrictSUIDSGID` and `LockPersonality`. It does not use
-`ProtectSystem=strict`; Docker and source builds still need their existing filesystem
-access.
+At startup the runner removes only root-owned fetch/snapshot directories with
+exact generated names older than one hour, without following links. It takes the
+source build lock for that sweep and defers it while another build is active.
+The service uses `NoNewPrivileges=yes`, `PrivateTmp=yes`,
+`ProtectHome=read-only`, `ProtectKernelTunables=yes`,
+`ProtectControlGroups=yes`, `RestrictSUIDSGID=yes` and `LockPersonality=yes`. It
+does not use `ProtectSystem=strict`; Docker and source builds still need their
+existing filesystem access.
