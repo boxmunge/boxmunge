@@ -243,7 +243,7 @@ class Gate:
             token = secrets.token_urlsafe(32)
             return 200, {"Set-Cookie": cookie(CSRF_COOKIE, token)}, json.dumps({"csrf": token}).encode()
         if host != self.auth_host:
-            return 404, {}, b"No gate page here. Open the login page."
+            return 404, {}, b"No gate page here. Open your dashboard to sign in."
         if method == "GET" and (path in ("/gate.js", "/gate.css", "/appearance.js") or path[1:] in GENERATED_ASSETS):
             name = path[1:]
             if "/" in name or name.startswith("."):
@@ -274,7 +274,7 @@ class Gate:
                 params["address"] = address_key(ip)
             result = self._apid(operation, params)
             return 200, {}, json.dumps(result).encode()
-        return 404, {}, b"No gate page here. Open /login."
+        return 404, {}, b"No gate page here. Open your dashboard to sign in."
 
 
 class Deadlines:
