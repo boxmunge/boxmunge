@@ -14,9 +14,9 @@
 # a re-run of this installer is how an interrupted first install is finished.
 set -euo pipefail
 
-# 0.12.9 runs the migration and rollback with recovery and timer fixes.
-UPGRADE_FLOOR="0.12.9"
-BRIDGE_RELEASE="0.12.9"
+# 0.12.10 includes migration recovery, timer fixes and the project-lock wait.
+UPGRADE_FLOOR="0.12.10"
+BRIDGE_RELEASE="0.12.10"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 RECORD="${BOXMUNGE_ROOT}/config/version"
 
@@ -54,6 +54,6 @@ if ! printf '%s\n' "${UPGRADE_FLOOR}" "${core}" | sort -V -C \
     echo "ERROR: this release cannot be installed over boxmunge ${installed}: an upgrade" \
          "must start from ${UPGRADE_FLOOR} or later. Upgrade to ${BRIDGE_RELEASE} first:" \
          "sudo ${BOXMUNGE_ROOT}/bin/boxmunge-upgrade target ${BRIDGE_RELEASE}" >&2
-    echo "       Nothing was changed: this box stays on ${installed}." >&2
+    echo "       This box stays on ${installed}" >&2
     exit 1
 fi

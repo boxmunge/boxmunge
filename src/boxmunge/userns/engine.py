@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from boxmunge.docker_run import run as _run
-from boxmunge.fileutil import project_lock
+from boxmunge.fileutil import LockWaitTimeout, project_lock_wait
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.cve.autofix_record import remap_patch_records
@@ -70,13 +70,41 @@ class SwitchUndone(MigrationError):
 Save = Callable[[], None]
 
 
+# A scheduled health check or backup holds one project's lock for seconds to
+# minutes; the migration waits it out rather than failing on first refusal.
+LOCK_WAIT_SECONDS = 300.0
+
+
+class ProjectBusy(MigrationError):
+    """A project lock stayed held for the whole wait; this run did not start."""
+
+
+MIGRATE_NOT_STARTED = "Re-run when it has finished"
+
+
 @contextmanager
-def project_locks(paths: BoxPaths, projects: list[str]) -> Iterator[None]:
+def project_locks(paths: BoxPaths, projects: list[str], *,
+                  timeout: float | None = None,
+                  not_started: str = MIGRATE_NOT_STARTED) -> Iterator[None]:
     """Every project lock, in name order. The migration is the only holder of
-    more than one (it runs under upgrade.lock); see fileutil's lock order."""
+    more than one (it runs under upgrade.lock); see fileutil's lock order.
+    Waits up to ``timeout`` (default LOCK_WAIT_SECONDS) seconds for each lock
+    another operation holds."""
+    wait = LOCK_WAIT_SECONDS if timeout is None else timeout
+
+    def waiting(project: str) -> Callable[[str | None], None]:
+        def say(holder: str | None) -> None:
+            print(f"waiting up to {wait:.0f}s for '{project}', in use by "
+                  f"{holder or 'another operation'}", file=sys.stderr, flush=True)
+        return say
+
     with ExitStack() as stack:
         for p in sorted(projects):
-            stack.enter_context(project_lock(p, paths))
+            try:
+                stack.enter_context(project_lock_wait(
+                    p, paths, timeout=wait, on_wait=waiting(p)))
+            except LockWaitTimeout as e:
+                raise ProjectBusy(f"{e} {not_started}") from None
         yield
 
 

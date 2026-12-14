@@ -147,9 +147,23 @@ def test_a_nested_git_slot_runs_from_its_release(paths, fake_containers) -> None
         for seam in [*seams, patch("boxmunge.commands.unstage_cmd.caddy_reload")]:
             stack.enter_context(seam)
         assert run_unstage("myapp", paths) == 0
-    staging = [cmd for cmd, cwd in calls if _staging(cmd, cwd)]
+    staging = [(cmd, cwd) for cmd, cwd in calls if _staging(cmd, cwd)]
     assert staging
-    for cmd in staging:
-        assert cmd[cmd.index("--project-directory") + 1].endswith(SLOT + "/release"), cmd
+    assert any(cmd[-2:] == ["config", "--services"] for cmd, _ in staging)
+    assert any(cmd[-1] == "down" for cmd, _ in staging)
+    for cmd, cwd in staging:
+        project_directory = cmd[cmd.index("--project-directory") + 1]
+        assert project_directory.endswith(SLOT + "/release"), cmd
+        assert cwd == project_directory, (cmd, cwd)
+        assert cmd[cmd.index("-p") + 1] == "myapp-staging", cmd
         files = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-f"]
-        assert files and all(SLOT in f and "deploy/uat" not in f for f in files), cmd
+        # Guarded teardown appends its private hook-reset overlay after the
+        # slot's files; discovery uses those same files without the overlay.
+        assert len(files) >= 2, cmd
+        slot_files = files if cmd[-2:] == ["config", "--services"] else files[:-1]
+        assert all(SLOT in f and "deploy/uat" not in f for f in slot_files), cmd
+        if cmd[-2:] == ["config", "--services"]:
+            continue
+        overlay = Path(files[-1])
+        assert overlay.is_absolute() and overlay.name == "hooks.yml", cmd
+        assert overlay.parent.name.startswith("boxmunge-stop-"), cmd

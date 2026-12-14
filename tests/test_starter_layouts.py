@@ -328,3 +328,13 @@ def test_editor_assets_and_accessible_responsive_controls():
     assert 'prefers-reduced-motion' in css and 'prefers-reduced-transparency' in css
     assert 'data-glass="off"' in css and ':focus-visible' in css
     assert 'touch-action:none' in css
+
+
+def test_closed_confirmation_dialog_stays_hidden_despite_component_display():
+    import re
+    css = (ASSETS / 'style.css').read_text()
+    html = (ASSETS / 'index.html').read_text()
+    dialog = re.search(r'<dialog\b[^>]*id="confirm-action"[^>]*>', html).group()
+    assert not re.search(r'\bopen\b', dialog)
+    # Author display:flex overrides the browser's default closed-dialog rule.
+    assert re.search(r'\.bm-dialog:not\(\[open\]\)\s*\{\s*display:\s*none\s*[;}]', css)

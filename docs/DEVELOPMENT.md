@@ -185,6 +185,28 @@ whole exchange (connect, status line, headers, redirects, body): requests go thr
 shuts down every connection the opener made, raising `ReadDeadline` (a `TimeoutError`). Release
 discovery uses it for the version-check answer and for every page of GitHub's release list.
 
+## Compose container membership
+
+Images may carry Compose's project, service and version build labels. Other
+`com.docker.compose.*` labels are reserved for container creation. Image inspection
+at deploy, start and supply-chain pull refuses those labels; remove them in the
+Dockerfile or select another image, then rebuild and redeploy. Container membership
+also requires Compose's one-off, config-hash, container-number and absolute
+project working-directory labels (one-offs have no container-number), in addition
+to project and service. Container metadata reads check available images and
+refuse an image carrying container creation labels, even when the container has
+the full creation metadata. A confirmed missing image leaves the container's
+mounts, user and start state readable so starts can recreate it. Image inventory
+still requires the image to be restored or the container recreated.
+
+Running inventory reads all creation labels from one `docker ps` per tick,
+shared across projects. Fleet image inventory uses three calls. Mount, user and
+start-state listings add one batched image inspect. Empty listings need no
+inspect. Autofix probes and version
+checks use a unique explicit container name, clear all membership labels, and
+force-remove the container in `finally`, including on timeout and interruption.
+Each output stream is limited to 64 KiB and the run to 60 seconds.
+
 ## Reader and lock inventory
 
 The `deploy` user can put anything at a name under `state/`, `projects/<p>/`, `inbox/` or
@@ -545,6 +567,24 @@ depend on each other. A new file runs in some shard from its first commit, weigh
 stale weights only unbalance the shards. Each sharded CI job prints its seconds per unit last; to
 refresh the weights, merge those, or run a tier with `--store-shard-weights
 tests/shard_weights.json`.
+
+CI's Docker Hub image mirror uses shared Actions caches, keyed by the image list,
+mirror scripts and ISO week (`ci-images-<hash>-<week>`). `ci-image-cache.yml` populates
+and saves them on pushes to `main`, `feat/**` and `release/**`, weekly on Monday
+(on the default branch), or with `workflow_dispatch`. Feature and release pushes
+run only this cache workflow; they do not repeat the full test suite. Docker Hub
+credentials are used only on push and schedule events.
+
+`ci.yml` runs on `pull_request` and main pushes. Its `images` job restores the exact
+key, then the same hash from an earlier week, then any `ci-images-` entry visible
+from the PR's base or default branch. It never saves an Actions cache. On a miss,
+it checks restored images and referrers offline, fetches only what is missing,
+and verifies the completed mirror and recorded digests again without Docker Hub.
+A one-day artifact carries that completed registry storage to the Docker jobs;
+exact hits use the shared cache directly. The cache workflow refreshes floating
+tags and referrers for each new weekly key. Roughly 1.6 GB is stored per active
+branch/list/week, rather than per PR; old weeks and superseded lists remain until
+GitHub evicts them. The arm64 job still pulls its own base image.
 
 Every integration test that backs up, restores or syncs runs through a real `boxmunge-system`
 container, built from `system/Dockerfile` and started from `system/compose.yml` on the test root
