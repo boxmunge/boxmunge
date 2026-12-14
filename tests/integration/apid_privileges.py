@@ -22,6 +22,7 @@ from boxmunge.api.plugin_grants import PluginGrants
 from boxmunge.api.server import UnixHTTPServer
 from boxmunge.api.sessions import Sessions
 from boxmunge.paths import BoxPaths
+from apid_privileges_fixture import setup_access
 import boxmunge.api.root_requests as root_requests
 import boxmunge.userns.offset as userns_offset
 
@@ -38,9 +39,7 @@ offset = 16 * 65536  # 1048576, a typical offset setup allocates
 uid = offset + 62000
 paths.config_file.write_text(yaml.safe_dump({"userns": {"name": "boxmunge-remap", "offset": offset}}))
 paths.config_file.chmod(0o600)
-(paths.config / "plugins.yml").write_text(yaml.safe_dump({"version": 1, "plugins": {
-    "dashboard": {'revision': 'one', 'host': 'ui.example.com', 'uid': 62000, 'grant': {'myapp': 'operate', 'other': 'observe'}}}}))
-(paths.config / "plugins.yml").chmod(0o600)
+setup_access(paths)
 root_requests.required_offset = lambda _: offset
 userns_offset.required_offset = lambda _: offset
 registry = build_registry()
@@ -80,8 +79,9 @@ status, response = front.handle("GET", "/v1/actions", None)
 blocked = []
 for action, params in (("app.action", {"project":"other","name":"reset","arguments":"{}"}),
                        ("app.action", {"project":"unlisted","name":"reset","arguments":"{}"}),
-                       ("health.get", {})):
+                       ("security.summary", {})):
     blocked.append(front.handle("POST", "/v1/actions/"+action, json.dumps({"params":params}).encode())[0])
+health_status = front.handle("POST", "/v1/actions/health.get", b'{"params":{}}')[0]
 approval_status = front.handle("POST", "/v1/approvals", json.dumps({"action":"project.pause",
     "params":{"project":"other"}, "session_proof":"unused"}).encode())[0]
 from boxmunge.api.result import ActionError
@@ -92,7 +92,7 @@ except ActionError as error:
 else:
     stream_status, stream_message = 200, None
     stream.close()
-print(json.dumps({"uid": os.geteuid(), "status": status, "response": response, "private_denied": private_denied, "stream_status": stream_status, "stream_message": stream_message, "blocked":blocked, "approval_status":approval_status}))
+print(json.dumps({"uid": os.geteuid(), "status": status, "response": response, "private_denied": private_denied, "stream_status": stream_status, "stream_message": stream_message, "blocked":blocked, "health_status":health_status, "approval_status":approval_status}))
 '''
 try:
     results = []
@@ -106,8 +106,10 @@ try:
     unregistered = "This UID is not a registered active plugin. Inspect plugin list over SSH."
     assert results[1]["status"] == 503 and results[1]["response"]["error"]["message"] == unregistered, results
     assert results[0]["blocked"] == [403, 403, 403] and results[0]["approval_status"] == 403, results
+    assert [result["health_status"] for result in results] == [200, 503], results
     actions = {entry["name"]:entry for entry in results[0]["response"]["data"]["actions"]}
-    assert actions["project.pause"]["project_tiers"] == {"myapp":"operate", "other":"observe"}, results
+    assert actions["project.pause"]["project_tiers"] == {"myapp":"manage"}, results
+    assert actions["project.get"]["project_tiers"] == {"myapp":"observe", "other":"observe"}, results
     assert [result["stream_status"] for result in results] == [200, 503], results
     assert results[1]["stream_message"] == unregistered, results
     assert all(result["private_denied"] for result in results), results
