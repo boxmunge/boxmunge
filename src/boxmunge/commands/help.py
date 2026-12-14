@@ -157,6 +157,9 @@ Operator only (as root, not in the deploy shell):
                           pruning (as root; OPERATIONS.md)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
+  stash list | restore --latest
+                          List or restore platform state stashes (the
+                          upgrade shim's recovery text names these)
   bundle <dir>            Build a bundle on this machine (the client's
                           'boxmunge bundle' is the usual way)
   boxmunge-upgrade force-target VER
@@ -167,7 +170,7 @@ Operator only (as root, not in the deploy shell):
                           Remap Docker's user namespaces (OPERATIONS.md)
 
 Internal (run by the upgrade shim, a timer or the job runner, not by hand):
-stash, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
+_discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _plugin-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
 _caddy-trust-apply, _caddy-sites-check, _crowdsec-apply, _kev-prime,
 _backup-key-ensure

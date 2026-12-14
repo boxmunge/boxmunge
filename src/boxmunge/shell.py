@@ -90,7 +90,7 @@ ALLOWED_COMMANDS: set[str] = {
 # bootstrap script, the commands the upgrade shim, a timer or the job runner
 # run, and the userns migration (the shim's userns-* subcommands).
 NOT_OPERATOR_COMMANDS: frozenset[str] = frozenset({
-    "init-host", "userns", "stash", "staging-teardown-all",
+    "init-host", "userns", "staging-teardown-all",
     "_discover-update", "_audit-rotate", "_run-job", "_job-runner",
     "_plugin-runner", "_supply-chain-caddy-seed", "_supply-chain-grandfather",
     "_caddy-trust-apply", "_caddy-sites-check", "_crowdsec-apply", "_kev-prime",
