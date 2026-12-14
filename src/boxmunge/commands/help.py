@@ -66,6 +66,7 @@ Project operations:
   backup-all              Backup all configured projects
   backup-sync [project]   Copy encrypted backups off-box (expires per backup_remote_max_age)
   backup-key show         The backup signing key, its fingerprint and box ID
+  backup-remote show      The off-site remote, its retention and last sync
   restore <project>       Restore from a backup snapshot
   test-restore <project>  Verify a backup's signature and that it decrypts
   caddy-status            Caddy's sites and each host's certificate (--json)
@@ -147,6 +148,8 @@ Operator only (as root, not in the deploy shell):
   project-forget <p>      Drop a registry entry whose project directory is gone
   unban <ip>              Lift CrowdSec's ban on one address (as root)
   retention [--json]      Show each log's bound and its oldest line (read-only)
+  backup-remote set       Set up off-site backup: probe the bucket, then write
+                          rclone.conf and boxmunge.yml (as root)
   backup-key rotate       A new backup signing key, same box ID (as root;
                           --distrust-old after a deploy compromise)
   retention-apply         Bound the box's logs by logging.max_age now, as the

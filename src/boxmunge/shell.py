@@ -60,6 +60,11 @@ ALLOWED_COMMANDS: set[str] = {
     "backup", "backup-all", "backup-sync",
     # The signing key's public half; `rotate` is refused by operator_only_reason
     "backup-key",
+    # `backup-remote show` is read-only and masks every credential to its last
+    # four characters, so deploy may see where its backups go and how the last
+    # sync went. `set` writes root's rclone.conf and boxmunge.yml: refused by
+    # operator_only_reason below (and by the command itself when not root).
+    "backup-remote",
     "restore", "validate",
     "caddy-status", "test-restore",
     # Domains and certificates (read-only; tls-log shows one project's entries)
@@ -158,6 +163,9 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
     if command == "backup-key" and args and args[0] not in ("show", "-h", "--help"):
         return ("rotating the backup signing key is root's: sudo boxmunge-server "
                 "backup-key rotate")
+    if command == "backup-remote" and args and args[0] not in ("show", "-h", "--help"):
+        return ("setting the off-site remote writes root's rclone.conf and boxmunge.yml: "
+                "sudo boxmunge-server backup-remote set")
     if command == "job" and args[:1] == ["run"]:
         named = [a for a in args[1:] if not a.startswith("-")][:1]
         if named and _supervisor_only(named[0]):
