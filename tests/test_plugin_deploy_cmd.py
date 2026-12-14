@@ -64,7 +64,16 @@ def test_command_registration_and_help():
 def test_units_exist_and_root_single_instance():
     root = Path(__file__).resolve().parents[1]
     unit = (root / 'systemd/boxmunge-plugin-runner.service').read_text()
-    assert 'Type=exec' in unit and 'User=root' in unit
+    assert 'Type=exec' in unit
+    # Explicit User=/Group= with NoNewPrivileges and the seccomp-backed options
+    # drops CAP_SETUID, so the deploy-side fetch fails (0.13.1 gate F-R1).
+    assert '\nUser=' not in unit and '\nGroup=' not in unit
+    assert 'NoNewPrivileges=yes' in unit and 'ProtectHome=read-only' in unit
+    assert 'ReadWritePaths=-/root/.docker -/root/.cache/trivy' in unit
+    assert 'Environment=TRIVY_CACHE_DIR=/root/.cache/trivy' in unit
+    installer = (root / 'bootstrap/systemd-units.sh').read_text()
+    assert 'for dir in "${ROOT_HOME}/.docker" "${ROOT_HOME}/.cache/trivy"; do' in installer
+    assert 'ROOT_HOME="${BOXMUNGE_ROOT_HOME:-/root}"' in installer
     assert '[Install]' not in unit and 'TimeoutStopSec=' in unit
     assert 'ExecStart=/opt/boxmunge/bin/boxmunge-server _plugin-runner' in unit
     path = (root / 'systemd/boxmunge-plugin-runner.path').read_text()

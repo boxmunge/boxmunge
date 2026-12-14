@@ -33,6 +33,7 @@ set -euo pipefail
 
 SRC="${1:?Usage: systemd-units.sh <bundle_dir>}/systemd"
 DEST="${BOXMUNGE_SYSTEMD_DIR:-/etc/systemd/system}"
+ROOT_HOME="${BOXMUNGE_ROOT_HOME:-/root}"
 SLOT_UNITS="${BOXMUNGE_SLOT_UNITS:-}"
 
 # Kept identical to scripts/boxmunge-upgrade.d/units.sh, which is inlined in
@@ -162,6 +163,11 @@ STARTED_UNITS=(
 changed=()
 for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do
     cmp -s "${watcher}" "${DEST}/${watcher##*/}" || changed+=("${watcher##*/}")
+done
+# The plugin runner's sandbox (ProtectHome=read-only) can write only these two
+# root directories: buildx state with root's docker config, and Trivy's DB.
+for dir in "${ROOT_HOME}/.docker" "${ROOT_HOME}/.cache/trivy"; do
+    [[ -d "${dir}" ]] || install -d -m 0700 "${dir}"
 done
 cp "${SRC}/"*.service "${SRC}/"*.timer "${SRC}/"*.path "${SRC}/"*.socket "${DEST}/"
 systemctl daemon-reload
