@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, MutableMapping
 
 from boxmunge.as_deploy import shell_environment
+from boxmunge.commands.usage import USAGE
 from boxmunge.shell_history import open_history
 
 if TYPE_CHECKING:
@@ -84,6 +85,22 @@ ALLOWED_COMMANDS: set[str] = {
     # MCP server
     "mcp-serve",
 }
+
+# USAGE entries that are not box commands for an operator to run: the root
+# bootstrap script, the commands the upgrade shim, a timer or the job runner
+# run, and the userns migration (the shim's userns-* subcommands).
+NOT_OPERATOR_COMMANDS: frozenset[str] = frozenset({
+    "init-host", "userns", "staging-teardown-all",
+    "_discover-update", "_audit-rotate", "_run-job", "_job-runner",
+    "_plugin-runner", "_supply-chain-caddy-seed", "_supply-chain-grandfather",
+    "_caddy-trust-apply", "_caddy-sites-check", "_crowdsec-apply", "_kev-prime",
+    "_backup-key-ensure", "_audit-seal",
+})
+
+# Commands the deploy shell refuses outright: documented, but run as root.
+OPERATOR_ONLY_COMMANDS: frozenset[str] = frozenset(
+    set(USAGE) - ALLOWED_COMMANDS - NOT_OPERATOR_COMMANDS)
+
 
 def _supervisor_only(action: str) -> bool:
     """Whether `action` names a supervisor_only action. The registry is
@@ -348,6 +365,14 @@ def run_command(command: str, args: list[str]) -> int:
         print(SFTP_REFUSAL, file=sys.stderr)
         return 1
 
+    if command in OPERATOR_ONLY_COMMANDS:
+        print(
+            f"ERROR: {command} is operator-only: run it on the box as root: "
+            f"sudo boxmunge-server {shlex.join([command, *args])}",
+            file=sys.stderr,
+        )
+        return 1
+
     if command not in ALLOWED_COMMANDS:
         print(
             f"ERROR: Unknown command '{command}'. "
@@ -367,9 +392,21 @@ def run_command(command: str, args: list[str]) -> int:
 
     if command == "upgrade":
         return _run_upgrade(args)
+    if command == "help":
+        return _run_help(args)
 
     result = subprocess.run(["boxmunge-server", command] + args)
     return result.returncode
+
+
+def _run_help(args: list[str]) -> int:
+    """Run `help` in-process, so it can say which commands this shell refuses."""
+    from boxmunge.commands.help import cmd_help
+    try:
+        cmd_help(args, deploy_shell=True)
+    except SystemExit as e:
+        return int(e.code or 0)
+    raise AssertionError("cmd_help returned instead of exiting")
 
 
 # `upgrade` forms deploy may use. --dry-run and --help run in-process and

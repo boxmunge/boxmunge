@@ -157,6 +157,9 @@ Operator only (as root, not in the deploy shell):
                           pruning (as root; OPERATIONS.md)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
+  stash list | restore --latest
+                          List or restore platform state stashes (the
+                          upgrade shim's recovery text names these)
   bundle <dir>            Build a bundle on this machine (the client's
                           'boxmunge bundle' is the usual way)
   boxmunge-upgrade force-target VER
@@ -167,7 +170,7 @@ Operator only (as root, not in the deploy shell):
                           Remap Docker's user namespaces (OPERATIONS.md)
 
 Internal (run by the upgrade shim, a timer or the job runner, not by hand):
-stash, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
+_discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _plugin-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
 _caddy-trust-apply, _caddy-sites-check, _crowdsec-apply, _kev-prime,
 _backup-key-ensure
@@ -301,7 +304,13 @@ def _substitute_hostname(text: str) -> str:
     return text.replace("deploy@<host>:", f"deploy@{hostname}:")
 
 
-def cmd_help(args: list[str]) -> None:
+OPERATOR_HEADING = "Operator only (as root, not in the deploy shell):"
+SHELL_OPERATOR_HEADING = "Operator-only (run as root):"
+SHELL_OPERATOR_NOTE = ("Operator-only: not available in this shell; "
+                       "run as root with sudo boxmunge-server.")
+
+
+def cmd_help(args: list[str], deploy_shell: bool = False) -> None:
     """Show the overview, or one command's usage. Never runs the command.
 
     Usage comes from the static table in ``commands.usage``. Calling a
@@ -318,9 +327,16 @@ def cmd_help(args: list[str]) -> None:
             print(f"ERROR: Unknown command '{args[0]}'. "
                   "Run 'help' for the command list.", file=sys.stderr)
             sys.exit(2)
+        if deploy_shell:
+            from boxmunge.shell import OPERATOR_ONLY_COMMANDS
+            if args[0] in OPERATOR_ONLY_COMMANDS:
+                print(SHELL_OPERATOR_NOTE)
         print(USAGE[args[0]])
         sys.exit(0)
-    print(_substitute_hostname(HELP_TEXT))
+    text = HELP_TEXT
+    if deploy_shell:
+        text = text.replace(OPERATOR_HEADING, SHELL_OPERATOR_HEADING)
+    print(_substitute_hostname(text))
     sys.exit(0)
 
 

@@ -40,6 +40,10 @@ class TestAllCommandsDispatch:
     def test_allowed_command_dispatches(self, mock_run: MagicMock,
                                         command: str) -> None:
         mock_run.return_value = MagicMock(returncode=0)
+        if command == "help":  # in-process: it knows which commands this shell refuses
+            assert run_command(command, ["doctor"]) == 0
+            mock_run.assert_not_called()
+            return
         result = run_command(command, [])
         # `upgrade` is special-cased: routed through the root-context shim
         # via sudo so it can stash root-owned config and swap the venv.

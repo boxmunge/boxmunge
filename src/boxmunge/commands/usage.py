@@ -631,7 +631,8 @@ Usage: boxmunge stash create
        boxmunge stash restore --latest
        boxmunge stash list
 
-Internal: platform state stashes used by the upgrade shim.""",
+Platform state stashes the upgrade shim takes before changing the box. Operator-only:
+run it as root, as boxmunge-server, when the shim's recovery text names it.""",
 }
 
 
