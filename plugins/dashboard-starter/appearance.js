@@ -53,7 +53,7 @@
   }
   async function json(path, options = {}) {
     const response = await fetch(path, {cache: "no-store", ...options});
-    const body = await response.json();
+    const body = await BM.body(response);
     if (!response.ok || body.ok === false) throw new Error(body.error?.message || strings.failed);
     return body.data || body;
   }
