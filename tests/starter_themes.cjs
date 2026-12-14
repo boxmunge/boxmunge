@@ -6,7 +6,7 @@ async function scenario({broken=false,failed=null,theme='custom-theme',catalogFa
  const nodes=new Map(),links=[],calls=[];
  function get(id){if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',hidden:false,textContent:'',listeners:new Map(),children:[],append(value){this.children.push(value);},addEventListener(n,fn){this.listeners.set(n,fn);},focus(){}});return nodes.get(id);}
  const head={append(link){links.push(link);queueMicrotask(()=>{if(link.href.endsWith('/'+failed))link.onerror();else link.onload();});}};
- const context={BM:{},document:{getElementById:get,head,createElement:tag=>({remove(){this.removed=true;}})},
+ const context={BM:{body:async r=>r.json()},document:{getElementById:get,head,createElement:tag=>({dataset:{},addEventListener(){},remove(){this.removed=true;}})},
   localStorage:{getItem(){},setItem(){}},setTimeout,clearTimeout,
   fetch:async(path,options={})=>{calls.push([path,options]);if(catalogFailure&&path==='/api/themes')return{ok:false,json:async()=>({error:{message:'catalog unavailable'}})};if(path==='/themes.json')return{ok:true,json:async()=>({themes:['graphite','fathom','sodium','phosphor']})};return{ok:true,json:async()=>({ok:true,data:path==='/api/themes'?{themes:[{id:'graphite',name:'Graphite',builtin:true},{id:'custom-theme',name:'Custom theme',builtin:false,...broken?{error:'damaged'}:{}}]}:options.method==='POST'?JSON.parse(options.body):{theme,mode:'dark'}})};}};
  for(const script of ['appearance-strings.js','appearance.js']){

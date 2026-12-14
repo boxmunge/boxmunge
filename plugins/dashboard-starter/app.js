@@ -6,6 +6,33 @@
   let fleet = null, jobStream = null, generation = 0, selectedJob = null, sequence = 0;
   let rendering = false, queued = false, queuedForce = false, renderingKey = "";
   const recentEvents = new Map();
+  let receivedAt = null, displayedAt = null, deferred = false, issueSection = null, includeInfrastructure = false;
+  let focusAfterRender = false, connected = false;
+  const initial = BM.location?.read() || {};
+  active = initial.layout || active; selectedProject = initial.project; issueSection = initial.section;
+  function remember() { try { localStorage.setItem("bm.project", selectedProject || ""); } catch { /* storage is optional */ } }
+  function storedProject() { try { return localStorage.getItem("bm.project"); } catch { return null; } }
+  function saveLocation(replace = false) { BM.location?.write({layout: active, project: selectedProject, section: issueSection, job: selectedJob}, replace); remember(); }
+  function freshness() {
+    $("updated").textContent = `Received: ${receivedAt || "waiting"} · Displayed: ${displayedAt || "waiting"}${deferred ? " · Updates waiting for editing to finish" : ""}`;
+    const stale = !connected || deferred;
+    $("connection-banner").hidden = !stale;
+    $("connection-banner-title").textContent = connected ? "New data is waiting" : "Connection lost";
+    $("connection-banner-line").textContent = connected ? "Panels hold still while you edit or focus them. Show the latest now, or finish editing." : `Panels show data as of ${displayedAt || "no snapshot yet"}; nothing on screen is live. Reconnect, or check the plugin logs if this persists.`;
+    $("connection-retry").textContent = connected ? "Show latest" : "Reconnect";
+    $("connection-banner").dataset.conn = connected ? "snapshot" : "disconnected";
+    for (const panel of $("layout-grid").children) if (stale && !["broken", "error"].includes(panel.dataset.state)) panel.dataset.state = "stale";
+  }
+  function openIssue(check) {
+    const target = $("issue-detail"); target.hidden = false;
+    const head = BM.node("div", undefined, "bm-panel__head"), badge = BM.protectedText("span", check.status, "bm-badge"), close = BM.node("button", "Close", "bm-btn");
+    badge.dataset.status = check.status; close.type = "button"; close.dataset.size = "sm";
+    close.addEventListener("click", () => { target.hidden = true; $("layout-title").focus?.(); });
+    const end = BM.node("span", undefined, "bm-panel__end"); end.append(close);
+    head.append(BM.protectedText("h3", `Host check: ${check.name || check.check}`, "bm-h4"), badge, end);
+    target.replaceChildren(head, BM.protectedText("p", check.detail || check.message || "No detail reported."), BM.node("p", "For the full diagnosis run boxmunge doctor over SSH.", "bm-small bm-t3"));
+    target.tabIndex = -1; target.focus?.(); target.scrollIntoView?.({block: "nearest"});
+  }
   const editor = BM.createEditor?.({host: $("layout-editor"), grid: $("layout-grid"), container: document.querySelector(".bm-app"),
     context: () => ({snapshot, catalog, project: selectedProject, projects: allowedProjects()}), render: () => render(true),
     reload: async (id, keepEditing = false) => {
@@ -18,6 +45,7 @@
     }});
   function navigate(next) { if (editor) editor.leave(next); else next(); }
   function error(value) { $("error").textContent = value.message; $("error").hidden = false; }
+  function connState(state, text) { $("connection").dataset.conn = state; $("connection-text").textContent = text; }
   function envelope(event) { const value = JSON.parse(event.data); if (!value.ok) throw new Error(value.error?.message || "Event stream failed."); return value.data; }
   function streamError(source, target, message, reconnect) {
     source.onerror = null; source.close();
@@ -35,7 +63,7 @@
       const response = await fetch(path, {cache: "no-store", headers: {Accept: "text/event-stream"}, signal: controller.signal});
       if (response.ok) await response.body.cancel();
       else {
-        const value = await response.json();
+        const value = await BM.body(response);
         message = value.error?.message || `Event stream refused (HTTP ${response.status}). Retry or inspect the plugin logs.`;
       }
     } catch (value) { message = `Cannot reconnect the event stream: ${value.message}`; }
@@ -44,23 +72,25 @@
   }
   function allowedProjects() {
     const entry = catalog.actions.find(action => action.name === "project.get");
-    return (snapshot?.status.projects || []).filter(project => entry && (!entry.project_tiers || entry.all_tier || entry.project_tiers[project.project]));
+    const rows = snapshot?.status.projects || [];
+    return (BM.ux ? BM.ux.projects(rows, includeInfrastructure) : rows).filter(project => entry && (!entry.project_tiers || entry.all_tier || entry.project_tiers[project.project]));
   }
   function picker() {
     const names = allowedProjects();
-    if (!names.some(project => project.project === selectedProject)) selectedProject = names[0]?.project || null;
+    if (!names.some(project => project.project === selectedProject)) selectedProject = BM.ux?.select(names, storedProject(), includeInfrastructure) || names[0]?.project || null;
     $("project-picker").replaceChildren(...names.map(project => { const option = BM.protectedText("option", project.project); option.value = project.project; return option; }));
     $("project-picker").value = selectedProject || "";
   }
   async function render(force = false) {
     let record = records.find(item => item.id === active);
     if (!record || !snapshot) return;
-    if (editor?.dragging || (!force && !editor?.editing && $("layout-grid").contains(document.activeElement)) || $("confirm-action").open) return;
+    if (editor?.dragging || (!force && !editor?.editing && $("layout-grid").contains(document.activeElement)) || $("confirm-action").open) { deferred = true; freshness(); return; }
     if (editor) record = editor.viewRecord(record);
     const key = active + ":" + selectedProject;
     if (rendering) { queued = true; queuedForce ||= force; if (key !== renderingKey) ++generation; return; }
     rendering = true; renderingKey = key;
-    const current = ++generation;
+    const current = ++generation, received = receivedAt;
+    deferred = false;
     $("layout-title").textContent = record.document?.title || record.id;
     $("layout-override").hidden = !record.differs;
     $("project-picker-label").hidden = record.document?.scope !== "project";
@@ -70,25 +100,40 @@
     try {
       editor?.beforeRender();
       await BM.renderLayout(record, $("layout-grid"), {editing: editor?.editing, snapshot, catalog, project: selectedProject,
-        projects: allowedProjects(), current: () => current === generation,
-        events: recentEvents.get(selectedProject) || [], openProject, openJob});
-      if (current === generation) editor?.rendered();
+        projects: allowedProjects(), current: () => current === generation, retry: () => render(true),
+        events: recentEvents.get(selectedProject) || [], includeInfrastructure, openProject, openJob, openIssue});
+      if (current === generation) {
+        editor?.rendered(); displayedAt = received;
+        if (focusAfterRender) {
+          focusAfterRender = false;
+          const target = Array.from($("layout-grid").children).find(panel => panel.dataset.panelId === issueSection) || $("layout-title");
+          target.tabIndex = -1; target.focus?.(); target.scrollIntoView?.({block: "nearest"});
+        }
+        freshness();
+      }
     } finally { rendering = false; if (queued) { const force = queuedForce; queued = queuedForce = false; render(force); } }
   }
-  function openProject(project) { navigate(() => { selectedProject = project; active = "project-ops"; picker(); render(); }); }
+  function openProject(project, section = "release") { navigate(() => { selectedProject = project; issueSection = section; active = "project-ops"; picker(); focusAfterRender = true; saveLocation(); render(true); }); }
   function openJob(id, reset = true) {
-    selectedJob = id; if (reset) sequence = 0;
+    if (!/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(id)) { error(new Error("Invalid job location. Choose a job from this dashboard.")); return; }
+    selectedJob = id; if (reset) { sequence = 0; saveLocation(); }
     jobStream?.close(); $("events-panel").hidden = false; $("events-title").textContent = `Job ${id} · connecting`;
     $("job-stream-error").hidden = true;
     if (reset) $("events").replaceChildren();
+    $("events-title").tabIndex = -1; $("events-title").focus?.(); $("events-panel").scrollIntoView?.({block: "nearest"});
     const source = new EventSource("/api/job-stream?" + new URLSearchParams({id})); jobStream = source;
+    $("job-detail").textContent = "Loading job target and timing…";
+    BM.api("/api/job?" + new URLSearchParams({id})).then(job => {
+      if (jobStream !== source) return;
+      $("job-detail").replaceChildren(BM.ux?.jobSummary ? BM.ux.jobSummary(job, BM) : BM.protectedText("p", JSON.stringify(job)));
+    }).catch(value => { if (jobStream === source) $("job-detail").textContent = value.message; });
     source.addEventListener("job", event => {
       if (jobStream !== source) return;
       try { const update = envelope(event).event; if (!Number.isSafeInteger(update.seq) || update.seq <= 0) throw new Error("Invalid event sequence. Inspect job show."); if (update.seq <= sequence) return; sequence = update.seq;
-        $("events").append(BM.protectedText("li", update.message || update.step || update.state || update.type, "bm-feed__ev")); $("events-title").textContent = `Job ${id} · live`;
+        $("events").append(BM.protectedText("li", BM.ux?.eventText(update) || update.message || update.step || update.state || update.type, "bm-feed__ev")); $("events-title").textContent = `Job ${id} · live`;
       } catch (value) { error(value); }
     });
-    source.addEventListener("complete", event => { if (jobStream !== source) return; try { const job = envelope(event); $("events-title").textContent = `Job ${id} · ${job.state}`; source.close(); } catch (value) { error(value); } });
+    source.addEventListener("complete", event => { if (jobStream !== source) return; try { const job = envelope(event); window.dispatchEvent(new CustomEvent("boxmunge-job-result", {detail: {...job, id}})); $("events-title").textContent = `Job ${id} · ${job.state}`; source.close(); } catch (value) { error(value); } });
     source.addEventListener("api_error", event => { if (jobStream !== source) return; try { envelope(event); } catch (value) { $("events-title").textContent = `Job ${id} · disconnected`; streamError(source, $("job-stream-error"), value.message, () => openJob(id, false)); } });
     source.onerror = () => {
       if (jobStream !== source || document.hidden) return;
@@ -100,25 +145,25 @@
     fleet?.close();
     $("live-stream-error").hidden = true;
     const source = new EventSource("/api/live"); fleet = source;
-    $("connection").dataset.conn = "reconnecting"; $("connection").textContent = "Connecting";
+    connState("reconnecting", "Connecting");
     source.addEventListener("open", async () => {
       if (fleet !== source) return;
       try { const states = await BM.api("/api/approvals"); for (const state of states.approvals) window.dispatchEvent(new CustomEvent("boxmunge-approval", {detail: state})); } catch (value) { error(value); }
     });
     source.addEventListener("snapshot", event => {
       if (fleet !== source) return;
-      try { snapshot = envelope(event); picker(); render(); $("connection").dataset.conn = "live"; $("connection").textContent = "Live"; $("updated").textContent = `Updated ${new Date().toLocaleTimeString()}`; $("error").hidden = true; }
+      try { snapshot = envelope(event); connected = true; receivedAt = new Date().toLocaleTimeString(); picker(); render(); connState("live", "Live"); freshness(); $("error").hidden = true; }
       catch (value) { error(value); }
     });
     source.addEventListener("approval", event => { if (fleet !== source) return; try { window.dispatchEvent(new CustomEvent("boxmunge-approval", {detail: envelope(event)})); } catch (value) { error(value); } });
     source.addEventListener("app", event => {
       if (fleet !== source) return;
       try { const data = envelope(event); if (!allowedProjects().some(project => project.project === data.project)) return;
-        const events = recentEvents.get(data.project) || []; events.push(data); recentEvents.set(data.project, events.slice(-100)); render();
+        const events = recentEvents.get(data.project) || []; events.push(data); if (/\.(dropped|reload|snapshot)$/.test(data.stream_event) || data.payload?.dropped) BM.clearAppPages?.(data.project); recentEvents.set(data.project, events.slice(-100)); render();
       } catch (value) { error(value); }
     });
-    source.addEventListener("api_error", event => { if (fleet !== source) return; try { envelope(event); } catch (value) { $("connection").dataset.conn = "disconnected"; $("connection").textContent = "Disconnected"; streamError(source, $("live-stream-error"), value.message, connect); } });
-    source.addEventListener("reconnect", () => { $("connection").dataset.conn = "reconnecting"; $("connection").textContent = "Renewing connection"; });
+    source.addEventListener("api_error", event => { if (fleet !== source) return; try { envelope(event); } catch (value) { connected = false; freshness(); connState("disconnected", "Disconnected"); streamError(source, $("live-stream-error"), value.message, connect); } });
+    source.addEventListener("reconnect", () => connState("reconnecting", "Renewing"));
     const liveNames = new Set(records.flatMap(record => record.document?.panels.map(panel => panel.live).filter(name => name && name !== "snapshot") || []));
     for (const name of liveNames) source.addEventListener(name, event => {
       if (fleet !== source) return;
@@ -127,24 +172,40 @@
     });
     source.onerror = () => {
       if (fleet !== source || document.hidden) return;
-      $("connection").dataset.conn = "disconnected";
-      $("connection").textContent = source.readyState === EventSource.CLOSED ? "Disconnected" : "Disconnected; reconnecting";
+      connected = false; freshness();
+      connState(source.readyState === EventSource.CLOSED ? "disconnected" : "reconnecting", source.readyState === EventSource.CLOSED ? "Disconnected" : "Reconnecting");
       if (source.readyState === EventSource.CLOSED) closedStream(source, source.url, $("live-stream-error"), connect, () => fleet === source);
       else error(new Error("The event stream disconnected. Reconnecting automatically; inspect the plugin logs if it persists."));
     };
   }
-  $("layout-picker").addEventListener("change", () => { const id = $("layout-picker").value; $("layout-picker").value = active; navigate(() => { active = id; render(); }); });
-  $("project-picker").addEventListener("change", () => { const project = $("project-picker").value; $("project-picker").value = selectedProject; navigate(() => { selectedProject = project; render(); }); });
-  $("overview-tab").addEventListener("click", () => navigate(() => { active = "overview"; render(); }));
-  $("project-tab").addEventListener("click", () => navigate(() => { active = "project-ops"; render(); }));
-  $("refresh").addEventListener("click", connect);
+  $("layout-picker").addEventListener("change", () => { const id = $("layout-picker").value; $("layout-picker").value = active; navigate(() => { active = id; issueSection = null; focusAfterRender = true; saveLocation(); render(true); }); });
+  $("project-picker").addEventListener("change", () => { const project = $("project-picker").value; $("project-picker").value = selectedProject; navigate(() => { selectedProject = project; focusAfterRender = true; saveLocation(); render(true); }); });
+  $("overview-tab").addEventListener("click", () => navigate(() => { active = "overview"; issueSection = null; focusAfterRender = true; saveLocation(); render(true); }));
+  $("project-tab").addEventListener("click", () => navigate(() => { active = "project-ops"; focusAfterRender = true; saveLocation(); render(true); }));
+  $("refresh").addEventListener("click", bootstrap);
+  $("connection-retry").addEventListener("click", () => { if (connected) render(true); else connect(); });
+  $("include-infrastructure").addEventListener("change", () => { includeInfrastructure = $("include-infrastructure").checked; picker(); render(true); });
+  $("job-close").addEventListener("click", () => { jobStream?.close(); selectedJob = null; $("events-panel").hidden = true; saveLocation(); $("layout-title").focus?.(); });
+  document.addEventListener("focusout", () => setTimeout(() => { if (deferred) render(); }, 0));
+  $("confirm-action").addEventListener("close", () => { if (deferred) render(); });
+  window.addEventListener("popstate", () => navigate(() => {
+    const view = BM.location?.read() || {}; active = view.layout || "overview"; selectedProject = view.project; issueSection = view.section; picker(); focusAfterRender = true; render(true);
+    if (view.job) openJob(view.job, false); else { selectedJob = null; jobStream?.close(); $("events-panel").hidden = true; }
+  }));
+  window.addEventListener("hashchange", () => { if (window.location?.hash === "#overview") { active = "overview"; focusAfterRender = true; render(true); } });
   window.addEventListener("boxmunge-job", event => { openJob(event.detail); connect(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden) { fleet?.close(); jobStream?.close(); } else { connect(); if (selectedJob) openJob(selectedJob, false); } });
   window.addEventListener("pagehide", () => { fleet?.close(); jobStream?.close(); });
-  Promise.all([BM.api("/api/layouts"), BM.api("/api/catalog")]).then(([layouts, actions]) => {
+  async function bootstrap() {
+    try {
+    const [layouts, actions] = await Promise.all([BM.api("/api/layouts"), BM.api("/api/catalog")]);
     records = layouts.layouts; catalog = actions;
     $("layout-picker").replaceChildren(...records.map(record => { const option = BM.node("option", record.document?.title || record.id); option.value = record.id; return option; }));
     if (!records.length) throw new Error("No layouts were found. Restore layouts/overview.json and refresh.");
+    if (!records.some(record => record.id === active)) active = records[0].id;
     connect();
-  }).catch(error);
+    if (initial.job && !selectedJob) openJob(initial.job, false);
+    } catch (value) { error(value); }
+  }
+  bootstrap();
 })();

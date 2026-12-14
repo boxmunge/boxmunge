@@ -8,7 +8,10 @@
   <link rel="stylesheet" href="/fonts.css">
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/starter.css">
   <script src="/layout.js" defer></script>
+  <script src="/ux.js" defer></script>
+  <script src="/session.js" defer></script>
   <script src="/panels/health-strip.js" defer></script>
   <script src="/panels/status-grid.js" defer></script>
   <script src="/panels/timeline.js" defer></script>
@@ -36,15 +39,17 @@
     <header class="bm-top">
       <a class="bm-brand" href="#overview"><i class="bm-ico" data-i="box" aria-hidden="true"></i>boxmunge</a>
       <nav class="bm-tabs" aria-label="Dashboard"><button class="bm-tab" id="overview-tab" aria-current="page">Overview</button><button class="bm-tab" id="project-tab">Project operations</button></nav>
-      <div class="bm-top__end"><button class="bm-btn" id="appearance-open" type="button" data-protected>Appearance</button><button class="bm-btn" id="refresh" type="button" data-protected>Refresh</button></div>
+      <div class="bm-top__end"><span class="bm-conn" id="connection" data-conn="reconnecting" role="status"><span class="bm-dot" aria-hidden="true"></span><span id="connection-text">Connecting</span></span><button class="bm-iconbtn" id="refresh" type="button" title="Refresh layouts and grants" aria-label="Refresh layouts and grants" data-protected><i class="bm-ico" data-i="refresh" aria-hidden="true"></i></button><button class="bm-iconbtn" id="appearance-open" type="button" title="Appearance" aria-label="Appearance" data-protected><i class="bm-ico" data-i="sliders" aria-hidden="true"></i></button><span class="bm-session"><span class="bm-avatar" aria-hidden="true"><i class="bm-ico" data-i="key"></i></span><span id="session-identity" data-protected>Checking session…</span></span><a class="bm-btn" data-size="sm" id="sign-in" href="/" hidden>Sign in again</a><button class="bm-btn" data-variant="ghost" data-size="sm" id="sign-out" type="button"><i class="bm-ico" data-i="signout" aria-hidden="true"></i>Sign out</button></div>
     </header>
     <main class="bm-main">
-      <p id="environment" class="bm-small" role="status">Checking login session…</p>
-      <p id="theme-fallback" class="bm-error" role="status" data-protected hidden></p>
+      <div class="bm-statusline bm-starter-status"><span id="environment" role="status">Checking login session…</span><span class="bm-statusline__end" id="updated">Waiting for snapshot</span></div>
+      <div class="bm-banner" id="connection-banner" data-tone="warn" role="status" hidden><i class="bm-ico" data-i="unplug" aria-hidden="true"></i><span class="bm-banner__title" id="connection-banner-title"></span><span class="bm-banner__line" id="connection-banner-line"></span><span class="bm-banner__end"><button class="bm-btn" data-size="sm" type="button" id="connection-retry">Reconnect</button></span></div>
+      <p id="theme-fallback" class="bm-banner" data-tone="warn" role="status" data-protected hidden></p>
       <section class="bm-panel" id="welcome" aria-labelledby="welcome-title">
         <div class="bm-panel__head"><h1 class="bm-h3" id="welcome-title">Your box</h1><button class="bm-btn bm-panel__end" id="welcome-dismiss" type="button" data-protected>Close welcome</button></div>
         <p>Choose the box appearance below. Overview shows the projects and host checks your dashboard can read.</p>
         <div id="appearance" class="bm-panel__body">
+          <div id="theme-previews" class="bm-btnrow" aria-label="Theme previews"></div>
           <form id="appearance-form" class="bm-btnrow">
             <label class="bm-field">Box theme<select class="bm-select" id="theme" aria-label="Box theme"></select></label>
             <label class="bm-field">Box mode<select class="bm-select" id="box-mode"><option value="dark">Dark</option><option value="light">Light</option><option value="auto">Device</option></select></label>
@@ -54,17 +59,18 @@
           <p id="appearance-status" class="bm-small" role="status" aria-live="polite"></p>
         </div>
       </section>
-      <div class="bm-pagehead"><h2 id="layout-title" class="bm-h2">Overview</h2><div class="bm-pagehead__end"><span class="bm-diff" id="layout-override" hidden>Differs from repo</span><label class="bm-field">Layout<select class="bm-select" id="layout-picker"></select></label><label class="bm-field" id="project-picker-label" hidden>Project<select class="bm-select" id="project-picker" data-protected></select></label></div></div>
+      <div class="bm-pagehead"><h2 tabindex="-1" id="layout-title" class="bm-h2">Overview</h2><div class="bm-pagehead__end"><label class="bm-field bm-field--inline"><input type="checkbox" id="include-infrastructure">Show fixture, plugin and system projects</label><span class="bm-diff" id="layout-override" hidden>Differs from repo</span><label class="bm-field">Layout<select class="bm-select" id="layout-picker"></select></label><label class="bm-field" id="project-picker-label" hidden>Project<select class="bm-select" id="project-picker" data-protected></select></label></div></div>
       <section id="layout-editor"></section>
-      <p id="error" class="bm-error" role="alert" hidden></p>
-      <p id="action-status" role="status" aria-live="polite"></p>
-      <div id="live-stream-error" class="bm-error" role="alert" hidden></div>
-      <section class="bm-grid" id="layout-grid" aria-live="polite" aria-label="Layout panels"></section>
-      <section class="bm-panel" id="events-panel" hidden><h3 class="bm-panel__title" id="events-title">Job events</h3><div id="job-stream-error" class="bm-error" role="alert" hidden></div><ol class="bm-feed" id="events"></ol></section>
+      <p id="error" class="bm-banner" data-tone="error" role="alert" hidden></p>
+      <div class="bm-starter-action"><p id="action-status" class="bm-small" role="status" aria-live="polite"></p><button class="bm-btn" data-size="sm" id="approval-abandon" type="button" hidden>Abandon pending approval</button></div>
+      <div id="live-stream-error" class="bm-banner" data-tone="error" role="alert" hidden></div>
+      <section class="bm-panel" id="issue-detail" hidden></section>
+      <section class="bm-panel" id="events-panel" aria-labelledby="events-title" hidden><div class="bm-panel__head"><h3 class="bm-h4" id="events-title">Job events</h3><span class="bm-panel__end"><button class="bm-btn" data-size="sm" id="job-close" type="button"><i class="bm-ico" data-i="x" aria-hidden="true"></i>Close job</button></span></div><div id="job-detail" data-protected></div><div id="job-stream-error" class="bm-error" role="alert" hidden></div><ol class="bm-feed" id="events"></ol></section>
+      <section class="bm-grid" id="layout-grid" aria-label="Layout panels"></section>
     </main>
-    <footer class="bm-statusline"><span class="bm-conn" id="connection" data-conn="reconnecting">Connecting</span><span id="updated">Waiting for snapshot</span></footer>
+
   </div>
-  <dialog class="bm-dialog" id="confirm-action" aria-labelledby="confirm-title"><h2 class="bm-h3" id="confirm-title">Confirm action</h2><pre class="bm-code" id="confirm-plan" data-protected></pre><div class="bm-dialog__foot"><button class="bm-btn" type="button" id="confirm-cancel" data-protected>Cancel</button><button class="bm-btn" type="button" id="confirm-continue" data-risk="passkey" data-protected>Continue to passkey</button></div></dialog>
+  <dialog class="bm-dialog" id="confirm-action" aria-labelledby="confirm-title"><h2 class="bm-h3" id="confirm-title">Confirm action</h2><pre class="bm-code" id="confirm-plan" data-protected></pre><div class="bm-dialog__foot"><button class="bm-btn" type="button" id="confirm-cancel" data-protected>Cancel</button><button class="bm-btn" data-variant="primary" type="button" id="confirm-continue" data-risk="passkey" data-protected><i class="bm-ico" data-i="key" aria-hidden="true"></i>Continue to passkey</button></div></dialog>
 </div>
 </body>
 </html>

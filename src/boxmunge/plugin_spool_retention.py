@@ -6,9 +6,11 @@ import stat
 from pathlib import Path
 
 from boxmunge.fs_nofollow import read_bytes_nofollow
+from boxmunge.fs_tree import rmtree_beneath
 
 MAX_PER_PLUGIN = 50
 MAX_ENTRIES = 512
+MAX_REJECTED = 64
 
 
 def trim(directory, owner):
@@ -31,3 +33,18 @@ def trim(directory, owner):
             os.unlink(name, dir_fd=directory)
         else:
             kept += 1
+
+
+def trim_rejected(directory, owner, path):
+    """Keep only the newest MAX_REJECTED quarantined entries (files or directories)."""
+    entries = []
+    with os.scandir(directory) as items:
+        for item in items:
+            info = item.stat(follow_symlinks=False)
+            if info.st_uid == owner and (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+                entries.append((info.st_mtime_ns, item.name, stat.S_ISDIR(info.st_mode)))
+    for _, name, is_dir in sorted(entries, reverse=True)[MAX_REJECTED:]:
+        if is_dir:
+            rmtree_beneath(directory, name, path / name)
+        else:
+            os.unlink(name, dir_fd=directory)

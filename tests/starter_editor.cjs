@@ -9,6 +9,8 @@ class Element {
   get childNodes() { return this.children; }
   append(...values) { for (const v of values) { v.parentElement = this; this.children.push(v); } }
   replaceChildren(...values) { this._text = ''; this.children = []; this.append(...values); }
+  get parentNode() { return this.parentElement; }
+  replaceWith(next) { const p = this.parentElement; p.children[p.children.indexOf(this)] = next; next.parentElement = p; }
   remove() { this.parentElement.children = this.parentElement.children.filter(c => c !== this); }
   setAttribute(k, v) { this.attributes[k] = String(v); }
   removeAttribute(k) { delete this.attributes[k]; }
@@ -35,8 +37,8 @@ let widthObserver, calls = [], reply = null, catalogs = [], downloads = [];
 const context = {document, URLSearchParams, console, Intl, Date, Blob, URL: {createObjectURL(blob) { downloads.push(blob); return 'blob:draft'; }, revokeObjectURL() {}}, setTimeout, clearTimeout,
   getComputedStyle: () => ({columnGap: '0px', rowGap: '0px', gridAutoRows: '160px'}),
   ResizeObserver: class { constructor(fn) { widthObserver = fn; } observe() {} }, addEventListener() {},
-  fetch: async (path, init = {}) => { if (init.method) calls.push({path, ...init}); if (reply && init.method) { const r = reply; reply = null; return {ok: false, status: r.status, json: async () => ({ok: false, error: r.error})}; }
-    return {ok: true, json: async () => ({ok: true, data: {revision: 'r2', id: 'copy', json: '{"orders":42}'}})}; }};
+  fetch: async (path, init = {}) => { if (init.method) calls.push({path, ...init}); if (reply && init.method) { const r = reply; reply = null; return {ok: false, status: r.status, json: async () => ({ok: false, error: r.error}), text: async () => JSON.stringify(({ok: false, error: r.error}))}; }
+    return {ok: true, json: async () => ({ok: true, data: {revision: 'r2', id: 'copy', json: '{"orders":42}'}}), text: async () => JSON.stringify(({ok: true, data: {revision: 'r2', id: 'copy', json: '{"orders":42}'}}))}; }};
 context.window = context; vm.createContext(context);
 for (const file of ['layout.js', 'panels/stat.js', 'panels/action.js', 'panels/chart.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + file, 'utf8'), context, {filename: file});
 const BM = context.BM, S = BM.editorStrings;
@@ -44,7 +46,7 @@ BM.register({name: 'custom', sources: ['app'], optionsSchema: {properties: {show
 const clone = value => JSON.parse(JSON.stringify(value));
 const spec = (id, x, y) => ({id, type: 'stat', title: id, at: {x, y, w: 3, h: 1}, source: {box: 'health.get'}, ext: {vendor: [false, {keep: '@scope'}]}, future: {keep: 4}});
 const record = {id: 'shop', revision: 'r1', differs: true, status: 'override', document: {format: 'boxmunge.layout/1', id: 'shop', title: 'Shop', grid: {columns: 12, density: 'regular'}, ext: {root: [1, null]}, future: 'keep', panels: [spec('first', 0, 0), spec('second', 6, 0), {...spec('act', 0, 3), type: 'action', source: undefined, action: 'project.pause', params: {project: 'shop'}}]}};
-const ctx = {projects: [{project: 'shop'}], project: 'shop', snapshot: {health: {value: 42}}, catalog: {actions: [{name: 'project.pause', risk: 'low', project_tiers: {shop: 'operate'}}]}};
+const ctx = {projects: [{project: 'shop'}], project: 'shop', snapshot: {health: {value: 42}}, catalog: {actions: [{name: 'project.pause', risk: 'low', project_tiers: {shop: 'manage'}}]}};
 const host = new Element(), grid = new Element('section'), container = new Element();
 let editor, draws = 0, reloads = 0, selected;
 async function draw() { draws++; const rec = editor.viewRecord(record); await BM.renderLayout(rec, grid, {...ctx, editing: editor.editing}); editor.rendered(); }
@@ -52,6 +54,19 @@ const button = (root, text) => root.all().find(n => n.tagName === 'BUTTON' && n.
 const field = (root, name) => root.all().find(n => n.name === name);
 const tick = () => new Promise(setImmediate);
 (async () => {
+  // Only manage offers platform bindings; operate continues to offer app actions.
+  for (const tier of ['manage', 'operate']) {
+    const formHost = new Element(), grants = {actions: ['project.pause', 'app.action'].map(name => ({name, project_tiers: {shop: tier}}))};
+    await BM.editorForm.panel(formHost, BM.types.get('action'), null, {...ctx, catalog: grants},
+      async () => ({data: [], actions: [{name: 'recount', params_schema: '{}'}]}), () => {}, () => {}, error => { throw error; });
+    const choices = field(formHost, 'binding');
+    const pause = choices.children.find(n => n.textContent.includes('project.pause'));
+    assert.equal(pause.disabled, tier !== 'manage', 'unallowed actions stay listed but disabled');
+    assert.equal(pause.textContent.includes('(needs manage)'), tier !== 'manage');
+    assert.equal(choices.children.find(n => n.textContent.includes('recount')).disabled, false);
+    assert.equal(choices.value, String(choices.children.findIndex(n => !n.disabled)), 'default is the first enabled entry');
+    assert.equal(choices.textContent.includes('recount'), true);
+  }
   editor = BM.createEditor({host, grid, container, context: () => ctx, render: draw, reload: async id => { reloads++; selected = id; }, api: async path => { catalogs.push(path); return {data: [{name: 'summary'}], actions: []}; }});
   editor.viewRecord(record); await draw();
   assert.equal(button(host, S.save).disabled, true); await button(host, S.edit).emit('click'); await tick();
@@ -137,7 +152,7 @@ async function appIntegration() {
     fetch: async (path, init = {}) => {
       if (init.method) { mutations.push({path, ...init}); const body = JSON.parse(init.body); records[0] = {...records[0], document: body.layout, revision: 'two', differs: true}; }
       const data = path === '/api/layouts' ? {layouts: clone(records)} : path === '/api/catalog' ? {actions: [{name: 'project.get', project_tiers: {shop: 'observe'}}]} : {revision: 'two'};
-      return {ok: true, json: async () => ({ok: true, data})};
+      return {ok: true, json: async () => ({ok: true, data}), text: async () => JSON.stringify(({ok: true, data}))};
     }};
   c.window = c; vm.createContext(c);
   for (const file of ['layout.js', 'panels/stat.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'app.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + file, 'utf8'), c, {filename: file});

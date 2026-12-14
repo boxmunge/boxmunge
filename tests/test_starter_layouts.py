@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import threading
@@ -204,7 +205,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs'])
+@pytest.mark.parametrize('script', ['starter_navigation.cjs', 'starter_actions.cjs', 'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -338,3 +339,12 @@ def test_closed_confirmation_dialog_stays_hidden_despite_component_display():
     assert not re.search(r'\bopen\b', dialog)
     # Author display:flex overrides the browser's default closed-dialog rule.
     assert re.search(r'\.bm-dialog:not\(\[open\]\)\s*\{\s*display:\s*none\s*[;}]', css)
+
+
+def test_starter_css_is_served_and_uses_theme_tokens_only():
+    html = (ASSETS / 'index.html').read_text()
+    assert dev_server.ASSETS['/starter.css'] == ('starter.css', 'text/css; charset=utf-8')
+    assert html.index('/style.css') < html.index('/starter.css')
+    css = (ASSETS / 'starter.css').read_text()
+    assert '.bm-dialog:not([open]){display:none}' in css
+    assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css), 'the gate takes theme tokens only'

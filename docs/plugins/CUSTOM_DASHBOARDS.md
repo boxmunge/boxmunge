@@ -554,3 +554,38 @@ SSH layout retrieval commands, project-to-project reads and long-lived status-wa
 sessions are not part of this release. Their interfaces are not specified. Use
 Download for layouts, the plugin's existing project grants for reads and normal
 interactive sessions.
+
+### Starter diagnostic flows
+
+Layouts remain JSON documents. The shipped project layout binds its deploy
+timeline to `project.get` release history; a custom timeline bound to
+`jobs.list` with a project requests project-scoped jobs before the twelve-row
+limit. Job panels identify that recent window and point to CLI history.
+Overview tiles open the project and contributing section. Host checks open
+an explanation with focus. Project, layout, section and job destinations are
+stored in the URL fragment; browser Back and approval return reuse them.
+The project picker checks the current grant before restoring a destination.
+
+The top status area separates connection state, last received snapshot and
+last displayed snapshot. Editing defers refresh; leaving the field or closing
+a confirmation catches up. Panels retain input drafts when replaced and
+resolve independently. App tables offer Load more and retain loaded extra
+pages across layout refreshes; dropped/reload events reset those cached pages.
+Automatic app reads freeze their arguments while paginating and require a new
+Read data after editing filters. Event panels identify their visit-only,
+100-event boundary and expose complete payloads on demand.
+
+Project rows carrying explicit `kind: plugin|system|fixture` or `fixture: true`
+are hidden until Include fixture, plugin and system projects is selected.
+Unclassified rows remain visible. The current core status API does not supply
+that metadata, so complete production classification needs a core contract
+addition; the starter never guesses from project name prefixes.
+
+Platform controls use the action catalogue's parameter schemas, show trusted
+snapshot choices for Restore and known release references for deploy/stage,
+and explain lifecycle or permission refusals beside the controls. Pending
+approvals can be abandoned locally; a gate approval can remain until expiry.
+A queued job is reported as accepted, with its eventual result in job detail.
+The session controls use the plugin-origin gate CSRF/logout routes. See
+[local testing](DEV_TESTING.md#strict-custom-backend-test-gate) for the strict
+harness, its current fixture-bootstrap prerequisite and the legacy fake.
