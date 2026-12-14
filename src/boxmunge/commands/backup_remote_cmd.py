@@ -211,6 +211,11 @@ def commit(paths: BoxPaths, spec: RemoteSpec, yes: bool) -> int:
             raise Refused(f"{paths.config_file} cannot be edited safely: {e}. Set the remote "
                           f"by hand (OPERATIONS.md, 'Setting up off-site backup by hand')") from e
         try:
+            check_text(yml_text, paths.config_file)
+        except ConfigError as e:
+            raise Refused(f"{paths.config_file} already has a problem, so nothing was changed. "
+                          f"Fix it first, then run {COMMAND} set again: {e}") from e
+        try:
             check_text(new_yml, paths.config_file)
         except ConfigError as e:
             raise Refused(f"{paths.config_file} would not be valid with this remote, so "

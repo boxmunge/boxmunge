@@ -385,13 +385,14 @@ class TestReviewFixes:
         assert "quoted key" in capsys.readouterr().err
         assert _snapshot(box) == before and remote.argv == []
 
-    def test_invalid_config_is_refused_before_the_probe(self, box, remote, monkeypatch,
+    def test_an_already_invalid_config_is_refused_before_the_probe(self, box, remote, monkeypatch,
                                                         capsys) -> None:
         box.config_file.write_text(YML + "ssh_port: lots\n")
         before = _snapshot(box)
         _stdin(monkeypatch, KEY)
         assert _set(box) == 1
-        assert "would not be valid" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "already has a problem" in err and "ssh_port" in err
         assert _snapshot(box) == before and remote.argv == []
 
     def test_stale_probe_configs_are_swept_first(self, box, remote, monkeypatch) -> None:
