@@ -25,6 +25,12 @@ HOOK = "tools/migrate.sh"
 SCRIPT = {HOOK: "#!/bin/sh\necho v2\n"}
 
 
+@pytest.fixture(autouse=True)
+def scratch_in_test_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr("boxmunge.bundle.BUNDLE_SCRATCH", tmp_path)
+    monkeypatch.setattr("boxmunge.commands.deploy_window_git.BUNDLE_SCRATCH", tmp_path)
+
+
 @pytest.fixture
 def held(paths, monkeypatch):
     sources: list[str] = []
@@ -195,3 +201,52 @@ def test_a_writer_found_on_resuming_at_the_switch_is_reported_plainly(
     err = capsys.readouterr().err
     assert "reached its switch" in err and "failed" not in err
     assert load_txn(paths, "myapp").phase == "switching"
+
+
+@pytest.mark.parametrize("leftover", ["lib/extra.py", "lib/__pycache__/cached.pyc",
+                                       "extra.py"])
+def test_git_hook_checks_leftovers_after_an_intermediate_hookless_release(
+        paths, tmp_path, capsys, leftover) -> None:
+    pdir, work = _git_v1(paths, tmp_path)
+    commit(work, {"compose.yml": RO_LIB, ".gitignore": "__pycache__/\n"}, "read only")
+    target = pdir / "repo" / leftover
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("leftover\n")
+    with staging_docker_off():
+        assert run_deploy("myapp", paths) == 0
+    before = git("rev-parse", "HEAD", cwd=pdir / "repo")
+    commit(work, {"manifest.yml": git_manifest(
+        tmp_path / "origin.git", extra="deploy:\n  pre_deploy: python3 repo/lib/migrate.py\n")},
+        "hook")
+    with staging_docker_off(), \
+            patch("boxmunge.commands.deploy_tree.run_pre_deploy_hook") as hook:
+        assert run_deploy("myapp", paths) == 1
+    hook.assert_not_called()
+    assert git("rev-parse", "HEAD", cwd=pdir / "repo") == before
+    assert f"repo/{leftover}" in capsys.readouterr().err
+    target.unlink()
+    with staging_docker_off(), \
+            patch("boxmunge.commands.deploy_tree.run_pre_deploy_hook", return_value=0) as hook:
+        assert run_deploy("myapp", paths) == 0
+    hook.assert_called_once()
+
+
+def test_git_hook_rechecks_a_previously_clean_checkout_before_running(
+        paths, tmp_path, capsys) -> None:
+    pdir, work = git_project(paths, tmp_path, compose=RO_LIB,
+                             files={"lib/migrate.py": "print()\n"})
+    commit(work, {"manifest.yml": git_manifest(
+        tmp_path / "origin.git", extra="deploy:\n  pre_deploy: python3 repo/lib/migrate.py\n")},
+        "hook")
+    real = release_config.decide_release_users
+
+    def leave_then_build(*args, **kwargs):
+        (pdir / "repo/lib/extra.py").write_text("leftover\n")
+        return real(*args, **kwargs)
+
+    with staging_docker_off(), \
+            patch("boxmunge.commands.deploy_tree.decide_release_users", leave_then_build), \
+            patch("boxmunge.commands.deploy_tree.run_pre_deploy_hook") as hook:
+        assert run_deploy("myapp", paths) == 1
+    hook.assert_not_called()
+    assert "repo/lib/extra.py" in capsys.readouterr().err

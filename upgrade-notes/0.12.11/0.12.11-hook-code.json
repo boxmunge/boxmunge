@@ -1,0 +1,12 @@
+{
+  "id": "0.12.11-hook-code",
+  "scope": "project",
+  "when": "before",
+  "kind": "required",
+  "title": "Keep host hook code separate from writable data",
+  "change": "Top-level pre_deploy scripts and Python module hooks require read-write bind sources under ./data; otherwise move the hook into a code subdirectory. Hook code under data is still refused read-write. Git hook paths and their checkout ancestors must have no untracked or ignored files, regardless of mount history. Review and move those files out of repo/ before retrying. Host commands set PYTHONSAFEPATH=1 and PYTHONDONTWRITEBYTECODE=1; install Python hook packages in the interpreter environment.",
+  "verify": "Run check for the project, then retry its deploy. Use the reported git clean -ndx command as deploy to review leftovers before removing any files.",
+  "files": ["manifest.yml", "compose.yml"],
+  "superseded_by": null,
+  "refs": []
+}

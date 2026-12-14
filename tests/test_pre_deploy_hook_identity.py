@@ -24,7 +24,8 @@ DEPLOY = pwd.struct_passwd(("deploy", "x", 1500, 1500, "", "/home/deploy",
                             "/opt/boxmunge/bin/boxmunge-shell"))
 ROOT_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "USER": "root",
             "SUDO_USER": "supervisor", "LD_PRELOAD": "/tmp/x.so", "PYTHONPATH": "/tmp",
-            "BASH_ENV": "/tmp/x", "LANG": "C.UTF-8", "TERM": "xterm"}
+            "BASH_ENV": "/tmp/x", "LANG": "C.UTF-8", "TERM": "xterm",
+            "PYTHONSAFEPATH": "", "PYTHONDONTWRITEBYTECODE": ""}
 MANIFEST = {"deploy": {"pre_deploy": "boxmunge-scripts/pre-deploy.sh --flag"}}
 
 
@@ -65,7 +66,8 @@ def test_root_gives_the_hook_deploys_shell_environment(paths: BoxPaths) -> None:
     _, run = _spawn_as_root(paths)
     assert run.call_args.kwargs["env"] == {
         "LANG": "C.UTF-8", "TERM": "xterm", "PATH": SHELL_PATH, "HOME": "/home/deploy",
-        "USER": "deploy", "LOGNAME": "deploy", "SHELL": "/opt/boxmunge/bin/boxmunge-shell"}
+        "USER": "deploy", "LOGNAME": "deploy", "SHELL": "/opt/boxmunge/bin/boxmunge-shell",
+        "PYTHONSAFEPATH": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def test_root_without_a_deploy_user_refuses_to_run_the_hook(paths: BoxPaths, capsys) -> None:
@@ -90,6 +92,7 @@ def test_deploy_runs_the_hook_as_itself_in_its_shell_environment(paths: BoxPaths
     seen = dict(line.split("=", 1) for line in (project_dir / "env").read_text().splitlines()
                 if "=" in line)
     assert seen["HOME"] == pwd.getpwuid(os.getuid()).pw_dir
+    assert seen["PYTHONSAFEPATH"] == seen["PYTHONDONTWRITEBYTECODE"] == "1"
     for name in ("LD_PRELOAD", "PYTHONPATH", "BASH_ENV", "SUDO_USER"):
         assert name not in seen
 
