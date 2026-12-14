@@ -2592,6 +2592,25 @@ Containers are stopped via `docker compose stop`, so state is preserved on disk 
 - Platform upgrades keep it paused: the maintenance page stays in place and the containers stay stopped
 - A Docker restart or reboot keeps it stopped: pause sets each container's restart policy to `no` (saving the original), and `resume` restores the originals before starting the containers
 
+Platform stops omit Compose `pre_stop` and `post_start` hooks. This applies to pause,
+quarantine, critical health stops, restore, unstage, staging-slot cleanup, project deletion
+and self-test teardown. A private overlay resets both hook lists for services named by the
+existing containers' Compose labels, limited to services the current Compose files define.
+Containers whose service was removed are stopped directly and retained, unless a teardown
+requests `--remove-orphans`, in which case Compose removes them.
+Put required shutdown work in the container's normal signal handling.
+
+If container discovery, overlay preparation or Compose fails, boxmunge attempts a direct
+Docker stop of every project container, and removal for a teardown. It still reports the
+operation as incomplete. Repair the reported cause and retry the command; use the
+`docker ps -a --filter label=com.docker.compose.project=<project>` command in the error to
+check remaining containers, and check the project's networks and volumes. Self-test keeps
+its project files when teardown fails so the next run can retry.
+Restore refuses to write data after an incomplete stop and still attempts to return the
+project to its previous running or stopped state. When a critical health teardown reports
+an error but no containers remain running, the monitor keeps the project stopped for
+`recover` and records the incomplete teardown in its failure reason.
+
 The pause is recorded first, so automation leaves the project alone from the start, but it is only
 marked complete once the maintenance page is live, the containers are stopped and their restart
 policies are held. If a step fails (Caddy cannot reload, `docker compose stop` errors), `pause`
@@ -3249,7 +3268,7 @@ Everything else warns:
 ### User-namespace remapping
 
 Docker user-namespace remapping is required from 0.13.0. Upgrade an existing box to
-0.12.9 first; its upgrade shim migrates Docker automatically during the upgrade to
+0.12.10 first; its upgrade shim migrates Docker automatically during the upgrade to
 0.13.0, after the upgrade preflight and before the stash and release swap. Each site is
 unavailable for roughly one to two minutes while Docker switches storage (about 70-80 s
 on a test box), on top of the usual restart. Visitors may first get an empty 502,
@@ -3271,14 +3290,14 @@ finishes or rolls back the upgrade within minutes. If the upgrade instead prints
 `sudo systemctl restart boxmunge-health.timer` as the remedy, run it, then wait for
 the health timer to finish recovery.
 
-A platform rollback from 0.13 to 0.12.9 on a box with the UI enabled stops the UI
-and plugins. Their config and data are kept. 0.12.9 may print `REFUSED` lines for
+A platform rollback from 0.13 to 0.12.10 on a box with the UI enabled stops the UI
+and plugins. Their config and data are kept. 0.12.10 may print `REFUSED` lines for
 plugin projects; that is expected.
 
 Plugins, the UI and app keys need a remapped box. New plugin installations, UI setup
 and app-key provisioning or rotation wait until the migration is committed. During
 the 48-hour soak the refusal names the automatic commit time; existing runtime
-services keep working. The migration that 0.12.9 runs, and its rollback, refuse while
+services keep working. The migration that 0.12.10 runs, and its rollback, refuse while
 any plugin, UI state or app key exists (the empty `config/ui-state` directory every
 0.13 install makes does not count, so a box back on 0.12 after a failed 0.13 probation
 can still roll back); remove plugins with `plugin remove`, app keys with
@@ -3317,7 +3336,7 @@ daemon (remapped, `overlay2` storage, data root ending in `/S.S`).
   and its ranges, writes `daemon.json` before Docker first starts, records S, and journals the
   migration as committed, so there is nothing to migrate. Before it changes anything, it refuses a
   host whose Docker already has containers or volumes, and a `daemon.json` it did not write.
-- **Not migrated:** upgrade through the 0.12.9 bridge before using 0.13.0; the upgrade migrates it.
+- **Not migrated:** upgrade through the 0.12.10 bridge before using 0.13.0; the upgrade migrates it.
   New plugin, UI and app-key setup refuses until remapping is recorded and committed.
 - **A source cannot be read** (for example a `daemon.json` only root can read) on a box where neither
   the record nor `daemon.json` names `boxmunge-remap`: a warning naming the file. Deploys go on under
@@ -3480,9 +3499,12 @@ timers' commands after a reboot. Every step is journalled in the root-only
 `/opt/boxmunge/upgrade-root/userns-migration.json`. After any failure, kill or power cut, run the
 same command again to resume, or `userns-rollback` to put the box back. `docker-userns` reports a
 running migration as a warning and one stopped part-way as an error naming the command that finishes
-it; a deliberate upgrade to 0.13.0 or later can resume a forward migration before swapping
-the release. Other platform upgrades wait until it is finished. The rollback works from what the remapped daemon
-holds now, so projects, volumes and images created during the soak go back too; it refuses while
+it. An upgrade refuses until the supervisor recovers an interrupted migration with
+`userns-migrate` (to resume) or `userns-rollback`; an interrupted rollback must be finished
+with `userns-rollback`. Then re-run the upgrade. Rollback restores data from what the remapped
+daemon holds now, including volumes and images created during the soak. Restart targets come
+from the journal's pre-migration inventory; projects deployed later are reported as not started,
+with their redeploy commands. A missing forward inventory is refused. Rollback refuses while
 `daemon.json` differs from the one the migration wrote (put your change into the original as well,
 or put the migration's file back), and gives the original back with its mode.
 
@@ -3504,7 +3526,7 @@ After a clean 48-hour soak, the hourly `boxmunge-userns-commit.timer` runs
 (`upgrade-root/userns-soak.json`), requires a fresh complete health report and no recent errors,
 and waits while probation, an interrupted upgrade, running jobs or another lock holder is present.
 It also needs 48 hours of continuous coverage by that ledger: the ledger starts at the first
-health tick after the migration (on a box migrated by 0.12.9, the first tick under 0.13), and any
+health tick after the migration (on a box migrated by 0.12.10, the first tick under 0.13), and any
 silence of over an hour (the box powered off, the health timer stopped, the clock moved) starts
 the 48 hours again. A stale record, a short coverage window or a failed check prevents commit,
 names the reason in health, and alerts at most once a day. To commit sooner, check `health`, then
@@ -3518,7 +3540,7 @@ while the remapped daemon is not on the old daemon's containerd beside its names
 no rollback once it has begun (a commit stopped part-way is finished by running it again; no upgrade
 runs meanwhile). An applied migration not committed after seven days is a daily warning. While the
 box is remapped, `force-target` refuses releases before 0.11.0. A platform probation
-rollback to 0.12.9 keeps Docker remapped and keeps the migration's start time; automatic commit
+rollback to 0.12.10 keeps Docker remapped and keeps the migration's start time; automatic commit
 then needs 48 hours of continuous health coverage after 0.13 is back. Docker 29
 containerd-store migrations use overlay2; build workers re-pull their image (about 250 MB).
 
@@ -4138,7 +4160,7 @@ self-test
 
 ## Upgrading the Platform
 
-An upgrade from the 0.12.9 bridge to 0.13.0 or later first migrates Docker to user-namespace
+An upgrade from the 0.12.10 bridge to 0.13.0 or later first migrates Docker to user-namespace
 remapping, unless the box is already remapped. `upgrade-howto --version X.Y.Z` and
 `upgrade-check --version X.Y.Z` show the required preparation, space need and backup state.
 Run `upgrade --target X.Y.Z` with a terminal for the no-off-site-backup acknowledgement,
@@ -4278,11 +4300,13 @@ back). To install such a version deliberately, an operator runs the shim directl
 as `supervisor`:
 
 ```bash
-sudo /opt/boxmunge/bin/boxmunge-upgrade force-target 0.11.1   # ignore blocklist and floor
+sudo /opt/boxmunge/bin/boxmunge-upgrade force-target 0.11.1   # override the blocklist and forward-only check
 sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist 0.11.1  # forget a failed version
 ```
 
-Neither is available from the deploy shell or MCP. `force-target` cannot go below the first
+Neither is available from the deploy shell or MCP. The target release's own upgrade
+floor still applies to `force-target`; upgrade to the bridge it names first.
+`force-target` cannot go below the first
 release after 0.10.1: older bundles have no hash-pinned `requirements-mcp.txt`, which every
 install needs. It refuses them before downloading anything, without blocklisting.
 

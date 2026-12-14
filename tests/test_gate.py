@@ -118,6 +118,18 @@ def test_caddy_strips_incoming_proof_cookies_and_login_queries():
     assert TOKEN in config
 
 
+def test_auth_root_guidance_starts_login_at_the_dashboard(gate):
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN, {})
+    assert 'respond "Open your dashboard to sign in." 404' in config
+    assert 'Open /login' not in config
+    status, response, body = gate.handle("GET", "/", headers(), b"")
+    assert status == 404
+    assert b"Open your dashboard to sign in." in body
+    assert b"/login" not in body
+    assert "Location" not in response and "Set-Cookie" not in response
+    assert not gate.calls
+
+
 def test_image_has_no_dependencies_and_compose_is_confined():
     from pathlib import Path
     import yaml

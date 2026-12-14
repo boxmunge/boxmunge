@@ -50,6 +50,8 @@ if TYPE_CHECKING:
 _READ_AS_ROOT = "a file boxmunge reads when it restarts the project as root"
 _PRE_DEPLOY = ("code the deploy.pre_deploy command runs, which deploy runs on the host on "
                "every deploy")
+_TOP_LEVEL = ("top-level code the deploy.pre_deploy command may load on the host; "
+              "keep writable data under ./data or move the hook into a code subdirectory")
 _COMMIT_SCRIPTS = ("the commit's scripts, which every checkout installs as "
                    "boxmunge-scripts/ for deploy to run")
 
@@ -145,12 +147,23 @@ def pre_deploy_files(hook: str | None, base_dir: Path,
     bare program is looked up on PATH. Under data/, the box-owned entry a
     container writes, an argument counts only as an existing file: a
     directory argument there (`./seed.sh data`) is input, not code. The
-    project directory itself is never one. Raises ValueError when shlex
-    cannot split the command."""
+    project directory itself represents all its entries except data/ when
+    the program or first file is at top level, or Python runs a module.
+    Raises ValueError when shlex cannot split the command."""
     if not hook:
         return []
     dirs = tuple(dict.fromkeys((base_dir, project_dir or base_dir)))
-    rels: list[str] = []
+    words = [part for word in shlex.split(hook) for part in _SHELL_BREAKS.split(word) if part]
+    modules: list[str] = []
+    for i, word in enumerate(words):
+        if not re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", os.path.basename(word)):
+            continue
+        for j in range(i + 1, len(words)):
+            option = re.fullmatch(r"-[bBdEhiIOPqRsSuvV]*m(.*)", words[j])
+            if option:
+                name = option[1] or (words[j + 1] if j + 1 < len(words) else "")
+                modules.append(name.split(".", 1)[0])
+    rels: list[str] = [".", *(name for name in modules if name)] if modules else []
     beside_file = False
     for program, word in _hook_words(hook):
         if os.path.isabs(word):
@@ -169,8 +182,8 @@ def pre_deploy_files(hook: str | None, base_dir: Path,
             first_file = not program and kind is not True and not beside_file
             beside_file = beside_file or first_file
             parent = os.path.dirname(rel)
-            if (program or first_file) and parent and not _under_data(parent):
-                rels.append(parent)
+            if (program or first_file) and not _under_data(parent):
+                rels.append(parent or ".")
     return [base_dir / rel for rel in dict.fromkeys(rels)]
 
 
@@ -250,7 +263,8 @@ def _protected(base_dir: Path, project_dir: Path, read_files: Iterable[Path],
                for e, why in CONTROL_ENTRIES.items()]
     entries += [(base_dir / e, prot) for e, prot in target_entries(target).items()]
     for path, prot in (entries + [(p, Protected(_READ_AS_ROOT, False)) for p in read_files]
-                       + [(p, Protected(_PRE_DEPLOY, True, True)) for p in run_files]):
+                       + [(p, Protected(_TOP_LEVEL if p == base_dir else _PRE_DEPLOY,
+                                        True, True)) for p in run_files]):
         for rel in _project_rels(str(path), base_dir, project_dir):
             protected.setdefault(rel, prot)
     return protected
@@ -258,7 +272,8 @@ def _protected(base_dir: Path, project_dir: Path, read_files: Iterable[Path],
 
 def _own_file_hits(rels: set[str], protected: dict[str, Protected]) -> list[str]:
     return sorted(p for p in protected for rel in rels
-                  if _within(p, rel) or _within(rel, p))
+                  if (_within(p, rel) or _within(rel, p))
+                  and not (p == "." and protected[p].why == _TOP_LEVEL and _under_data(rel)))
 
 
 def _named(hits: list[str]) -> str:

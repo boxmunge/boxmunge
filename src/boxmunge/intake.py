@@ -151,7 +151,7 @@ def validate_release_tree(
         raise IntakeError(str(e)) from e
 
     errors, warnings = validate_manifest(
-        written, project_name, lenient_values=lenient_values)
+        written, project_name, lenient_values=lenient_values, tolerated=tolerated)
     if errors:
         detail = "\n".join(f"  {err}" for err in errors)
         raise IntakeError(f"Manifest validation failed:\n{detail}")

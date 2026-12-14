@@ -31,6 +31,7 @@ def test_only_locale_terminal_ssh_proxy_and_tz_variables_survive() -> None:
         "SSH_CONNECTION": "192.0.2.1 5 192.0.2.2 922", "SSH_ORIGINAL_COMMAND": "status",
         "PATH": SHELL_PATH, "HOME": account.pw_dir, "USER": account.pw_name,
         "LOGNAME": account.pw_name, "SHELL": account.pw_shell,
+        "PYTHONSAFEPATH": "1", "PYTHONDONTWRITEBYTECODE": "1",
     }
 
 

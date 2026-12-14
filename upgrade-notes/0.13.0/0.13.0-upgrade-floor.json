@@ -1,0 +1,12 @@
+{
+  "id": "0.13.0-upgrade-floor",
+  "scope": "box",
+  "when": "before",
+  "kind": "fact",
+  "title": "Install the 0.12.10 bridge before targeting 0.13",
+  "change": "Don't force-target 0.13 from below the floor, even if the old shim suggests it: the release's own floor still refuses it, and a failed dry run blocklists the target. If you did and it was blocklisted, run sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist 0.13.0 (use the exact target version for a release candidate), upgrade to 0.12.10, then retry.",
+  "verify": "Run version and confirm 0.12.10 or later, then upgrade-check --version 0.13.0 before retrying upgrade --target 0.13.0.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

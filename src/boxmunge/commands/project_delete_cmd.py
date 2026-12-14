@@ -26,7 +26,8 @@ from boxmunge.built_images import remove_built_images
 from boxmunge import docker_containers
 from boxmunge.data_helper import container_owned_dirs, empty_under
 from boxmunge.deploy_dirs import fix_command
-from boxmunge.docker import DockerError, caddy_reload, compose_down
+from boxmunge.docker import DockerError, caddy_reload
+from boxmunge.compose_stop import compose_down
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import migration_refusal
 from boxmunge.log import log_error, log_operation, log_warning

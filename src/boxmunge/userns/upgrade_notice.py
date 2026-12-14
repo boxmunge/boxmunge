@@ -16,8 +16,8 @@ from boxmunge.userns.marker import SHIM, migration_in_progress
 from boxmunge.userns.offset import RemapError, recorded_offset
 
 FIRST_REMAP_REQUIRED = "0.13.0"
-OUTAGE = ("Sites will be unreachable (connections refused) for about the printed downtime "
-          "window per site, usually 2-3 minutes.")
+OUTAGE = ("Sites will be unreachable for the estimated downtime that the migration's check "
+          "prints for this box.")
 
 
 @dataclass(frozen=True)

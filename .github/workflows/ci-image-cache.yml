@@ -1,0 +1,59 @@
+name: CI image cache
+
+# Populate branch-visible caches without repeating the test suite on merges.
+# This workflow never executes PR code or exposes credentials to PR events.
+on:
+  push:
+    branches: [main, 'feat/**', 'release/**']
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-image-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI_IMAGE_MIRROR: /home/runner/ci-image-mirror
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The cache key of the image list
+        id: key
+        run: |
+          key=$(python3 scripts/ci-images.py key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "prefix=${key%-*}-" >> "$GITHUB_OUTPUT"
+      - name: Restore shared registry storage
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CI_IMAGE_MIRROR }}/storage
+            ${{ env.CI_IMAGE_MIRROR }}/digests.json
+          key: ${{ steps.key.outputs.key }}
+          restore-keys: |
+            ${{ steps.key.outputs.prefix }}
+            ci-images-
+      - name: Refresh and verify the mirror
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          # Manual dispatch remains usable without exposing credentials.
+          DOCKERHUB_USERNAME: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && secrets.DOCKERHUB_USERNAME || '' }}
+          DOCKERHUB_TOKEN: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && secrets.DOCKERHUB_TOKEN || '' }}
+        run: bash scripts/ci-image-cache.sh refresh
+      - name: Save the shared branch cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CI_IMAGE_MIRROR }}/storage
+            ${{ env.CI_IMAGE_MIRROR }}/digests.json
+          key: ${{ steps.key.outputs.key }}
