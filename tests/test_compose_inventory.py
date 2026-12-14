@@ -3,7 +3,6 @@
 project; check-all, health and the console ask it once per tick."""
 from __future__ import annotations
 
-import json
 import subprocess
 
 import pytest
@@ -57,23 +56,15 @@ def test_one_docker_ps_of_running_containers(monkeypatch, project, scope) -> Non
 
     def run(cmd, **kw):
         seen.append((cmd, kw["timeout"]))
-        if cmd[:2] == ["docker", "ps"]:
-            out = _rows(("id1", "app", "web", "False"))
-        elif cmd[:3] == ["docker", "container", "inspect"]:
-            labels = dict(zip(compose_inventory._LABELS,
-                              ["app", "web", "False", "abc", "1", "/opt/projects/app"],
-                              strict=True))
-            out = json.dumps([{"Name": "/app-web-1", "Image": "sha256:abc",
-                               "Config": {"Labels": labels}}])
-        else:
-            out = json.dumps([{"Id": "sha256:abc", "Config": {"Labels": {}}}])
+        out = _rows(("app-web-1", "app", "web", "False"))
         return subprocess.CompletedProcess(cmd, 0, out, "")
 
     monkeypatch.setattr(subprocess, "run", run)
     inv = REAL_INVENTORY(project, timeout=7)
-    assert seen == [(["docker", "ps", *scope, "--format", FORMAT], 7),
-                    (["docker", "container", "inspect", "id1"], 7),
-                    (["docker", "image", "inspect", "sha256:abc"], 7)]
+    assert seen == [(["docker", "ps", *scope, "--format", FORMAT], 7)]
+    assert "{{.Names}}" in FORMAT
+    for label in compose_inventory._LABELS:
+        assert f'{{{{.Label "{label}"}}}}' in FORMAT
     assert "-a" not in seen[0][0]   # running containers only, as State.Running
     assert inv.services("app") == {"web": ["app-web-1"]}
 
@@ -98,37 +89,22 @@ def test_project_and_service_labels_alone_do_not_establish_membership():
     assert parse("plain\tapp\t\t\t\t\t\n").services("app") == {}
 
 
-@pytest.mark.parametrize("reserved", [True, False])
-def test_running_inventory_checks_image_labels_and_keeps_other_projects_readable(
-        monkeypatch, reserved):
+def test_running_inventory_uses_creation_metadata_from_one_listing(monkeypatch):
     seen = []
-    docs = [{"Name": f"/{project}-web-1", "Image": f"sha256:{project}",
-             "Config": {"Labels": dict(zip(compose_inventory._LABELS,
-                 [project, "web", "False", "abc", "1", f"/opt/projects/{project}"], strict=True))}}
-            for project in ("app", "other")]
 
     def run(cmd, **kw):
         seen.append(cmd)
-        if cmd[1] == "ps":
-            out = _rows(*[(f"id-{project}", project, "web", "False")
-                          for project in ("app", "other")])
-        elif cmd[1] == "container":
-            out = json.dumps(docs)
-        else:
-            out = json.dumps([{"Id": "sha256:other", "Config": {"Labels": {}}},
-                              {"Id": "sha256:app", "Config": {"Labels":
-                                  {"com.docker.compose.config-hash": "abc"} if reserved else {}}}])
+        assert cmd[:2] == ["docker", "ps"]
+        out = (_rows(("app-web-1", "app", "web", "False"),
+                     ("other-web-1", "other", "web", "False"))
+               + "plain\tapp\tweb\t\t\t\t\n")
         return subprocess.CompletedProcess(cmd, 0, out, "")
 
     monkeypatch.setattr(subprocess, "run", run)
     inv = REAL_INVENTORY()
     assert inv.services("other") == {"web": ["other-web-1"]}
-    if reserved:
-        with pytest.raises(DockerError, match="Remove these labels"):
-            inv.services("app")
-    else:
-        assert inv.services("app") == {"web": ["app-web-1"]}
-    assert len(seen) == 3
+    assert inv.services("app") == {"web": ["app-web-1"]}
+    assert len(seen) == 1
 
 
 def test_empty_inventory_does_not_inspect(monkeypatch):

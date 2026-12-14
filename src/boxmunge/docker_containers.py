@@ -193,11 +193,10 @@ def _compose_docs(ids: list[str], *, project_name: str | None = None,
 
 
 def _project_docs(project_name: str) -> list[dict[str, Any]]:
+    """Container metadata remains usable when its image has left the store,
+    so starts can check the containers and recreate them from a current image."""
     docs = _container_docs(project_name)
     images = _local_images(docs)
-    missing = [doc for doc in docs if doc["Image"] not in images]
-    if missing:
-        raise _image_gone(project_name, missing)
     for image_id, image in images.items():
         refuse_image_labels(image, image_id)
     return docs

@@ -163,10 +163,10 @@ def test_an_image_inspect_failure_other_than_a_missing_image_raises(daemon, monk
             return MagicMock(returncode=1, stdout="", stderr="Cannot connect to the daemon\n")
         return real(cmd, capture=capture, check=check, **kwargs)
     monkeypatch.setattr(docker_containers, "_run", run)
-    with pytest.raises(DockerError, match="Cannot connect"):
-        project_containers("demo")
-    with pytest.raises(DockerError, match="Cannot connect"):
-        running_without_image("demo")
+    for reader in (project_containers, running_without_image, start_states,
+                   *container_readers, writable_binds_held):
+        with pytest.raises(DockerError, match="Cannot connect"):
+            reader("demo")
 
 
 @pytest.mark.parametrize("answer", [(1, "[]", ""), (0, "", ""), (0, "[]", ""),
@@ -184,10 +184,10 @@ def test_an_image_counts_as_gone_only_when_docker_says_so(daemon, monkeypatch, a
             return MagicMock(returncode=rc, stdout=out, stderr=err)
         return real(cmd, capture=capture, check=check, **kwargs)
     monkeypatch.setattr(docker_containers, "_run", run)
-    with pytest.raises(DockerError):
-        running_without_image("demo")
-    with pytest.raises(DockerError):
-        project_containers("demo")
+    for reader in (project_containers, running_without_image, start_states,
+                   *container_readers, writable_binds_held):
+        with pytest.raises(DockerError):
+            reader("demo")
 
 
 @pytest.mark.parametrize("image", [None, "", "nginx:1.27"], ids=["absent", "empty", "a name"])
@@ -467,11 +467,21 @@ def test_live_oneoffs_have_no_container_number_and_still_hold_their_mounts(daemo
         docker_containers.HeldBind("web", "demo-web-run-1", "/p/tools")]
 
 
-@pytest.mark.parametrize("reader", [start_states, *container_readers])
-def test_container_reads_refuse_when_image_labels_cannot_be_checked(daemon, reader):
-    daemon["containers"] = [_gone("demo-web-1", "web")]
-    with pytest.raises(DockerError, match=r"image labels cannot be checked.*docker rm -f demo-web-1"):
-        reader("demo")
+def test_container_metadata_remains_readable_when_its_image_is_gone(daemon):
+    doc = _gone("demo-web-1", "web")
+    doc["State"].update(Status="running", StartedAt="2026-10-01T12:00:00Z")
+    doc["Config"]["User"] = "1000:1000"
+    mount = _bind("/p/data")
+    doc["Mounts"] = [mount]
+    daemon["containers"] = [doc]
+    bind_sources, mounts, users = container_readers
+    assert start_states("demo")["demo-web-1"].service == "web"
+    assert bind_sources("demo") == [("/p/data", True)]
+    assert mounts("demo") == [("demo-web-1", "web", mount)]
+    assert users("demo") == {"web": "1000:1000"}
+    assert writable_binds_held("demo") == [
+        docker_containers.HeldBind("web", "demo-web-1", "/p/data")]
+    assert running_without_image("demo") == {"web": ["demo-web-1"]}
 
 
 @pytest.mark.parametrize("labels", [["unreadable"], "unreadable"])

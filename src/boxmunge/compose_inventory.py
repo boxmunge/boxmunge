@@ -1,24 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Running Compose services, with container and image label checks.
+"""Running Compose services, identified by Compose's creation labels.
 
-One listing, one batched container inspect and one batched image inspect serve
-an entire tick. Images must leave container creation labels to Compose.
+One listing serves an entire tick. Image labels are checked at deploy,
+start and supply-chain pull; probes clear their own membership labels.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from boxmunge import docker_containers
-from boxmunge.compose_labels import IDENTITY_LABELS, has_identity, refuse_image_labels
+from boxmunge.compose_labels import IDENTITY_LABELS, has_identity
 from boxmunge.docker import (
     COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL, compose_project_filter,
 )
 from boxmunge.docker_run import DEFAULT_TIMEOUT, DockerError, run as _run
 
 _LABELS = IDENTITY_LABELS
-# Inspect by container ID; a container name may be reused after the listing.
-FORMAT = "\t".join(["{{.ID}}", *(f'{{{{.Label "{label}"}}}}' for label in _LABELS)])
+FORMAT = "\t".join(["{{.Names}}", *(f'{{{{.Label "{label}"}}}}' for label in _LABELS)])
 
 
 @dataclass(frozen=True)
@@ -53,25 +51,7 @@ def running_inventory(project: str | None = None, *,
     scope = (compose_project_filter(project) if project is not None
              else ["--filter", f"label={COMPOSE_PROJECT_LABEL}"])
     listed = _run(["docker", "ps", *scope, "--format", FORMAT], capture=True, timeout=timeout)
-    rows = parse(listed.stdout)
-    ids = [name for services in rows.by_project.values() for names in services.values()
-           for name in names]
-    docs = docker_containers._compose_docs(ids, project_name=project, timeout=timeout)
-    images = docker_containers._local_images(docs, timeout=timeout)
-    checked = parse("\n".join("\t".join([
-        docker_containers._name(doc),
-        *(doc["Config"]["Labels"].get(label, "") for label in _LABELS)]) for doc in docs))
-    unreadable = dict(rows.unreadable)
-    unreadable.update(checked.unreadable)
-    for doc in docs:
-        project_name = doc["Config"]["Labels"][COMPOSE_PROJECT_LABEL]
-        try:
-            if doc["Image"] not in images:
-                raise docker_containers._image_gone(project_name, [doc])
-            refuse_image_labels(images[doc["Image"]], doc["Image"])
-        except DockerError as e:
-            unreadable[project_name] = str(e)
-    return RunningInventory(checked.by_project, unreadable)
+    return parse(listed.stdout)
 
 
 def parse(stdout: str) -> RunningInventory:
