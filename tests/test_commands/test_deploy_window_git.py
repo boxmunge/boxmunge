@@ -128,7 +128,8 @@ def test_git_deploy_refuses_files_left_in_a_formerly_writable_dir(
     assert load_txn(paths, "myapp") is None
     err = capsys.readouterr().err
     assert "repo/lib/json.py" in err
-    assert f"git -C {pdir / 'repo'} clean -fdx -- ':(literal)lib'" in err
+    assert f"git -C {pdir / 'repo'} clean -ndx -- ':(literal)lib'" in err
+    assert "-fdx" not in err
     assert "move them out of repo/" in err and "as the deploy user" in err
     assert (pdir / "repo/lib/json.py").exists()  # never deleted
     (pdir / "repo/lib/json.py").unlink()  # the operator reviewed and removed it
@@ -195,7 +196,8 @@ def test_git_leftover_refusal_quotes_a_directory_with_a_space(
     hook.assert_not_called()
     err = capsys.readouterr().err
     assert "repo/my data/user-upload.jpg" in err
-    assert "clean -fdx -- ':(literal)my data'" in err
+    assert "clean -ndx -- ':(literal)my data'" in err
+    assert "-fdx" not in err
     assert "move them out of repo/" in err
 
 

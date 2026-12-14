@@ -169,8 +169,6 @@ def leftover_refusal(what: str, command: str, repo: Path, leftovers: list[str],
     more = f" and {len(leftovers) - _SHOWN} more" if len(leftovers) > _SHOWN else ""
     shown = ", ".join(f"repo/{f}" for f in leftovers[:_SHOWN]) + more
     review = f"`{git} -ndx -- {spec}` lists the untracked and ignored files."
-    if "." not in dirs:
-        review += f" It lists what `{git} -fdx -- {spec}` would remove."
     return (f"{what} would run its pre_deploy hook with files its commit does not have "
             f"in checked repo/ paths: {shown}. Hook code paths and their ancestors are "
             f"checked regardless of earlier mounts. A checkout keeps untracked and "
