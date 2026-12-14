@@ -48,19 +48,19 @@ operator must explicitly pin that publisher during `plugin install`. The
 platform supplies a read-only root filesystem, mapped UID, private API socket
 and private ingress network. It grants no app or Docker connection or secrets.
 The published starter requests only `observe: all`, with no operate confirmation.
-Grant operations on a chosen project deliberately over SSH:
+Grant operations on a chosen project deliberately, as root over SSH:
 
 ```sh
-sudo boxmunge-server plugin grants dashboard --operate PROJECT --observe all
+sudo boxmunge-server plugin access add dashboard --project PROJECT --level operate
 ```
 
-Replace `PROJECT` with the chosen project name. The command replaces the grant,
-so include every project that should retain operate. For a manual first install,
-`plugin install ... --operate PROJECT --observe all` supplies the existing
-install-time override and asks for operate confirmation. `ui enable` has no
-`--operate` flag. Starter updates through `ui enable` never change the grant.
-Updates preserve installed grants, including those from earlier release
-candidates. Use a project list in a custom plugin to narrow observe scope.
+Replace `PROJECT` with the chosen project name, and use `--level manage` for
+platform actions (pause, backup, deploy, rollback, restore). Each command adds one
+project's entry; `plugin access show dashboard` lists what applies and why, and
+`plugin access remove dashboard --project PROJECT` takes an entry away. A
+project's own manifest can allow the plugin instead (`plugins: allow:
+{dashboard: operate}`). Starter updates through `ui enable` never change access.
+Use a project list in a custom plugin to narrow observe scope.
 
 The local build is only a build check. To distribute it, publish an explicit
 `X.Y.Z` registry tag, resolve and keylessly sign that exact image digest, and

@@ -103,7 +103,7 @@ panels. Use Edit layout to save, duplicate, download or revert layouts; see the
 The starter's `/api/approval` allowlist does not include security or
 supply-chain reads. Those views need a custom bounded adapter that prepares the
 exact apid approval and forwards its ID. Root flags alone do not make the
-starter's CVE route work. Installed job streams also currently fail the
+starter's CVE route work. Until then, read them over SSH: `boxmunge security PROJECT` for CVE findings, and the `supply-chain` views for supply-chain state, in the deploy shell or as root. Installed job streams also currently fail the
 `job.events` check; poll `job.get` for final status. See the [API
 limitations](../PLUGIN_API.md#live-event-streams).
 

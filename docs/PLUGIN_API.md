@@ -1153,7 +1153,7 @@ sensitive action reads. The starter's `/api/security?project=…` route cannot
 carry a sensitive-read approval and is refused on installed apid. Its
 `/api/approval` route also refuses security/supply-chain read action names, so
 the starter cannot prepare these read approvals. A custom adapter must add
-bounded routes for this flow.
+bounded routes for this flow. Until then, read them over SSH: `boxmunge security PROJECT` for CVE findings, and the `supply-chain` views for supply-chain state, in the deploy shell or as root.
 
 The four security endpoints require the root security flag and a passkey per
 use. The two log views accept `limit` (1–200, default 50) and opaque `cursor`;
