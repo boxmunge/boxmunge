@@ -2,6 +2,7 @@
 """SSH theme package commands."""
 
 from contextlib import contextmanager
+import sys
 
 from boxmunge.api import appearance, root_state
 from boxmunge.commands.confirm import confirm
@@ -27,14 +28,21 @@ def run_theme(args, paths):
         package = validate_package(parsed.positional[0])
         print(WARNING)
         if not parsed.has("--yes") and not confirm("ui theme install"):
-            return
+            raise SystemExit(1)
         theme_store.install(paths, package)
         print(
             f"Installed theme {package.metadata['id']} {package.metadata['version']}."
         )
     elif command == "list":
         parse_args("ui", args[1:])
-        records = theme_store.listing(paths)
+        try:
+            records = theme_store.listing(paths)
+        except PermissionError as exc:
+            print("Cannot list the root-held theme store with this account. "
+                  "Deploy can list readable installed packages but cannot repair store permissions. "
+                  "Run sudo boxmunge-server ui theme list to inspect all installed themes.",
+                  file=sys.stderr)
+            raise SystemExit(1) from exc
         print(
             "\n".join(
                 (

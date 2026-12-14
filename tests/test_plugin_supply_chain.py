@@ -43,7 +43,7 @@ def scanner(monkeypatch):
         calls.append(ref)
         return ScanResult(ref, (), NOW, 'db')
     monkeypatch.setattr(core, 'scan_image', scan)
-    monkeypatch.setattr('boxmunge.commands.quarantine_gate.refresh_db', lambda: None)
+    monkeypatch.setattr('boxmunge.commands.quarantine_gate.refresh_db', lambda **kw: None)
     monkeypatch.setattr('boxmunge.cve.exploited.load_exploited',
                         lambda *a, **kw: ExploitedIndex({}, {}))
     return calls
@@ -241,3 +241,193 @@ def test_stale_clear_scan_is_visible_in_health(paths, source_plugin, scanner, mo
     write_scan_state(paths.project_scan_state('dashboard'), decisions=(), scanned_at=NOW - timedelta(days=4))
     monkeypatch.setattr(plugin_scan, 'installed', lambda _: source_plugin.read())
     assert 'stale' in plugin_scan.check_plugin_scan(paths).detail
+
+
+@pytest.mark.parametrize('admission', [False, True])
+def test_plugin_never_reads_planted_project_suppression(paths, source_plugin, scanner, monkeypatch, admission):
+    from datetime import timedelta
+    from boxmunge.cve import suppressions
+    from boxmunge.commands.security_scan_core import scan_one_project
+    from boxmunge.plugin_redeploy import scan_gate
+    exploited(monkeypatch)
+    monkeypatch.setattr('boxmunge.docker_containers.project_containers', lambda _: [])
+    planted = paths.project_dir('dashboard') / 'security/suppressions.yml'
+    planted.parent.mkdir(parents=True)
+    planted.write_text(f'suppressions:\n  - cve: {CVE}\n'
+                       f'    until: {(NOW + timedelta(days=30)).date()}\n'
+                       f'    added: {NOW.date()}\n    reason: accepted\n    reviewed_by: operator\n')
+    read = suppressions.read_text_nofollow_or_none
+    def trusted_only(path):
+        assert path != planted, 'plugin scans must never read project suppressions'
+        return read(path)
+    monkeypatch.setattr(suppressions, 'read_text_nofollow_or_none', trusted_only)
+    if admission:
+        with pytest.raises(RuntimeError, match=CVE):
+            scan_gate(paths, 'dashboard', NEW)
+    else:
+        alerts = []
+        scan = scan_one_project(paths, 'dashboard', kev=kev(), alerts=alerts)
+        assert scan.complete and alerts and CVE in alerts[0].body
+        assert all(f.disposition.value == 'still_running_at_risk'
+                   for d in scan.decisions for f in d.findings)
+
+
+def test_plugin_scan_loads_host_suppressions(paths, source_plugin, scanner, monkeypatch):
+    from boxmunge.cve import suppressions
+    from boxmunge.plugin_redeploy import scan_gate
+    calls = []
+    load = suppressions.load_suppressions
+    def record(path, **kwargs):
+        calls.append((path, kwargs))
+        return load(path, **kwargs)
+    monkeypatch.setattr(suppressions, 'load_suppressions', record)
+    monkeypatch.setattr('boxmunge.commands.security_scan_inputs.load_suppressions', record)
+    scan_gate(paths, 'dashboard', NEW)
+    assert calls == [(paths.host_suppressions, {'scope': 'host'})]
+
+
+@pytest.mark.parametrize('failure', ['image', 'refresh', 'scanner'])
+def test_restore_previous_on_incomplete_scan_alerts(runner, source_plugin, scanner, monkeypatch, failure):
+    from boxmunge import plugin_redeploy as rd
+    from boxmunge.commands import quarantine_gate as gate, security_scan_core as core
+    from boxmunge.cve.scanner import TrivyNotInstalledError
+    run, backend = runner
+    backend.fail = True
+    monkeypatch.setattr(rd, 'scan_image', gate.scan_plugin_image)
+    healthy_scan = core.scan_image
+    def scan(ref, **kwargs):
+        if ref == OLD:
+            raise ScannerError('scanner database unavailable')
+        return healthy_scan(ref, **kwargs)
+    monkeypatch.setattr(core, 'scan_image', scan)
+    redeploy = backend.redeploy
+    def start(name, entry, entries):
+        if entry['release']['image_id'] == NEW and failure != 'image':
+            error = ScannerError('database refresh unavailable') if failure == 'refresh' else TrivyNotInstalledError('Trivy missing')
+            monkeypatch.setattr(gate, 'refresh_db', lambda **kw: (_ for _ in ()).throw(error))
+        return redeploy(name, entry, entries)
+    backend.redeploy = start
+    alerts = []
+    monkeypatch.setattr('boxmunge.notify.notify', lambda *a, **kw: alerts.append((a, kw)) or True)
+    result = run.run_request({**REQUEST, 'bundle': 'bundle.tar.gz'}, os.getuid())
+    assert result['status'] == 'rolled_back', result
+    assert backend.running == OLD and not backend.held
+    assert run.store.entries()['dashboard']['phase'] == 'active'
+    assert len(alerts) == 1 and 'dashboard' in str(alerts[0])
+    assert ('unavailable' if failure != 'scanner' else 'Trivy missing') in str(alerts[0])
+    assert 'incomplete' in result['reason']
+
+
+@pytest.mark.parametrize('incomplete_base', [False, True])
+def test_restore_refuses_definite_quarantine_even_if_incomplete(runner, source_plugin, scanner, monkeypatch, incomplete_base):
+    from boxmunge import plugin_redeploy as rd
+    from boxmunge.commands import quarantine_gate as gate, security_scan_core as core
+    run, backend = runner
+    backend.fail = True
+    monkeypatch.setattr(rd, 'scan_image', gate.scan_plugin_image)
+    exploited(monkeypatch)
+    finding = Finding(CVE, Severity.CRITICAL, 'openssl', '1', None, 'test', None)
+    def scan(ref, **kwargs):
+        if incomplete_base and backend.running == NEW and ref == BASE:
+            raise ScannerError('base scan unavailable')
+        return ScanResult(ref, (finding,) if ref == OLD else (), NOW, 'db')
+    monkeypatch.setattr(core, 'scan_image', scan)
+    result = run.run_request({**REQUEST, 'bundle': 'bundle.tar.gz'}, os.getuid())
+    assert result['status'] == 'failed' and CVE in result['reason'], result
+    assert backend.held and backend.running is None
+
+
+@pytest.mark.parametrize('failure', ['image', 'refresh'])
+def test_candidate_incomplete_remains_strict(runner, source_plugin, scanner, monkeypatch, failure):
+    from boxmunge import plugin_redeploy as rd
+    from boxmunge.commands import quarantine_gate as gate, security_scan_core as core
+    run, backend = runner
+    monkeypatch.setattr(rd, 'scan_image', gate.scan_plugin_image)
+    monkeypatch.setattr(core if failure == 'image' else gate,
+                        'scan_image' if failure == 'image' else 'refresh_db',
+                        lambda *a, **kw: (_ for _ in ()).throw(ScannerError('unavailable')))
+    result = run.run_request({**REQUEST, 'bundle': 'bundle.tar.gz'}, os.getuid())
+    assert result['status'] == 'refused' and backend.running == OLD
+    assert not run.intent_path.exists()
+
+
+def test_fresh_clear_plugin_scan_health_is_ok(paths, source_plugin, scanner, monkeypatch):
+    from boxmunge.commands.security_scan_core import scan_one_project
+    from boxmunge.health_checks import plugin_scan
+    monkeypatch.setattr('boxmunge.docker_containers.project_containers', lambda _: [])
+    scan_one_project(paths, 'dashboard', kev=kev(), alerts=[])
+    monkeypatch.setattr(plugin_scan, 'installed', lambda _: source_plugin.read())
+    health = plugin_scan.check_plugin_scan(paths)
+    assert health.status == 'ok' and 'last scan clear' in health.detail
+
+
+@pytest.mark.parametrize('root', [False, True])
+def test_after_scan_skips_plugin_queue(paths, source_plugin, monkeypatch, root):
+    from boxmunge.commands import autofix_queue_cmd as queue, autofix_urgent as urgent
+    monkeypatch.setattr(queue, '_is_root', lambda: root)
+    for module in (queue, urgent):
+        monkeypatch.setattr(module, 'queued_projects', lambda _: ['dashboard', 'shop'])
+        monkeypatch.setattr(module, 'journaled_projects', lambda _: ['dashboard'])
+    processed = []
+    monkeypatch.setattr(urgent, '_process', lambda p, name, now: processed.append(name))
+    if root:
+        monkeypatch.setattr(queue, 'start_autofix_unit', lambda p: processed.extend(sorted(queue._pending(p))))
+    assert queue.after_scan(paths, only=['dashboard', 'shop']) == []
+    assert processed == ['shop']
+
+
+def test_urgent_queue_skips_plugin_journals(paths, source_plugin, monkeypatch):
+    from boxmunge.commands import autofix_urgent as urgent
+    monkeypatch.setattr(urgent, 'queued_projects', lambda _: [])
+    monkeypatch.setattr(urgent, 'journaled_projects', lambda _: ['dashboard'])
+    monkeypatch.setattr(urgent, '_process', lambda *a: pytest.fail('plugin must not enter project recovery'))
+    assert urgent.run_urgent_queue(paths, NOW) == []
+
+
+def test_held_for_patch_skips_plugins(paths, source_plugin, monkeypatch):
+    from boxmunge.commands import autofix_urgent_scan as urgent
+    calls = []
+    monkeypatch.setattr(urgent, 'read_queue_entry', lambda p, name: calls.append(name))
+    assert urgent.held_for_patch(paths, ['dashboard', 'shop']) == []
+    assert calls == ['shop']
+
+
+def test_prepare_urgent_skips_plugins(paths, source_plugin, monkeypatch):
+    from boxmunge.commands import autofix_urgent_scan as urgent
+    monkeypatch.setattr(urgent, 'forget', lambda *a: pytest.fail('plugin must not enter project state'))
+    assert urgent.prepare_urgent(paths, 'dashboard', None, (), now=NOW, alerts=[]) == urgent.NOTHING_URGENT
+
+
+def test_queue_urgent_never_writes_plugin_state(paths, source_plugin):
+    from boxmunge.commands.autofix_urgent_scan import queue_urgent
+    from boxmunge.cve.autofix_record import QueuedFinding, read_queue_entry
+    queue_urgent(paths, 'dashboard', downtime=False, now=NOW,
+                 keys=[QueuedFinding(CVE, 'openssl', OLD)], existing=None)
+    assert read_queue_entry(paths, 'dashboard') is None
+
+
+def test_nightly_autofix_skips_plugin_before_project_checks(paths, source_plugin, monkeypatch):
+    from boxmunge.commands import autofix_nightly as nightly
+    monkeypatch.setattr(nightly, 'is_blocked', lambda *a: pytest.fail('plugin must not enter project checks'))
+    assert nightly.run_nightly_autofix(paths, 'dashboard', until=NOW) is None
+
+
+def test_autofix_core_refuses_plugin(paths, source_plugin):
+    from boxmunge.cve.autofix_run import autofix_project_locked
+    outcome = autofix_project_locked(paths, 'dashboard', (), trigger='urgent',
+                                    deadline=NOW, quarantined_for_patch=False)
+    assert not outcome.ok and 'plugin-deploy' in outcome.reason
+
+
+@pytest.mark.parametrize('error', ['missing', 'timeout', 'failed'])
+def test_real_refresh_failure_refuses_candidate(paths, source_plugin, scanner, monkeypatch, error):
+    import subprocess
+    from boxmunge.cve import scanner as trivy
+    from boxmunge.commands import quarantine_gate as gate
+    failure = {'missing': FileNotFoundError('trivy'),
+               'timeout': subprocess.TimeoutExpired('trivy', 120),
+               'failed': subprocess.CalledProcessError(1, 'trivy', stderr='database unavailable')}[error]
+    monkeypatch.setattr(gate, 'refresh_db', trivy.refresh_db)
+    monkeypatch.setattr(trivy.subprocess, 'run', lambda *a, **kw: (_ for _ in ()).throw(failure))
+    with pytest.raises(RuntimeError, match='incomplete'):
+        gate.scan_plugin_image(paths, 'dashboard', NEW)

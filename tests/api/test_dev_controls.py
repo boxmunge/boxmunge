@@ -57,6 +57,7 @@ def test_dev_apps_approval_job_and_events(tmp_path, monkeypatch):
         with pytest.raises(ActionError) as refused:
             app.event_stream("/v1/jobs/" + job["id"] + "/events", None)
         assert refused.value.code is ErrorCode.FORBIDDEN
+        assert "job.events is unavailable to plugins" in str(refused.value)
         assert call("GET", "/v1/jobs/" + job["id"])["state"] == "succeeded"
         assert (paths.jobs_dir / (job["id"] + ".admission.json")).is_file()
     assert json.loads(call("GET", "/v1/apps/shop/data/stats")["json"])["count"] == 0

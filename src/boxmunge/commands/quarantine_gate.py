@@ -86,18 +86,21 @@ def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> None:
     before starting, including recovery and rollback. No cached clearance
     or live scan-state write can authorize another image.
     """
-    from boxmunge.commands.security_scan_plugins import scan_plugin_locked
-    refresh_db()
-    scan = scan_plugin_locked(paths, plugin, image_id=image_id, kev=load_kev(paths),
-                              audit_only=True)
-    if not scan.complete:
-        raise ProjectScanError(f"Plugin {plugin}: incomplete scan; refusing image change: "
-                               + "; ".join(scan.incomplete_reasons()))
+    from boxmunge.commands.security_scan_plugins import PluginScanIncomplete, scan_plugin_locked
+    try:
+        refresh_db(strict=True)
+        scan = scan_plugin_locked(paths, plugin, image_id=image_id, kev=load_kev(paths),
+                                  audit_only=True)
+    except (ScannerError, ProjectScanError, StateError, OSError) as exc:
+        raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan: {exc}") from exc
     blocking = sorted({f.finding.cve_id for d in scan.decisions for f in d.findings
                        if f.disposition == Disposition.QUARANTINE})
     if blocking:
         raise ProjectScanError(f"Plugin {plugin}: image {image_id} is still quarantinable "
                                f"({', '.join(blocking)}); ship a fixed source release")
+    if not scan.complete:
+        raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan; refusing image change: "
+                                   + "; ".join([*scan.incomplete_reasons(), *scan.warnings]))
 
 
 @dataclass(frozen=True)

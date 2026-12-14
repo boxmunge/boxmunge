@@ -11,6 +11,7 @@ from boxmunge.commands.argv import parse_args
 from boxmunge.git_target import recorded_target
 from boxmunge.log import log_operation
 from boxmunge.paths import BoxPaths
+from boxmunge.plugin_name_reuse import print_project_name_reuse_notices
 from boxmunge.state import StateError
 from boxmunge.project_registry import (
     ProjectRegistryError, add_project, load_registered_projects,
@@ -29,6 +30,7 @@ def cmd_project_add(args: list[str]) -> None:
         sys.exit(2)
     log_operation("project-add", "Project registered", paths, project=name)
     print(f"Project '{name}' registered.")
+    print_project_name_reuse_notices(paths, name)
 
 
 def _git_suffix(name: str, paths: BoxPaths) -> str:

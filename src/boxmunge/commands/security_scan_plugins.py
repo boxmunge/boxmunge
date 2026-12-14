@@ -3,19 +3,24 @@
 from dataclasses import replace
 
 from boxmunge.commands.security_scan_inputs import (
-    ProjectHardening, load_all_suppressions, plugin_inventory, project_meta,
+    ProjectHardening, ProjectScanError, plugin_inventory, project_meta,
 )
 from boxmunge.cve import exploited
 from boxmunge.cve.alerting import Alert, emit_scan_alerts
 from boxmunge.cve.hardening import HardeningProfile
 from boxmunge.cve.policy import Disposition
 from boxmunge.cve.scan_state import write_scan_state, ScanStateWriteError
+from boxmunge.cve import suppressions
 
 
 SCAN_NOTICE = ('Source plugin images and recorded bases are scanned; automatic plugin '
                'quarantine is unavailable. Install, redeploy, rollback and heal of a new image '
                'scan before start and refuse quarantine-level findings or incomplete scans. '
                'Heal of an admitted image scans and alerts while keeping it running.')
+
+
+class PluginScanIncomplete(ProjectScanError):
+    """A source image could not be completely checked."""
 
 
 def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=None,
@@ -30,7 +35,10 @@ def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=N
     inventory = plugin_inventory(paths, plugin, image_id=image_id)
     meta = project_meta(plugin, {}, [])
     profile = ProjectHardening(HardeningProfile(True, True, False, False), None)
-    supps = load_all_suppressions(paths, plugin)
+    try:
+        supps = suppressions.load_suppressions(paths.host_suppressions, scope="host")
+    except suppressions.SuppressionsError as exc:
+        raise ProjectScanError(f"Failed to load host-scoped suppressions: {exc}") from exc
     results, failed, skipped, warnings = _scan_targets(paths, plugin, inventory.targets, scanned)
     complete = not (failed or skipped or inventory.unidentified)
     decisions = evaluate(paths, plugin, meta, profile, supps, results,

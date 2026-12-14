@@ -240,14 +240,15 @@ class Ceremonies:
             outcome(audit, self.paths, "gate", action, "succeeded", metadata)
             return {"id": identifier, "credential": key.credential_id, "status": "approved"}
 
-    def states(self, principal, *, allows=lambda project: True):
+    def states(self, principal, *, allows=lambda name, params: True):
         with exclusive_lock(self.lock):
             version = root_state.version(self.file)
             if version != self._states_version:
-                # Share only the small state projection across subscribers. The
-                # full ceremony store is validated once for each file generation.
+                # Cache admission inputs and the small state projection. The
+                # full ceremony store is validated once for each file generation;
+                # action parameters remain private and never enter the response.
                 self._states_cache = tuple((record["payload"].get("principal"),
-                    record["payload"]["params"].get("project"), record["id"], record["expires"],
+                    record["payload"]["action"], record["payload"]["params"], record["id"], record["expires"],
                     record["status"], record["used"]) for record in self._read().values()
                     if record["purpose"] == "approve")
                 self._states_version = version
@@ -255,8 +256,8 @@ class Ceremonies:
             return [{"approval_id": identifier, "expires": expires,
                      "status": "expired" if expires <= now else
                          "approved" if status == "approved" else "failed" if used else "pending"}
-                    for owner, project, identifier, expires, status, used in self._states_cache
-                    if owner == principal.id and allows(project)]
+                    for owner, name, params, identifier, expires, status, used in self._states_cache
+                    if owner == principal.id and allows(name, params)]
 
     def approved(self, identifier: str, principal: Principal, name: str, params: dict[str, Any]) -> dict:
         with exclusive_lock(self.lock):

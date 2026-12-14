@@ -9,20 +9,33 @@ from boxmunge.root_record import read_json, write_json
 from boxmunge.ulid import generate_ulid
 from boxmunge.plugin_runner_lock import upgrade_section
 from boxmunge.redeploy_hint import plugin_install_command
+from boxmunge.commands.security_scan_plugins import PluginScanIncomplete
 
 
 class Swap:
     def _journal(self, doc):
         write_json(self.paths, self.intent_path, doc, 'plugin swap intent')
 
-    def _start(self, name, entry, entries):
+    def _start(self, name, entry, entries, *, restoring=False):
         image = entry['release']['image_id']
-        self.scan(name, image)
+        notice = None
+        try:
+            self.scan(name, image)
+        except PluginScanIncomplete as exc:
+            if not restoring:
+                raise
+            from boxmunge.log import log_warning
+            from boxmunge.notify import notify
+            notice = f'Plugin {name}: restoring previously running image {image} despite an incomplete scan: {exc}'
+            log_warning('plugin-redeploy', notice, self.paths, project=name)
+            notify(self.paths, f'Plugin {name}: restore scan incomplete', notice,
+                   component='plugin-redeploy', project=name, priority=1)
         if not self.backend.image_present(image):
             raise ValueError(f'Plugin image {image} is missing.')
         self.backend.redeploy(name, entry, entries)
         self.fault('after_compose')
         self.backend.wait_healthy(name, image)
+        return notice
 
     def swap(self, request, uid, entries, old, target):
         name = request['plugin']
@@ -60,12 +73,9 @@ class Swap:
             self.fault('after_restore_intent')
         old = doc['restore']
         try:
-            self.scan(name, old['release']['image_id'])
-            if not self.backend.image_present(old['release']['image_id']):
-                raise ValueError('Previous image is missing.')
             entries[name] = old
             self.store.write(entries)
-            self._start(name, old, entries)
+            notice = self._start(name, old, entries, restoring=True)
         except Exception as exc:
             held = {**old, 'phase': 'failed', 'revision': generate_ulid()}
             doc.update(direction='held', held=held, reason=f"{reason}; rollback could not start: {exc}")
@@ -74,7 +84,7 @@ class Swap:
             self.store.write(entries)
             self.backend.withdraw(name, held, entries)
             return self._commit(doc, held, 'failed', doc['reason'] + '; plugin stays behind its held 503. Root command: ' + plugin_install_command(held, name))
-        return self._commit(doc, old, 'rolled_back', reason)
+        return self._commit(doc, old, 'rolled_back', reason + (f'; {notice}' if notice else ''))
 
     def _commit(self, doc, entry, status, reason):
         request, uid = doc['request'], doc['requester_uid']

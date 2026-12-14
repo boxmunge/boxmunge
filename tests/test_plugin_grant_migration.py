@@ -276,6 +276,7 @@ def test_real_publish_skips_only_undeployed_project_and_continues(paths, migrati
 def test_real_publish_skips_project_when_deploy_directory_is_absent(paths, migration, monkeypatch):
     from boxmunge.plugin_consent_snapshot import publish
     monkeypatch.setattr(migration, 'publish', publish)
+    paths.audit_log.touch(exist_ok=True)
     registration(paths, default='observe')
     for record in paths.deploy_state.iterdir():
         record.unlink()

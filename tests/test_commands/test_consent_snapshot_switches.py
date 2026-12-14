@@ -70,7 +70,7 @@ def test_delete_failure_warning_keeps_success_after_deregistration(paths, refuse
     add_project('myapp', paths)
     deploy(paths, V1)
     refused_helper.clear()
-    with patch('boxmunge.commands.project_delete_cmd.compose_down'), patch('boxmunge.commands.project_delete_cmd.caddy_reload'), patch('boxmunge.commands.project_delete_cmd.clear_project_consent', side_effect=OSError('cleanup failed')) as clear:
+    with patch('boxmunge.commands.project_delete_cmd.os.geteuid', return_value=0), patch('boxmunge.commands.project_delete_cmd.compose_down'), patch('boxmunge.commands.project_delete_cmd.caddy_reload'), patch('boxmunge.commands.project_delete_cmd.clear_project_consent', side_effect=OSError('cleanup failed')) as clear:
         assert run_project_delete('myapp', paths, yes=True, force=True) == 0
     clear.assert_called_once_with(paths, 'myapp')
     assert refused_helper == []
@@ -140,3 +140,46 @@ def test_finishing_retired_promote_publishes_before_close(paths, monkeypatch):
     found = SimpleNamespace(resuming=True, txn=object())
     with pytest.raises(RuntimeError, match='stop after close'):
         promote_cmd._finish_retired('myapp', paths, found)
+
+
+def test_deploy_user_delete_removes_snapshot_through_client(paths, monkeypatch, capsys):
+    import os
+    from boxmunge.commands import project_delete_cmd as delete
+    add_project('myapp', paths)
+    monkeypatch.setattr(delete.os, 'geteuid', lambda: os.getuid() or 1001)
+    with patch.object(client, 'update', return_value=True) as update, \
+            patch.object(delete, 'clear_project_consent', side_effect=PermissionError('needs root')) as clear:
+        assert run_project_delete('myapp', paths, yes=True) == 0
+    update.assert_called_once_with(paths, 'remove', 'myapp')
+    clear.assert_not_called()
+    err = capsys.readouterr().err
+    assert 'consent not cleared' not in err and 'consent not updated' not in err
+
+
+def test_plain_promote_publishes_snapshot_for_promoted_ref(paths, monkeypatch):
+    import os
+    from boxmunge import plugin_policy, plugin_consent_snapshot as snapshots
+    from boxmunge.commands.promote_cmd import run_promote
+    from boxmunge.release_txn import load_txn
+    from tests.bundle_helpers import manifest_text
+    from tests.stage_helpers import prod_and_stage, staging_docker_off
+    monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid())
+    monkeypatch.setattr(plugin_policy, 'GROUP', os.getgid())
+    paths.audit_log.touch()
+    published = []
+    def run(argv, **kwargs):
+        snapshots.publish(paths, argv[-1])
+        published.append(snapshots.read_snapshot(paths, argv[-1])[0])
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(client, 'subprocess', SimpleNamespace(
+        run=run, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
+    manifest = manifest_text(image_users=True).replace('schema_version: 2', 'schema_version: 3')
+    manifest += 'plugins:\n  allow:\n    dashboard: manage\n'
+    prod_and_stage(paths, staged_files={'manifest.yml': manifest})
+    assert load_txn(paths, 'myapp') is None
+    published.clear()
+    with staging_docker_off():
+        assert run_promote('myapp', paths) == 0
+    assert published == [f'myapp-{V2}']
+    ref, consent = snapshots.read_snapshot(paths, 'myapp')
+    assert ref == f'myapp-{V2}' and consent.allow['dashboard'] == 'manage'

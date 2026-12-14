@@ -91,8 +91,8 @@ def test_broken_listed_not_selectable_and_assets_refused(system, paths, installe
     app = ApiApp(invoker, PLUGIN, mode='installed')
     record = next(r for r in app.handle('GET', '/v1/themes', None)[1]['data']['themes'] if r['id'] == 'custom-theme')
     assert not record['builtin']
-    assert ('error' in record) == (damage != 'sha')
-    assert ('error' in theme_store.listing(paths)[0]) == (damage != 'sha')
+    assert 'error' in record
+    assert 'error' in theme_store.listing(paths)[0]
     assert app.handle('GET', '/v1/themes/custom-theme/' + str(target.relative_to(installed)), None)[0] == 404
     with pytest.raises(ActionError):
         invoker.invoke('appearance.set', {'theme': 'custom-theme', 'mode': 'dark'}, PLUGIN,
@@ -235,11 +235,12 @@ def test_custom_selection_write_error_surfaces(paths, installed, monkeypatch):
         appearance.write(paths, {'theme': 'custom-theme', 'mode': 'dark'})
 
 
-def test_listing_checks_stat_without_hashing(paths, installed, monkeypatch):
-    def forbidden(*args):
-        pytest.fail('listing must not hash assets')
-    monkeypatch.setattr(theme_store.hashlib, 'sha256', forbidden)
-    assert 'error' not in theme_store.listing(paths)[0]
+def test_listing_reports_same_size_content_damage(paths, installed):
+    target = installed / 'tokens.css'
+    target.write_bytes(b'x' * target.stat().st_size)
+    record = theme_store.listing(paths)[0]
+    assert record['id'] == 'custom-theme'
+    assert 'sha256' in record['error']
 
 
 @pytest.mark.parametrize('read', ['selection', 'listing', 'asset'])

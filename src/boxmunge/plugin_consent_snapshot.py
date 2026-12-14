@@ -213,6 +213,10 @@ def clear_project(paths, project):
 def _remove(paths, project, *, root_entries):
     _root(paths, "remove", project)
     validate_storage_project_name(project)
+    if _registered(paths, project):
+        raise ValueError(f"Project {project} is still registered; delete it first.")
+    if not _has_consent_state(paths):
+        return
     with consent_lock(paths, "plugin-consent-snapshot.lock"), record_operation(paths, "remove", project) as record:
         if _registered(paths, project):
             raise ValueError(f"Project {project} is still registered; delete it first.")
@@ -234,6 +238,24 @@ def _remove(paths, project, *, root_entries):
             os.fsync(directory)
         finally:
             os.close(directory)
+
+
+def _has_consent_state(paths):
+    """A box without consent stores needs no cleanup or UI locks."""
+    try:
+        config = plugin_policy._open_config(paths)
+    except FileNotFoundError:
+        return False
+    try:
+        for name in ("plugin-consent", "plugin-access.yml", "plugin-root-flags.yml"):
+            try:
+                os.stat(name, dir_fd=config, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            return True
+        return False
+    finally:
+        os.close(config)
 
 
 def current_switch(paths, project):
