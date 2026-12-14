@@ -90,7 +90,9 @@ def test_stage_then_promote(deployed) -> None:
     _expect(seen, compose_config=17, docker_info=6, other=5)
     with docker_calls() as seen:
         assert run_promote("myapp", deployed) == 0
-    _expect(seen, compose_config=10, docker_info=3, other=15)
+    # Staging's guarded stop lists container IDs/service labels and runs
+    # config --services; both calls count as "other" in this counter.
+    _expect(seen, compose_config=10, docker_info=3, other=17)
 
 
 def test_resume(deployed) -> None:
@@ -141,7 +143,9 @@ def _restore(box, monkeypatch, while_restoring=lambda: None) -> tuple[int, Docke
 def test_restore(box, monkeypatch) -> None:
     rc, seen = _restore(box, monkeypatch)
     assert rc == 0
-    _expect(seen, compose_config=2, docker_info=1, other=13)
+    # Restore's guarded stop lists container IDs/service labels and runs
+    # config --services; both calls count as "other" in this counter.
+    _expect(seen, compose_config=2, docker_info=1, other=15)
 
 
 # -- one check, later starts: what changed in between is still refused --------
