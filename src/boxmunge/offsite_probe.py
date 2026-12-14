@@ -9,7 +9,11 @@ in the container's own /tmp (a private tmpfs, gone with the container),
 used with --config, and removed afterwards whatever happened. The secret
 travels on stdin only: it is in no argv, here or in the container.
 
-The probe lists the bucket, writes a small file under the target path,
+Each probe first sweeps configs an earlier one left behind, and a SIGTERM
+during it raises ProbeError, so the cleanup runs. The probe lists the
+bucket, lists the target path (entries there may be another box's: two
+boxes on one path expire each other's snapshots, so the caller is asked
+whether to go on), writes a small file under the target path,
 reads it back and deletes it. A remote whose archive the bucket expires
 itself (backup_remote_lifecycle: external) need not allow deletes, so a
 refused delete there is reported, not a failure; with max_age it fails,
@@ -20,6 +24,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -30,6 +35,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.system_container import SystemContainerError, SystemTools, connect
 
 STEP_TIMEOUT = 90
+_CONFIG_PREFIX = "/tmp/boxmunge-remote-probe-"
 _SHOWN_LINES, _SHOWN_LENGTH = 3, 300
 _STAMP = re.compile(r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\s+")
 _HINTS = (
@@ -46,6 +52,10 @@ _HINTS = (
 
 class ProbeError(Exception):
     """The remote failed the probe. The message never holds a secret."""
+
+
+class ProbeDeclined(ProbeError):
+    """Going on into an occupied target path was not confirmed."""
 
 
 @dataclass(frozen=True)
@@ -91,29 +101,70 @@ def _step(what: str, spec: RemoteSpec, action: Callable[[], object]) -> object:
         raise ProbeError(f"could not {what}: {summarise(str(e), spec)}") from e
 
 
-def probe(paths: BoxPaths, spec: RemoteSpec) -> ProbeResult:
-    """Exercise the remote `spec` describes. Raises ProbeError saying why it failed."""
+Occupied = Callable[[list[str]], bool]   # the target's entries -> go on?
+
+
+def probe(paths: BoxPaths, spec: RemoteSpec, occupied: Occupied) -> ProbeResult:
+    """Exercise the remote `spec` describes. When the target path already
+    holds entries, `occupied` decides whether to go on. Raises ProbeError
+    saying why it failed; a SIGTERM meanwhile is one too, after the cleanup."""
     try:
         tools = connect(paths)
     except SystemContainerError as e:
         raise ProbeError(f"the probe could not start, as backup-sync could not: {e}") from e
-    token = secrets.token_hex(8)
-    config = f"/tmp/boxmunge-remote-probe-{token}.conf"
-    _step("hand the candidate config to the system container", spec,
-          lambda: _feed(tools, ["sh", "-c", 'umask 077 && cat > "$1"', "sh", config],
-                        spec.section().encode()))
+    previous = signal.signal(signal.SIGTERM, _terminated)
     try:
-        return _exercise(tools, spec, config, token)
-    finally:
+        _sweep(tools)
+        token = secrets.token_hex(8)
+        config = f"{_CONFIG_PREFIX}{token}.conf"
         try:
-            tools.run(["rm", "-f", config], timeout=STEP_TIMEOUT)
-        except SystemContainerError as e:
-            print(f"WARN: the probe's temporary config {config} in the boxmunge-system "
-                  f"container's private /tmp could not be removed ({e}); restarting the "
-                  f"container clears it.", file=sys.stderr)
+            _step("hand the candidate config to the system container", spec,
+                  lambda: _feed(tools, ["sh", "-c", 'umask 077 && cat > "$1"', "sh", config],
+                                spec.section().encode()))
+            return _exercise(tools, spec, config, token, occupied)
+        finally:
+            _remove(tools, config)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
-def _exercise(tools: SystemTools, spec: RemoteSpec, config: str, token: str) -> ProbeResult:
+def _terminated(_signum: int, _frame: object) -> None:
+    raise ProbeError("interrupted by SIGTERM; the probe's temporary config was removed")
+
+
+def _sweep(tools: SystemTools) -> None:
+    """Remove configs an earlier probe left (one killed by SIGKILL). Best effort."""
+    try:
+        tools.run(["sh", "-c", f"rm -f {_CONFIG_PREFIX}*.conf"], timeout=STEP_TIMEOUT)
+    except SystemContainerError as e:
+        print(f"WARN: earlier probe configs in the boxmunge-system container's /tmp could "
+              f"not be swept ({e}); restarting the container clears them.", file=sys.stderr)
+
+
+def _remove(tools: SystemTools, config: str) -> None:
+    try:
+        tools.run(["rm", "-f", config], timeout=STEP_TIMEOUT)
+    except SystemContainerError as e:
+        print(f"WARN: the probe's temporary config {config} in the boxmunge-system "
+              f"container's private /tmp could not be removed ({e}); restarting the "
+              f"container clears it.", file=sys.stderr)
+
+
+def _entries(tools: SystemTools, spec: RemoteSpec, rclone: Callable[..., list[str]],
+             where: str) -> list[str]:
+    """The target path's top-level entries; none when it does not exist yet."""
+    try:
+        out = tools.run(rclone("lsf", "--max-depth", "1", where), timeout=STEP_TIMEOUT).stdout
+    except SystemContainerError as e:
+        if "directory not found" in str(e).lower():
+            return []
+        raise ProbeError(f"could not list {spec.bucket}/{spec.path}: "
+                         f"{summarise(str(e), spec)}") from e
+    return [ln for ln in out.splitlines() if ln.strip()]
+
+
+def _exercise(tools: SystemTools, spec: RemoteSpec, config: str, token: str,
+              occupied: Occupied) -> ProbeResult:
     def rclone(*args: str) -> list[str]:
         return ["rclone", *args, "--config", config]
     bucket = f"{spec.name}:{spec.bucket}"
@@ -121,6 +172,10 @@ def _exercise(tools: SystemTools, spec: RemoteSpec, config: str, token: str) -> 
     payload = f"boxmunge backup-remote probe {token}\n"
     _step(f"list bucket {spec.bucket}", spec,
           lambda: tools.run(rclone("lsd", bucket), timeout=STEP_TIMEOUT))
+    entries = _entries(tools, spec, rclone, f"{bucket}/{spec.path}")
+    if entries and not occupied(entries):
+        raise ProbeDeclined(f"{spec.bucket}/{spec.path} already holds entries, and going on "
+                         f"was not confirmed")
     _step(f"write a test file under {spec.bucket}/{spec.path}", spec,
           lambda: _feed(tools, rclone("rcat", target), payload.encode()))
     try:

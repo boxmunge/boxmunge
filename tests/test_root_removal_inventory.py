@@ -191,7 +191,7 @@ COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {
         "root-only 0700 archive directory; opened no-follow and checked root-owned "
         "regular 0600 before verification"),
     "userns/orphans.py:gnu_tar_problem": (1, "tar --version only: no path is read or written"),
-    "offsite_probe.py:probe": (1, "rm -f of the probe's temp config inside the "
+    "offsite_probe.py:_remove": (1, "rm -f of the probe's temp config inside the "
         "boxmunge-system container's private /tmp tmpfs, run as deploy in the container: no "
         "host path is touched"),
 }

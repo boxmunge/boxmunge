@@ -19,6 +19,9 @@ import yaml
 
 KEYS = ("backup_remote", "backup_remote_max_age", "backup_remote_lifecycle")
 _TOP = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)[ \t]*:(?:[ \t]|$)")
+# A key written quoted (or as a complex key) is the same key to YAML, which
+# keeps the last one: the plain line this editor replaces could lose to it.
+_QUOTED = re.compile(r"""^(?:\?\s*)?["']([A-Za-z_][A-Za-z0-9_]*)["']\s*:""", re.M)
 
 
 class EditError(ValueError):
@@ -35,8 +38,25 @@ def _load(text: str) -> dict[str, Any]:
     return doc
 
 
-def _line(key: str, value: str) -> str:
-    return f"{key}: {json.dumps(value)}\n"   # a JSON string is a YAML string
+def _line(key: str, value: str, comment: str = "") -> str:
+    return f"{key}: {json.dumps(value)}{comment}\n"   # a JSON string is a YAML string
+
+
+def _comment(line: str) -> str:
+    """The line's trailing `  # comment`, or "". A ` #` counts only where
+    cutting there leaves the same value, so a '#' inside quotes is kept out."""
+    body = line.rstrip("\n")
+    try:
+        whole = yaml.safe_load(body)
+    except yaml.YAMLError:
+        return ""
+    for match in re.finditer(r"[ \t]+#", body):
+        try:
+            if yaml.safe_load(body[:match.start()]) == whole:
+                return body[match.start():]
+        except yaml.YAMLError:
+            continue
+    return ""
 
 
 def _rewrite(text: str, values: dict[str, str | None]) -> str:
@@ -51,15 +71,17 @@ def _rewrite(text: str, values: dict[str, str | None]) -> str:
             out.append(lines[i])
             i += 1
             continue
-        key = match[1]
+        key, first = match[1], lines[i]
         i += 1
+        single = True
         while i < len(lines) and lines[i][:1] in (" ", "\t"):
             i += 1   # the value's own indented lines
+            single = False
         if key in done:
             continue   # a repeated key: the first place holds the value
         done.add(key)
         if values[key] is not None:
-            out.append(_line(key, values[key]))
+            out.append(_line(key, values[key], _comment(first) if single else ""))
         if key == "backup_remote":
             for other, value in values.items():
                 if other not in present and other not in done and value is not None:
@@ -76,6 +98,10 @@ def with_remote(text: str, values: dict[str, str | None]) -> str:
     unknown = set(values) - set(KEYS)
     if unknown:
         raise EditError(f"only {', '.join(KEYS)} are set here, not {', '.join(sorted(unknown))}")
+    quoted = sorted({m[1] for m in _QUOTED.finditer(text)} & set(values))
+    if quoted:
+        raise EditError(f"it writes {', '.join(quoted)} as a quoted key; YAML keeps the last "
+                        f"of two spellings, so make it a plain `key:` line first")
     expected = _load(text)
     for key, value in values.items():
         if value is None:

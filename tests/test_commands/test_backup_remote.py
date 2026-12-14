@@ -43,6 +43,7 @@ class FakeRemote:
         self.argv: list[list[str]] = []
         self.objects: dict[str, str] = {}
         self.files: dict[str, str] = {}   # the container's /tmp
+        self.listing: list[str] = []      # the target path's entries (rclone lsf)
 
     def _maybe_fail(self, cmd: list[str]) -> None:
         verb = cmd[1] if cmd[0] == "rclone" else cmd[0]
@@ -56,6 +57,11 @@ class FakeRemote:
         out = ""
         if cmd[0] == "rm":
             self.files.pop(cmd[-1], None)
+        elif cmd[0] == "sh":
+            assert cmd[2] == "rm -f /tmp/boxmunge-remote-probe-*.conf"
+            self.files.clear()
+        elif cmd[1] == "lsf":
+            out = "".join(f"{e}\n" for e in self.listing)
         elif cmd[1] == "cat":
             out = self.objects[cmd[2]]
         elif cmd[1] == "deletefile":
@@ -96,8 +102,9 @@ def _stdin(monkeypatch, text: str) -> None:
 
 
 def _set(paths: BoxPaths, *extra: str) -> int:
+    retention = [] if "--lifecycle-external" in extra else ["--max-age", "35d"]
     args = ["--backend", "b2", "--bucket", "my-bucket", "--key-id", KEY_ID,
-            "--key-stdin", *extra]
+            "--key-stdin", *retention, *extra]
     return cmd.run_set(paths, parse_args("backup-remote", args, options=cmd.SET_OPTIONS,
                                          flags=cmd.SET_FLAGS))
 
@@ -127,7 +134,7 @@ class TestSet:
         # the probe ran, cleaned up its object and its temp config
         assert remote.objects == {} and remote.files == {}
         verbs = [c[1] for c in remote.argv if c[0] == "rclone"]
-        assert verbs == ["lsd", "rcat", "cat", "deletefile"]
+        assert verbs == ["lsd", "lsf", "rcat", "cat", "deletefile"]
 
     def test_writes_are_atomic_renames(self, box, remote, monkeypatch) -> None:
         _stdin(monkeypatch, KEY)
@@ -248,7 +255,8 @@ class TestSet:
         key_file.write_text(KEY + "\n")
         parsed = parse_args("backup-remote", ["--backend", "s3", "--bucket", "bkt",
                                               "--region", "eu-west-1", "--key-id", KEY_ID,
-                                              "--key-file", str(key_file)],
+                                              "--key-file", str(key_file),
+                                              "--lifecycle-external"],
                             options=cmd.SET_OPTIONS, flags=cmd.SET_FLAGS)
         assert cmd.run_set(box, parsed) == 0
         assert (f"secret_access_key = {KEY}\nregion = eu-west-1\n"
@@ -273,7 +281,8 @@ class TestShow:
         assert run_show(box) == 0
         out = capsys.readouterr().out
         assert KEY not in out and KEY_ID not in out
-        assert "****wxyz" in out and "****0001" in out
+        assert "wxyz" not in out and "key:" in out and " set" in out
+        assert "****0001" in out
         assert "my-bucket" in out and "box1" in out and "35d" in out and "b2" in out
         assert "never" in out   # no sync recorded yet
 
@@ -327,8 +336,8 @@ def test_probe_feeds_config_on_stdin_only(box, remote) -> None:
     from boxmunge.offsite_remote import RemoteSpec
     spec = RemoteSpec(name="offsite", backend="b2", bucket="bkt", path="p", key_id=KEY_ID,
                       key=KEY, max_age="35d")
-    offsite_probe.probe(box, spec)
-    config_cmds = [c for c in remote.argv if c[0] == "sh"]
+    offsite_probe.probe(box, spec, lambda _entries: True)
+    config_cmds = [c for c in remote.argv if c[0] == "sh" and "umask" in c[2]]
     assert len(config_cmds) == 1 and config_cmds[0][-1].startswith("/tmp/")
     rclone_cmds = [c for c in remote.argv if c[0] == "rclone"]
     assert all(c[-2:] == ["--config", config_cmds[0][-1]] for c in rclone_cmds)
@@ -351,3 +360,91 @@ def test_interactive_prompts_with_defaults(box, remote, monkeypatch, capsys) -> 
     assert doc["backup_remote_max_age"] == "35d"
     out = capsys.readouterr().out
     assert "[box1.example.com]" in out and "[35d]" in out and KEY not in out
+
+
+def _parsed(*args: str):
+    return parse_args("backup-remote", list(args), options=cmd.SET_OPTIONS, flags=cmd.SET_FLAGS)
+
+
+class TestReviewFixes:
+    def test_no_terminal_needs_an_explicit_retention(self, box, remote, monkeypatch,
+                                                     capsys) -> None:
+        _stdin(monkeypatch, KEY)
+        before = _snapshot(box)
+        assert cmd.run_set(box, _parsed("--backend", "b2", "--bucket", "my-bucket",
+                                        "--key-id", KEY_ID, "--key-stdin")) == 1
+        err = capsys.readouterr().err
+        assert "--max-age" in err and "--lifecycle-external" in err
+        assert _snapshot(box) == before and remote.argv == []
+
+    def test_quoted_key_is_refused(self, box, remote, monkeypatch, capsys) -> None:
+        box.config_file.write_text(YML + '"backup_remote": ""\n')
+        before = _snapshot(box)
+        _stdin(monkeypatch, KEY)
+        assert _set(box) == 1
+        assert "quoted key" in capsys.readouterr().err
+        assert _snapshot(box) == before and remote.argv == []
+
+    def test_invalid_config_is_refused_before_the_probe(self, box, remote, monkeypatch,
+                                                        capsys) -> None:
+        box.config_file.write_text(YML + "ssh_port: lots\n")
+        before = _snapshot(box)
+        _stdin(monkeypatch, KEY)
+        assert _set(box) == 1
+        assert "would not be valid" in capsys.readouterr().err
+        assert _snapshot(box) == before and remote.argv == []
+
+    def test_stale_probe_configs_are_swept_first(self, box, remote, monkeypatch) -> None:
+        remote.files["/tmp/boxmunge-remote-probe-old.conf"] = "stale"
+        _stdin(monkeypatch, KEY)
+        assert _set(box) == 0
+        assert remote.argv[0] == ["sh", "-c", "rm -f /tmp/boxmunge-remote-probe-*.conf"]
+        assert remote.files == {}
+
+    def test_sigterm_during_probe_still_cleans_up(self, box, remote, monkeypatch,
+                                                  capsys) -> None:
+        import signal
+        real_run = remote.run
+
+        def terminated(command, timeout=0):
+            if command[:2] == ["rclone", "lsd"]:
+                signal.raise_signal(signal.SIGTERM)
+            return real_run(command, timeout)
+        monkeypatch.setattr(remote, "run", terminated)
+        before = _snapshot(box)
+        _stdin(monkeypatch, KEY)
+        assert _set(box) == 1
+        assert "SIGTERM" in capsys.readouterr().err
+        assert _snapshot(box) == before and remote.files == {}
+        assert signal.getsignal(signal.SIGTERM) is not None
+
+    def test_occupied_path_refused_without_terminal(self, box, remote, monkeypatch,
+                                                    capsys) -> None:
+        remote.listing = ["myapp/"]
+        before = _snapshot(box)
+        _stdin(monkeypatch, KEY)
+        assert _set(box) == 1
+        captured = capsys.readouterr()
+        assert "another box" in captured.out and "--yes" in captured.err
+        assert _snapshot(box) == before
+        assert remote.files == {} and remote.objects == {}
+
+    def test_occupied_path_with_yes_goes_on(self, box, remote, monkeypatch) -> None:
+        remote.listing = ["myapp/"]
+        _stdin(monkeypatch, KEY)
+        assert _set(box, "--yes") == 0
+
+    def test_occupied_path_asks_at_a_terminal(self, box, remote, monkeypatch) -> None:
+        remote.listing = ["myapp/"]
+        monkeypatch.setattr("sys.stdin", _Terminal("\ny\n"))   # default path, then yes
+        monkeypatch.setattr("getpass.getpass", lambda _prompt: KEY)
+        assert cmd.run_set(box, _parsed("--backend", "b2", "--bucket", "my-bucket",
+                                        "--key-id", KEY_ID, "--max-age", "35d")) == 0
+
+    def test_own_current_path_does_not_ask(self, box, remote, monkeypatch, capsys) -> None:
+        box.config_file.write_text(YML.replace(
+            'backup_remote: ""', "backup_remote: offsite:my-bucket/box1.example.com"))
+        remote.listing = ["myapp/"]
+        _stdin(monkeypatch, KEY)
+        assert _set(box) == 0
+        assert "this box's off-site copies" in capsys.readouterr().out

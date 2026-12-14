@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """backup-remote show: the off-site remote, its retention and last sync.
 
-Read-only, and allowed in the deploy shell. A credential is shown by its
-last four characters only (offsite_remote.mask), and a backup_remote that
-is an inline rclone connection string (which can carry keys) is not shown
-at all. When this user cannot read rclone.conf the rest is still shown.
+Read-only, and allowed in the deploy shell. The key ID is shown by its
+last four characters only (offsite_remote.mask), the secret key only as
+"set", and a backup_remote that is an inline rclone connection string
+(which can carry keys) not at all. When this user cannot read rclone.conf
+the rest is still shown.
 """
 from __future__ import annotations
 
@@ -52,10 +53,11 @@ def _backend(paths: BoxPaths, name: str) -> None:
         if label in section:
             _row(label, section[label])
     key_id_field, key_field = CREDENTIALS.get(backend, ("", ""))
-    for label, field in (("key ID", key_id_field), ("key", key_field)):
-        if field:
-            value = section.get(field)
-            _row(label, mask(value) if value else "(not set)")
+    if key_id_field:
+        value = section.get(key_id_field)
+        _row("key ID", mask(value) if value else "(not set)")
+    if key_field:   # never any of the key itself: "set" says all show needs to
+        _row("key", "set" if section.get(key_field) else "(not set)")
 
 
 def _retention(config: dict) -> str:

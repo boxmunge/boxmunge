@@ -14,7 +14,7 @@ SET = {"backup_remote": "offsite:b/box", "backup_remote_max_age": "35d",
 def test_replaces_in_place_and_adds_retention_after_backup_remote() -> None:
     text = "# top\nhostname: h\nbackup_remote: \"\"  # set me\nhealth:\n  a: 1\n"
     new = with_remote(text, SET)
-    assert new == ('# top\nhostname: h\nbackup_remote: "offsite:b/box"\n'
+    assert new == ('# top\nhostname: h\nbackup_remote: "offsite:b/box"  # set me\n'
                    'backup_remote_max_age: "35d"\nhealth:\n  a: 1\n')
 
 
@@ -41,3 +41,15 @@ def test_section_replaced_in_place_others_kept() -> None:
     assert sections(new) == {"a": {"type": "s3"}, "offsite": {"type": "b2", "key": "new"},
                              "z": {"type": "b2"}}
     assert new.startswith("# c\n[a]\n")
+
+
+def test_trailing_comment_is_kept() -> None:
+    new = with_remote('hostname: h\nbackup_remote: "a#b"  # where it goes\n', SET)
+    assert 'backup_remote: "offsite:b/box"  # where it goes\n' in new
+
+
+@pytest.mark.parametrize("line", ['"backup_remote": x\n', "'backup_remote_max_age': 1d\n",
+                                  '? "backup_remote"\n: x\n'])
+def test_quoted_spelling_of_an_edited_key_is_refused(line: str) -> None:
+    with pytest.raises(EditError, match="quoted key"):
+        with_remote("hostname: h\n" + line, SET)

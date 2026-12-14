@@ -22,14 +22,14 @@ from typing import NoReturn
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.commands.backup_remote_show import run_show
 from boxmunge.commands.confirm import ask, ask_secret, confirm
-from boxmunge.config import ConfigError, load_config
+from boxmunge.config import ConfigError, check_text, load_config
 from boxmunge.fileutil import RenamedNotSyncedError, atomic_write_bytes
 from boxmunge.fs_nofollow import read_text_nofollow
 from boxmunge.fs_walk import running_as_root
 from boxmunge.lock_file import root_lock
 from boxmunge.log import log_error, log_operation
 from boxmunge.offsite_config_edit import EditError, with_remote
-from boxmunge.offsite_probe import ProbeError, probe
+from boxmunge.offsite_probe import ProbeDeclined, ProbeError, probe
 from boxmunge.offsite_remote import (
     BACKENDS, DEFAULT_MAX_AGE, DEFAULT_NAME, DEFAULT_S3_PROVIDER, RemoteError, RemoteSpec,
     check_bucket, check_endpoint, check_name, check_path, check_provider, check_region,
@@ -93,6 +93,10 @@ def _retention(parsed, prompt: bool) -> tuple[str | None, bool]:
             usage_error(COMMAND, "--max-age and --lifecycle-external exclude each other: "
                                  "boxmunge expires the archive, or the bucket does")
         return None, True
+    if not prompt and parsed.get("--max-age") is None:
+        raise Refused("say how long off-site snapshots are kept: --max-age (days or weeks, "
+                      f"like {DEFAULT_MAX_AGE}) or --lifecycle-external (the bucket's own "
+                      "lifecycle rule expires them). Without a terminal neither is assumed")
     answer = _value(parsed, "--max-age",
                     f"Keep off-site snapshots for (days or weeks, like {DEFAULT_MAX_AGE} or 8w; "
                     f"'{LIFECYCLE_EXTERNAL}' if the bucket's lifecycle rule expires them)",
@@ -153,6 +157,22 @@ def _replacing(paths: BoxPaths, current: str, spec: RemoteSpec, conf_text: str) 
     return lines
 
 
+def _occupied_check(spec: RemoteSpec, current: str, yes: bool):
+    """Whether to go on into a target path that already holds entries. This
+    box's own current path is expected to; any other may be another box's."""
+    def occupied(entries: list[str]) -> bool:
+        shown = ", ".join(entries[:5]) + (f" and {len(entries) - 5} more"
+                                           if len(entries) > 5 else "")
+        if spec.backup_remote == current:
+            print(f"{spec.bucket}/{spec.path} holds this box's off-site copies ({shown}).")
+            return True
+        print(f"WARNING: {spec.bucket}/{spec.path} already holds {shown}. If another box "
+              f"uses this path, the two boxes expire each other's snapshots: give each box "
+              f"its own path (--path).")
+        return yes or confirm(f"{COMMAND} set")
+    return occupied
+
+
 def _stat_and_text(path: Path) -> tuple[os.stat_result, str]:
     try:
         st = os.lstat(path)
@@ -190,6 +210,11 @@ def commit(paths: BoxPaths, spec: RemoteSpec, yes: bool) -> int:
         except EditError as e:
             raise Refused(f"{paths.config_file} cannot be edited safely: {e}. Set the remote "
                           f"by hand (OPERATIONS.md, 'Setting up off-site backup by hand')") from e
+        try:
+            check_text(new_yml, paths.config_file)
+        except ConfigError as e:
+            raise Refused(f"{paths.config_file} would not be valid with this remote, so "
+                          f"nothing was changed: {e}") from e
         replaced = _replacing(paths, current, spec, conf_text)
         if replaced:
             print("This replaces the off-site remote set now:\n  "
@@ -199,7 +224,9 @@ def commit(paths: BoxPaths, spec: RemoteSpec, yes: bool) -> int:
         print(f"Checking {spec.backend} bucket {spec.bucket}: listing it, then writing, "
               f"reading back and deleting a test file under {spec.bucket}/{spec.path}...")
         try:
-            result = probe(paths, spec)
+            result = probe(paths, spec, _occupied_check(spec, current, yes))
+        except ProbeDeclined as e:
+            raise Refused(f"nothing was changed: {e}") from e
         except ProbeError as e:
             log_error(COMPONENT, f"remote {spec.backup_remote} failed its probe; nothing "
                                  f"changed: {e}", paths)

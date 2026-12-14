@@ -120,6 +120,10 @@ def read_config(paths: BoxPaths) -> tuple[dict[str, Any], list[Problem]]:
         raise ConfigError(f"Config is nested too deeply to read: {config_file}") from e
     except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"Cannot read config {config_file}: {e}") from e
+    return _checked(raw, config_file)
+
+
+def _checked(raw: Any, config_file: object) -> tuple[dict[str, Any], list[Problem]]:
     if not isinstance(raw, dict):
         raise ConfigError(f"Config is not a YAML mapping: {config_file}")
 
@@ -134,6 +138,18 @@ def read_config(paths: BoxPaths) -> tuple[dict[str, Any], list[Problem]]:
     for name, (key, example) in BOOLEAN_BLOCKS.items():
         _validate_boolean_block(config, name, key, example, config_file)
     return config, value_problems(config, config_file)
+
+
+def check_text(text: str, config_file: object) -> None:
+    """Validate boxmunge.yml's would-be text as load_config(strict=True)
+    validates the file, before it is written. Raises ConfigError."""
+    try:
+        raw = yaml.safe_load(text) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"Config is not valid YAML: {config_file}{yaml_position(e)}") from e
+    _config, problems = _checked(raw, config_file)
+    if problems:
+        raise ConfigError("; ".join(p.message for p in problems))
 
 
 def _validate_boolean_block(config: dict[str, Any], name: str, key: str, example: str,
