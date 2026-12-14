@@ -102,7 +102,8 @@ class UiService:
             payload = pending["payload"]
             if payload.get("plan") is None:
                 raise VerificationError("This approval plan is still being prepared. Wait for its link before confirming.")
-            return {"id": pending["id"], "plan": plan_text(payload["action"], payload["params"], payload["plan"]),
+            return {"id": pending["id"], "plugin": payload["principal"].removeprefix("plugin:"),
+                "plan": "Plugin: " + payload["principal"].removeprefix("plugin:") + ". " + plan_text(payload["action"], payload["params"], payload["plan"]),
                 "publicKey": {"challenge": pending["challenge"], "rpId": c.rp_id,
                     "userVerification": "required", "timeout": 120000,
                     "allowCredentials": [{"type": "public-key", "id": key["credential_id"]}
@@ -113,12 +114,10 @@ class UiService:
             principal = self.auth.grants.get(pending["payload"]["principal"].partition(":")[2]).principal
             grant = self.auth.grants.authorize(principal, pending["payload"]["params"])
             action = self.ceremonies.registry.get(pending["payload"]["action"])
-            if pending["payload"]["action"] == "sessions.end":
-                from boxmunge.api.plugin_grants import require_session_end
-                require_session_end(grant)
-            grant.require(action.tier, pending["payload"]["params"].get("project"))
+            from boxmunge.api.plugin_permissions import enforce
+            enforce(self.auth.paths, grant, action.name, pending["payload"]["params"])
             result = c.complete(p["id"], "approve", p["response"])
-            text = plan_text(pending["payload"]["action"], pending["payload"]["params"], pending["payload"]["plan"])
+            text = "Plugin: " + principal.name + ". " + plan_text(pending["payload"]["action"], pending["payload"]["params"], pending["payload"]["plan"])
             self.audit.append(audit_record(principal.id, "ui.high_risk_approved", "succeeded",
                                            params={"approval": p["id"], "plan": text}))
             payload = pending["payload"]

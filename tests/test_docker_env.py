@@ -38,12 +38,14 @@ _SPAWN_MODULES = set(_SPAWNERS) | {"asyncio.subprocess"}
 # A new spawn site fails test_every_spawn_is_classified until it is one or
 # the other. "?" is a program the scan cannot read from the source.
 NOT_DOCKER = {
+    ("consent_snapshot_client.py", "update", "?"): "root consent snapshot wrapper, directly or via sudo -n with a fixed environment; only publishes/removes root metadata, never invokes Docker",
     ("plugin_backend.py", "_gate_user", "groupadd"): "creates the gate host group at its mapped uid; no Docker or compose invocation",
     ("plugin_backend.py", "_gate_user", "useradd"): "creates the gate host identity without a home or login shell; no Docker or compose invocation",
     ("plugin_host.py", "systemctl", "systemctl"): "manages the fixed plugin and gate systemd units; container commands use docker_run separately",
     ("log_bounds/host.py", "run", "?"): "systemctl, journalctl and fail2ban-client for the log retention bounds; never talks to Docker",
     ("log_bounds/host.py", "crowdsec_check", "crowdsec"): "crowdsec -t, CrowdSec's own config test; never talks to Docker",
     ("health_checks/jobs_runner.py", "unit_states", "?"): "systemctl show of the jobs units; never talks to Docker",
+    ("health_checks/plugin_runner.py", "unit_states", "systemctl"): "systemctl show of the plugin runner units; never talks to Docker",
     ("userns/autocommit.py", "fresh_health", "?"): "boxmunge-server health --json, the fresh report the automatic commit reads; that process builds its own docker_env() for any Docker call",
     ("api/job_runner.py", "_spawn_worker", "?"): "boxmunge-server _run-job <id>: the job worker, which builds its own docker_env() for any compose call",
     ("as_deploy.py", "run_as_deploy", "?"): "the manifest's pre_deploy hook, and git in the project's repo or the slot's clone",

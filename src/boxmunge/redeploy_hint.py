@@ -74,3 +74,20 @@ def deploy_known_good(paths: BoxPaths, project: str) -> str:
     if _is_git(paths, project):
         return f"`prod-deploy {project} --ref <a known-good commit>`"
     return f"upload a known-good bundle, then `prod-deploy {project}`"
+
+
+def plugin_install_command(entry, name, request=None):
+    """The root source install needed when a deploy-user selector is refused."""
+    import shlex
+    release = (entry or {}).get('release', {})
+    if release.get('kind') != 'source':
+        return f'sudo boxmunge-server plugin remove {name}; then sudo boxmunge-server plugin install --source <source>'
+    source = release['source'] if len(release['commit_or_sha256']) == 40 else release.get('selector', {}).get('bundle', release['source'])
+    args = ['sudo', 'boxmunge-server', 'plugin', 'install', '--source', source]
+    if len(release['commit_or_sha256']) == 40:
+        args += ['--path', release['path']]
+        ref = (request or {}).get('ref', release['ref'])
+        if ref:
+            args += ['--ref', ref]
+    args += ['--host', entry['host']]
+    return shlex.join(args)

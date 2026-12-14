@@ -74,8 +74,10 @@ NEW = "0.13.0"
 # deploy's sudo rule as this release's shim writes it (sudoers_rule).
 SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 SIGNER = "/opt/boxmunge/bin/boxmunge-backup-sign"
+CONSENT = "/opt/boxmunge/bin/boxmunge-consent-snapshot"
 RULE = [f"Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = {SHIM} auto, {SHIM} target *, {SHIM} repair-deps, "
-        f"{SHIM} check *, {SHIM} guide *, {SIGNER} check, {SIGNER} sign *",
+        f"{SHIM} check *, {SHIM} guide *, {SIGNER} check, {SIGNER} sign *, "
+        f"{CONSENT} publish *, {CONSENT} remove *",
         'Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, '
         'secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
         "deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"]

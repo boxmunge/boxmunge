@@ -42,6 +42,7 @@ def test_approval_page_text_and_challenge_come_from_apid(system, paths):
     result = auth.ceremonies.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
     service = UiService(auth)
     options = service.call("approval.options", {"id": result["approval_id"]})
+    assert "Plugin: dashboard" in options["plan"]
     assert "Action: project.pause\nProject: myapp" in options["plan"]
     assert "public_key" not in json.dumps(options)
     service.call("approval.complete", {"id": result["approval_id"], "address": "192.0.2.1", "response": device.response(

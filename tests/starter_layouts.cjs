@@ -17,6 +17,12 @@ const ctx={project:'shop',projects:[{project:'shop'}],catalog,snapshot:{health:{
 const panel=(type,source={box:'health.get'})=>({id:'test',type,title:'<script>alert(1)</script>',at:{x:0,y:0,w:12,h:1},source});
 const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
 (async()=>{
+ assert.equal(BM.readRoutes['security.project'],undefined);
+ assert.throws(()=>BM.resolve(panel('table',{box:'security.project',project:'shop'}),ctx),/Unknown apid read/);
+ for(const file of fs.readdirSync('plugins/dashboard-starter/layouts')) {
+  const shipped=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/'+file));
+  assert.equal(shipped.panels.some(panel=>panel.source?.box==='security.project'),false);
+ }
  let grid=new Element('section');await BM.renderLayout(record([panel('not-installed')]),grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/Unknown panel type/);
  grid=new Element('section');let calls=0;context.fetch=async()=>{calls++;throw Error('must not fetch outside grant');};await BM.renderLayout(record([panel('table',{box:'project.get',project:'other'})]),grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/outside this plugin's grant/);assert.equal(calls,0);
  grid=new Element('section');await BM.renderLayout(record([{...panel('stat'),show:'value',format:'number'}]),grid,ctx);assert.equal(grid.children[0].dataset.state,undefined);assert.match(grid.textContent,/<script>alert\(1\)<\/script>/);assert.equal(grid.all().some(node=>node.tagName==='SCRIPT'),false);assert.match(grid.textContent,/42/);assert.ok(grid.querySelector('.bm-stat__value').dataset.protected!==undefined);

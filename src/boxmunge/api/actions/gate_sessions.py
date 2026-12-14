@@ -19,6 +19,6 @@ def end(params, ctx):
 
 
 ACTIONS = (Action(name="sessions.end", tier=Tier.OPERATE,
-    summary="End one gate session after a fresh passkey approval (security_view required).",
+    summary="End one gate session after a fresh passkey approval (root security flag required).",
     params=obj({"id": {"type": "string", "pattern": "[0-9a-f]{64}"}}), result=obj({}),
     handler=end, job=True, resolve=plan, kinds=frozenset({PrincipalKind.PLUGIN})),)

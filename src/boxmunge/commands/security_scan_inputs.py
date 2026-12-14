@@ -75,6 +75,7 @@ class ScanTarget:
 
     service: str
     image_ref: str
+    tier: str | None = None
 
 
 def project_suppressions_path(paths: BoxPaths, project: str) -> Path:
@@ -241,6 +242,57 @@ class ImageInventory:
     # Services `up` does not start (inactive profile, zero replicas) that
     # have no container.
     not_started: list[str] = field(default_factory=list)
+
+
+def source_plugins(paths: BoxPaths) -> dict[str, Any]:
+    """Source registrations, independent of deploy-writable project files."""
+    from boxmunge.plugin_store import installed
+    try:
+        return {name: entry for name, entry in installed(paths).items()
+                if (entry.release or {}).get("kind") == "source"}
+    except (OSError, ValueError) as exc:
+        raise ProjectScanError(f"Cannot read source plugin registrations: {exc}") from exc
+
+
+def plugin_inventory(paths: BoxPaths, plugin: str, *,
+                     image_id: str | None = None) -> ImageInventory:
+    """The selected built image and the ledger's pinned build inputs.
+
+    Fleet scans also cover every existing container, since registration
+    alone cannot prove which images still run. Admission scans only the
+    candidate, never containers from the release it would replace.
+    """
+    from boxmunge.supply_chain.ledger import read_ledger
+    from boxmunge.supply_chain.refs import DIGEST_RE
+    entry = source_plugins(paths).get(plugin)
+    if entry is None:
+        raise ProjectScanError(f"Plugin {plugin!r} has no source registration")
+    selected = image_id if image_id is not None else entry.release["image_id"]
+    if not isinstance(selected, str) or not DIGEST_RE.fullmatch(selected):
+        raise ProjectScanError(f"Plugin {plugin!r} needs a local sha256 image ID")
+    inventory = ImageInventory(BASIS_STARTUP_IMAGES, None)
+    refs = {selected: "ui"}
+    try:
+        if image_id is None:
+            for container in docker_containers.project_containers(plugin):
+                refs[container.image_ref] = "ui"
+        ledger = read_ledger(paths, plugin)
+    except (DockerError, StateError) as exc:
+        raise ProjectScanError(f"Plugin {plugin!r}: {exc}") from exc
+    if "ui" not in ledger.bases:
+        inventory.unidentified["ui:bases"] = "no recorded build bases; rebuild the plugin"
+    for service, bases in ledger.bases.items():
+        for ref, base in bases.items():
+            label = f"{service}:base:{ref}"
+            if base.approved is None:
+                inventory.unidentified[label] = "base has no approved digest"
+            else:
+                refs.setdefault(f"{base.repository}@{base.approved.digest}", label)
+    for service, bases in ledger.untracked.items():
+        for base in bases:
+            inventory.unidentified[f"{service}:base:{base.from_ref}"] = base.why
+    inventory.targets.extend(ScanTarget(service, ref, "built") for ref, service in refs.items())
+    return inventory
 
 
 def stopped_reason(paths: BoxPaths, project: str) -> str | None:

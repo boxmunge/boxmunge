@@ -102,6 +102,9 @@ class Box:
         """Stands in for subprocess.run (one module object, patched once)."""
         if cmd[0].endswith("ssh-keygen"):
             return REAL_RUN(cmd, cwd=cwd, stdin=stdin, stdout=stdout, **kw)
+        if list(cmd) == (["sudo", "-n"] if os.geteuid() != 0 else []) + [
+                str(self.paths.bin / "boxmunge-consent-snapshot"), "publish", PROJECT]:
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
         if "boxmunge-stop" in cmd:
             self.events.append("stop-in-container")
             return subprocess.CompletedProcess(cmd, 0, "42\n", "")

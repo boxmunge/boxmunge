@@ -57,7 +57,7 @@ BM.editorForm = (() => {
     const catalogs = await Promise.all((type.sources.some(source => ["app", "action"].includes(source)) ? projects : []).map(async project => ({project, catalog: await api("/api/app-catalog?" + new URLSearchParams({project}))})));
     const names = [...projects, ...(context.project && projects.includes(context.project) ? [S.scope] : [])];
     if (type.sources.includes("box")) for (const box of Object.keys(BM.readRoutes)) {
-      const scoped = ["project.get", "security.project", "backups.list", "app.catalog"].includes(box);
+      const scoped = ["project.get", "backups.list", "app.catalog"].includes(box);
       for (const project of scoped ? names : [null, ...names]) result.push({label: [S.box, box, project].filter(Boolean).join(" · "), source: {box, ...(project ? {project} : {})}});
     }
     for (const {project, catalog} of catalogs) for (const app of [project, ...(project === context.project ? [S.scope] : [])]) {

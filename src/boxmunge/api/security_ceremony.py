@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Single-use passkey approvals for the root-enabled security views."""
+import hashlib
+
+from boxmunge.api.admission import canonical
+from boxmunge.api.schema import obj, enum
+from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api import root_state
+from boxmunge.api.webauthn import VerificationError
+from boxmunge.plugin_policy import SECURITY_OPERATIONS, SENSITIVE_READS
+
+SECURITY_READS = (SECURITY_OPERATIONS - {'sessions.end'}) | SENSITIVE_READS
+INLINE_CEREMONIES = SECURITY_READS | {'appearance.set', 'project.health'}
+
+
+SECURITY_VIEWS = frozenset({'sessions', 'passkeys', 'audit', 'signins'})
+
+
+def approval_schema(action):
+    """Security route approvals name their view; summary invocation keeps its schema."""
+    if action.name == 'security.summary':
+        return obj({'view': enum(*sorted(SECURITY_VIEWS))}, optional=('view',))
+    return action.params
+
+
+def plan(name, params):
+    return {'version': 1, 'state': hashlib.sha256(canonical({'action': name, 'params': params}).encode()).hexdigest(),
+            'targets': {}}
+
+
+def consume(auth, principal, name, params, approval):
+    if not isinstance(approval, dict) or set(approval) != {'approval_id'}:
+        raise ActionError(ErrorCode.APPROVAL_REQUIRED, f'{name} needs a fresh passkey for every use. Confirm it in the UI.')
+    try:
+        record = auth.ceremonies.approved(approval['approval_id'], principal, name, params)
+        with root_state.lock(auth.ceremonies.lock):
+            records = auth.ceremonies._read()
+            auth.ceremonies._require(records, record['id'], 'approve')
+            del records[record['id']]
+            auth.ceremonies._write(records)
+        return record
+    except (ValueError, VerificationError) as exc:
+        raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
+
+
+def evidence_params(authorized):
+    evidence = authorized.evidence
+    return {'_ui_session': evidence['session'],
+            **({'_passkey': evidence['credential']} if evidence['credential'] else {})}

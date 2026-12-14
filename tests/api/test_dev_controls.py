@@ -5,6 +5,7 @@ import time
 import pytest
 
 from boxmunge.api.apid import build_dev_app
+from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.dev.fixture import FixtureError, make_fixture
 from tests.userns_helpers import ready_dev_box
 
@@ -53,7 +54,10 @@ def test_dev_apps_approval_job_and_events(tmp_path, monkeypatch):
             paths.jobs_dir / (job["id"] + ".events.jsonl")).read_text().splitlines()]
         assert any(event.get("message") == "Calling the synthetic app; no real app is changed" for event in events)
         assert json.loads(result["result"]["json"])["count"] == (15 if name == "increment" else 0)
-        stream = app.event_stream("/v1/jobs/" + job["id"] + "/events", None)
-        assert any(b'event: complete' in frame for frame in stream.initial)
+        with pytest.raises(ActionError) as refused:
+            app.event_stream("/v1/jobs/" + job["id"] + "/events", None)
+        assert refused.value.code is ErrorCode.FORBIDDEN
+        assert "job.events is unavailable to plugins" in str(refused.value)
+        assert call("GET", "/v1/jobs/" + job["id"])["state"] == "succeeded"
         assert (paths.jobs_dir / (job["id"] + ".admission.json")).is_file()
     assert json.loads(call("GET", "/v1/apps/shop/data/stats")["json"])["count"] == 0

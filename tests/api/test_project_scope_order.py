@@ -4,7 +4,6 @@ import shutil
 from dataclasses import replace
 
 import pytest
-import yaml
 
 from boxmunge.api.authorization import verify_worker
 from boxmunge.api.job_worker import _Worker
@@ -39,10 +38,8 @@ def _call(system, pipeline, name, params):
 @pytest.mark.parametrize("grant", [None, "observe"])
 def test_unauthorized_backup_has_the_same_forbidden_answer_for_every_project_state(
         system, paths, pipeline, grant):
-    _, _, _, _, doc = system
     if grant is not None:
-        doc["plugins"]["dashboard"]["grant"]["shop"] = grant
-        (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+        shared.consent(paths, {"shop": {"dashboard": grant}})
     params = {"project": "shop"}
     errors = []
     # Probe the same target name absent, disabled, enabled, and unreadable as a
@@ -78,10 +75,9 @@ def test_authorized_plugin_still_gets_the_backup_none_refusal(system, paths, pip
 @pytest.mark.parametrize("pipeline,name", [
     ("invoke", "project.pause"), ("ceremony", "project.pause"),
     ("invoke", "project.resume"), ("ceremony", "project.resume"),
-    ("invoke", "project.get"),
 ])
 @pytest.mark.parametrize("project", ["shop", "boxmunge-shop"])
-def test_project_grant_precedes_all_action_hooks_and_registry_reads(
+def test_project_consent_precedes_all_action_hooks_and_registry_reads(
         system, monkeypatch, pipeline, name, project):
     invoker, *_ = system
     action = invoker._registry.get(name)
@@ -97,19 +93,15 @@ def test_project_grant_precedes_all_action_hooks_and_registry_reads(
     assert caught.value.code is ErrorCode.FORBIDDEN
 
 
-def test_scope_check_precedes_action_hooks_for_project_limited_plugins(system):
+def test_default_read_reaches_action_hooks_without_project_consent(system, paths):
     invoker, *_ = system
+    shared.consent(paths, {})
     action = invoker._registry.get("status.get")
-
-    def forbidden(*args):
-        pytest.fail("a scoped-out call reached action validation")
-
+    seen = []
     invoker._registry._actions[action.name] = replace(
-        action, param_check=forbidden, state_check=forbidden)
-    with pytest.raises(ActionError) as caught:
-        invoker.invoke(action.name, {}, PLUGIN)
-    assert caught.value.code is ErrorCode.FORBIDDEN
-    assert "all-project coverage" in caught.value.message
+        action, state_check=lambda *args: seen.append(True))
+    assert [row["project"] for row in invoker.invoke(action.name, {}, PLUGIN).data["projects"]] == ["myapp"]
+    assert seen == [True]
 
 
 @pytest.mark.parametrize("hook", ["param_check", "state_check"])
@@ -120,9 +112,8 @@ def test_worker_rechecks_live_grant_before_action_validation(
     action = invoker._registry.get("project.backup")
     job = invoker.invoke(action.name, {"project": "myapp"}, PLUGIN,
                          session_proof=make_proof(shared.KEY, session, "dashboard")).data
-    # Keep the signed revision but remove this target from the live grant.
-    doc["plugins"]["dashboard"]["grant"] = {"elsewhere": "operate"}
-    (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+    # Keep the signed revision but remove consent for this target.
+    shared.consent(paths, {"elsewhere": {"dashboard": "operate"}})
     if project_state == "missing":
         shutil.rmtree(paths.project_dir("myapp"))
     else:
@@ -140,7 +131,7 @@ def test_worker_rechecks_live_grant_before_action_validation(
     monkeypatch.setattr("boxmunge.api.ui_keys.worker_verifier", verify)
     prepared = _Worker(paths, job, invoker._registry, StubHost())._prepare()
     assert prepared.error["code"] == "forbidden"
-    assert "outside the plugin's grant" in prepared.error["message"]
+    assert "does not allow" in prepared.error["message"]
 
 
 def test_worker_checks_non_plugin_tier_before_action_hooks(system, paths):

@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from contextlib import nullcontext
 
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.lock_file import root_lock
@@ -47,7 +48,14 @@ def run(args, paths):
         require_stable_platform(paths)
     # Same root-only lock as the upgrade shim: no unit/network change can
     # race a slot swap or a user-namespace migration.
-    with root_lock(paths, paths.upgrade_lock):
+    from boxmunge.plugin_runner_lock import runner_lock
+    admission = nullcontext()
+    if sub == 'remove':
+        parsed_remove = parse_args('plugin', args[1:], min_positional=1, max_positional=1, flags={'--purge'})
+        from boxmunge.paths import validate_project_name
+        validate_project_name(parsed_remove.positional[0])
+        admission = runner_lock(paths, timeout=120, plugin=parsed_remove.positional[0])
+    with admission, root_lock(paths, paths.upgrade_lock):
         if sub == "install":
             parsed = parse_args("plugin", args[1:], max_positional=1,
                 options={"--source", "--ref", "--path", "--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib", "--operate", "--observe"},

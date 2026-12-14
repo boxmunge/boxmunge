@@ -135,6 +135,7 @@ class BoxPaths:
         self.caddyfile = self.caddy / "Caddyfile"
         self.projects = root / "projects"
         self.state = root / "state"
+        self.plugin_requests = self.root / "spool" / "plugin-requests"
         self.health_state = self.state / "health"
         self.deploy_state = self.state / "deploy"
         # Decrypted snapshots during a restore: outside every project (no

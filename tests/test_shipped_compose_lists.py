@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
-_SKIP = {".git", ".venv", "node_modules", ".claude", "dist", "build"}
+_SKIP = {".git", ".venv", "node_modules", ".claude", ".cache", "dist", "build"}
 # What a mount's option string leaves behind when a comma splits it.
 _OPTION_FRAGMENT = re.compile(
     r"(rw|ro|exec|noexec|suid|nosuid|dev|nodev|z|Z|nocopy|volume-nocopy"

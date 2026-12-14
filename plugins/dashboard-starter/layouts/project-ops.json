@@ -41,29 +41,13 @@
       "live": "snapshot"
     },
     {
-      "id": "findings",
-      "type": "table",
-      "title": "CVE findings",
-      "at": {
-        "x": 0,
-        "y": 2,
-        "w": 6,
-        "h": 2
-      },
-      "source": {
-        "box": "security.project",
-        "project": "@scope"
-      },
-      "live": "snapshot"
-    },
-    {
       "id": "backups",
       "type": "table",
       "title": "Backups",
       "at": {
-        "x": 6,
+        "x": 0,
         "y": 2,
-        "w": 6,
+        "w": 12,
         "h": 2
       },
       "source": {

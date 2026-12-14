@@ -188,6 +188,9 @@ def build(root, plugin, *, dev_apps=()):
     registration = {"version": 1, "plugins": {plugin: {"revision": "fixture", "grant": {"shop": "operate"}, "all": "observe",
         "host": "ui.fixture.example.test", "uid": 62000}}}
     atomic_write_text(paths.config / "plugins.yml", yaml.safe_dump(registration), mode=0o600, refuse_link=True)
+    # Fixture consent is explicit and lives only inside the marked dev tree.
+    access = {"version": 1, "entries": {"shop": {plugin: {"tier": "operate", "origin": "explicit dev controls fixture"}}}}
+    atomic_write_text(paths.config / "plugin-access.yml", yaml.safe_dump(access), mode=0o644, refuse_link=True)
     grants = PluginGrants(paths, owner=os.getuid())
     registry = build_registry()
     action = registry.get("app.action")

@@ -64,10 +64,11 @@ def test_installs_the_path_unit_and_enables_it(tmp_path) -> None:
     job; its service has no [Install] and is never enabled itself."""
     calls = _run(tmp_path, _bundle(tmp_path))
     dest = tmp_path / "etc-systemd"
-    assert PATHS == ["boxmunge-jobs.path"]
+    assert PATHS == ["boxmunge-jobs.path", "boxmunge-plugin-runner.path"]
     assert (dest / "boxmunge-jobs.path").is_file() and (dest / "boxmunge-jobs.service").is_file()
     enabled = calls[1].split()
     assert "boxmunge-jobs.path" in enabled and "boxmunge-jobs.service" not in enabled
+    assert "boxmunge-plugin-runner.path" in enabled and "boxmunge-plugin-runner.service" not in enabled
 
 
 def test_a_changed_path_unit_is_restarted_so_its_watch_applies(tmp_path) -> None:
@@ -278,7 +279,7 @@ def test_the_units_started_are_those_the_apply_restarts() -> None:
     text = SCRIPT.read_text()
     block = text[text.index("STARTED_UNITS=(\n"):]
     started = block[len("STARTED_UNITS=(\n"):block.index("\n)\n")].split()
-    assert sorted(started) == sorted([*BOXMUNGE_TIMERS, JOBS_PATH_UNIT]) == ENABLED
+    assert sorted(started) == sorted([*BOXMUNGE_TIMERS, JOBS_PATH_UNIT, "boxmunge-plugin-runner.path"]) == ENABLED
 
 
 @pytest.mark.parametrize("record_path", [False, True], ids=["floor", "0.12"])

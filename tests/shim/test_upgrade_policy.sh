@@ -24,13 +24,14 @@ shim="$BOXMUNGE_ROOT/bin/boxmunge-upgrade"
 # carries its own env_reset, !setenv and secure_path.
 signer="$BOXMUNGE_ROOT/bin/boxmunge-backup-sign"
 shim_entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
-entries="$shim_entries, $signer check, $signer sign *"
+consent="$BOXMUNGE_ROOT/bin/boxmunge-consent-snapshot"
+entries="$shim_entries, $signer check, $signer sign *, $consent publish *, $consent remove *"
 defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
 expected_rule="Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $entries
 $defaults
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"
 rules="$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")"
-[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide and the signer's check and sign" \
+[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide the signer's check and sign, and consent publish and remove" \
     || fail "unexpected sudoers rule: $rules"
 # Every NOPASSWD command is the alias the Defaults line covers, nothing else.
 nopasswd="$(grep 'NOPASSWD:' "$BOXMUNGE_SUDOERS_FILE" | sed 's/.*NOPASSWD:[[:space:]]*//')"

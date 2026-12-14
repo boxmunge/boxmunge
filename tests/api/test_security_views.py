@@ -2,32 +2,40 @@
 """Security reads require explicit permission; session changes require approval."""
 import json
 import os
-from datetime import datetime, timezone
-from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from boxmunge.api import job_writer
-from boxmunge.api.app_worker import AppWorkerService
-from boxmunge.api.authorization import verify_worker
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.security_views import log_page
 from boxmunge.api.server import ApiApp
 from boxmunge.api.sessions import digest, make_proof
-from boxmunge.api.webauthn import VerificationError, decode, encode
-from boxmunge.api.worker_identity import WorkerIdentity
-from boxmunge.app_bridge import AppRelay
-from boxmunge.state import StateError
+from boxmunge.api.webauthn import encode, decode
+from boxmunge.plugin_root_flags import RootFlags
 from tests.api.test_plugin_authorization import KEY, PLUGIN, system as system_fixture
-from tests.test_app_bridge import _stat
 
 system = system_fixture
 
 
-def permission(paths, doc, enabled):
+def registration_permission(paths, doc, enabled):
     doc["plugins"]["dashboard"]["security_view"] = enabled
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+
+
+def permission(paths, doc, enabled):
+    registration_permission(paths, doc, enabled)
+    RootFlags.set_security(paths, 'dashboard', enabled)
+
+
+def security_read(system, app, path):
+    _, auth, device, *_ = system
+    request = auth.ceremonies.request_approval(PLUGIN, 'security.summary', {'view': path.split('?')[0].rsplit('/', 1)[1]})
+    pending = auth.ceremonies.pending(request['approval_id'], 'approve')
+    device.test_counter = getattr(device, 'test_counter', 1) + 1
+    auth.ceremonies.complete(pending['id'], 'approve', device.response(
+        decode(pending['challenge']), counter=device.test_counter))
+    target = path + ('&' if '?' in path else '?') + 'approval_id=' + pending['id']
+    return app.handle('GET', target, None)
 
 
 @pytest.mark.parametrize("name", ["sessions", "passkeys", "signins", "audit"])
@@ -56,11 +64,11 @@ def test_security_records_exclude_key_material_and_pages_reflect_revocation(syst
     invoker, _, _, _, doc = system
     permission(paths, doc, True)
     app = ApiApp(invoker, PLUGIN, mode="installed")
-    status, result = app.handle("GET", "/v1/security/passkeys", None)
+    status, result = security_read(system, app, "/v1/security/passkeys")
     assert status == 200
     assert set(result["data"]["passkeys"][0]) == {"credential_id", "label", "created", "last_used"}
-    assert app.handle("GET", "/v1/security/sessions", None)[1]["data"]["sessions"][0]["expires"]
-    status, page = app.handle("GET", "/v1/security/audit?limit=1", None)
+    assert security_read(system, app, "/v1/security/sessions")[1]["data"]["sessions"][0]["expires"]
+    status, page = security_read(system, app, "/v1/security/audit?limit=1")
     assert status == 200 and len(page["data"]["entries"]) == 1 and page["data"]["next_cursor"]
     permission(paths, doc, False)
     assert app.handle("GET", "/v1/security/audit?cursor=" + page["data"]["next_cursor"], None)[0] == 403
@@ -98,63 +106,34 @@ def test_log_view_refuses_replaced_nonregular_files(tmp_path, kind):
         log_page(path)
 
 
-@pytest.mark.parametrize("revoke", [False, "security_view", "named_operate", "observe_all", "observe_override"])
-def test_session_end_needs_signed_approval_current_permission_and_worker_identity(system, paths, tmp_path, revoke):
-    invoker, auth, device, session, doc = system
+@pytest.mark.parametrize("security_view", [False, True])
+def test_session_end_needs_separate_root_enablement_even_with_wildcard_consent(system, paths, security_view):
+    from tests.api.test_plugin_authorization import consent
+    invoker, auth, _, session, doc = system
+    consent(paths, {"*": {"dashboard": "operate"}})
+    registration_permission(paths, doc, security_view)
     params = {"id": digest(session)}
-    with pytest.raises(ActionError, match="security_view"):
+    before = auth.ceremonies._read()
+    with pytest.raises(ActionError) as caught:
         auth.ceremonies.request_approval(PLUGIN, "sessions.end", params)
-    doc["plugins"]["dashboard"].update(grant={}, all="operate")
-    permission(paths, doc, True)
-    request = auth.ceremonies.request_approval(PLUGIN, "sessions.end", params)
-    pending = auth.ceremonies.pending(request["approval_id"], "approve")
-    auth.ceremonies.complete(pending["id"], "approve", device.response(decode(pending["challenge"]), counter=2))
-    job = invoker.invoke("sessions.end", params, PLUGIN, {"approval_id": pending["id"]}).data
-    assert job["project"] is None
-    app = ApiApp(invoker, PLUGIN, mode="installed")
-    assert app.handle("GET", "/v1/approvals/" + job["id"], None)[1]["data"]["status"] == "approved"
-    assert app.handle("GET", "/v1/jobs/" + job["id"], None)[0] == 200
-    proc = tmp_path / "proc"
-    (proc / "sys/kernel/random").mkdir(parents=True)
-    (proc / "sys/kernel/random/boot_id").write_text("boot-1\n")
-    (proc / str(os.getpid())).mkdir()
-    (proc / str(os.getpid()) / "stat").write_text(_stat(777))
-    job_writer.claim(paths, job["id"], WorkerIdentity("boot-1", os.getpid(), 777), datetime.now(timezone.utc))
-    def verify(p, record, plan, action):
-        return verify_worker(p, record, plan, action, grants=auth.grants, public_key=auth.key.public_key(), sessions=auth.sessions)
-    relay = AppRelay(paths, 16 * 65536, keys=SimpleNamespace())
-    service = AppWorkerService(invoker, relay, os.getuid(), proc=proc, verify=verify)
-    with pytest.raises(ActionError):
-        service.run(job["id"], (os.getpid()+1, os.getuid(), os.getgid()))
-    if revoke:
-        entry = doc["plugins"]["dashboard"]
-        if revoke == "named_operate":
-            entry.pop("all")
-            entry["grant"] = {"myapp": "operate"}
-        elif revoke == "observe_all":
-            entry["all"] = "observe"
-        elif revoke == "observe_override":
-            entry["grant"] = {"myapp": "observe"}
-        permission(paths, doc, revoke != "security_view")
-        with pytest.raises(StateError, match="security_view" if revoke == "security_view" else "operate: all"):
-            service.run(job["id"], (os.getpid(), os.getuid(), os.getgid()))
-        auth.sessions.active_id(digest(session))
-    else:
-        assert service.run(job["id"], (os.getpid(), os.getuid(), os.getgid())) == {}
-        with pytest.raises(VerificationError):
-            auth.sessions.active_id(digest(session))
-        with pytest.raises(ActionError, match="claimed"):
-            service.run(job["id"], (os.getpid(), os.getuid(), os.getgid()))
-        assert '"action":"sessions.end","job"' in paths.audit_log.read_text()
+    assert caught.value.code is ErrorCode.FORBIDDEN
+    assert "root" in caught.value.message.lower()
+    with pytest.raises(ActionError) as caught:
+        invoker.invoke("sessions.end", params, PLUGIN,
+                       session_proof=make_proof(KEY, session, "dashboard"))
+    assert caught.value.code is ErrorCode.FORBIDDEN
+    assert auth.ceremonies._read() == before
+    auth.sessions.active_id(digest(session))
+    assert not list(paths.jobs_queue.glob("*.json"))
 
 
 @pytest.mark.parametrize("value", [None, 1, "yes", [], {}])
-def test_registration_refuses_non_boolean_security_permission(system, paths, value):
-    from boxmunge.state import StateError
+def test_legacy_security_value_is_preserved_but_ignored_for_access(system, paths, value):
     _, auth, _, _, doc = system
-    permission(paths, doc, value)
-    with pytest.raises(StateError, match="security_view"):
-        auth.grants.read()
+    registration_permission(paths, doc, value)
+    assert auth.grants.read()["dashboard"].security_view == value
+    app = ApiApp(system[0], PLUGIN, mode="installed")
+    assert app.handle("GET", "/v1/security/sessions", None)[0] == 403
 
 
 @pytest.mark.parametrize("offset", [1, 4, 12])
@@ -189,47 +168,59 @@ def test_security_permission_exposes_box_wide_records_with_named_project_grant(s
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
     with paths.audit_log.open("a") as stream:
         stream.write('{"action":"project.read","project":"outside-grant"}\n')
+    RootFlags.set_security(paths, "dashboard", True)
     app = ApiApp(invoker, PLUGIN, mode="installed")
-    status, result = app.handle("GET", "/v1/security/audit", None)
+    status, result = security_read(system, app, "/v1/security/audit")
     assert status == 200
     assert any(record.get("project") == "outside-grant" for record in result["data"]["entries"])
 
 
-@pytest.mark.parametrize("scope,allowed", [("all-operate", True), ("named-operate", False),
-    ("all-observe", False), ("observe-override", False)])
-def test_session_end_requires_all_project_operate_scope_before_approval(system, paths, monkeypatch, scope, allowed):
+@pytest.mark.parametrize("scope", ["all-operate", "named-operate", "all-observe", "observe-override"])
+def test_legacy_session_scope_cannot_replace_root_enablement(system, paths, monkeypatch, scope):
     invoker, auth, _, session, doc = system
     entry = doc["plugins"]["dashboard"]
     entry["grant"] = {"myapp": "operate"} if scope == "named-operate" else {"myapp": "observe"} if scope == "observe-override" else {}
     entry.pop("all", None)
     if scope != "named-operate":
         entry["all"] = "observe" if scope == "all-observe" else "operate"
-    permission(paths, doc, True)
+    registration_permission(paths, doc, True)
     params = {"id": digest(session)}
     app = ApiApp(invoker, PLUGIN, mode="installed")
-    assert app.handle("GET", "/v1/security/sessions", None)[0] == 200
-    catalog = {action["name"] for action in invoker.catalog(PLUGIN)}
-    if allowed:
-        assert "sessions.end" in catalog
-        assert auth.ceremonies.request_approval(PLUGIN, "sessions.end", params)["approval_id"]
-    else:
-        assert "sessions.end" not in catalog
-        with pytest.raises(ActionError) as error:
-            auth.ceremonies.request_approval(PLUGIN, "sessions.end", params)
-        assert error.value.code is ErrorCode.FORBIDDEN
-        if scope == "named-operate":
-            assert "operate: all" in error.value.message
-        monkeypatch.setattr(auth.sessions, "consume", lambda *a, **kw: pytest.fail("refused scope consumed proof"))
-        body = json.dumps({"action": "sessions.end", "params": params,
-                           "session_proof": make_proof(KEY, session, "dashboard")}).encode()
-        status, result = app.handle("POST", "/v1/approvals", body)
-        assert status == 403
-        if scope == "named-operate":
-            assert "operate: all" in result["error"]["message"]
-        action = invoker._registry.get("sessions.end")
-        with pytest.raises(ActionError) as checked:
-            auth.check(action, params, PLUGIN, None, None)
-        assert checked.value.code is ErrorCode.FORBIDDEN
-        with pytest.raises(ActionError) as invoked:
-            invoker.invoke("sessions.end", params, PLUGIN)
-        assert invoked.value.code is ErrorCode.FORBIDDEN
+    assert app.handle("GET", "/v1/security/sessions", None)[0] == 403
+    assert "sessions.end" not in {action["name"] for action in invoker.catalog(PLUGIN)}
+    monkeypatch.setattr(auth.sessions, "consume", lambda *a, **kw: pytest.fail("refused session change consumed proof"))
+    body = json.dumps({"action": "sessions.end", "params": params,
+                       "session_proof": make_proof(KEY, session, "dashboard")}).encode()
+    status, result = app.handle("POST", "/v1/approvals", body)
+    assert status == 403 and "root" in result["error"]["message"].lower()
+    action = invoker._registry.get("sessions.end")
+    with pytest.raises(ActionError) as caught:
+        auth.check(action, params, PLUGIN, None, None)
+    assert caught.value.code is ErrorCode.FORBIDDEN
+
+
+def test_security_response_rechecks_root_flag_after_read(system, paths, monkeypatch):
+    invoker, _, _, _, doc = system
+    permission(paths, doc, True)
+    def page(*args, **kwargs):
+        RootFlags.set_security(paths, 'dashboard', False)
+        return {'entries': [], 'cursor': None, 'next_cursor': None}
+    monkeypatch.setattr('boxmunge.api.security_views.log_page', page)
+    app = ApiApp(invoker, PLUGIN, mode='installed')
+    status, _ = security_read(system, app, '/v1/security/audit')
+    assert status == 403
+
+
+@pytest.mark.parametrize('wrong', ['sessions', 'passkeys', 'signins', 'missing'])
+def test_security_route_approval_is_bound_to_view_and_unknown_path_keeps_it(system, paths, wrong):
+    invoker, auth, device, _, doc = system
+    permission(paths, doc, True)
+    app = ApiApp(invoker, PLUGIN, mode='installed')
+    requested = auth.ceremonies.request_approval(PLUGIN, 'security.summary', {'view': 'audit'})
+    pending = auth.ceremonies.pending(requested['approval_id'], 'approve')
+    from boxmunge.api.plan_text import describe
+    assert 'audit' in describe('security.summary', pending['payload']['params'], pending['payload']['plan'])
+    auth.ceremonies.complete(pending['id'], 'approve', device.response(decode(pending['challenge']), counter=2))
+    approval = '?approval_id=' + pending['id']
+    assert app.handle('GET', '/v1/security/' + wrong + approval, None)[0] == (404 if wrong == 'missing' else 401)
+    assert app.handle('GET', '/v1/security/audit' + approval, None)[0] == 200
