@@ -6,8 +6,10 @@ Consent names the copied source, revision, plugin, role and host before any
 Dockerfile runs. The backend supplies Docker, DNS and host wiring.
 """
 import os
+import secrets
 import sys
 from dataclasses import asdict
+from contextlib import nullcontext
 
 from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
@@ -172,7 +174,8 @@ class PluginManager:
                 release = ({"kind": "source", "source": built.source, "path": source.get("path", "."),
                             "ref": built.ref, "commit_or_sha256": built.commit_or_sha256,
                             "image_id": built.image_id, "version": built.version, "previous": None,
-                            "role": block["role"]} if source_kind else
+                            "role": block["role"], "nonce": (previous or {}).get("release", {}).get("nonce") or secrets.token_hex(16),
+                            "manifest_host": block["routes"]["host"]} if source_kind else
                            {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]})
                 with project_lock(name, self.paths):
                     entry = {"revision": generate_ulid(), **granted,
@@ -258,21 +261,37 @@ class PluginManager:
     def remove(self, name, *, purge=False):
         # No paths: this is the plugin's own name, which install never grandfathers.
         validate_project_name(name)
-        with exclusive_lock(self.paths.config / "plugins.lock"), project_lock(name, self.paths):
+        from boxmunge.plugin_runner_lock import runner_lock
+        with runner_lock(self.paths, timeout=120, plugin=name), exclusive_lock(self.paths.config / "plugins.lock"), project_lock(name, self.paths):
             entries = self.store.entries()
             if name not in entries:
+                from boxmunge.plugin_removal import finish_unregistered
+                finished = finish_unregistered(self.paths, name, purge)
+                if finished is not None:
+                    outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "succeeded", {"plugin": name, "purge": purge})
+                    return finished
                 raise ValueError("Plugin is not installed. Use plugin list to find its name.")
             purged = purge and "data_limit_bytes" in entries[name]
             metadata = {"plugin": name, "purge": purge}
             self.audit.append(audit_record("operator:supervisor", "plugin.remove", "accepted", params=metadata))
             try:
-                entries[name].update(phase="removing", revision=generate_ulid())
-                self.store.write(entries)  # deny all new reads/jobs before teardown
-                removal_consent_notice(self.paths, name)
-                self._end_sessions(entries[name]["host"])
-                self.backend.remove(name, entries[name], entries, **({"purge": True} if purge else {}))
-                del entries[name]
-                self.store.write(entries)
+                source = entries[name]["release"].get("kind") == "source"
+                from boxmunge.plugin_source import _build_lock
+                with _build_lock(self.paths) if source else nullcontext():
+                    if entries[name]['phase'] != 'removing':
+                        entries[name].update(phase="removing", revision=generate_ulid())
+                    self.store.write(entries)  # deny all new reads/jobs before teardown
+                    removal_consent_notice(self.paths, name)
+                    self._end_sessions(entries[name]["host"])
+                    options = {"purge": True} if purge else {}
+                    if source:
+                        from boxmunge.plugin_redeploy import remove_source_resources
+                        options["before_retire"] = lambda: remove_source_resources(self.paths, name, entries[name]["release"])
+                    self.backend.remove(name, entries[name], entries, **options)
+                    del entries[name]
+                    self.store.write(entries)
+                    from boxmunge.plugin_removal import clear
+                    clear(self.paths, name)
             except BaseException:
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "failed", metadata)
                 raise
@@ -338,3 +357,13 @@ class PluginManager:
                 from boxmunge.plugin_report import report
                 report(self.paths, problems)
         return problems
+
+
+def redeploy_event(paths, request, uid, status, reason='', revision=None):
+    """Record request ownership and source revision at every runner outcome."""
+    AuditLog(paths.audit_log, create=False).append(audit_record(
+        f"uid:{uid}", "plugin.redeploy." + status,
+        status if status in ("accepted", "refused", "failed") else "succeeded", params={
+            "stage": status,
+            "plugin": request.get("plugin"), "request_id": request.get("id"),
+            "requester_uid": uid, "commit_or_sha256": revision, "reason": reason}))

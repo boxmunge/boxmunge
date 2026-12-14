@@ -1,0 +1,12 @@
+{
+  "id": "0.13.1-source-plugin-scanning",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Source plugin image scanning is not available yet",
+  "change": "Source-built plugin images are not CVE-scanned or quarantined in this release. Redeploy results, plugin-status and the plugin-scan health row report this limitation.",
+  "verify": "Run sudo boxmunge-server health and check plugin-scan. Remedy: none yet; track the release notes.",
+  "files": [],
+  "superseded_by": null,
+  "refs": ["#494"]
+}
