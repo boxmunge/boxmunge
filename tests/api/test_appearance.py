@@ -282,3 +282,23 @@ def test_root_permission_denial_remains_a_repairable_state_warning(paths, monkey
     health = check_appearance(paths)
     assert health.status == 'warn'
     assert_appearance_repair(health.detail, paths.config / 'ui-state' / 'appearance.json')
+
+
+def test_selecting_a_theme_removed_meanwhile_says_it_is_not_installed(paths, monkeypatch):
+    from contextlib import contextmanager
+    from boxmunge import theme_store
+
+    @contextmanager
+    def locked(_paths):
+        yield paths.root
+
+    def vanished(_parent, theme):
+        raise FileNotFoundError(2, 'No such file or directory', theme)
+    monkeypatch.setattr(theme_store, 'locked', locked)
+    monkeypatch.setattr(theme_store, 'valid_installed', vanished)
+    with pytest.raises(ActionError) as refused:
+        appearance.write(paths, {'theme': 'gatey', 'mode': 'dark'})
+    assert refused.value.code == ErrorCode.INVALID_PARAMS
+    message = str(refused.value)
+    assert "Cannot select theme 'gatey': theme is not installed." in message
+    assert 'Errno' not in message
