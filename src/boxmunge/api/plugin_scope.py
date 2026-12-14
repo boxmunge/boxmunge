@@ -7,13 +7,16 @@ from boxmunge.api.result import ActionError, ErrorCode
 
 
 def visible_job(paths, grant, record, *, operation='job.get'):
+    owner = record['principal']
+    if owner.startswith('plugin:') and owner != grant.principal.id:
+        return False
     project = record['project']
-    # Default job status does not expose unclassified box jobs or custom app
-    # results without the project's app-data consent.
+    # Default job status does not expose custom app results without the
+    # project's app-data consent. Box jobs require the caller's own admission.
     if record['action'].startswith('app.'):
         return project is not None and permits(paths, grant, 'app.data', project)
     if project is None:
-        return False
+        return owner == grant.principal.id and permits(paths, grant, record['action'], None)
     return permits(paths, grant, operation, None)
 
 

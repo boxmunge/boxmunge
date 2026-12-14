@@ -171,9 +171,9 @@ def test_app_job_results_need_app_data_consent(installed, paths):
     from boxmunge.api.plugin_scope import filter_result, visible_job
     app, _, _ = installed
     grant = app._invoker._authorization.grants.get('dashboard')
-    platform = {'project': 'shop', 'action': 'project.backup'}
-    custom = {'project': 'shop', 'action': 'app.action'}
-    global_job = {'project': None, 'action': 'sessions.end'}
+    platform = {'project': 'shop', 'action': 'project.backup', 'principal': 'plugin:dashboard'}
+    custom = {'project': 'shop', 'action': 'app.action', 'principal': 'plugin:dashboard'}
+    global_job = {'project': None, 'action': 'sessions.end', 'principal': 'plugin:dashboard'}
     assert visible_job(paths, grant, platform)
     assert not visible_job(paths, grant, custom)
     assert not visible_job(paths, grant, global_job)

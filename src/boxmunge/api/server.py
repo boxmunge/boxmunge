@@ -151,9 +151,7 @@ class ApiApp:
         grant = auth.grants.authorize(self._principal, {})
         from boxmunge.api.plugin_permissions import permits
         states = auth.ceremonies.states(self._principal,
-            allows=lambda project: project is not None and (
-                permits(self._invoker.paths, grant, "app.action", project)
-                or permits(self._invoker.paths, grant, "project.pause", project)))
+            allows=lambda name, params: permits(self._invoker.paths, grant, name, params.get("project")))
         if auth.grants.authorize(self._principal, {}) != grant:
             raise ActionError(ErrorCode.FORBIDDEN, "Plugin grant changed; reconnect to its API socket.")
         return {"approvals": states}
