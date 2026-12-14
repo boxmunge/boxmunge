@@ -233,6 +233,9 @@ def test_remove_retry_after_each_step(paths, monkeypatch, step):
     from boxmunge import plugin_backend as pb, plugin_ownership as ownership
     from boxmunge.plugin_lifecycle import PluginManager
     from boxmunge.plugin_store import PluginStore
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid())
+    monkeypatch.setattr(plugin_policy, 'GROUP', os.getgid())
     # Use the production teardown with only the host operations replaced.
     backend = backend_factory.__wrapped__(paths, monkeypatch)
     entry = {'revision': 'before', 'grant': {}, 'all': 'observe', 'host': 'ui.example.com',
