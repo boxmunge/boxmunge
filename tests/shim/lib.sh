@@ -299,6 +299,7 @@ new_root() {
     export BOXMUNGE_SUDOERS_FILE="$BOXMUNGE_ROOT/sudoers.d/boxmunge-deploy"
     export BOXMUNGE_SYSTEMD_DIR="$BOXMUNGE_ROOT/etc-systemd"
     mkdir -p "$BOXMUNGE_SYSTEMD_DIR"
+    export BOXMUNGE_ROOT_HOME="$BOXMUNGE_ROOT/root-home"
     for s in a b; do
         mkdir -p "$BOXMUNGE_ROOT/env-$s/bin"
         mock_server "$s" 'exit 0'

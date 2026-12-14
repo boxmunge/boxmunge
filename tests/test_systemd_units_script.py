@@ -40,7 +40,8 @@ def _run(tmp_path: Path, bundle: Path, **env: str) -> list[str]:
         env["BOXMUNGE_ROOT"] = str(tmp_path)
     subprocess.run(["bash", str(SCRIPT), str(bundle)], check=True, capture_output=True,
                    env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                        "BOXMUNGE_SYSTEMD_DIR": str(dest), **env})
+                        "BOXMUNGE_SYSTEMD_DIR": str(dest),
+                        "BOXMUNGE_ROOT_HOME": str(tmp_path / "root-home"), **env})
     return log.read_text().splitlines()
 
 
@@ -325,3 +326,15 @@ def test_partial_install_does_not_pollute_a_legacy_record_on_retry(tmp_path) -> 
     # Legacy snapshot has no paths/sockets, but now the live files are new.
     _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
     assert {p.name: p.read_bytes() for p in record.iterdir()} == before
+
+
+def test_install_creates_the_plugin_runner_writable_root_dirs(tmp_path):
+    """The runner's ReadWritePaths need both dirs to exist; an existing one keeps its mode."""
+    home = tmp_path / "root-home"
+    (home / ".docker").mkdir(parents=True)
+    (home / ".docker").chmod(0o755)
+    _run(tmp_path, _bundle(tmp_path))
+    assert (home / ".cache" / "trivy").is_dir()
+    assert ((home / ".cache" / "trivy").stat().st_mode & 0o777) == 0o700
+    assert ((home / ".cache").stat().st_mode & 0o777) == 0o700
+    assert ((home / ".docker").stat().st_mode & 0o777) == 0o755
