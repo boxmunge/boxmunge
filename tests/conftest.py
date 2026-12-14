@@ -545,6 +545,10 @@ def ui_state_test_owner(monkeypatch):
     from boxmunge.api import root_state
     monkeypatch.setattr(root_state, "OWNER", os.getuid())
     monkeypatch.setattr(root_state, "GROUP", os.getgid())
+    # Upgrades to 0.13.1+ run the root-only plugin grant migration.
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
 
 
 @pytest.fixture(autouse=True)
