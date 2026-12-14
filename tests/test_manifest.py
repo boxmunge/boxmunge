@@ -103,6 +103,18 @@ class TestLoadManifest:
 
 
 class TestValidateManifest:
+    @pytest.mark.parametrize("lenient_values", [False, True])
+    def test_top_level_plugins_consent_preserves_validation(
+        self, tmp_path: Path, lenient_values: bool,
+    ) -> None:
+        """A rollback from 0.13.1 may leave its plugins.allow consent key."""
+        path = _write_manifest(tmp_path / "myapp", VALID_MANIFEST)
+        manifest = load_manifest(path)
+        before = validate_manifest(manifest, "myapp", lenient_values=lenient_values)
+        assert before[0] == []
+        manifest["plugins"] = {"allow": {"dashboard": "operate", "*": "observe"}}
+        assert validate_manifest(manifest, "myapp", lenient_values=lenient_values) == before
+
     def test_valid_manifest_passes(self, tmp_path: Path) -> None:
         p = tmp_path / "myapp"
         _write_manifest(p, VALID_MANIFEST)

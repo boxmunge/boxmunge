@@ -174,13 +174,13 @@ def test_a_rolled_back_box_starts_over(paths, box) -> None:
 
 
 def test_a_held_project_lock_stops_it_before_anything(paths, box, monkeypatch) -> None:
-    """Held past the bounded wait: refused before any step, saying nothing changed."""
+    """Held past the bounded wait: refused before any step, naming the retry."""
     calls, _ = box
     monkeypatch.setattr(en, "LOCK_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(fileutil, "LOCK_POLL_SECONDS", 0.01)
     monkeypatch.setattr(fileutil, "lock_holder", lambda _p: None)
     with project_lock("shop", paths):
-        with pytest.raises(en.ProjectBusy, match="Nothing has changed"):
+        with pytest.raises(en.ProjectBusy, match="Re-run when it has finished$"):
             _migrate(paths)
     assert calls == [] and load_journal(paths) is None
 
