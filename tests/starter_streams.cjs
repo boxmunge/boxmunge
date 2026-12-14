@@ -47,13 +47,13 @@ const retryButton = id => get(id).children.find(child => child.tagName === 'butt
   assert.equal(get('live-stream-error').hidden, true);
   assert.equal(streams.length, 2, 'retry opens a new fleet stream');
 
-  windowListeners.get('boxmunge-job')({detail: 'job-1'});
+  windowListeners.get('boxmunge-job')({detail: '01ARZ3NDEKTSV4RRFFQ69G5FAV'});
   const job = streams.find(stream => stream.url.startsWith('/api/job-stream'));
   job.refuse();
   await tick();
   assert.equal(get('job-stream-error').hidden, false, 'job refusal must be visible in the event feed');
   assert.ok(get('job-stream-error').textContent.includes(reason));
-  assert.equal(requests[1], '/api/job-stream?id=job-1');
+  assert.equal(requests[1], '/api/job-stream?id=01ARZ3NDEKTSV4RRFFQ69G5FAV');
   retryButton('job-stream-error').listeners.get('click')();
   assert.equal(get('job-stream-error').hidden, true);
   assert.equal(streams.filter(stream => stream.url.startsWith('/api/job-stream')).length, 2);

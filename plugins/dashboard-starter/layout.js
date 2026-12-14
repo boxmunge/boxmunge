@@ -18,12 +18,15 @@ window.BM = (() => {
   async function get(path) {
     if (reading < READS) reading++;
     else await new Promise(resolve => waiting.push(resolve));
-    try { return await fetch(path, {cache: "no-store"}); }
-    finally { const next = waiting.shift(); if (next) next(); else reading--; }
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timeout = controller ? setTimeout(() => controller.abort(), 20000) : null;
+    try { return await fetch(path, {cache: "no-store", ...(controller ? {signal: controller.signal} : {})}); }
+    finally { if (timeout) clearTimeout(timeout); const next = waiting.shift(); if (next) next(); else reading--; }
   }
   async function api(path) {
     const response = await get(path);
     const value = await response.json();
+    if (response.status === 401) window.dispatchEvent(new CustomEvent("boxmunge-session-expired"));
     if (!response.ok || !value.ok) throw new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH.");
     return value.data;
   }
@@ -70,16 +73,22 @@ window.BM = (() => {
     }
     return {panel: resolved, type, project};
   }
+  const pages = new Map();
   async function read(panel, context, api) {
     const source = panel.source;
     if (!source) return null;
     if (source.app) {
-      const value = await api("/api/app-data?" + new URLSearchParams({project: source.app, name: source.data}));
-      return JSON.parse(value.json);
+      const path = "/api/app-data?" + new URLSearchParams({project: source.app, name: source.data});
+      const value = await api(path);
+      if (panel.type !== "table") return JSON.parse(value.json);
+      const previous = pages.get(path);
+      const page = {value: JSON.parse(value.json), cursor: value.next_cursor, path};
+      if (previous?.extra.length) return {...page, extra: previous.extra, cursor: previous.cursor};
+      return {...page, extra: []};
     }
     const snap = {"status.get": "status", "health.get": "health", "jobs.list": "jobs"}[source.box];
     let value;
-    if (snap && context.snapshot?.[snap]) value = context.snapshot[snap];
+    if (snap && !(source.box === "jobs.list" && source.project) && context.snapshot?.[snap]) value = context.snapshot[snap];
     else {
       const suffix = source.project ? "?" + new URLSearchParams({project: source.project}) : "";
       value = await api(readRoutes[source.box] + suffix);
@@ -98,29 +107,76 @@ window.BM = (() => {
       panel.append(node("p", record.error || "Layout is unreadable. Fix its file and refresh.", "bm-broken")); grid.replaceChildren(panel); grid.inert = false; grid.setAttribute("aria-busy", "false"); return;
     }
     const stage = node("div");
-    grid.inert = true; grid.setAttribute("aria-busy", "true");
+    grid.inert = false; grid.setAttribute("aria-busy", "true");
     grid.style.gridTemplateColumns = `repeat(${record.document.grid.columns}, minmax(0, 1fr))`;
     grid.dataset.density = record.document.grid.density;
+    const previous = new Map(Array.from(grid.childNodes).map(panel => [panel.dataset?.panelId, panel]));
+    const shells = [];
     const reads = new Map(); // panels showing the same source share one read per render
     const shared = path => { if (!reads.has(path)) reads.set(path, api(path)); return reads.get(path); };
-    await Promise.all([...record.document.panels].sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x).map(async spec => {
+    const work = [...record.document.panels].sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x).map(async spec => {
       const panel = node("article", undefined, "bm-panel"); panel.dataset.panelId = spec.id; panel.dataset.kind = spec.type; panel.dataset.state = "loading";
       panel.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
       panel.style.gridRow = `${spec.at.y + 1} / span ${spec.at.h}`;
       const header = node("div", undefined, "bm-panel__head"); header.append(node("h3", spec.title, "bm-panel__title"));
       const body = node("div", "Loading…", "bm-panel__body"); body.inert = !!context.editing && spec.type === "action"; panel.append(header, body); stage.append(panel);
+      const binding = scope(spec, context.project);
+      panel.dataset.binding = JSON.stringify([binding.source, binding.action, binding.params]);
+      if (previous.get(spec.id)?.dataset.binding !== panel.dataset.binding) previous.delete(spec.id);
+      const retained = previous.get(spec.id);
+      shells.push(retained || panel);
+      if (retained) retained.dataset.state = "stale";
       try {
         const resolved = resolve(spec, context);
         const value = await read(resolved.panel, context, shared);
         if (context.current && !context.current()) return;
         body.replaceChildren();
-        await resolved.type.render(body, value, resolved.panel, {...context, node, protectedText, api: shared});
+        const renderContext = {...context, node, protectedText, api: shared};
+        if (resolved.panel.source?.app && resolved.panel.type === "table") {
+          const slot = node("div"); body.append(slot);
+          const draw = () => {
+            slot.replaceChildren();
+            const combined = [value.value, ...value.extra];
+            const rows = combined.every(Array.isArray) ? combined.flat() : combined;
+            resolved.type.render(slot, combined.length === 1 ? combined[0] : rows, resolved.panel, renderContext);
+          };
+          draw();
+          const more = node("button", "Load more", "bm-btn"), status = node("p", "", "bm-small");
+          status.setAttribute("role", "status"); more.type = "button"; more.hidden = !value.cursor;
+          more.addEventListener("click", async () => {
+            more.disabled = true; status.textContent = "Loading next page…";
+            try {
+              const next = await api(value.path + "&" + new URLSearchParams({cursor: value.cursor}));
+              if (context.current && !context.current()) return;
+              if (next.next_cursor && next.next_cursor === value.cursor) throw new Error("The app repeated its pagination cursor. Restart this read and inspect its admin endpoint.");
+              value.extra.push(JSON.parse(next.json)); value.cursor = next.next_cursor;
+              pages.set(value.path, value); draw(); more.hidden = !value.cursor;
+              status.textContent = value.cursor ? "More records available." : "All pages loaded.";
+            } catch (error) { status.textContent = error.message; }
+            finally { more.disabled = false; }
+          }); body.append(more, status);
+        } else await resolved.type.render(body, value, resolved.panel, renderContext);
         delete panel.dataset.state;
       } catch (error) { broken(panel, error.message); }
-    }));
+      if (!context.current || context.current()) {
+        const retained = previous.get(spec.id);
+        if (retained && retained.parentNode === grid) {
+          const controls = element => Array.from(element.querySelectorAll("input, textarea, select"));
+          const drafts = new Map(controls(retained).map((input, index) => [input.getAttribute("aria-label") || input.name || String(index), {value: input.value, checked: input.checked}]));
+          controls(panel).forEach((input, index) => {
+            const draft = drafts.get(input.getAttribute("aria-label") || input.name || String(index));
+            if (draft) { input.value = draft.value; if (input.type === "checkbox") input.checked = draft.checked; }
+          });
+          retained.replaceWith(panel);
+        }
+      }
+    });
+    grid.replaceChildren(...shells);
+    await Promise.all(work);
     if (!context.current || context.current()) {
-      grid.replaceChildren(...stage.childNodes); grid.inert = false; grid.setAttribute("aria-busy", "false");
+      grid.inert = false; grid.setAttribute("aria-busy", "false");
     }
   }
-  return {register, types, readRoutes, actionNames, node, protectedText, get, api, backupReason, resolve, renderLayout};
+  function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
+  return {clearAppPages, register, types, readRoutes, actionNames, node, protectedText, get, api, backupReason, resolve, renderLayout};
 })();

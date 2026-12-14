@@ -5,7 +5,11 @@
   let pending = null;
   let chosen = null;
   let busy = false;
-  const config = BM.get("/api/ui").then(async (r) => {
+  let config = null, activeCall = null;
+  const jobCalls = new Map();
+  function configuration() {
+    if (config) return config;
+    config = BM.get("/api/ui").then(async (r) => {
     const body = await r.json();
     if (!body.ok) throw new Error(body.error?.message || "Controls are unavailable.");
     const ui = body.data;
@@ -13,7 +17,10 @@
     $("environment").textContent = ui.fixture ? "TEST MODE · Test operator. Local app actions may change dev data; no real passkey is used." : "Signed in through the platform gate. App controls use your current session or a fresh passkey.";
     return ui;
   });
-  config.catch(() => { $("environment").textContent = "Observe preview. Start apid with --dev-controls and the preview with --controls for the synthetic app demo."; });
+    config = config.catch(error => { config = null; $("environment").textContent = error.message; throw error; });
+    return config;
+  }
+  configuration().catch(() => {});
 
   function node(tag, text) {
     const value = document.createElement(tag);
@@ -29,52 +36,84 @@
     if (!response.ok || !result.ok) throw new Error(result.error?.message || "Action failed. Inspect the job and app state before trying again.");
     return result.data;
   }
-  function message(text) { $("action-status").textContent = text; }
+  function message(text, call = activeCall, state) {
+    $("action-status").textContent = text;
+    if (call) { call.statusText = text; if (state) call.statusState = state; }
+    if (call?.feedback) call.feedback.textContent = text;
+    if (call?.button && state) { call.button.dataset.state = state; call.button.disabled = state === "inflight"; }
+  }
+  function feedback(call) {
+    if (!call.button) return;
+    call.feedback = node("p"); call.feedback.setAttribute("role", "status"); call.button.parentNode?.append(call.feedback);
+    message(`Preparing ${call.description} for ${call.params.project}…`, call, "inflight");
+  }
+  function bindAction(button, action, project, endpoint) {
+    const call = [chosen, pending?.call, ...jobCalls.values()].find(call => call && call.action === action && call.params.project === project && (!endpoint || call.params.name === endpoint));
+    if (!call) return;
+    call.button = button; call.feedback = node("p", call.statusText || "Action pending.");
+    call.feedback.setAttribute("role", "status"); button.parentNode?.append(call.feedback);
+    button.dataset.state = call.statusState || "inflight";
+    button.disabled = button.dataset.state === "inflight";
+  }
   async function execute(call, approvalId) {
     const path = call.action === "app.action" ? "/api/app-action" : "/api/platform-action";
     const params = call.action === "app.action" ? {...call.params} : {params: call.params, action: call.action};
     const job = await request(path, {...params, ...(approvalId ? {approval_id: approvalId} : {})});
-    message(`Job ${job.id} · ${job.state}. Follow its event log below.`);
+    jobCalls.set(job.id, call);
+    message(`Job ${job.id} accepted · ${job.state}. Follow its event log below.`, call, "inflight");
     window.dispatchEvent(new CustomEvent("boxmunge-job", {detail: job.id}));
   }
   function clearPending() {
-    if (pending) clearTimeout(pending.timeout);
+    if (pending) { clearTimeout(pending.timeout); clearInterval(pending.poll); }
+    $("approval-abandon").hidden = true;
     pending = null;
   }
+  window.addEventListener("boxmunge-job-result", event => {
+    const job = event.detail, call = jobCalls.get(job.id);
+    if (!call) return;
+    message(`Job ${job.id} · ${job.state}${job.error ? " · " + JSON.stringify(job.error) : ""}`, call, job.state === "succeeded" ? "done" : "failed");
+    jobCalls.delete(job.id);
+  });
+  $("approval-abandon").addEventListener("click", () => {
+    if (!pending) return;
+    const call = pending.call; pending.popup.close(); clearPending(); busy = false;
+    message("Approval abandoned locally. No action was submitted. A gate approval may remain until it expires.", call, "denied");
+  });
   window.addEventListener("boxmunge-approval", async (event) => {
     const state = event.detail;
     if (!pending || state.approval_id !== pending.id || state.status === "pending") return;
     const call = pending.call, id = pending.id;
     clearPending();
     if (state.status !== "approved") {
-      message("Approval is " + state.status + ". Inspect project state, then start again.");
+      busy = false; message("Approval is " + state.status + ". Inspect project state, then start again.", call, "denied");
       return;
     }
-    try { await execute(call, id); } catch (error) { message(error.message); }
+    busy = true;
+    try { await execute(call, id); } catch (error) { message(error.message, call, "failed"); } finally { busy = false; }
   });
   async function start(call) {
     if (pending || chosen || busy) { message("Finish or close the open approval window before starting another action."); return; }
-    busy = true;
+    busy = true; activeCall = call; feedback(call);
     try {
-      await config;
+      await configuration();
       if (call.risk !== "low") {
         chosen = call;
         $("confirm-plan").textContent = `${call.description}\nProject: ${call.params.project}\nAction: ${call.action}\nArguments: ${JSON.stringify(call.params)}\n\nThe next screen is owned by the platform. Check its pinned plan before using your passkey.`;
         $("confirm-action").showModal();
       } else await execute(call);
-    } catch (error) { message(error.message); }
+    } catch (error) { message(error.message, call, "failed"); }
     finally { busy = false; }
   }
-  $("confirm-cancel").addEventListener("click", () => { chosen = null; $("confirm-action").close(); });
-  $("confirm-action").addEventListener("cancel", () => { chosen = null; });
+  $("confirm-cancel").addEventListener("click", () => { message("Action cancelled.", chosen, "denied"); chosen = null; $("confirm-action").close(); });
+  $("confirm-action").addEventListener("cancel", () => { message("Action cancelled.", chosen, "denied"); chosen = null; });
   $("confirm-continue").addEventListener("click", async () => {
     if (!chosen || pending) return;
-    const call = chosen; chosen = null;
+    const call = chosen; chosen = null; busy = true;
     const popup = window.open("about:blank", "_blank", "popup,width=560,height=700");
     $("confirm-action").close();
-    if (!popup) { message("The approval window was blocked. Allow popups for this dashboard, then click the action again."); return; }
+    if (!popup) { busy = false; message("The approval window was blocked. Allow popups for this dashboard, then click the action again.", call, "failed"); return; }
     try {
-      const ui = await config;
+      const ui = await configuration();
       const approval = await request("/api/approval", {action: call.action, params: call.params, return_to: location.pathname + location.search + location.hash});
       if (!/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(approval.approval_id)) throw new Error("Invalid approval id from the API.");
       const url = new URL(approval.approve_url, location.origin);
@@ -82,11 +121,15 @@
       const origin = ui.fixture && !testGate ? location.origin : ui.auth_origin;
       const expectedPath = (ui.fixture && !testGate ? "/fixture-approve/" : "/approve/") + approval.approval_id;
       if (url.origin !== origin || url.pathname !== expectedPath || url.search || url.hash || url.username || url.password) throw new Error("Approval URL did not match the platform gate. Nothing was sent.");
-      pending = {call, id: approval.approval_id};
-      pending.timeout = setTimeout(() => { clearPending(); message("Approval expired. Inspect project state, then request a new action."); }, 120000);
+      pending = {call, id: approval.approval_id, popup};
+      $("approval-abandon").hidden = false;
+      pending.poll = setInterval(() => {
+        if (popup.closed && pending?.call === call) { clearPending(); busy = false; message("Approval window closed. No action was submitted; inspect project state before retrying.", call, "denied"); }
+      }, 500);
+      pending.timeout = setTimeout(() => { clearPending(); busy = false; message("Approval expired. Inspect project state, then request a new action.", call, "denied"); }, 120000);
       popup.location.replace(url.href);
       message(ui.fixture ? "Confirm the synthetic approval in the fixture window." : "Check the platform plan in the approval window and use your passkey.");
-    } catch (error) { popup.close(); clearPending(); message(error.message); }
+    } catch (error) { popup.close(); clearPending(); busy = false; message(error.message, call, "failed"); }
   });
 
   function projectTier(entry, project) {
@@ -103,22 +146,65 @@
 
   const platform = new Set(["project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"]);
   async function platformButtons(project, block, grants, read) {
-    const ui = await config;
+    const ui = await configuration();
     if (ui.fixture) return; // fixture workers only change synthetic app counters
     const result = await grants;
     if (!result.ok) throw new Error(result.error?.message || "Platform actions are unavailable.");
     const section = node("div"); section.append(node("h4", "Platform actions"));
-    for (const action of result.data.actions.filter((a) => platform.has(a.name) && projectTier(a, project) === "operate")) {
+    const detail = await read("/api/project?" + new URLSearchParams({project}));
+    for (const name of platform) {
+      const action = result.data.actions.find(a => a.name === name) || {name, summary: name, risk: "high", params: {properties: {}}};
+      const form = node("div"), fields = new Map();
+      let reason = projectTier(action, project) !== "operate" ? "This action is not permitted for this project. Ask the operator to check plugin access." : null;
+      if (detail.lifecycle && action.name === "project.resume" && detail.lifecycle !== "paused") reason = "Resume is available when the project is paused.";
+      if (detail.lifecycle === "paused" && action.name === "project.pause") reason = "This project is already paused.";
+      if (["project.promote", "project.unstage"].includes(action.name) && detail.staging?.active === false) reason = "No staged release is available.";
+      const schema = typeof action.params === "string" ? JSON.parse(action.params) : action.params || {properties: {}};
+      for (const [key, field] of Object.entries(schema.properties || {})) {
+        if (key === "project") continue;
+        const label = node("label", field.description || key); label.className = "bm-field";
+        let input;
+        if (key === "snapshot") {
+          input = node("select"); input.className = "bm-select";
+          const backups = await read("/api/backups?" + new URLSearchParams({project}));
+          for (const snapshot of backups.snapshots || []) {
+            const option = node("option", `${snapshot.name} · ${snapshot.taken_at || "Time unknown"} · ${snapshot.status}`); option.value = snapshot.name;
+            option.disabled = !["signed", "adopted"].includes(snapshot.status); input.append(option);
+          }
+          if (!(backups.snapshots || []).some(s => ["signed", "adopted"].includes(s.status))) reason = "No trusted snapshot is listed. Inspect backups over SSH before restoring.";
+        } else if (field.enum) {
+          input = node("select"); for (const value of field.enum) { const option = node("option", value); option.value = value; input.append(option); }
+        } else {
+          input = node("input"); input.type = field.type === "boolean" ? "checkbox" : field.type === "integer" ? "number" : "text"; input.className = "bm-input";
+          if (key === "ref") { input.value = detail.deploy?.current_ref || ""; label.append(node("span", `Known releases: ${(detail.deploy?.history || []).map(r => r.ref).join(", ") || "None recorded"}`, "bm-small")); }
+          if (field.minLength !== undefined) input.minLength = field.minLength;
+          if (field.maxLength !== undefined) input.maxLength = field.maxLength;
+          if (field.minimum !== undefined) input.min = field.minimum;
+        }
+        input.setAttribute("aria-label", `${action.name}: ${key}`); fields.set(key, {input, field}); label.append(input); form.append(label);
+      }
       const button = node("button", action.name.slice("project.".length)); button.type = "button";
       button.dataset.risk = action.risk === "low" ? "session" : "passkey";
       const risk = node("span", button.dataset.risk); risk.className = "bm-btn__risk"; risk.dataset.risk = button.dataset.risk; button.append(risk);
       button.title = action.summary;
       if (action.name === "project.backup") {
         const reason = await BM.backupReason(project, read);
-        if (reason) { button.disabled = true; button.title = reason; section.append(node("p", reason)); }
+        if (reason) { button.disabled = true; button.title = reason; form.append(node("p", reason)); }
       }
-      button.addEventListener("click", () => start({action: action.name, params: {project}, risk: action.risk, description: action.summary}));
-      section.append(button);
+      if (reason) { button.setAttribute("aria-disabled", "true"); button.title = reason; form.append(node("p", reason)); }
+      button.addEventListener("click", () => {
+        if (reason) return;
+        const params = {project};
+        try {
+          for (const [key, {input, field}] of fields) {
+            if (field.type === "boolean") { if (input.checked) params[key] = true; }
+            else if (input.value) params[key] = field.type === "integer" ? Number(input.value) : input.value;
+            else if (schema.required?.includes(key)) throw new Error(`Enter ${key} before continuing.`);
+          }
+          start({action: action.name, params, risk: action.risk, description: action.summary, button});
+        } catch (error) { form.append(node("p", error.message)); }
+      });
+      form.append(button); section.append(form); bindAction(button, action.name, project);
     }
     block.append(section);
   }
@@ -130,7 +216,7 @@
     parent.append(block);
     const platformBlock = node("section"); parent.prepend(platformBlock);
     try {
-      await config;
+      await configuration();
       const grants = BM.get("/api/catalog").then((r) => r.json()); // one grant read per render
       await platformButtons(project, platformBlock, grants, read).catch((error) => { platformBlock.append(node("p", error.message)); });
       const response = await BM.get(`/api/app-catalog?project=${encodeURIComponent(project)}`);
@@ -145,20 +231,21 @@
         const panel = node("div"); panel.append(node("h4", item.name));
         const output = node("pre", "Loading…"); panel.append(output); block.append(panel);
         const more = node("button", "Load more"); more.type = "button"; more.hidden = true; panel.append(more);
-        let cursor, argumentsInput;
+        let cursor, argumentsInput, frozenArguments;
         if (item.params_schema) {
           const label = node("label", "Read parameters");
           argumentsInput = node("textarea"); argumentsInput.value = JSON.stringify(example(JSON.parse(item.params_schema)), null, 2);
           argumentsInput.setAttribute("aria-label", `Parameters for ${item.name}`); label.append(argumentsInput); panel.prepend(label);
           const read = node("button", "Read data"); read.type = "button";
-          read.addEventListener("click", () => { cursor = undefined; more.hidden = true; load(); }); panel.append(read);
+          read.addEventListener("click", () => { cursor = undefined; frozenArguments = undefined; more.hidden = true; load(); }); panel.append(read);
+          argumentsInput.addEventListener("input", () => { cursor = undefined; frozenArguments = undefined; more.hidden = true; output.textContent = "Parameters changed. Select Read data to restart pagination."; });
         }
         const load = async () => {
           more.disabled = true;
           try {
             const params = {project, name: item.name};
             if (cursor !== undefined) params.cursor = cursor;
-            if (argumentsInput) params.arguments = JSON.stringify(JSON.parse(argumentsInput.value));
+            if (argumentsInput) { frozenArguments ??= JSON.stringify(JSON.parse(argumentsInput.value)); params.arguments = frozenArguments; }
             const response = await BM.get(`/api/app-data?${new URLSearchParams(params)}`);
             const body = await response.json();
             if (!body.ok) throw new Error(body.error?.message || "App data is unavailable.");
@@ -181,21 +268,22 @@
         const button = node("button", action.description); button.type = "button";
         button.dataset.risk = action.risk === "low" ? "session" : "passkey";
         const risk = node("span", button.dataset.risk); risk.className = "bm-btn__risk"; risk.dataset.risk = button.dataset.risk; button.append(risk);
-        button.disabled = !canOperate;
-        if (!canOperate) button.title = "This plugin has observe access to this project.";
+        if (!canOperate) { button.setAttribute("aria-disabled", "true"); button.title = "This plugin has observe access to this project."; form.append(node("p", button.title)); }
         button.addEventListener("click", () => {
+          if (!canOperate) return;
           try {
             const args = JSON.parse(input.value);
             if (!args || Array.isArray(args) || typeof args !== "object") throw new Error("Arguments must be a JSON object.");
-            start({action: "app.action", params: {project, name: action.name, arguments: JSON.stringify(args)}, risk: action.risk, description: action.description});
+            start({action: "app.action", params: {project, name: action.name, arguments: JSON.stringify(args)}, risk: action.risk, description: action.description, button});
           } catch (error) { message(error.message); }
         });
-        form.append(label, button); block.append(form);
+        form.append(label, button); block.append(form); bindAction(button, "app.action", project, action.name);
       }
       if (!result.data.data.length && !result.data.actions.length) block.append(node("p", "This project declares no app data or actions."));
       await Promise.all(reads);
     } catch (error) { if (isCurrent()) block.replaceChildren(node("h3", "App data and actions"), node("p", error.message)); }
   };
+  window.bmBindAction = bindAction;
   window.bmStartAction = start;
   window.addEventListener("pagehide", clearPending);
 })();

@@ -23,11 +23,11 @@ from pathlib import Path
 from urllib.parse import urlencode, parse_qs, urlsplit
 
 if __package__:
-    from plugins.routes import POST_ROUTES, post_route, query, parse
+    from plugins.routes import POST_ROUTES, post_route, query, parse, route_api
     from plugins.layout_store import layout_route
     from plugins.theme_relay import theme_route
 else:
-    from routes import POST_ROUTES, post_route, query, parse
+    from routes import POST_ROUTES, post_route, query, parse, route_api
     from layout_store import layout_route
     from theme_relay import theme_route
 
@@ -38,6 +38,8 @@ ASSETS = {
     "/editor-form.js": ("editor-form.js", "text/javascript; charset=utf-8"),
     "/editor.js": ("editor.js", "text/javascript; charset=utf-8"),
     "/editor.css": ("editor.css", "text/css; charset=utf-8"),
+    "/session.js": ("session.js", "text/javascript; charset=utf-8"),
+    "/ux.js": ("ux.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
     "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),
@@ -51,15 +53,6 @@ ASSETS = {
     "/panels/sparkline.js": ("panels/sparkline.js", "text/javascript; charset=utf-8"),
     "/appearance-strings.js": ("appearance-strings.js", "text/javascript; charset=utf-8"),
     "/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
-}
-ROUTES = {
-    "/api/status": ("status.get", ()),
-    "/api/health": ("health.get", ()),
-    "/api/jobs": ("jobs.list", ()),
-    "/api/project": ("project.get", ("project",)),
-    "/api/security": ("security.project", ("project",)),
-    "/api/backups": ("backups.list", ("project",)),
-    "/api/events": ("job.events", ("id",)),
 }
 MAX_RESPONSE = 8 * 1024 * 1024
 STREAM_IDLE_TIMEOUT = 310
@@ -197,24 +190,6 @@ def relay_api(path: Path, method: str, target: str, params: dict | None = None, 
         raise UpstreamError(f"{description} ({type(exc).__name__}). " + api_remedy(production)) from exc
     finally:
         connection.close()
-
-
-def route_api(target: str) -> tuple[str, dict]:
-    parsed = urlsplit(target)
-    if parsed.path not in ROUTES:
-        raise ValueError("Unknown read route; use the dashboard's project and job links.")
-    action, required = ROUTES[parsed.path]
-    query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=4)
-    if set(query) != set(required) or any(len(value) != 1 for value in query.values()):
-        raise ValueError(f"Expected only {', '.join(required) or 'no query parameters'}.")
-    params = {key: value[0] for key, value in query.items()}
-    if "project" in params and not PROJECT.fullmatch(params["project"]):
-        raise ValueError("Invalid project name; choose a project from the overview.")
-    if "id" in params and not JOB.fullmatch(params["id"]):
-        raise ValueError("Invalid job id; choose a job from Recent jobs.")
-    if action == "jobs.list":
-        params["limit"] = 12
-    return action, params
 
 
 def browser_app_frame(name, data):
@@ -367,6 +342,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             parsed = urlsplit(self.path)
+            if self._local_session("GET"):
+                return
             if theme_route(self, UnixConnection, UpstreamError):
                 return
             if layout_route(self, "GET"):
@@ -544,7 +521,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.close_connection = True
 
+    def _local_session(self, method):
+        if not getattr(self.server, "fixture_controls", False):
+            return False
+        if __package__:
+            from plugins.local_session import local_session
+        else:
+            from local_session import local_session
+        return local_session(self, method)
+
     def do_POST(self) -> None:
+        if self._local_session("POST"):
+            self.close_connection = True
+            return
         if self._layout_mutation("POST"):
             return
         fixture = getattr(self.server, "fixture_controls", False)

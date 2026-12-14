@@ -5,6 +5,7 @@ class Element {
   constructor(tag = 'div') { this.tagName = tag; this.dataset = {}; this.children = []; this.listeners = {}; this._text = ''; }
   set textContent(value) { this._text = String(value); this.children = []; }
   get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
+  setAttribute(key, value) { this[key] = value; }
   append(...children) { this.children.push(...children); }
   prepend(...children) { this.children.unshift(...children); }
   replaceChildren(...children) { this._text = ''; this.children = children; }

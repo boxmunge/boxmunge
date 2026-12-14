@@ -9,6 +9,8 @@ class Element {
   get childNodes() { return this.children; }
   append(...values) { for (const v of values) { v.parentElement = this; this.children.push(v); } }
   replaceChildren(...values) { this._text = ''; this.children = []; this.append(...values); }
+  get parentNode() { return this.parentElement; }
+  replaceWith(next) { const p = this.parentElement; p.children[p.children.indexOf(this)] = next; next.parentElement = p; }
   remove() { this.parentElement.children = this.parentElement.children.filter(c => c !== this); }
   setAttribute(k, v) { this.attributes[k] = String(v); }
   removeAttribute(k) { delete this.attributes[k]; }
