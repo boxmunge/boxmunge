@@ -42,8 +42,8 @@ def test_fetches_for_deploy_and_root_when_no_db_exists(tmp_path) -> None:
     proc, log = _run(tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert [l for l in log if l.startswith("runuser")] == [
-        f"runuser -u deploy -- env HOME={tmp_path}/h-deploy timeout 600 trivy image --download-db-only",
-        f"runuser -u root -- env HOME={tmp_path}/h-root timeout 600 trivy image --download-db-only"]
+        f"runuser -u deploy -- env HOME={tmp_path}/h-deploy timeout 600 trivy image --cache-dir {tmp_path}/h-deploy/.cache/trivy --download-db-only",
+        f"runuser -u root -- env HOME={tmp_path}/h-root timeout 600 trivy image --cache-dir {tmp_path}/h-root/.cache/trivy --download-db-only"]
     assert "Trivy DB fetched for deploy" in proc.stdout
 
 

@@ -12,16 +12,19 @@ set -uo pipefail
 DB_SECONDS=600
 
 fetch_for() {
-    local user="$1" home out
+    local user="$1" home cache out
     home="$(getent passwd "${user}" | cut -d: -f6)"
     if [[ -z "${home}" || ! -d "${home}" ]]; then
         echo "  Trivy DB: not fetched for ${user} (no home directory); its first scan downloads it"
         return 0
     fi
-    [[ -f "${home}/.cache/trivy/db/trivy.db" ]] && return 0
+    # The account's own default cache, named outright so a TRIVY_CACHE_DIR or
+    # XDG_CACHE_HOME in this environment cannot send the DB elsewhere.
+    cache="${home}/.cache/trivy"
+    [[ -f "${cache}/db/trivy.db" ]] && return 0
     echo "  Fetching Trivy's vulnerability DB for ${user} (best-effort, up to ${DB_SECONDS}s)"
     if out="$(cd / && runuser -u "${user}" -- env HOME="${home}" \
-            timeout "${DB_SECONDS}" trivy image --download-db-only 2>&1)"; then
+            timeout "${DB_SECONDS}" trivy image --cache-dir "${cache}" --download-db-only 2>&1)"; then
         echo "  Trivy DB fetched for ${user}"
     else
         echo "  Trivy DB: fetch for ${user} failed; its first scan downloads it (${out##*$'\n'})"
