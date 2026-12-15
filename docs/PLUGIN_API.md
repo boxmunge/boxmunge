@@ -634,8 +634,8 @@ Plugin release execution still requires one of the supported pinned plans descri
 
 Plugins, the UI and app keys need a remapped box. Run
 `sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` before installing plugins,
-running `ui setup` or deploying a project with `admin:`. The migration that
-0.12.10 runs, and its rollback, refuse while any plugin, UI state or app key exists (an empty
+running `ui setup` or deploying a project with `admin:`. The migration that 0.12.10 runs, and
+its rollback, refuse while any plugin, UI state or app key exists (an empty
 `config/ui-state` directory does not count); remove plugins with `plugin remove`,
 app keys with `ui app-keys remove`, and UI state with `ui teardown` on 0.13 or later
 first (a box back on 0.12 has no such commands: the supervisor removes each path the
