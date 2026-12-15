@@ -467,13 +467,14 @@ Use this checklist for an existing operations dashboard for a family of sites.
    only inside the backend call that consumes it. Keep gate approval navigation
    and approval-state SSE separate from your UI's confirmation dialog.
 4. **Replace direct DB and HTTP calls.** Keep database queries in the apps.
-   Implement SDK-backed private listeners and bounded JSON replies. For first
-   provisioning, the supervisor runs
-   `sudo boxmunge-server ui app-keys provision shop --uid 1000 --gid 1000`,
-   replacing both IDs with the admin service's numeric user. Explicit IDs work
-   before an installed admin declaration exists. Then deploy the manifest with
-   `admin:` to mount its private socket and public keys. The box must be remapped
-   and outside upgrade health probation. Test signatures and durable replay.
+   Implement SDK-backed private listeners and bounded JSON replies. Deploy the
+   manifest with `admin:` and a numeric non-root service user. Deploy sets up
+   the key, private socket and public verification files automatically; later
+   deploys repair the socket or update changed IDs without rotating the key.
+   The box must be remapped and outside upgrade health probation. Use root
+   `ui app-keys provision|rotate|remove|heal` only for repair or rare maintenance.
+   Projects choosing the same UID share a host UID but never a mounted directory.
+   Test signatures and durable replay.
 5. **Build the multi-project view.** Use default `status.get` snapshots for
    fleet visibility and targeted `project.get` for details. Consult each
    operation's catalog coverage before app calls; general visibility does not

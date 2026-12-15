@@ -14,6 +14,12 @@ from boxmunge.commands.usage_supply_chain import SUPPLY_CHAIN_USAGE
 
 USAGE: dict[str, str] = {
     **PLUGIN_USAGE,
+    "app-keys": """Usage: boxmunge app-keys ensure <project>
+
+Root's deploy helper sets up app keys from the registered project's deployed
+admin service and recorded numeric user. No UID/GID, path or unit arguments
+are accepted. Deploy uses the installed boxmunge-app-keys sudoers helper.
+For explicit repair, use sudo boxmunge-server ui app-keys.""",
     "plugin-consent": """Usage: boxmunge plugin-consent publish <project>
        boxmunge plugin-consent remove <project>
 

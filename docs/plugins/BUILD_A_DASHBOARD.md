@@ -127,10 +127,11 @@ ignore unfamiliar result fields. Build elements with `textContent`, never
 
 ## Add an app data panel
 
-Provision keys **before merging or deploying `admin:`**. An established app
-will refuse that deploy if its keys do not exist. `--uid` and `--gid` are the
-service's non-root numeric container IDs (for example 1000 and 1000); the
-platform adds the verified host remap offset. Do not add that offset yourself.
+Deploy sets up app keys and the private socket directory automatically for a
+manifest with `admin:`. The service needs a numeric non-root container user
+(UID 1..65535, GID 0..65535), from Compose, the manifest or the image's `USER`.
+The platform adds the verified host remap offset. The box must be remapped and
+outside upgrade health probation.
 
 1. In the app manifest, declare `admin.service` and one named `admin.data`
    endpoint. Choose a simple GET path, a timeout and a response size limit.
@@ -138,8 +139,9 @@ platform adds the verified host remap offset. Do not add that offset yourself.
 2. Implement a separate private listener in that service. The Python and Node SDKs
    offer one-line listeners. Verify the exact request bytes and claim the nonce
    in a shared durable store before reading private app data.
-3. Over SSH, provision app keys with explicit `--uid` and `--gid` matching the
-   service's numeric user, then deploy the manifest with its `admin:` block.
+3. Deploy the manifest with its `admin:` block. Deploy creates the key and
+   socket identity, repairs a missing socket directory and updates changed IDs
+   while keeping the same key.
    The platform mounts only its socket directory and public verification files.
    See [the sample](../../sample-project/admin/README.md).
 4. Deploy observe consent for the plugin in this project. Discover its `app.catalog`, then
@@ -147,11 +149,10 @@ platform adds the verified host remap offset. Do not add that offset yourself.
 5. Render the result as text. Test no admin block, absent listener, invalid JSON,
    wrong schema, timeout, over-large response and another project's name.
 
-For the first deployment, run
-`sudo boxmunge-server ui app-keys provision PROJECT --uid UID --gid GID`.
-Explicit ids let provisioning run before an admin declaration is installed.
-Without them, provisioning reads the installed admin service and its recorded
-numeric user. Deployment refuses a service user that differs from those ids.
+The root commands `ui app-keys provision`, `rotate`, `remove` and `heal` are
+for repair and rare maintenance. If deploy reports a partial key setup, inspect
+it and use its printed repair command. Projects choosing the same UID share a
+host UID but never a mounted directory.
 
 Before deploying, check the declaration without Docker from a repository
 environment. For the laptop fixture above, after starting its controls:

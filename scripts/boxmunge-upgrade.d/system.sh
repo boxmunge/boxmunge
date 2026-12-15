@@ -27,7 +27,7 @@
 sudoers_rule() {
     cat <<EOF
 # Managed by boxmunge-upgrade install-sudoers; rewritten on every install and upgrade.
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *, $BIN_DIR/boxmunge-backup-sign check, $BIN_DIR/boxmunge-backup-sign sign *, $BIN_DIR/boxmunge-consent-snapshot publish *, $BIN_DIR/boxmunge-consent-snapshot remove *
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *, $BIN_DIR/boxmunge-backup-sign check, $BIN_DIR/boxmunge-backup-sign sign *, $BIN_DIR/boxmunge-consent-snapshot publish *, $BIN_DIR/boxmunge-consent-snapshot remove *, $BIN_DIR/boxmunge-app-keys ensure *
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 EOF
@@ -245,6 +245,14 @@ system_upgrade() {
     new_hash="$( (cd "$bundle" && find . \( -path ./install.sh -o -path './bootstrap/*' -o -path './src/boxmunge/sshd/*' -o -path './system/*' -o -path './gate/*' -o -path './systemd/*' -o -path ./caddy/compose.yml -o -path './caddy/floor/*' -o -path './caddy/maintenance/*' \) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}')"
     current_hash="$(installer_fingerprint)" || exit 1
     if [[ "$new_hash" == "$current_hash" ]]; then
+        # Refresh the narrow deploy entry even when the rest of install is skipped.
+        if [[ -f "$bundle/bootstrap/app-keys.sh" ]]; then
+            if ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/app-keys.sh"; then
+                restore_previous_shim "$previous_shim"
+                preflight_fail "$version" "$from_version" "app_keys_helper_failed" \
+                    "ERROR: app key helper refresh failed; aborting upgrade before slot swap" system_upgrade
+            fi
+        fi
         log "install.sh unchanged (${new_hash:0:8}); skipping system upgrade"
         return 0
     fi

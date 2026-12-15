@@ -634,8 +634,8 @@ Plugin release execution still requires one of the supported pinned plans descri
 
 Plugins, the UI and app keys need a remapped box. Run
 `sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` before installing plugins,
-running `ui setup` or provisioning app keys. The migration that 0.12.10 runs, and
-its rollback, refuse while any plugin, UI state or app key exists (an empty
+running `ui setup` or deploying a project with `admin:`. The migration that
+0.12.10 runs, and its rollback, refuse while any plugin, UI state or app key exists (an empty
 `config/ui-state` directory does not count); remove plugins with `plugin remove`,
 app keys with `ui app-keys remove`, and UI state with `ui teardown` on 0.13 or later
 first (a box back on 0.12 has no such commands: the supervisor removes each path the
@@ -835,11 +835,14 @@ keys stay root-owned outside projects. Only public verification files and a
 private socket directory are mounted into the declared service. The platform sets
 `BOXMUNGE_ADMIN_SOCKET=/run/boxmunge-admin/admin.sock` and
 `BOXMUNGE_ADMIN_KEYS=/run/boxmunge-admin-keys/keys.json`. The socket directory is
-writable; the public-key directory is read-only. Provision with both numeric
-`--uid` and `--gid` before the first admin-enabled deployment; they must match
-the service user or deployment refuses. Explicit ids do not require an installed
-admin declaration. Staging gets no production admin socket. Root SSH commands provision, rotate and restore
-socket directories: `ui app-keys provision`, `ui app-keys rotate`, `ui app-keys heal`.
+writable; the public-key directory is read-only. Production deploy sets up app
+keys automatically after deciding the service's numeric non-root container user
+(UID 1..65535, GID 0..65535) from Compose, the manifest or the image's `USER`.
+Later deploys repair the socket directory or update changed IDs with the same
+key. Projects choosing the same UID share a host UID but never a mounted directory.
+Staging gets no production admin socket. Root commands `ui app-keys provision`,
+`ui app-keys rotate`, `ui app-keys remove` and `ui app-keys heal` remain for repair
+and rare maintenance; partial key setups require explicit repair.
 
 Requests expire within 60 seconds. Apps must verify the Ed25519 signature and
 atomically claim its nonce in durable storage before acting. Python, Node and Go
@@ -937,10 +940,10 @@ snapshots. Nightly and other safety snapshots keep their existing separate reten
 The `backups.list` result reports the kind, and ordinary signed restore can select a plugin snapshot.
 
 
-Provision app keys before merging/deploying `admin:`. `--uid` and `--gid`
-are the image/compose service's numeric, non-root **container** IDs, for example
-`--uid 1000 --gid 1000`. The platform adds the verified remap offset; operators
-must not add it themselves.
+Deploying `admin:` now sets up its app keys; no manual provisioning step is
+needed. For a repair command that supplies `--uid` and `--gid`, use the service's
+numeric non-root **container** IDs, for example `--uid 1000 --gid 1000`.
+The platform adds the verified remap offset; operators must not add it themselves.
 
 The Go receiver's replay interface is
 `Claim(scope, value string, expires int64) (bool, error)`. It must atomically

@@ -36,7 +36,7 @@ def add(paths, manifest, text, users, *, users_unresolved=False):
     else:
         owner = users.get(service).owner_ids() if service in users else None
         if owner != (binding["uid"], binding["gid"]):
-            raise BindSourceError("Admin service UID/GID does not match its provisioned socket. Run ui app-keys provision PROJECT --uid UID --gid GID over SSH, then redeploy.")
+            raise BindSourceError("Admin service UID/GID does not match its provisioned socket. Deploy normally sets this up. For repair, run sudo boxmunge-server ui app-keys provision PROJECT --uid UID --gid GID, then redeploy.")
     doc = yaml.safe_load(text)
     target = doc.setdefault("services", {}).setdefault(service, {})
     target.setdefault("volumes", []).extend(volumes)
@@ -79,10 +79,10 @@ def checked_model(paths, manifest, model, *, keys=None):
         if "volumes" in spec:
             spec["volumes"] = kept
     if found != set(desired):
-        raise BindSourceError("Admin platform mounts are missing. Provision app keys and redeploy over SSH.")
+        raise BindSourceError("Admin platform mounts are missing. Deploy normally sets up app keys. For repair, run sudo boxmunge-server ui app-keys provision PROJECT and redeploy.")
     user = model["services"][service].get("user")
     if user is not None and str(user) != f"{binding['uid']}:{binding['gid']}":
-        raise BindSourceError("Admin service user differs from its socket identity. Provision the matching numeric UID/GID before redeploying.")
+        raise BindSourceError("Admin service user differs from its socket identity. Deploy normally sets this up. For repair, run sudo boxmunge-server ui app-keys provision PROJECT with the matching numeric UID/GID, then redeploy.")
     return result
 
 

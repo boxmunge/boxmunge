@@ -82,12 +82,14 @@ from boxmunge.commands.plugin_deploy_cmd import cmd_plugin_deploy, cmd_plugin_ro
 from boxmunge.commands.plugin_runner_cmd import cmd_plugin_runner
 from boxmunge.commands.plugin_cmd import cmd_plugin
 from boxmunge.commands.plugin_consent_cmd import cmd_plugin_consent
+from boxmunge.commands.app_keys_ensure import cmd_app_keys
 
 # Command registry: name -> handler function
 COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "ui": cmd_ui,
     "plugin": cmd_plugin,
     "plugin-consent": cmd_plugin_consent,
+    "app-keys": cmd_app_keys,
     "help": cmd_help,
     "agent-help": cmd_agent_help,
     "init-host": cmd_init_host,  # explains that init-host is the shell bootstrap

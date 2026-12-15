@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Pinned, no-follow directories and atomic files for app-key setup."""
+import os
+import stat
+from contextlib import ExitStack
+from pathlib import Path
+
+from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_walk import descend, open_dir_beneath
+from boxmunge.plugin_host import exact_mode
+
+
+class KeyFiles:
+    def __init__(self, keys, project):
+        self.keys, self.project = keys, project
+        self.stack = ExitStack()
+        self.dirs = {}
+        self.specs = [(keys.paths.config, ['app-keys'], 0o700),
+                      (keys.paths.state, ['app-public-keys'], 0o755),
+                      (keys.paths.state, ['app-public-keys', project], 0o755),
+                      (keys.runtime.parent.parent, [keys.runtime.parent.name], 0o755),
+                      (keys.runtime.parent.parent, [keys.runtime.parent.name, keys.runtime.name], 0o755),
+                      (keys.runtime.parent.parent, [keys.runtime.parent.name, keys.runtime.name, project], 0o700)]
+
+    def _hold(self, fd):
+        self.stack.callback(os.close, fd)
+        return fd
+
+    def _top(self, root):
+        return open_dir_beneath(root.parent, [root.name])
+
+    def _open_directories(self, *, create):
+        for root, parts, _ in self.specs:
+            top = self._hold(self._top(root))
+            here = root
+            for part in parts:
+                here /= part
+                if here in self.dirs:
+                    top = self.dirs[here]
+                    continue
+                if create:
+                    try:
+                        os.mkdir(part, 0o700, dir_fd=top)
+                    except FileExistsError:
+                        pass
+                try:
+                    top = self._hold(descend(top, [part], here.parent))
+                except FileNotFoundError:
+                    if create:
+                        raise
+                    break
+                self.dirs[here] = top
+        for root, parts, _ in self.specs[:-1]:
+            path = root.joinpath(*parts)
+            if path not in self.dirs:
+                continue
+            st = os.fstat(self.dirs[path])
+            if st.st_uid != self.keys.owner or st.st_mode & 0o022:
+                raise ValueError(f'{path} must belong to UID {self.keys.owner} and not be writable by others.')
+
+    def __enter__(self):
+        try:
+            # Inspect and pin existing directories before creating or changing any.
+            self._open_directories(create=False)
+            return self
+        except BaseException:
+            self.stack.close()
+            raise
+
+    def __exit__(self, *exc):
+        self.stack.close()
+
+    def prepare(self):
+        self._open_directories(create=True)
+        for root, parts, mode in self.specs[:-1]:
+            path = root.joinpath(*parts)
+            exact_mode(self.dirs[path], path, mode, owner=self.keys.owner)
+
+    def exists(self, path):
+        if path.parent not in self.dirs:
+            return False
+        try:
+            os.stat(path.name, dir_fd=self.dirs[path.parent], follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return True
+
+    def open_file(self, path):
+        if path.parent not in self.dirs:
+            raise FileNotFoundError(f'{path.parent} does not exist')
+        return open_regular_nofollow(Path(path.name), os.O_RDONLY, dir_fd=self.dirs[path.parent])
+
+    def private_bytes(self, path):
+        with os.fdopen(self.open_file(path), 'rb') as stream:
+            st = os.fstat(stream.fileno())
+            raw = stream.read(33)
+            if st.st_uid != self.keys.owner or st.st_mode & 0o077 or len(raw) != 32:
+                raise ValueError('App private key has wrong owner, permissions or length.')
+            return raw
+
+    def write(self, path, body, *, mode, owner, refuse_link=True):
+        parent = self.dirs[path.parent]
+        if self.exists(path):
+            # Refuse links, multiple links and special files before any chown.
+            os.close(self.open_file(path))
+        tmp = f'.{path.name}.{os.urandom(6).hex()}.tmp'
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(body)
+                stream.flush()
+                exact_mode(stream.fileno(), path, mode, owner=owner[0], group=owner[1])
+                os.fsync(stream.fileno())
+            if self.exists(path):
+                os.close(self.open_file(path))
+            os.rename(tmp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+        finally:
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+
+    def runtime_matches(self, uid, gid):
+        fd = self.dirs.get(self.keys.socket_dir(self.project))
+        if fd is None:
+            return False
+        st = os.fstat(fd)
+        return (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (uid, gid, 0o700)
+
+    def runtime(self, uid, gid):
+        path = self.keys.socket_dir(self.project)
+        fd = self.dirs[path]
+        exact_mode(fd, path, 0o700, owner=uid, group=gid)
+        os.fsync(fd)

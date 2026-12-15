@@ -31,10 +31,10 @@ def identity(key):
 
 def test_publish_before_use_and_overlap_starts_after_publication(keys, monkeypatch):
     import boxmunge.app_keys as module
-    original, now, seen = module.atomic_write_bytes, [1000000], []
+    original, now, seen = module.KeyFiles.write, [1000000], []
     monkeypatch.setattr(module.time, "time", lambda: now[0])
     old = identity(keys.signer("myapp"))
-    def write(path, raw, **kwargs):
+    def write(self, path, raw, **kwargs):
         if path == keys.private_path("myapp"):
             published = keys.public("myapp")
             new = identity(module.Ed25519PrivateKey.from_private_bytes(raw))
@@ -42,13 +42,13 @@ def test_publish_before_use_and_overlap_starts_after_publication(keys, monkeypat
             assert identity(keys.signer("myapp")) == old
             now[0] += 3  # slow fsync does not shorten the overlap
             seen.append(new)
-        return original(path, raw, **kwargs)
-    monkeypatch.setattr(module, "atomic_write_bytes", write)
+        return original(self, path, raw, **kwargs)
+    monkeypatch.setattr(module.KeyFiles, "write", write)
     keys.provision("myapp", 1000, 0, S, rotate=True)
     assert keys.binding("myapp")["key_id"] == seen[0]
     retained = keys._read(keys.private_path("myapp").with_suffix(".retained.json"))
     assert retained[old] == now[0] + 65
-    monkeypatch.setattr(module, "atomic_write_bytes", original)
+    monkeypatch.setattr(module.KeyFiles, "write", original)
     now[0] += 64
     assert old in {k["id"] for k in keys.provision("myapp", 1000, 0, S)["keys"]}
     now[0] += 2
@@ -57,12 +57,12 @@ def test_publish_before_use_and_overlap_starts_after_publication(keys, monkeypat
 
 def test_interrupted_rotation_keeps_old_signer_usable(keys, monkeypatch):
     import boxmunge.app_keys as module
-    original, old = module.atomic_write_bytes, identity(keys.signer("myapp"))
-    def interrupted(path, *args, **kwargs):
+    original, old = module.KeyFiles.write, identity(keys.signer("myapp"))
+    def interrupted(self, path, *args, **kwargs):
         if path == keys.private_path("myapp"):
             raise OSError("interrupted before private replacement")
-        return original(path, *args, **kwargs)
-    monkeypatch.setattr(module, "atomic_write_bytes", interrupted)
+        return original(self, path, *args, **kwargs)
+    monkeypatch.setattr(module.KeyFiles, "write", interrupted)
     with pytest.raises(OSError):
         keys.provision("myapp", 1000, 0, S, rotate=True)
     assert identity(keys.signer("myapp")) == keys.binding("myapp")["key_id"] == old

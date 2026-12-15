@@ -38,6 +38,7 @@ _SPAWN_MODULES = set(_SPAWNERS) | {"asyncio.subprocess"}
 # A new spawn site fails test_every_spawn_is_classified until it is one or
 # the other. "?" is a program the scan cannot read from the source.
 NOT_DOCKER = {
+    ("app_keys_client.py", "ensure", "?"): "fixed app-key wrapper, directly or via sudo -n with a scrubbed environment; its remap checks construct their own Docker environment",
     ("consent_snapshot_client.py", "update", "?"): "root consent snapshot wrapper, directly or via sudo -n with a fixed environment; only publishes/removes root metadata, never invokes Docker",
     ("plugin_backend.py", "_gate_user", "groupadd"): "creates the gate host group at its mapped uid; no Docker or compose invocation",
     ("plugin_backend.py", "_gate_user", "useradd"): "creates the gate host identity without a home or login shell; no Docker or compose invocation",

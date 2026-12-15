@@ -124,6 +124,7 @@ Platform updates:
   mcp-serve               Run MCP server (stdio) for AI agent integration
 
 Operator only (as root, not in the deploy shell):
+  app-keys ensure <p>     Deploy helper: set up app keys from recorded service IDs
   plugin-consent publish <p>
                           Publish the active release's project consent snapshot
   plugin-consent remove <p>

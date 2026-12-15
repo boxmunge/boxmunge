@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Per-project app signing keys; provisioning stays an SSH govern operation."""
+"""Per-project app signing keys; explicit repair and maintenance commands."""
 import os
 
 from boxmunge.admin_manifest import contract
@@ -32,8 +32,9 @@ def run_app_keys(args, paths):
         return
     if args and args[0] == "remove":
         parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1)
-        with root_lock(paths, paths.upgrade_lock):
-            AppKeys(paths).remove(parsed.positional[0])
+        project = parsed.positional[0]
+        with project_lock(project, paths), root_lock(paths, paths.upgrade_lock):
+            AppKeys(paths).remove_unlocked(project)
         print("App signing key, verification files and socket removed. Remove admin from the manifest and redeploy before downgrading.")
         return
     if not args or args[0] not in ("provision", "rotate"):
@@ -59,8 +60,9 @@ def run_app_keys(args, paths):
         if ids is None:
             raise ValueError("The admin service has no recorded numeric user. Supply --uid UID --gid GID matching its service user, then redeploy.")
         uid, gid = ids
-    with root_lock(paths, paths.upgrade_lock):
-        AppKeys(paths).provision(project, uid, gid, offset, rotate=args[0] == "rotate")
+    # Deploy holds the project lock before its helper takes the upgrade lock.
+    with project_lock(project, paths), root_lock(paths, paths.upgrade_lock):
+        AppKeys(paths).provision_unlocked(project, uid, gid, offset, rotate=args[0] == "rotate")
         systemctl("enable", "--now", "boxmunge-app-admin.service")
         systemctl("enable", "--now", "boxmunge-apid-worker.socket")
     print("App verification files and private socket directory are ready. Redeploy the project to mount them. After a rotation, requests signed with the previous key stay valid until they expire (the previous key is kept for at least 65 seconds); queued actions pinned to it must be requested again.")

@@ -278,6 +278,7 @@ API_FRONTENDS = frozenset({
     "app_health.py",  # SSH health uses the existing read-only host API for private listener checks
     "app_keys.py",  # SSH-only private key provisioning and audit
     "commands/ui_app_keys.py",  # supervisor-only key recovery
+    "commands/app_keys_ensure.py",  # fixed root deploy helper records app-key setup
 
     "plugin_host.py",  # gate key copies for host provisioning; plugins receive no key files
     "plugin_store.py",  # root-owned registrations shared with admission/worker readers

@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The deploy helper derives bounded identities and preserves signing keys."""
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from boxmunge.app_keys import AppKeys
+from boxmunge.fileutil import project_lock
+from boxmunge.project_registry import add_project
+from boxmunge.run_as import RunAsError, ServiceUser, write_users
+from tests.userns_helpers import ready_box
+
+
+@pytest.fixture
+def setup(paths, monkeypatch):
+    from boxmunge.commands import app_keys_ensure as command
+    from boxmunge import app_keys_fs
+    ready_box(paths, monkeypatch)
+    paths.audit_log.touch()
+    add_project('shop', paths)
+    paths.project_dir('shop').mkdir()
+    manifest = {'schema_version': 3, 'project': 'shop', 'services': {'web': {'port': 8000}},
+                'admin': {'service': 'web', 'data': {'stats': {'path': '/admin/stats'}}}}
+    paths.project_manifest('shop').write_text(yaml.safe_dump(manifest))
+    write_users(paths, 'shop', {'web': ServiceUser('1000:1001', 'manifest')})
+    keys = AppKeys(paths, owner=os.getuid(), runtime=paths.root / 'run/apps')
+    monkeypatch.setattr(command, 'os', SimpleNamespace(geteuid=lambda: 0, getgid=os.getgid))
+    monkeypatch.setattr(command, 'AppKeys', lambda _: keys)
+    units = []
+    monkeypatch.setattr(command, 'systemctl', lambda *argv: units.append(argv))
+    real_stat = os.fstat
+    owners, chowns = {}, []
+    def chown(fd, uid, gid):
+        st = real_stat(fd)
+        chowns.append((st.st_ino, uid, gid))
+        owners[(st.st_dev, st.st_ino)] = (st.st_uid if uid == -1 else uid, st.st_gid if gid == -1 else gid)
+    def fstat(fd):
+        st = real_stat(fd)
+        ids = owners.get((st.st_dev, st.st_ino))
+        if ids is None:
+            return st
+        values = list(st)
+        values[4:6] = ids
+        return os.stat_result(values)
+    monkeypatch.setattr(app_keys_fs.os, 'fchown', chown)
+    monkeypatch.setattr(app_keys_fs.os, 'fstat', fstat)
+    return SimpleNamespace(command=command, keys=keys, manifest=manifest, units=units, chowns=chowns)
+
+
+def records(paths):
+    return [json.loads(line) for line in paths.audit_log.read_text().splitlines()]
+
+
+def test_create_noop_repair_and_uid_change_keep_key(paths, setup):
+    s = setup
+    assert s.command.ensure(paths, 'shop') == 'create'
+    original = s.keys.private_path('shop').read_bytes()
+    binding = s.keys.binding('shop')
+    assert binding['uid'] == 1000 and binding['gid'] == 1001
+    assert s.units == [('enable', '--now', 'boxmunge-app-admin.service'),
+                       ('enable', '--now', 'boxmunge-apid-worker.socket')]
+    initial = paths.audit_log.read_bytes()
+    s.chowns.clear()
+    assert s.command.ensure(paths, 'shop') == 'noop'
+    assert paths.audit_log.read_bytes() == initial
+    assert s.chowns == []
+    s.keys.socket_dir('shop').chmod(0o755)
+    assert s.command.ensure(paths, 'shop') == 'repair'
+    s.keys.socket_dir('shop').rmdir()
+    assert s.command.ensure(paths, 'shop') == 'repair'
+    write_users(paths, 'shop', {'web': ServiceUser('2000:0', 'compose')})
+    assert s.command.ensure(paths, 'shop') == 'uid-change'
+    assert s.keys.private_path('shop').read_bytes() == original
+    assert s.keys.binding('shop')['project'] == binding['project']
+    succeeded = [r for r in records(paths) if r['outcome'] == 'succeeded']
+    assert [r['params']['operation'] for r in succeeded] == ['create', 'repair', 'repair', 'uid-change']
+    assert all(r['principal'] == 'operator:deploy' and r['action'] == 'ui.app_keys' for r in succeeded)
+    assert succeeded[-1]['params']['old_ids'] == [1000, 1001]
+    assert succeeded[-1]['params']['new_ids'] == [2000, 0]
+
+
+@pytest.mark.parametrize('missing', ['private', 'keys', 'binding'])
+def test_partial_setup_refuses_rotation_is_explicit(paths, setup, missing):
+    setup.command.ensure(paths, 'shop')
+    path = {'private': setup.keys.private_path('shop'),
+            'keys': setup.keys.public_dir('shop') / 'keys.json',
+            'binding': setup.keys.public_dir('shop') / 'binding.json'}[missing]
+    path.unlink()
+    with pytest.raises(Exception, match='Partial app key setup.*ui app-keys rotate'):
+        setup.command.ensure(paths, 'shop')
+
+
+@pytest.mark.parametrize('name', ['unknown', '../shop', '/shop', '-shop', 'shop-staging'])
+def test_names_refused_before_users_or_keys(paths, setup, monkeypatch, name):
+    monkeypatch.setattr(setup.command, 'read_users', lambda *a: pytest.fail('must not read users'))
+    with pytest.raises(ValueError):
+        setup.command.ensure(paths, name)
+    assert not setup.keys.private_path('shop').exists()
+
+
+def test_no_admin_refused_before_users(paths, setup, monkeypatch):
+    del setup.manifest['admin']
+    paths.project_manifest('shop').write_text(yaml.safe_dump(setup.manifest))
+    monkeypatch.setattr(setup.command, 'read_users', lambda *a: pytest.fail('must not read users'))
+    with pytest.raises(ValueError, match='admin'):
+        setup.command.ensure(paths, 'shop')
+
+
+@pytest.mark.parametrize('bad', ['symlink', 'oversize', 'json', 'root', 'large-uid', 'large-gid', 'missing'])
+def test_hostile_users_refused_without_chown(paths, setup, bad):
+    path = paths.project_users_record('shop')
+    if bad == 'symlink':
+        path.rename(path.with_suffix('.real'))
+        path.symlink_to(path.with_suffix('.real'))
+    elif bad == 'oversize':
+        path.write_bytes(b' ' * (64 * 1024 * 1024 + 1))
+    elif bad == 'json':
+        path.write_text('{')
+    elif bad == 'missing':
+        path.unlink()
+    else:
+        ids = {'root': '0:1', 'large-uid': '65536:1', 'large-gid': '1:65536'}[bad]
+        path.write_text(json.dumps({'web': {'user': ids, 'source': 'compose', 'image_user': ''}}))
+    with pytest.raises((OSError, ValueError, RunAsError)):
+        setup.command.ensure(paths, 'shop')
+    assert not setup.chowns
+    assert not setup.keys.private_path('shop').exists()
+
+
+@pytest.mark.parametrize('location', ['socket', 'private', 'public', 'project-public', 'runtime', 'runtime-parent'])
+@pytest.mark.parametrize('kind', ['symlink', 'file'])
+def test_unsafe_directory_refused_before_any_chown(paths, setup, tmp_path, monkeypatch, location, kind):
+    target = tmp_path / 'outside'
+    target.mkdir()
+    where = {'socket': setup.keys.socket_dir('shop'), 'private': paths.config / 'app-keys',
+             'public': paths.state / 'app-public-keys', 'project-public': setup.keys.public_dir('shop'),
+             'runtime': setup.keys.runtime, 'runtime-parent': setup.keys.runtime.parent}[location]
+    where.parent.mkdir(parents=True, exist_ok=True)
+    if kind == 'symlink':
+        where.symlink_to(target)
+    else:
+        where.write_text('not a directory')
+    monkeypatch.setattr(os, 'chown', lambda *a, **kw: pytest.fail('path chown'))
+    with pytest.raises(OSError):
+        setup.command.ensure(paths, 'shop')
+    assert setup.chowns == []
+    assert list(target.iterdir()) == []
+
+
+def test_helper_does_not_retake_project_lock(paths, setup, monkeypatch):
+    # Fail at a second take instead of blocking the test process on flock.
+    import boxmunge.app_keys as module
+    with project_lock('shop', paths):
+        monkeypatch.setattr(module, 'project_lock', lambda *a: pytest.fail('non-reentrant lock'))
+        setup.command.ensure(paths, 'shop')
+    lock = paths.upgrade_root / 'app-keys.lock'
+    assert lock.is_file() and lock.stat().st_mode & 0o777 == 0o600
+
+
+def test_not_remapped_refuses_before_keys(paths, setup, monkeypatch):
+    from boxmunge.userns.offset import RemapError
+    def refuse(_):
+        raise RemapError('not remapped')
+    monkeypatch.setattr(setup.command, 'required_offset', refuse)
+    with pytest.raises(RemapError, match='not remapped'):
+        setup.command.ensure(paths, 'shop')
+    assert not setup.chowns
+
+
+def test_root_required_with_sudo_hint(paths, setup, monkeypatch):
+    monkeypatch.setattr(setup.command, 'os', SimpleNamespace(geteuid=lambda: 1000))
+    with pytest.raises(PermissionError, match='sudo.*boxmunge-app-keys ensure shop'):
+        setup.command.ensure(paths, 'shop')
+
+
+@pytest.mark.parametrize('verb', ['provision', 'remove'])
+def test_manual_command_takes_project_before_upgrade(paths, setup, monkeypatch, verb):
+    from contextlib import contextmanager
+    from boxmunge.commands import ui_app_keys
+    events = []
+    @contextmanager
+    def lock(*args):
+        events.append('project')
+        yield
+    @contextmanager
+    def upgrade(*args):
+        assert events == ['project']
+        events.append('upgrade')
+        yield
+    monkeypatch.setattr(ui_app_keys, 'os', SimpleNamespace(geteuid=lambda: 0))
+    monkeypatch.setattr(ui_app_keys, 'project_lock', lock)
+    monkeypatch.setattr(ui_app_keys, 'root_lock', upgrade)
+    monkeypatch.setattr(ui_app_keys, 'AppKeys', lambda _: setup.keys)
+    monkeypatch.setattr(ui_app_keys, 'systemctl', lambda *a: None)
+    if verb == 'provision':
+        args = [verb, 'shop', '--uid', '1000', '--gid', '1001']
+    else:
+        args = [verb, 'shop']
+    ui_app_keys.run_app_keys(args, paths)
+    assert events == ['project', 'upgrade']
+
+
+def test_missing_audit_log_refuses_before_creating_key_directories(paths, setup):
+    paths.audit_log.unlink()
+    with pytest.raises(Exception, match='audit.jsonl is missing'):
+        setup.command.ensure(paths, 'shop')
+    assert not (paths.config / 'app-keys').exists()
+    assert not (paths.state / 'app-public-keys').exists()
+    assert not setup.keys.socket_dir('shop').exists()
+
+
+def test_wrong_socket_owner_is_repaired_without_rewriting_key_or_binding(paths, setup):
+    setup.command.ensure(paths, 'shop')
+    key = setup.keys.private_path('shop').read_bytes()
+    binding = (setup.keys.public_dir('shop') / 'binding.json').read_bytes()
+    fd = os.open(setup.keys.socket_dir('shop'), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(fd, 1234, 2345)
+    finally:
+        os.close(fd)
+    assert setup.command.ensure(paths, 'shop') == 'repair'
+    assert setup.keys.private_path('shop').read_bytes() == key
+    assert (setup.keys.public_dir('shop') / 'binding.json').read_bytes() == binding
+    assert setup.command.ensure(paths, 'shop') == 'noop'
+
+
+@pytest.mark.parametrize('user', [ServiceUser(None, 'image', '1000:1001'),
+                                 ServiceUser('1000:1001', 'compose'),
+                                 ServiceUser('1000:1001', 'manifest')])
+def test_helper_accepts_decided_numeric_image_compose_and_manifest_users(paths, setup, user):
+    write_users(paths, 'shop', {'web': user})
+    assert setup.command.ensure(paths, 'shop') == 'create'
+    assert setup.keys.binding('shop')['uid'] == 1000
+
+
+def test_unregistered_project_with_no_registry_is_refused(paths, setup, monkeypatch):
+    (paths.state / 'projects.txt').unlink()
+    monkeypatch.setattr(setup.command, 'load_manifest', lambda *a: pytest.fail('unregistered manifest'))
+    with pytest.raises(ValueError, match='not registered'):
+        setup.command.ensure(paths, 'shop')
+    assert not setup.chowns
+
+
+@pytest.mark.parametrize('bad', ['symlink', 'fifo', 'oversize'])
+def test_helper_refuses_hostile_registry(paths, setup, bad, monkeypatch):
+    path = paths.state / 'projects.txt'
+    path.unlink()
+    if bad == 'symlink':
+        outside = paths.root / 'outside-registry'
+        outside.write_text('shop\n')
+        path.symlink_to(outside)
+    elif bad == 'fifo':
+        os.mkfifo(path)
+    else:
+        path.write_bytes(b' ' * (1024 * 1024 + 1))
+    monkeypatch.setattr(setup.command, 'load_manifest', lambda *a: pytest.fail('unsafe registry'))
+    with pytest.raises(OSError):
+        setup.command.ensure(paths, 'shop')
+    assert not setup.chowns
