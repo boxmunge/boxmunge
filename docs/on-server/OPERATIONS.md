@@ -5069,8 +5069,8 @@ after recording the service's numeric non-root container UID/GID (UID 1..65535,
 GID 0..65535). No supervisor provisioning step is needed. A redeploy repairs a
 missing socket directory or changed ownership/mode; a changed service user updates
 the socket binding while keeping the same signing key and project identity.
-Projects choosing the same UID share a host UID but never a mounted directory.
-If the helper is missing, run the 0.13.2 upgrade and redeploy. A setup failure stops
+Projects choosing the same UID share a host UID but never a mounted directory. A deploy can write its own users record and call `ensure`; that only changes which container UID owns that project's own socket directory, which its compose file already controls.
+If the helper is missing, re-run the upgrade (install.sh may not have finished) and redeploy. A setup failure stops
 the release before switching and prints a repair command. Partial key setups
 require inspection and an explicit rotation; deploy never rotates keys.
 

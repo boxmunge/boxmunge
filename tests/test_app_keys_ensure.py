@@ -64,7 +64,9 @@ def test_create_noop_repair_and_uid_change_keep_key(paths, setup):
                        ('enable', '--now', 'boxmunge-apid-worker.socket')]
     initial = paths.audit_log.read_bytes()
     s.chowns.clear()
+    s.units.clear()
     assert s.command.ensure(paths, 'shop') == 'noop'
+    assert s.units == []
     assert paths.audit_log.read_bytes() == initial
     assert s.chowns == []
     s.keys.socket_dir('shop').chmod(0o755)
@@ -260,3 +262,34 @@ def test_helper_refuses_hostile_registry(paths, setup, bad, monkeypatch):
     with pytest.raises(OSError):
         setup.command.ensure(paths, 'shop')
     assert not setup.chowns
+
+
+def test_held_upgrade_lock_makes_helper_give_up_without_changes(paths, setup, monkeypatch):
+    import fcntl
+    import time
+    from boxmunge.lock_file import LockBusy, open_root_lock
+    monkeypatch.setattr(setup.command, 'LOCK_WAIT_SECONDS', 0.3)
+    fd = open_root_lock(paths, paths.upgrade_lock)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        start = time.monotonic()
+        with pytest.raises(LockBusy):
+            setup.command.ensure(paths, 'shop')
+        assert time.monotonic() - start < 2
+    finally:
+        os.close(fd)
+    assert not setup.keys.private_path('shop').exists()
+    assert setup.units == [] and setup.chowns == []
+    assert paths.audit_log.read_bytes() == b''
+
+
+def test_busy_exit_status(paths, setup, monkeypatch, capsys):
+    from boxmunge.lock_file import LockBusy
+    def busy(*a):
+        raise LockBusy('upgrade.lock')
+    monkeypatch.setattr(setup.command, 'ensure', busy)
+    monkeypatch.setattr(setup.command, 'BoxPaths', lambda: paths)
+    with pytest.raises(SystemExit) as exc:
+        setup.command.cmd_app_keys(['ensure', 'shop'])
+    assert exc.value.code == 75
+    assert 'an upgrade is running; retry the deploy' in capsys.readouterr().err

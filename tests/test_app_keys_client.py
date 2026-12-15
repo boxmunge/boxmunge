@@ -41,9 +41,10 @@ def test_client_failure_refuses_with_repair_command(paths, monkeypatch, failure)
         client.ensure(paths, 'shop', (1000, 1001))
     message = exc.value.problems[0]
     assert message.startswith('App admin key setup failed: ')
-    assert 'Nothing was changed. Run sudo boxmunge-server ui app-keys provision shop --uid 1000 --gid 1001, then redeploy.' in message
+    assert 'Run sudo boxmunge-server ui app-keys provision shop --uid 1000 --gid 1001, then redeploy.' in message
+    assert 'Nothing was changed' not in message
     if 'missing' in failure:
-        assert 'the helper is missing; run the 0.13.2 upgrade' in message
+        assert 'the helper is missing; re-run the upgrade (install.sh may not have finished)' in message
     elif failure == 'exit':
         assert 'manifest is malformed' in message
 
@@ -201,3 +202,32 @@ system_upgrade "$BUNDLE" 0.13.2 0.13.1 previous
                    env={**os.environ, 'PATH': str(fakebin) + ':' + os.environ['PATH'],
                         'BOXMUNGE_ROOT': str(root), 'BUNDLE': str(bundle)})
     assert 'stale' not in wrapper.read_text()
+
+
+def test_busy_status_maps_to_retry_message(paths, monkeypatch):
+    from boxmunge import app_keys_client as client
+    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=75, stderr=b''))
+    with pytest.raises(DeployRefused) as exc:
+        client.ensure(paths, 'shop', (1000, 1001))
+    assert 'an upgrade is running; retry the deploy. Nothing was changed.' in exc.value.problems[0]
+
+
+def test_refused_ensure_restores_the_users_record(paths, monkeypatch):
+    from boxmunge.commands import release_config
+    from boxmunge import app_keys_client
+    from boxmunge.run_as import read_users, write_users
+    from boxmunge.supply_chain.release_digests import ReleaseDigests
+    manifest = {'project': 'shop', 'services': {'web': {}}, 'admin': {'service': 'web'}}
+    def fail(*args):
+        raise DeployRefused(['helper failed'])
+    monkeypatch.setattr(app_keys_client, 'ensure', fail)
+    for before in (None, {'web': ServiceUser('900:900', 'compose')}):
+        record = paths.project_users_record('shop')
+        record.unlink(missing_ok=True)
+        if before:
+            record.parent.mkdir(parents=True, exist_ok=True)
+            write_users(paths, 'shop', before)
+        with pytest.raises(DeployRefused, match='helper failed'):
+            release_config.generate_release_config('shop', paths, manifest, 'deploy',
+                                                   {'web': ServiceUser('1000:1001', 'compose')}, ReleaseDigests({}, {}))
+        assert (read_users(paths, 'shop') == before) if before else not record.exists()

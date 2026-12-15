@@ -18,6 +18,7 @@ from, just before the start, which does not build.
 """
 from __future__ import annotations
 
+import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -145,6 +146,19 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
         raise DeployRefused([str(e)]) from e
 
 
+def _restore_record(paths, project: str, previous: dict | None) -> None:
+    """Put the users record back as it was (None: there was none)."""
+    from boxmunge.fileutil import durable_unlink
+    from boxmunge.run_as import write_users
+    if previous is not None:
+        write_users(paths, project, previous)
+        return
+    try:
+        durable_unlink(paths.project_users_record(project))
+    except FileNotFoundError:
+        pass
+
+
 def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
                             component: str, users: dict[str, ServiceUser],
                             digests: ReleaseDigests) -> None:
@@ -163,13 +177,22 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
     if paused and not awaiting_deploy(project_name, paths):
         raise ValueError(f"{project_name} is paused and its pause was not handed to a "
                          f"deploy (resume --no-start); nothing may prepare a release")
+    # The record is live state, not part of an abandonable transaction: a
+    # refused ensure restores it so the running release's records still agree.
+    from boxmunge.run_as import read_users
+    previous = (read_users(paths, project_name)
+                if os.path.lexists(paths.project_users_record(project_name)) else None)
     deploy_images.record_release_users(paths, production_target(paths, project_name),
                                        manifest, users, component=component)
     if "admin" in manifest:
         from boxmunge.admin_manifest import contract
         from boxmunge.app_keys_client import ensure
         owner = users.get(contract(manifest)["service"])
-        ensure(paths, project_name, owner.owner_ids() if owner else None)
+        try:
+            ensure(paths, project_name, owner.owner_ids() if owner else None)
+        except DeployRefused:
+            _restore_record(paths, project_name, previous)
+            raise
     if paused:
         print("  Caddy config: the maintenance page stays until the containers start.")
     else:

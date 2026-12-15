@@ -26,13 +26,15 @@ def ensure(paths, project, ids):
         if isinstance(stderr, bytes):
             stderr = stderr.decode('utf-8', errors='replace')
         reason = ' '.join(stderr.splitlines()[-10:]).strip() or f'helper exited with status {result.returncode}'
-        if result.returncode == 127 or ('boxmunge-app-keys' in reason and
+        if result.returncode == 75:
+            reason = 'an upgrade is running; retry the deploy. Nothing was changed'
+        elif result.returncode == 127 or ('boxmunge-app-keys' in reason and
                                         any(word in reason for word in ('not found', 'No such file'))):
-            reason = 'the helper is missing; run the 0.13.2 upgrade'
+            reason = 'the helper is missing; re-run the upgrade (install.sh may not have finished)'
     except FileNotFoundError:
-        reason = 'the helper is missing; run the 0.13.2 upgrade'
+        reason = 'the helper is missing; re-run the upgrade (install.sh may not have finished)'
     except (OSError, subprocess.TimeoutExpired) as exc:
         reason = str(exc)
-    raise DeployRefused([f'App admin key setup failed: {reason.rstrip(".")}. Nothing was changed. '
+    raise DeployRefused([f'App admin key setup failed: {reason.rstrip(".")}. '
                          f'Run sudo boxmunge-server ui app-keys provision {project} '
                          f'--uid {ids[0]} --gid {ids[1]}, then redeploy.'])

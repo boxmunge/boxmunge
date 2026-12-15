@@ -3,6 +3,7 @@
 import hashlib
 import os
 import sys
+import time
 
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -14,7 +15,7 @@ from boxmunge.app_keys import AppKeys
 from boxmunge.app_keys_fs import KeyFiles
 from boxmunge.commands.argv import usage_error
 from boxmunge.fs_nofollow import read_text_nofollow
-from boxmunge.lock_file import root_lock
+from boxmunge.lock_file import LockBusy, root_lock_bounded
 from boxmunge.manifest import load_manifest
 from boxmunge.paths import BoxPaths, validate_project_name
 from boxmunge.plugin_host import systemctl
@@ -22,6 +23,13 @@ from boxmunge.plugin_store import require_stable_platform
 from boxmunge.run_as import RunAsError, read_users
 from boxmunge.state import StateError
 from boxmunge.userns.offset import required_offset, RemapError
+
+# Exit status for a lock held past the wait. The deploy's client waits 30 s for
+# this helper: the lock wait below (shared by both locks) is at most 15 s, which
+# leaves the rest for the work, so a helper never outlives a deploy that gave up.
+EXIT_BUSY = 75
+LOCK_WAIT_SECONDS = 15
+BUSY = 'an upgrade is running; retry the deploy'
 
 PARTIAL = ('Partial app key setup exists. Inspect it and explicitly run ui app-keys rotate PROJECT; '
            'restore missing identity metadata from backup first.')
@@ -50,7 +58,9 @@ def ensure(paths, project):
             or type(ids[1]) is not int or not 0 <= ids[1] < 65536):
         raise ValueError('The admin service needs a numeric non-root user with UID 1..65535 and GID 0..65535; '
                          'set a numeric user for that service in compose.yml or the manifest, then redeploy.')
-    with root_lock(paths, paths.upgrade_lock), root_lock(paths, paths.upgrade_root / 'app-keys.lock'):
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    with (root_lock_bounded(paths, paths.upgrade_lock, deadline),
+          root_lock_bounded(paths, paths.upgrade_root / 'app-keys.lock', deadline)):
         require_stable_platform(paths)
         keys = AppKeys(paths)
         with KeyFiles(keys, project) as files:
@@ -59,9 +69,10 @@ def ensure(paths, project):
                 operation = _ensure(keys, project, ids, offset, files)
             finally:
                 keys._files = None
-        # The names are fixed platform units, independent of project input.
-        systemctl('enable', '--now', 'boxmunge-app-admin.service')
-        systemctl('enable', '--now', 'boxmunge-apid-worker.socket')
+        if operation != 'noop':
+            # The names are fixed platform units, independent of project input.
+            systemctl('enable', '--now', 'boxmunge-app-admin.service')
+            systemctl('enable', '--now', 'boxmunge-apid-worker.socket')
         return operation
 
 
@@ -110,6 +121,9 @@ def cmd_app_keys(args):
         usage_error('app-keys', 'Use exactly ensure <project>; options are refused.')
     try:
         ensure(BoxPaths(), args[1])
+    except LockBusy:
+        print(f'boxmunge app-keys: ensure {args[1]} refused: {BUSY}', file=sys.stderr)
+        sys.exit(EXIT_BUSY)
     except (OSError, ValueError, StateError, RemapError, AuditError, RunAsError) as exc:
         print(f'boxmunge app-keys: ensure {args[1]} refused: {exc}', file=sys.stderr)
         sys.exit(1)
