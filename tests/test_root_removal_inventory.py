@@ -201,6 +201,19 @@ ARCHIVES_ALLOWED: dict[str, tuple[int, str]] = {
                                              "project into the bundle it names: a developer's "
                                              "tool, never run by root on deploy's tree"),
 }
+
+# Descriptor-only removals need no by-path exception; keep their boundaries explicit.
+PINNED_REMOVALS = {
+    'app_keys_fs.py:KeyFiles.clear_runtime':
+        'repair/uid-change: pinned socket directory, no-follow stat, non-directories only; test_app_keys_ensure.py',
+}
+
+
+@pytest.mark.parametrize('site', PINNED_REMOVALS)
+def test_pinned_removals_stay_beneath_descriptors(site):
+    assert _found().get(site, 0) == 0, PINNED_REMOVALS[site]
+
+
 def _found(rule=by_path) -> dict[str, int]:
     return found(rule)
 

@@ -43,7 +43,7 @@ func OpenAdminListener(path string) (net.Listener, error) {
 				connection.Close()
 				return errors.New("an admin server is already listening; stop it first")
 			}
-			if !errors.Is(probe, syscall.ECONNREFUSED) {
+			if !staleProbeError(probe) {
 				return probe
 			}
 			current, err := os.Lstat(path)
@@ -71,6 +71,10 @@ func OpenAdminListener(path string) (net.Listener, error) {
 		return nil, err
 	}
 	return listener, nil
+}
+
+func staleProbeError(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)
 }
 
 // ListenAdmin serves an existing handler on the private admin socket. Verify

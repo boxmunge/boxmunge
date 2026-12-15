@@ -203,7 +203,7 @@ def test_app_key_removal_waits_for_the_upgrade_on_the_root_lock(paths, monkeypat
     calls = []
     _as_root(ui_app_keys, monkeypatch=monkeypatch)
     monkeypatch.setattr(ui_app_keys, "AppKeys",
-                        lambda p: SimpleNamespace(remove=lambda project: calls.append(project)))
+                        lambda p: SimpleNamespace(remove_unlocked=lambda project: calls.append(project)))
     _waits_for_the_upgrade(paths, lambda: ui_app_keys.run_app_keys(["remove", "site"], paths), calls)
 
 

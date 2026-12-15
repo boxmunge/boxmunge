@@ -5064,6 +5064,23 @@ Plugin updates cannot expand project consent. Heal reports each inactive, busy
 or failed plugin and continues; it cannot block a platform upgrade. Project
 ownership needs the private record created during provision.
 
+Production deploys of projects declaring `admin:` set up app keys automatically,
+after recording the service's numeric non-root container UID/GID (UID 1..65535,
+GID 0..65535). No supervisor provisioning step is needed. A redeploy repairs a
+missing socket directory or changed ownership/mode; a changed service user updates
+the socket binding while keeping the same signing key and project identity.
+The socket directory is private to the admin socket: a plain repair removes nothing, but a UID change deletes any non-directory entry there that the new UID does not own (and refuses above 1000 entries). Health's `app-admin` row reports a failed boot-time restore of these directories. Projects choosing the same UID share a host UID but never a mounted directory. A deploy can write its own users record and call `ensure`; that only changes which container UID owns that project's own socket directory, which its compose file already controls.
+If the helper is missing, re-run the upgrade (install.sh may not have finished) and redeploy. A setup failure stops
+the release before switching and prints a repair command. Partial key setups
+require inspection and an explicit rotation; deploy never rotates keys.
+
+Use `sudo boxmunge-server ui app-keys provision PROJECT --uid UID --gid GID` for
+repair, with container IDs (the platform adds the remap offset). The root commands
+`ui app-keys rotate PROJECT`, `ui app-keys remove PROJECT` and `ui app-keys heal`
+remain for rare maintenance; heal also restores socket directories at boot.
+Removing app keys requires removing `admin:` before redeploying, or deploy will
+create them again.
+
 Before forcing a target below 0.13, remove plugins with `sudo boxmunge-server plugin remove NAME`,
 remove app keys with `sudo boxmunge-server ui app-keys remove PROJECT`, remove admin declarations
 and redeploy those projects, then run `sudo boxmunge-server ui teardown --yes`. Teardown removes

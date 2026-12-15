@@ -51,6 +51,7 @@ def _sites(helpers: set[str], *, read_only: bool = False) -> set[Site]:
 
 # Readers whose refusals are tested somewhere other than a row above.
 ELSEWHERE: dict[Site, str] = {
+    ("commands/app_keys_ensure.py", "ensure"): "test_app_keys_ensure.py (bounded registry; links, FIFO, oversize and missing registry refused before key access)",
     ("plugin_spool_retention.py", "trim"): "test_plugin_redeploy_fixes2.py (bounded no-follow reads in root-held result directory; symlink targets remain untouched)",
     ("plugin_spool.py", "claims"): "test_plugin_redeploy.py (bounded no-follow claims; duplicate keys, links and special files refused)",
     ("plugin_spool.py", "interrupted"): "test_plugin_redeploy.py (interrupted claims are parsed for reporting only, never executed again)",

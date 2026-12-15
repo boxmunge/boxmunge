@@ -32,19 +32,11 @@ admin:
         additionalProperties: false
 ```
 
-Use this order: prepare the manifest above locally, provision the key and mapped
-socket identity over SSH with explicit `--uid` and `--gid`, then deploy the app
-with its `admin:` block:
-
-```sh
-sudo boxmunge-server ui app-keys provision sample --uid 1000 --gid 1000
-```
-
-**Implementation pending:** this first-admin order needs the CLI bootstrap change
-that permits explicit UID/GID provisioning before a server-side `admin:` block
-exists. The current CLI still loads that block first; changing only the source
-manifest does not satisfy it. Apply that CLI change before using this first-admin
-recipe.
+Deploy the app with its `admin:` block and a numeric non-root service user.
+Deploy automatically creates the key and mapped socket identity; redeploys repair
+socket ownership or update changed IDs while preserving the key. The root
+`ui app-keys provision|rotate|remove|heal` commands remain for repair and rare
+maintenance.
 
 The platform adds the private socket mount, public key mount and environment
 variables. The private signing key is never mounted. `listen_wsgi(app)` starts
@@ -71,10 +63,6 @@ request expiry or removal of that key from the published file; rotation retains
 the previous key for at least 65 seconds. Queued actions pinned to the previous
 key must be requested again after rotation.
 
-**Rotation message pending:** `ui app-keys rotate` still ends with "Rotation
-revokes old requests and queued plans." Until that message is updated, rely on
-the overlap described here: requests signed with the previous key stay valid
-until they expire, and only queued actions pinned to it need requesting again.
 Reload the public file for every request, as the example does. After a timeout,
 inspect the app database and job outcome before requesting another increment.
 

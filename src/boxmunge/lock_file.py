@@ -27,6 +27,7 @@ from __future__ import annotations
 import errno
 import fcntl
 import os
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -211,6 +212,29 @@ def open_root_lock(paths: BoxPaths, lock_path: Path) -> int:
                                f"as the supervisor, then run the command again: "
                                f"{give_back_to_root(lock_path)}")
     return fd
+
+
+class LockBusy(Exception):
+    """A root-only lock stayed held for the whole bounded wait."""
+
+
+@contextmanager
+def root_lock_bounded(paths: BoxPaths, lock_path: Path, deadline: float) -> Iterator[None]:
+    """Like root_lock, but polls without blocking until the monotonic
+    `deadline`, then raises LockBusy. Nothing was changed when it raises."""
+    fd = open_root_lock(paths, lock_path)
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise LockBusy(str(lock_path)) from None
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(fd)
 
 
 @contextmanager

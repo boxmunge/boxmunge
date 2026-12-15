@@ -288,6 +288,13 @@ no record: use `read_text_nofollow_or_none` for that, never `Path.exists()`, whi
 Most JSON state is read through `state.read_state`, which wraps the helper; its callers aren't
 listed.
 
+`app_keys_fs.KeyFiles.clear_runtime` lists the already-pinned socket directory by fd,
+stats entries with `follow_symlinks=False`, and unlinks only non-directories with `dir_fd`.
+It never recurses or reads an entry's contents; link targets and subdirectories stay intact.
+Only ensure's repair and UID-change operations call it, after re-owning the directory;
+the completed operation records removed names. `test_app_keys_ensure.py` exercises these
+boundaries, and `test_root_removal_inventory.py` records this descriptor-only removal site.
+
 Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_LIMIT_BYTES`
 (64 MiB) unless a row says otherwise.
 
@@ -366,6 +373,8 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/plans.py` | `file_hash` | release/lifecycle/slot, manifest/Compose and supply-chain inputs for admission state tokens | `projects/`, `state/` |
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
+| `commands/app_keys_ensure.py` | `ensure` | bounded registered-project input; links, FIFO, oversize and missing registry refused before key access | `state/projects.txt` |
+| `app_keys_fs.py` | `open_file` | regular single-link files beneath pinned no-follow app-key directories; tested in test_app_keys_ensure.py | `config/app-keys/`, `state/app-public-keys/` |
 | `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
 | `plugin_spool_retention.py` | `trim` | Root-owned regular result and progress files, bounded to 16 KiB and read without following links; keep at most 50 per plugin and 512 total result, progress and index entries. Tested in test_plugin_redeploy_fixes2.py | `spool/plugin-requests/results/` |
 | `plugin_spool.py` | `claims`, `interrupted`, `last_result`, `progress`, `_cancel`, `result` | Descriptor-relative, single-link regular files only; 4 KiB requests and progress, 16 KiB results. Interrupted claims supply reporting labels only. Root owns the 0755 spool parent; processing and rejected entries are 0700; queue/staging are root:deploy 1730, results root:deploy 0750 and files 0640. Status uses a bounded per-plugin index; startup expires old records; each drain claims at most 64 entries and logs one malformed-name count; malformed directories are renamed into rejected/. Tested in test_plugin_redeploy.py | `spool/plugin-requests/` |

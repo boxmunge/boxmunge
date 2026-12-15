@@ -344,7 +344,7 @@ def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict
     """Pull, resolve the digests (`render` writes them into the overlay
     `target` reads), build, inspect, decide and check every service's user;
     nothing is recorded (record_release_users does, once the release's
-    configs are written, and the switch approves the digests). `pull`:
+    configs are prepared, and the switch approves the digests). `pull`:
     probe the bases and build with --pull what they leave unpinned
     (build_and_pull). A rollback keeps what the record decided; one with
     no record only builds, and decides no users. `refetch`: services whose

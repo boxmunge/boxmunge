@@ -23,8 +23,8 @@ from tests.txn_helpers import docker_off
 from tests.userns_helpers import ready_box
 
 NO_DIGESTS = ReleaseDigests({}, {})
-MISMATCH = ("Admin service UID/GID does not match its provisioned socket. Run ui app-keys "
-            "provision PROJECT --uid UID --gid GID over SSH, then redeploy.")
+MISMATCH = ("Admin service UID/GID does not match its provisioned socket. Deploy normally sets this up. "
+            "For repair, run sudo boxmunge-server ui app-keys provision PROJECT --uid UID --gid GID, then redeploy.")
 COMPOSE = {"services": {"web": {"build": "."}}}
 
 
@@ -72,10 +72,22 @@ def _install(paths, user="1000:1001"):
 
 
 @pytest.mark.decides_users
-def test_first_admin_deploy_and_redeploy(paths, provisioned, images, monkeypatch, capsys):
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_first_admin_deploy_and_redeploy(paths, provisioned, images, monkeypatch, capsys, preexisting):
+    waited = []
+    monkeypatch.setattr('boxmunge.admin_startup.wait_running',
+                        lambda project, service: waited.append((project, service)))
     from boxmunge import docker
 
     monkeypatch.setattr("boxmunge.bundle.BUNDLE_SCRATCH", paths.root)
+    from boxmunge.commands import app_keys_ensure
+    from boxmunge import app_keys_client
+    if not preexisting:
+        provisioned.remove("myapp")
+    monkeypatch.setattr(app_keys_ensure, "os", SimpleNamespace(geteuid=lambda: 0, getgid=os.getgid))
+    monkeypatch.setattr(app_keys_ensure, "AppKeys", lambda _: provisioned)
+    monkeypatch.setattr(app_keys_ensure, "systemctl", lambda *a, **kw: None)
+    monkeypatch.setattr(app_keys_client, "ensure", lambda paths, project, ids: app_keys_ensure.ensure(paths, project))
     literal_config = docker.compose_config
 
     def merged_config(project_dir, compose_files=None, **kwargs):
@@ -115,12 +127,13 @@ def test_first_admin_deploy_and_redeploy(paths, provisioned, images, monkeypatch
         assert run_deploy("myapp", paths, redeploy=True) == 0
         assert up.called
     assert read_users(paths, "myapp") == users
+    assert waited == [('myapp', 'web'), ('myapp', 'web')]
 
 
 @pytest.mark.decides_users
 @pytest.mark.parametrize("user", ["1002:1001", "1000:1002"])
 @pytest.mark.parametrize("recorded", [False, True])
-def test_decided_mismatch_refused_after_preparation(
+def test_changed_identity_is_decided_before_binding_setup(
         paths, provisioned, images, monkeypatch, user, recorded):
     manifest = _install(paths, user)
     old_users = {"web": ServiceUser("1000:1001", "manifest")} if recorded else {}
@@ -129,10 +142,10 @@ def test_decided_mismatch_refused_after_preparation(
     guards = []
     monkeypatch.setattr(release_config.security_regression_guard, "guard_release",
                         lambda *args: guards.append(True))
-    with pytest.raises(DeployRefused) as error:
-        release_config.decide_release_users("myapp", paths, manifest, "deploy", pull=False)
-    assert error.value.problems == [MISMATCH]
-    assert not guards  # the final render refuses before scanning or switching
+    decision = release_config.decide_release_users("myapp", paths, manifest, "deploy", pull=False)
+    assert decision.users["web"].owner_ids() == tuple(map(int, user.split(":")))
+    assert guards == [True]
+    assert provisioned.binding("myapp")["uid"] == 1000
     assert read_users(paths, "myapp") == old_users
     assert not paths.project_compose_override("myapp").exists()
 
@@ -149,8 +162,8 @@ def test_unresolved_scratch_never_uses_recorded_owner(
                                     release_config._UNRESOLVED)
     service = yaml.safe_load(overlay.read_text())["services"]["web"]
     assert "user" not in service
-    assert service["environment"]["BOXMUNGE_ADMIN_SOCKET"] == "/run/boxmunge-admin/admin.sock"
-    assert len(service["volumes"]) == 2
+    assert "BOXMUNGE_ADMIN_SOCKET" not in service.get("environment", {})
+    assert not service.get("volumes")
     assert "Admin socket UID/GID check deferred: scratch render" in capsys.readouterr().out
 
 
@@ -168,9 +181,8 @@ def test_final_render_keeps_owner_check_strict(paths, provisioned, users):
 def test_generated_config_does_not_fall_back_to_recorded_users(paths, provisioned):
     manifest = _install(paths)
     write_users(paths, "myapp", {"web": ServiceUser("1000:1001", "manifest")})
-    with pytest.raises(BindSourceError) as error:
+    with pytest.raises(DeployRefused, match="numeric non-root user"):
         release_config.generate_release_config("myapp", paths, manifest, "deploy", {}, NO_DIGESTS)
-    assert str(error.value) == MISMATCH
     assert not paths.project_compose_override("myapp").exists()
 
 

@@ -165,14 +165,14 @@ def test_revalidation_refuses_changed_app_target(paths, keys, declared, change):
 def test_interrupted_rotation_refuses_mismatched_signer_before_claim_or_send(paths, keys, declared, monkeypatch):
     from boxmunge import app_keys
     plan = resolve(declared, paths)
-    original = app_keys.atomic_write_bytes
+    original = app_keys.KeyFiles.write
 
-    def interrupted(path, *args, **kwargs):
+    def interrupted(self, path, *args, **kwargs):
         if path == keys.public_dir("myapp") / "binding.json":
             raise OSError("interrupted before binding publication")
-        return original(path, *args, **kwargs)
+        return original(self, path, *args, **kwargs)
 
-    monkeypatch.setattr(app_keys, "atomic_write_bytes", interrupted)
+    monkeypatch.setattr(app_keys.KeyFiles, "write", interrupted)
     with pytest.raises(OSError, match="interrupted"):
         keys.provision("myapp", 1000, 0, S, rotate=True)
     # Public resolution can still match the old binding. The privileged

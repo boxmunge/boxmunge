@@ -66,10 +66,10 @@ def write(path, body, *, uid=0, mode=0o600):
                        owner=(uid, uid), refuse_link=True)
 
 
-def systemctl(*args):
+def systemctl(*args, retry="retry plugin install"):
     result = subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=180 if "boxmunge-gate.service" in args else 30)
     if result.returncode:
-        raise ValueError(f"systemctl {' '.join(args)} failed. Inspect that unit's journal over SSH, then retry plugin install.")
+        raise ValueError(f"systemctl {' '.join(args)} failed. Inspect that unit's journal over SSH, then {retry}.")
 
 
 def gate_runtime(paths, auth_host, entries, offset):
