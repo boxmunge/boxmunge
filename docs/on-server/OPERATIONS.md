@@ -5094,14 +5094,15 @@ and `list` inspect consent levels, origins, sensitive flags and the security
 flag.
 
 ```console
-sudo boxmunge-server plugin access init
-sudo boxmunge-server plugin access show ops-dashboard
-sudo boxmunge-server plugin access list
+boxmunge-server plugin access show ops-dashboard
+boxmunge-server plugin access list
 sudo boxmunge-server plugin access add ops-dashboard --project shop --level observe
 sudo boxmunge-server plugin access add ops-dashboard --project shop --level operate
 sudo boxmunge-server plugin access add ops-dashboard --project shop --level manage
 sudo boxmunge-server plugin access remove ops-dashboard --project shop
 ```
+
+`show` and `list` need no root. `ui setup` creates the empty consent file; `sudo boxmunge-server plugin access init` only recreates it if it is missing (health names it then). A project's own `plugins: allow:` block in its manifest grants per-project access at deploy with no root; use `add` for box-wide grants.
 
 `add` sets that box entry's level; the three lines show alternatives, rather
 than levels you must add individually. Observe permits app reads; operate

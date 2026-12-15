@@ -93,7 +93,7 @@ absent policy uses the built-in ceiling. It can disable `app_data`,
 `app_action`, platform actions or reads, sensitive reads and security views. It
 cannot add new operations or change their ceremony. Invalid/unreadable policy or
 box-consent state denies plugin access and appears in health; a missing
-box-consent file is an error, never an allow-all default. Root initializes it
+box-consent file is an error, never an allow-all default. `ui setup` creates it empty; root recreates a missing one
 with `sudo boxmunge-server plugin access init`.
 
 `project.backup`, `project.health` and `project.resume` require manage plus a
