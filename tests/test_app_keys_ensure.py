@@ -32,7 +32,7 @@ def setup(paths, monkeypatch):
     monkeypatch.setattr(command, 'os', SimpleNamespace(geteuid=lambda: 0, getgid=os.getgid))
     monkeypatch.setattr(command, 'AppKeys', lambda _: keys)
     units = []
-    monkeypatch.setattr(command, 'systemctl', lambda *argv: units.append(argv))
+    monkeypatch.setattr(command, 'systemctl', lambda *argv, **kw: units.append(argv))
     real_stat = os.fstat
     owners, chowns = {}, []
     def chown(fd, uid, gid):
@@ -62,7 +62,7 @@ def test_create_noop_repair_and_uid_change_keep_key(paths, setup):
     original = s.keys.private_path('shop').read_bytes()
     binding = s.keys.binding('shop')
     assert binding['uid'] == 1000 and binding['gid'] == 1001
-    assert s.units == [('enable', '--now', 'boxmunge-app-admin.service'),
+    assert s.units == [('enable', 'boxmunge-app-admin.service'),
                        ('enable', '--now', 'boxmunge-apid-worker.socket')]
     initial = paths.audit_log.read_bytes()
     s.chowns.clear()
@@ -155,7 +155,7 @@ def test_unsafe_directory_refused_before_any_chown(paths, setup, tmp_path, monke
     assert list(target.iterdir()) == []
 
 
-@pytest.mark.parametrize('operation', ['repair', 'uid-change'])
+@pytest.mark.parametrize('operation', ['uid-change'])
 @pytest.mark.parametrize('target_kind', ['file', 'directory'])
 def test_repair_clears_only_nondirectories_through_pinned_fd(paths, setup, tmp_path, monkeypatch, operation, target_kind):
     setup.command.ensure(paths, 'shop')
@@ -219,7 +219,7 @@ def test_enable_units_only_for_configured_ui(paths, setup, capsys, configured):
     if not configured:
         (paths.config / 'ui.json').unlink()
     assert setup.command.ensure(paths, 'shop') == 'create'
-    expected = [('enable', '--now', 'boxmunge-app-admin.service')]
+    expected = [('enable', 'boxmunge-app-admin.service')]
     if configured:
         expected.append(('enable', '--now', 'boxmunge-apid-worker.socket'))
     assert setup.units == expected
@@ -378,14 +378,14 @@ def test_entry_that_becomes_a_directory_does_not_abort_repair(paths, setup, monk
     setup.command.ensure(paths, 'shop')
     directory = setup.keys.socket_dir('shop')
     (directory / 'racy').write_text('x')
-    directory.chmod(0o755)
+    write_users(paths, 'shop', {'web': ServiceUser('2000:2001', 'compose')})
     real_unlink = os.unlink
     def unlink(name, *, dir_fd=None):
         if name == 'racy':
             raise IsADirectoryError(name)
         return real_unlink(name, dir_fd=dir_fd)
     monkeypatch.setattr(os, 'unlink', unlink)
-    assert setup.command.ensure(paths, 'shop') == 'repair'
+    assert setup.command.ensure(paths, 'shop') == 'uid-change'
     assert records(paths)[-1]['params']['removed_count'] == 0
 
 
@@ -394,7 +394,7 @@ def test_repair_refuses_an_oversized_socket_directory_and_removes_nothing(paths,
     directory = setup.keys.socket_dir('shop')
     for n in range(1001):
         (directory / f'f{n}').write_text('x')
-    directory.chmod(0o755)
+    write_users(paths, 'shop', {'web': ServiceUser('2000:2001', 'compose')})
     with pytest.raises(ValueError, match=r'socket directory .*shop has 1001 entries; remove them and redeploy'):
         setup.command.ensure(paths, 'shop')
     assert len(list(directory.iterdir())) == 1001
@@ -405,8 +405,59 @@ def test_audit_names_are_capped_with_a_count(paths, setup):
     directory = setup.keys.socket_dir('shop')
     for n in range(50):
         (directory / f'f{n:02}').write_text('x')
-    directory.chmod(0o755)
-    assert setup.command.ensure(paths, 'shop') == 'repair'
+    write_users(paths, 'shop', {'web': ServiceUser('2000:2001', 'compose')})
+    assert setup.command.ensure(paths, 'shop') == 'uid-change'
     params = records(paths)[-1]['params']
     assert params['removed_count'] == 50 and len(params['removed']) == 20
     assert list(directory.iterdir()) == []
+
+
+def test_plain_repair_removes_nothing_from_the_socket_directory(paths, setup):
+    setup.command.ensure(paths, 'shop')
+    directory = setup.keys.socket_dir('shop')
+    (directory / 'admin.sock').write_text('live listener')
+    directory.chmod(0o755)
+    assert setup.command.ensure(paths, 'shop') == 'repair'
+    assert (directory / 'admin.sock').read_text() == 'live listener'
+    assert 'removed' not in records(paths)[-1]['params'] or records(paths)[-1]['params']['removed'] == []
+
+
+def test_uid_change_spares_entries_owned_by_the_new_host_uid(paths, setup, monkeypatch):
+    setup.command.ensure(paths, 'shop')
+    directory = setup.keys.socket_dir('shop')
+    (directory / 'old.sock').write_text('x')
+    (directory / 'new.sock').write_text('x')
+    real_stat = os.stat
+    new_host = 1048576 + 2000
+    def entry_stat(name, *, dir_fd=None, follow_symlinks=True):
+        entry = real_stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+        if dir_fd is not None and name in ('old.sock', 'new.sock'):
+            return SimpleNamespace(st_mode=entry.st_mode, st_uid=new_host if name == 'new.sock' else 1049576)
+        return entry
+    monkeypatch.setattr(os, 'stat', entry_stat)
+    write_users(paths, 'shop', {'web': ServiceUser('2000:2001', 'compose')})
+    assert setup.command.ensure(paths, 'shop') == 'uid-change'
+    assert sorted(p.name for p in directory.iterdir()) == ['new.sock']
+
+
+def test_first_admin_deploy_never_starts_the_heal_unit(paths, setup):
+    """No key exists yet: creating one must not start the unit that runs heal under the deploy's lock."""
+    assert not setup.keys.private_path('shop').exists()
+    assert setup.command.ensure(paths, 'shop') == 'create'
+    assert ('enable', '--now', 'boxmunge-app-admin.service') not in setup.units
+    assert ('enable', 'boxmunge-app-admin.service') in setup.units
+
+
+def test_heal_skips_a_busy_project_with_a_note_and_still_succeeds(paths, setup, monkeypatch, capsys):
+    from contextlib import contextmanager
+    from boxmunge.commands import ui_app_keys
+    from boxmunge.fileutil import LockError
+    setup.command.ensure(paths, 'shop')
+    @contextmanager
+    def busy(project, _paths):
+        raise LockError(f"Another operation is in progress for '{project}'.")
+        yield
+    monkeypatch.setattr(ui_app_keys, 'project_lock', busy)
+    monkeypatch.setattr(ui_app_keys, 'AppKeys', lambda _: setup.keys)
+    ui_app_keys.heal(paths, 1048576)
+    assert 'Skipped shop: another operation holds its lock' in capsys.readouterr().out

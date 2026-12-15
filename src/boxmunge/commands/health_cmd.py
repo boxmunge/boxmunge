@@ -354,6 +354,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("operational-log", _in("operational_log", "check_operational_log", paths)),
         ("audit-log", _in("audit_log", "check_audit_log", paths)),
         ("jobs-runner", _in("jobs_runner", "check_jobs_runner", paths)),
+        ("app-admin", _in("app_admin", "check_app_admin", paths)),
         ("plugin-runner", _in("plugin_runner", "check_plugin_runner", paths)),
         ("plugin-scan", _in("plugin_scan", "check_plugin_scan", paths)),
         ("alerts", _in("alerts", "check_alerts", paths)),

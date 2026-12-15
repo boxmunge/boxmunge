@@ -86,7 +86,7 @@ def test_first_admin_deploy_and_redeploy(paths, provisioned, images, monkeypatch
         provisioned.remove("myapp")
     monkeypatch.setattr(app_keys_ensure, "os", SimpleNamespace(geteuid=lambda: 0, getgid=os.getgid))
     monkeypatch.setattr(app_keys_ensure, "AppKeys", lambda _: provisioned)
-    monkeypatch.setattr(app_keys_ensure, "systemctl", lambda *a: None)
+    monkeypatch.setattr(app_keys_ensure, "systemctl", lambda *a, **kw: None)
     monkeypatch.setattr(app_keys_client, "ensure", lambda paths, project, ids: app_keys_ensure.ensure(paths, project))
     literal_config = docker.compose_config
 

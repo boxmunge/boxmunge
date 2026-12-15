@@ -7,7 +7,7 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.app_keys import AppKeys
 from boxmunge.commands.argv import parse_args, usage_error
-from boxmunge.fileutil import project_lock
+from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lock_file import root_lock
 from boxmunge.manifest import load_manifest
 from boxmunge.paths import validate_project_name
@@ -87,10 +87,14 @@ def heal(paths, offset):
                 raise ValueError("Unknown file in config/app-keys. Inspect it over SSH before restoring app sockets.")
             project = filename[:-4]
             validate_project_name(project, paths=paths)
-            with project_lock(project, paths):
-                binding = keys.binding(project)
-                keys.signer(project)
-                keys._runtime(project, offset + binding["uid"], offset + binding["gid"])
+            try:
+                with project_lock(project, paths):
+                    binding = keys.binding(project)
+                    keys.signer(project)
+                    keys._runtime(project, offset + binding["uid"], offset + binding["gid"])
+            except LockError:
+                # A deploy or repair holds it and sets up this project's own key.
+                print(f"Skipped {project}: another operation holds its lock; it sets up its own app key.")
     except BaseException:
         outcome(audit, paths, "operator:supervisor", "ui.app_keys_heal", "failed", {})
         raise

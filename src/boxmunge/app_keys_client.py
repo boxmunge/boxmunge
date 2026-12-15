@@ -7,6 +7,15 @@ from boxmunge.paths import validate_project_name
 from boxmunge.release_target import DeployRefused
 
 
+def _pass_through(result):
+    """The helper's informational lines belong in the deploy's output."""
+    out = getattr(result, 'stdout', b'')
+    if isinstance(out, bytes):
+        out = out.decode('utf-8', errors='replace')
+    for line in (out or '').splitlines()[-10:]:
+        print(f'  {line}')
+
+
 def ensure(paths, project, ids):
     validate_project_name(project)
     if (ids is None or type(ids[0]) is not int or not 1 <= ids[0] < 65536
@@ -21,6 +30,7 @@ def ensure(paths, project, ids):
         result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
                                 check=False, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'})
         if result.returncode == 0:
+            _pass_through(result)
             return
         stderr = getattr(result, 'stderr', b'')
         if isinstance(stderr, bytes):

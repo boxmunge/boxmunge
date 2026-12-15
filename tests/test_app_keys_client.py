@@ -299,3 +299,21 @@ def test_unreadable_old_record_is_replaced_as_before(paths, monkeypatch):
     release_config.generate_release_config('shop', paths, manifest, 'deploy',
                                            {'web': ServiceUser('1000:1001', 'compose')}, ReleaseDigests({}, {}))
     assert read_users(paths, 'shop')['web'].user == '1000:1001'
+
+
+def test_helper_informational_lines_reach_the_deploy_output(paths, monkeypatch, capsys):
+    from boxmunge import app_keys_client as client
+    line = b'Admin socket is ready; the UI is not enabled yet (sudo boxmunge-server ui enable HOST).\n'
+    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=0, stdout=line, stderr=b''))
+    client.ensure(paths, 'shop', (1000, 1001))
+    assert 'Admin socket is ready; the UI is not enabled yet' in capsys.readouterr().out
+
+
+def test_systemctl_failure_in_a_deploy_does_not_say_plugin_install():
+    from boxmunge import plugin_host
+    import subprocess as sp
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(plugin_host.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=1, stdout='', stderr=''))
+        with pytest.raises(ValueError) as exc:
+            plugin_host.systemctl('enable', 'x.service', retry='redeploy')
+    assert 'then redeploy.' in str(exc.value) and 'plugin install' not in str(exc.value)

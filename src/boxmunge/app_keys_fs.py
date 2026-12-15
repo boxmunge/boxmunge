@@ -149,10 +149,11 @@ class KeyFiles:
     MAX_ENTRIES = 1000   # the app controls this directory, so the work is bounded
     AUDITED_NAMES = 20
 
-    def clear_runtime(self, params):
+    def clear_runtime(self, params, *, keep_uid):
         """Unlink non-directories beneath the pinned socket directory, without
         following links. `params` receives the first AUDITED_NAMES removed
-        names and the count of all of them."""
+        names and the count of all of them. Entries owned by `keep_uid` (the
+        new host uid: a live listener's) are left alone."""
         directory = self.keys.socket_dir(self.project)
         fd = self.dirs[directory]
         names = sorted(os.listdir(fd))
@@ -163,7 +164,7 @@ class KeyFiles:
         for name in names:
             try:
                 entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if not stat.S_ISDIR(entry.st_mode):
+                if not stat.S_ISDIR(entry.st_mode) and entry.st_uid != keep_uid:
                     os.unlink(name, dir_fd=fd)
                     params['removed_count'] += 1
                     if len(params['removed']) < self.AUDITED_NAMES:

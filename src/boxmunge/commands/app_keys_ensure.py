@@ -72,9 +72,11 @@ def ensure(paths, project):
                 keys._files = None
         if operation != 'noop':
             # The names are fixed platform units, independent of project input.
-            systemctl('enable', '--now', 'boxmunge-app-admin.service')
+            # Boot-time restore only: ensure has just done this project's work, and
+            # starting the unit now would run heal against the lock deploy holds.
+            systemctl('enable', 'boxmunge-app-admin.service', retry='redeploy')
             if configured(paths):
-                systemctl('enable', '--now', 'boxmunge-apid-worker.socket')
+                systemctl('enable', '--now', 'boxmunge-apid-worker.socket', retry='redeploy')
             else:
                 print('Admin socket is ready; the UI is not enabled yet '
                       '(sudo boxmunge-server ui enable ...).')
@@ -111,7 +113,8 @@ def _ensure(keys, project, ids, offset, files):
         try:
             files.prepare()
             keys._runtime(project, offset + ids[0], offset + ids[1])
-            files.clear_runtime(params)
+            if operation == 'uid-change':
+                files.clear_runtime(params, keep_uid=offset + ids[0])
             if operation == 'uid-change':
                 binding.update(uid=ids[0], gid=ids[1])
                 files.write(public / 'binding.json', (canonical(binding) + '\n').encode(),
