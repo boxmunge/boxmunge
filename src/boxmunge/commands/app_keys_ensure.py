@@ -111,7 +111,7 @@ def _ensure(keys, project, ids, offset, files):
         try:
             files.prepare()
             keys._runtime(project, offset + ids[0], offset + ids[1])
-            files.clear_runtime(params['removed'])
+            files.clear_runtime(params)
             if operation == 'uid-change':
                 binding.update(uid=ids[0], gid=ids[1])
                 files.write(public / 'binding.json', (canonical(binding) + '\n').encode(),

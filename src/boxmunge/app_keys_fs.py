@@ -146,15 +146,28 @@ class KeyFiles:
         exact_mode(fd, path, 0o700, owner=uid, group=gid)
         os.fsync(fd)
 
-    def clear_runtime(self, removed):
-        """Unlink non-directories beneath the pinned socket directory, without following links."""
-        fd = self.dirs[self.keys.socket_dir(self.project)]
-        for name in sorted(os.listdir(fd)):
+    MAX_ENTRIES = 1000   # the app controls this directory, so the work is bounded
+    AUDITED_NAMES = 20
+
+    def clear_runtime(self, params):
+        """Unlink non-directories beneath the pinned socket directory, without
+        following links. `params` receives the first AUDITED_NAMES removed
+        names and the count of all of them."""
+        directory = self.keys.socket_dir(self.project)
+        fd = self.dirs[directory]
+        names = sorted(os.listdir(fd))
+        if len(names) > self.MAX_ENTRIES:
+            raise ValueError(f'socket directory {directory} has {len(names)} entries; '
+                             'remove them and redeploy')
+        params['removed'], params['removed_count'] = [], 0
+        for name in names:
             try:
                 entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 if not stat.S_ISDIR(entry.st_mode):
                     os.unlink(name, dir_fd=fd)
-                    removed.append(name)
-            except FileNotFoundError:
-                continue  # The old listener may have removed its socket on exit.
+                    params['removed_count'] += 1
+                    if len(params['removed']) < self.AUDITED_NAMES:
+                        params['removed'].append(name)
+            except (FileNotFoundError, IsADirectoryError):
+                continue  # Gone already (the old listener exited), or became a directory since the stat.
         os.fsync(fd)

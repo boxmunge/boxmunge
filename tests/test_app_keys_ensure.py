@@ -372,3 +372,41 @@ def test_busy_exit_status(paths, setup, monkeypatch, capsys):
         setup.command.cmd_app_keys(['ensure', 'shop'])
     assert exc.value.code == 75
     assert 'an upgrade is running; retry the deploy' in capsys.readouterr().err
+
+
+def test_entry_that_becomes_a_directory_does_not_abort_repair(paths, setup, monkeypatch):
+    setup.command.ensure(paths, 'shop')
+    directory = setup.keys.socket_dir('shop')
+    (directory / 'racy').write_text('x')
+    directory.chmod(0o755)
+    real_unlink = os.unlink
+    def unlink(name, *, dir_fd=None):
+        if name == 'racy':
+            raise IsADirectoryError(name)
+        return real_unlink(name, dir_fd=dir_fd)
+    monkeypatch.setattr(os, 'unlink', unlink)
+    assert setup.command.ensure(paths, 'shop') == 'repair'
+    assert records(paths)[-1]['params']['removed_count'] == 0
+
+
+def test_repair_refuses_an_oversized_socket_directory_and_removes_nothing(paths, setup):
+    setup.command.ensure(paths, 'shop')
+    directory = setup.keys.socket_dir('shop')
+    for n in range(1001):
+        (directory / f'f{n}').write_text('x')
+    directory.chmod(0o755)
+    with pytest.raises(ValueError, match=r'socket directory .*shop has 1001 entries; remove them and redeploy'):
+        setup.command.ensure(paths, 'shop')
+    assert len(list(directory.iterdir())) == 1001
+
+
+def test_audit_names_are_capped_with_a_count(paths, setup):
+    setup.command.ensure(paths, 'shop')
+    directory = setup.keys.socket_dir('shop')
+    for n in range(50):
+        (directory / f'f{n:02}').write_text('x')
+    directory.chmod(0o755)
+    assert setup.command.ensure(paths, 'shop') == 'repair'
+    params = records(paths)[-1]['params']
+    assert params['removed_count'] == 50 and len(params['removed']) == 20
+    assert list(directory.iterdir()) == []
