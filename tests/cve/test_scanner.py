@@ -977,7 +977,7 @@ def test_a_missing_db_after_a_timed_out_download_says_to_retry_not_to_run_a_comm
     reason = scanner.refresh_db()
     assert reason == "the download timed out after 600s"
     with pytest.raises(scanner.ScannerError) as raised:
-        scanner.trivy_version_key(reason)
+        scanner.trivy_version_key(refresh_failure=reason)
     assert str(raised.value) == (
         "The vulnerability database has not been downloaded yet (the download timed out "
         "after 600s). Retry the deploy in a few minutes.")

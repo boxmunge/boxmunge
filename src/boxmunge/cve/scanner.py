@@ -282,7 +282,7 @@ def refresh_db(*, strict: bool = False) -> str | None:
     return None
 
 
-def trivy_version_key(refresh_failure: str | None = None) -> str:
+def trivy_version_key(*, refresh_failure: str | None = None) -> str:
     """Trivy and the vulnerability DB it scans with now, as
     "trivy <version>, DB <schema>:<built at>" (`trivy version`): a cached
     result is valid only for the same Trivy and DB (cve.scan_cache). Raises

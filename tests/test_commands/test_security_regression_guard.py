@@ -35,7 +35,7 @@ def box(tmp_path, monkeypatch) -> Box:
     b.paths.project_quarantine_state("demo").unlink()
     b.kev(KEV_CVE)
     b.db = "2:db-1"
-    monkeypatch.setattr(gate, "trivy_version_key", lambda: b.db)
+    monkeypatch.setattr(gate, "trivy_version_key", lambda **_kw: b.db)
     return b
 
 

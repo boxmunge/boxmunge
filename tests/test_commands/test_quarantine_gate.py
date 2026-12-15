@@ -486,8 +486,8 @@ def test_the_gate_hands_the_refresh_failure_to_the_db_check(monkeypatch) -> None
     from boxmunge.cve.scanner import ScannerError
     seen: list = []
 
-    def version_key(reason=None):
-        seen.append(reason)
+    def version_key(*, refresh_failure=None):
+        seen.append(refresh_failure)
         raise ScannerError("The vulnerability database has not been downloaded yet.")
 
     monkeypatch.setattr(quarantine_gate, "refresh_db", lambda: "the download timed out after 600s")

@@ -208,7 +208,7 @@ def test_the_deploy_guard_refuses_a_known_exploited_release(int_paths, capsys,
                                                             monkeypatch) -> None:
     p = f"bmqg{uuid.uuid4().hex[:8]}"
     _stub_scanner(monkeypatch)
-    monkeypatch.setattr(quarantine_gate, "trivy_version_key", lambda: "trivy test, DB test")
+    monkeypatch.setattr(quarantine_gate, "trivy_version_key", lambda **_kw: "trivy test, DB test")
     now = datetime.now(timezone.utc).isoformat()
     int_paths.kev_catalog.parent.mkdir(parents=True, exist_ok=True)
     int_paths.kev_catalog.write_text(json.dumps({
