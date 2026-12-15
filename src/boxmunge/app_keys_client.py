@@ -4,6 +4,7 @@ import os
 import subprocess
 
 from boxmunge.paths import validate_project_name
+from boxmunge.safe_text import line
 from boxmunge.release_target import DeployRefused
 
 
@@ -12,8 +13,8 @@ def _pass_through(result):
     out = getattr(result, 'stdout', b'')
     if isinstance(out, bytes):
         out = out.decode('utf-8', errors='replace')
-    for line in (out or '').splitlines()[-10:]:
-        print(f'  {line}')
+    for text in (out or '').splitlines()[-10:]:
+        print(f'  {line(text)}')
 
 
 def ensure(paths, project, ids):
@@ -35,7 +36,7 @@ def ensure(paths, project, ids):
         stderr = getattr(result, 'stderr', b'')
         if isinstance(stderr, bytes):
             stderr = stderr.decode('utf-8', errors='replace')
-        reason = ' '.join(stderr.splitlines()[-10:]).strip() or f'helper exited with status {result.returncode}'
+        reason = line(' '.join(stderr.splitlines()[-10:])) or f'helper exited with status {result.returncode}'
         if result.returncode == 75:
             # The repair command would wait on the same lock, so it is not offered.
             raise DeployRefused(['App admin key setup failed: an upgrade is running; '

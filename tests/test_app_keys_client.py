@@ -311,9 +311,22 @@ def test_helper_informational_lines_reach_the_deploy_output(paths, monkeypatch, 
 
 def test_systemctl_failure_in_a_deploy_does_not_say_plugin_install():
     from boxmunge import plugin_host
-    import subprocess as sp
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(plugin_host.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=1, stdout='', stderr=''))
         with pytest.raises(ValueError) as exc:
             plugin_host.systemctl('enable', 'x.service', retry='redeploy')
     assert 'then redeploy.' in str(exc.value) and 'plugin install' not in str(exc.value)
+
+
+def test_control_characters_never_reach_deploy_output(paths, monkeypatch, capsys):
+    from boxmunge import app_keys_client as client
+    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **kw: SimpleNamespace(
+        returncode=0, stdout=b'ready \x1b[31mred\x07 name\n', stderr=b''))
+    client.ensure(paths, 'shop', (1000, 1001))
+    out = capsys.readouterr().out
+    assert 'ready' in out and '\x1b' not in out and '\x07' not in out
+    monkeypatch.setattr(client.subprocess, 'run', lambda *a, **kw: SimpleNamespace(
+        returncode=1, stdout=b'', stderr=b'bad \x1b[2Jname\n'))
+    with pytest.raises(DeployRefused) as exc:
+        client.ensure(paths, 'shop', (1000, 1001))
+    assert '\x1b' not in exc.value.problems[0] and 'bad' in exc.value.problems[0]
