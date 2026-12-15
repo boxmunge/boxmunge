@@ -929,4 +929,63 @@ def test_every_trivy_run_starts_in_a_fixed_readable_directory(monkeypatch):
     for call in (scanner.trivy_version_key, lambda: scanner.scan_image("img@sha256:" + "a" * 64)):
         with pytest.raises(scanner.TrivyNotInstalledError):
             call()
-    assert seen == ["/", "/", "/"]
+    assert seen == ["/", "/", "/", "/"]   # refresh_db asks first whether a DB exists
+
+
+# ---------- the first download, and a DB that is still missing ----------
+
+def _trivy(monkeypatch, *, has_db: bool, download):
+    """A trivy whose `version` names a DB only if has_db; download runs for the refresh."""
+    from boxmunge.cve import scanner
+    seen: list[tuple] = []
+
+    def run(cmd, **kwargs):
+        seen.append((cmd[1], kwargs["timeout"]))
+        if cmd[1] == "version":
+            body = {"Version": "0.58.0"}
+            if has_db:
+                body["VulnerabilityDB"] = {"Version": 2, "UpdatedAt": "2026-12-15T00:00:00Z"}
+            return _make_completed(json.dumps(body))
+        return download()
+
+    monkeypatch.setattr(scanner.subprocess, "run", run)
+    return seen
+
+
+def test_the_first_download_gets_the_longer_timeout(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    seen = _trivy(monkeypatch, has_db=False, download=lambda: _make_completed(""))
+    assert scanner.refresh_db() is None
+    assert seen[-1] == ("image", scanner._FIRST_DB_DOWNLOAD_TIMEOUT)
+
+
+def test_a_box_with_a_db_keeps_the_short_timeout(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    seen = _trivy(monkeypatch, has_db=True, download=lambda: _make_completed(""))
+    scanner.refresh_db()
+    assert seen[-1] == ("image", scanner._DB_REFRESH_TIMEOUT)
+
+
+def test_a_missing_db_after_a_timed_out_download_says_to_retry_not_to_run_a_command(
+        monkeypatch) -> None:
+    from boxmunge.cve import scanner
+
+    def timeout():
+        raise subprocess.TimeoutExpired(cmd=["trivy"], timeout=600)
+
+    _trivy(monkeypatch, has_db=False, download=timeout)
+    reason = scanner.refresh_db()
+    assert reason == "the download timed out after 600s"
+    with pytest.raises(scanner.ScannerError) as raised:
+        scanner.trivy_version_key(reason)
+    assert str(raised.value) == (
+        "The vulnerability database has not been downloaded yet (the download timed out "
+        "after 600s). Retry the deploy in a few minutes.")
+    assert "download-db-only" not in str(raised.value)
+
+
+def test_a_missing_db_with_no_known_reason_still_reads_plainly(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _trivy(monkeypatch, has_db=False, download=lambda: _make_completed(""))
+    with pytest.raises(scanner.ScannerError, match=r"not been downloaded yet\. Retry"):
+        scanner.trivy_version_key()

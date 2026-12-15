@@ -107,7 +107,7 @@ def test_a_trivy_without_a_db_says_so(monkeypatch) -> None:
     from boxmunge.cve import scanner
     monkeypatch.setattr(scanner.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
         cmd, 0, json.dumps({"Version": "0.58.0"}), ""))
-    with pytest.raises(scanner.ScannerError, match="vulnerability DB"):
+    with pytest.raises(scanner.ScannerError, match="vulnerability database has not been downloaded"):
         scanner.trivy_version_key()
 
 

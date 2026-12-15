@@ -176,6 +176,9 @@ else
     echo "Existing installation detected — upgrading boxmunge package only."
 fi
 
+# Trivy's DB, fetched now (best-effort) so a first deploy or scan does not wait for it.
+bash "${SCRIPT_DIR}/bootstrap/trivy-db.sh"
+
 # ---------------------------------------------------------------------------
 # Install boxmunge Python package into isolated venv
 # ---------------------------------------------------------------------------

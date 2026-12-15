@@ -467,7 +467,7 @@ def _deploy_guard_off():
     versions = iter(range(1, 1 << 30))
     mp = pytest.MonkeyPatch()
     mp.setattr(security_regression_guard, "guard_release", lambda paths, target, manifest: None)
-    mp.setattr(quarantine_gate, "trivy_version_key", lambda: f"test-db-{next(versions)}")
+    mp.setattr(quarantine_gate, "trivy_version_key", lambda *_reason: f"test-db-{next(versions)}")
     yield real
     mp.undo()
 

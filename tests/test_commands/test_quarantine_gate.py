@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
+from types import SimpleNamespace
+
 import pytest
 
 from boxmunge.commands import quarantine_gate as gate
@@ -477,3 +479,19 @@ def test_lift_refuses_a_site_file_replaced_by_a_link(box, monkeypatch, tmp_path,
 
     assert (rc, published) == (1, [])
     assert "lifting the quarantine" in capsys.readouterr().err
+
+
+def test_the_gate_hands_the_refresh_failure_to_the_db_check(monkeypatch) -> None:
+    from boxmunge.commands import quarantine_gate
+    from boxmunge.cve.scanner import ScannerError
+    seen: list = []
+
+    def version_key(reason=None):
+        seen.append(reason)
+        raise ScannerError("The vulnerability database has not been downloaded yet.")
+
+    monkeypatch.setattr(quarantine_gate, "refresh_db", lambda: "the download timed out after 600s")
+    monkeypatch.setattr(quarantine_gate, "trivy_version_key", version_key)
+    with pytest.raises(ScannerError):
+        quarantine_gate.scan_release_images(None, SimpleNamespace(project="p"), None, {}, {}, None)
+    assert seen == ["the download timed out after 600s"]
