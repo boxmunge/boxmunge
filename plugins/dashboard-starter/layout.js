@@ -66,7 +66,7 @@ window.BM = (() => {
   const plugin = "dashboard";
   function grant(project, level) {
     return {title: `Needs ${level} on ${project}`,
-      line: `This plugin has no ${level} access to ${project}. Grant it as root over SSH, or add plugins: allow: {${plugin}: ${level}} to ${project}'s manifest.yml and redeploy.`,
+      line: `This plugin has no ${level} access to ${project}. Add plugins: allow: {${plugin}: ${level}} to ${project}'s manifest.yml and redeploy. For a box-wide grant, root can run:`,
       command: `sudo boxmunge-server plugin access add ${plugin} --project ${project} --level ${level}`};
   }
   const sensitive = {"security.project": project => ({title: `CVE findings for ${project} need a passkey`,
