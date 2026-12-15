@@ -288,6 +288,13 @@ no record: use `read_text_nofollow_or_none` for that, never `Path.exists()`, whi
 Most JSON state is read through `state.read_state`, which wraps the helper; its callers aren't
 listed.
 
+`app_keys_fs.KeyFiles.clear_runtime` lists the already-pinned socket directory by fd,
+stats entries with `follow_symlinks=False`, and unlinks only non-directories with `dir_fd`.
+It never recurses or reads an entry's contents; link targets and subdirectories stay intact.
+Only ensure's repair and UID-change operations call it, after re-owning the directory;
+the completed operation records removed names. `test_app_keys_ensure.py` exercises these
+boundaries, and `test_root_removal_inventory.py` records this descriptor-only removal site.
+
 Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_LIMIT_BYTES`
 (64 MiB) unless a row says otherwise.
 

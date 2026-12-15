@@ -74,6 +74,9 @@ def _install(paths, user="1000:1001"):
 @pytest.mark.decides_users
 @pytest.mark.parametrize("preexisting", [False, True])
 def test_first_admin_deploy_and_redeploy(paths, provisioned, images, monkeypatch, capsys, preexisting):
+    waited = []
+    monkeypatch.setattr('boxmunge.admin_startup.wait_running',
+                        lambda project, service: waited.append((project, service)))
     from boxmunge import docker
 
     monkeypatch.setattr("boxmunge.bundle.BUNDLE_SCRATCH", paths.root)
@@ -124,6 +127,7 @@ def test_first_admin_deploy_and_redeploy(paths, provisioned, images, monkeypatch
         assert run_deploy("myapp", paths, redeploy=True) == 0
         assert up.called
     assert read_users(paths, "myapp") == users
+    assert waited == [('myapp', 'web'), ('myapp', 'web')]
 
 
 @pytest.mark.decides_users

@@ -23,6 +23,7 @@ from boxmunge.plugin_store import require_stable_platform
 from boxmunge.run_as import RunAsError, read_users
 from boxmunge.state import StateError
 from boxmunge.userns.offset import required_offset, RemapError
+from boxmunge.ui_config import configured
 
 # Exit status for a lock held past the wait. The deploy's client waits 30 s for
 # this helper: the lock wait below (shared by both locks) is at most 15 s, which
@@ -72,7 +73,11 @@ def ensure(paths, project):
         if operation != 'noop':
             # The names are fixed platform units, independent of project input.
             systemctl('enable', '--now', 'boxmunge-app-admin.service')
-            systemctl('enable', '--now', 'boxmunge-apid-worker.socket')
+            if configured(paths):
+                systemctl('enable', '--now', 'boxmunge-apid-worker.socket')
+            else:
+                print('Admin socket is ready; the UI is not enabled yet '
+                      '(sudo boxmunge-server ui enable ...).')
         return operation
 
 
@@ -100,11 +105,13 @@ def _ensure(keys, project, ids, offset, files):
     if operation == 'create':
         keys.provision_unlocked(project, *ids, offset, actor='operator:deploy', params=params)
     else:
+        params['removed'] = []
         audit = AuditLog(keys.paths.audit_log, create=False)
         audit.append(audit_record('operator:deploy', 'ui.app_keys', 'accepted', params=params))
         try:
             files.prepare()
             keys._runtime(project, offset + ids[0], offset + ids[1])
+            files.clear_runtime(params['removed'])
             if operation == 'uid-change':
                 binding.update(uid=ids[0], gid=ids[1])
                 files.write(public / 'binding.json', (canonical(binding) + '\n').encode(),

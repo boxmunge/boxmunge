@@ -145,7 +145,7 @@ export async function listenAdmin(server, path = process.env.BOXMUNGE_ADMIN_SOCK
       const probe = createConnection(path);
       probe.setTimeout(1000, () => { probe.destroy(); reject(new Error("Existing admin socket did not answer. Stop its server before restarting.")); });
       probe.once("connect", () => { probe.destroy(); reject(new Error("An admin server is already listening. Stop it first.")); });
-      probe.once("error", (error) => { probe.destroy(); error.code === "ECONNREFUSED" ? resolve() : reject(error); });
+      probe.once("error", (error) => { probe.destroy(); ["ECONNREFUSED", "EACCES", "EPERM"].includes(error.code) ? resolve() : reject(error); });
     });
     unlinkSync(path);
   }

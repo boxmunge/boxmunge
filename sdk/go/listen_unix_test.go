@@ -5,14 +5,29 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func TestStaleProbeErrors(t *testing.T) {
+	for _, code := range []syscall.Errno{syscall.ECONNREFUSED, syscall.EACCES, syscall.EPERM, syscall.ETIMEDOUT, syscall.EIO} {
+		want := code == syscall.ECONNREFUSED || code == syscall.EACCES || code == syscall.EPERM
+		wrapped := fmt.Errorf("connect: %w", code)
+		if got := staleProbeError(wrapped); got != want {
+			t.Errorf("staleProbeError(%v)=%v, want %v", wrapped, got, want)
+		}
+	}
+	if staleProbeError(nil) {
+		t.Fatal("successful probe treated as stale")
+	}
+}
 
 func socketDirectory(t *testing.T) string {
 	t.Helper()

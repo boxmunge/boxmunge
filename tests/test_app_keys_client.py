@@ -69,7 +69,13 @@ def wrapper(tmp_path):
 @pytest.mark.parametrize('args', [[], ['ensure'], ['ensure', 'shop', '1000'], ['rotate', 'shop'],
                                    ['ensure', '-shop'], ['ensure', '../shop'], ['ensure', '/shop']])
 def test_wrapper_refuses_argv(wrapper, args):
-    assert subprocess.run([str(wrapper), *args], capture_output=True).returncode == 64
+    result = subprocess.run([str(wrapper), *args], capture_output=True, text=True)
+    assert result.returncode == 64
+    expected = ('boxmunge-app-keys: project name must be lowercase letters, digits and hyphens'
+                if len(args) == 2 and args[0] == 'ensure' else
+                'boxmunge-app-keys: use exactly: ensure <project>')
+    assert result.stderr == expected + '\n'
+    assert result.stdout == ''
 
 
 def test_wrapper_installed_refreshed_and_scrubs_environment(wrapper, tmp_path):

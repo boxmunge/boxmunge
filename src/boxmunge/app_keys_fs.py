@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pinned, no-follow directories and atomic files for app-key setup."""
+import errno
 import os
 import stat
 from contextlib import ExitStack
@@ -8,6 +9,16 @@ from pathlib import Path
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import descend, open_dir_beneath
 from boxmunge.plugin_host import exact_mode
+
+
+def _directory(path, opener, *args):
+    try:
+        return opener(*args)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTDIR, errno.ELOOP):
+            raise OSError(f'{path} is not a real directory owned by root; '
+                          'inspect it over SSH and remove what should not be there') from exc
+        raise
 
 
 class KeyFiles:
@@ -27,7 +38,7 @@ class KeyFiles:
         return fd
 
     def _top(self, root):
-        return open_dir_beneath(root.parent, [root.name])
+        return _directory(root, open_dir_beneath, root.parent, [root.name])
 
     def _open_directories(self, *, create):
         for root, parts, _ in self.specs:
@@ -44,7 +55,7 @@ class KeyFiles:
                     except FileExistsError:
                         pass
                 try:
-                    top = self._hold(descend(top, [part], here.parent))
+                    top = self._hold(_directory(here, descend, top, [part], here.parent))
                 except FileNotFoundError:
                     if create:
                         raise
@@ -133,4 +144,17 @@ class KeyFiles:
         path = self.keys.socket_dir(self.project)
         fd = self.dirs[path]
         exact_mode(fd, path, 0o700, owner=uid, group=gid)
+        os.fsync(fd)
+
+    def clear_runtime(self, removed):
+        """Unlink non-directories beneath the pinned socket directory, without following links."""
+        fd = self.dirs[self.keys.socket_dir(self.project)]
+        for name in sorted(os.listdir(fd)):
+            try:
+                entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISDIR(entry.st_mode):
+                    os.unlink(name, dir_fd=fd)
+                    removed.append(name)
+            except FileNotFoundError:
+                continue  # The old listener may have removed its socket on exit.
         os.fsync(fd)

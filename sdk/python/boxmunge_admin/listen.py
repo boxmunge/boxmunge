@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """One-line Unix socket listeners for existing ASGI and WSGI apps."""
+import errno
 import os
 import socket
 import socketserver
@@ -22,7 +23,9 @@ def socket_path(path=None):
         probe.settimeout(1)
         try:
             probe.connect(value)
-        except ConnectionRefusedError:
+        except OSError as exc:
+            if exc.errno not in (errno.ECONNREFUSED, errno.EACCES, errno.EPERM):
+                raise
             os.unlink(value)
         else:
             raise ValueError("An admin server is already listening. Stop it before restarting the app.")

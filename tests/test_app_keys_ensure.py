@@ -2,6 +2,7 @@
 """The deploy helper derives bounded identities and preserves signing keys."""
 import json
 import os
+import stat
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,7 @@ def setup(paths, monkeypatch):
     from boxmunge.commands import app_keys_ensure as command
     from boxmunge import app_keys_fs
     ready_box(paths, monkeypatch)
+    (paths.config / 'ui.json').write_text('{}')
     paths.audit_log.touch()
     add_project('shop', paths)
     paths.project_dir('shop').mkdir()
@@ -146,10 +148,87 @@ def test_unsafe_directory_refused_before_any_chown(paths, setup, tmp_path, monke
     else:
         where.write_text('not a directory')
     monkeypatch.setattr(os, 'chown', lambda *a, **kw: pytest.fail('path chown'))
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match='is not a real directory owned by root; inspect it over SSH and remove what should not be there') as exc:
         setup.command.ensure(paths, 'shop')
+    assert str(where) in str(exc.value)
     assert setup.chowns == []
     assert list(target.iterdir()) == []
+
+
+@pytest.mark.parametrize('operation', ['repair', 'uid-change'])
+@pytest.mark.parametrize('target_kind', ['file', 'directory'])
+def test_repair_clears_only_nondirectories_through_pinned_fd(paths, setup, tmp_path, monkeypatch, operation, target_kind):
+    setup.command.ensure(paths, 'shop')
+    directory = setup.keys.socket_dir('shop')
+    stale = directory / 'admin.sock'
+    # Model the old listener's inode without binding a sandbox socket.
+    stale.write_text('old listener')
+    real_stat = os.stat
+    def entry_stat(name, *, dir_fd=None, follow_symlinks=True):
+        entry = real_stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+        if name == 'admin.sock' and dir_fd is not None:
+            assert follow_symlinks is False
+            return SimpleNamespace(st_mode=stat.S_IFSOCK | 0o600, st_uid=1049576, st_gid=1049577)
+        return entry
+    monkeypatch.setattr(os, 'stat', entry_stat)
+    target = tmp_path / 'target'
+    if target_kind == 'directory':
+        target.mkdir()
+        (target / 'keep').write_text('keep')
+    else:
+        target.write_text('keep')
+    (directory / 'link').symlink_to(target)
+    (directory / 'leftover').write_text('old entry')
+    (directory / 'subdir').mkdir()
+    (directory / 'subdir' / 'keep').write_text('keep')
+    if operation == 'repair':
+        directory.chmod(0o755)
+    else:
+        write_users(paths, 'shop', {'web': ServiceUser('2000:2001', 'compose')})
+    real_unlink = os.unlink
+    removed = []
+    def unlink(name, *, dir_fd=None):
+        if name in ('admin.sock', 'leftover', 'link'):
+            assert dir_fd is not None
+            assert os.fstat(dir_fd).st_ino == directory.stat().st_ino
+            assert os.fstat(dir_fd).st_uid == 1048576 + (2000 if operation == 'uid-change' else 1000)
+            removed.append(name)
+        return real_unlink(name, dir_fd=dir_fd)
+    monkeypatch.setattr(os, 'unlink', unlink)
+    assert setup.command.ensure(paths, 'shop') == operation
+    assert sorted(removed) == ['admin.sock', 'leftover', 'link']
+    assert sorted(p.name for p in directory.iterdir()) == ['subdir']
+    assert (target / 'keep' if target_kind == 'directory' else target).read_text() == 'keep'
+    assert (directory / 'subdir' / 'keep').read_text() == 'keep'
+    assert records(paths)[-1]['params']['removed'] == ['admin.sock', 'leftover', 'link']
+
+
+def test_create_and_noop_leave_socket_entries(paths, setup):
+    directory = setup.keys.socket_dir('shop')
+    directory.mkdir(parents=True)
+    stale = directory / 'admin.sock'
+    stale.write_text('keep')
+    assert setup.command.ensure(paths, 'shop') == 'create'
+    assert stale.read_text() == 'keep'
+    assert setup.command.ensure(paths, 'shop') == 'noop'
+    assert stale.read_text() == 'keep'
+
+
+@pytest.mark.parametrize('configured', [False, True])
+def test_enable_units_only_for_configured_ui(paths, setup, capsys, configured):
+    if not configured:
+        (paths.config / 'ui.json').unlink()
+    assert setup.command.ensure(paths, 'shop') == 'create'
+    expected = [('enable', '--now', 'boxmunge-app-admin.service')]
+    if configured:
+        expected.append(('enable', '--now', 'boxmunge-apid-worker.socket'))
+    assert setup.units == expected
+    assert capsys.readouterr().out == ('' if configured else
+        'Admin socket is ready; the UI is not enabled yet (sudo boxmunge-server ui enable ...).\n')
+    setup.units.clear()
+    assert setup.command.ensure(paths, 'shop') == 'noop'
+    assert setup.units == []
+    assert capsys.readouterr().out == ''
 
 
 def test_helper_does_not_retake_project_lock(paths, setup, monkeypatch):

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import base64
+import errno
 import json
 import subprocess
 import sys
@@ -13,6 +14,74 @@ from boxmunge_admin import SQLiteReplay, VerificationError, verify_request  # no
 from boxmunge.app_envelope import message  # noqa: E402
 
 VECTORS = json.loads(Path("sdk/vectors.json").read_text())
+
+
+@pytest.mark.parametrize('error', [errno.ECONNREFUSED, errno.EACCES, errno.EPERM,
+                                  errno.ETIMEDOUT, errno.EIO])
+def test_python_stale_socket_probe_errors(monkeypatch, error):
+    import stat
+    from types import SimpleNamespace
+    from boxmunge_admin import listen
+    removed = []
+    monkeypatch.setattr(listen.os, 'lstat', lambda _: SimpleNamespace(st_mode=stat.S_IFSOCK))
+    monkeypatch.setattr(listen.os, 'unlink', removed.append)
+    class Probe:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def settimeout(self, seconds):
+            assert seconds == 1
+        def connect(self, path):
+            raise OSError(error, 'probe failed')
+    monkeypatch.setattr(listen.socket, 'socket', lambda *a: Probe())
+    if error in (errno.ECONNREFUSED, errno.EACCES, errno.EPERM):
+        assert listen.socket_path('/private/admin.sock') == '/private/admin.sock'
+        assert removed == ['/private/admin.sock']
+    else:
+        with pytest.raises(OSError) as exc:
+            listen.socket_path('/private/admin.sock')
+        assert exc.value.errno == error
+        assert removed == []
+
+
+def test_node_stale_socket_probe_errors():
+    code = '''import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import {EventEmitter} from "node:events";
+import {syncBuiltinESMExports} from "node:module";
+let code, removed = [], listening = false;
+fs.lstatSync = () => ({isSocket: () => true});
+fs.unlinkSync = path => removed.push(path);
+fs.chmodSync = () => {};
+net.createConnection = () => {
+  const probe = new EventEmitter();
+  probe.setTimeout = () => {};
+  probe.destroy = () => {};
+  queueMicrotask(() => probe.emit("error", Object.assign(new Error(code), {code})));
+  return probe;
+};
+syncBuiltinESMExports();
+const {listenAdmin} = await import("./sdk/node/boxmunge-admin.mjs");
+for (code of ["ECONNREFUSED", "EACCES", "EPERM", "ETIMEDOUT", "EIO"]) {
+  removed = []; listening = false;
+  const server = new EventEmitter();
+  server.listen = (path, ready) => {listening = true; ready();};
+  if (["ECONNREFUSED", "EACCES", "EPERM"].includes(code)) {
+    await listenAdmin(server, "/private/admin.sock");
+    assert.deepEqual(removed, ["/private/admin.sock"]);
+    assert.equal(listening, true);
+  } else {
+    await assert.rejects(listenAdmin(server, "/private/admin.sock"), {code});
+    assert.deepEqual(removed, []);
+    assert.equal(listening, false);
+  }
+}
+'''
+    result = subprocess.run(['node', '--input-type=module', '-e', code],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("vector", VECTORS["cases"], ids=lambda v: v["name"])

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from boxmunge.consent_snapshot_client import update as update_consent_snapshot
+from boxmunge.admin_startup import warn_unstable_admin
 from boxmunge.plugin_name_reuse import print_project_name_reuse_notices
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.commands import deploy_handover, deploy_storage
@@ -364,6 +365,7 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
             keep_quarantined(paths, project_name)
         return rc
 
+    warn_unstable_admin(project_name, manifest)
     log_operation("deploy", f"Deploy completed ref={actual_ref}", paths,
                   project=project_name, detail={"ref": actual_ref})
     print(f"{project_name}: deployed successfully (ref: {actual_ref})")
