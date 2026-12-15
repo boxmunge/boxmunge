@@ -27,8 +27,10 @@ def ensure(paths, project, ids):
             stderr = stderr.decode('utf-8', errors='replace')
         reason = ' '.join(stderr.splitlines()[-10:]).strip() or f'helper exited with status {result.returncode}'
         if result.returncode == 75:
-            reason = 'an upgrade is running; retry the deploy. Nothing was changed'
-        elif result.returncode == 127 or ('boxmunge-app-keys' in reason and
+            # The repair command would wait on the same lock, so it is not offered.
+            raise DeployRefused(['App admin key setup failed: an upgrade is running; '
+                                 'retry the deploy. Nothing was changed.'])
+        if result.returncode == 127 or ('boxmunge-app-keys' in reason and
                                         any(word in reason for word in ('not found', 'No such file'))):
             reason = 'the helper is missing; re-run the upgrade (install.sh may not have finished)'
     except FileNotFoundError:

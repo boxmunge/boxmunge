@@ -19,6 +19,7 @@ from, just before the start, which does not build.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -146,17 +147,32 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
         raise DeployRefused([str(e)]) from e
 
 
-def _restore_record(paths, project: str, previous: dict | None) -> None:
-    """Put the users record back as it was (None: there was none)."""
+_UNREADABLE = object()
+
+
+def _restore_record(paths, project: str, previous, failure: BaseException) -> None:
+    """Put the users record back as it was (None: there was none). A record
+    that could not be read before is left as the new, valid one. A failed
+    restore is added to the refusal being raised, never replacing it."""
+    if previous is _UNREADABLE:
+        return
     from boxmunge.fileutil import durable_unlink
     from boxmunge.run_as import write_users
-    if previous is not None:
-        write_users(paths, project, previous)
-        return
     try:
-        durable_unlink(paths.project_users_record(project))
-    except FileNotFoundError:
-        pass
+        if previous is not None:
+            write_users(paths, project, previous)
+        else:
+            try:
+                durable_unlink(paths.project_users_record(project))
+            except FileNotFoundError:
+                pass
+    except OSError as exc:
+        note = f"and the previous users record could not be restored: {exc}"
+        if isinstance(failure, DeployRefused):
+            failure.problems[-1] = f"{failure.problems[-1]} {note}"
+            failure.args = ("\n".join(f"- {p}" for p in failure.problems),)
+        else:
+            print(f"  WARNING: {note}", file=sys.stderr)
 
 
 def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
@@ -177,30 +193,34 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
     if paused and not awaiting_deploy(project_name, paths):
         raise ValueError(f"{project_name} is paused and its pause was not handed to a "
                          f"deploy (resume --no-start); nothing may prepare a release")
-    # The record is live state, not part of an abandonable transaction: a
-    # refused ensure restores it so the running release's records still agree.
+    # The record is live state, not part of an abandonable transaction: if
+    # anything after it fails, the running release's records must still agree.
+    # A record deploy could not read is simply replaced, as it always was.
     from boxmunge.run_as import read_users
-    previous = (read_users(paths, project_name)
-                if os.path.lexists(paths.project_users_record(project_name)) else None)
-    deploy_images.record_release_users(paths, production_target(paths, project_name),
-                                       manifest, users, component=component)
-    if "admin" in manifest:
-        from boxmunge.admin_manifest import contract
-        from boxmunge.app_keys_client import ensure
-        owner = users.get(contract(manifest)["service"])
-        try:
+    try:
+        previous = (read_users(paths, project_name)
+                    if os.path.lexists(paths.project_users_record(project_name)) else None)
+    except RunAsError:
+        previous = _UNREADABLE
+    try:
+        deploy_images.record_release_users(paths, production_target(paths, project_name),
+                                           manifest, users, component=component)
+        if "admin" in manifest:
+            from boxmunge.admin_manifest import contract
+            from boxmunge.app_keys_client import ensure
+            owner = users.get(contract(manifest)["service"])
             ensure(paths, project_name, owner.owner_ids() if owner else None)
-        except DeployRefused:
-            _restore_record(paths, project_name, previous)
-            raise
-    if paused:
-        print("  Caddy config: the maintenance page stays until the containers start.")
-    else:
-        print("  Generating Caddy config...")
-        prepare_caddy_config(paths, manifest)
-    print("  Generating compose overlay...")
-    prepare_compose_override(paths, manifest, component=component, users=users,
-                             installing=True, **digests.overlay())
+        if paused:
+            print("  Caddy config: the maintenance page stays until the containers start.")
+        else:
+            print("  Generating Caddy config...")
+            prepare_caddy_config(paths, manifest)
+        print("  Generating compose overlay...")
+        prepare_compose_override(paths, manifest, component=component, users=users,
+                                 installing=True, **digests.overlay())
+    except BaseException as failure:
+        _restore_record(paths, project_name, previous, failure)
+        raise
 
 
 def promote_candidates(paths: BoxPaths, project_name: str) -> None:

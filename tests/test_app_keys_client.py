@@ -209,7 +209,7 @@ def test_busy_status_maps_to_retry_message(paths, monkeypatch):
     monkeypatch.setattr(client.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=75, stderr=b''))
     with pytest.raises(DeployRefused) as exc:
         client.ensure(paths, 'shop', (1000, 1001))
-    assert 'an upgrade is running; retry the deploy. Nothing was changed.' in exc.value.problems[0]
+    assert exc.value.problems == ['App admin key setup failed: an upgrade is running; retry the deploy. Nothing was changed.']
 
 
 def test_refused_ensure_restores_the_users_record(paths, monkeypatch):
@@ -231,3 +231,65 @@ def test_refused_ensure_restores_the_users_record(paths, monkeypatch):
             release_config.generate_release_config('shop', paths, manifest, 'deploy',
                                                    {'web': ServiceUser('1000:1001', 'compose')}, ReleaseDigests({}, {}))
         assert (read_users(paths, 'shop') == before) if before else not record.exists()
+
+
+def _config(paths, monkeypatch, ensure_ok=True):
+    from boxmunge.commands import release_config
+    from boxmunge import app_keys_client
+    monkeypatch.setattr(app_keys_client, 'ensure', lambda *a: None)
+    monkeypatch.setattr(release_config, 'prepare_caddy_config', lambda *a: None)
+    return release_config
+
+
+@pytest.mark.parametrize('where', ['prepare_caddy_config', 'prepare_compose_override'])
+@pytest.mark.parametrize('error', [OSError('disk full'), KeyboardInterrupt()])
+def test_failure_after_ensure_restores_the_users_record(paths, monkeypatch, where, error):
+    from boxmunge.run_as import read_users, write_users
+    from boxmunge.supply_chain.release_digests import ReleaseDigests
+    release_config = _config(paths, monkeypatch)
+    monkeypatch.setattr(release_config, 'prepare_compose_override', lambda *a, **kw: None)
+    def boom(*a, **kw):
+        raise error
+    monkeypatch.setattr(release_config, where, boom)
+    paths.project_users_record('shop').parent.mkdir(parents=True, exist_ok=True)
+    before = {'web': ServiceUser('900:900', 'compose')}
+    write_users(paths, 'shop', before)
+    manifest = {'project': 'shop', 'services': {'web': {}}, 'admin': {'service': 'web'}}
+    with pytest.raises(type(error)):
+        release_config.generate_release_config('shop', paths, manifest, 'deploy',
+                                               {'web': ServiceUser('1000:1001', 'compose')}, ReleaseDigests({}, {}))
+    assert read_users(paths, 'shop') == before
+
+
+def test_restore_failure_is_added_to_the_refusal(paths, monkeypatch):
+    from boxmunge import app_keys_client
+    from boxmunge.commands import release_config
+    from boxmunge.run_as import write_users
+    from boxmunge.supply_chain.release_digests import ReleaseDigests
+    paths.project_users_record('shop').parent.mkdir(parents=True, exist_ok=True)
+    write_users(paths, 'shop', {'web': ServiceUser('900:900', 'compose')})
+    def refuse(*a):
+        raise DeployRefused(['helper failed'])
+    def cannot(*a, **kw):
+        raise OSError('read-only file system')
+    monkeypatch.setattr(app_keys_client, 'ensure', refuse)
+    monkeypatch.setattr('boxmunge.run_as.write_users', cannot)
+    manifest = {'project': 'shop', 'services': {'web': {}}, 'admin': {'service': 'web'}}
+    with pytest.raises(DeployRefused) as exc:
+        release_config.generate_release_config('shop', paths, manifest, 'deploy',
+                                               {'web': ServiceUser('1000:1001', 'compose')}, ReleaseDigests({}, {}))
+    assert exc.value.problems == ['helper failed and the previous users record could not be restored: read-only file system']
+
+
+def test_unreadable_old_record_is_replaced_as_before(paths, monkeypatch):
+    from boxmunge.run_as import read_users
+    from boxmunge.supply_chain.release_digests import ReleaseDigests
+    release_config = _config(paths, monkeypatch)
+    monkeypatch.setattr(release_config, 'prepare_compose_override', lambda *a, **kw: None)
+    record = paths.project_users_record('shop')
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text('{not json')
+    manifest = {'project': 'shop', 'services': {'web': {}}, 'admin': {'service': 'web'}}
+    release_config.generate_release_config('shop', paths, manifest, 'deploy',
+                                           {'web': ServiceUser('1000:1001', 'compose')}, ReleaseDigests({}, {}))
+    assert read_users(paths, 'shop')['web'].user == '1000:1001'
