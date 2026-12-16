@@ -21,7 +21,10 @@ fetch_for() {
     # The account's own default cache, named outright so a TRIVY_CACHE_DIR or
     # XDG_CACHE_HOME in this environment cannot send the DB elsewhere.
     cache="${home}/.cache/trivy"
-    [[ -f "${cache}/db/trivy.db" ]] && return 0
+    if [[ -f "${cache}/db/trivy.db" ]]; then
+        echo "  Trivy DB present for ${user}; skipping download"
+        return 0
+    fi
     echo "  Fetching Trivy's vulnerability DB for ${user} (best-effort, up to ${DB_SECONDS}s)"
     if out="$(cd / && runuser -u "${user}" -- env HOME="${home}" \
             timeout "${DB_SECONDS}" trivy image --cache-dir "${cache}" --download-db-only 2>&1)"; then

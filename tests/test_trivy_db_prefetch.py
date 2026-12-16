@@ -49,7 +49,9 @@ def test_fetches_for_deploy_and_root_when_no_db_exists(tmp_path) -> None:
 
 def test_an_account_that_has_a_db_is_left_alone(tmp_path) -> None:
     proc, log = _run(tmp_path, have_db={"deploy", "root"})
-    assert proc.returncode == 0 and log == [] and proc.stdout == ""
+    assert proc.returncode == 0 and log == []
+    assert "Trivy DB present for deploy; skipping download" in proc.stdout
+    assert "Trivy DB present for root; skipping download" in proc.stdout
 
 
 def test_a_failed_fetch_says_so_and_still_exits_zero(tmp_path) -> None:
