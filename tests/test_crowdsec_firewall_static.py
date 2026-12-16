@@ -227,7 +227,43 @@ def test_install_checks_both_hooks_then_that_a_ban_reaches_the_set() -> None:
     probe = _function(FIREWALL, "ban_reaches_set")
     assert "PROBE_IP=192.0.2.1\n" in FIREWALL                  # TEST-NET-1
     assert 'nft get element ip crowdsec crowdsec-blacklists "{ ${PROBE_IP} }"' in probe
-    assert probe.index("decisions add") < probe.index("decisions delete")
+    assert probe.index("add_probe_ban") < probe.index("decisions delete")
+
+
+def _probe(tmp_path: Path, replies: list[tuple[int, str]], seconds: int = 30) -> subprocess.CompletedProcess:
+    """add_probe_ban against a cscli that answers with replies in turn (the last repeats)."""
+    (tmp_path / "n").write_text("0")
+    cases = "\n".join(f'{i}) echo "{msg}" >&2; return {rc};;' for i, (rc, msg) in enumerate(replies))
+    body = (f"PROBE_IP=192.0.2.1\nMACHINE_AUTH_SECONDS={seconds}\nn={tmp_path}/n\n"
+            "sleep() { SECONDS=$((SECONDS + $1)); }\n"
+            f"cscli() {{ local i=$(<$n); echo $((i+1)) > $n; case $(( i > {len(replies) - 1} ? {len(replies) - 1} : i )) in\n"
+            f"{cases}\nesac; }}\n" + _function(FIREWALL, "add_probe_ban") + "add_probe_ban")
+    return _bash(body)
+
+
+AUTH = "API error: incorrect Username or Password"
+
+
+def test_a_machine_login_refusal_is_retried_until_it_clears(tmp_path) -> None:
+    result = _probe(tmp_path, [(1, AUTH), (1, AUTH), (0, "")])
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "n").read_text().strip() == "3"
+    assert "waiting up to 30s" in result.stdout
+
+
+def test_a_machine_login_refusal_that_persists_fails_after_the_bound(tmp_path) -> None:
+    result = _probe(tmp_path, [(1, AUTH)], seconds=10)
+    assert result.returncode == 1
+    assert (tmp_path / "n").read_text().strip() == "6"          # 0, 2, ... 10 seconds
+    assert "still refused its machine login after 10s" in result.stderr
+    assert AUTH in result.stderr
+
+
+def test_any_other_cscli_error_is_not_retried(tmp_path) -> None:
+    result = _probe(tmp_path, [(1, "connection refused"), (0, "")])
+    assert result.returncode == 1
+    assert (tmp_path / "n").read_text().strip() == "1"
+    assert "connection refused" in result.stderr
 
 
 # --- sshd-session --------------------------------------------------------------------
