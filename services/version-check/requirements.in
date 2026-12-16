@@ -5,5 +5,5 @@
 # install below 3.13: pip-compile drops what pyopenssl needs only there
 # (typing-extensions). Moving the image off 3.13 means compiling on that Python.
 flask==3.1.*
-gunicorn==26.*
+gunicorn==27.*
 webauthn==3.0.*
