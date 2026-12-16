@@ -989,3 +989,53 @@ def test_a_missing_db_with_no_known_reason_still_reads_plainly(monkeypatch) -> N
     _trivy(monkeypatch, has_db=False, download=lambda: _make_completed(""))
     with pytest.raises(scanner.ScannerError, match=r"not been downloaded yet\. Retry"):
         scanner.trivy_version_key()
+
+
+# ---------- the reason a failed refresh gives ----------
+
+_TRIVY_LOG = "\n".join(f"2026-12-15T22:00:0{i}Z\tINFO\tstep {i}" for i in range(6)) + (
+    "\n2026-12-15T22:00:09Z\tFATAL\tinit error: DB error: failed to download vulnerability DB\x1b[31m: "
+    + "x" * 300)
+
+
+def _failing_download(monkeypatch, *, has_db: bool):
+    def fail():
+        raise subprocess.CalledProcessError(1, ["trivy"], stderr=_TRIVY_LOG)
+
+    _trivy(monkeypatch, has_db=has_db, download=fail)
+
+
+def test_the_reason_is_the_last_error_line_clean_and_capped(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _failing_download(monkeypatch, has_db=False)
+    reason = scanner.refresh_db()
+    assert reason.startswith("the download failed (exit 1): 2026-12-15T22:00:09Z")
+    assert "\n" not in reason and "\x1b" not in reason and "step 3" not in reason
+    assert len(reason) <= len("the download failed (exit 1): ") + 200
+    assert reason.endswith("...")
+
+
+def test_no_existing_db_means_no_continuing_with_existing_db_warning(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _failing_download(monkeypatch, has_db=False)
+    h, records = _captured_records()
+    logging.getLogger("boxmunge").addHandler(h)
+    try:
+        scanner.refresh_db()
+    finally:
+        logging.getLogger("boxmunge").removeHandler(h)
+    assert [r for r in records if r.levelno >= logging.WARNING] == []
+
+
+def test_with_a_db_the_warning_stays_and_is_short(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _failing_download(monkeypatch, has_db=True)
+    h, records = _captured_records()
+    logging.getLogger("boxmunge").addHandler(h)
+    try:
+        scanner.refresh_db()
+    finally:
+        logging.getLogger("boxmunge").removeHandler(h)
+    warned = [r for r in records if r.levelno == logging.WARNING]
+    assert len(warned) == 1 and "continuing with existing DB" in warned[0].getMessage()
+    assert "step 3" not in warned[0].getMessage()

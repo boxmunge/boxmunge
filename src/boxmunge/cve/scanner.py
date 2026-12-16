@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
+from boxmunge import safe_text
 from boxmunge.cve.scanner_cvss import (
     AttackVector,
     _parse_attack_vector,
@@ -41,6 +42,7 @@ _DB_REFRESH_TIMEOUT = 120
 # first one waits so long.
 _FIRST_DB_DOWNLOAD_TIMEOUT = 600
 _DB_PROBE_TIMEOUT = 30
+_REASON_LIMIT = 200
 _TRIVY_INSTALL_URL = (
     "https://aquasecurity.github.io/trivy/latest/getting-started/installation/"
 )
@@ -251,7 +253,11 @@ def refresh_db(*, strict: bool = False) -> str | None:
     failure gave (trivy_version_key names it if there is still no DB).
     """
     cmd = ["trivy", "image", "--download-db-only"]
-    timeout = _FIRST_DB_DOWNLOAD_TIMEOUT if _db_missing() else _DB_REFRESH_TIMEOUT
+    missing = _db_missing()
+    timeout = _FIRST_DB_DOWNLOAD_TIMEOUT if missing else _DB_REFRESH_TIMEOUT
+    # With no DB the refusal trivy_version_key raises says it all; "continuing
+    # with existing DB" would be untrue, so that warning drops to DEBUG.
+    warn = logging.DEBUG if missing else logging.WARNING
     try:
         subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=TRIVY_CWD,
                        timeout=timeout)
@@ -263,8 +269,8 @@ def refresh_db(*, strict: bool = False) -> str | None:
     except subprocess.TimeoutExpired as e:
         if strict:
             raise ScannerError(f"Trivy DB refresh timed out after {timeout}s") from e
-        _LOGGER.warning(
-            "trivy DB refresh timed out after %ds — continuing with existing DB",
+        _LOGGER.log(
+            warn, "trivy DB refresh timed out after %ds — continuing with existing DB",
             timeout,
             extra=_extra(detail={"timeout_s": timeout}),
         )
@@ -273,12 +279,15 @@ def refresh_db(*, strict: bool = False) -> str | None:
         stderr = (e.stderr or "").strip()
         if strict:
             raise ScannerError(f"Trivy DB refresh failed (exit {e.returncode}): {stderr}") from e
-        _LOGGER.warning(
-            "trivy DB refresh failed (exit %d): %s — continuing with existing DB",
-            e.returncode, stderr,
+        # Trivy's log is many lines; its last one names the error. The whole
+        # of it stays in the log's detail.
+        last = safe_text.line(stderr.splitlines()[-1] if stderr else "", _REASON_LIMIT)
+        _LOGGER.log(
+            warn, "trivy DB refresh failed (exit %d): %s — continuing with existing DB",
+            e.returncode, last,
             extra=_extra(detail={"exit_code": e.returncode, "stderr": stderr}),
         )
-        return f"the download failed (exit {e.returncode}): {stderr}"
+        return f"the download failed (exit {e.returncode}){': ' + last if last else ''}"
     return None
 
 
