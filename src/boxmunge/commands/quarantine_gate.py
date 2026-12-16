@@ -198,8 +198,7 @@ def scan_release_images(
     scanned before with the same Trivy and DB is not scanned again
     (cve.scan_cache). Raises ScannerError, StateError or OSError too."""
     project = target.project
-    refresh_db()
-    trivy = trivy_version_key()
+    trivy = trivy_version_key(refresh_failure=refresh_db())
     supps = load_all_suppressions(paths, project)
     profile = _profile(target, meta)
     targets: list[ScanTarget] = []

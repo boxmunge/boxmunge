@@ -35,6 +35,12 @@ TRIVY_CWD = "/"
 _LOGGER = logging.getLogger("boxmunge")
 _DEFAULT_TIMEOUT = 300
 _DB_REFRESH_TIMEOUT = 120
+# A box that has never downloaded the DB fetches all of it (some hundreds of
+# MB, from a registry that can be slow from a small VPS): 120s failed a fresh
+# install's first deploy. Ten minutes bounds a stuck download, and only that
+# first one waits so long.
+_FIRST_DB_DOWNLOAD_TIMEOUT = 600
+_DB_PROBE_TIMEOUT = 30
 _TRIVY_INSTALL_URL = (
     "https://aquasecurity.github.io/trivy/latest/getting-started/installation/"
 )
@@ -221,31 +227,48 @@ class TrivyNotInstalledError(ScannerError):
     """Trivy CLI not on PATH."""
 
 
-def refresh_db(*, strict: bool = False) -> None:
+def _db_missing() -> bool:
+    """Whether `trivy version` says no vulnerability DB has been downloaded.
+    False when it cannot tell: the caller then keeps the short timeout, and
+    trivy_version_key raises if the DB is really missing."""
+    try:
+        completed = subprocess.run(["trivy", "version", "--format", "json"], capture_output=True,
+                                   text=True, check=True, cwd=TRIVY_CWD, timeout=_DB_PROBE_TIMEOUT)
+        return "VulnerabilityDB" not in json.loads(completed.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return False
+
+
+def refresh_db(*, strict: bool = False) -> str | None:
     """Download the latest Trivy vulnerability DB. Best-effort.
 
     A failed refresh is logged at WARNING and swallowed: a stale DB still
     permits a scan, and we'd rather scan with old data than skip the scan
     entirely. The operator sees the warning in the boxmunge log if it
     becomes a recurring problem. With strict=True a failure raises instead,
-    so admission can require a successful refresh.
+    so admission can require a successful refresh. A box with no DB yet gets
+    the longer first-download timeout. Returns None, or the reason a swallowed
+    failure gave (trivy_version_key names it if there is still no DB).
     """
     cmd = ["trivy", "image", "--download-db-only"]
+    timeout = _FIRST_DB_DOWNLOAD_TIMEOUT if _db_missing() else _DB_REFRESH_TIMEOUT
     try:
         subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=TRIVY_CWD,
-                       timeout=_DB_REFRESH_TIMEOUT)
+                       timeout=timeout)
     except FileNotFoundError as e:
         if strict:
             raise TrivyNotInstalledError(_TRIVY_NOT_FOUND_MSG) from e
         _LOGGER.warning("trivy DB refresh skipped: %s", _TRIVY_NOT_FOUND_MSG, extra=_extra())
+        return _TRIVY_NOT_FOUND_MSG
     except subprocess.TimeoutExpired as e:
         if strict:
-            raise ScannerError(f"Trivy DB refresh timed out after {_DB_REFRESH_TIMEOUT}s") from e
+            raise ScannerError(f"Trivy DB refresh timed out after {timeout}s") from e
         _LOGGER.warning(
             "trivy DB refresh timed out after %ds — continuing with existing DB",
-            _DB_REFRESH_TIMEOUT,
-            extra=_extra(detail={"timeout_s": _DB_REFRESH_TIMEOUT}),
+            timeout,
+            extra=_extra(detail={"timeout_s": timeout}),
         )
+        return f"the download timed out after {timeout}s"
     except subprocess.CalledProcessError as e:
         stderr = (e.stderr or "").strip()
         if strict:
@@ -255,14 +278,17 @@ def refresh_db(*, strict: bool = False) -> None:
             e.returncode, stderr,
             extra=_extra(detail={"exit_code": e.returncode, "stderr": stderr}),
         )
+        return f"the download failed (exit {e.returncode}): {stderr}"
+    return None
 
 
-def trivy_version_key() -> str:
+def trivy_version_key(*, refresh_failure: str | None = None) -> str:
     """Trivy and the vulnerability DB it scans with now, as
     "trivy <version>, DB <schema>:<built at>" (`trivy version`): a cached
     result is valid only for the same Trivy and DB (cve.scan_cache). Raises
     TrivyNotInstalledError, or ScannerError when Trivy fails or does not name
-    itself or its DB (none downloaded yet)."""
+    itself or its DB (none downloaded yet: the message says so, with
+    refresh_failure, refresh_db's reason, when there is one)."""
     cmd = ["trivy", "version", "--format", "json"]
     try:
         completed = subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=TRIVY_CWD,
@@ -279,8 +305,11 @@ def trivy_version_key() -> str:
         trivy, db = payload["Version"], payload["VulnerabilityDB"]
         schema, built = db["Version"], db["UpdatedAt"]
     except (json.JSONDecodeError, KeyError, TypeError) as e:
-        raise ScannerError(f"`trivy version` does not name its vulnerability DB ({e!r}); "
-                           f"run `trivy image --download-db-only`") from e
+        if isinstance(e, KeyError) and e.args == ("VulnerabilityDB",):
+            why = f" ({refresh_failure})" if refresh_failure else ""
+            raise ScannerError(f"The vulnerability database has not been downloaded yet{why}. "
+                               f"Retry the deploy in a few minutes.") from e
+        raise ScannerError(f"`trivy version` does not name its vulnerability DB ({e!r})") from e
     if not isinstance(built, str) or not built or not isinstance(trivy, str) or not trivy:
         raise ScannerError(f"`trivy version` gives no version or DB build time: {payload!r}")
     return f"trivy {trivy}, DB {schema}:{built}"
