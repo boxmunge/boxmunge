@@ -4,9 +4,11 @@
   "when": "after",
   "kind": "fact",
   "title": "Deploy sets up app admin keys automatically",
-  "change": "Production deploys with admin: now create app keys and the private socket directory from the admin service's recorded numeric non-root user. The manual provisioning step is gone. Redeploys repair socket ownership and mode or update changed UID/GID bindings while preserving the signing key and project identity. Partial setups refuse and require explicit repair. The root ui app-keys provision, rotate, remove and heal commands remain for repair and rare maintenance. The upgrade installs the privileged helper and its restricted deploy sudoers rule. Projects choosing the same UID share a host UID but never a mounted directory.",
-  "verify": "Deploy a project declaring admin: on a remapped box outside upgrade probation. It should mount its private socket and public verification files without a manual provisioning command. A setup failure stops before switching and prints its repair command.",
-  "files": ["manifest.yml"],
+  "change": "Production deploys with admin: now create app keys and the private socket directory from the admin service's recorded numeric non-root user. The manual provisioning step is gone. Redeploys repair socket ownership and mode or update changed UID/GID bindings while preserving the signing key and project identity. Partial setups refuse and require explicit repair. The root ui app-keys provision, rotate, remove and heal commands remain for repair and rare maintenance. The upgrade installs the privileged helper and its restricted deploy sudoers rule. Projects choosing the same UID share a host UID but never a mounted directory. Staging and scratch deploys do not mount the admin service, so they get no app keys.",
+  "verify": "Deploy a project declaring admin: on a remapped box. It should mount its private socket and public verification files without a manual provisioning command. A setup failure stops before switching and prints its repair command.",
+  "files": [
+    "manifest.yml"
+  ],
   "superseded_by": null,
   "refs": []
 }
