@@ -69,7 +69,8 @@ def check_security_profiles(paths: BoxPaths) -> HealthCheck:
             continue
         try:
             manifest = load_manifest(manifest_path)
-        except ManifestError:
+        except ManifestError as e:  # a newer boxmunge's manifest included: named, never skipped
+            damaged.append(f"{project_dir.name}: {e}")
             continue
 
         project_name = manifest.get("project", project_dir.name)
