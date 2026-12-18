@@ -232,6 +232,8 @@ class Invoker:
                                    self._result_schema_of, proc=self._proc)
             if name == "appearance.set" and self._authorization is None:
                 raise ActionError(ErrorCode.UNAVAILABLE, "Appearance changes need an installed UI and its login session.")
+            if name == "walls.list" and self._authorization is None:
+                raise ActionError(ErrorCode.UNAVAILABLE, "Status screen listing needs an installed UI and its login session.")
             if self._authorization is None or principal.kind is not PrincipalKind.PLUGIN:
                 _check_approval(action, principal, approval)
             # Project validation can read the registry or manifest. Authorize first.

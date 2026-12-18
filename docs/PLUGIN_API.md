@@ -1188,7 +1188,29 @@ plugin loses that project permission.
   id for one status screen, or `"all"` for all on the caller's host. This leaves
   owner sessions and status screen support enabled.
 
-Status screens appear with `kind: "wall"` in the passkey-gated Sessions view.
+A UI-role dashboard lists its own status screens with `walls.list`, a low-risk
+read that needs a fresh login `session_proof` and no passkey. Like the actions
+above it does not need the root security flag; a plugin without the UI role is
+refused. Call it as `POST /v1/actions/walls.list` with
+`{"params": {}, "session_proof": "<fresh gate proof>"}`. It returns:
+
+```json
+{"walls": [{"id": "<64 hex>", "label": "Office TV", "layout": "office",
+            "project": null, "created": 1765000000, "expires": 1767592000,
+            "last_seen": 1765003200}],
+ "support": "on"}
+```
+
+Only live screens bound to the caller's own registration host are listed,
+oldest first; other plugins' screens never appear. Ended, expired, idle and
+passkey-removed screens are dropped rather than listed as ended. `id` is the
+value `walls.extend` and `walls.end` take. Times are Unix seconds; `last_seen`
+is rounded down to the minute. `support` is `on`, `denied` (root switched
+status screens off for this plugin, so no screens remain) or `unset` (no screen
+created yet). The listing never includes pairing codes, screen cookies or their
+hashes, or passkey identifiers.
+
+Status screens also appear with `kind: "wall"` in the passkey-gated Sessions view.
 Extend and End refuse ids belonging to another plugin host, both when approval
 is requested and when the approved action executes. Root's
 `sudo boxmunge-server plugin wall <plugin> off` denies future creation and ends
