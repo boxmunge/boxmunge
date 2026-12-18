@@ -57,6 +57,7 @@ IMAGES = frozenset({
 # Strings shaped like an image reference that are not one to pull: images
 # the tests build or tag themselves, compose and Docker syntax, user:group.
 NOT_IMAGES = frozenset({
+    "src:url", "font-family:ScreenCustom", "background-image:url",  # CSS fragments in the status screen page test
     "boxmunge.invalid/plugin:qualification-",  # unique locally built starter images
     "boxmunge.invalid/gate:qualification-",  # unique locally built gate image
     "fixture:backups",  # a backup_remote value in shim_hop.sh, not an image
