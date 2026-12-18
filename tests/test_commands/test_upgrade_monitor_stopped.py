@@ -42,7 +42,7 @@ def test_restart_leaves_monitor_stopped_project_stopped(paths) -> None:
     with patch("boxmunge.compose_guard.compose_up") as up:
         restart = restart_projects(paths, refused=())
     assert [c.kwargs["project_name"] for c in up.call_args_list] == ["live"]
-    assert restart == Restart(succeeded=["live"], monitor_stopped=["stopped"])
+    assert restart == Restart(succeeded=["live"], monitor_stopped=["stopped"], changes_unknown=["live"])
     assert is_monitor_stopped("stopped", paths)
 
 

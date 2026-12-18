@@ -412,3 +412,24 @@ cmd_repair_deps() {
     bm_log info upgrade "dependencies repaired" "{\"version\": \"$version\", \"slot\": \"$ACTIVE_SLOT\"}"
     log "Installed every hash-pinned dependency of $version into the live slot $ACTIVE_SLOT"
 }
+
+# Refuse source registrations while the active release can still explain them.
+# 0.13.0's reader rejects them before its dry run can name the plugin.
+source_plugins_guard_target() {
+    [[ "${1%%[-+]*}" == 0.13.0 ]] || return 0
+    semver_lt "$1" "$(installed_version)" || return 0
+    local reason
+    reason="$(BM_ROOT="$BOXMUNGE_ROOT" BM_TARGET="$1" "$(active_venv)/bin/python" - <<'PYPLUGIN' 2>&1
+import os
+from pathlib import Path
+from boxmunge.paths import BoxPaths
+from boxmunge.plugin_downgrade import source_plugin_refusal
+from boxmunge.safe_text import line
+try:
+    print(source_plugin_refusal(BoxPaths(root=Path(os.environ['BM_ROOT'])), os.environ['BM_TARGET']))
+except Exception as exc:
+    raise SystemExit(line(f'Cannot check source plugins before downgrading: {exc}'))
+PYPLUGIN
+)" || die "$reason. No downgrade was started and no blocklist entry was made. Inspect plugin registrations as supervisor before retrying."
+    [[ -z "$reason" ]] || die "$reason"
+}

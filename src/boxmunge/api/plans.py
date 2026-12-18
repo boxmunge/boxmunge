@@ -135,6 +135,10 @@ def revalidate(name: str, params: dict[str, Any], paths: BoxPaths,
                           "The approved target cannot be resolved now. Nothing was run. "
                           "Inspect the project and request a new approval.") from exc
     if canonical(current) != canonical(plan):
+        log_error("api-plans", f"{name} revalidation refused (stale_approval): "
+                  "project state or the approved target changed. Nothing was run. "
+                  "Inspect the project and request a new approval.",
+                  paths, project=params.get("project"))
         raise ActionError(ErrorCode.STALE_APPROVAL,
                           "Project state or the approved target changed. Nothing was run. "
                           "Inspect the project and request a new approval.")
