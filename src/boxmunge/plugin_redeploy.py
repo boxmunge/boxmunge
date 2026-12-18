@@ -222,8 +222,18 @@ class Runner(Swap):
                         expected = entry['release'].get('selector', {}).get('sha256', entry['release']['commit_or_sha256'])
                         if revision != expected:
                             raise ValueError('Recorded bundle sha256 differs; pass --bundle explicitly to select this content.')
-                artifact = build_source(self.paths, name, spec,
-                    before_build=check_prepared, lock_during_build=False)
+                try:
+                    artifact = build_source(self.paths, name, spec,
+                        before_build=check_prepared, lock_during_build=False)
+                except ValueError as exc:
+                    # Manifest identity validation can refuse before check_prepared.
+                    if str(exc) in (
+                        'Plugin source manifest name differs from the installed plugin name.',
+                        'Plugin name differs from its project. Ask its publisher to fix the release manifest.',
+                        'plugin.role must be ui, assistant or service.',
+                    ):
+                        identity_refusal = True
+                    raise
                 self._identity(artifact, entry, spec, name)
                 revision = artifact.commit_or_sha256
                 self.event(request, uid, 'built', revision=revision)

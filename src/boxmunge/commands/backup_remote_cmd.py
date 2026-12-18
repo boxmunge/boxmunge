@@ -81,6 +81,10 @@ def _read_key(parsed) -> str:
     elif parsed.has("--key-stdin"):
         text = sys.stdin.read()
     else:
+        if sys.stdin is None or not sys.stdin.isatty():
+            raise Refused("no key was given, and stdin is not a terminal to ask for it. "
+                          "Nothing was changed. Give the key with --key-file FILE or "
+                          f"--key-stdin (see: help {COMMAND})")
         text = ask_secret(COMMAND, "Application key (secret)", retry=RETRY)
         if text is None:
             raise Refused("no key was given")
