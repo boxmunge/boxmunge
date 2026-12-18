@@ -9,7 +9,8 @@ class Element {
   querySelector(selector){return this.all().find(child=>selector[0]==='.'?child.className?.split(' ').includes(selector.slice(1)):child.tagName===selector.toUpperCase()) || null;}
   all(){return this.children.flatMap(child=>[child,...child.all()]);}
 }
-const events=[],context={document:{createElement:tag=>new Element(tag)},URLSearchParams,Intl,Date,console,CustomEvent:class{constructor(type){this.type=type;}},dispatchEvent:event=>events.push(event.type)};context.window=context;
+const observers=[],timers=new Map();let timerId=0;
+const events=[],context={MutationObserver:class{constructor(callback){this.callback=callback;observers.push(this);}observe(){}},setInterval:callback=>{timers.set(++timerId,callback);return timerId;},clearInterval:id=>timers.delete(id),document:{createElement:tag=>new Element(tag)},URLSearchParams,Intl,Date,console,CustomEvent:class{constructor(type){this.type=type;}},dispatchEvent:event=>events.push(event.type)};context.window=context;
 vm.createContext(context);for(const name of ['layout.js',...fs.readdirSync('plugins/dashboard-starter/panels').map(name=>'panels/'+name)])vm.runInContext(fs.readFileSync('plugins/dashboard-starter/'+name,'utf8'),context);
 const BM=context.BM;
 const catalog={actions:[{name:'project.get',project_tiers:{shop:'observe'}},{name:'project.pause',project_tiers:{shop:'manage'},risk:'low',summary:'Pause shop'},{name:'app.action',project_tiers:{shop:'manage'},risk:'high'}]};
@@ -25,8 +26,19 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
   assert.equal(shipped.panels.some(panel=>panel.source?.box==='security.project'),false);
  }
  let grid=new Element('section');await BM.renderLayout(record([panel('not-installed')]),grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/Unknown panel type/);
- grid=new Element('section');let calls=0;context.fetch=async()=>{calls++;throw Error('must not fetch outside grant');};await BM.renderLayout(record([panel('table',{box:'project.get',project:'other'})]),grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/outside this plugin's grant/);assert.equal(calls,0);
+ grid=new Element('section');let calls=0;context.fetch=async()=>{calls++;throw Error('must not fetch outside grant');};await BM.renderLayout(record([panel('table',{box:'project.get',project:'other'})]),grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/Project other is not allowed for this plugin/);assert.equal(calls,0);
  grid=new Element('section');await BM.renderLayout(record([{...panel('stat'),show:'value',format:'number'}]),grid,ctx);assert.equal(grid.children[0].dataset.state,undefined);assert.match(grid.textContent,/<script>alert\(1\)<\/script>/);assert.equal(grid.all().some(node=>node.tagName==='SCRIPT'),false);assert.match(grid.textContent,/42/);assert.ok(grid.querySelector('.bm-stat__value').dataset.protected!==undefined);
+ for(const data of [{checks:[{name:'x'.repeat(20000)}]},[1,2]]) {
+  const stat=new Element('div');BM.types.get('stat').render(stat,data,panel('stat'),{node:BM.node,protectedText:BM.protectedText});
+  assert.equal(stat.querySelector('.bm-stat__value'),null);assert.match(stat.textContent,/Choose a value field/);assert.ok(stat.textContent.length<250);
+ }
+ const fresh=grid.children[0];
+ assert.ok(fresh.dataset.updatedAt,'Successful panels remember when data was read');
+ const status=fresh.querySelector('.bm-panel__freshness');assert.ok(status);assert.equal(status.hidden,true);assert.equal(status.attributes.role,'status');
+ fresh.dataset.updatedAt=String(Date.now()-180000);fresh.dataset.state='stale';observers.forEach(observer=>observer.callback());
+ assert.equal(status.hidden,false);assert.match(status.textContent,/Stale.*Updated 3 min ago/);assert.ok(status.dataset.protected!==undefined);
+ fresh.dataset.updatedAt=String(Date.now()-240000);for(const callback of timers.values())callback();assert.match(status.textContent,/Updated 4 min ago/);
+ delete fresh.dataset.state;observers.forEach(observer=>observer.callback());assert.equal(status.hidden,true);assert.equal(timers.size,0);
  const original={...panel('action'),source:undefined,action:'project.pause',params:{project:'@scope',literal:'@scope'},ext:{marker:'@scope'},title:'@scope'};
  const resolved=BM.resolve(original,ctx).panel;assert.equal(resolved.params.project,'shop');assert.equal(resolved.params.literal,'@scope');assert.equal(resolved.ext.marker,'@scope');assert.equal(resolved.title,'@scope');assert.equal(original.params.project,'@scope');assert.equal(resolved.ext,original.ext);
  grid=new Element('section');await BM.renderLayout(record([original]),grid,ctx);assert.equal(grid.children[0].dataset.state,undefined);const button=grid.querySelector('button');assert.equal(button.dataset.risk,'session');assert.ok(button.dataset.protected!==undefined);assert.ok(grid.querySelector('.bm-btn__risk').dataset.protected!==undefined);assert.ok(grid.querySelector('pre').dataset.protected!==undefined);
@@ -44,7 +56,7 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  assert.equal(saved.params.project,'@scope');
  grid=new Element('section');await BM.renderLayout(record([{...panel('table'),format:'bytes'}]),grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/does not support format/);
  const overview=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/overview.json'));let apps=[];context.appPanels=async name=>{apps.push(name);};grid=new Element('section');await BM.renderLayout({document:overview},grid,ctx);assert.equal(grid.children.length,overview.panels.length);assert.equal(grid.all().filter(node=>node.dataset.state==='broken').length,0);assert.deepEqual(apps,['shop']);assert.ok(grid.all().some(node=>node.textContent==='shop'&&node.dataset.protected!==undefined));
- grid=new Element('section');await BM.renderLayout({override:true,error:'Invalid override: fix overview.json'},grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/Invalid override/);
+ grid=new Element('section');await BM.renderLayout({override:true,error:'Invalid override: fix overview.json'},grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/layout file is damaged.*Revert/);
  let release;context.fetch=()=>new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true,data:{health:'new result'}}), text: async () => JSON.stringify(({ok:true,data:{health:'new result'}}))});});
  grid=new Element('section');const previous=new Element('p');previous.textContent='previous complete panel';grid.append(previous);const pending=BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,ctx);assert.equal(grid.children[0].dataset.state,'loading');assert.equal(grid.inert,false);release();await pending;assert.equal(grid.inert,false);assert.match(grid.textContent,/new result/);assert.equal(grid.textContent.includes('previous complete panel'),false);
  let current=true;grid=new Element('section');grid.append(previous);const stale=BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,{...ctx,current:()=>current});current=false;release();await stale;assert.equal(grid.children[0].dataset.state,'loading');

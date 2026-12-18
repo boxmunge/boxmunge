@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read-only layout files. Invalid overrides remain visible and are never rewritten."""
+import errno
 import json
 import math
 import os
@@ -45,7 +46,18 @@ def _metadata(value, depth=0):
         raise ValueError("Layout metadata must be JSON data.")
 
 
-def validate_layout(layout):
+def overlap_reasons(layout):
+    reasons = []
+    for index, panel in enumerate(layout['panels']):
+        a = panel['at']
+        for other in layout['panels'][index + 1:]:
+            b = other['at']
+            if a['x'] < b['x'] + b['w'] and a['x'] + a['w'] > b['x'] and a['y'] < b['y'] + b['h'] and a['y'] + a['h'] > b['y']:
+                reasons.append(f"Panels {panel['title']} ('{panel['id']}') and {other['title']} ('{other['id']}') overlap. Edit layout to move or Remove one of them.")
+    return reasons
+
+
+def validate_layout(layout, *, allow_overlap=False):
     _object(layout, ("format", "id", "title", "grid", "panels"), ("scope", "ext"))
     if layout["format"] != "boxmunge.layout/1" or "scope" in layout and layout["scope"] != "project":
         raise ValueError("Choose boxmunge.layout/1 and an optional project scope.")
@@ -113,6 +125,8 @@ def validate_layout(layout):
     if "ext" in layout and not isinstance(layout["ext"], dict):
         raise ValueError("Layout ext must be an object.")
     _metadata(layout)
+    if not allow_overlap and (reasons := overlap_reasons(layout)):
+        raise ValueError(' '.join(reasons))
     return layout
 
 
@@ -120,8 +134,10 @@ def _read(directory, name):
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "r") as stream:
         st = os.fstat(stream.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 256 * 1024:
-            raise ValueError("Layout must be a plain file, with one link, at most 256 KiB.")
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise ValueError("Layout must be a plain file with one link.")
+        if st.st_size > 256 * 1024:
+            raise ValueError("Layout exceeds 256 KiB.")
         def pairs(items):
             result = {}
             for key, value in items:
@@ -152,12 +168,23 @@ def load_layouts(assets, overrides=Path("/data/layouts")):
                 record = {"id": identifier, "override": override, "document": None, "error": None}
                 try:
                     _text(identifier, IDENTIFIER)
-                    document = validate_layout(_read(directory, name))
+                    document = validate_layout(_read(directory, name), allow_overlap=True)
                     if document["id"] != identifier:
                         raise ValueError("Layout id must match its filename.")
                     record["document"] = document
+                    if warnings := overlap_reasons(document):
+                        record['warnings'] = warnings
                 except (OSError, ValueError, UnicodeError, RecursionError) as exc:
-                    record["error"] = f"Cannot load {name}: {exc} Fix this layout file and refresh."
+                    if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
+                        record["error"] = "This layout is a symbolic link. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout."
+                    elif isinstance(exc, OSError):
+                        record["error"] = "This layout file cannot be read safely. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout."
+                    elif str(exc) == "Layout must be a plain file with one link.":
+                        record["error"] = "This layout must be a plain file with one link. Download is unavailable. Ask the box owner to replace it, or use Delete for a local layout or Revert to restore the shipped layout."
+                    elif str(exc) == "Layout exceeds 256 KiB.":
+                        record["error"] = "This layout exceeds 256 KiB. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout."
+                    else:
+                        record["error"] = "This layout file is damaged. Download it to keep a copy, then Delete a local layout or Revert to restore the shipped layout."
                 records[identifier] = record
         finally:
             os.close(directory)

@@ -274,7 +274,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status: int, body: bytes, content_type: str, *, headers=None) -> None:
         if getattr(self.server, "fixture_controls", False) and content_type.startswith("text/html"):
-            body = body.replace(b"<body>", b'<body><aside id="test-mode-banner" role="status">TEST MODE \xc2\xb7 Test operator \xc2\xb7 Local app actions may change dev data</aside>', 1)
+            banner = b'<aside id="test-mode-banner" class="bm-banner" role="status" data-protected><span class="bm-banner__title">TEST MODE</span><span class="bm-banner__line">Test operator \xc2\xb7 Local app actions may change dev data</span></aside>'
+            root = re.search(br'<div\b[^>]*\bid="dashboard"[^>]*>', body)
+            body = (body[:root.end()] + banner + body[root.end():] if root else
+                    body.replace(b"<body>", b"<body>" + banner, 1))
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -348,6 +351,13 @@ class Handler(BaseHTTPRequestHandler):
             parsed = urlsplit(self.path)
             if self._local_session("GET"):
                 return
+            if not getattr(self.server, "production", False):
+                if __package__:
+                    from plugins.dev_preview import preview_route
+                else:
+                    from dev_preview import preview_route
+                if preview_route(self):
+                    return
             if theme_route(self, UnixConnection, UpstreamError):
                 return
             if layout_route(self, "GET"):
@@ -384,8 +394,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._relay("GET", "/v1" + self.path.removeprefix("/api"), lane="read")
                 return
             if parsed.path == "/api/ui":
-                if not fixture and not getattr(self.server, "production", False):
-                    raise ValueError("This preview is observe-only. Enable --dev-controls on apid and --controls on the preview to try synthetic app actions.")
                 status, document = self._request_api("GET", "/v1/ui", lane="read")
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 if fixture and gate_origin and document.get("ok") and document["data"].get("fixture") is True:

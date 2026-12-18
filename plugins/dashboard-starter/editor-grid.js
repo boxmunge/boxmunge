@@ -15,6 +15,14 @@ BM.editorGrid = (() => {
     }
     return null;
   }
+  function rowShift(tracks, gap, start, pixels) {
+    const fallback = tracks.at(-1) || 160, lines = [0];
+    for (let i = 0; i < 320; i++) lines.push(lines.at(-1) + (tracks[i] || fallback) + gap);
+    const origin = lines[start], target = origin + pixels;
+    let nearest = 0;
+    for (let i = 1; i < lines.length; i++) if (Math.abs(lines[i] - target) < Math.abs(lines[nearest] - target)) nearest = i;
+    return nearest - start;
+  }
   function attach(element, spec, editor) {
     const S = BM.editorStrings, node = BM.node;
     const handle = node("button", S.moveGlyph, "bm-handle"), resize = node("button", S.resizeGlyph, "bm-resize");
@@ -22,6 +30,8 @@ BM.editorGrid = (() => {
     for (const [control, label] of [[handle, S.move], [resize, S.resize]]) {
       control.type = "button"; control.setAttribute("aria-label", `${label}: ${spec.title}`); control.title = S.keys;
     }
+    const body = element.querySelector(".bm-panel__body");
+    if (body) body.inert = true;
     element.append(handle, resize);
     element.addEventListener("focusin", () => editor.select(spec.id));
     element.addEventListener("keydown", event => {
@@ -42,12 +52,12 @@ BM.editorGrid = (() => {
         gesture = {id: event.pointerId, x: event.clientX, y: event.clientY,
           at: {...editor.draft.panels.find(panel => panel.id === spec.id).at},
           cellX: (editor.grid.getBoundingClientRect().width + gapX) / editor.draft.grid.columns,
-          cellY: parseFloat(style.gridAutoRows) + gapY};
+          tracks: (style.gridTemplateRows || style.gridAutoRows).split(/\s+/).filter(value => /^\d+(?:\.\d+)?px$/.test(value)).map(parseFloat), gapY};
         control.setPointerCapture(event.pointerId); editor.dragging = true;
       });
       control.addEventListener("pointermove", event => {
         if (!gesture || event.pointerId !== gesture.id || !editor.editing) return;
-        const at = {...gesture.at}, dx = Math.round((event.clientX - gesture.x) / gesture.cellX), dy = Math.round((event.clientY - gesture.y) / gesture.cellY);
+        const at = {...gesture.at}, dx = Math.round((event.clientX - gesture.x) / gesture.cellX), dy = rowShift(gesture.tracks, gesture.gapY, sizing ? gesture.at.y + gesture.at.h : gesture.at.y, event.clientY - gesture.y);
         if (sizing) { at.w = clamp(at.w + dx, 1, editor.draft.grid.columns - at.x); at.h += dy; }
         else { at.x += dx; at.y += dy; }
         editor.position(spec.id, at, sizing);
@@ -60,5 +70,5 @@ BM.editorGrid = (() => {
       for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) control.addEventListener(name, end);
     }
   }
-  return {place, empty, attach};
+  return {place, empty, attach, overlap};
 })();

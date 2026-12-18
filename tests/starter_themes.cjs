@@ -3,18 +3,21 @@
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
 const tick=()=>new Promise(setImmediate);
 async function scenario({broken=false,failed=null,theme='custom-theme',catalogFailure=false}={}){
- const nodes=new Map(),links=[],calls=[];
- function get(id){if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',hidden:false,textContent:'',listeners:new Map(),children:[],append(value){this.children.push(value);},addEventListener(n,fn){this.listeners.set(n,fn);},focus(){}});return nodes.get(id);}
+ const nodes=new Map(),links=[],calls=[],errors=[];
+ function get(id){if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',hidden:false,textContent:'',listeners:new Map(),children:[],append(value){this.children.push(value);},addEventListener(n,fn){this.listeners.set(n,fn);},focus(){},querySelector(){return get("save-button");},setAttribute(){},closest(){return null;}});return nodes.get(id);}
  const head={append(link){links.push(link);queueMicrotask(()=>{if(link.href.endsWith('/'+failed))link.onerror();else link.onload();});}};
- const context={BM:{body:async r=>r.json()},document:{getElementById:get,head,createElement:tag=>({dataset:{},addEventListener(){},remove(){this.removed=true;}})},
+ const context={BM:{body:async r=>r.json(),retryRead:async read=>read()},document:{getElementById:get,head,createElement:tag=>({dataset:{},addEventListener(){},remove(){this.removed=true;}})},
   localStorage:{getItem(){},setItem(){}},setTimeout,clearTimeout,
   fetch:async(path,options={})=>{calls.push([path,options]);if(catalogFailure&&path==='/api/themes')return{ok:false,json:async()=>({error:{message:'catalog unavailable'}})};if(path==='/themes.json')return{ok:true,json:async()=>({themes:['graphite','fathom','sodium','phosphor']})};return{ok:true,json:async()=>({ok:true,data:path==='/api/themes'?{themes:[{id:'graphite',name:'Graphite',builtin:true},{id:'custom-theme',name:'Custom theme',builtin:false,...broken?{error:'damaged'}:{}}]}:options.method==='POST'?JSON.parse(options.body):{theme,mode:'dark'}})};}};
+ context.window=context;context.console={...console,error:error=>errors.push(error)};
+ vm.runInNewContext(fs.readFileSync('plugins/dashboard-starter/layout.js','utf8'),context);
+ Object.assign(context.BM,{body:async r=>r.json(),retryRead:async read=>read()});
  for(const script of ['appearance-strings.js','appearance.js']){
   const file='plugins/dashboard-starter/'+script;
   if(fs.existsSync(file))vm.runInNewContext(fs.readFileSync(file,'utf8'),context);
  }
  await tick();await tick();
- return{get,links,calls};
+ return{get,links,calls,errors};
 }
 (async()=>{
  for(const options of [{broken:true},{failed:'tokens.css'},{failed:'fonts.css'},{failed:'theme.css'}]){
@@ -26,16 +29,16 @@ async function scenario({broken=false,failed=null,theme='custom-theme',catalogFa
   get('welcome-dismiss').listeners.get('click')();assert.equal(get('theme-fallback').hidden,false);
  }
  for(const theme of ['graphite','custom-theme']){
-  const {get}=await scenario({theme,catalogFailure:true});
+  const {get,errors}=await scenario({theme,catalogFailure:true});
   const message="Couldn't load the theme list; showing built-in themes only. Run `sudo boxmunge-server health` for the reason.";
   assert.equal(get('theme-fallback').hidden,false);
-  assert.equal(get('theme-fallback').textContent,message);
-  get('welcome-dismiss').listeners.get('click')();
+  assert.ok(get('theme-fallback').textContent.startsWith(message));assert.match(get('theme-fallback').textContent,/catalog unavailable/);
+  assert.equal(errors.length,1);get('welcome-dismiss').listeners.get('click')();
   assert.equal(get('theme-fallback').hidden,false);
   get('theme').value='fathom';get('theme').listeners.get('change')();await tick();
   assert.equal(get('dashboard').dataset.theme,'fathom');
   assert.equal(get('theme-fallback').hidden,false);
-  assert.equal(get('theme-fallback').textContent,message);
+  assert.ok(get('theme-fallback').textContent.startsWith(message));assert.match(get('theme-fallback').textContent,/catalog unavailable/);
  }
  const {get,links,calls}=await scenario();
  assert.ok(calls.some(([path])=>path==='/api/themes'));

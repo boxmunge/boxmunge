@@ -51,12 +51,14 @@ class StoreError(Exception):
 
 
 def _invalid(exc):
-    return StoreError(422, 'Invalid layout.', reasons=[str(exc)])
+    reason = ('The saved layout file is damaged. Download it, then Delete a local layout or Revert to restore the shipped layout.'
+              if isinstance(exc, (json.JSONDecodeError, UnicodeError, RecursionError)) else str(exc))
+    return StoreError(422, 'This layout cannot be saved. Fix the listed problems and try again.', reasons=[reason])
 
 
 def _identifier(value):
     if not isinstance(value, str) or not IDENTIFIER.fullmatch(value):
-        raise StoreError(400, 'Invalid layout id.')
+        raise StoreError(400, 'Choose a layout name using a lowercase letter, then lowercase letters, digits, underscores or hyphens; at most 63 characters.')
     return value
 
 
@@ -160,9 +162,20 @@ class LayoutStore:
                     else:
                         raw = shipped
                     item['revision'] = _revision(raw)
-                except (OSError, StoreError) as exc:
+                except (OSError, StoreError):
                     item['document'] = None
-                    item['error'] = f'Cannot load {identifier}.json: {exc} Fix this layout file and refresh.'
+                    item['error'] = item['error'] or 'This layout file cannot be read safely. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout.'
+                if item['error']:
+                    safe = item['revision'] is not None
+                    reason = ('This layout file is damaged. Download it to keep a copy, then '
+                              if safe else item['error'].split(' Download', 1)[0] + ' Download is unavailable. ')
+                    if item['status'] == 'local-only':
+                        remedy = 'Delete it to start again.'
+                    elif item['override']:
+                        remedy = 'Revert to restore the shipped layout.'
+                    else:
+                        remedy = 'Ask the box owner to restore the shipped layout file.'
+                    item['error'] = reason + remedy
             return result
 
     def _encode(self, identifier, layout):
@@ -211,7 +224,7 @@ class LayoutStore:
                         raise ValueError('Layout id must match its filename.')
                     if current is None:
                         raise ValueError('Cannot merge a missing layout; save a complete layout first.')
-                    layout = merge_owned(validate_layout(parse(current)), layout)
+                    layout = merge_owned(validate_layout(parse(current), allow_overlap=True), layout)
                 except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
                     raise _invalid(exc) from exc
             raw = self._encode(identifier, layout)
@@ -223,7 +236,7 @@ class LayoutStore:
         _identifier(new_id)
         with _LOCK:
             if self._current(new_id) is not None:
-                raise StoreError(409, 'Layout id already exists.', revision=_revision(self._current(new_id)))
+                raise StoreError(409, 'That layout name already exists. Choose another name.', revision=_revision(self._current(new_id)))
             raw = self._current(identifier)
             if raw is None:
                 raise StoreError(404, 'Layout not found.')
@@ -256,7 +269,7 @@ class LayoutStore:
                 current = self._check(identifier, base_revision)
                 if current is None:
                     raise StoreError(404, 'Layout not found.')
-                return {'revision': _revision(current)}
+                raise StoreError(409, 'Already the shipped layout; nothing to revert.', code='already_shipped', revision=_revision(current))
             try:
                 try:
                     info = os.stat(identifier + '.json', dir_fd=directory, follow_symlinks=False)
@@ -268,6 +281,8 @@ class LayoutStore:
                     current = self._check(identifier, base_revision)
                     if current is None:
                         raise StoreError(404, 'Layout not found.')
+                    if info is None:
+                        raise StoreError(409, 'Already the shipped layout; nothing to revert.', code='already_shipped', revision=_revision(current))
                 # Rejected file states are unlinked without opening or reading them.
                 shipped = _raw(self.repo, identifier)
                 try:

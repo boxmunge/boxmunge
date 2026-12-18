@@ -205,7 +205,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_navigation.cjs', 'starter_actions.cjs', 'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs', 'starter_dedupe_platform.cjs', 'starter_no_observe.cjs'])
+@pytest.mark.parametrize('script', ['starter_read_error_text.cjs', 'starter_editor_r5.cjs', 'starter_recovery_r5.cjs', 'starter_editor_r4.cjs', 'starter_recovery.cjs', 'starter_render_wait.cjs', 'starter_navigation.cjs', 'starter_actions.cjs', 'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs', 'starter_dedupe_platform.cjs', 'starter_no_observe.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -331,6 +331,18 @@ def test_editor_assets_and_accessible_responsive_controls():
     assert 'touch-action:none' in css
 
 
+def test_editor_tools_and_scroll_cues_use_readable_theme_tokens():
+    css = (ASSETS / 'editor.css').read_text()
+    assert '.bm-editor-panel-tools{position:relative' in css
+    assert '.bm-editor-panel-tools{visibility:hidden}' not in css
+    assert 'scrollbar-color:var(--bm-text-2) var(--bm-surface-solid)' in css
+    assert re.search(r'\.bm-editor-overflow\{[^}]*padding-inline-end:', css)
+    assert '::-webkit-scrollbar-thumb{background:var(--bm-text-2)}' in css
+    assert 'color:var(--bm-text);border:var(--bm-bw) solid var(--bm-text-2)' in css
+    assert 'forced-colors:active' in css
+    assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css)
+
+
 def test_closed_confirmation_dialog_stays_hidden_despite_component_display():
     import re
     css = (ASSETS / 'style.css').read_text()
@@ -348,3 +360,85 @@ def test_starter_css_is_served_and_uses_theme_tokens_only():
     css = (ASSETS / 'starter.css').read_text()
     assert '.bm-dialog:not([open]){display:none}' in css
     assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css), 'the gate takes theme tokens only'
+
+
+def test_panel_content_cannot_cause_horizontal_page_overflow():
+    css = (ASSETS / 'style.css').read_text()
+    for selector in (r'\.bm-panel', r'\.bm-panel__body'):
+        rules = re.findall(selector + r'\s*\{([^}]+)\}', css)
+        assert any('overflow-wrap:break-word' in rule and 'word-break:normal' in rule and 'min-width:0' in rule for rule in rules)
+    assert re.search(r'\.bm-stat__value\s*\{[^}]*overflow-wrap:anywhere', css)
+    assert re.search(r'\.bm-panel\s*\{[^}]*overflow-x:clip', css)
+    assert not re.search(r'\.bm-chart__y\s*\{[^}]*margin:-', css)
+
+
+def test_dialog_backdrop_is_solid_without_transparency():
+    css = (ASSETS / 'starter.css').read_text()
+    assert '.bm[data-glass="off"] #layout-editor dialog::backdrop' in css
+    assert '.bm #layout-editor dialog::backdrop' in css
+    for prefix in (r'\.bm\[data-glass="off"\]', r'@media \(prefers-reduced-transparency:reduce\)'):
+        assert re.search(prefix + r'[^}]*dialog::backdrop[^}]*backdrop-filter:none[^}]*background:var\(--bm-bg\)', css)
+
+
+def test_edit_rows_grow_to_fit_content_and_keep_cues_inside():
+    css = (ASSETS / 'editor.css').read_text()
+    assert 'grid-auto-rows:minmax(160px,auto)' in css
+    assert re.search(r'\.bm-grid\[data-editing="true"\] \.bm-panel__body\{[^}]*flex-shrink:0', css)
+    assert re.search(r'\.bm-editor-overflow\{[^}]*max-width:100%', css)
+    assert 'grid-column:1/-1' in (ASSETS / 'starter.css').read_text()
+
+
+@pytest.mark.parametrize('theme', ['graphite', 'fathom', 'sodium', 'phosphor'])
+@pytest.mark.parametrize('mode', ['dark', 'light'])
+def test_dialog_uses_readable_theme_text_and_background(theme, mode):
+    from boxmunge.theme_contrast import colour, contrast, surfaces, over
+    css = (ASSETS / 'style.css').read_text()
+    assert re.search(r'\.bm-dialog\{[^}]*color:var\(--bm-text\)', css)
+    assert re.search(r'\.bm-dialog\{[^}]*background:var\(--bm-surface\)', css)
+    tokens = json.loads(Path('src/boxmunge/theme_tokens.json').read_text())['themes'][theme][mode]
+    assert min(contrast(colour(tokens['text']), surface) for surface in surfaces(tokens)) >= 4.5
+    assert contrast(colour(tokens['on-accent']), colour(tokens['accent'])) >= 4.5
+    editor_css = (ASSETS / 'editor.css').read_text()
+    assert 'background:color-mix(in srgb,var(--bm-danger) 10%,var(--bm-surface-solid))' in editor_css
+    danger = colour(tokens['danger'])
+    assert min(contrast(danger, over((*danger[:3], .1), surface)) for surface in surfaces(tokens)) >= 4.5
+
+
+def test_editor_state_and_responsive_controls_use_theme_tokens():
+    css = (ASSETS / 'editor.css').read_text()
+    assert '[aria-pressed="true"]' in css and 'var(--bm-on-accent)' in css
+    assert re.search(r'\.bm-editor-control\{[^}]*flex:0 1', css)
+    css = (ASSETS / 'starter.css').read_text()
+    assert re.search(r'\.bm-tabs\{[^}]*flex-wrap:wrap[^}]*overflow:visible', css)
+
+
+def test_round_three_compact_toolbar_stat_overflow_and_narrow_entry():
+    css = (ASSETS / 'editor.css').read_text()
+    assert re.search(r'\[data-kind="stat"\] \.bm-panel__body\{[^}]*overflow:visible', css)
+    css = (ASSETS / 'starter.css').read_text()
+    assert re.search(r'@container bm \(width < 720px\)\{[^}]*#edit-layout-entry\{display:none', css)
+
+
+@pytest.mark.parametrize('kind', ['hardlink', 'directory', 'oversized'])
+def test_layout_file_refusals_distinguish_safety_from_size(tmp_path, kind):
+    path = tmp_path / 'overview.json'
+    if kind == 'hardlink':
+        target = tmp_path / 'target'
+        target.write_text(json.dumps(example()))
+        path.hardlink_to(target)
+    elif kind == 'directory':
+        path.mkdir()
+    else:
+        path.write_bytes(b' ' * (256 * 1024 + 1))
+    record = next(item for item in layouts.load_layouts(ASSETS, tmp_path)['layouts'] if item['id'] == 'overview')
+    assert ('exceeds 256 KiB' in record['error']) is (kind == 'oversized')
+    assert 'Download is unavailable' in record['error']
+    if kind == 'hardlink':
+        assert 'plain file with one link' in record['error']
+
+
+def test_editor_handles_keep_a_touch_minimum_independent_of_density():
+    css = (ASSETS / 'editor.css').read_text()
+    rule = re.search(r'\.bm-grid\[data-editing="true"\] :is\(\.bm-handle,\.bm-resize\)\{([^}]+)\}', css)[1]
+    assert 'min-width:44px' in rule and 'min-height:44px' in rule
+    assert 'padding-inline-end:calc(max(44px,var(--bm-s4) * 2) + var(--bm-s2))' in css

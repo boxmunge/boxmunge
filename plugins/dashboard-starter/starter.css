@@ -34,7 +34,7 @@
 .bm-access .bm-code{padding-right:14px;font-size:var(--bm-size-1);user-select:all}
 .bm-access p{color:var(--bm-text-2)}
 .bm-error .bm-iconbtn{margin-left:auto}
-.bm-error > span,.bm-broken > span{flex:1;min-width:0;overflow-wrap:anywhere}
+.bm-error > span,.bm-broken > span{flex:1;min-width:0;overflow-wrap:break-word;word-break:normal}
 .bm-empty .bm-small{max-width:60ch;color:var(--bm-text-2)}
 
 /* Project tiles: the name is the drill-down link. */
@@ -91,3 +91,18 @@
 
 /* Focus moved by navigation (for screen readers) needs no ring on headings. */
 [tabindex="-1"]:focus:not(:focus-visible),.bm-h2[tabindex="-1"]:focus{outline:none}
+
+/* Dialog dimming becomes opaque when transparency is disabled. */
+.bm[data-glass="off"] dialog::backdrop,.bm[data-glass="off"] #layout-editor dialog::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--bm-bg)}
+@media (prefers-reduced-transparency:reduce){
+  .bm dialog::backdrop,.bm #layout-editor dialog::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--bm-bg)}
+}
+
+#layout-grid > .bm-panel:not([data-panel-id]){grid-column:1/-1}
+@container bm (max-width:720px){
+  .bm-tabs{min-width:0;max-width:100%;flex-wrap:wrap;overflow:visible;border-radius:var(--bm-r-md)}
+  .bm-tab{flex:1 1 auto;justify-content:center;white-space:normal}
+}
+
+#edit-layout-entry[aria-pressed="true"]{background:var(--bm-accent);color:var(--bm-on-accent)}
+@container bm (width < 720px){#edit-layout-entry{display:none}}
