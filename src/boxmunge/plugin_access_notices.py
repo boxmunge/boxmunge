@@ -18,14 +18,26 @@ def current_notices(notices, *, box, flags, projects):
         narrowed = re.match(r'WARNING: (\S+): legacy access narrowed:', line)
         if narrowed and flags is not None:
             plugin = narrowed[1]
-            targets = {project for project in projects
-                       if plugin in box.entries.get(project, {}) or plugin in box.entries.get('*', {})}
-            if targets and all(flags.permits_sensitive(project, plugin, read)
+            # The projects the migration narrowed: every current project when it wrote a "*"
+            # entry, otherwise the projects with migrated entries of their own. A project
+            # registered later and covered by an operator's "*" is not legacy.
+            if getattr(box.entries.get('*', {}).get(plugin), 'origin', '').startswith('migrated'):
+                targets, settled = set(projects), bool(projects)
+            else:
+                targets = {project for project in projects if getattr(
+                    box.entries.get(project, {}).get(plugin), 'origin', '').startswith('migrated')}
+                settled = True                    # none left (all removed) counts as satisfied
+            if settled and all(flags.permits_sensitive(project, plugin, read)
                                for project in targets for read in ('project.logs', 'security.project')):
                 _, separator, remaining = line.partition(' Legacy operate')
                 if separator:
                     result.append(f'INFO: {plugin}: legacy operate{remaining}')
                 continue
+        missing = re.match(r'WARNING: (\S+): grant on nonexistent project (\S+) not migrated;', line)
+        if missing and missing[2] not in projects and missing[1] not in box.entries.get(missing[2], {}):
+            # A project that is still absent leaves nothing to fix, whatever "*" grants: information,
+            # not a standing warning. Once it exists, health resolves the line from its consent.
+            line = line.replace('WARNING:', 'INFO:', 1)
         result.append(line)
     return result
 

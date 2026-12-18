@@ -107,3 +107,41 @@ def test_unavailable_flags_do_not_hide_sensitive_recommendation(paths, notes):
     check = check_plugin_access(paths)
     assert check.status == 'error'
     assert 'legacy access narrowed' in check.detail
+
+
+def test_a_project_registered_after_the_migration_does_not_keep_the_note_alive(paths, notes):
+    BoxConsent.add(paths, '*', 'dashboard', 'observe', 'operator')
+    for project in ('shop', 'blog'):
+        for read in ('project.logs', 'security.project'):
+            RootFlags.grant_sensitive(paths, project, 'dashboard', read)
+    (paths.state / 'projects.txt').write_text('shop\nblog\npathos\n')      # covered by "*", no sensitive grants
+    assert 'legacy access narrowed' not in check_plugin_access(paths).detail
+    RootFlags.revoke_sensitive(paths, 'blog', 'dashboard', 'security.project')
+    assert 'legacy access narrowed' in check_plugin_access(paths).detail     # a migrated project still counts
+
+
+def test_a_grant_on_a_project_that_never_existed_is_information(paths, notes):
+    from boxmunge.plugin_access_notices import current_notices
+    from boxmunge.plugin_access import BoxConsent as Box
+    line = ('WARNING: dashboard: grant on nonexistent project ghost not migrated; '
+            'add explicit consent after registering the project')
+    box = Box.load(paths)
+    assert current_notices([line], box=box, flags=None, projects={'shop'})[0].startswith('INFO: dashboard: grant on')
+    BoxConsent.add(paths, 'ghost', 'dashboard', 'observe', 'operator')
+    # Once the project exists the line is left for health to resolve from its consent, as before.
+    assert current_notices([line], box=Box.load(paths), flags=None, projects={'shop', 'ghost'}) == [line]
+
+
+def test_the_note_resolves_when_no_narrowed_project_is_left(paths, notes):
+    assert 'legacy access narrowed' in check_plugin_access(paths).detail
+    (paths.state / 'projects.txt').write_text('pathos\n')                  # shop and blog are gone
+    assert 'legacy access narrowed' not in check_plugin_access(paths).detail
+
+
+def test_chippers_case_an_operator_wildcard_and_an_absent_project_is_information(paths, notes):
+    from boxmunge.plugin_access_notices import current_notices
+    BoxConsent.add(paths, '*', 'dashboard', 'observe', 'operator via plugin access')
+    line = ('WARNING: dashboard: grant on nonexistent project ghost not migrated; '
+            'add explicit consent after registering the project')
+    out = current_notices([line], box=BoxConsent.load(paths), flags=None, projects={'pathos'})
+    assert out and out[0].startswith('INFO: dashboard: grant on nonexistent project ghost')

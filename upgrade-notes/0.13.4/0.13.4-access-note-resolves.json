@@ -1,0 +1,12 @@
+{
+  "id": "0.13.4-access-note-resolves",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "The legacy plugin-access note now resolves",
+  "change": "The plugin-access health note 'legacy access narrowed' now looks only at the projects the 0.13.1 migration narrowed. A project registered later and covered by a wildcard grant no longer keeps it alive, and the note clears when none of those projects remain. A grant on a project that never existed shows as information.",
+  "verify": "Health no longer warns about legacy access narrowed once the migrated projects have their sensitive grants, or when they are gone.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}
