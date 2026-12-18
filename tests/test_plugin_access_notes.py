@@ -129,3 +129,9 @@ def test_a_grant_on_a_project_that_never_existed_is_information(paths, notes):
     assert current_notices([line], box=box, flags=None, projects={'shop'})[0].startswith('INFO: dashboard: grant on')
     BoxConsent.add(paths, 'ghost', 'dashboard', 'observe', 'operator')
     assert current_notices([line], box=Box.load(paths), flags=None, projects={'shop', 'ghost'}) == []
+
+
+def test_the_note_resolves_when_no_narrowed_project_is_left(paths, notes):
+    assert 'legacy access narrowed' in check_plugin_access(paths).detail
+    (paths.state / 'projects.txt').write_text('pathos\n')                  # shop and blog are gone
+    assert 'legacy access narrowed' not in check_plugin_access(paths).detail

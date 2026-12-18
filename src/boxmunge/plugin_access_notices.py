@@ -22,7 +22,8 @@ def current_notices(notices, *, box, flags, projects):
             # by "*" is not legacy and must not keep the note alive.
             targets = {project for project in projects
                        if getattr(box.entries.get(project, {}).get(plugin), 'origin', '').startswith('migrated')}
-            if targets and all(flags.permits_sensitive(project, plugin, read)
+            # No narrowed project left (all removed) counts as satisfied too.
+            if all(flags.permits_sensitive(project, plugin, read)
                                for project in targets for read in ('project.logs', 'security.project')):
                 _, separator, remaining = line.partition(' Legacy operate')
                 if separator:
