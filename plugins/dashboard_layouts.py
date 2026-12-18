@@ -133,8 +133,10 @@ def _read(directory, name):
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "r") as stream:
         st = os.fstat(stream.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 256 * 1024:
-            raise ValueError("Layout must be a plain file, with one link, at most 256 KiB.")
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise ValueError("Layout must be a plain file with one link.")
+        if st.st_size > 256 * 1024:
+            raise ValueError("Layout exceeds 256 KiB.")
         def pairs(items):
             result = {}
             for key, value in items:
@@ -174,7 +176,9 @@ def load_layouts(assets, overrides=Path("/data/layouts")):
                 except (OSError, ValueError, UnicodeError, RecursionError) as exc:
                     if isinstance(exc, OSError):
                         record["error"] = "This layout file cannot be read safely. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout."
-                    elif '256 KiB' in str(exc):
+                    elif str(exc) == "Layout must be a plain file with one link.":
+                        record["error"] = "This layout must be a plain file with one link. Download is unavailable. Ask the box owner to replace it, or use Delete for a local layout or Revert to restore the shipped layout."
+                    elif str(exc) == "Layout exceeds 256 KiB.":
                         record["error"] = "This layout exceeds 256 KiB. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout."
                     else:
                         record["error"] = "This layout file is damaged. Download it to keep a copy, then Delete a local layout or Revert to restore the shipped layout."

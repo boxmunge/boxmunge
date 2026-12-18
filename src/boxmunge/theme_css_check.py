@@ -16,6 +16,8 @@ MAX_BYTES = 128 * 1024
 MAX_DEPTH = 8
 MAX_RULES = 1024
 MAX_TOKENS = 32768
+MAX_DIAGNOSTICS = 20
+MAX_EXCERPT = 160
 IDENT = re.compile(r"-?(?:[a-zA-Z_]|--)[a-zA-Z0-9_-]*")
 NUMBER = re.compile(r"[+-]?(?:\d+\.\d+|\d+|\.\d+)(?:%|[a-zA-Z]+)?")
 PROTECTED = {
@@ -81,10 +83,14 @@ class CSSRefusal(ValueError):
         self.at = at
 
 
+def excerpt(subject, limit=MAX_EXCERPT):
+    return subject if len(subject) <= limit else subject[:limit] + "…"
+
+
 def diagnostic(css, at, subject, message):
     line = len(re.findall(r"\r\n|[\r\n\f]", css[:at])) + 1
     # A source excerpt must stay on the same output line as its remedy.
-    subject = " ".join(subject.split())
+    subject = " ".join(excerpt(subject, 2 * MAX_EXCERPT + 32).split())
     return f"Line {line}{', ' + subject if subject else ''}: {message} {GUIDE}"
 
 
@@ -151,8 +157,15 @@ class Checker:
         # Report the first repair for each declaration or rule, without follow-on errors.
         key = (self.at, self.subject)
         if key not in self.reported:
-            self.reasons.append(diagnostic(self.css, self.at, self.subject, message))
+            if len(self.reasons) < MAX_DIAGNOSTICS:
+                self.reasons.append(diagnostic(self.css, self.at, self.subject, message))
             self.reported.add(key)
+
+    def diagnostics(self):
+        extra = len(self.reported) - len(self.reasons)
+        if extra:
+            return self.reasons + [f"Line 1: and {extra} more diagnostics. Fix the listed declarations and check again. {GUIDE}"]
+        return self.reasons
 
     def until(self, stops):
         start, stack = self.index, []
@@ -185,7 +198,7 @@ class Checker:
             prelude = self.until({"{", ";", "}"})
             if not prelude or self.index == len(self.tokens):
                 raise CSSRefusal("Expected CSS rule block. Put declarations inside selector { property: value; }.")
-            self.subject = self.css[prelude[0].at : self.tokens[self.index].at].strip()
+            self.subject = excerpt(self.css[prelude[0].at : min(self.tokens[self.index].at, prelude[0].at + MAX_EXCERPT + 1)].strip())
             delimiter = self.tokens[self.index].kind
             self.index += 1
             if prelude[0].kind == "@":
@@ -195,7 +208,7 @@ class Checker:
                 if name == "import":
                     raise CSSRefusal("@import is not allowed. Remove it and put supported rules directly in theme.css.")
                 if name not in {"media", "supports", "container", "layer", "font-face"}:
-                    raise CSSRefusal(f"Unsupported at-rule @{name}. Remove it or use @media, @supports, @container, @layer or @font-face blocks.")
+                    raise CSSRefusal(f"Unsupported at-rule @{excerpt(name)}. Remove it or use @media, @supports, @container, @layer or @font-face blocks.")
                 if delimiter != "{":
                     raise CSSRefusal(f"@{name} requires a block. Add braces around its rules.")
                 if name == "font-face":
@@ -237,7 +250,7 @@ class Checker:
             self.at = self.tokens[self.index].at
             self.subject = f"selector {selector}"
             if self.tokens[self.index].kind == "ident":
-                self.subject += f", property {self.tokens[self.index].value.lower()}"
+                self.subject += f", property {excerpt(self.tokens[self.index].value.lower())}"
             declaration = self.until({";", "}", "{"})
             if self.index < len(self.tokens) and self.tokens[self.index].kind == "{":
                 raise CSSRefusal("Nested declarations are unsupported. Move this rule outside the enclosing selector block.")
@@ -326,7 +339,7 @@ class Checker:
                         "Whitespace or comments separate the function name and parenthesis. Remove that gap."
                     )
                 if name not in FUNCTIONS:
-                    self.report(f"Unsupported function {name}(). Replace it with a supported function or direct known --bm- token reference.")
+                    self.report(f"Unsupported function {excerpt(name)}(). Replace it with a supported function or direct known --bm- token reference.")
                 end = index + 2
                 depth = 1
                 while end < len(tokens):
@@ -408,7 +421,7 @@ def check_css(css, assets=()):
     try:
         checker = Checker(tokenize(css), css, assets)
         checker.ruleset()
-        return checker.reasons
+        return checker.diagnostics()
     except (CSSRefusal, RecursionError) as exc:
         message = (
             str(exc) if isinstance(exc, CSSRefusal) else
@@ -416,6 +429,6 @@ def check_css(css, assets=()):
         )
         if checker:
             checker.report(message)
-            return checker.reasons
+            return checker.diagnostics()
         at = (exc.at or 0) if isinstance(exc, CSSRefusal) else 0
         return [diagnostic(css, at, "", message)]

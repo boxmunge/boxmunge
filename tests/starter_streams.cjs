@@ -8,6 +8,7 @@ class Element {
   addEventListener(name, callback) { this.listeners.set(name, callback); }
   replaceChildren(...children) { this.text = ''; this.children = children; }
   append(child) { this.children.push(child); }
+  contains(child) { return this.children.includes(child); }
 }
 const nodes = new Map(), get = id => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); };
 const streams = [], windowListeners = new Map(), requests = [];
@@ -25,6 +26,7 @@ const context = {
   document: {getElementById: get, hidden: false, addEventListener() {}},
   EventSource: Stream, URLSearchParams, AbortController, console, setTimeout, clearTimeout,
   BM: {
+    retryRead: async read => read(),
     body: async r => { if (r.status === 401) { context.dispatched.push('expired'); throw new Error('Session expired. Sign in again.'); } return JSON.parse(await r.text()); },
     api: async path => path === '/api/layouts' ? {layouts: [{id: 'overview'}]} : {actions: []},
     node: (tag, text) => { const node = new Element(tag); node.textContent = text; return node; },

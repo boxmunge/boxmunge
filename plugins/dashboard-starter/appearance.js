@@ -4,7 +4,7 @@
   const $ = id => document.getElementById(id);
   const root = $("dashboard"), strings = BM.appearanceStrings;
   let stored = {theme: "graphite", mode: "dark"}, active = stored;
-  let ready = false, saving = false;
+  let ready = false, saving = false, loading = false;
   const saveButton = $("appearance-form").querySelector("button[type=submit]");
   let themes = new Map(), links = [], generation = 0, catalogFailed = false;
   const preference = key => { try { return localStorage.getItem("bm." + key); } catch { return null; } };
@@ -12,6 +12,8 @@
   const choice = () => ({theme: $("theme").value, mode: $("box-mode").value});
   const changed = () => ready && (choice().theme !== stored.theme || choice().mode !== stored.mode);
   function sync(message) {
+    $("theme").disabled = $("box-mode").disabled = !ready;
+    if (!ready) { saveButton.disabled = true; delete saveButton.dataset.variant; return; }
     const dirty = changed();
     saveButton.disabled = !dirty || saving;
     if (dirty && !saving) saveButton.dataset.variant = "primary";
@@ -71,7 +73,7 @@
   async function json(path, options = {}) {
     const response = await fetch(path, {cache: "no-store", ...options});
     const body = await BM.body(response);
-    if (!response.ok || body.ok === false) throw new Error(body.error?.message || strings.failed);
+    if (!response.ok || body.ok === false) throw Object.assign(new Error(body.error?.message || strings.failed), {status: response.status});
     return body.data || body;
   }
   $("browser-mode").value = ["dark", "light"].includes(preference("mode")) ? preference("mode") : "box";
@@ -98,7 +100,7 @@
   });
   select();
   async function catalog() {
-    try { return await json("/api/themes"); }
+    try { const result = await BM.retryRead(() => json("/api/themes")); catalogFailed = false; return result; }
     catch (error) {
       catalogFailed = true;
       $("theme-fallback").textContent = strings.catalogFailed;
@@ -108,19 +110,37 @@
       return {themes: bundled.themes.map(id => ({id, name: id[0].toUpperCase() + id.slice(1), builtin: true}))};
     }
   }
-  Promise.all([catalog(), json("/api/appearance")]).then(async ([catalog, value]) => {
-    themes = new Map(catalog.themes.map(record => [record.id, record]));
-    for (const record of catalog.themes) {
-      const option = document.createElement("option");
-      option.value = record.id; option.textContent = record.name || record.id;
-      if (record.builtin) {
-        const preview = document.createElement("button"); preview.type = "button"; preview.className = "bm-theme-preview";
-        preview.dataset.theme = record.id; preview.dataset.mode = "dark"; preview.textContent = record.name || record.id;
-        preview.addEventListener("click", () => { $("theme").value = record.id; select(choice()); sync(); });
-        $("theme-previews").append(preview);
+  async function load() {
+    if (loading) return;
+    loading = true;
+    const status = $("appearance-status"), restore = status.contains?.(document.activeElement);
+    status.textContent = strings.loading;
+    try {
+      const results = await Promise.allSettled([catalog(), BM.retryRead(() => json("/api/appearance"))]);
+      const failed = results.find(result => result.status === "rejected");
+      if (failed) throw failed.reason;
+      const [available, value] = results.map(result => result.value);
+      themes = new Map(available.themes.map(record => [record.id, record]));
+      $("theme").textContent = ""; $("theme-previews").textContent = "";
+      for (const record of available.themes) {
+        const option = document.createElement("option");
+        option.value = record.id; option.textContent = record.name || record.id;
+        if (record.builtin) {
+          const preview = document.createElement("button"); preview.type = "button"; preview.className = "bm-theme-preview";
+          preview.dataset.theme = record.id; preview.dataset.mode = "dark"; preview.textContent = record.name || record.id;
+          preview.addEventListener("click", () => { $("theme").value = record.id; select(choice()); sync(); });
+          $("theme-previews").append(preview);
+        }
+        option.disabled = Boolean(record.error); $("theme").append(option);
       }
-      option.disabled = Boolean(record.error); $("theme").append(option);
-    }
-    stored = value; $("theme").value = stored.theme; $("box-mode").value = stored.mode; ready = true; await select(); sync();
-  }).catch(error => { $("appearance-status").textContent = error.message; });
+      stored = value; $("theme").value = stored.theme; $("box-mode").value = stored.mode; ready = true; await select(); sync();
+      if (restore) $("theme").focus();
+    } catch {
+      status.textContent = strings.loadFailed;
+      const retry = document.createElement("button"); retry.type = "button"; retry.className = "bm-btn"; retry.textContent = strings.retry;
+      retry.addEventListener("click", load); status.append(retry);
+      if (restore) retry.focus();
+    } finally { loading = false; }
+  }
+  load();
 })();

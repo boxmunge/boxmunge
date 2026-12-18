@@ -105,3 +105,4 @@
 }
 
 #edit-layout-entry[aria-pressed="true"]{background:var(--bm-accent);color:var(--bm-on-accent)}
+@container bm (width < 720px){#edit-layout-entry{display:none}}

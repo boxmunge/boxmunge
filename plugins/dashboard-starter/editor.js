@@ -3,7 +3,7 @@
 BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api}) => {
   const S = BM.editorStrings, node = BM.node, geometry = BM.editorGrid, clone = value => JSON.parse(JSON.stringify(value));
   let record = null, draft = null, baseline = "", editing = false, narrow = container.getBoundingClientRect().width < 720, busy = false, selected = null, formGeneration = 0;
-  let revision = null, reasons = [], focused = null, paused = false, statusTimer, returnFocus = null, focusPanel = null, conflictRevision = null;
+  let revision = null, reasons = [], focused = null, paused = false, savingExit = false, statusTimer, returnFocus = null, focusPanel = null, conflictRevision = null;
   const bar = node("div", undefined, "bm-editbar"), tray = node("div", undefined, "bm-tray"), drawer = node("section", undefined, "bm-drawer bm-editor-drawer");
   const status = node("p", undefined, "bm-small"), errors = node("div", undefined, "bm-error"), conflictActions = node("div", undefined, "bm-btnrow");
   const widthLabel = node("span", S.narrow, "bm-small"), badge = node("span", undefined, "bm-small");
@@ -34,7 +34,11 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     container.classList.toggle("bm-editing", editing);
     buttons.edit.textContent = editing ? S.done : S.edit;
     const entry = document.getElementById("edit-layout-entry");
-    if (entry) { entry.textContent = editing ? S.done : S.edit; entry.setAttribute("aria-pressed", String(editing)); entry.setAttribute("aria-current", editing ? "true" : "false"); }
+    if (entry) {
+      entry.textContent = editing ? S.done : S.edit; entry.disabled = narrow || busy || !draft; entry.hidden = narrow;
+      entry.setAttribute("aria-describedby", "editor-disabled-edit");
+      entry.setAttribute("aria-pressed", String(editing)); entry.setAttribute("aria-current", editing ? "true" : "false");
+    }
     buttons.edit.setAttribute("aria-pressed", String(editing)); buttons.edit.disabled = narrow || busy || !draft;
     buttons.save.disabled = busy || narrow || !dirty(); buttons.revert.disabled = busy || !record || !(record.override || ["override", "local-only"].includes(record.status) || dirty());
     buttons.revert.textContent = record?.status === "local-only" ? S.delete : S.revert;
@@ -53,25 +57,32 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     (panel || returnFocus?.element || buttons.edit).focus();
   }
   function rememberFocus() { const active = document.activeElement; if (drawer.contains(active) && returnFocus) return; const panel = active?.closest?.("[data-panel-id]"); returnFocus = panel ? {id: panel.dataset.panelId} : {element: active}; }
-  function closeDialog() { dialog.close(); restoreFocus(); }
+  function closeDialog() { if (busy || savingExit) return; dialog.close(); restoreFocus(); }
   function ask(title, acceptLabel, accept, body) {
-    if (dialog.open) return;
+    if (dialog.open) return null;
     rememberFocus(); clearErrors(); dialogTitle.textContent = title; dialogBody.replaceChildren();
     if (body) dialogBody.append(node("p", body));
     const foot = node("div", undefined, "bm-dialog__foot"); dialogBody.append(foot);
     button(foot, S.cancel, closeDialog);
-    const acceptButton = button(foot, acceptLabel, async () => { closeDialog(); await accept(); });
+    const acceptButton = button(foot, acceptLabel, async () => { if (busy || savingExit) return; closeDialog(); await accept(); });
     if ([S.delete, S.remove, S.revert, S.discard, S.keepMine].includes(acceptLabel)) acceptButton.dataset.variant = "danger";
-    dialog.showModal(); dialogBody.querySelector("button").focus();
+    dialog.showModal(); dialogBody.querySelector("button").focus(); return foot;
   }
   function stop() { editing = false; editor.dragging = false; ++formGeneration; drawer.replaceChildren(); redraw(); }
   function reset() { draft = record?.document ? clone(record.document) : null; baseline = JSON.stringify(draft); reasons = []; conflictRevision = null; conflictActions.replaceChildren(); }
   async function leave(next) {
-    if (busy) return false;
+    if (busy || savingExit) return false;
     if (dirty()) {
-      ask(S.unsaved, S.discard, () => { reset(); stop(); next(); });
-      button(dialogBody.querySelector(".bm-dialog__foot"), S.saveExit, async () => {
-        if (await save()) { closeDialog(); stop(); await next(); }
+      const foot = ask(S.unsaved, S.discard, () => { reset(); stop(); next(); });
+      if (!foot) return false;
+      button(foot, S.saveExit, async () => {
+        if (busy || savingExit) return;
+        savingExit = true;
+        for (const control of foot.querySelectorAll("button")) control.disabled = true;
+        let saved;
+        try { saved = await save(); }
+        finally { savingExit = false; for (const control of foot.querySelectorAll("button")) control.disabled = false; }
+        if (saved) { closeDialog(); stop(); await next(); }
         else {
           dialogBody.querySelector(".bm-error")?.remove(); const message = node("p", errors.textContent, "bm-error");
           message.tabIndex = -1; dialogBody.append(message); message.focus();
@@ -125,18 +136,19 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     });
     dialogBody.append(form); dialog.showModal(); form.querySelector("input").focus();
   });
+  const controls = node("div", undefined, "bm-editor-controls");
   for (const [name, control] of Object.entries(buttons)) {
     const group = node("div", undefined, "bm-editor-control"), reason = node("span", undefined, "bm-small");
-    reason.id = `editor-disabled-${name}`; control.setAttribute("aria-describedby", reason.id); control.remove(); group.append(control, reason); bar.append(group); disabledReasons[name] = reason;
+    reason.id = `editor-disabled-${name}`; control.setAttribute("aria-describedby", reason.id); control.remove(); group.append(control, reason); controls.append(group); disabledReasons[name] = reason;
   }
-  bar.append(widthLabel, badge, status, errors, conflictActions);
+  controls.append(badge); bar.append(controls, widthLabel, status, errors, conflictActions);
   dialog.addEventListener("cancel", event => { event.preventDefault(); closeDialog(); });
   async function request(method, suffix, body) {
     busy = true; sync();
     try {
       const response = await fetch("/api/layouts/" + encodeURIComponent(record.id) + suffix, {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
       const value = await BM.body(response);
-      if (!response.ok || !value.ok) throw Object.assign(new Error(value.error?.message || S.failed), {status: response.status, reasons: value.error?.reasons});
+      if (!response.ok || !value.ok) throw Object.assign(new Error(value.error?.message || S.failed), {status: response.status, code: value.error?.code, reasons: value.error?.reasons});
       return value.data;
     } finally { busy = false; sync(); }
   }
@@ -155,7 +167,10 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
   }
   function handleError(error) {
     clearErrors();
-    if (error.status === 409) {
+    if (error.code === "already_shipped") {
+      conflictActions.replaceChildren(); failure(S.alreadyShipped);
+      button(conflictActions, S.reload, () => leave(async () => { await reload(record.id); }));
+    } else if (error.status === 409) {
       failure(S.conflict); conflictActions.replaceChildren();
       button(conflictActions, S.downloadMine, () => download(true));
       button(conflictActions, S.reload, () => ask(S.unsaved, S.reload, async () => { reset(); stop(); await reload(record.id); }));
@@ -191,7 +206,9 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
       baseline = JSON.stringify(draft); conflictRevision = null; clearErrors(); conflictActions.replaceChildren(); sync();
       const savedPanel = selected;
       await reload(record.id, true); announce(S.saved);
-      const target = Array.from(grid.children).find(panel => panel.dataset.panelId === savedPanel) || buttons.edit;
+      const panels = Array.from(grid.children).filter(panel => panel.dataset.panelId);
+      const target = panels.find(panel => panel.dataset.panelId === savedPanel) || panels[0] || buttons.edit;
+      if (target !== buttons.edit) target.tabIndex = 0;
       target.focus(); return true;
     } catch (error) { handleError(error); return false; }
   }
@@ -254,7 +271,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
         control.disabled = true; control.inert = true; control.dataset.action = ""; control.setAttribute("aria-disabled", "true");
       }
       if (spec.type === "action") element.querySelector(".bm-panel__body").inert = true;
-      if (attached) continue;
+      if (attached) { updateOverflow(element, body); focusRendered(element, spec); continue; }
       const controls = node("div", undefined, "bm-editor-panel-tools");
       if (BM.types.has(spec.type)) { const settings = button(controls, S.settings, () => openForm(BM.types.get(spec.type), spec)); settings.setAttribute("aria-label", `${S.settings}: ${spec.title}`); }
       else {
@@ -272,20 +289,38 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
       })); remove.setAttribute("aria-label", `${S.remove}: ${spec.title}`);
       element.append(controls);
       const overflow = node("p", S.continues, "bm-editor-overflow bm-small"); element.append(overflow);
-      overflow.hidden = !(body && body.scrollHeight > body.clientHeight);
+      updateOverflow(element, body);
       if (selected === spec.id) element.dataset.selected = "";
-      if (focused?.id === spec.id) { const target = focused.kind ? element.querySelector("." + focused.kind) : element; target?.focus(); }
-      if (focusPanel === spec.id) { select(spec.id); element.focus(); element.scrollIntoView?.({block: "nearest"}); }
+      focusRendered(element, spec);
     }
-    focused = null; focusPanel = null; showReasons();
+    if (grid.getAttribute("aria-busy") !== "true") { focused = null; focusPanel = null; }
+    showReasons();
   }
+  function updateOverflow(element, body) {
+    const hint = element.querySelector(".bm-editor-overflow");
+    if (hint) hint.hidden = !(body && body.scrollHeight > body.clientHeight);
+  }
+  function focusRendered(element, spec) {
+    const active = document.activeElement;
+    if (focused?.id === spec.id && (!active || active === document.body || active === focused.element || element.contains(active))) {
+      const target = focused.kind ? element.querySelector("." + focused.kind) : element;
+      target?.focus(); if (target) focused.element = target;
+    }
+    if (focusPanel === spec.id) {
+      select(spec.id); element.focus(); element.scrollIntoView?.({block: "nearest"});
+      focused = {id: spec.id, element, kind: null}; focusPanel = null;
+    }
+  }
+  if (typeof MutationObserver === "function") new MutationObserver(() => {
+    if (editing) for (const element of grid.children) updateOverflow(element, element.querySelector(".bm-panel__body"));
+  }).observe(grid, {childList: true, characterData: true, subtree: true});
   const editor = {grid, get draft() { return draft; }, get dirty() { return dirty(); }, get busy() { return busy; }, get editing() { return editing; }, dragging: false,
     toggle() { return buttons.edit.click(); },
     start() { if (!editing && !buttons.edit.disabled) { buttons.edit.click(); buttons.edit.focus(); } else if (buttons.edit.disabled) { host.scrollIntoView?.({block: "nearest"}); announce(narrow ? S.narrow : S.loading); } },
     select, position, leave, rendered, refresh: redraw,
     beforeRender() {
       const active = document.activeElement, panel = active?.closest?.("[data-panel-id]");
-      if (!focusPanel) focused = panel && grid.contains(panel) ? {id: panel.dataset.panelId, kind: active.className === "bm-handle" || active.className === "bm-resize" ? active.className : null} : null;
+      if (!focusPanel) focused = panel && grid.contains(panel) ? {id: panel.dataset.panelId, element: active, kind: active.className === "bm-handle" || active.className === "bm-resize" ? active.className : null} : null;
     },
     viewRecord(next) {
       if (record?.id !== next.id) { record = next; revision = record.revision; reset(); editing = paused = false; drawer.replaceChildren(); clearErrors(); }

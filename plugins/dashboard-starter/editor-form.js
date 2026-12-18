@@ -70,7 +70,7 @@ BM.editorForm = (() => {
     }))).filter(Boolean);
     const names = [...projects, ...(context.project && projects.includes(context.project) ? [S.scope] : [])];
     if (type.sources.includes("box")) for (const box of Object.keys(BM.readRoutes)) {
-      const accepted = {"health-strip": ["health.get"], "status-grid": ["status.get"], "app-panels": ["status.get"], timeline: ["jobs.list", "project.get"], chart: [], sparkline: [], feed: ["status.get"]}[type.name];
+      const accepted = {"health-strip": ["health.get"], "status-grid": ["status.get"], "app-panels": ["status.get"], timeline: ["jobs.list", "project.get"], stat: ["health.get", "project.get"], chart: [], sparkline: [], feed: ["status.get"]}[type.name];
       if (accepted && !accepted.includes(box)) continue;
       const scoped = ["project.get", "backups.list", "app.catalog"].includes(box);
       const scopes = scoped ? names : box === "jobs.list" || type.name === "app-panels" ? [null, ...names] : [null];
@@ -93,6 +93,7 @@ BM.editorForm = (() => {
   }
   async function panel(parent, type, existing, context, api, submit, cancel, failure) {
     const form = node("form", undefined, "bm-editor-form");
+    form.addEventListener("submit", event => event.preventDefault());
     form.append(node("h3", S.formTitle(S.typeNames[type.name] || type.name, existing), "bm-h3"));
     const readTitle = field(form, "title", {type: "string", maxLength: 256}, existing?.title || "", true);
     const loading = node("p", S.loadingSources, "bm-small"); loading.setAttribute("role", "status");
@@ -112,9 +113,20 @@ BM.editorForm = (() => {
     });
     const index = existing ? choices.findIndex(choice => !choice.needs && JSON.stringify(choice.source || choice.action) === JSON.stringify(existing.source || existing.action) && (!choice.params || choice.params.project === existing.params?.project)) : -1;
     select.value = index < 0 ? "" : String(index);
-    if (existing && index < 0) form.append(node("p", S.unavailableBinding, "bm-error"));
+    if (existing && index < 0) {
+      const project = existing.source?.app || existing.source?.project || existing.action?.app || existing.params?.project;
+      const actual = project === S.scope ? context.project : project;
+      const outside = project !== undefined && !context.projects.some(item => item.project === actual);
+      form.append(node("p", outside ? BM.panelStrings.projectNotAllowed(actual || S.selectedProject) : S.unavailableBinding, "bm-error"));
+    }
     if (!choices.some(choice => !choice.needs)) form.append(node("p", S.noSources, "bm-small"));
-    for (const choice of choices.filter(choice => choice.group === S.unavailableProjects)) form.append(node("p", [choice.label, choice.detail].filter(Boolean).join(". "), "bm-small"));
+    const refused = choices.filter(choice => choice.group === S.unavailableProjects);
+    if (refused.length) {
+      const disclosure = node("details", undefined, "bm-editor-source-details");
+      disclosure.append(node("summary", S.projectsUnavailable(refused.length)));
+      for (const choice of refused) disclosure.append(node("p", [choice.label, choice.detail].filter(Boolean).join(". "), "bm-small"));
+      form.append(disclosure);
+    }
     const params = node("fieldset"), options = node("fieldset"); form.append(params, options);
     const preview = node("p", undefined, "bm-small"), localError = node("p", undefined, "bm-error"); form.append(preview, localError);
     let readParams = () => ({}), data, ready = false, generation = 0;

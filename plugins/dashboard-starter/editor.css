@@ -11,14 +11,14 @@
 .bm-editor-form :is(input,select){width:100%;font-family:var(--bm-font-mono)}
 .bm-editor-form input[type="checkbox"]{width:auto}
 .bm-grid[data-editing="true"]{grid-auto-rows:minmax(160px,auto);padding-block:var(--bm-s4);row-gap:var(--bm-s4);
-  background-image:repeating-linear-gradient(90deg,transparent 0,transparent calc(100% / 12 - 1px),color-mix(in srgb,var(--bm-accent) 20%,transparent) calc(100% / 12 - 1px),transparent calc(100% / 12))}
+  background-image:repeating-linear-gradient(90deg,transparent 0,transparent calc(100% / 12 - var(--bm-bw)),color-mix(in srgb,var(--bm-accent) 20%,transparent) calc(100% / 12 - var(--bm-bw)),transparent calc(100% / 12))}
 .bm-grid[data-editing="true"] > .bm-panel{min-height:min-content;overflow:visible}
 .bm-grid[data-editing="true"] .bm-panel__body{overflow:auto;min-height:min-content;flex-shrink:0;scrollbar-color:var(--bm-text-2) var(--bm-surface-solid);scrollbar-width:thin}
-.bm-grid[data-editing="true"] .bm-panel__body[inert]{border:1px dashed var(--bm-stale)}
+.bm-grid[data-editing="true"] .bm-panel__body[inert]{border:var(--bm-bw) dashed var(--bm-stale)}
 .bm-grid[data-editing="true"] .bm-btn[data-action]{opacity:1;color:var(--bm-stale);border-style:dashed;cursor:default}
-.bm-grid[data-editing="true"] :is(.bm-handle,.bm-resize){touch-action:none;width:32px;height:32px;font-family:var(--bm-font-mono)}
+.bm-grid[data-editing="true"] :is(.bm-handle,.bm-resize){touch-action:none;width:calc(var(--bm-s4) * 2);height:calc(var(--bm-s4) * 2);font-family:var(--bm-font-mono)}
 .bm-grid[data-editing="true"] > .bm-panel:focus-visible,.bm-editor-panel-tools button:focus-visible,
-.bm-grid[data-editing="true"] :is(.bm-handle,.bm-resize):focus-visible{outline:2px solid var(--bm-focus);outline-offset:4px}
+.bm-grid[data-editing="true"] :is(.bm-handle,.bm-resize):focus-visible{outline:2px solid var(--bm-focus);outline-offset:var(--bm-s1)}
 .bm-editor-panel-tools{position:relative;order:-1;z-index:4;display:flex;gap:var(--bm-s1);flex-wrap:wrap;flex-shrink:0;background:var(--bm-surface-solid);border-radius:var(--bm-r-sm);padding-block:var(--bm-s1)}
 .bm-editor-panel-tools .bm-btn{font-size:var(--bm-size-1);padding-inline:var(--bm-s2)}
 .bm-grid[data-editing="true"] > .bm-panel[data-attn="warn"]{outline:2px dashed var(--bm-warn)}
@@ -32,11 +32,13 @@
 #layout-editor dialog:not([open]){display:none}
 #layout-editor dialog[open]{position:fixed;max-height:90dvh;overflow:auto}
 #layout-editor dialog::backdrop{background:color-mix(in srgb,var(--bm-bg) 65%,transparent)}
-.bm-editor-control{flex:1 1 9rem;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:var(--bm-s1)}
+.bm-editor-controls{display:flex;flex-wrap:wrap;align-items:start;gap:var(--bm-s3);width:100%}
+.bm-editor-control{flex:0 1 auto;max-width:14rem;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:var(--bm-s1)}
+.bm-editor-controls > .bm-small{align-self:flex-start;padding-block:var(--bm-s2)}
 #layout-editor .bm-editbar{display:flex;flex-wrap:wrap;gap:var(--bm-s3);align-items:start}
 #layout-editor .bm-editbar > :is(.bm-error,[role="status"],.bm-btnrow){flex-basis:100%;margin:0}
 .bm-editor-position,.bm-editor-overflow{position:relative;flex-shrink:0;margin:0;background:var(--bm-surface-solid);color:var(--bm-text)}
-.bm-editor-overflow{max-width:100%;padding-inline-end:calc(32px + var(--bm-s2))}
+.bm-editor-overflow{max-width:100%;padding-inline-end:calc(var(--bm-s4) * 2 + var(--bm-s2))}
 .bm-editor-position{border:var(--bm-bw) solid var(--bm-focus);padding:var(--bm-s2)}
 .bm-grid[data-editing="true"] :is(.bm-handle,.bm-resize){background:var(--bm-surface-solid);color:var(--bm-text);border:var(--bm-bw) solid var(--bm-text-2)}
 .bm-grid[data-editing="true"] .bm-resize{right:var(--bm-s2);bottom:var(--bm-s2)}
@@ -50,3 +52,6 @@
 @media (forced-colors:active){.bm-editor-position,.bm-grid[data-editing="true"] > .bm-panel[data-selected]{outline:2px solid;outline-offset:2px}}
 
 #layout-editor .bm-btn[aria-pressed="true"]{background:var(--bm-accent);color:var(--bm-on-accent);border-color:var(--bm-accent)}
+.bm-grid[data-editing="true"] [data-kind="stat"] .bm-panel__body{overflow:visible;padding-block-end:var(--bm-s2)}
+.bm-editor-source-details > summary{cursor:pointer;color:var(--bm-text);font-size:var(--bm-size-2)}
+.bm-editor-source-details > summary:focus-visible{outline:2px solid var(--bm-focus);outline-offset:2px}
