@@ -60,12 +60,16 @@ for port in (8001,8002):
 threading.Event().wait()
 ''')
     script = '''import http.client, json, time
+from gate.security import WALL_MAX_AGE, WALL_REFRESH, wall_cookie
+# A signed cookie with less than thirty days left must renew through Caddy.
+screen = wall_cookie(b'g'*32, 'ui.example.com', 's'*43,
+    now=int(time.time())-WALL_MAX_AGE+WALL_REFRESH-60).split(';',1)[0]
 for attempt in range(100):
     try:
         c = http.client.HTTPConnection('PROXY',8080,timeout=2)
         c.putrequest('GET','/wall/main.js',skip_host=True)
         c.putheader('Host','ui.example.com')
-        c.putheader('Cookie','__Host-boxmunge-wall='+'s'*43)
+        c.putheader('Cookie',screen+'; unrelated=must-not-reach-plugin')
         c.putheader('X-Boxmunge-Wall','spoofed')
         c.putheader('X-Boxmunge-Wall-Cookie','spoofed=1')
         c.putheader('X-Forwarded-Uri','/api/actions')
@@ -79,6 +83,9 @@ for attempt in range(100):
         renewed = [v for k,v in cookies if k.lower() == 'set-cookie']
         assert len(renewed) == 1 and 'Max-Age=34560000' in renewed[0], cookies
         assert 'spoofed' not in renewed[0], cookies
+        assert renewed[0].split(';',1)[0] != screen, cookies
+        assert renewed[0].startswith('__Host-boxmunge-wall='+'s'*43+'.'), cookies
+        assert int(renewed[0].split(';',1)[0].split('.')[1]) > time.time()+WALL_MAX_AGE-60, cookies
         doc = json.loads(r.read())
         break
     except OSError:
@@ -87,11 +94,11 @@ for attempt in range(100):
 assert doc['gate']['X-Forwarded-Uri'] == ['/wall/main.js'], doc
 assert doc['gate']['X-Forwarded-Method'] == ['GET'], doc
 assert doc['gate']['X-Boxmunge-Wall'] == [], doc
-assert doc['mode'] == ['office'] and doc['proof'] is None and doc['cookie'] is None, doc
+assert doc['mode'] == [] and doc['proof'] is None and doc['cookie'] is None, doc
 assert doc['renewal'] is None, doc
 for method,path in [('GET','/api/actions'),('POST','/wall/main.js'),('GET','/wall/%6dain.js')]:
     c = http.client.HTTPConnection('PROXY',8080,timeout=2)
-    c.request(method,path,headers={'Host':'ui.example.com','Cookie':'__Host-boxmunge-wall='+'s'*43,
+    c.request(method,path,headers={'Host':'ui.example.com','Cookie':screen,
         'X-Forwarded-Uri':'/wall/main.js','X-Forwarded-Method':'GET','X-Boxmunge-Wall':'spoofed'})
     r = c.getresponse()
     assert r.status == 403, (method,path,r.status,r.read())

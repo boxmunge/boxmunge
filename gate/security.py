@@ -50,16 +50,17 @@ def wall_cookie(key, host, secret, *, now=None):
     return cookie(WALL_COOKIE, value+'.'+_wall_signature(key, host, value), max_age=WALL_MAX_AGE)
 
 
+class WallPairingRequired(ValueError):
+    """The cookie signature no longer matches this gate's proof key."""
+
+
 def _wall_bearer(key, host, value):
-    # Existing screen cookies gain an authenticated browser expiry on their next response.
-    if re.fullmatch(r'[A-Za-z0-9_-]{43}', value):
-        return value, True
     match = re.fullmatch(r'([A-Za-z0-9_-]{43})\.([0-9]{1,12})\.([A-Za-z0-9_-]{43})', value)
     if match is None:
         raise ValueError('Invalid status screen cookie.')
     secret, expires, signature = match.groups()
     if not hmac.compare_digest(signature, _wall_signature(key, host, secret+'.'+expires)):
-        raise ValueError('Invalid status screen cookie.')
+        raise WallPairingRequired('Status screen cookie signature no longer matches.')
     remaining = int(expires) - int(time.time())
     if not 0 < remaining <= WALL_MAX_AGE:
         raise ValueError('Status screen cookie expired.')
@@ -119,11 +120,11 @@ def wall_footer():
 WALL_UNAVAILABLE = b'The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH.'
 
 
-def wall_ended():
+def wall_ended(*, heading='This status screen was turned off by the owner.', action='', clear=True):
     return 401, {'Content-Type': 'text/html; charset=utf-8',
-                 'Set-Cookie': cookie(WALL_COOKIE, '', clear=True)}, (
-        b'<!doctype html><html lang="en"><meta charset="utf-8"><title>Status screen ended</title>'
-        b'<h1>This status screen was turned off by the owner.</h1>'+wall_footer()+b'</html>')
+                 **({'Set-Cookie': cookie(WALL_COOKIE, '', clear=True)} if clear else {})}, (
+        b'<!doctype html><html lang="en"><meta charset="utf-8"><title>Status screen unavailable</title>'
+        b'<h1>'+heading.encode()+b'</h1>'+action.encode()+wall_footer()+b'</html>')
 
 
 def _one(headers, name):
@@ -138,8 +139,11 @@ def wall_forward(gate, host, headers, secret):
         return 403, {}, b'This request is unavailable on a status screen.'
     try:
         secret, refresh = _wall_bearer(gate.proof_key, host, secret)
+    except WallPairingRequired:
+        return wall_ended(heading='This status screen needs to be paired again.',
+                          action='<p>Ask the owner to create a new status screen link and open it on this browser.</p>')
     except ValueError:
-        return wall_ended()
+        return wall_ended(heading='This status screen is not valid.')
     try:
         result = gate._apid('wall.check', {'host': host, 'session': secret})
     except OSError:
@@ -178,7 +182,15 @@ def wall_exchange(gate, host, headers, query):
         from gate.app import UpstreamBusy
         if isinstance(exc, UpstreamBusy):
             raise
-        return wall_ended()
+        screen = read_cookie(headers, WALL_COOKIE)
+        if screen:
+            checked = wall_forward(gate, host, {'X-Forwarded-Uri': '/wall/', 'X-Forwarded-Method': 'GET'}, screen)
+            if checked[0] == 200:
+                from gate.app import ASSETS
+                return 200, {'Content-Type': 'text/html; charset=utf-8'}, (ASSETS / 'wall-session.html').read_bytes()
+            if checked[0] == 503:
+                return checked
+        return wall_ended(heading='This pairing link has been used. Ask the owner for a new one.', clear=False)
     if (not isinstance(result, dict) or set(result) != {'session'} or not isinstance(result['session'], str)
             or not re.fullmatch('[A-Za-z0-9_-]{43}', result['session'])):
         return 503, {}, WALL_UNAVAILABLE

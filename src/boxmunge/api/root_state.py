@@ -3,6 +3,7 @@
 import fcntl
 import os
 import stat
+import time
 from contextlib import contextmanager
 
 from boxmunge.fileutil import atomic_write_bytes
@@ -106,7 +107,7 @@ def write(file, text, *, owner=None):
 
 
 @contextmanager
-def lock(file, *, owner=None, blocking=True):
+def lock(file, *, owner=None, blocking=True, timeout=None):
     owner = OWNER if owner is None else owner
     parent = open_dir_path(file.parent)
     try:
@@ -118,8 +119,11 @@ def lock(file, *, owner=None, blocking=True):
             raise StateError("UI state lock has an unexpected owner. Inspect config/ui-state as supervisor.")
         os.fchmod(fd, 0o600)
     with LockFile(file, create_dir=False, setup=setup) as held:
-        if not held.acquire(fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)):
-            raise LockBusy(str(file))
+        deadline = time.monotonic() + timeout if timeout is not None else None
+        while not held.acquire(fcntl.LOCK_EX | (0 if blocking and deadline is None else fcntl.LOCK_NB)):
+            if deadline is None or time.monotonic() >= deadline:
+                raise LockBusy(str(file))
+            time.sleep(min(.02, max(0, deadline - time.monotonic())))
         yield
 
 

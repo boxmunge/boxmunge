@@ -236,7 +236,7 @@ class PluginManager:
                     self.store.write(entries)  # deny all new reads/jobs before teardown
                     removal_consent_notice(self.paths, name)
                     self._end_sessions(entries[name]["host"])
-                    from boxmunge import plugin_wall
+                    from boxmunge.api import plugin_wall
                     plugin_wall.remove(self.paths, name)
                     options = {"purge": True} if purge else {}
                     if source:

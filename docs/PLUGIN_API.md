@@ -1172,8 +1172,9 @@ The preview adapters expose `/api/session` and
 
 Status screens use three inline, high-risk UI-role actions, each requiring a
 fresh, single-use passkey approval through the normal approval flow. They do
-not require the root security flag. The caller must also be allowed to read the
-bound project with `project.get`.
+not require the root security flag. Creating and extending also require permission
+to read the bound project with `project.get`. Ending remains available after the
+plugin loses that project permission.
 
 - `walls.create` takes `{layout, label, project?, days?}`. Labels have 1–40
   printable characters without control or bidi characters; `days` is 7, 30 or

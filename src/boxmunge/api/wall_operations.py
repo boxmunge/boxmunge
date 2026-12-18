@@ -2,7 +2,7 @@
 """Status screen operations bind the caller's host and live project permission."""
 from urllib.parse import urlencode
 
-from boxmunge import plugin_wall
+from boxmunge.api import plugin_wall
 from boxmunge.api import root_state
 from boxmunge.api.plugin_permissions import permits, enforce
 from boxmunge.api.result import ActionError, ErrorCode
@@ -22,6 +22,7 @@ def _canonical_params(name, params, paths, grant, walls):
     if name == 'walls.create':
         layout, project, label, days = params['layout'], params.get('project'), params['label'], params.get('days', 30)
         values(layout, project, label, days)
+        walls._require_capacity()
         result = {'layout': layout, 'project': project, 'label': label, 'days': days,
                   'host': grant.host, 'plugin': grant.name, 'turn_on': support is None}
     else:
@@ -38,7 +39,7 @@ def _canonical_params(name, params, paths, grant, walls):
         if name == 'walls.extend':
             lifetime(params.get('days', 30))
             result['days'] = params.get('days', 30)
-    if not permits(paths, grant, 'project.get', project):
+    if name != 'walls.end' and not permits(paths, grant, 'project.get', project):
         raise ActionError(ErrorCode.FORBIDDEN, 'This plugin cannot read the status screen project. Inspect plugin access.')
     if project is None:
         result.pop('project', None)
@@ -49,7 +50,7 @@ def execute(name, params, ctx):
     from boxmunge.api.plugin_grants import PluginGrants
     walls = WallSessions.live(ctx.paths, actor=ctx.principal.id)
     try:
-        with walls.locked():
+        with walls.locked(timeout=2.0):
             # Removal publishes phase=removing before waiting for this lock.
             grant = PluginGrants(ctx.paths, owner=root_state.OWNER).get(ctx.principal.name)
             enforce(ctx.paths, grant, name, params)

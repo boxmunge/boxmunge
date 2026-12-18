@@ -102,7 +102,7 @@ def test_no_ui_role_refused(system):
 
 def test_plan_is_canonical_and_support_is_written_first(screens, paths, monkeypatch):
     from boxmunge.api.plan_text import describe
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     approved = approval(screens)
     pending = screens[1].ceremonies.pending(approved['approval_id'], 'approve')
     payload = pending['payload']
@@ -121,7 +121,7 @@ def test_plan_is_canonical_and_support_is_written_first(screens, paths, monkeypa
 
 
 def test_denied_including_off_after_approval(screens, paths):
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     approved = approval(screens)
     plugin_wall.set_support(paths, 'dashboard', False)
     with pytest.raises((ActionError, VerificationError), match='switched status screens off'):
@@ -245,7 +245,7 @@ def test_stash_restore_and_layout_replacement_do_not_resurrect_revoked_binding(s
 
 def test_gate_service_checks_support_and_passkey_on_every_request(screens, paths):
     from boxmunge.api.ui_api import UiService
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     from boxmunge.api.passkeys import PasskeyStore
     result = create(screens)
     code = parse_qs(urlsplit(result['url']).query)['code'][0]
@@ -326,7 +326,7 @@ def test_root_tools_use_same_store(screens, paths):
 
 
 def test_end_all_is_host_scoped_and_keeps_support_and_owner_session(screens, paths):
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     create(screens)
     store(paths).create('credential', 'other.example.com', 'office', None, 'Other', 7, plugin='other')
     screens[0].invoke('walls.end', {'id': 'all'}, shared.PLUGIN,
@@ -341,7 +341,7 @@ def test_plugin_removal_deletes_support_and_sessions(paths, monkeypatch):
     # Exercise the real manager's remove path with its existing fake backend.
     manager = manager.__wrapped__(paths, monkeypatch)
     install(manager)
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     plugin_wall.set_support(paths, 'dashboard', True)
     walls = store(paths)
     record = walls.create('key', 'ui.example.com', 'office', None, 'Office', 30, plugin='dashboard')
@@ -403,7 +403,7 @@ def test_plugin_removal_racing_creation_leaves_no_binding(screens, paths, monkey
         creating.result(timeout=3)
         removing.result(timeout=3)
     assert store(paths).listing() == []
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     assert not plugin_wall.path(paths, 'dashboard').exists()
 
 
@@ -411,6 +411,7 @@ def test_root_cli_commands_and_nonroot_refusals(screens, paths, monkeypatch, cap
     import os
     from boxmunge.commands import ui_walls, plugin_cmd
     from boxmunge.api.wall_operator import call
+    (paths.config / 'ui.json').write_text('{"version":1,"auth_host":"auth.example.com"}')
     class LocalOperator:
         def walls(self, operation, value=''):
             return call(paths, 'walls.'+operation, value)
@@ -425,7 +426,7 @@ def test_root_cli_commands_and_nonroot_refusals(screens, paths, monkeypatch, cap
     ui_walls.run(['revoke', '--all'], paths)
     assert store(paths).listing() == []
     plugin_cmd.run(['wall', 'dashboard', 'off'], paths)
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     assert plugin_wall.read(paths, 'dashboard') == 'denied'
     plugin_cmd.run(['wall', 'dashboard', 'on'], paths)
     assert plugin_wall.read(paths, 'dashboard') == 'on'

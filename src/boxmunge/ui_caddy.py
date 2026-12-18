@@ -102,6 +102,7 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
                 "                    transport http {", "                        read_timeout 0", "                    }",
                 "                    header_up -Cookie", "                    header_up -Authorization",
                 "                    header_up -X-Boxmunge-Wall-Cookie",
+                "                    header_up -X-Boxmunge-Wall",
                 "                    header_up -X-Gate-Proxy", "                    header_down -Set-Cookie",
                 "                    header_down -Service-Worker-Allowed", "                }", "            }", "        }", "    }"]
         sites.append("\n".join([*lines, "}", ""]))

@@ -24,7 +24,7 @@ def test_apid_writes_stay_in_service_writable_paths(screens, paths, monkeypatch)
     import os
     from pathlib import Path
     from boxmunge.api.wall_operator import call
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     opened = {}
     original = os.open
     writes = []
@@ -104,7 +104,7 @@ def test_busy_status_screen_lock_refuses_promptly(screens, paths):
 
 def test_host_change_ends_screens_before_old_host_is_reused(paths, monkeypatch):
     from tests.test_plugin_lifecycle import manager, install
-    from boxmunge import plugin_wall
+    from boxmunge.api import plugin_wall
     from boxmunge.api.ui_api import UiService
     from boxmunge.api.plugin_grants import PluginGrants
     manager = manager.__wrapped__(paths, monkeypatch)
@@ -184,13 +184,13 @@ def test_root_create_requires_ui_role(system, paths):
 
 
 @pytest.mark.parametrize('action', ['walls.create', 'walls.extend', 'walls.end'])
-def test_busy_lock_refuses_inline_execution(screens, paths, action):
+def test_busy_lock_times_out_inline_execution(screens, paths, action):
     from boxmunge.api import root_state, wall_operations
     ctx = SimpleNamespace(paths=paths, principal=shared.PLUGIN)
     def execute():
-        with pytest.raises(ActionError, match='Status screens are busy.*try again'):
+        with pytest.raises(ActionError, match='Status screens stayed busy.*Nothing was changed.*approval was consumed'):
             wall_operations.execute(action, {}, ctx)
     with ThreadPoolExecutor(1) as pool:
         with root_state.lock(store(paths).lock):
             future = pool.submit(execute)
-            future.result(timeout=.5)
+            future.result(timeout=3)

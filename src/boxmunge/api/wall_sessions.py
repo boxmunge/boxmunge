@@ -59,12 +59,15 @@ class WallSessions:
         return cls(paths, credential_active=lambda key: credential_active(paths, key), actor=actor)
 
     @contextmanager
-    def locked(self):
+    def locked(self, *, timeout=None):
         from boxmunge.lock_file import LockBusy
         try:
-            with root_state.lock(self.lock, blocking=False):
+            with root_state.lock(self.lock, blocking=False, timeout=timeout):
                 yield
         except LockBusy as exc:
+            if timeout is not None:
+                raise VerificationError('Status screens stayed busy. Nothing was changed; the approval was consumed. '
+                                        'Retry with a fresh approval.') from exc
             raise VerificationError('Status screens are busy. Wait a moment and try again with a fresh approval.') from exc
 
     def _read(self):
@@ -148,8 +151,7 @@ class WallSessions:
         doc = self._prune(self._read())
         if not self.credential_active(credential):
             raise VerificationError('The approving passkey was removed. Create a status screen with an active key.')
-        if len(doc['walls']) >= MAX_WALLS:
-            raise VerificationError('This box has 16 status screens. End one before creating another.')
+        self._require_capacity(doc)
         # A keyed derivation keeps the cookie stable without storing either bearer.
         raw_code = base64.b32encode(secrets.token_bytes(8)).decode()[:12]
         code = '-'.join(raw_code[i:i+4] for i in (0, 4, 8))
@@ -164,6 +166,13 @@ class WallSessions:
             self._write(doc)
             return {'id': identity, 'code': code, **record}
         return self._event('ui.wall_create', self._metadata(identity, record, days=days), change)
+
+    def _require_capacity(self, doc=None):
+        """Caller holds the walls lock; count only screens that remain live."""
+        if doc is None:
+            doc = self._prune(self._read())
+        if len(doc['walls']) >= MAX_WALLS:
+            raise VerificationError('This box has 16 status screens. End one before creating another.')
 
     def _secret(self, code):
         from boxmunge.api.ui_keys import key_bytes
@@ -201,7 +210,7 @@ class WallSessions:
 
     def _binding_active(self, record):
         """Read the current registration and support while holding the walls lock."""
-        from boxmunge import plugin_wall
+        from boxmunge.api import plugin_wall
         from boxmunge.api.plugin_grants import PluginGrants
         grant = PluginGrants(self.paths, owner=root_state.OWNER).read().get(record['plugin'])
         return (grant is not None and grant.phase == 'active' and grant.host == record['host']

@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import yaml
 
-from boxmunge import plugin_wall
+from boxmunge.api import plugin_wall
 from boxmunge.api.result import ActionError
 from boxmunge.api.ui_api import UiService
 from boxmunge.api.webauthn import VerificationError
@@ -21,30 +21,60 @@ from tests.api import test_plugin_authorization as shared
 screens, screen_keys, system = feature.screens, feature.screen_keys, feature.system
 
 
+def _support_calls(source, file):
+    calls = {'_write': set(), 'enable_for_create': set(), 'set_support': set()}
+    tree = ast.parse(source)
+    imports = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports[alias.asname or alias.name.split('.')[0]] = alias.name if alias.asname else alias.name.split('.')[0]
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                imports[alias.asname or alias.name] = (node.module or '')+'.'+alias.name
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for call in ast.walk(function):
+            if not isinstance(call, ast.Call):
+                continue
+            name = ast.unparse(call.func)
+            head, dot, tail = name.partition('.')
+            name = imports.get(head, head) + (dot+tail if dot else '')
+            for operation in calls:
+                if name == 'boxmunge.api.plugin_wall.'+operation or file == 'api/plugin_wall.py' and name == operation:
+                    calls[operation].add((file, function.name))
+    return calls
+
+
+@pytest.mark.guard
+@pytest.mark.parametrize('source', [
+    'import boxmunge.api.plugin_wall as support\ndef bad(): support._write(None, "x", "on")',
+    'from boxmunge.api import plugin_wall as support\ndef bad(): support._write(None, "x", "on")',
+    'from boxmunge.api.plugin_wall import _write as w\ndef bad(): w(None, "x", "on")',
+])
+def test_support_inventory_catches_aliased_private_writer(source):
+    assert _support_calls(source, 'api/example.py')['_write'] == {('api/example.py', 'bad')}
+
+
 @pytest.mark.guard
 def test_support_writer_inventory():
     root = Path(__file__).parents[2] / 'src/boxmunge'
     writers = set()
     callers = set()
+    root_callers = set()
     for file in root.rglob('*.py'):
         tree = ast.parse(file.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and node.value == 'walls-support':
-                assert file == root / 'plugin_wall.py'
-        for function in ast.walk(tree):
-            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            for call in ast.walk(function):
-                if not isinstance(call, ast.Call):
-                    continue
-                name = ast.unparse(call.func)
-                site = (file.relative_to(root).as_posix(), function.name)
-                if name in ('plugin_wall.write', 'plugin_wall._write') or file.name == 'plugin_wall.py' and name in ('write', '_write'):
-                    writers.add(site)
-                if name == 'plugin_wall.enable_for_create':
-                    callers.add(site)
-    assert writers == {('plugin_wall.py', 'set_support'), ('plugin_wall.py', 'enable_for_create')}
+                assert file == root / 'api/plugin_wall.py'
+        calls = _support_calls(file.read_text(), file.relative_to(root).as_posix())
+        writers.update(calls['_write'])
+        callers.update(calls['enable_for_create'])
+        root_callers.update(site[0] for site in calls['set_support'])
+    assert writers == {('api/plugin_wall.py', 'set_support'), ('api/plugin_wall.py', 'enable_for_create')}
     assert callers == {('api/wall_operations.py', 'execute'), ('api/wall_operator.py', 'create')}
+    assert root_callers == {'commands/plugin_cmd.py'}
 
 
 @pytest.mark.parametrize('operator', [False, True])

@@ -2,7 +2,7 @@
 """Root's status screen tools share the apid store and live passkey checks."""
 from urllib.parse import urlencode
 
-from boxmunge import plugin_wall
+from boxmunge.api import plugin_wall
 from boxmunge.api import root_state
 from boxmunge.api.passkeys import PasskeyStore
 from boxmunge.api.plugin_grants import PluginGrants
