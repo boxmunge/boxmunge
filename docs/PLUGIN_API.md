@@ -1154,9 +1154,11 @@ deduplication is not permission to reuse a read approval. Custom browser
 adapters must carry `approval_id` on each security GET and forward approvals for
 sensitive action reads. The starter's `/api/security?project=…` route cannot
 carry a sensitive-read approval and is refused on installed apid. Its
-`/api/approval` route also refuses security/supply-chain read action names, so
-the starter cannot prepare these read approvals. A custom adapter must add
-bounded routes for this flow. Until then, read them over SSH: `boxmunge security PROJECT` for CVE findings, and the `supply-chain` views for supply-chain state, in the deploy shell or as root.
+`/api/approval` route admits `security.summary` only with exactly
+`params: {"view":"sessions"}`, for the status screen listing. Other security
+and supply-chain read approvals still need a custom bounded adapter. Read
+those over SSH: `boxmunge security PROJECT` for CVE findings, and the
+`supply-chain` views for supply-chain state, in the deploy shell or as root.
 
 The four security endpoints require the root security flag and a passkey per
 use. The two log views accept `limit` (1–200, default 50) and opaque `cursor`;
@@ -1187,6 +1189,32 @@ plugin loses that project permission.
 - `walls.end` takes `{id}` and returns `{}`. Use a listing's 64-character hex
   id for one status screen, or `"all"` for all on the caller's host. This leaves
   owner sessions and status screen support enabled.
+
+The starter browser adapter requests these approvals with `POST /api/approval`,
+`{"action":"walls.create|walls.extend|walls.end","params":{...},"return_to":"/…"}`
+(`return_to` is optional). It forwards to `POST /v1/approvals`; the gate shows
+apid's canonical plan and obtains the passkey approval. Approval state events
+and reconnect catch-up use the existing flow.
+
+After approval, the browser sends `{"params":{...},"approval_id":"<id>"}` to
+one of these fixed endpoints:
+
+| Browser POST | Upstream POST | Inline result in `data` |
+| --- | --- | --- |
+| `/api/status-screens/create` | `/v1/actions/walls.create` | `{id, url}` |
+| `/api/status-screens/extend` | `/v1/actions/walls.extend` | `{}` |
+| `/api/status-screens/end` | `/v1/actions/walls.end` | `{}` |
+
+The adapter validates the action's public fields and forwards
+`{"params":{...},"approval":{"approval_id":"<id>"}}` with the current
+gate session proof. It returns the upstream response envelope unchanged.
+End always invokes `walls.end`; `/api/session-end` remains for owner sessions.
+These inline results are never jobs. The starter's
+`bmExecuteStatusScreen(action, params, approvalId)` helper returns the `data`
+object unchanged; the status screen UI calls it after the gate approval.
+For the listing, request `security.summary` with exactly
+`{"view":"sessions"}` through `/api/approval`, then pass the single-use
+approval ID to `GET /api/security/sessions?approval_id=<id>`.
 
 Status screens appear with `kind: "wall"` in the passkey-gated Sessions view.
 Extend and End refuse ids belonging to another plugin host, both when approval

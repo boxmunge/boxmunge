@@ -36,16 +36,28 @@
     if (!response.ok || !result.ok) throw new Error(result.error?.message || "Action failed. Inspect the job and app state before trying again.");
     return result.data;
   }
+  const screenEndpoints = new Map([
+    ["walls.create", "/api/status-screens/create"],
+    ["walls.extend", "/api/status-screens/extend"],
+    ["walls.end", "/api/status-screens/end"],
+  ]);
+  window.bmExecuteStatusScreen = async (action, params, approvalId) => {
+    const path = screenEndpoints.get(action);
+    if (!path) throw new Error("Choose Create, Extend or End for a status screen.");
+    if (typeof approvalId !== "string" || !/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(approvalId)) throw new Error("A status screen change needs a fresh approval id.");
+    return request(path, {params, approval_id: approvalId});
+  };
   function message(text, call = activeCall, state) {
     $("action-status").textContent = text;
     if (call) { call.statusText = text; if (state) call.statusState = state; }
     if (call?.feedback) call.feedback.textContent = text;
     if (call?.button && state) { call.button.dataset.state = state; call.button.disabled = state === "inflight"; }
+    call?.onState?.(text, state);
   }
   function feedback(call) {
     if (!call.button) return;
-    call.feedback = node("p"); call.feedback.setAttribute("role", "status"); call.button.parentNode?.append(call.feedback);
-    message(`Preparing ${call.description} for ${call.params.project}…`, call, "inflight");
+    if (!call.onState) { call.feedback = node("p"); call.feedback.setAttribute("role", "status"); call.button.parentNode?.append(call.feedback); }
+    message(`Preparing ${call.description}${call.params.project ? " for " + call.params.project : ""}…`, call, "inflight");
   }
   function bindAction(button, action, project, endpoint) {
     const call = [chosen, pending?.call, ...jobCalls.values()].find(call => call && call.action === action && call.params.project === project && (!endpoint || call.params.name === endpoint));
@@ -56,6 +68,11 @@
     button.disabled = button.dataset.state === "inflight";
   }
   async function execute(call, approvalId) {
+    if (call.inline) {
+      await call.inline(approvalId);
+      message(call.success || "Done.", call, "done");
+      return;
+    }
     const path = call.action === "app.action" ? "/api/app-action" : "/api/platform-action";
     const params = call.action === "app.action" ? {...call.params} : {params: call.params, action: call.action};
     const job = await request(path, {...params, ...(approvalId ? {approval_id: approvalId} : {})});
@@ -92,17 +109,19 @@
     try { await execute(call, id); } catch (error) { message(error.message, call, "failed"); } finally { busy = false; }
   });
   async function start(call) {
-    if (pending || chosen || busy) { message("Finish or close the open approval window before starting another action."); return; }
+    if (pending || chosen || busy) { message("Finish or close the open approval window before starting another action."); return false; }
     busy = true; activeCall = call; feedback(call);
     try {
       await configuration();
       if (call.risk !== "low") {
         chosen = call;
-        $("confirm-plan").textContent = `${call.description}\nProject: ${call.params.project}\nAction: ${call.action}\nArguments: ${JSON.stringify(call.params)}\n\nThe next screen is owned by the platform. Check its pinned plan before using your passkey.`;
+        const details = call.inline ? call.description : `${call.description}\nProject: ${call.params.project}\nAction: ${call.action}\nArguments: ${JSON.stringify(call.params)}`;
+        $("confirm-plan").textContent = `${details}\n\nThe next screen is owned by the platform. Check its pinned plan before using your passkey.`;
         $("confirm-action").showModal();
       } else await execute(call);
-    } catch (error) { message(error.message, call, "failed"); }
+    } catch (error) { message(error.message, call, "failed"); return false; }
     finally { busy = false; }
+    return true;
   }
   $("confirm-cancel").addEventListener("click", () => { message("Action cancelled.", chosen, "denied"); chosen = null; $("confirm-action").close(); });
   $("confirm-action").addEventListener("cancel", () => { message("Action cancelled.", chosen, "denied"); chosen = null; });

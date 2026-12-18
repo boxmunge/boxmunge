@@ -205,7 +205,15 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_render_wait.cjs', 'starter_navigation.cjs', 'starter_actions.cjs', 'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs', 'starter_dedupe_platform.cjs', 'starter_no_observe.cjs'])
+@pytest.mark.parametrize('script', [
+    'starter_render_wait.cjs', 'starter_navigation.cjs', 'starter_actions.cjs',
+    'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs',
+    'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs',
+    'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs',
+    'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs',
+    'starter_dedupe_platform.cjs', 'starter_no_observe.cjs',
+    'starter_wall.cjs', 'starter_screen_transport.cjs', 'starter_screens.cjs',
+])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -410,3 +418,40 @@ def test_editor_state_and_responsive_controls_use_theme_tokens():
     assert re.search(r'\.bm-editor-control\{[^}]*flex:1 1', css)
     css = (ASSETS / 'starter.css').read_text()
     assert re.search(r'\.bm-tabs\{[^}]*flex-wrap:wrap[^}]*overflow:visible', css)
+
+
+def test_status_screen_assets_tokens_and_narrow_keyboard_controls():
+    html = (ASSETS / 'index.html').read_text()
+    for name, mime in [('screens.js', 'text/javascript'),
+                       ('screens-strings.js', 'text/javascript'), ('screens.css', 'text/css')]:
+        assert dev_server.ASSETS['/' + name] == (name, mime + '; charset=utf-8')
+        assert '/' + name in html
+    css = (ASSETS / 'screens.css').read_text()
+    assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|url\(|@import', css)
+    assert ':focus-visible{outline:2px solid var(--bm-text)' in css
+    assert ':is(button,input,select){min-height:44px}' in css
+    assert '@media(max-width:480px)' in css
+    assert '.bm #sessions-view [hidden]{display:none}' in css
+    assert 'grid-template-columns:minmax(0,1fr)' in css
+    assert 'overflow-wrap:anywhere' in css
+    assert 'animation:none;transition:none' in css
+
+
+@pytest.mark.parametrize('theme', ['graphite', 'fathom', 'sodium', 'phosphor'])
+@pytest.mark.parametrize('mode', ['dark', 'light'])
+def test_status_screen_text_controls_errors_and_focus_have_aa_contrast(theme, mode):
+    from boxmunge.theme_contrast import colour, contrast, over, surfaces
+    from boxmunge.theme_values import resolve_mode
+    raw = json.loads(Path('src/boxmunge/theme_tokens.json').read_text())['themes'][theme][mode]
+    resolve = resolve_mode(raw)
+    tokens = {name: resolve(name) for name in raw}
+    text = colour(tokens['text'])
+    backgrounds = surfaces(tokens)
+    backgrounds += [over(colour(tokens[name]), surface)
+                    for name in ('code-bg', 'raised') for surface in surfaces(tokens)]
+    assert min(contrast(text, surface) for surface in backgrounds) >= 4.5
+    css = (ASSETS / 'screens.css').read_text()
+    assert re.search(r'#screens-error\{[^}]*background:var\(--bm-surface-solid\);color:var\(--bm-text\)', css)
+    assert re.search(r'button\[data-state\]:not\(:disabled\)\{[^}]*color:var\(--bm-text\)', css)
+    assert 'opacity:1;filter:none' in css
+    assert min(contrast(text, surface) for surface in surfaces(tokens)) >= 3

@@ -22,42 +22,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode, parse_qs, urlsplit
 if __package__:
+    from plugins.server_assets import ASSETS
     from plugins.wall_guard import ScreenRoutes, screen_request
     from plugins.http_refusal import drain_request
     from plugins.routes import POST_ROUTES, post_route, query, parse, route_api
     from plugins.layout_store import layout_route
     from plugins.theme_relay import theme_route
 else:
+    from server_assets import ASSETS
     from wall_guard import ScreenRoutes, screen_request
     from http_refusal import drain_request
     from routes import POST_ROUTES, post_route, query, parse, route_api
     from layout_store import layout_route
     from theme_relay import theme_route
 
-ASSETS = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/editor-strings.js": ("editor-strings.js", "text/javascript; charset=utf-8"),
-    "/editor-grid.js": ("editor-grid.js", "text/javascript; charset=utf-8"),
-    "/editor-form.js": ("editor-form.js", "text/javascript; charset=utf-8"),
-    "/editor.js": ("editor.js", "text/javascript; charset=utf-8"),
-    "/editor.css": ("editor.css", "text/css; charset=utf-8"),
-    "/session.js": ("session.js", "text/javascript; charset=utf-8"),
-    "/ux.js": ("ux.js", "text/javascript; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
-    "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
-    "/starter.css": ("starter.css", "text/css; charset=utf-8"),
-    "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
-    "/fonts.css": ("fonts.css", "text/css; charset=utf-8"),
-    "/themes.json": ("themes.json", "application/json"),
-    "/layout.schema.json": ("layout.schema.json", "application/json"),
-    "/layout.js": ("layout.js", "text/javascript; charset=utf-8"),
-    "/panels/chart.js": ("panels/chart.js", "text/javascript; charset=utf-8"),
-    "/panels/sparkline.js": ("panels/sparkline.js", "text/javascript; charset=utf-8"),
-    "/appearance-strings.js": ("appearance-strings.js", "text/javascript; charset=utf-8"),
-    "/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
-}
 MAX_RESPONSE = 8 * 1024 * 1024
 STREAM_IDLE_TIMEOUT = 310
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
@@ -266,6 +244,15 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
     def setup(self) -> None:
         super().setup()
         self.connection.settimeout(5)
+
+    def _wall_request(self, method):
+        if (not screen_request(getattr(self, "headers", {}))
+                and (self.path.startswith(("/wall/", "/api/wall/")) or self.path == "/favicon.ico")):
+            if method not in ("GET", "HEAD"):
+                self.close_connection = True
+            self._screen_response((403, [], b"Open status screens in a paired browser."))
+            return True
+        return super()._wall_request(method)
 
     def _allowed(self, *, document_navigation=False) -> bool:
         # Require the configured host and origin even for document navigations.

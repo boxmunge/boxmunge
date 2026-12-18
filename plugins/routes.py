@@ -2,6 +2,7 @@
 """A fixed browser API. This is not an arbitrary URL or action proxy."""
 import json
 import re
+import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
@@ -9,7 +10,33 @@ PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
 PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan",
             "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"}
-POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end", "/api/appearance"}
+SCREEN_ACTIONS = {"/api/status-screens/" + operation: "walls." + operation
+                  for operation in ("create", "extend", "end")}
+POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end", "/api/appearance"} | SCREEN_ACTIONS.keys()
+
+
+def screen_params(action, params):
+    """Only public status screen fields can enter an approval or execution."""
+    required, optional = ({"layout", "label"}, {"project", "days"}) if action == "walls.create" else (
+        ({"id"}, {"days"}) if action == "walls.extend" else ({"id"}, set()))
+    if not isinstance(params, dict) or not required <= params.keys() or params.keys() - required - optional:
+        raise ValueError("Send this status screen action's required fields only.")
+    if action == "walls.create":
+        layout, label = params["layout"], params["label"]
+        if not isinstance(layout, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,62}", layout):
+            raise ValueError("Choose a valid layout for this status screen.")
+        if (not isinstance(label, str) or not 1 <= len(label) <= 40
+                or any(not c.isprintable() or unicodedata.category(c).startswith("C") for c in label)):
+            raise ValueError("A status screen label needs 1–40 printable characters without control or bidi characters.")
+        if "project" in params and (not isinstance(params["project"], str) or not PROJECT.fullmatch(params["project"])):
+            raise ValueError("Choose a valid project for this status screen.")
+    else:
+        identifier = params["id"]
+        if not isinstance(identifier, str) or not (re.fullmatch(r"[0-9a-f]{64}", identifier)
+                or action == "walls.end" and identifier == "all"):
+            raise ValueError("Choose a status screen id; only End accepts all.")
+    if "days" in params and (type(params["days"]) is not int or params["days"] not in (7, 30, 90)):
+        raise ValueError("Choose 7, 30 or 90 days for this status screen.")
 
 
 def query(target, fields, *, optional=()):
@@ -58,9 +85,22 @@ def post_route(path, body, *, fixture):
         if not {"id", "approval_id"} == set(body) or not isinstance(body["id"], str) or not re.fullmatch(r"[0-9a-f]{64}", body["id"]) or not isinstance(body["approval_id"], str) or not JOB.fullmatch(body["approval_id"]):
             raise ValueError("Send a session id and a fresh session-ending approval id.")
         return "/v1/actions/sessions.end", {"params": {"id": body["id"]}, "approval": {"approval_id": body["approval_id"]}}
+    if path in SCREEN_ACTIONS:
+        if (set(body) != {"params", "approval_id"} or not isinstance(body["approval_id"], str)
+                or not JOB.fullmatch(body["approval_id"])):
+            raise ValueError("Send status screen params and a fresh approval id only.")
+        action = SCREEN_ACTIONS[path]
+        screen_params(action, body["params"])
+        return "/v1/actions/" + action, {"params": body["params"], "approval": {"approval_id": body["approval_id"]}}
     if path == "/api/approval":
-        if not {"action", "params"} <= set(body) or set(body) - {"action", "params", "return_to"} or body["action"] not in PLATFORM | {"app.action", "sessions.end"}:
+        if (not {"action", "params"} <= set(body) or set(body) - {"action", "params", "return_to"}
+                or not isinstance(body["action"], str)
+                or body["action"] not in PLATFORM | {"app.action", "sessions.end", "security.summary"} | set(SCREEN_ACTIONS.values())):
             raise ValueError("Choose one of this dashboard's declared actions.")
+        if body["action"] in SCREEN_ACTIONS.values():
+            screen_params(body["action"], body["params"])
+        if body["action"] == "security.summary" and body["params"] != {"view": "sessions"}:
+            raise ValueError("This dashboard requests only the sessions security view.")
         return "/v1/approvals", body
     if path == "/api/platform-action" and "params" in body:
         if not {"action", "params"} <= body.keys() or body.keys() - {"action", "params", "approval_id"} or body["action"] not in PLATFORM:

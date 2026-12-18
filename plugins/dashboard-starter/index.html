@@ -24,6 +24,9 @@
   <script src="/panels/action.js" defer></script>
   <script src="/panels/app-panels.js" defer></script>
   <script src="/controls.js" defer></script>
+  <link rel="stylesheet" href="/screens.css">
+  <script src="/screens-strings.js" defer></script>
+  <script src="/screens.js" defer></script>
   <script src="/appearance-strings.js" defer></script>
   <script src="/appearance.js" defer></script>
   <link rel="stylesheet" href="/editor.css">
@@ -38,10 +41,11 @@
   <div class="bm-app">
     <header class="bm-top">
       <a class="bm-brand" href="#overview"><i class="bm-ico" data-i="box" aria-hidden="true"></i>boxmunge</a>
-      <nav class="bm-tabs" aria-label="Dashboard"><button class="bm-tab" id="overview-tab" aria-current="page">Overview</button><button class="bm-tab" id="project-tab">Project operations</button><button class="bm-tab" id="edit-layout-entry" type="button">Edit layout</button></nav>
+      <nav class="bm-tabs" aria-label="Dashboard"><button class="bm-tab" id="overview-tab" aria-current="page">Overview</button><button class="bm-tab" id="project-tab">Project operations</button><button class="bm-tab" id="edit-layout-entry" type="button">Edit layout</button><button class="bm-tab" id="sessions-open" type="button" aria-controls="sessions-view" aria-expanded="false">Sessions</button></nav>
       <div class="bm-top__end"><span class="bm-conn" id="connection" data-conn="reconnecting" role="status"><span class="bm-dot" aria-hidden="true"></span><span id="connection-text">Connecting</span></span><button class="bm-iconbtn" id="refresh" type="button" title="Refresh layouts and grants" aria-label="Refresh layouts and grants" data-protected><i class="bm-ico" data-i="refresh" aria-hidden="true"></i></button><button class="bm-iconbtn" id="appearance-open" type="button" title="Appearance" aria-label="Appearance" data-protected><i class="bm-ico" data-i="sliders" aria-hidden="true"></i></button><span class="bm-session"><span class="bm-avatar" aria-hidden="true"><i class="bm-ico" data-i="key"></i></span><span id="session-identity" data-protected>Checking session…</span></span><a class="bm-btn" data-size="sm" id="sign-in" href="/" hidden>Sign in again</a><button class="bm-btn" data-variant="ghost" data-size="sm" id="sign-out" type="button"><i class="bm-ico" data-i="signout" aria-hidden="true"></i>Sign out</button></div>
     </header>
     <main class="bm-main">
+      <section class="bm-panel" id="sessions-view" aria-labelledby="sessions-title" hidden></section>
       <div class="bm-statusline bm-starter-status"><span id="environment" role="status">Checking login session…</span><span class="bm-statusline__end" id="updated">Waiting for snapshot</span></div>
       <div class="bm-banner" id="connection-banner" data-tone="warn" role="status" hidden><i class="bm-ico" data-i="unplug" aria-hidden="true"></i><span class="bm-banner__title" id="connection-banner-title"></span><span class="bm-banner__line" id="connection-banner-line"></span><span class="bm-banner__end"><button class="bm-btn" data-size="sm" type="button" id="connection-retry">Reconnect</button></span></div>
       <p id="theme-fallback" class="bm-banner" data-tone="warn" role="status" data-protected hidden></p>
