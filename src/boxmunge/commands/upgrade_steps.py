@@ -29,7 +29,11 @@ from boxmunge.docker import DockerError
 from boxmunge.fileutil import atomic_write_text, project_lock, LockError
 from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.log import log_operation, log_error, log_warning
-from boxmunge.manifest import CURRENT_SCHEMA_VERSION, ManifestError, validate_manifest
+from boxmunge.manifest import (
+    CURRENT_SCHEMA_VERSION, ManifestError, ManifestTooNew, load_manifest_as_written,
+    validate_manifest,
+)
+from boxmunge.manifest_future import stored_problem
 from boxmunge.git_layout import repo_ownership_advice
 from boxmunge.migration import migrate_manifest, MigrationError
 from boxmunge.pause import render_maintenance_caddy_config
@@ -68,7 +72,8 @@ def _project_dirs(paths: BoxPaths) -> Iterator[Path]:
 def require_manifest(project_dir: Path) -> Path:
     """The project's manifest.yml; ManifestError, with the fix, for a link
     whose target is missing. Only called for a project that is not excluded
-    (exclusion() reads no manifest)."""
+    (exclusion() reads the manifest only to find one too new, and leaves a
+    missing one to this)."""
     path = project_dir / "manifest.yml"
     if path.is_symlink() and not path.exists():
         raise ManifestError(
@@ -77,17 +82,44 @@ def require_manifest(project_dir: Path) -> Path:
     return path
 
 
+@dataclass(frozen=True)
+class TooNewManifest:
+    """A project whose stored manifest was written for a newer boxmunge
+    (manifest_future.stored_problem): this release must not read it, so its
+    site and containers stay exactly as they are."""
+    reason: str
+
+    def __str__(self) -> str:
+        return f"{self.reason}; {ManifestTooNew.ACTION}"
+
+
+def too_new_manifest(paths: BoxPaths, name: str) -> TooNewManifest | None:
+    """TooNewManifest for a manifest written for a newer boxmunge, else None.
+    One that cannot be read or is damaged is left to the reader that follows,
+    which refuses it (require_manifest, load_manifest)."""
+    try:
+        written = load_manifest_as_written(paths.project_manifest(name))
+    except ManifestError:
+        return None
+    problem = stored_problem(written)
+    if problem is None or problem[0] != "newer":
+        return None
+    return TooNewManifest(problem[1])
+
+
 def exclusion(paths: BoxPaths, name: str) -> (
-        InstallTxn | ReleaseStateError | UnreadableRecord | None):
+        InstallTxn | ReleaseStateError | UnreadableRecord | TooNewManifest | None):
     """Why the upgrade leaves `name` exactly as it is, or None: an open
-    install, an install record this release cannot read, or a pause or
-    quarantine record it cannot read. Read-only; the one decision behind the
-    dry run and the apply."""
+    install, an install record this release cannot read, a pause or
+    quarantine record it cannot read, or a manifest written for a newer
+    boxmunge. Read-only; the one decision behind the dry run and the apply."""
     try:
         txn = load_txn(paths, name)
     except ReleaseStateError as e:
         return e
-    return txn if txn is not None else unreadable_record(paths, name)
+    if txn is not None:
+        return txn
+    return unreadable_record(paths, name) or too_new_manifest(paths, name)
 
 
 def _unreadable_release_files(paths: BoxPaths, name: str, txn: InstallTxn) -> tuple[str | None, str | None]:

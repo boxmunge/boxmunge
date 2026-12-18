@@ -26,7 +26,7 @@ from boxmunge.docker_run import DockerError
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.lifecycle import is_blocked
-from boxmunge.manifest import ManifestError
+from boxmunge.manifest import ManifestError, ManifestTooNew
 from boxmunge.pause import awaiting_deploy, is_paused, pause_incomplete
 from boxmunge.paths import InvalidProjectName
 from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dir_names
@@ -46,6 +46,8 @@ def _fix(paths: BoxPaths, name: str, error: Exception) -> str:
     if isinstance(error, InvalidProjectName):
         return (f"boxmunge cannot manage a project under this name, so recreate it under "
                 f"another name, then move {paths.projects / name} out of {paths.projects}")
+    if isinstance(error, ManifestTooNew):
+        return ManifestTooNew.ACTION
     if isinstance(error, ManifestError):
         return f"correct the manifest (`validate {name}` names the problem)"
     if isinstance(error, QuarantineError):

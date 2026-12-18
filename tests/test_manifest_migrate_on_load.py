@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from boxmunge.manifest import (
-    CURRENT_SCHEMA_VERSION, ManifestError, load_manifest,
+    CURRENT_SCHEMA_VERSION, ManifestError, ManifestTooNew, load_manifest,
     load_manifest_as_written, write_manifest,
 )
 
@@ -53,12 +53,33 @@ class TestMigrateOnLoad:
         assert load_manifest(link)["schema_version"] == CURRENT_SCHEMA_VERSION
         assert link.is_symlink()
 
-    @pytest.mark.parametrize("bad", [True, "2", CURRENT_SCHEMA_VERSION + 1, 0])
-    def test_invalid_schema_version_is_left_for_validation(
+    @pytest.mark.parametrize("bad", [True, False, "2", 2.0, None, 0, -1])
+    def test_a_stored_schema_version_that_is_not_a_positive_integer_is_damage(
         self, tmp_path: Path, bad: object,
     ) -> None:
+        """A stored manifest passed validation at deploy; validation reads
+        the author's file through load_manifest_as_written instead."""
         path = _write(tmp_path / "manifest.yml", {**V1, "schema_version": bad})
-        assert load_manifest(path)["schema_version"] == bad
+        with pytest.raises(ManifestError, match="damaged") as caught:
+            load_manifest(path)
+        assert not isinstance(caught.value, ManifestTooNew)
+        assert load_manifest_as_written(path)["schema_version"] == bad
+
+    @pytest.mark.parametrize("reserved", [
+        {"identity": {}},
+        {"services": {"web": {"port": 80, "routes": [{"path": "/", "gate": "required"}]}}},
+    ])
+    def test_a_stray_reserved_key_does_not_make_a_stored_manifest_too_new(
+        self, tmp_path: Path, reserved: dict,
+    ) -> None:
+        """Deployed earlier on 0.13.x and ignored; only schema_version judges."""
+        path = _write(tmp_path / "manifest.yml", {**V1, **reserved})
+        assert load_manifest(path)["schema_version"] == CURRENT_SCHEMA_VERSION
+
+    def test_a_newer_schema_is_refused_not_half_read(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "manifest.yml", {**V1, "schema_version": CURRENT_SCHEMA_VERSION + 1})
+        with pytest.raises(ManifestError, match="up to 3"):
+            load_manifest(path)
 
     def test_as_written_is_not_migrated(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "manifest.yml", V1)
