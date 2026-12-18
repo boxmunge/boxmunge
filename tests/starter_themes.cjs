@@ -4,7 +4,7 @@ const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/st
 const tick=()=>new Promise(setImmediate);
 async function scenario({broken=false,failed=null,theme='custom-theme',catalogFailure=false}={}){
  const nodes=new Map(),links=[],calls=[];
- function get(id){if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',hidden:false,textContent:'',listeners:new Map(),children:[],append(value){this.children.push(value);},addEventListener(n,fn){this.listeners.set(n,fn);},focus(){}});return nodes.get(id);}
+ function get(id){if(!nodes.has(id))nodes.set(id,{dataset:{},value:'',hidden:false,textContent:'',listeners:new Map(),children:[],append(value){this.children.push(value);},addEventListener(n,fn){this.listeners.set(n,fn);},focus(){},querySelector(){return get("save-button");},setAttribute(){},closest(){return null;}});return nodes.get(id);}
  const head={append(link){links.push(link);queueMicrotask(()=>{if(link.href.endsWith('/'+failed))link.onerror();else link.onload();});}};
  const context={BM:{body:async r=>r.json()},document:{getElementById:get,head,createElement:tag=>({dataset:{},addEventListener(){},remove(){this.removed=true;}})},
   localStorage:{getItem(){},setItem(){}},setTimeout,clearTimeout,

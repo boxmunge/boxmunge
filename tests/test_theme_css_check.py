@@ -123,3 +123,53 @@ def test_unknown_vars_refused_and_known_gradient_var_accepted():
 
 def test_css_variable_requires_prefix():
     assert check_css(".x{color:var(text)}")
+
+
+@pytest.mark.parametrize("property_name", ["width", "inset", "pointer-events", "display"])
+def test_property_refusal_names_location_and_remedy(property_name):
+    reasons = check_css(f"/* Theme */\n.card {{\n  {property_name}: none;\n}}")
+    assert len(reasons) == 1
+    reason = reasons[0]
+    assert "Line 3" in reason and ".card" in reason and property_name in reason
+    assert "Remove" in reason and "allowed properties" in reason
+    assert "docs/plugins/THEMES.md#6-dashboard-css-rules" in reason
+
+
+@pytest.mark.parametrize("css", HOSTILE)
+def test_css_refusals_have_one_line_location_and_guidance(css):
+    reasons = check_css(css, {"tex/a.png", "fonts/x.woff2"})
+    for reason in reasons:
+        assert reason.startswith("Line ")
+        assert "\n" not in reason and "\r" not in reason
+        assert "docs/plugins/THEMES.md#6-dashboard-css-rules" in reason
+
+
+@pytest.mark.parametrize("css,property_name", [
+    ('.x{content:attr(title)}', 'content'),
+    ('.x{transform:translateX(-9999px)}', 'transform'),
+    ('.x{background:image-set("remote.png" 1x)}', 'background'),
+    ('@font-face{font-family:"X";src:url("https://example.test/x.woff2")}', 'src'),
+    ('.x{color:"one" "two"}', 'color'),
+])
+def test_one_cause_does_not_repeat_value_refusals(css, property_name):
+    reasons = check_css(css)
+    assert len(reasons) == 1
+    assert property_name in reasons[0]
+
+
+def test_import_refusal_is_one_actionable_line():
+    reasons = check_css('\n@import "other.css";')
+    assert len(reasons) == 1
+    assert "Line 2" in reasons[0] and "@import" in reasons[0]
+    assert "Remove" in reasons[0]
+
+
+def test_multiline_selector_is_reported_on_one_line():
+    reasons = check_css('.card,\n[data-state="error"] {\n display: none;\n}')
+    assert len(reasons) == 1
+    assert ".card," in reasons[0] and '[data-state="error"]' in reasons[0]
+    assert "Line 3" in reasons[0] and "\n" not in reasons[0]
+
+
+def test_priority_and_attribute_selectors_remain_accepted():
+    assert check_css('input[value^="a"]{color:var(--bm-text) !important}') == []

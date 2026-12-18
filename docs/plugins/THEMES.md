@@ -322,7 +322,7 @@ checks cover the gate pairs; test the complete dashboard for accessibility too.
 ## 6. Dashboard CSS rules
 
 Dashboard CSS is optional extra CSS for the classes and attributes in section 4.
-The installer applies fail-closed hardening: unsupported syntax is refused.
+The installer refuses unsupported syntax.
 This checker does not replace checking the package's CSS yourself. The protection
 for sign-in and approval screens is that the gate takes only tokens and fonts,
 never `theme.css`.
@@ -351,6 +351,38 @@ The supported ordinary properties are `color`, `background-color`,
 `caret-color` and `accent-color`. CSS is capped at 128 KiB, 1024 rules, 32768
 lexical tokens and nesting depth 8. Shadows in dashboard CSS have no bounds intended to control overlays.
 The checker gives no guarantee about overlays or text substitution.
+
+The supported `@font-face` descriptors are `font-family`, `src`, `font-style`,
+`font-weight` and `font-display`. Use a single family name, `normal` or `italic`
+style, and weights in multiples of 100 from 100 to 900 (or a two-value range).
+The source must name one packaged `fonts/<name>.woff2` file, optionally followed
+by `format("woff2")`.
+Supported value functions are `rgb()`, `rgba()`, `hsl()`, `hsla()`, `var()`,
+`linear-gradient()`, `radial-gradient()`, `repeating-linear-gradient()`,
+`repeating-radial-gradient()`, `url()` and `format()`, subject to the restrictions
+above.
+
+Each CSS refusal is one line with a line number and, when a declaration can be
+read, its selector and property. It says what to change and points here for the
+allowed properties and syntax. For example:
+
+```text
+Theme refused:
+- theme.css: Line 3, selector .card, property width: Unsupported property. Remove this declaration or use an allowed property. See docs/plugins/THEMES.md#6-dashboard-css-rules for allowed properties and syntax.
+```
+
+The checker reports the first repair needed for each declaration and continues
+with independent declarations. Fix the reported causes and run installation
+again. A missing manifest field or token is reported once. A token error takes
+the place of a follow-on message that contrast could not be measured for that
+variant; an invalid dark variant does not hide a light-variant contrast failure.
+
+`!important` and supported attribute selectors such as `input[value^="a"]`
+are accepted. Selector syntax is checked, but the effects of attribute matching
+and declaration priority are not checked. Installation also does not check
+rendered dashboard contrast, overlays, text substitution, font glyph coverage
+or whether a font matches its declared family. Preview both variants and check
+the dashboard yourself.
 
 Fonts and images must be local package assets. The starter's content security
 policy also restricts their delivery to its own origin.
@@ -390,8 +422,13 @@ sudo boxmunge-server ui theme remove <id>
 ```
 
 `<dir>` and `<id>` are placeholders. Installation validates and snapshots the
-package, prints a warning that its CSS runs in the dashboard page and that the
-checks cannot catch everything, then asks `Proceed? [y/N]`. Only `y` installs.
+package, prints `Checked:` and `Not checked:` lines describing the checks and
+their limits, then reminds you to inspect its CSS and preview both variants.
+The checks cover package structure and metadata, token grammar and bounds,
+dark/light gate contrast, the supported CSS subset and local asset paths,
+font headers and licence files, and texture signatures. The limits are listed
+in section 6, including `!important` and attribute selector effects.
+It then asks `Proceed? [y/N]`. Only `y` installs.
 Declining prints `Aborted.` and exits 1. Without a terminal, it exits 1 before
 changing anything and names `--yes`; append `--yes` to install unattended. The warning
 still prints, including for packages downloaded by an agent. Check the CSS

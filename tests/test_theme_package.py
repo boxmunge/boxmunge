@@ -251,3 +251,53 @@ def test_literal_gradient_colours_are_part_of_contrast_floor(tmp_path):
     assert any("dark/" in r and "contrast" in r for r in check_contrast(doc["tokens"]))
     with pytest.raises(ThemeValidationError, match="contrast"):
         validate_package(root)
+
+
+@pytest.mark.parametrize("key", ["format", "id", "name", "version", "licence", "fonts", "tokens"])
+def test_missing_manifest_field_is_reported_once(tmp_path, key):
+    root, doc = package(tmp_path)
+    del doc[key]
+    save(root, doc)
+    with pytest.raises(ThemeValidationError) as exc:
+        validate_package(root)
+    assert len(exc.value.reasons) == 1
+    assert f"theme.json/{key}:" in exc.value.reasons[0]
+    assert "Add" in exc.value.reasons[0]
+
+
+@pytest.mark.parametrize("mode", ["dark", "light"])
+def test_missing_token_has_no_follow_on_contrast_error(tmp_path, mode):
+    root, doc = package(tmp_path)
+    del doc["tokens"][mode]["accent"]
+    save(root, doc)
+    with pytest.raises(ThemeValidationError) as exc:
+        validate_package(root)
+    assert len(exc.value.reasons) == 1
+    assert f"{mode}/accent: missing token" in exc.value.reasons[0]
+    assert "Add" in exc.value.reasons[0]
+    assert "cannot measure contrast" not in str(exc.value)
+
+
+def test_bad_token_does_not_hide_other_variant_contrast_or_css_errors(tmp_path):
+    root, doc = package(tmp_path)
+    doc["tokens"]["dark"]["accent"] = []
+    doc["tokens"]["light"]["text"] = doc["tokens"]["light"]["surface-solid"]
+    save(root, doc)
+    (root / "theme.css").write_text(".card{width:100px}")
+    with pytest.raises(ThemeValidationError) as exc:
+        validate_package(root)
+    assert any("dark/accent:" in r for r in exc.value.reasons)
+    assert any("light/text: contrast" in r for r in exc.value.reasons)
+    assert any("theme.css: Line 1" in r and "width" in r for r in exc.value.reasons)
+    assert not any("cannot measure contrast" in r for r in exc.value.reasons)
+
+
+def test_json_syntax_error_has_location_and_no_parser_text(tmp_path):
+    root, _ = package(tmp_path)
+    (root / "theme.json").write_text('{\n "id":\n}')
+    with pytest.raises(ThemeValidationError) as exc:
+        validate_package(root)
+    assert len(exc.value.reasons) == 1
+    reason = exc.value.reasons[0]
+    assert "line 3" in reason and "Fix" in reason
+    assert "Expecting" not in reason and "char " not in reason

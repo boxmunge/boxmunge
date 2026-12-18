@@ -331,6 +331,18 @@ def test_editor_assets_and_accessible_responsive_controls():
     assert 'touch-action:none' in css
 
 
+def test_editor_tools_and_scroll_cues_use_readable_theme_tokens():
+    css = (ASSETS / 'editor.css').read_text()
+    assert '.bm-editor-panel-tools{position:relative' in css
+    assert '.bm-editor-panel-tools{visibility:hidden}' not in css
+    assert 'scrollbar-color:var(--bm-text-2) var(--bm-surface-solid)' in css
+    assert '.bm-editor-overflow{padding-inline-end:' in css
+    assert '::-webkit-scrollbar-thumb{background:var(--bm-text-2)}' in css
+    assert 'color:var(--bm-text);border:var(--bm-bw) solid var(--bm-text-2)' in css
+    assert 'forced-colors:active' in css
+    assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css)
+
+
 def test_closed_confirmation_dialog_stays_hidden_despite_component_display():
     import re
     css = (ASSETS / 'style.css').read_text()
@@ -348,3 +360,20 @@ def test_starter_css_is_served_and_uses_theme_tokens_only():
     css = (ASSETS / 'starter.css').read_text()
     assert '.bm-dialog:not([open]){display:none}' in css
     assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css), 'the gate takes theme tokens only'
+
+
+def test_panel_content_cannot_cause_horizontal_page_overflow():
+    css = (ASSETS / 'style.css').read_text()
+    for selector in (r'\.bm-panel', r'\.bm-panel__body', r'\.bm-stat__value'):
+        rules = re.findall(selector + r'\s*\{([^}]+)\}', css)
+        assert any('overflow-wrap:anywhere' in rule and 'min-width:0' in rule for rule in rules)
+    assert re.search(r'\.bm-panel\s*\{[^}]*overflow-x:clip', css)
+    assert not re.search(r'\.bm-chart__y\s*\{[^}]*margin:-', css)
+
+
+def test_dialog_backdrop_is_solid_without_transparency():
+    css = (ASSETS / 'starter.css').read_text()
+    assert '.bm[data-glass="off"] #layout-editor dialog::backdrop' in css
+    assert '.bm #layout-editor dialog::backdrop' in css
+    for prefix in (r'\.bm\[data-glass="off"\]', r'@media \(prefers-reduced-transparency:reduce\)'):
+        assert re.search(prefix + r'[^}]*dialog::backdrop[^}]*backdrop-filter:none[^}]*background:var\(--bm-bg\)', css)

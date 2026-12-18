@@ -24,6 +24,7 @@ from boxmunge.api.authorization import PluginAuthorization, verify_worker
 from boxmunge.api.ceremonies import Ceremonies
 from boxmunge.api.dev.fixture import require_fixture
 from boxmunge.api.dev.fixture_host import FixtureHost
+from boxmunge.api.dev.keys import FixtureKeys
 from boxmunge.api.invoke import Invoker
 from boxmunge.api.job_events import EventLog
 from boxmunge.api.passkeys import PasskeyStore
@@ -37,7 +38,6 @@ from boxmunge.api.sessions import Sessions, make_proof
 from boxmunge.api.webauthn import encode
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.app_bridge import AppRelay, endpoint, resolve
-from boxmunge.app_keys import AppKeys
 from boxmunge.fileutil import atomic_write_text, project_lock
 from boxmunge.paths import BoxPaths
 
@@ -169,7 +169,7 @@ def build(root, plugin, *, dev_apps=()):
     configured = mappings(paths, dev_apps)
     audit = AuditLog(paths.audit_log, create=True)
     audit.append(audit_record("plugin:" + plugin, "fixture.controls", "accepted", params={"fixture": True}))
-    keys = AppKeys(paths, owner=os.getuid(), runtime=paths.root / "dev/run/apps")
+    keys = FixtureKeys(paths)
     projects = []
     for directory in sorted(paths.project_entries()):
         manifest_path = directory / "manifest.yml"

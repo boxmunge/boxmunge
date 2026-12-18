@@ -7,7 +7,7 @@ class Element {
   set textContent(v) { this._text = String(v); this.children = []; }
   get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
   get childNodes() { return this.children; }
-  append(...values) { for (const v of values) { v.parentElement = this; this.children.push(v); } }
+  append(...values) { for (const v of values) { if (v.parentElement) v.remove(); v.parentElement = this; this.children.push(v); } }
   replaceChildren(...values) { this._text = ''; this.children = []; this.append(...values); }
   get parentNode() { return this.parentElement; }
   replaceWith(next) { const p = this.parentElement; p.children[p.children.indexOf(this)] = next; next.parentElement = p; }
@@ -25,6 +25,7 @@ class Element {
   contains(el) { return this === el || this.all().includes(el); }
   click() { return this.emit('click'); }
   focus() { document.activeElement = this; }
+  scrollIntoView() { this.scrolled = true; }
   showModal() { this.open = true; }
   close() { this.open = false; }
   setPointerCapture(id) { this.capture = id; }
@@ -54,20 +55,28 @@ const button = (root, text) => root.all().find(n => n.tagName === 'BUTTON' && n.
 const field = (root, name) => root.all().find(n => n.name === name);
 const tick = () => new Promise(setImmediate);
 (async () => {
+  if (process.argv.includes('--polish-form')) { await polishFormStates(); console.log('Editor polish form passed'); return; }
+  if (process.argv.includes('--polish-states')) { await polishStates(); console.log('Editor polish states passed'); return; }
+  if (process.argv.includes('--polish-app')) { await appIntegration(); console.log('Editor polish app passed'); return; }
+  if (process.argv.includes('--polish-actions')) { await polishActions(); console.log('Editor polish actions passed'); return; }
+  await polishContracts();
+  await polishFormStates();
+  await polishStates();
+  if (process.argv.includes('--polish')) { console.log('Editor polish contracts passed'); return; }
   // Only manage offers platform bindings; operate continues to offer app actions.
   for (const tier of ['manage', 'operate']) {
     const formHost = new Element(), grants = {actions: ['project.pause', 'app.action'].map(name => ({name, project_tiers: {shop: tier}}))};
     await BM.editorForm.panel(formHost, BM.types.get('action'), null, {...ctx, catalog: grants},
       async () => ({data: [], actions: [{name: 'recount', params_schema: '{}'}]}), () => {}, () => {}, error => { throw error; });
     const choices = field(formHost, 'binding');
-    const pause = choices.children.find(n => n.textContent.includes('project.pause'));
+    const pause = choices.querySelectorAll('option').find(n => n.textContent.includes('Pause'));
     assert.equal(pause.disabled, tier !== 'manage', 'unallowed actions stay listed but disabled');
     assert.equal(pause.textContent.includes('(needs manage)'), tier !== 'manage');
-    assert.equal(choices.children.find(n => n.textContent.includes('recount')).disabled, false);
-    assert.equal(choices.value, String(choices.children.findIndex(n => !n.disabled)), 'default is the first enabled entry');
-    assert.equal(choices.textContent.includes('recount'), true);
+    assert.equal(choices.querySelectorAll('option').find(n => n.textContent.includes('Recount')).disabled, false);
+    assert.equal(choices.value, '', 'an owner chooses the source');
+    assert.equal(choices.textContent.includes('Recount'), true);
   }
-  editor = BM.createEditor({host, grid, container, context: () => ctx, render: draw, reload: async id => { reloads++; selected = id; }, api: async path => { catalogs.push(path); return {data: [{name: 'summary'}], actions: []}; }});
+  editor = BM.createEditor({host, grid, container, context: () => ctx, render: draw, reload: async id => { reloads++; selected = id; }, api: async path => { catalogs.push(path); return path.startsWith('/api/app-data') ? {json: '{"orders":42,"readings":[1,2,3]}'} : {data: [{name: 'summary'}], actions: []}; }});
   editor.viewRecord(record); await draw();
   assert.equal(button(host, S.save).disabled, true); await button(host, S.edit).emit('click'); await tick();
   assert.equal(editor.editing, true); assert.equal(button(host, S.edit).attributes['aria-pressed'], 'true');
@@ -94,8 +103,8 @@ const tick = () => new Promise(setImmediate);
   assert.equal(record.document.panels[0].at.x, 0); assert.equal(record.document.panels[0].at.y, 0);
   await button(host, 'custom').emit('click'); await tick();
   const form = host.querySelector('form'); assert.ok(form); assert.deepEqual(catalogs, ['/api/app-catalog?project=shop']);
-  const source = field(form, 'binding'); assert.ok(source.children.some(n => n.textContent.includes('@scope'))); assert.equal(source.textContent.includes('outside'), false);
-  field(form, 'title').value = 'Orders'; source.value = source.children[0].value; field(form, 'show').value = 'orders'; field(form, 'format').value = 'number'; field(form, 'kind').value = 'bar'; field(form, 'enabled').checked = true; field(form, 'count').value = '3';
+  const source = field(form, 'binding'); assert.ok(source.textContent.includes('Selected project')); assert.equal(source.textContent.includes('outside'), false);
+  field(form, 'title').value = 'Orders'; source.value = source.querySelectorAll('option').find(n => n.textContent.includes('summary')).value; await source.emit('change'); field(form, 'show').value = 'orders'; field(form, 'format').value = 'number'; field(form, 'kind').value = 'bar'; field(form, 'enabled').checked = true; field(form, 'count').value = '3';
   await form.emit('submit'); await tick(); const added = editor.draft.panels.at(-1);
   assert.equal(added.title, 'Orders'); assert.equal(added.kind, 'bar'); assert.equal(added.enabled, true); assert.equal(added.count, 3); assert.equal(added.source.app, 'shop'); assert.equal(added.source.data, 'summary');
   assert.equal(added.show, 'orders'); assert.equal(added.format, 'number'); assert.equal(added.at.y, 2);
@@ -124,30 +133,186 @@ const tick = () => new Promise(setImmediate);
   await editor.leave(() => {}); await button(host, S.edit).emit('click'); await tick(); await grid.children[0].emit('keydown', {key: 'ArrowLeft', shiftKey: true}); const kept = clone(editor.draft);
   widthObserver([{contentRect: {width: 719}}]); await tick(); assert.equal(editor.editing, false); assert.equal(button(host, S.edit).disabled, true); assert.match(host.textContent, /wider window/i); assert.deepEqual(clone(editor.draft), kept);
   await button(host, S.edit).emit('click'); assert.equal(editor.editing, false);
-  widthObserver([{contentRect: {width: 720}}]); await button(host, S.edit).emit('click'); await tick(); assert.equal(editor.editing, true); assert.deepEqual(clone(editor.draft), kept);
+  widthObserver([{contentRect: {width: 720}}]); await tick(); assert.equal(editor.editing, true); assert.deepEqual(clone(editor.draft), kept);
   await button(grid.children[0], S.remove).emit('click'); dialog = host.querySelector('dialog'); await button(dialog, S.cancel).emit('click'); assert.equal(editor.draft.panels.length, record.document.panels.length);
   await button(grid.children[0], S.remove).emit('click'); await button(host.querySelector('dialog'), S.remove).emit('click'); await tick(); assert.equal(editor.draft.panels.length, record.document.panels.length - 1);
   await button(grid.children[0], S.settings).emit('click'); await tick();
   let settings = host.querySelector('form'); field(settings, 'show').value = 'value'; await settings.emit('submit'); await tick();
   await button(grid.children[0], S.settings).emit('click'); await tick(); settings = host.querySelector('form'); field(settings, 'show').value = ''; await settings.emit('submit'); await tick();
-  assert.equal(Object.hasOwn(editor.draft.panels[0], 'show'), false, 'clearing a field removes its owned value');
-  await button(host, 'action').emit('click'); await tick();
-  const actionForm = host.querySelector('form'); field(actionForm, 'title').value = 'Pause'; await actionForm.emit('submit'); await tick();
+  assert.equal(editor.draft.panels[0].show, 'value', 'an object cannot be saved without a scalar field');
+  await button(host, 'Action').emit('click'); await tick();
+  const actionForm = host.querySelector('form'); field(actionForm, 'title').value = 'Pause'; const actionSource = field(actionForm, 'binding'); actionSource.value = actionSource.querySelectorAll('option').find(n => n.textContent.includes('Pause')).value; await actionSource.emit('change'); await actionForm.emit('submit'); await tick();
   assert.equal(editor.draft.panels.at(-1).action, 'project.pause'); assert.deepEqual(clone(editor.draft.panels.at(-1).params), {project: 'shop'});
   await chartEditorRoundTrip();
   if (process.argv.includes('--chart-save')) return;
   await deletionControls();
+  await polishActions();
   await appIntegration();
   console.log('Starter editor: 18 behavioral groups passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
+async function polishContracts() {
+  const parent = new Element(), errors = [], submissions = [];
+  const mixed = {...ctx, projects: [{project: 'shop'}, {project: 'billing'}, {project: 'newapp'}]};
+  const api = async path => {
+    if (path.includes('billing')) throw Object.assign(new Error('Forbidden /private/server/config'), {status: 403});
+    if (path.includes('newapp')) throw new Error('Manifest not found: /private/server/manifest.yml');
+    if (path.startsWith('/api/app-data')) return {json: JSON.stringify({orders: 42, readings: [1, 2, 3]})};
+    return {data: [{name: 'summary'}], actions: []};
+  };
+  await BM.editorForm.panel(parent, BM.types.get('chart'), null, mixed, api, value => submissions.push(value), () => {}, value => errors.push(value));
+  assert.match(parent.textContent, /billing.*not allowed/i);
+  assert.match(parent.textContent, /newapp.*unavailable/i);
+  assert.doesNotMatch(parent.textContent, /private|manifest.yml/);
+  assert.match(parent.textContent, /Add chart panel/i);
+  const source = field(parent, 'binding');
+  assert.equal(source.value, '', 'source requires an explicit choice');
+  assert.equal(source.textContent.includes('status.get'), false, 'chart excludes incompatible box reads');
+  assert.ok(source.querySelector('optgroup'), 'sources are grouped');
+  await parent.querySelector('form').emit('submit'); assert.equal(submissions.length, 0);
+  source.value = source.querySelectorAll('option').find(n => n.textContent.includes('summary') && !n.disabled).value;
+  await source.emit('change'); await tick();
+  assert.match(parent.textContent, /readings/);
+  field(parent, 'title').value = 'Readings'; field(parent, 'show').value = 'orders';
+  await parent.querySelector('form').emit('submit'); assert.equal(submissions.length, 0, 'wrong chart shape refused');
+  field(parent, 'show').value = 'readings'; await parent.querySelector('form').emit('submit'); assert.equal(submissions.length, 1);
+  const stat = new Element();
+  await BM.editorForm.panel(stat, BM.types.get('stat'), {...spec('bad', 0, 0), source: {app: 'secret', data: 'summary'}}, ctx, api, value => submissions.push(value), () => {}, value => errors.push(value));
+  assert.equal(field(stat, 'binding').value, '', 'forbidden binding is never restored as a valid choice');
+  assert.match(stat.textContent, /not allowed|unavailable/i);
+  const statSource = field(stat, 'binding');
+  statSource.value = statSource.querySelectorAll('option').find(n => n.textContent.includes('summary') && !n.disabled).value;
+  await statSource.emit('change'); await tick();
+  field(stat, 'title').value = 'Orders'; await stat.querySelector('form').emit('submit');
+  assert.equal(submissions.length, 1, 'stat object requires a value field');
+  field(stat, 'show').value = 'orders'; await stat.querySelector('form').emit('submit'); assert.equal(submissions.length, 2);
+  const host = new Element(), grid = new Element(), container = new Element();
+  let control; const item = clone(record); item.status = 'repo'; item.override = false; item.differs = false;
+  const render = async () => { control.beforeRender(); await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
+  control = BM.createEditor({host, grid, container, context: () => ctx, render, reload: async () => {}, api});
+  control.viewRecord(item); await render();
+  assert.equal(button(host, S.revert).disabled, true); assert.match(host.textContent, /nothing to revert|already.*shipped/i);
+  await button(host, S.edit).click(); await tick(); assert.match(host.textContent, /arrow keys/i);
+  assert.equal(host.all().filter(n => ['alert', 'status'].includes(n.attributes.role)).length, 1);
+  assert.equal(grid.children[0].querySelector('.bm-panel__body').inert, true);
+  const settings = button(grid.children[0], S.settings); assert.match(settings.attributes['aria-label'], /first/);
+  await button(host, S.duplicate).click(); const copy = host.querySelector('dialog').querySelector('form');
+  assert.equal(field(copy, 'new_id').value, 'shop-copy'); assert.equal(field(copy, 'title').value, 'Shop copy');
+  field(copy, 'title').value = 'My next layout'; await field(copy, 'title').emit('input'); assert.equal(field(copy, 'new_id').value, 'my-next-layout');
+  await button(host.querySelector('dialog'), S.cancel).click();
+  widthObserver([{contentRect: {width: 719}}]); await tick(); assert.doesNotMatch(host.textContent, /unsaved changes kept/i);
+  widthObserver([{contentRect: {width: 900}}]); await tick(); assert.equal(control.editing, true, 'editing resumes');
+  await button(host, 'Chart').click(); await tick(); const drawer = host.querySelector('.bm-editor-drawer');
+  assert.equal(drawer.scrolled, true); await drawer.emit('keydown', {key: 'Escape'}); assert.equal(drawer.hidden, true);
+}
+
+async function polishActions() {
+  const host = new Element(), grid = new Element(), container = new Element(), item = clone(record);
+  item.document.panels = [spec('first', 0, 0), spec('second', 6, 0), {...spec('act', 0, 3), type: 'action', source: undefined, action: 'project.pause', params: {project: 'shop'}}];
+  let control, lastSaved = null, reads = [], statusClears = [];
+  const savedTimeout = context.setTimeout;
+  context.setTimeout = (fn, ms) => ms === 6000 ? (statusClears.push(fn), {unref() {}}) : savedTimeout(fn, ms);
+  const fresh = {...clone(item), revision: 'fresh-revision'}; fresh.document.panels[0].title = 'Changed elsewhere';
+  const api = async path => { reads.push(path); return path === '/api/layouts' ? {layouts: [fresh]} : path.startsWith('/api/app-data') ? {json: '[1,2,3]'} : {data: [{name: 'readings'}], actions: []}; };
+  const render = async () => { control.beforeRender(); await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
+  control = BM.createEditor({host, grid, container, context: () => ctx, render, reload: async () => { if (lastSaved) Object.assign(item, lastSaved); }, api});
+  control.viewRecord(item); await render(); await button(host, S.edit).click(); await tick();
+  await (button(host, 'Chart') || button(host, 'chart')).click(); await tick(); const form = host.querySelector('form');
+  field(form, 'title').value = 'New chart'; const source = field(form, 'binding'); source.value = source.querySelectorAll('option').find(n => n.textContent.includes('readings')).value; await source.emit('change'); await form.emit('submit'); await tick();
+  const added = grid.children.find(n => n.dataset.panelId === control.draft.panels.at(-1).id);
+  assert.ok(document.activeElement === added, 'new panel takes focus'); assert.equal(added.scrolled, true); assert.equal(added.dataset.selected, '');
+  assert.equal(host.all().filter(n => n.attributes.role === 'status').length, 1);
+  assert.match(host.textContent, /Panel added/); statusClears.at(-1)(); assert.doesNotMatch(host.textContent, /Panel added/);
+  const settings = button(added, S.settings); settings.focus(); await settings.click(); await tick();
+  await host.querySelector('.bm-editor-drawer').emit('keydown', {key: 'Escape'}); assert.equal(document.activeElement, added);
+  const remove = button(added, S.remove); remove.focus(); await remove.click(); const dialog = host.querySelector('dialog');
+  assert.match(dialog.querySelector('h2').textContent, /New chart/); assert.equal(button(dialog, S.remove).dataset.variant, 'danger');
+  await button(dialog, S.cancel).click(); assert.equal(document.activeElement, added);
+  await button(added, S.remove).click(); await button(dialog, S.remove).click(); await tick();
+  assert.ok(grid.contains(document.activeElement)); assert.equal(document.activeElement.dataset.panelId, control.draft.panels.at(-1).id);
+  await grid.children[0].emit('keydown', {key: 'ArrowRight'});
+  assert.match(grid.children[0].textContent, /column 2, row 1/);
+  control.viewRecord(fresh); await tick();
+  assert.match(host.textContent, /changed elsewhere/i, 'new saved revision warns before Save');
+  assert.match(host.textContent, /Changed elsewhere/, 'conflict names changed panels');
+  await button(host, S.edit).click(); assert.ok(button(dialog, S.saveExit));
+  reply = {status: 422, error: {message: 'Refused', reasons: ['Choose another source.']}};
+  await button(dialog, S.saveExit).click(); assert.equal(dialog.open, true); assert.equal(control.editing, true); assert.equal(control.dirty, true);
+  assert.match(dialog.textContent, /Choose another source/);
+  await button(dialog, S.cancel).click();
+  reply = {status: 409, error: {message: 'changed'}}; await button(host, S.save).click(); await tick();
+  assert.ok(button(host, S.keepMine)); assert.ok(reads.includes('/api/layouts'));
+  await button(host, S.keepMine).click(); assert.match(dialog.textContent, /replaced/);
+  await button(dialog, S.keepMine).click(); await tick();
+  assert.equal(JSON.parse(calls.at(-1).body).base_revision, 'fresh-revision');
+  await grid.children[0].emit('keydown', {key: 'ArrowRight'}); await button(host, S.edit).click(); await button(dialog, S.saveExit).click(); await tick();
+  assert.equal(control.editing, false); assert.equal(control.dirty, false);
+  // An unknown module remains removable and can be replaced through a typed form.
+  const unknown = clone(item); unknown.id = 'unknown'; unknown.document.id = 'unknown'; unknown.document.panels = [{...spec('gauge', 0, 0), type: 'gauge'}];
+  const unknownHost = new Element(), unknownGrid = new Element(); let unknownEditor;
+  const unknownRender = async () => { await BM.renderLayout(unknownEditor.viewRecord(unknown), unknownGrid, {...ctx, editing: unknownEditor.editing}); unknownEditor.rendered(); };
+  unknownEditor = BM.createEditor({host: unknownHost, grid: unknownGrid, container, context: () => ctx, render: unknownRender, reload: async () => {}, api});
+  unknownEditor.viewRecord(unknown); await unknownRender(); await button(unknownHost, S.edit).click(); await tick();
+  assert.ok(button(unknownGrid.children[0], S.changeType)); assert.match(unknownGrid.children[0].textContent, /unavailable.*Change type.*Remove/);
+  await button(unknownGrid.children[0], S.changeType).click(); await button(unknownHost.querySelector('.bm-editor-drawer'), 'Stat').click(); await tick();
+  const changeForm = unknownHost.querySelector('form'); field(changeForm, 'show').value = 'value'; await changeForm.emit('submit'); await tick();
+  assert.equal(unknownEditor.draft.panels[0].type, 'stat'); assert.equal(unknownEditor.draft.panels[0].id, 'gauge');
+  context.setTimeout = savedTimeout;
+}
+
+async function polishStates() {
+  const failures = [];
+  async function check(name, test) {
+    const host = new Element(), grid = new Element(), container = new Element(), item = clone(record); item.status = 'repo'; item.override = false;
+    item.document.panels = [spec('first', 0, 0), spec('second', 6, 0)];
+    let control;
+    const render = async () => { await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
+    control = BM.createEditor({host, grid, container, context: () => ctx, render, reload: async () => {}, api: async () => ({data: [], actions: []})});
+    control.viewRecord(item); await render(); await button(host, S.edit).click(); await tick();
+    try { await test({host, grid, control, item}); } catch (error) { failures.push(name + ': ' + error.message.split('\n')[0]); }
+  }
+  await check('DP-03', ({host}) => assert.ok(host.textContent.includes(S.hint)));
+  await check('DP-04', ({host}) => assert.ok(host.textContent.includes(S.nothingSave)));
+  await check('DP-14', ({grid}) => assert.ok(button(grid.children[0], S.settings).attributes['aria-label']?.includes('first')));
+  await check('DP-15', async ({grid}) => { await grid.children[0].emit('keydown', {key: 'ArrowRight'}); assert.ok(grid.children[0].textContent.includes('column 2, row 1')); });
+  await check('DP-17', async ({host, grid}) => {
+    await grid.children[0].emit('keydown', {key: 'ArrowRight'}); await button(host, S.save).click();
+    assert.equal(host.all().find(n => n.attributes.role === 'status').parentElement.className, 'bm-editbar');
+  });
+  await check('DP-18', async ({host}) => { await button(host, S.duplicate).click(); assert.equal(field(host.querySelector('dialog'), 'new_id').value, 'shop-copy'); });
+  await check('DP-20', async ({host, grid, control}) => { await grid.children[0].emit('keydown', {key: 'ArrowRight'}); await button(host, S.revert).click(); assert.ok(host.querySelector('dialog').textContent.includes(control.draft.title)); assert.equal(button(host.querySelector('dialog'), S.revert).dataset.variant, 'danger'); });
+  await check('DP-21', ({host}) => assert.equal(button(host, S.revert).disabled, true));
+  await check('DP-22', async ({host, grid, control, item}) => { await grid.children[0].emit('keydown', {key: 'ArrowRight'}); control.viewRecord({...item, revision: 'elsewhere'}); assert.ok(button(host, S.keepMine)); });
+  await check('DP-25', async ({grid, control}) => { control.draft.panels[0].type = 'gauge'; await control.refresh(); assert.ok(button(grid.children[0], S.changeType)); });
+  await check('DP-27', async ({host, grid}) => { await grid.children[0].emit('keydown', {key: 'ArrowRight'}); await button(host, S.edit).click(); assert.ok(button(host.querySelector('dialog'), S.saveExit)); });
+  await check('DP-28', ({host}) => assert.equal(host.all().filter(n => ['alert', 'status'].includes(n.attributes.role)).length, 1));
+  await check('DP-29', async ({control}) => { widthObserver([{contentRect: {width: 719}}]); await tick(); widthObserver([{contentRect: {width: 900}}]); await tick(); assert.equal(control.editing, true); });
+  assert.deepEqual(failures, []);
+}
+
+async function polishFormStates() {
+  const failures = [], api = async path => path.startsWith('/api/app-data') ? {json: '{"readings":[1,2],"orders":42}'} : {data: [{name: 'summary'}], actions: []};
+  async function check(name, type, existing, test) {
+    const parent = new Element();
+    try { await BM.editorForm.panel(parent, BM.types.get(type), existing, ctx, api, () => {}, () => {}, () => {}); await test(parent); }
+    catch (error) { failures.push(name + ': ' + error.message.split('\n')[0]); }
+  }
+  await check('DP-06', 'chart', null, parent => { const source = field(parent, 'binding'); assert.equal(source.value, ''); assert.ok(source.querySelector('optgroup')); assert.equal(source.textContent.includes('status.get'), false); });
+  await check('DP-07', 'chart', null, parent => { assert.ok(parent.querySelector('h3')); assert.equal(field(parent, 'title').value, ''); assert.ok(parent.textContent.includes(S.help.show)); });
+  await check('DP-09', 'chart', null, async parent => { const source = field(parent, 'binding'); source.value = source.querySelectorAll('option').find(n => n.textContent.includes('summary')).value; await source.emit('change'); assert.ok(parent.textContent.includes('readings')); assert.equal(button(parent, S.add).disabled, true); });
+  await check('DP-10', 'stat', spec('first', 0, 0), parent => { assert.equal(button(parent, S.apply).disabled, true); assert.ok(parent.textContent.includes(S.scalarRequired)); });
+  await check('DP-24', 'stat', {...spec('first', 0, 0), source: {app: 'secret', data: 'summary'}}, parent => { assert.equal(field(parent, 'binding').value, ''); assert.ok(parent.textContent.includes(S.unavailableBinding)); });
+  assert.deepEqual(failures, []);
+}
+
 async function appIntegration() {
   const elements = new Map(), get = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
-  const app = new Element(); let resizeApp, mutations = [], live;
+  const app = new Element(); let resizeApp, mutations = [], live, now = 100000;
   document = {createElement: tag => new Element(tag), getElementById: get, querySelector: () => app, addEventListener() {}, activeElement: null};
   let records = ['overview', 'project-ops'].map(id => ({id, revision: 'one', differs: false, document: {format: 'boxmunge.layout/1', id, title: id, grid: {columns: 12, density: 'regular'}, panels: [{id: 'stat', type: 'stat', title: 'Value', at: {x: 0, y: 0, w: 3, h: 1}, source: {box: 'health.get'}, show: 'value'}]}}));
+  records.push(...['copy-one', 'copy-two'].map(id => ({...clone(records[0]), id, document: {...clone(records[0].document), id, title: 'Copy'}})), {id: 'damaged', revision: 'bad', document: null, error: 'Damaged'});
   class Stream { constructor() { live = this; this.listeners = new Map(); } addEventListener(k, fn) { this.listeners.set(k, fn); } close() {} emit(value) { this.listeners.get('snapshot')({data: JSON.stringify({ok: true, data: {status: {projects: [{project: 'shop'}]}, health: {value}, jobs: {jobs: []}}})}); } }
-  const c = {document, console, URLSearchParams, Intl, Date, setTimeout, clearTimeout, EventSource: Stream, getComputedStyle: context.getComputedStyle,
+  const c = {document, console, URLSearchParams, Intl, Date: class extends Date { static now() { return now; } }, setTimeout, clearTimeout, EventSource: Stream, getComputedStyle: context.getComputedStyle,
     ResizeObserver: class {constructor(fn) { resizeApp = fn; } observe() {}}, addEventListener() {},
     fetch: async (path, init = {}) => {
       if (init.method) { mutations.push({path, ...init}); const body = JSON.parse(init.body); records[0] = {...records[0], document: body.layout, revision: 'two', differs: true}; }
@@ -157,16 +322,23 @@ async function appIntegration() {
   c.window = c; vm.createContext(c);
   for (const file of ['layout.js', 'panels/stat.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'app.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + file, 'utf8'), c, {filename: file});
   await tick(); live.emit(42); await tick();
+  assert.match(get('layout-picker').textContent, /Copy \(copy-one\).*Copy \(copy-two\).*damaged \(unreadable\)/);
   const host = get('layout-editor'), grid = get('layout-grid'); assert.match(grid.textContent, /42/);
-  await button(host, S.edit).emit('click'); await tick(); const panel = grid.children[0]; panel.focus();
+  await get('edit-layout-entry').emit('click'); await tick(); const panel = grid.children[0]; panel.focus();
+  assert.equal(grid.dataset.editing, 'true', 'header opens the editor');
   await panel.emit('keydown', {key: 'ArrowRight'}); live.emit(99); await tick();
   assert.match(grid.textContent, /99/); assert.equal(grid.children[0].style.gridColumn, '2 / span 3'); assert.equal(document.activeElement, grid.children[0]);
   await button(host, S.save).emit('click'); await tick(); assert.equal(mutations.length, 1); assert.equal(get('layout-override').hidden, false);
+  assert.match(get('layout-override').textContent, /Edited from the shipped layout.*Revert restores/);
+  assert.match(get('layout-picker').textContent, /Copy \(copy-one\).*Copy \(copy-two\).*damaged \(unreadable\)/, 'labels survive save and reload');
   await grid.children[0].emit('keydown', {key: 'ArrowRight'}); grid.children[0].focus();
+  now += 15000; records[0].revision = 'external'; records[0].document.panels[0].title = 'External value'; live.emit(105); await tick();
+  assert.match(host.textContent, /changed elsewhere/i, 'snapshot checks notice a saved change before Save');
+  assert.match(host.textContent, /External value/);
   resizeApp([{contentRect: {width: 719}}]); await tick();
   assert.equal(grid.children[0].querySelector('.bm-handle'), null, 'narrow transition renders viewing state even with panel focus');
   assert.equal(grid.children[0].style.gridColumn, '3 / span 3');
-  resizeApp([{contentRect: {width: 900}}]); await button(host, S.edit).emit('click'); await tick();
+  resizeApp([{contentRect: {width: 900}}]); await tick();
   get('layout-picker').value = 'project-ops'; await get('layout-picker').emit('change'); await tick();
   assert.equal(get('layout-picker').value, 'overview'); assert.equal(host.querySelector('dialog').open, true);
   await button(host.querySelector('dialog'), S.cancel).emit('click'); assert.equal(get('layout-title').textContent, 'overview');
@@ -176,9 +348,10 @@ async function appIntegration() {
 
 
 async function chartEditorRoundTrip() {
-  await button(host, 'chart').emit('click'); await tick();
+  await button(host, 'Chart').emit('click'); await tick();
   const form = host.querySelector('form');
   field(form, 'title').value = 'Orders chart'; field(form, 'kind').value = 'area'; field(form, 'y').value = 'auto';
+  const source = field(form, 'binding'); source.value = source.querySelectorAll('option').find(n => n.textContent.includes('summary')).value; await source.emit('change'); field(form, 'show').value = 'readings';
   await form.emit('submit'); await tick();
   await button(host, S.save).emit('click'); await tick();
   const payload = JSON.parse(calls.at(-1).body), panel = payload.layout.panels.find(p => p.type === 'chart');
@@ -205,7 +378,7 @@ async function deletionControls() {
         assert.match(dialog.querySelector('h2').textContent, /delete.*permanently/i);
         assert.match(dialog.textContent, /layout will be deleted permanently/i);
         assert.match(dialog.textContent, /download.*first/i);
-      } else assert.equal(dialog.querySelector('h2').textContent, dirty ? S.revertUnsaved : S.revertTitle);
+      } else { assert.match(dialog.querySelector('h2').textContent, /Shop/); assert.match(dialog.textContent, /saved changes.*shipped layout/); }
       await button(dialog, S.cancel).emit('click'); assert.equal(dialog.open, false);
       const before = calls.length;
       await action.emit('click'); await button(dialog, label).emit('click'); await tick();

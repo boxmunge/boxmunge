@@ -102,6 +102,31 @@ def test_invalid_never_prompts(tmp_path, paths, monkeypatch):
     assert not (paths.root / "ui").exists()
 
 
+@pytest.mark.parametrize("unattended", [False, True])
+def test_install_explains_checks_and_limits_before_confirmation(
+    tmp_path, paths, monkeypatch, capsys, unattended
+):
+    root, _ = package(tmp_path)
+    (root / "theme.css").write_text('input[value^="a"]{color:red !important}')
+
+    def confirm(_):
+        assert "Not checked:" in capsys.readouterr().out
+        return True
+
+    monkeypatch.setattr("boxmunge.commands.ui_theme.confirm", confirm)
+    args = ["install", str(root)] + (["--yes"] if unattended else [])
+    run_theme(args, paths)
+    output = capsys.readouterr().out
+    if unattended:
+        assert "Checked:" in output
+        for text in ("package", "token", "gate contrast", "CSS subset", "asset"):
+            assert text in output
+        assert "Not checked:" in output
+        for text in ("!important", "attribute selectors", "dashboard contrast", "overlays"):
+            assert text in output
+    assert output.endswith("Installed theme custom-theme 1.2.3.\n")
+
+
 @pytest.mark.parametrize(
     "args", [[], ["bad"], ["list", "extra"], ["remove"], ["install", "--oops"]]
 )

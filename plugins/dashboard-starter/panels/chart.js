@@ -29,11 +29,12 @@
   function points(data, show) {
     let value = data;
     if (show) for (const key of show.split(".")) value = value?.[key];
-    if (!Array.isArray(value) || !value.length || value.length > 1000) {
-      throw new Error("Charts need an array of 1–1000 points. Fix the source or choose the array with show.");
+    if (!Array.isArray(value)) {
+      throw new Error("Charts need an array of points. Choose a source with a list of readings, or set the value field to that list.");
     }
     const objects = typeof value[0] === "object" && value[0] !== null;
-    return Array.from(value, (point, index) => {
+    const offset = Math.max(0, value.length - 1000);
+    return Array.from(value.slice(offset), (point, index) => {
       let t = index, v = point;
       if (objects) {
         if (!point || typeof point !== "object" || Array.isArray(point) || !("t" in point) || !("v" in point)) {
@@ -45,7 +46,7 @@
       if (typeof t !== "number" || !Number.isFinite(t) || typeof v !== "number" || !Number.isFinite(v)) {
         throw new Error("Charts need finite numeric values and numeric or date timestamps. Fix the source array.");
       }
-      return {t, v, label: objects ? String(point.t) : String(index + 1)};
+      return {t, v, label: objects && typeof point.t === "string" ? new Date(t).toLocaleString() : BM.panelStrings.point(index + offset + 1)};
     });
   }
   // Scaling before subtraction keeps opposite finite extremes within range.
@@ -67,6 +68,13 @@
         throw new Error("Invalid chart options. Choose a supported kind, format and y minimum; sparklines accept format only.");
       }
       const series = points(data, panel.show), values = series.map(point => point.v), times = series.map(point => point.t);
+      if (!series.length) {
+        BM.empty(body, BM.panelStrings.noData);
+        body.append(ctx.node("p", BM.panelStrings.waitForData, "bm-small")); return;
+      }
+      let source = data;
+      if (panel.show) for (const key of panel.show.split(".")) source = source?.[key];
+      if (source.length > 1000) body.append(ctx.node("p", BM.panelStrings.latestPoints, "bm-small bm-chart__note"));
       const min = Math.min(...values), max = Math.max(...values), first = Math.min(...times), last = Math.max(...times);
       const includeZero = minimum === "zero" || (kind === "bar" && min === max);
       const low = includeZero ? Math.min(0, min) : min, high = includeZero ? Math.max(0, max) : max;

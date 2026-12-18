@@ -11,8 +11,13 @@ from boxmunge.theme_package import validate_package
 from boxmunge import theme_store
 
 WARNING = (
-    "Check this theme’s dashboard CSS before installing it. A theme runs in the same page "
-    "as the dashboard. The checks catch common mistakes but cannot catch everything. "
+    "Checked: package structure and metadata, token grammar and bounds, gate contrast "
+    "in dark and light, the supported CSS subset and local asset paths, "
+    "font headers and licence files, and texture signatures.\n"
+    "Not checked: the effects of !important or attribute selectors, rendered dashboard contrast, "
+    "overlays, text substitution, or font glyph coverage and declared family matching.\n"
+    "Check this theme’s dashboard CSS and preview both variants before installing it. "
+    "A theme runs in the same page as the dashboard. "
     "This also applies to a theme your agent downloaded."
 )
 

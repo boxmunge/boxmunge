@@ -2,6 +2,40 @@
 "use strict";
 window.BM = (() => {
   const types = new Map();
+  const panelStrings = Object.freeze({
+    statField: "Choose a value field in Panel settings to show one number or text value from this source.",
+    noData: "No data yet", waitForData: "Readings will appear here when the source sends them.",
+    latestPoints: "Showing the newest 1000 points.", point: number => `Point ${number}`,
+    stale: age => `Stale · ${age}`, unknownAge: "Last update time is unknown",
+    updated: (amount, unit) => `Updated ${amount} ${unit} ago`, justUpdated: "Updated just now"
+  });
+  function freshnessText(panel) {
+    if (!panel.dataset.updatedAt) return panelStrings.stale(panelStrings.unknownAge);
+    const seconds = Math.max(0, Math.floor((Date.now() - Number(panel.dataset.updatedAt)) / 1000));
+    const age = seconds < 60 ? panelStrings.justUpdated : seconds < 3600 ? panelStrings.updated(Math.floor(seconds / 60), "min") :
+      seconds < 86400 ? panelStrings.updated(Math.floor(seconds / 3600), "hr") : panelStrings.updated(Math.floor(seconds / 86400), seconds < 172800 ? "day" : "days");
+    return panelStrings.stale(age);
+  }
+  const watchedGrids = new WeakSet();
+  function watchFreshness(grid) {
+    if (watchedGrids.has(grid) || typeof MutationObserver !== "function") return;
+    watchedGrids.add(grid);
+    let timer = null;
+    const update = () => {
+      let stale = false;
+      for (const panel of grid.childNodes) {
+        const status = panel.querySelector?.(".bm-panel__freshness");
+        if (!status) continue;
+        const visible = panel.dataset.state === "stale";
+        status.hidden = !visible;
+        if (visible) { stale = true; const text = freshnessText(panel); if (status.textContent !== text) status.textContent = text; }
+      }
+      if (stale && timer === null) timer = setInterval(update, 60000);
+      else if (!stale && timer !== null) { clearInterval(timer); timer = null; }
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(grid, {subtree: true, childList: true, attributes: true, attributeFilter: ["data-state"]});
+  }
   const readRoutes = {"status.get": "/api/status", "health.get": "/api/health", "jobs.list": "/api/jobs",
     "project.get": "/api/project", "backups.list": "/api/backups", "app.catalog": "/api/app-catalog"};
   const actionNames = ["app.action", "project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"];
@@ -167,6 +201,7 @@ window.BM = (() => {
       const panel = node("article", undefined, "bm-panel"); panel.dataset.state = "broken";
       panel.append(node("p", record.error || "Layout is unreadable. Fix its file and refresh.", "bm-broken")); grid.replaceChildren(panel); grid.inert = false; grid.setAttribute("aria-busy", "false"); return;
     }
+    watchFreshness(grid);
     const stage = node("div");
     grid.inert = false; grid.setAttribute("aria-busy", "true");
     grid.style.gridTemplateColumns = `repeat(${record.document.grid.columns}, minmax(0, 1fr))`;
@@ -181,6 +216,8 @@ window.BM = (() => {
       panel.style.gridRow = `${spec.at.y + 1} / span ${spec.at.h}`;
       const header = node("div", undefined, "bm-panel__head"); header.append(node("h3", spec.title, "bm-panel__title"));
       const label = sourceLabel(scope(spec, context.project || "@scope")); if (label && spec.type !== "heading") header.append(protectedText("span", label, "bm-panel__src"));
+      const freshness = protectedText("p", "", "bm-small bm-panel__freshness");
+      freshness.setAttribute("role", "status"); freshness.hidden = true; header.append(freshness);
       const body = node("div", undefined, "bm-panel__body"); skeleton(body, spec.title); body.inert = !!context.editing && spec.type === "action"; panel.append(header, body); stage.append(panel);
       const binding = scope(spec, context.project);
       panel.dataset.binding = JSON.stringify([binding.source, binding.action, binding.params]);
@@ -224,6 +261,7 @@ window.BM = (() => {
               finally { more.disabled = false; }
             }); body.append(more, status);
           } else await resolved.type.render(body, value, resolved.panel, renderContext);
+          panel.dataset.updatedAt = String(Date.now());
           delete panel.dataset.state;
         }
       } catch (error) { broken(panel, error.message, !!error.retry, error.retry && context.retry ? () => context.retry() : null); }
@@ -247,5 +285,5 @@ window.BM = (() => {
     }
   }
   function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
-  return {clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
+  return {panelStrings, clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
 })();
