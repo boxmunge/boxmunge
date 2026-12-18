@@ -116,7 +116,7 @@ BM.editorForm = (() => {
     if (existing && index < 0) {
       const project = existing.source?.app || existing.source?.project || existing.action?.app || existing.params?.project;
       const actual = project === S.scope ? context.project : project;
-      const outside = project !== undefined && !context.projects.some(item => item.project === actual);
+      const outside = actual !== undefined && actual !== null && !context.projects.some(item => item.project === actual);
       form.append(node("p", outside ? BM.panelStrings.projectNotAllowed(actual || S.selectedProject) : S.unavailableBinding, "bm-error"));
     }
     if (!choices.some(choice => !choice.needs)) form.append(node("p", S.noSources, "bm-small"));

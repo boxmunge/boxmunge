@@ -164,11 +164,11 @@ class LayoutStore:
                     item['revision'] = _revision(raw)
                 except (OSError, StoreError):
                     item['document'] = None
-                    item['error'] = 'This layout file cannot be read safely. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout.'
+                    item['error'] = item['error'] or 'This layout file cannot be read safely. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout.'
                 if item['error']:
                     safe = item['revision'] is not None
                     reason = ('This layout file is damaged. Download it to keep a copy, then '
-                              if safe else 'This layout file cannot be read safely. Download is unavailable. ')
+                              if safe else item['error'].split(' Download', 1)[0] + ' Download is unavailable. ')
                     if item['status'] == 'local-only':
                         remedy = 'Delete it to start again.'
                     elif item['override']:

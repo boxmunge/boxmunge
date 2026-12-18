@@ -231,7 +231,9 @@
     try {
       const waiting = () => { if (target.textContent !== BM.panelStrings.loadWaiting) target.textContent = BM.panelStrings.loadWaiting; target.hidden = false; };
       const results = await Promise.allSettled(["/api/layouts", "/api/catalog"].map(path => BM.retryRead(() => BM.api(path), waiting)));
-      const failed = results.find(result => result.status === "rejected");
+      const failures = results.filter(result => result.status === "rejected");
+      const failed = failures.find(result => !BM.isReadBacklog(result.reason)) || failures[0];
+      for (const other of failures) if (other !== failed && !other.reason.expired && !BM.isReadBacklog(other.reason)) console.error(other.reason);
       if (failed) throw failed.reason;
       records = results[0].value.layouts; catalog = results[1].value;
       layoutPicker();
@@ -242,10 +244,13 @@
       if (restore) $("layout-picker").focus();
       if (initial.job && !selectedJob) openJob(initial.job, false);
     } catch (value) {
-      const retry = BM.node("button", BM.panelStrings.retry, "bm-btn"); retry.type = "button";
-      retry.addEventListener("click", bootstrap);
-      target.replaceChildren(BM.protectedText("span", value.message === BM.panelStrings.noLayouts ? value.message : BM.panelStrings.loadFailed), retry); target.hidden = false;
-      if (restore) retry.focus();
+      const transient = BM.isReadBacklog(value);
+      target.replaceChildren(BM.protectedText("span", transient ? BM.panelStrings.loadFailed : BM.readError(value))); target.hidden = false;
+      if (transient) {
+        const retry = BM.node("button", BM.panelStrings.retry, "bm-btn"); retry.type = "button";
+        retry.addEventListener("click", bootstrap); target.append(retry);
+        if (restore) retry.focus();
+      } else if (restore) { target.tabIndex = -1; target.focus(); }
     } finally { bootstrapping = false; }
   }
   function layoutPicker() {

@@ -6,7 +6,7 @@
   let stored = {theme: "graphite", mode: "dark"}, active = stored;
   let ready = false, saving = false, loading = false;
   const saveButton = $("appearance-form").querySelector("button[type=submit]");
-  let themes = new Map(), links = [], generation = 0, catalogFailed = false;
+  let themes = new Map(), links = [], generation = 0, catalogFailed = false, catalogError = "";
   const preference = key => { try { return localStorage.getItem("bm." + key); } catch { return null; } };
   function save(key, value) { try { localStorage.setItem("bm." + key, value); } catch { /* browser storage is optional */ } }
   const choice = () => ({theme: $("theme").value, mode: $("box-mode").value});
@@ -48,7 +48,7 @@
     links.forEach(link => link.remove()); links = [];
     root.dataset.theme = "graphite";
     $("theme-fallback").hidden = !catalogFailed;
-    if (catalogFailed) $("theme-fallback").textContent = strings.catalogFailed;
+    $("theme-fallback").textContent = catalogFailed ? catalogError : "";
     const record = themes.get(value.theme);
     if (record?.builtin) { root.dataset.theme = value.theme; return; }
     // The initial render uses the bundled default before the catalog arrives.
@@ -66,7 +66,7 @@
       pending.forEach(link => link.remove());
       if (turn !== generation) return;
       root.dataset.theme = "graphite";
-      $("theme-fallback").textContent = catalogFailed ? strings.catalogFailed : strings.fallback(value.theme);
+      $("theme-fallback").textContent = catalogFailed ? catalogError : strings.fallback(value.theme);
       $("theme-fallback").hidden = false;
     }
   }
@@ -100,12 +100,12 @@
   });
   select();
   async function catalog() {
-    try { const result = await BM.retryRead(() => json("/api/themes")); catalogFailed = false; return result; }
+    try { const result = await BM.retryRead(() => json("/api/themes")); catalogFailed = false; catalogError = ""; return result; }
     catch (error) {
       catalogFailed = true;
-      $("theme-fallback").textContent = strings.catalogFailed;
+      catalogError = BM.isReadBacklog(error) ? strings.catalogFailed : `${strings.catalogFailed} ${BM.readError(error)}`;
+      $("theme-fallback").textContent = catalogError;
       $("theme-fallback").hidden = false;
-      $("appearance-status").textContent = error.message;
       const bundled = await json("/themes.json");
       return {themes: bundled.themes.map(id => ({id, name: id[0].toUpperCase() + id.slice(1), builtin: true}))};
     }
@@ -117,7 +117,9 @@
     status.textContent = strings.loading;
     try {
       const results = await Promise.allSettled([catalog(), BM.retryRead(() => json("/api/appearance"))]);
-      const failed = results.find(result => result.status === "rejected");
+      const failures = results.filter(result => result.status === "rejected");
+      const failed = failures.find(result => !BM.isReadBacklog(result.reason)) || failures[0];
+      for (const other of failures) if (other !== failed && !other.reason.expired && !BM.isReadBacklog(other.reason)) console.error(other.reason);
       if (failed) throw failed.reason;
       const [available, value] = results.map(result => result.value);
       themes = new Map(available.themes.map(record => [record.id, record]));
@@ -135,11 +137,14 @@
       }
       stored = value; $("theme").value = stored.theme; $("box-mode").value = stored.mode; ready = true; await select(); sync();
       if (restore) $("theme").focus();
-    } catch {
-      status.textContent = strings.loadFailed;
-      const retry = document.createElement("button"); retry.type = "button"; retry.className = "bm-btn"; retry.textContent = strings.retry;
-      retry.addEventListener("click", load); status.append(retry);
-      if (restore) retry.focus();
+    } catch (error) {
+      const transient = BM.isReadBacklog(error);
+      status.textContent = transient ? strings.loadFailed : BM.readError(error);
+      if (transient) {
+        const retry = document.createElement("button"); retry.type = "button"; retry.className = "bm-btn"; retry.textContent = strings.retry;
+        retry.addEventListener("click", load); status.append(retry);
+        if (restore) retry.focus();
+      } else if (restore) { status.tabIndex = -1; status.focus(); }
     } finally { loading = false; }
   }
   load();

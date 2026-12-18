@@ -32,6 +32,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
   function sync() {
     host.dataset.editing = String(editing); grid.dataset.editing = String(editing);
     container.classList.toggle("bm-editing", editing);
+    if (!editing) for (const element of grid.children) if (element.tabIndex === 0) element.removeAttribute("tabindex");
     buttons.edit.textContent = editing ? S.done : S.edit;
     const entry = document.getElementById("edit-layout-entry");
     if (entry) {

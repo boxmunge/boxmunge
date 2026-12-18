@@ -10,7 +10,8 @@ window.BM = (() => {
     slowPanel: title => `“${title}” is taking longer than expected. Retry to read it again.`,
     loadWaiting: "The dashboard is waiting for the box to finish earlier reads. Retrying…",
     loadFailed: "Layouts could not be loaded. The box is busy or unavailable. Retry to load them.",
-    noLayouts: "No layouts were found. Restore the shipped layouts, then Retry.",
+    noLayouts: "No layouts were found. Ask the box owner to restore the shipped layouts, then refresh.",
+    readFailed: "The request failed.", readFailedNext: "Refresh or ask the box owner to inspect the plugin logs.",
     projectNotAllowed: project => `Project ${project} is not allowed for this plugin. Ask the box owner to allow it, or choose another source.`,
     damagedDelete: "This layout file is damaged. Download it to keep a copy, then Delete it to start again.",
     damagedRevert: "This layout file is damaged. Download it to keep a copy, then Revert to restore the shipped layout.",
@@ -101,13 +102,23 @@ window.BM = (() => {
     if (!response.ok || !value.ok) throw Object.assign(new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH."), {status: response.status, code: value.error?.code});
     return value.data;
   }
+  function isReadBacklog(error) {
+    return !error.expired && /reads waiting for apid|apid stayed busy/i.test(error.message);
+  }
+  function readError(error) {
+    if (!error.expired) console.error(error);
+    const text = String(error.message || panelStrings.readFailed).slice(0, 4096)
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g, " ").replace(/<[^>]*>/g, " ")
+      .replace(/(?:[a-z]:\\|\/)[^\s<>"']+/gi, "[path]").replace(/\s+/g, " ").trim();
+    const message = text.length > 320 ? text.slice(0, 319) + "…" : text;
+    return error.expired ? message : `${message || panelStrings.readFailed} ${panelStrings.readFailedNext}`;
+  }
   async function retryRead(load, waiting = () => {}) {
     const delays = [500, 1500, 3000];
     for (let attempt = 0; ; attempt++) {
       try { return await load(); }
       catch (error) {
-        const transient = !error.expired && (error.name === "AbortError" || [429, 503, 504].includes(error.status) || /reads waiting|apid stayed busy/i.test(error.message));
-        if (!transient || attempt === delays.length) throw error;
+        if (!isReadBacklog(error) || attempt === delays.length) throw error;
         waiting(); await new Promise(resolve => setTimeout(resolve, delays[attempt]));
       }
     }
@@ -348,5 +359,5 @@ window.BM = (() => {
     }
   }
   function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
-  return {panelStrings, retryRead, clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
+  return {panelStrings, isReadBacklog, readError, retryRead, clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
 })();

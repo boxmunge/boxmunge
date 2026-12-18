@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read-only layout files. Invalid overrides remain visible and are never rewritten."""
+import errno
 import json
 import math
 import os
@@ -174,7 +175,9 @@ def load_layouts(assets, overrides=Path("/data/layouts")):
                     if warnings := overlap_reasons(document):
                         record['warnings'] = warnings
                 except (OSError, ValueError, UnicodeError, RecursionError) as exc:
-                    if isinstance(exc, OSError):
+                    if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
+                        record["error"] = "This layout is a symbolic link. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout."
+                    elif isinstance(exc, OSError):
                         record["error"] = "This layout file cannot be read safely. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout."
                     elif str(exc) == "Layout must be a plain file with one link.":
                         record["error"] = "This layout must be a plain file with one link. Download is unavailable. Ask the box owner to replace it, or use Delete for a local layout or Revert to restore the shipped layout."
