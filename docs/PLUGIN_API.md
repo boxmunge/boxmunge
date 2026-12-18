@@ -1197,6 +1197,29 @@ existing status screens; only root's corresponding `on` clears that denial.
 Screen cookies last 400 days and renew on valid responses when fewer than
 30 days remain; the record's expiry, idle limit and revocation still govern.
 
+For screen-capable plugin authors, the trusted request hand-off for status screens
+is `X-Boxmunge-Wall: <layout>[@<project>]` together with
+`X-Boxmunge-Wall-Expires: <ISO-8601 UTC date-time>`. The expiry is the record's
+server expiry, formatted as `YYYY-MM-DDTHH:MM:SSZ` with optional fractional
+seconds, and reflects extensions on subsequent checks. It is independent of the
+400-day browser cookie. Caddy strips all client-sent copies before forward-auth
+and forwards only the gate's values, once each; owner requests carry neither
+header. The gate accepts exactly the four apid `wall.check` fields
+`{layout, project, plugin, expires}` and fails closed on malformed expiry values
+or missing or extra fields. Never infer the expiry from cookies. The starter
+serving step will use this expiry from seven days before it to render
+“This status screen stops on <date>. Extend it from the dashboard.”
+
+apid cannot tell screen traffic apart from the plugin's other traffic: it sees the
+plugin's own identity and grant. So a plugin's status-screen safety depends on its
+own code. The owner's passkey approval that switches status screens on for a
+plugin is the consent to that. The starter's screen routes use only the safe
+observe reads (never logs, security reads or actions, even when the plugin's grant
+includes them; some boxes give the dashboard sensitive grants), refuse every
+`/api` route except the two screen routes while `X-Boxmunge-Wall` is present,
+and never call the editor or save endpoints. In 0.14 the route gate or the IdP
+should move projection enforcement server-side.
+
 `sessions.end` takes `{id}` (a 64-character lowercase hex session hash) from the
 session listing and is always a high-risk job requiring the root security flag
 and a fresh passkey approval, independently of project consent. Use the normal

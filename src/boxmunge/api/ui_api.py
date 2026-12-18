@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from datetime import datetime, timezone
 
 from boxmunge.api.admission import parse
 from boxmunge.api.plan_text import describe as plan_text
@@ -11,6 +12,7 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp, ok_body
+from boxmunge.api.timefmt import format_utc
 from boxmunge.api.webauthn import VerificationError
 
 
@@ -77,7 +79,8 @@ class UiService:
             if name == 'wall.exchange':
                 return {'session': walls.exchange(p['code'], p['host'])}
             record = walls.check(p['session'], p['host'])
-            return {'layout': record['layout'], 'project': record['project'], 'plugin': record['plugin']}
+            return {'layout': record['layout'], 'project': record['project'], 'plugin': record['plugin'],
+                    'expires': format_utc(datetime.fromtimestamp(record['expires'], timezone.utc))}
         c = self.ceremonies
         if name == "login.start":
             return c.login(p["host"], nonce_hash=p["nonce_hash"], address=p["address"])

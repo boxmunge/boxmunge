@@ -2,6 +2,7 @@
 """Status screens use separate secrets and single-use passkey approvals."""
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -251,8 +252,10 @@ def test_gate_service_checks_support_and_passkey_on_every_request(screens, paths
     code = parse_qs(urlsplit(result['url']).query)['code'][0]
     service = UiService(screens[1])
     secret = service.call('wall.exchange', {'host': 'ui.example.com', 'code': code})['session']
+    expires = datetime.fromtimestamp(store(paths).get(result['id'])['expires'], timezone.utc)
     assert service.call('wall.check', {'host': 'ui.example.com', 'session': secret}) == {
-        'plugin': 'dashboard', 'layout': 'office', 'project': None}
+        'plugin': 'dashboard', 'layout': 'office', 'project': None,
+        'expires': expires.isoformat().replace('+00:00', 'Z')}
     plugin_wall.set_support(paths, 'dashboard', False)
     with pytest.raises(VerificationError):
         service.call('wall.check', {'host': 'ui.example.com', 'session': secret})
@@ -475,3 +478,31 @@ def test_host_change_after_approval_consumption_cannot_rebind_creation(screens, 
         invoker.invoke('walls.create', PARAMS, shared.PLUGIN, approval=approved)
     assert store(paths).listing() == []
 
+
+def test_record_expiry_reaches_gate_and_changes_after_extension(screens, paths):
+    from boxmunge.api.ui_api import UiService
+    from gate.app import Gate
+    from gate.security import wall_cookie
+    from tests.test_gate_walls import TOKEN, headers
+    result = create(screens)
+    code = parse_qs(urlsplit(result['url']).query)['code'][0]
+    service = UiService(screens[1])
+    secret = service.call('wall.exchange', {'host': 'ui.example.com', 'code': code})['session']
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}},
+                service.call, b'g'*32, TOKEN)
+    h = headers()
+    h.replace_header('Cookie', wall_cookie(b'g'*32, 'ui.example.com', secret).split(';', 1)[0])
+    expiries = []
+    for days in [None, 90]:
+        if days is not None:
+            store(paths).extend(result['id'], days)
+        record = store(paths).get(result['id'])
+        expected = datetime.fromtimestamp(record['expires'], timezone.utc).isoformat().replace('+00:00', 'Z')
+        checked = service.call('wall.check', {'host': 'ui.example.com', 'session': secret})
+        assert checked == {'layout': record['layout'], 'project': record['project'],
+                           'plugin': record['plugin'], 'expires': expected}
+        h['X-Boxmunge-Wall-Expires'] = 'spoofed'
+        status, response, _ = gate.handle('GET', '/forward-auth', h, b'')
+        assert status == 200 and response['X-Boxmunge-Wall-Expires'] == expected
+        expiries.append(expected)
+    assert expiries[0] != expiries[1]

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Real Caddy forwards canonical methods/URIs and strips client mode spoofs."""
+"""Real Caddy forwards canonical methods/URIs and strips client mode and expiry spoofs."""
 import subprocess
 import uuid
 from pathlib import Path
@@ -35,16 +35,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from gate.app import Gate
 seen = []
 gate = Gate({'auth_host':'auth.example.com','hosts':{'ui.example.com':'dashboard'}},
-    lambda op,p: {'layout':'office','project':None,'plugin':'dashboard'}, b'g'*32, 'a'*64)
+    lambda op,p: {'layout':'office','project':None,'plugin':'dashboard','expires':'2030-06-17T12:34:56Z'}, b'g'*32, 'a'*64)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.server.server_port == 8001:
             seen.append({name: self.headers.get_all(name, []) for name in
-                ('X-Forwarded-Uri','X-Forwarded-Method','X-Boxmunge-Wall')})
+                ('X-Forwarded-Uri','X-Forwarded-Method','X-Boxmunge-Wall','X-Boxmunge-Wall-Expires')})
             status, headers, body = gate.handle('GET', self.path, self.headers, b'')
         else:
             status, headers, body = 200, {}, json.dumps({'gate':seen[-1],
                 'mode':self.headers.get_all('X-Boxmunge-Wall', []),
+                'expires':self.headers.get_all('X-Boxmunge-Wall-Expires', []),
                 'proof':self.headers.get('X-Boxmunge-Session-Proof'),
                 'renewal':self.headers.get('X-Boxmunge-Wall-Cookie'),
                 'cookie':self.headers.get('Cookie')}).encode()
@@ -71,6 +72,8 @@ for attempt in range(100):
         c.putheader('Host','ui.example.com')
         c.putheader('Cookie',screen+'; unrelated=must-not-reach-plugin')
         c.putheader('X-Boxmunge-Wall','spoofed')
+        c.putheader('X-Boxmunge-Wall-Expires','2099-01-01T00:00:00Z')
+        c.putheader('X-Boxmunge-Wall-Expires','second-spoof')
         c.putheader('X-Boxmunge-Wall-Cookie','spoofed=1')
         c.putheader('X-Forwarded-Uri','/api/actions')
         c.putheader('X-Forwarded-Method','POST')
@@ -94,14 +97,27 @@ for attempt in range(100):
 assert doc['gate']['X-Forwarded-Uri'] == ['/wall/main.js'], doc
 assert doc['gate']['X-Forwarded-Method'] == ['GET'], doc
 assert doc['gate']['X-Boxmunge-Wall'] == [], doc
-assert doc['mode'] == [] and doc['proof'] is None and doc['cookie'] is None, doc
+assert doc['gate']['X-Boxmunge-Wall-Expires'] == [], doc
+assert doc['mode'] == ['office'] and doc['expires'] == ['2030-06-17T12:34:56Z'], doc
+assert doc['proof'] is None and doc['cookie'] is None, doc
 assert doc['renewal'] is None, doc
 for method,path in [('GET','/api/actions'),('POST','/wall/main.js'),('GET','/wall/%6dain.js')]:
     c = http.client.HTTPConnection('PROXY',8080,timeout=2)
     c.request(method,path,headers={'Host':'ui.example.com','Cookie':screen,
-        'X-Forwarded-Uri':'/wall/main.js','X-Forwarded-Method':'GET','X-Boxmunge-Wall':'spoofed'})
+        'X-Forwarded-Uri':'/wall/main.js','X-Forwarded-Method':'GET','X-Boxmunge-Wall':'spoofed',
+        'X-Boxmunge-Wall-Expires':'2099-01-01T00:00:00Z'})
     r = c.getresponse()
     assert r.status == 403, (method,path,r.status,r.read())
+c = http.client.HTTPConnection('PROXY',8080,timeout=2)
+c.request('GET','/api/actions',headers={'Host':'ui.example.com',
+    'Cookie':'__Host-boxmunge-session='+'s'*43,'X-Boxmunge-Wall':'spoofed',
+    'X-Boxmunge-Wall-Expires':'2099-01-01T00:00:00Z'})
+r = c.getresponse()
+assert r.status == 200, (r.status,r.read())
+doc = json.loads(r.read())
+assert doc['gate']['X-Boxmunge-Wall'] == [] and doc['gate']['X-Boxmunge-Wall-Expires'] == [], doc
+assert doc['mode'] == [] and doc['expires'] == [] and doc['proof'], doc
+assert doc['cookie'] is None and doc['renewal'] is None, doc
 print('status screen Caddy headers passed')
 '''.replace('PROXY', proxy)
     try:
