@@ -113,12 +113,12 @@ def test_userns_bringup_maintenance_page_refuses(box) -> None:
     _no_site(box)
 
 
-def test_upgrade_regeneration_refuses(box) -> None:
-    from boxmunge.migration import MigrationError
+def test_upgrade_leaves_the_project_as_is(box) -> None:
+    """Excluded, not aborted: test_upgrade_too_new_manifest covers the rest."""
     from boxmunge.upgrade_exclusions import apply_projects
     box.project_caddy_site(NAME).write_text("old\n")
-    with pytest.raises((MigrationError, ManifestError)):
-        apply_projects(box)
+    _m, regen, excluded = apply_projects(box)
+    assert NAME in excluded.newer and NAME not in regen.processed
     assert box.project_caddy_site(NAME).read_text() == "old\n"
     assert yaml.safe_load(box.project_manifest(NAME).read_text())["schema_version"] == 4
 

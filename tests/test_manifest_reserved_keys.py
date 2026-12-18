@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Keys a later boxmunge gives meaning to (`identity:` at the top level,
+`gate:` on a route) are refused at any schema, in project and plugin
+manifests; any other key this boxmunge does not read draws a warning
+naming it, never an error."""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import pytest
+import yaml
+
+from boxmunge.manifest import validate_manifest
+from boxmunge.plugin_manifest import problems, release_manifest
+from tests.test_plugin_manifest import document
+
+REPO = Path(__file__).resolve().parent.parent
+BASE = {
+    "schema_version": 3, "id": "01HZZZZZZZZZZZZZZZZZZZZZZZ", "source": "bundle",
+    "project": "demo", "hosts": ["demo.example.com"],
+    "services": {"web": {"port": 3000, "smoke": "x.sh", "limits": {"memory": "1g"},
+                         "routes": [{"path": "/"}]}},
+}
+IDENTITY = "identity is reserved for a later boxmunge; upgrade boxmunge to use it."
+GATE = "gate is reserved for a later boxmunge; upgrade boxmunge to use it."
+
+
+def _gated(manifest: dict) -> dict:
+    manifest["services"]["web"]["routes"][0]["gate"] = "required"
+    return manifest
+
+
+def test_the_base_is_valid() -> None:
+    assert validate_manifest(copy.deepcopy(BASE), "demo") == ([], [])
+
+
+@pytest.mark.parametrize("schema", [1, 2, 3, 4])
+def test_identity_is_refused_at_any_schema(schema: int) -> None:
+    errors, _ = validate_manifest({**copy.deepcopy(BASE), "schema_version": schema,
+                                   "identity": {}}, "demo")
+    assert IDENTITY in errors
+
+
+@pytest.mark.parametrize("schema", [1, 2, 3, 4])
+def test_a_route_gate_is_refused_at_any_schema(schema: int) -> None:
+    manifest = _gated({**copy.deepcopy(BASE), "schema_version": schema})
+    errors, _ = validate_manifest(manifest, "demo", lenient_values=True)
+    assert GATE in errors
+
+
+def test_both_are_named_once_each() -> None:
+    manifest = _gated({**copy.deepcopy(BASE), "identity": {}})
+    manifest["services"]["api"] = {"port": 8000, "routes": [{"path": "/api/*", "gate": "x"}]}
+    errors, warnings = validate_manifest(manifest, "demo")
+    assert errors.count(IDENTITY) == 1 and errors.count(GATE) == 1
+    assert not any("ignores identity" in w for w in warnings)
+
+
+def test_plugin_identity_is_refused() -> None:
+    manifest = {**document(), "identity": {}}
+    with pytest.raises(ValueError, match="^" + IDENTITY.replace(".", r"\.") + "$"):
+        release_manifest(manifest)
+    assert IDENTITY in validate_manifest(manifest, "dashboard")[0]
+
+
+def test_plugin_route_gate_is_refused() -> None:
+    manifest = document()
+    manifest["plugin"]["routes"]["gate"] = "required"
+    with pytest.raises(ValueError, match="gate is reserved for a later boxmunge"):
+        release_manifest(manifest)
+    assert problems(manifest) == [GATE]
+    errors, _ = validate_manifest(manifest, "dashboard")
+    assert errors.count(GATE) == 1
+
+
+def test_an_unknown_top_level_key_is_a_warning_naming_it() -> None:
+    errors, warnings = validate_manifest({**copy.deepcopy(BASE), "zeta": 1, "alpha": {}},
+                                         "demo")
+    assert errors == []
+    assert warnings == ["this boxmunge ignores alpha", "this boxmunge ignores zeta"]
+
+
+def test_plugin_keys_are_known_only_in_a_plugin_manifest() -> None:
+    _, warnings = validate_manifest({**copy.deepcopy(BASE), "build": {}}, "demo")
+    assert warnings == ["this boxmunge ignores build"]
+    manifest = {**document(), "build": {"network": "none"}, "extra": 1}
+    errors, warnings = validate_manifest(manifest, "dashboard")
+    assert "this boxmunge ignores extra" in warnings
+    assert not any("ignores build" in w or "ignores plugin" in w for w in warnings)
+
+
+@pytest.mark.parametrize("path", sorted(
+    p for pattern in ("plugins/*/manifest.yml", "sample-project/manifest.yml",
+                      "canary/manifest.yml", "services/*/manifest.yml",
+                      "tests/fixtures/**/manifest*.yml", "tests/integration/*/manifest.yml",
+                      "cli/src/boxmunge_cli/templates/manifest.yml")
+    for p in REPO.glob(pattern)), ids=lambda p: str(p.relative_to(REPO)))
+def test_shipped_manifests_draw_no_reserved_or_unknown_key_finding(path: Path) -> None:
+    manifest = yaml.safe_load(path.read_text())
+    errors, warnings = validate_manifest(manifest, manifest.get("project", ""))
+    assert not [e for e in errors if "reserved for a later boxmunge" in e]
+    assert not [w for w in warnings if w.startswith("this boxmunge ignores")]

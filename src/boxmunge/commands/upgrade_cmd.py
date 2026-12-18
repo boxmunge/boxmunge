@@ -121,7 +121,7 @@ def _migrate_regenerate_reload(
     if regen.refused:
         print("  Refused projects keep their previous configs and containers and "
               "are not restarted. Fix the cause each line names and redeploy.")
-    for name, why in sorted({**excluded.install, **excluded.unreadable}.items()):
+    for name, why in sorted(excluded.left().items()):
         print(f"  LEFT AS IS: {name}: {why}")
     if excluded.busy:
         print(f"  WARNING: Skipped (busy through the wait and a retry; not regenerated): "

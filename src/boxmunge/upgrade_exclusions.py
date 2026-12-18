@@ -9,7 +9,10 @@ what it keeps), one whose pause or quarantine record cannot be read (whether
 it is meant to be offline cannot be told), and one whose lock stays held
 through the wait and a retry at the end (it keeps its old configs and is
 recorded as pending regeneration, regen_pending, until a deploy, resume or
-recover regenerates them). Excluded projects do not fail the upgrade.
+recover regenerates them), and one whose stored manifest was written for a
+newer boxmunge (a rolled-back box: this release must not half-read it, so its
+site and containers stay as they are). Excluded projects do not fail the
+upgrade.
 """
 from __future__ import annotations
 
@@ -25,7 +28,8 @@ from boxmunge import bind_sources
 from boxmunge.commands.upgrade_offline import UnreadableRecord
 from boxmunge.commands.upgrade_steps import (
     ManifestMigration, Regeneration, _links_into_repository, _migrated, _project_dirs,
-    _regenerate_project, exclusion, install_exclusion_text, require_manifest,
+    TooNewManifest, _regenerate_project, exclusion, install_exclusion_text,
+    require_manifest,
 )
 from boxmunge.compose_guard import ComposeRefused, check_kept_files
 from boxmunge.fileutil import LockError, project_lock_wait
@@ -52,16 +56,23 @@ class Exclusions:
     busy: list[str] = field(default_factory=list)
     # name -> its pause or quarantine record that cannot be read, and the fix
     unreadable: dict[str, str] = field(default_factory=dict)
+    # name -> why its manifest needs a newer boxmunge, and the fix
+    newer: dict[str, str] = field(default_factory=dict)
     # Why the busy projects could not be recorded as pending regeneration.
     unrecorded: str | None = None
 
     def names(self) -> set[str]:
-        return set(self.install) | set(self.busy) | set(self.unreadable)
+        return set(self.install) | set(self.busy) | set(self.unreadable) | set(self.newer)
+
+    def left(self) -> dict[str, str]:
+        """name -> why, for every project left as it is other than a busy one."""
+        return {**self.install, **self.unreadable, **self.newer}
 
     def by_cause(self) -> dict[str, list[str]]:
         """The excluded names by why, for the upgrade's log entry."""
         return {"open_install": sorted(self.install), "busy": sorted(self.busy),
-                "unreadable_record": sorted(self.unreadable)}
+                "unreadable_record": sorted(self.unreadable),
+                "newer_manifest": sorted(self.newer)}
 
 
 def migrate_one(paths: BoxPaths, project_dir: Path) -> str | None:
@@ -150,6 +161,8 @@ def _apply_one(paths: BoxPaths, project_dir: Path, budget: _WaitBudget,
                 excluded.install[name] = install_exclusion_text(paths, name, why)
             elif isinstance(why, UnreadableRecord):
                 excluded.unreadable[name] = why.text
+            elif isinstance(why, TooNewManifest):
+                excluded.newer[name] = str(why)
             else:
                 excluded.install[name] = str(why)
     except LockError as e:
@@ -191,15 +204,15 @@ def apply_projects(paths: BoxPaths) -> tuple[ManifestMigration, Regeneration, Ex
                         paths, project=name)
     if excluded.busy:
         _record_pending(paths, excluded)
-    for name, why in {**excluded.install, **excluded.unreadable}.items():
+    for name, why in excluded.left().items():
         log_warning("upgrade", f"Left {name} as it is (not migrated, regenerated or "
                     f"restarted): {why}", paths, project=name)
     return migration, regen, excluded
 
 
 def notify_exclusions(paths: BoxPaths, excluded: Exclusions) -> None:
-    """One summary each for open installs, unreadable records and busy
-    projects. Sent with no project lock held."""
+    """One summary each for open installs, unreadable records, manifests
+    that need a newer boxmunge and busy projects. Sent with no project lock held."""
     if excluded.install:
         lines = "\n".join(f"- {n}: {why}" for n, why in sorted(excluded.install.items()))
         _summary(paths, "upgrade: projects with an open install left as they are",
@@ -211,6 +224,11 @@ def notify_exclusions(paths: BoxPaths, excluded: Exclusions) -> None:
                  "left as they are",
                  f"The upgrade did not migrate, regenerate or restart these projects; their "
                  f"containers keep running as they are:\n{lines}", priority=1)
+    if excluded.newer:
+        lines = "\n".join(f"- {n}: {why}" for n, why in sorted(excluded.newer.items()))
+        _summary(paths, "upgrade: projects whose manifest needs a newer boxmunge left as they are",
+                 f"The upgrade did not migrate, regenerate or restart these projects; their "
+                 f"site and containers stay as they are:\n{lines}", priority=1)
     if excluded.busy:
         _summary(paths, "upgrade: busy projects skipped, still on old generated config",
                  f"The upgrade skipped these busy projects (they stayed busy through the wait "
