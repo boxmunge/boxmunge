@@ -97,7 +97,7 @@ class TestAllowedCommands:
         for cmd in ["help", "status", "version", "prod-deploy", "stage", "promote",
                      "unstage", "inbox", "secrets", "security", "check", "log", "logs",
                      "agent-help", "doctor", "project-add", "project-list",
-                     "project-delete"]:
+                     "project-delete", "plugin-layouts"]:
             assert cmd in ALLOWED_COMMANDS, f"{cmd} not in ALLOWED_COMMANDS"
 
     def test_dropped_commands_not_allowed(self) -> None:

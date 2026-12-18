@@ -532,6 +532,42 @@ To keep a layout in source control, download it, commit the file into your
 image's `layouts/` directory and redeploy. Revert the local override to use the
 new shipped copy. Whitespace is not preserved on save.
 
+For an agent working over SSH, `plugin-layouts NAME` fetches saved overrides
+from that plugin's own data volume. Deploy can fetch source plugins; root can
+fetch any plugin with `sudo boxmunge-server plugin-layouts NAME`. Stdout is a
+normalised tar containing only `layouts/<id>.json`, sorted with fixed metadata;
+`--id ID` instead returns that file's unchanged UTF-8 JSON bytes. Sizes, SHA256
+hashes and a count go to stderr. Shipped layouts without overrides are not
+included. Nothing is extracted on the server.
+
+Run these commands locally, adjusting the host, installed plugin name and
+source directory. Check the SSH exit status before extracting or replacing files:
+
+```sh
+ssh deploy@box plugin-layouts dash > /tmp/dash-layouts.tar &&
+  tar -xf /tmp/dash-layouts.tar -C plugins/dash
+# Or fetch one edited layout, even if another entry refuses the full fetch:
+ssh deploy@box plugin-layouts dash --id ops > /tmp/ops.json &&
+  cp /tmp/ops.json plugins/dash/layouts/ops.json
+git diff -- plugins/dash/layouts/
+git add plugins/dash/layouts/
+git commit -m "Keep edited dashboard layouts"
+# Push the source commit or upload a rebuilt bundle before redeploying:
+ssh deploy@box plugin-deploy dash --ref main
+```
+
+Run the source repository's layout/schema checks before committing. After
+redeploying, use **Revert** for each override to select its new shipped copy.
+An absent or empty override directory succeeds with an empty tar. A missing
+`--id` file fails. The fetch refuses the whole result, names the entry on
+stderr and leaves stdout empty for links (including hard-link archive members),
+devices, subdirectories, temporary `.layout-*` files, unexpected names or invalid
+JSON. Each document must be an object with `format: "boxmunge.layout/1"` and
+an `id` matching its filename. Limits are 64 files, 256 KiB per file and 17 MiB
+of helper output. Full schema validation remains with the source repository.
+The operational action log records `plugin.layouts_fetch` with file and byte
+counts only, never layout contents or identifiers.
+
 The editor saves with `merge: true`. It owns root `title` and `grid`, panel
 membership, and panel `type`, `title`, `at`, `source`, `action`, `params`, `show`,
 `format`, `live`, `kind` and `y`. Root `format`, `id`, `scope`, root/panel `ext`
@@ -620,10 +656,10 @@ texture load failures alone do not raise the starter's theme banner.
 
 ## 5. Work outside 0.13.1
 
-SSH layout retrieval commands, project-to-project reads and long-lived status-wall
-sessions are not part of this release. Their interfaces are not specified. Use
-Download for layouts, the plugin's existing project consent for reads and normal
-interactive sessions.
+Project-to-project reads and long-lived status-wall sessions remain outside
+this workflow. Use the plugin's existing project consent for reads and normal
+interactive sessions. SSH layout retrieval is described under
+[Design mode and layout editing](#design-mode-and-layout-editing).
 
 ### Starter diagnostic flows
 

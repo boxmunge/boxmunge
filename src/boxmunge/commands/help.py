@@ -54,6 +54,8 @@ Inbox & secrets:
   secrets unset <p|--host> K  Remove a secret
 
 Project operations:
+  plugin-layouts NAME [--id LAYOUT]
+                          Fetch edited source-plugin layouts (tar, or one JSON file)
   check <project>         Run the project smoke test
   check-all [--read-only] Check all projects (--read-only skips state writes,
                           Pushover alerts, and compose_down on critical)
