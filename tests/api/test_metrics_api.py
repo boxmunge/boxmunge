@@ -2,7 +2,6 @@
 """metrics.get and the `metrics` messages of /v1/events?metrics=1."""
 import json
 import os
-import time
 from types import SimpleNamespace
 
 import pytest
