@@ -51,7 +51,7 @@ const ctx = {projects: [{project: 'shop'}], project: 'shop', snapshot: {health: 
 const host = new Element(), grid = new Element('section'), container = new Element();
 let editor, draws = 0, reloads = 0, selected;
 async function draw() { draws++; const rec = editor.viewRecord(record); await BM.renderLayout(rec, grid, {...ctx, editing: editor.editing}); editor.rendered(); }
-const button = (root, text) => root.all().find(n => n.tagName === 'BUTTON' && n.textContent === text);
+const button = (root, text) => root.all().find(n => n.tagName === 'BUTTON' && (n.textContent === text || text === S.edit && n.textContent === S.done));
 const field = (root, name) => root.all().find(n => n.name === name);
 const tick = () => new Promise(setImmediate);
 (async () => {
@@ -59,6 +59,8 @@ const tick = () => new Promise(setImmediate);
   if (process.argv.includes('--polish-states')) { await polishStates(); console.log('Editor polish states passed'); return; }
   if (process.argv.includes('--polish-app')) { await appIntegration(); console.log('Editor polish app passed'); return; }
   if (process.argv.includes('--polish-actions')) { await polishActions(); console.log('Editor polish actions passed'); return; }
+  if (process.argv.includes('--fix-states')) { await fixStates(); console.log('Polish fix states passed'); return; }
+  await fixStates();
   await polishContracts();
   await polishFormStates();
   await polishStates();
@@ -326,8 +328,14 @@ async function appIntegration() {
   const host = get('layout-editor'), grid = get('layout-grid'); assert.match(grid.textContent, /42/);
   await get('edit-layout-entry').emit('click'); await tick(); const panel = grid.children[0]; panel.focus();
   assert.equal(grid.dataset.editing, 'true', 'header opens the editor');
-  await panel.emit('keydown', {key: 'ArrowRight'}); live.emit(99); await tick();
-  assert.match(grid.textContent, /99/); assert.equal(grid.children[0].style.gridColumn, '2 / span 3'); assert.equal(document.activeElement, grid.children[0]);
+  assert.equal(get('edit-layout-entry').attributes['aria-current'], 'true');
+  await panel.emit('keydown', {key: 'ArrowRight'});
+  const stablePanel = grid.children[0];
+  for (let i = 0; i < 20; i++) { live.emit(99); await tick(); }
+  assert.equal(grid.children[0], stablePanel, 'live event bursts keep every editing panel and its handles');
+  assert.notEqual(stablePanel.dataset.state, 'stale', 'editing pauses are not stale reads');
+  assert.equal(stablePanel.querySelector('.bm-handle') !== null, true);
+  assert.doesNotMatch(grid.textContent, /99/); assert.equal(grid.children[0].style.gridColumn, '2 / span 3'); assert.equal(document.activeElement, grid.children[0]);
   await button(host, S.save).emit('click'); await tick(); assert.equal(mutations.length, 1); assert.equal(get('layout-override').hidden, false);
   assert.match(get('layout-override').textContent, /Edited from the shipped layout.*Revert restores/);
   assert.match(get('layout-picker').textContent, /Copy \(copy-one\).*Copy \(copy-two\).*damaged \(unreadable\)/, 'labels survive save and reload');
@@ -387,4 +395,68 @@ async function deletionControls() {
       assert.equal(host.all().find(n => n.attributes.role === 'status').textContent, local ? 'Layout deleted' : 'Layout reverted');
     }
   }
+}
+
+async function fixStates() {
+  const failures = [];
+  async function check(name, fn) { try { await fn(); } catch (error) { failures.push(name + ': ' + error.message.split('\n')[0]); } }
+  await check('parallel catalogues and loading', async () => {
+    const parent = new Element(), pending = [];
+    const result = BM.editorForm.panel(parent, BM.types.get('chart'), null, {...ctx, projects: [{project: 'shop'}, {project: 'blog'}]},
+      path => new Promise(resolve => pending.push({path, resolve})), () => {}, () => {}, () => {});
+    assert.match(parent.textContent, /Loading sources/);
+    assert.equal(pending.length, 2, 'catalogues start together');
+    assert.equal(document.activeElement, parent.querySelector('input'), 'focus moves into the loading form');
+    pending.forEach(item => item.resolve({data: [], actions: []})); await result;
+    assert.doesNotMatch(parent.textContent, /Loading sources/);
+  });
+  await check('permission remedy', async () => {
+    const parent = new Element();
+    await BM.editorForm.panel(parent, BM.types.get('chart'), null, ctx, async () => { throw Object.assign(new Error('Project shop does not allow plugin dashboard to observe. Add plugins: allow: {dashboard: observe} to manifest.yml and redeploy.'), {code: 'forbidden', status: 403}); }, () => {}, () => {}, () => {});
+    assert.match(parent.textContent, /not allowed for this plugin/); assert.match(parent.textContent, /Add plugins: allow/);
+    assert.equal(parent.querySelectorAll('option').filter(n => /not allowed/.test(n.textContent)).length, 0, 'failed projects are explained once beside the sources');
+  });
+  await check('editing and Done', async () => {
+    const host = new Element(), grid = new Element(), item = clone(record); let control;
+    const render = async () => { await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
+    control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render, reload: render});
+    control.viewRecord(item); await render(); await button(host, S.edit).click(); await tick();
+    assert.equal(button(host, S.edit).textContent, 'Done editing'); assert.match(host.textContent, /Editing/);
+    control.rendered(); assert.equal(grid.children[0].querySelectorAll('.bm-handle').length, 1, 'per-panel completion is idempotent');
+    await grid.children[0].emit('keydown', {key: 'ArrowRight'});
+    await button(host, S.edit).click(); const dialog = host.querySelector('dialog');
+    assert.equal(dialog.open, true); assert.equal(button(dialog, S.cancel).parentElement.className, 'bm-dialog__foot');
+    assert.equal(button(dialog, S.saveExit).parentElement.className, 'bm-dialog__foot');
+    await button(dialog, S.cancel).click(); await button(host, S.save).click(); await tick();
+    assert.ok(grid.contains(document.activeElement) || document.activeElement === button(host, S.edit), 'Save restores focus to a usable control or saved panel');
+  });
+  await check('four panels get tools before the slow panel finishes', async () => {
+    const host = new Element(), grid = new Element(), item = clone(record); let control, finish;
+    BM.register({name: 'slow-fix', sources: ['box'], optionsSchema: {}, render: () => new Promise(resolve => { finish = resolve; })});
+    item.document.panels = [0, 1, 2, 3].map(i => ({...spec('panel-' + i, i * 3, 0), show: i === 3 ? undefined : 'value', type: i === 3 ? 'slow-fix' : 'stat'}));
+    const render = async () => { await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing, panelReady: () => control.rendered()}); control.rendered(); };
+    control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render, reload: render});
+    control.viewRecord(item); await button(host, S.edit).click(); await tick();
+    try {
+      assert.equal(grid.attributes['aria-busy'], 'true');
+      assert.equal(grid.children.filter(panel => panel.querySelector('.bm-handle')).length, 4);
+      assert.equal(grid.children.every(panel => panel.querySelector('.bm-panel__body').inert), true);
+    } finally { finish(); await tick(); }
+    assert.equal(grid.attributes['aria-busy'], 'false');
+    assert.equal(grid.children.every(panel => panel.querySelectorAll('.bm-handle').length === 1), true);
+  });
+  await check('variable row dragging', async () => {
+    const old = context.getComputedStyle;
+    context.getComputedStyle = () => ({columnGap: '0px', rowGap: '20px', gridAutoRows: 'minmax(160px, auto)', gridTemplateRows: '400px 200px 160px'});
+    const element = new Element(), grid = new Element(); grid.append(element);
+    let proposed;
+    const editor = {grid, editing: true, draft: {grid: {columns: 12}, panels: [spec('x', 0, 0)]}, select() {}, position(id, at) { proposed = at; }, refresh() {}};
+    BM.editorGrid.attach(element, editor.draft.panels[0], editor);
+    const handle = element.querySelector('.bm-handle');
+    await handle.emit('pointerdown', {pointerId: 1, button: 0, clientX: 0, clientY: 0});
+    await handle.emit('pointermove', {pointerId: 1, clientX: 0, clientY: 430});
+    context.getComputedStyle = old;
+    assert.equal(proposed.y, 1, 'drag follows measured grid lines');
+  });
+  assert.deepEqual(failures, []);
 }

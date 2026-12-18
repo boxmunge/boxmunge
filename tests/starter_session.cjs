@@ -27,5 +27,17 @@ const nodes=new Map(), get=id=>{if(!nodes.has(id))nodes.set(id,{listeners:{},dat
   assert.equal(get('session-identity').textContent,'Session expired');assert.equal(get('sign-in').hidden,false);assert.equal(get('sign-in').href,'/#x');
   assert.doesNotMatch(get('action-status').textContent||'',/Unexpected|No gate session/);
  }
+ // Returning from sign-in rechecks identity and clears the expired header.
+ {
+  const listeners = new Map(); let healthy = false;
+  const context = {BM: {body: async response => JSON.parse(await response.text())}, document: {getElementById: get, addEventListener() {}}, location: {search: '', hash: ''},
+   fetch: async () => ({ok: healthy, text: async () => JSON.stringify(healthy ? {ok: true, data: {role: 'operator'}} : {ok: false, error: {message: 'Sign in again.'}})})};
+  context.window = context; context.addEventListener = (name, fn) => listeners.set(name, fn);
+  vm.createContext(context); vm.runInContext(fs.readFileSync('plugins/dashboard-starter/session.js', 'utf8'), context); await new Promise(setImmediate);
+  listeners.get('boxmunge-session-expired')(); healthy = true;
+  assert.ok(listeners.has('focus'), 'returning from sign-in rechecks the session');
+  await listeners.get('focus')(); await new Promise(setImmediate);
+  assert.equal(get('session-identity').textContent, 'operator'); assert.equal(get('sign-in').hidden, true); assert.equal(get('sign-out').hidden, false);
+ }
  console.log('Starter session: identity, same-origin CSRF logout, refusal and post-success navigation passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
