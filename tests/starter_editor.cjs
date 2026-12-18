@@ -60,6 +60,8 @@ const tick = () => new Promise(setImmediate);
   if (process.argv.includes('--polish-app')) { await appIntegration(); console.log('Editor polish app passed'); return; }
   if (process.argv.includes('--polish-actions')) { await polishActions(); console.log('Editor polish actions passed'); return; }
   if (process.argv.includes('--fix-states')) { await fixStates(); console.log('Polish fix states passed'); return; }
+  if (process.argv.includes('--r3')) { await roundThree(); console.log('Polish round 3 states passed'); return; }
+  await roundThree();
   await fixStates();
   await polishContracts();
   await polishFormStates();
@@ -303,7 +305,7 @@ async function polishFormStates() {
   await check('DP-07', 'chart', null, parent => { assert.ok(parent.querySelector('h3')); assert.equal(field(parent, 'title').value, ''); assert.ok(parent.textContent.includes(S.help.show)); });
   await check('DP-09', 'chart', null, async parent => { const source = field(parent, 'binding'); source.value = source.querySelectorAll('option').find(n => n.textContent.includes('summary')).value; await source.emit('change'); assert.ok(parent.textContent.includes('readings')); assert.equal(button(parent, S.add).disabled, true); });
   await check('DP-10', 'stat', spec('first', 0, 0), parent => { assert.equal(button(parent, S.apply).disabled, true); assert.ok(parent.textContent.includes(S.scalarRequired)); });
-  await check('DP-24', 'stat', {...spec('first', 0, 0), source: {app: 'secret', data: 'summary'}}, parent => { assert.equal(field(parent, 'binding').value, ''); assert.ok(parent.textContent.includes(S.unavailableBinding)); });
+  await check('DP-24', 'stat', {...spec('first', 0, 0), source: {app: 'secret', data: 'summary'}}, parent => { assert.equal(field(parent, 'binding').value, ''); assert.match(parent.textContent, /Project secret is not allowed.*Ask the box owner/); });
   assert.deepEqual(failures, []);
 }
 
@@ -344,9 +346,13 @@ async function appIntegration() {
   assert.match(host.textContent, /changed elsewhere/i, 'snapshot checks notice a saved change before Save');
   assert.match(host.textContent, /External value/);
   resizeApp([{contentRect: {width: 719}}]); await tick();
+  assert.equal(get('edit-layout-entry').hidden, true);
+  assert.equal(get('edit-layout-entry').disabled, true);
+  assert.equal(get('edit-layout-entry').getAttribute('aria-describedby'), 'editor-disabled-edit');
   assert.equal(grid.children[0].querySelector('.bm-handle'), null, 'narrow transition renders viewing state even with panel focus');
   assert.equal(grid.children[0].style.gridColumn, '3 / span 3');
   resizeApp([{contentRect: {width: 900}}]); await tick();
+  assert.equal(get('edit-layout-entry').hidden, false);
   get('layout-picker').value = 'project-ops'; await get('layout-picker').emit('change'); await tick();
   assert.equal(get('layout-picker').value, 'overview'); assert.equal(host.querySelector('dialog').open, true);
   await button(host.querySelector('dialog'), S.cancel).emit('click'); assert.equal(get('layout-title').textContent, 'overview');
@@ -437,6 +443,9 @@ async function fixStates() {
     const render = async () => { await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing, panelReady: () => control.rendered()}); control.rendered(); };
     control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render, reload: render});
     control.viewRecord(item); await button(host, S.edit).click(); await tick();
+    const row = host.querySelector('.bm-editor-controls');
+    assert.equal(row.querySelectorAll('.bm-editor-control').length, 5, 'the five controls stay grouped');
+    assert.match(row.children.at(-1).textContent, /Editing/, 'Editing stays next to the controls');
     try {
       assert.equal(grid.attributes['aria-busy'], 'true');
       assert.equal(grid.children.filter(panel => panel.querySelector('.bm-handle')).length, 4);
@@ -457,6 +466,65 @@ async function fixStates() {
     await handle.emit('pointermove', {pointerId: 1, clientX: 0, clientY: 430});
     context.getComputedStyle = old;
     assert.equal(proposed.y, 1, 'drag follows measured grid lines');
+  });
+  assert.deepEqual(failures, []);
+}
+
+async function roundThree() {
+  const failures = [];
+  async function check(name, fn) { try { await fn(); } catch (error) { failures.push(name + ': ' + error.message.split('\n')[0]); } }
+  await check('refusals collapse into native disclosure', async () => {
+    const parent = new Element();
+    await BM.editorForm.panel(parent, BM.types.get('chart'), null, {...ctx, projects: [{project: 'shop'}, {project: 'blog'}]},
+      async () => { throw Object.assign(new Error('Add plugins: allow: {dashboard: observe} to manifest.yml and redeploy.'), {status: 403}); }, () => {}, () => {}, () => {});
+    const disclosure = parent.querySelector('details');
+    assert.ok(disclosure, 'project remedies need a disclosure');
+    assert.equal(disclosure.querySelector('summary').textContent, '2 projects are not available to this plugin');
+    assert.ok(!disclosure.open, 'details start collapsed');
+    assert.match(disclosure.textContent, /shop.*Add plugins: allow.*blog.*Add plugins: allow/);
+    assert.equal(parent.querySelectorAll('p').filter(p => /manifest.yml/.test(p.textContent) && !disclosure.contains(p)).length, 0);
+  });
+  await check('stat sources fit its scalar display', async () => {
+    const parent = new Element();
+    await BM.editorForm.panel(parent, BM.types.get('stat'), null, {...ctx, projects: ['one','two','three','four','five'].map(project => ({project})), project: 'one'}, async () => ({data: [], actions: []}), () => {}, () => {}, () => {});
+    const source = field(parent, 'binding');
+    assert.doesNotMatch(source.textContent, /Backups|App catalogue|Recent jobs|Project status/);
+    assert.match(source.textContent, /Host checks|Project details/);
+    assert.ok(source.querySelectorAll('option').length < 12);
+  });
+  await check('out of permission source names the project and remedy', async () => {
+    const parent = new Element(), existing = {...spec('secret', 0, 0), source: {app: 'secretproj', data: 'stats'}};
+    await BM.editorForm.panel(parent, BM.types.get('stat'), existing, ctx, async () => ({data: [], actions: []}), () => {}, () => {}, () => {});
+    const message = 'Project secretproj is not allowed for this plugin. Ask the box owner to allow it, or choose another source.';
+    assert.ok(parent.textContent.includes(message));
+    assert.throws(() => BM.resolve(existing, ctx), error => error.message === message);
+    assert.equal(field(parent, 'binding').value, ''); assert.equal(button(parent, S.apply).disabled, true);
+  });
+  await check('damaged layout has one applicable remedy', async () => {
+    for (const local of [true, false]) {
+      const host = new Element(), grid = new Element(), item = {id: 'broken', document: null, error: 'The saved layout file is damaged. Delete or Revert.', revision: 'r1', override: true, status: local ? 'local-only' : 'override'};
+      const control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render() {}, reload() {}});
+      control.viewRecord(item); await BM.renderLayout(item, grid, ctx); control.rendered();
+      assert.match(grid.textContent, local ? /Delete/ : /Revert/);
+      assert.doesNotMatch(grid.textContent, local ? /Revert/ : /Delete/);
+      assert.equal((host.textContent + grid.textContent).match(/layout file is damaged/g)?.length, 1);
+      assert.doesNotMatch(host.querySelector('.bm-editbar').textContent, /Download it/);
+    }
+  });
+  await check('Save focus survives later panel replacement', async () => {
+    const host = new Element(), grid = new Element(), item = clone(record); let control;
+    const draw = async () => { control.beforeRender(); await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing, panelReady: () => control.rendered()}); control.rendered(); };
+    control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render: draw,
+      reload: async () => { await draw(); }});
+    control.viewRecord(item); await button(host, S.edit).click(); await tick();
+    control.select('first'); await grid.children[0].emit('keydown', {key: 'ArrowRight'});
+    const save = button(host, S.save); save.focus(); await save.click();
+    // A render completing after reload can replace the selected panel again.
+    const focused = document.activeElement; await draw();
+    assert.ok(document.activeElement === save || grid.contains(document.activeElement), 'focus remains in the current document');
+    assert.notEqual(document.activeElement, focused, 'focus moves onto the replacement panel');
+    control.beforeRender(); button(host, S.edit).focus(); control.rendered();
+    assert.equal(document.activeElement, button(host, S.edit), 'a late panel completion respects a newer focus choice');
   });
   assert.deepEqual(failures, []);
 }

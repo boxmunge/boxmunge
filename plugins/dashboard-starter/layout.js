@@ -7,6 +7,18 @@ window.BM = (() => {
     noData: "No data yet", waitForData: "Readings will appear here when the source sends them.",
     latestPoints: "Showing the newest 1000 points.", point: number => `Point ${number}`,
     readTimeout: "This panel is taking longer than expected. Retry to read it again.", retry: "Retry",
+    slowPanel: title => `“${title}” is taking longer than expected. Retry to read it again.`,
+    loadWaiting: "The dashboard is waiting for the box to finish earlier reads. Retrying…",
+    loadFailed: "Layouts could not be loaded. The box is busy or unavailable. Retry to load them.",
+    noLayouts: "No layouts were found. Ask the box owner to restore the shipped layouts, then refresh.",
+    readFailed: "The request failed.", readFailedNext: "Refresh or ask the box owner to inspect the plugin logs.",
+    projectNotAllowed: project => `Project ${project} is not allowed for this plugin. Ask the box owner to allow it, or choose another source.`,
+    damagedDelete: "This layout file is damaged. Download it to keep a copy, then Delete it to start again.",
+    damagedRevert: "This layout file is damaged. Download it to keep a copy, then Revert to restore the shipped layout.",
+    unsafeDelete: "This layout file cannot be read safely. Download is unavailable. Delete it to start again.",
+    unsafeRevert: "This layout file cannot be read safely. Download is unavailable. Revert to restore the shipped layout.",
+    damagedShipped: "This layout file is damaged. Ask the box owner to restore the shipped layout file.",
+    unsafeShipped: "This layout file cannot be read safely. Download is unavailable. Ask the box owner to restore the shipped layout file.",
     stale: age => `Stale · ${age}`, unknownAge: "Last update time is unknown",
     updated: (amount, unit) => `Updated ${amount} ${unit} ago`, justUpdated: "Updated just now"
   });
@@ -90,6 +102,27 @@ window.BM = (() => {
     if (!response.ok || !value.ok) throw Object.assign(new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH."), {status: response.status, code: value.error?.code});
     return value.data;
   }
+  function isReadBacklog(error) {
+    return !error.expired && /reads waiting for apid|apid stayed busy/i.test(error.message);
+  }
+  function readError(error) {
+    if (!error.expired) console.error(error);
+    const text = String(error.message || panelStrings.readFailed).slice(0, 4096)
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g, " ").replace(/<[^>]*>/g, " ")
+      .replace(/(?<!\w)(?:[a-z]:\\|\/)[^\s<>"']+/gi, "[path]").replace(/\s+/g, " ").trim();
+    const message = text.length > 320 ? text.slice(0, 319) + "…" : text;
+    return error.expired ? message : `${message || panelStrings.readFailed} ${panelStrings.readFailedNext}`;
+  }
+  async function retryRead(load, waiting = () => {}) {
+    const delays = [500, 1500, 3000];
+    for (let attempt = 0; ; attempt++) {
+      try { return await load(); }
+      catch (error) {
+        if (!isReadBacklog(error) || attempt === delays.length) throw error;
+        waiting(); await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+      }
+    }
+  }
   async function backupReason(project, read = api) {
     const detail = await read("/api/project?" + new URLSearchParams({project}));
     return detail.backup_available === false ? "This project's manifest sets backup: none" : null;
@@ -159,7 +192,7 @@ window.BM = (() => {
     const kind = resolved.action ? "action" : resolved.source?.app ? "app" : resolved.source ? "box" : "none";
     if (!type.sources.includes(kind)) throw new Error(`${panel.type} does not accept a ${kind} source.`);
     const project = resolved.source?.app || resolved.source?.project || resolved.action?.app || resolved.params?.project;
-    if (project !== undefined && (!project || !context.projects.some(item => item.project === project))) throw new Error(`Project ${project || "@scope"} is outside this plugin's grant. Choose a granted project.`);
+    if (project !== undefined && (!project || !context.projects.some(item => item.project === project))) throw new Error(panelStrings.projectNotAllowed(project || "@scope"));
     if (kind === "box" && sensitive[binding.box] && project) return {panel: {...resolved, accessRequired: sensitive[binding.box](project)}, type, project};
     if (kind === "box" && !readRoutes[binding.box]) throw new Error(`Unknown apid read: ${binding.box}. Choose a published read name.`);
     if (kind === "action") {
@@ -215,7 +248,10 @@ window.BM = (() => {
   async function renderLayout(record, grid, context) {
     if (record.error || !record.document) {
       const panel = node("article", undefined, "bm-panel"); panel.dataset.state = "broken";
-      panel.append(node("p", record.error || "Layout is unreadable. Fix its file and refresh.", "bm-broken")); grid.replaceChildren(panel); grid.inert = false; grid.setAttribute("aria-busy", "false"); return;
+      const local = record.status === "local-only", unsafe = record.revision === null;
+      const message = unsafe ? local ? panelStrings.unsafeDelete : record.override ? panelStrings.unsafeRevert : panelStrings.unsafeShipped :
+        local ? panelStrings.damagedDelete : record.override ? panelStrings.damagedRevert : panelStrings.damagedShipped;
+      panel.append(node("p", message, "bm-broken")); grid.replaceChildren(panel); grid.inert = false; grid.setAttribute("aria-busy", "false"); return;
     }
     watchFreshness(grid);
     const stage = node("div");
@@ -290,7 +326,7 @@ window.BM = (() => {
         const deadline = typeof setTimeout === "function" ? new Promise((resolve, reject) => {
           timeout = setTimeout(() => {
             expired = true;
-            if (!timedOut) { timedOut = true; controller?.abort(); if (!context.current || context.current()) context.onTimeout?.(); }
+            if (!timedOut) { timedOut = true; controller?.abort(); if (!context.current || context.current()) context.onTimeout?.(spec); }
             reject(Object.assign(new Error(panelStrings.readTimeout), {retry: true}));
           }, 10000);
         }) : new Promise(() => {});
@@ -323,5 +359,5 @@ window.BM = (() => {
     }
   }
   function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
-  return {panelStrings, clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
+  return {panelStrings, isReadBacklog, readError, retryRead, clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
 })();

@@ -173,3 +173,26 @@ def test_multiline_selector_is_reported_on_one_line():
 
 def test_priority_and_attribute_selectors_remain_accepted():
     assert check_css('input[value^="a"]{color:var(--bm-text) !important}') == []
+
+
+def test_hostile_stylesheet_diagnostics_and_excerpts_are_bounded():
+    from unittest.mock import patch
+    from boxmunge import theme_css_check as checker
+    selector = '.' + 'a' * 8000
+    css = selector + '{' + 'display:none;\n' * 5000 + '}'
+    with patch.object(checker, 'diagnostic', wraps=checker.diagnostic) as diagnostic:
+        reasons = check_css(css)
+    assert len(reasons) == 21
+    assert diagnostic.call_count <= 21
+    assert 'and 4980 more' in reasons[-1]
+    assert max(map(len, reasons)) < 800
+    assert 'Line 20' in reasons[19]
+    assert 'property display' in reasons[0]
+    assert '…' in reasons[0]
+
+
+def test_diagnostic_cap_keeps_terminal_syntax_refusal_in_count():
+    css = '.x{' + 'display:none;' * 24 + 'broken;}'
+    reasons = check_css(css)
+    assert len(reasons) == 21
+    assert 'and 5 more' in reasons[-1]

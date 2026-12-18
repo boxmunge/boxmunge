@@ -205,15 +205,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', [
-    'starter_render_wait.cjs', 'starter_navigation.cjs', 'starter_actions.cjs',
-    'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs',
-    'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs',
-    'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs',
-    'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs',
-    'starter_dedupe_platform.cjs', 'starter_no_observe.cjs',
-    'starter_wall.cjs', 'starter_screen_transport.cjs', 'starter_screens.cjs',
-])
+@pytest.mark.parametrize('script', ['starter_wall.cjs', 'starter_screen_transport.cjs', 'starter_screens.cjs', 'starter_read_error_text.cjs', 'starter_editor_r5.cjs', 'starter_recovery_r5.cjs', 'starter_editor_r4.cjs', 'starter_recovery.cjs', 'starter_render_wait.cjs', 'starter_navigation.cjs', 'starter_actions.cjs', 'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs', 'starter_dedupe_platform.cjs', 'starter_no_observe.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -415,7 +407,7 @@ def test_dialog_uses_readable_theme_text_and_background(theme, mode):
 def test_editor_state_and_responsive_controls_use_theme_tokens():
     css = (ASSETS / 'editor.css').read_text()
     assert '[aria-pressed="true"]' in css and 'var(--bm-on-accent)' in css
-    assert re.search(r'\.bm-editor-control\{[^}]*flex:1 1', css)
+    assert re.search(r'\.bm-editor-control\{[^}]*flex:0 1', css)
     css = (ASSETS / 'starter.css').read_text()
     assert re.search(r'\.bm-tabs\{[^}]*flex-wrap:wrap[^}]*overflow:visible', css)
 
@@ -455,3 +447,35 @@ def test_status_screen_text_controls_errors_and_focus_have_aa_contrast(theme, mo
     assert re.search(r'button\[data-state\]:not\(:disabled\)\{[^}]*color:var\(--bm-text\)', css)
     assert 'opacity:1;filter:none' in css
     assert min(contrast(text, surface) for surface in surfaces(tokens)) >= 3
+
+
+def test_round_three_compact_toolbar_stat_overflow_and_narrow_entry():
+    css = (ASSETS / 'editor.css').read_text()
+    assert re.search(r'\[data-kind="stat"\] \.bm-panel__body\{[^}]*overflow:visible', css)
+    css = (ASSETS / 'starter.css').read_text()
+    assert re.search(r'@container bm \(width < 720px\)\{[^}]*#edit-layout-entry\{display:none', css)
+
+
+@pytest.mark.parametrize('kind', ['hardlink', 'directory', 'oversized'])
+def test_layout_file_refusals_distinguish_safety_from_size(tmp_path, kind):
+    path = tmp_path / 'overview.json'
+    if kind == 'hardlink':
+        target = tmp_path / 'target'
+        target.write_text(json.dumps(example()))
+        path.hardlink_to(target)
+    elif kind == 'directory':
+        path.mkdir()
+    else:
+        path.write_bytes(b' ' * (256 * 1024 + 1))
+    record = next(item for item in layouts.load_layouts(ASSETS, tmp_path)['layouts'] if item['id'] == 'overview')
+    assert ('exceeds 256 KiB' in record['error']) is (kind == 'oversized')
+    assert 'Download is unavailable' in record['error']
+    if kind == 'hardlink':
+        assert 'plain file with one link' in record['error']
+
+
+def test_editor_handles_keep_a_touch_minimum_independent_of_density():
+    css = (ASSETS / 'editor.css').read_text()
+    rule = re.search(r'\.bm-grid\[data-editing="true"\] :is\(\.bm-handle,\.bm-resize\)\{([^}]+)\}', css)[1]
+    assert 'min-width:44px' in rule and 'min-height:44px' in rule
+    assert 'padding-inline-end:calc(max(44px,var(--bm-s4) * 2) + var(--bm-s2))' in css

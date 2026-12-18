@@ -50,8 +50,22 @@ def test_polish_damaged_layout_has_owner_remedy_without_parser_details(storage):
     storage.overrides.mkdir()
     (storage.overrides / 'shop.json').write_text('{ bad json')
     error = record(storage)['error']
-    assert 'Download' in error and 'Delete' in error
+    assert 'Download' in error and 'Revert' in error and 'Delete' not in error
     assert 'Expecting' not in error and 'char ' not in error
+
+
+def test_damaged_local_layout_offers_delete_without_revert(storage):
+    storage.overrides.mkdir()
+    (storage.overrides / 'broken.json').write_text('{ bad json')
+    error = record(storage, 'broken')['error']
+    assert 'Download' in error and 'Delete' in error and 'Revert' not in error
+
+
+def test_damaged_shipped_layout_needs_the_box_owner(storage):
+    (storage.repo / 'shop.json').write_text('{ bad json')
+    error = record(storage)['error']
+    assert 'box owner' in error and 'restore' in error
+    assert 'Revert' not in error and 'Delete' not in error
 
 
 def test_polish_revert_refuses_when_already_shipped(storage):
@@ -685,3 +699,44 @@ def test_file_vanishing_mid_mutation_gives_plain_reload_message(storage, monkeyp
     assert status == 409
     assert 'Errno' not in message and 'shop.json' not in message
     assert 'Reload and try again' in message
+
+
+@pytest.mark.parametrize('override_directory', [False, True])
+def test_already_shipped_route_has_distinct_error_code(storage, override_directory):
+    if override_directory:
+        storage.overrides.mkdir()
+    status, _, raw, _ = request(storage, 'DELETE', '/api/layouts/shop', {'base_revision': record(storage)['revision']})
+    error = json.loads(raw)['error']
+    assert status == 409
+    assert error['code'] == 'already_shipped'
+    assert error['message'] == 'Already the shipped layout; nothing to revert.'
+    status, _, raw, _ = request(storage, 'DELETE', '/api/layouts/shop', {'base_revision': 'sha256:' + '0' * 64})
+    assert status == 409 and json.loads(raw)['error'].get('code') != 'already_shipped'
+
+
+@pytest.mark.parametrize('kind, expected', [
+    ('oversize', 'exceeds 256 KiB'),
+    ('symlink', 'symbolic link'),
+    ('hardlink', 'plain file with one link'),
+])
+@pytest.mark.parametrize('local', [False, True])
+def test_list_preserves_specific_unreadable_layout_reason(storage, tmp_path, kind, expected, local):
+    from plugins.layout_store import MAX_FILE
+    storage.overrides.mkdir()
+    identifier = 'broken' if local else 'shop'
+    override = storage.overrides / (identifier + '.json')
+    target = tmp_path / 'target'
+    target.write_bytes(b'Keep this file.')
+    if kind == 'oversize':
+        override.write_bytes(b'x' * (MAX_FILE + 1))
+    elif kind == 'symlink':
+        override.symlink_to(target)
+    else:
+        os.link(target, override)
+    item = record(storage, identifier)
+    assert expected in item['error']
+    assert 'Download is unavailable' in item['error']
+    assert ('Delete' in item['error']) is local
+    assert ('Revert' in item['error']) is not local
+    assert item['revision'] is None and item['document'] is None
+    assert target.read_bytes() == b'Keep this file.'

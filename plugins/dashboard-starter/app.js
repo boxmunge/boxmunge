@@ -10,6 +10,7 @@
   let focusAfterRender = false, connected = false;
   let liveTimer = null, renderBlocked = false;
   let layoutCheckAt = 0, checkingLayouts = false;
+  let bootstrapping = false;
   const initial = BM.location?.read() || {};
   active = initial.layout || active; selectedProject = initial.project; issueSection = initial.section;
   function remember() { try { localStorage.setItem("bm.project", selectedProject || ""); } catch { /* storage is optional */ } }
@@ -113,11 +114,11 @@
       editor?.beforeRender();
       await BM.renderLayout(record, $("layout-grid"), {editing: editor?.editing, snapshot, catalog, project: selectedProject,
         projects: allowedProjects(), current: () => current === generation, retry: () => render(true),
-        panelReady: () => editor?.rendered(), onTimeout: () => {
+        panelReady: () => editor?.rendered(), onTimeout: spec => {
           renderBlocked = true; const target = $("layout-read-status");
           const retry = BM.node("button", BM.panelStrings.retry, "bm-btn"); retry.type = "button";
           retry.addEventListener("click", () => render(true));
-          target.replaceChildren(BM.protectedText("span", BM.panelStrings.readTimeout), retry); target.hidden = false;
+          target.replaceChildren(BM.protectedText("span", BM.panelStrings.slowPanel(spec.title)), retry); target.hidden = false;
         },
         events: recentEvents.get(selectedProject) || [], includeInfrastructure, openProject, openJob, openIssue});
       if (current === generation) {
@@ -224,15 +225,34 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) { fleet?.close(); jobStream?.close(); } else { connect(); if (selectedJob) openJob(selectedJob, false); } });
   window.addEventListener("pagehide", () => { fleet?.close(); jobStream?.close(); });
   async function bootstrap() {
+    if (bootstrapping) return;
+    bootstrapping = true;
+    const target = $("layout-load-status"), restore = target.contains(document.activeElement);
+    target.hidden = true;
     try {
-    const [layouts, actions] = await Promise.all([BM.api("/api/layouts"), BM.api("/api/catalog")]);
-    records = layouts.layouts; catalog = actions;
-    layoutPicker();
-    if (!records.length) throw new Error("No layouts were found. Restore layouts/overview.json and refresh.");
-    if (!records.some(record => record.id === active)) active = records[0].id;
-    connect();
-    if (initial.job && !selectedJob) openJob(initial.job, false);
-    } catch (value) { error(value); }
+      const waiting = () => { if (target.textContent !== BM.panelStrings.loadWaiting) target.textContent = BM.panelStrings.loadWaiting; target.hidden = false; };
+      const results = await Promise.allSettled(["/api/layouts", "/api/catalog"].map(path => BM.retryRead(() => BM.api(path), waiting)));
+      const failures = results.filter(result => result.status === "rejected");
+      const failed = failures.find(result => !BM.isReadBacklog(result.reason)) || failures[0];
+      for (const other of failures) if (other !== failed && !other.reason.expired && !BM.isReadBacklog(other.reason)) console.error(other.reason);
+      if (failed) throw failed.reason;
+      records = results[0].value.layouts; catalog = results[1].value;
+      layoutPicker();
+      if (!records.length) throw new Error(BM.panelStrings.noLayouts);
+      if (!records.some(record => record.id === active)) active = records[0].id;
+      target.replaceChildren(); target.hidden = true;
+      connect();
+      if (restore) $("layout-picker").focus();
+      if (initial.job && !selectedJob) openJob(initial.job, false);
+    } catch (value) {
+      const transient = BM.isReadBacklog(value);
+      target.replaceChildren(BM.protectedText("span", transient ? BM.panelStrings.loadFailed : BM.readError(value))); target.hidden = false;
+      if (transient) {
+        const retry = BM.node("button", BM.panelStrings.retry, "bm-btn"); retry.type = "button";
+        retry.addEventListener("click", bootstrap); target.append(retry);
+        if (restore) retry.focus();
+      } else if (restore) { target.tabIndex = -1; target.focus(); }
+    } finally { bootstrapping = false; }
   }
   function layoutPicker() {
     BM.screens?.context({layouts: records, projects: allowedProjects()});

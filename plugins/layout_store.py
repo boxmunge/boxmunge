@@ -164,7 +164,18 @@ class LayoutStore:
                     item['revision'] = _revision(raw)
                 except (OSError, StoreError):
                     item['document'] = None
-                    item['error'] = 'This layout file cannot be read safely. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout.'
+                    item['error'] = item['error'] or 'This layout file cannot be read safely. Download is unavailable. Use Delete for a local layout or Revert to restore the shipped layout.'
+                if item['error']:
+                    safe = item['revision'] is not None
+                    reason = ('This layout file is damaged. Download it to keep a copy, then '
+                              if safe else item['error'].split(' Download', 1)[0] + ' Download is unavailable. ')
+                    if item['status'] == 'local-only':
+                        remedy = 'Delete it to start again.'
+                    elif item['override']:
+                        remedy = 'Revert to restore the shipped layout.'
+                    else:
+                        remedy = 'Ask the box owner to restore the shipped layout file.'
+                    item['error'] = reason + remedy
             return result
 
     def _encode(self, identifier, layout):
@@ -258,7 +269,7 @@ class LayoutStore:
                 current = self._check(identifier, base_revision)
                 if current is None:
                     raise StoreError(404, 'Layout not found.')
-                raise StoreError(409, 'Already the shipped layout; nothing to revert.', revision=_revision(current))
+                raise StoreError(409, 'Already the shipped layout; nothing to revert.', code='already_shipped', revision=_revision(current))
             try:
                 try:
                     info = os.stat(identifier + '.json', dir_fd=directory, follow_symlinks=False)
@@ -271,7 +282,7 @@ class LayoutStore:
                     if current is None:
                         raise StoreError(404, 'Layout not found.')
                     if info is None:
-                        raise StoreError(409, 'Already the shipped layout; nothing to revert.', revision=_revision(current))
+                        raise StoreError(409, 'Already the shipped layout; nothing to revert.', code='already_shipped', revision=_revision(current))
                 # Rejected file states are unlinked without opening or reading them.
                 shipped = _raw(self.repo, identifier)
                 try:
