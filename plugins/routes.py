@@ -109,7 +109,9 @@ ROUTES = {
 }
 # Optional query fields per read, beyond its required ones.
 OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}}
-COUNT = re.compile(r"0|[1-9][0-9]{0,8}")
+COUNT = re.compile(r"0|[1-9][0-9]{0,15}")
+# Largest value per numeric query field: a seq cursor (JSON-safe) and a sample count.
+COUNT_MAX = {"after": 2**53 - 1, "limit": 450}
 
 
 def route_api(target: str) -> tuple[str, dict]:
@@ -129,8 +131,8 @@ def route_api(target: str) -> tuple[str, dict]:
         raise ValueError("Invalid job id; choose a job from Recent jobs.")
     for key in ("after", "limit"):
         if key in params:
-            if not COUNT.fullmatch(params[key]):
-                raise ValueError(f"{key} must be a whole number.")
+            if not COUNT.fullmatch(params[key]) or int(params[key]) > COUNT_MAX[key]:
+                raise ValueError(f"{key} must be a whole number up to {COUNT_MAX[key]}.")
             params[key] = int(params[key])
     if action == "jobs.list":
         params["limit"] = 12

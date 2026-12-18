@@ -4,9 +4,12 @@
 The first snapshot() starts the thread; it reads every INTERVAL seconds and
 stops LINGER seconds after the last snapshot(). Readers never sample: they
 copy from the buffer. A restarted run starts an empty buffer (`since` says
-when) but keeps counting `seq`, so an `after` cursor stays valid. A reading
-that fails outright (a bug, not a missing source) is logged, stops the
-thread and is raised once to the next reader as SamplerFailed.
+when) but keeps counting `seq`, so an `after` cursor stays valid. `seq`
+starts at the process's epoch (Unix seconds at start): samples come at most
+one per second, so a cursor from an earlier process is always below it. A
+reading that fails outright (a bug, not a missing source) is logged, stops
+the thread and is raised to every reader as SamplerFailed for RESTART_BACKOFF
+seconds; the next read after that starts a fresh run.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from boxmunge.host_metrics.samples import build_sample
 INTERVAL = 2.0
 WINDOW = 900.0
 LINGER = 900.0
+RESTART_BACKOFF = 30.0
 
 
 class SamplerFailed(Exception):
@@ -36,7 +40,8 @@ class Sampler:
     def __init__(self, read: Callable[[], dict[str, Any]], *, interval: float = INTERVAL,
                  window: float = WINDOW, linger: float = LINGER,
                  clock: Callable[[], float] = time.monotonic, wall: Callable[[], str] = _utc_now,
-                 on_failure: Callable[[str], None] | None = None) -> None:
+                 on_failure: Callable[[str], None] | None = None, epoch: int | None = None,
+                 backoff: float = RESTART_BACKOFF) -> None:
         self._read, self._clock, self._wall, self._on_failure = read, clock, wall, on_failure
         self.interval, self.window, self._linger = interval, window, linger
         self._samples: deque[dict[str, Any]] = deque(maxlen=round(window / interval))
@@ -45,7 +50,9 @@ class Sampler:
         self._thread: threading.Thread | None = None
         self._last_demand = float("-inf")
         self._prev: dict[str, Any] | None = None
-        self._seq = 0
+        self._seq = int(time.time()) if epoch is None else epoch
+        self._backoff = backoff
+        self._failed_at: float | None = None
         self._since: str | None = None
         self._cpus: int | None = None
         self._failure: str | None = None
@@ -64,10 +71,12 @@ class Sampler:
 
     def _demand(self) -> None:
         with self._lock:
-            if self._failure is not None:
-                failure, self._failure = self._failure, None
-                raise SamplerFailed(failure)
-            self._last_demand = self._clock()
+            now = self._clock()
+            if self._failed_at is not None:
+                if now - self._failed_at < self._backoff:
+                    raise SamplerFailed(self._failure)
+                self._failed_at = self._failure = None
+            self._last_demand = now
             if self._thread is None and not self._stop.is_set():
                 self._samples.clear()
                 self._prev, self._since = None, self._wall()
@@ -86,6 +95,7 @@ class Sampler:
                     self._on_failure(message)
                 with self._lock:
                     self._failure, self._thread = message, None
+                    self._failed_at = self._clock()
                 return
             with self._lock:
                 if self._clock() - self._last_demand > self._linger:
@@ -115,7 +125,9 @@ class Sampler:
             self._samples.append(sample)
 
     def stop(self) -> None:
-        """Stop the thread for good (tests and process shutdown)."""
+        """Stop the thread for good: permanent, a stopped sampler never samples
+        again and snapshot() serves only what it already holds (tests and
+        process shutdown)."""
         self._stop.set()
         thread = self._thread
         if thread is not None:

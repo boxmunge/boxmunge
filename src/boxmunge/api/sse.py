@@ -58,19 +58,26 @@ def frame(event: str, data: Any, identifier: int | str | None = None) -> bytes:
     return f"{header}event: {event}\ndata: {payload}\n\n".encode()
 
 
+def parse_target(target: str) -> tuple[str | None, bool]:
+    """(job id or None for the fleet stream, whether metrics were asked for).
+    Checked before any watcher or subscription is made for the stream."""
+    parsed = urlsplit(target)
+    wants_metrics = parsed.path == "/v1/events" and parsed.query == METRICS_QUERY
+    if parsed.query and not wants_metrics or parsed.fragment:
+        raise ActionError(ErrorCode.INVALID_PARAMS,
+                          f"Event streams take no query parameters except {METRICS_QUERY} on /v1/events; "
+                          "use Last-Event-ID for a job resume.")
+    match = _JOB.fullmatch(parsed.path)
+    if match is None and parsed.path != "/v1/events":
+        raise ActionError(ErrorCode.NOT_FOUND,
+                          "Unknown event stream. Use /v1/events or /v1/jobs/<id>/events.")
+    return (match[1] if match else None), wants_metrics
+
+
 class EventStream:
     def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None, approval_watch=None, app_events=None) -> None:
-        parsed = urlsplit(target)
-        wants_metrics = parsed.path == "/v1/events" and parsed.query == METRICS_QUERY
-        if parsed.query and not wants_metrics or parsed.fragment:
-            raise ActionError(ErrorCode.INVALID_PARAMS,
-                              f"Event streams take no query parameters except {METRICS_QUERY} on /v1/events; "
-                              "use Last-Event-ID for a job resume.")
-        match = _JOB.fullmatch(parsed.path)
-        if match is None and parsed.path != "/v1/events":
-            raise ActionError(ErrorCode.NOT_FOUND,
-                              "Unknown event stream. Use /v1/events or /v1/jobs/<id>/events.")
-        self.read, self.job_id = read, match[1] if match else None
+        job_id, wants_metrics = parse_target(target)
+        self.read, self.job_id = read, job_id
         self.after = cursor(last_ids) if self.job_id else 0
         self.app_events = app_events
         self.approvals = approvals
@@ -151,7 +158,8 @@ class EventStream:
             start = heartbeat = time.monotonic()
             interval = FLEET_POLL_INTERVAL if self.job_id is None else POLL_INTERVAL
             refresh = start + interval
-            metrics_due = start + self.metrics.interval if self.metrics is not None else float("inf")
+            metrics_due = (start + self.metrics.interval if self.metrics is not None and not self.metrics.stopped
+                           else float("inf"))
             while not getattr(self, "done", False) and not stopping.is_set():
                 now = time.monotonic()
                 pending = [state["expires"] for state in self.approval_states.values()
@@ -182,7 +190,7 @@ class EventStream:
                     refresh = now + interval
                 if now >= metrics_due:
                     yield from self.metrics.poll()
-                    metrics_due = now + self.metrics.interval
+                    metrics_due = float("inf") if self.metrics.stopped else now + self.metrics.interval
                 if now - heartbeat >= HEARTBEAT_INTERVAL:
                     yield b": heartbeat\n\n"
                     heartbeat = now

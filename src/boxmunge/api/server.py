@@ -108,7 +108,7 @@ class ApiApp:
 
     def event_stream(self, target: str, last_ids: list[str] | None) -> sse.EventStream:
         from boxmunge.api.state_events import StateEvents
-        watch, fleet = None, urlsplit(target).path == "/v1/events"
+        watch, fleet = None, sse.parse_target(target)[0] is None  # a bad target is refused before any watcher
         if fleet and self._invoker._authorization is not None:
             watch = StateEvents(self._invoker.paths)
         app_events = None

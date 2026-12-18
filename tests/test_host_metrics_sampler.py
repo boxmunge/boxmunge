@@ -2,12 +2,13 @@
 """Sample building, the ring buffer and one shared sampler for many readers."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 
 import pytest
 
-from boxmunge.host_metrics import Missing
+from boxmunge.host_metrics import NOT_MAPPED, UNREADABLE, DailyWarnings, Missing
 from boxmunge.host_metrics.samples import build_sample
 from boxmunge.host_metrics.sampler import Sampler, SamplerFailed, shared
 
@@ -38,36 +39,38 @@ def test_rates_and_percentages_over_the_interval() -> None:
     assert shop == {"project": "shop", "containers": 1, "cpu_pct": 25.0, "mem_bytes": 50,
                     "net_rx_bytes_per_s": 100, "net_tx_bytes_per_s": 200,
                     "disk_read_bytes_per_s": 10, "disk_write_bytes_per_s": 20, "unavailable": None}
-    # Nothing running is a real zero, not a missing value.
-    assert blog["containers"] == 0 and blog["cpu_pct"] == 0.0 and blog["unavailable"] is None
+    # Nothing running: no values to chart, said so, never zeros.
+    assert blog == {"project": "blog", "containers": 0, "cpu_pct": None, "mem_bytes": None,
+                    "net_rx_bytes_per_s": None, "net_tx_bytes_per_s": None, "disk_read_bytes_per_s": None,
+                    "disk_write_bytes_per_s": None, "unavailable": "no running containers"}
 
 
 def test_missing_sources_are_null_with_a_reason_never_zero() -> None:
     prev = reading(0.0)
-    cur = {**reading(2.0), "cpu": Missing("Cannot read /proc/stat: gone"),
-           "disk_space": Missing("Cannot read the filesystem at /: denied"),
-           "projects": Missing("Cannot map containers to projects: daemon down")}
+    cur = {**reading(2.0), "cpu": Missing(UNREADABLE, "Cannot read /proc/stat: gone"),
+           "disk_space": Missing(UNREADABLE, "Cannot read the filesystem at /: denied"),
+           "projects": Missing(NOT_MAPPED, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock")}
     sample = build_sample(prev, cur, 1, "2026-12-18T10:00:00Z")
     assert sample["box"]["cpu_pct"] is None
     assert sample["box"]["disk_used_bytes"] is None and sample["box"]["disk_total_bytes"] is None
     assert sample["box"]["net_rx_bytes_per_s"] == 0   # a real, readable zero
     assert sample["projects"] == []
     assert {(u["metric"], u["reason"]) for u in sample["unavailable"]} == {
-        ("cpu", "Cannot read /proc/stat: gone"), ("disk_space", "Cannot read the filesystem at /: denied"),
-        ("projects", "Cannot map containers to projects: daemon down")}
+        ("cpu", UNREADABLE), ("disk_space", UNREADABLE), ("projects", NOT_MAPPED)}
+    assert "/" not in json.dumps(sample)   # no path or socket reaches a plugin
 
 
 def test_project_counter_problems_null_only_what_they_touch() -> None:
-    prev = reading(0.0, projects={"shop": {"a": counters(io=Missing("Cannot read io.stat: gone"))}})
-    cur = reading(2.0, projects={"shop": {"a": counters(cpu=4000, io=Missing("Cannot read io.stat: gone"))}})
+    prev = reading(0.0, projects={"shop": {"a": counters(io=Missing(UNREADABLE, "Cannot read /sys/fs/cgroup/x/io.stat: gone"))}})
+    cur = reading(2.0, projects={"shop": {"a": counters(cpu=4000, io=Missing(UNREADABLE, "Cannot read /sys/fs/cgroup/x/io.stat: gone"))}})
     row = build_sample(prev, cur, 1, "2026-12-18T10:00:00Z")["projects"][0]
     assert row["disk_read_bytes_per_s"] is None and row["disk_write_bytes_per_s"] is None
     assert row["cpu_pct"] == 0.1 and row["net_rx_bytes_per_s"] == 0
-    assert row["unavailable"] == "Cannot read io.stat: gone"
+    assert row["unavailable"] == UNREADABLE
 
 
 @pytest.mark.parametrize("before,after,reason", [
-    ({}, {"a": counters()}, "started since the last sample"),
+    ({}, {"a": counters()}, "container started"),
     ({"a": counters(cpu=500)}, {"a": counters(cpu=100)}, "went backwards"),
 ])
 def test_new_or_restarted_containers_null_rates_for_one_sample(before, after, reason) -> None:
@@ -94,7 +97,7 @@ class Clock:
 def test_ring_buffer_keeps_the_window_and_honours_after_and_limit() -> None:
     clock = Clock()
     sampler = Sampler(lambda: reading(0.0), interval=2.0, window=10.0, clock=clock,
-                      wall=lambda: "2026-12-18T10:00:00Z")
+                      wall=lambda: "2026-12-18T10:00:00Z", epoch=0)
     for _ in range(9):
         clock.now += 2.0
         sampler.tick()
@@ -153,7 +156,7 @@ def test_the_thread_stops_after_the_linger_and_restarts_fresh_on_demand() -> Non
         sampler.stop()
 
 
-def test_an_unexpected_failure_is_raised_once_then_restarts() -> None:
+def test_a_failure_is_refused_for_the_backoff_then_restarts() -> None:
     logged = []
     calls = []
     def read():
@@ -161,19 +164,45 @@ def test_an_unexpected_failure_is_raised_once_then_restarts() -> None:
         if len(calls) == 1:
             raise RuntimeError("parser bug")
         return reading(0.0)
-    sampler = Sampler(read, interval=0.01, window=1.0, on_failure=logged.append)
+    sampler = Sampler(read, interval=0.01, window=1.0, on_failure=logged.append, backoff=0.3)
     try:
         sampler.snapshot()
         deadline = time.monotonic() + 2
         while sampler._failure is None and time.monotonic() < deadline:
             time.sleep(0.01)
-        with pytest.raises(SamplerFailed, match="parser bug"):
-            sampler.snapshot()
+        for _ in range(3):   # every read in the backoff fails; none restarts the thread
+            with pytest.raises(SamplerFailed, match="parser bug"):
+                sampler.snapshot()
+        assert sampler.threads_started == 1
         assert logged == ["RuntimeError: parser bug"]
+        time.sleep(0.35)
         sampler.snapshot()
         assert sampler.threads_started == 2
     finally:
         sampler.stop()
+
+
+def test_seq_starts_at_the_process_epoch_so_old_cursors_stay_below() -> None:
+    before = Sampler(lambda: reading(0.0), epoch=1000)
+    before._thread = threading.current_thread()
+    for _ in range(3):
+        before.tick()
+    old_cursor = before.snapshot()["samples"][-1]["seq"]
+    restarted = Sampler(lambda: reading(0.0))   # a new process, a later epoch
+    assert restarted._seq >= int(time.time()) - 1 > old_cursor
+
+
+def test_daily_warnings_log_each_key_once_per_period() -> None:
+    now = [0.0]
+    logged = []
+    warnings = DailyWarnings(logged.append, clock=lambda: now[0])
+    for _ in range(3):
+        warnings.warn("disk_io", "Cannot read /proc/diskstats")
+    warnings.warn("project shop", "Cannot read io.stat")
+    now[0] = 86_401.0
+    warnings.warn("disk_io", "Cannot read /proc/diskstats")
+    assert logged == ["disk_io: Cannot read /proc/diskstats", "project shop: Cannot read io.stat",
+                      "disk_io: Cannot read /proc/diskstats"]
 
 
 def test_shared_returns_one_sampler_per_key() -> None:

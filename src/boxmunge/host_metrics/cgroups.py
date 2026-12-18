@@ -2,8 +2,9 @@
 """Per-project counters from each running container's cgroup v2 directory.
 
 ContainerMap asks Docker which running containers belong to which registered
-project (one `docker ps` and one `docker inspect`, every MAP_MAX_AGE seconds
-or (at most every MAP_RETRY) when a mapped cgroup disappears; never per request, never `docker stats`).
+project (one `docker ps` and one `docker inspect`, on their own thread, every
+MAP_MAX_AGE seconds or (at most every MAP_RETRY) when a mapped cgroup
+disappears; never per request, never `docker stats`).
 Each container's cgroup directory comes from /proc/<pid>/cgroup, so the
 systemd and cgroupfs drivers and a project's cgroup_parent all work. Each
 tick then reads only kernel files: cpu.stat, memory.current, memory.stat,
@@ -11,6 +12,8 @@ io.stat, cgroup.procs and the first process's net/dev.
 """
 from __future__ import annotations
 
+import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,7 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from boxmunge.docker import COMPOSE_PROJECT_LABEL
-from boxmunge.host_metrics import Missing
+from boxmunge.host_metrics import MAPPING, NOT_MAPPED, Missing
 from boxmunge.host_metrics.procfs import parse_net_dev, read_text, source
 
 MAP_MAX_AGE = 30.0
@@ -78,25 +81,31 @@ def parse_cgroup_path(text: str) -> str:
     raise ValueError("no cgroup v2 entry (is the box on cgroup v2?)")
 
 
-def parse_inspect(text: str) -> list[tuple[str, int, str, str]]:
-    """(id, pid, network mode, compose project) per `docker inspect` line."""
-    rows = []
+Row = tuple[str, int, str, str]
+
+
+def parse_inspect(text: str) -> tuple[list[Row], list[str]]:
+    """((id, pid, network mode, compose project) per `docker inspect` line,
+    the lines that are not four `|`-separated fields), so one odd line (a
+    label holding `|`) costs that container, not the whole map."""
+    rows, bad = [], []
     for line in text.splitlines():
         parts = line.split("|")
-        if len(parts) != 4 or not parts[0]:
-            raise ValueError(f"unreadable docker inspect line {line[:120]!r}")
+        if len(parts) != 4 or not parts[0] or not re.fullmatch(r"-?[0-9]{1,10}", parts[1]):
+            bad.append(line[:120])
+            continue
         rows.append((parts[0], int(parts[1]), parts[2], parts[3]))
-    return rows
+    return rows, bad
 
 
-def docker_listing() -> list[tuple[str, int, str, str]]:
+def docker_listing() -> tuple[list[Row], list[str]]:
     """Every running compose-labelled container, in two docker calls."""
     from boxmunge.docker_run import run
     listed = run(["docker", "ps", "-q", "--no-trunc", "--filter", f"label={COMPOSE_PROJECT_LABEL}"],
                  capture=True, timeout=DOCKER_TIMEOUT)
     ids = listed.stdout.split()
     if not ids:
-        return []
+        return [], []
     inspected = run(["docker", "inspect", "--format", INSPECT_FORMAT, *ids],
                     capture=True, timeout=DOCKER_TIMEOUT)
     return parse_inspect(inspected.stdout)
@@ -124,58 +133,85 @@ def container_counters(container: Container, proc: Path) -> dict[str, Any] | Non
     return counters if d.is_dir() else None
 
 
-class ContainerMap:
-    """Registered project -> its running containers, refreshed on age or
-    when a container's cgroup disappears. A failed refresh is a Missing,
-    retried after MAP_RETRY seconds."""
+def _in_thread(work: Callable[[], None]) -> None:
+    threading.Thread(target=work, name="metrics-container-map", daemon=True).start()
 
-    def __init__(self, projects: Callable[[], set[str]], *,
-                 listing: Callable[[], list[tuple[str, int, str, str]]] = docker_listing,
+
+class ContainerMap:
+    """Registered project -> its running containers. The Docker refresh runs
+    off the sampling thread (*spawn*), one at a time: a slow or hung Docker
+    never delays a sample, which uses the last map meanwhile. Refreshed on
+    age, or (at most every MAP_RETRY) when a container's cgroup disappears.
+    A failed refresh is a Missing, retried after MAP_RETRY seconds; *warn*
+    (key, detail) gets the detail for the operational log."""
+
+    def __init__(self, projects: Callable[[], set[str]], *, warn: Callable[[str, str], None],
+                 listing: Callable[[], tuple[list[Row], list[str]]] = docker_listing,
                  proc: Path = Path("/proc"), sys: Path = Path("/sys"),
-                 clock: Callable[[], float] = time.monotonic) -> None:
-        self._projects, self._listing = projects, listing
+                 clock: Callable[[], float] = time.monotonic,
+                 spawn: Callable[[Callable[[], None]], None] = _in_thread) -> None:
+        self._projects, self._listing, self._warn = projects, listing, warn
         self._proc, self._cgroup_root = proc, sys / "fs" / "cgroup"
-        self._clock = clock
-        self._map: dict[str, list[Container]] | Missing = Missing("not mapped yet")
+        self._clock, self._spawn = clock, spawn
+        self._lock = threading.Lock()
+        self._map: dict[str, list[Container]] | Missing = Missing(MAPPING, "first mapping in progress")
         self._due = self._refreshed_at = float("-inf")
+        self._refreshing = False
         self.refreshes = 0
 
-    def _refresh(self, now: float) -> None:
+    def _mapping(self) -> dict[str, list[Container]]:
+        mapping: dict[str, list[Container]] = {name: [] for name in sorted(self._projects())}
+        rows, bad = self._listing()
+        if bad:
+            self._warn("docker inspect", f"skipped unreadable lines: {bad[:3]!r}")
+        for cid, pid, mode, project in rows:
+            if project not in mapping or pid <= 0:
+                continue
+            try:
+                path = parse_cgroup_path(read_text(self._proc / str(pid) / "cgroup"))
+            except FileNotFoundError:
+                continue  # it stopped between docker's answer and this read
+            own = mode != "host" and not mode.startswith("container:")
+            mapping[project].append(Container(cid, self._cgroup_root / path, own))
+        return mapping
+
+    def _refresh(self, started: float) -> None:
         from boxmunge.docker_run import DockerError
         from boxmunge.state import StateError
-        self.refreshes += 1
-        self._refreshed_at = now
         try:
-            mapping: dict[str, list[Container]] = {name: [] for name in sorted(self._projects())}
-            for cid, pid, mode, project in self._listing():
-                if project not in mapping or pid <= 0:
-                    continue
-                try:
-                    path = parse_cgroup_path(read_text(self._proc / str(pid) / "cgroup"))
-                except FileNotFoundError:
-                    continue  # it stopped between docker's answer and this read
-                own = mode != "host" and not mode.startswith("container:")
-                mapping[project].append(Container(cid, self._cgroup_root / path, own))
-        except (DockerError, OSError, ValueError, StateError) as e:
-            self._map, self._due = Missing(f"Cannot map containers to projects: {e}"), now + MAP_RETRY
-            return
-        self._map, self._due = mapping, now + MAP_MAX_AGE
+            result: dict[str, list[Container]] | Missing = self._mapping()
+        except Exception as e:  # noqa: BLE001 - a dead refresh thread would freeze the map silently
+            expected = isinstance(e, (DockerError, OSError, ValueError, StateError))
+            self._warn("container map", f"Cannot map containers to projects: "
+                                        f"{'' if expected else type(e).__name__ + ': '}{e}")
+            result = Missing(NOT_MAPPED, str(e))
+        with self._lock:
+            self.refreshes += 1
+            self._map, self._refreshing = result, False
+            self._refreshed_at = started
+            self._due = started + (MAP_RETRY if isinstance(result, Missing) else MAP_MAX_AGE)
 
     def read(self) -> dict[str, dict[str, dict[str, Any]]] | Missing:
-        """{project: {container id: counters}}, or a Missing."""
+        """{project: {container id: counters}} from the last map, or a Missing."""
         now = self._clock()
-        if now >= self._due:
-            self._refresh(now)
-        if isinstance(self._map, Missing):
-            return self._map
+        with self._lock:
+            start = now >= self._due and not self._refreshing
+            self._refreshing = self._refreshing or start
+            current = self._map
+        if start:
+            self._spawn(lambda: self._refresh(now))
+            with self._lock:
+                current = self._map   # a synchronous spawn (tests) has finished
+        if isinstance(current, Missing):
+            return current
         result: dict[str, dict[str, dict[str, Any]]] = {}
-        for project, containers in self._map.items():
+        for project, containers in current.items():
             result[project] = {}
             for container in containers:
                 counters = container_counters(container, self._proc)
                 if counters is None:
-                    # It stopped or restarted: remap soon, at most every MAP_RETRY.
-                    self._due = min(self._due, self._refreshed_at + MAP_RETRY)
+                    with self._lock:   # it stopped or restarted: remap soon
+                        self._due = min(self._due, self._refreshed_at + MAP_RETRY)
                 else:
                     result[project][container.id] = counters
         return result

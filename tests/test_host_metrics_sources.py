@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from boxmunge.host_metrics import Missing
+from boxmunge.host_metrics import MAPPING, NOT_MAPPED, UNREADABLE, Missing
 from boxmunge.host_metrics.cgroups import (
     ContainerMap, parse_cgroup_path, parse_cpu_stat, parse_inspect, parse_io_stat, parse_memory,
 )
@@ -39,6 +39,9 @@ INSPECT = ("aaa111|4242|bridge|shop\n"
            "ddd444|4444|bridge|someone-elses\n")
 
 
+SYNC = lambda work: work()  # noqa: E731 - run the container map refresh inline
+
+
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -51,8 +54,12 @@ def box(tmp_path: Path) -> tuple[Path, Path]:
     _write(proc / "meminfo", MEMINFO)
     _write(proc / "net" / "dev", NET_DEV)
     _write(proc / "diskstats", DISKSTATS)
+    (sys / "class" / "net").mkdir(parents=True)
     for name in ("docker0", "veth1a2b", "lo"):
         (sys / "devices" / "virtual" / "net" / name).mkdir(parents=True)
+        (sys / "class" / "net" / name).symlink_to(sys / "devices" / "virtual" / "net" / name)
+    (sys / "devices" / "pci0000:00" / "net" / "eth0").mkdir(parents=True)
+    (sys / "class" / "net" / "eth0").symlink_to(sys / "devices" / "pci0000:00" / "net" / "eth0")
     (sys / "devices" / "pci0000:00" / "sda").mkdir(parents=True)
     (sys / "devices" / "virtual" / "block" / "loop0").mkdir(parents=True)
     (sys / "devices" / "virtual" / "block" / "dm-0").mkdir(parents=True)
@@ -98,8 +105,16 @@ def test_a_missing_source_is_missing_with_its_reason(box, victim, metric) -> Non
     (box[0] / victim).unlink()
     reading = BoxSources(*box).read()
     assert isinstance(reading[metric], Missing)
-    assert victim in reading[metric].reason
+    assert reading[metric].reason == UNREADABLE   # what plugins see: no host path
+    assert victim in reading[metric].detail       # what the operational log gets
     assert all(not isinstance(value, Missing) for key, value in reading.items() if key != metric)
+
+
+def test_an_interface_gone_from_sysfs_is_not_counted_as_physical(box) -> None:
+    # A veth torn down between the net/dev read and the sysfs check.
+    (box[1] / "class" / "net" / "veth1a2b").unlink()
+    (box[1] / "devices" / "virtual" / "net" / "veth1a2b").rmdir()
+    assert BoxSources(*box).read()["network"] == (1000000, 2000000)
 
 
 def test_an_unreadable_filesystem_is_missing(box) -> None:
@@ -114,7 +129,11 @@ def test_cgroup_parsers() -> None:
                          "253:0 rbytes=10 wbytes=20 rios=1 wios=2 dbytes=0 dios=0\n") == (110, 220)
     assert parse_io_stat("") == (0, 0)
     assert parse_cgroup_path("0::/system.slice/docker-aaa111.scope\n") == "system.slice/docker-aaa111.scope"
-    assert parse_inspect(INSPECT)[0] == ("aaa111", 4242, "bridge", "shop")
+    assert parse_inspect(INSPECT) == ([("aaa111", 4242, "bridge", "shop"), ("bbb222", 4343, "container:aaa111", "shop"),
+                                       ("ccc333", 0, "bridge", "shop"), ("ddd444", 4444, "bridge", "someone-elses")], [])
+    # A label holding "|" costs that line only.
+    assert parse_inspect("eee|1|bridge|a|b\naaa111|4242|bridge|shop\nfff|x|bridge|shop\n") == (
+        [("aaa111", 4242, "bridge", "shop")], ["eee|1|bridge|a|b", "fff|x|bridge|shop"])
     for bad in ("1:cpu:/x\n", "0::/a/../../etc\n", "0::relative\n"):
         with pytest.raises(ValueError):
             parse_cgroup_path(bad)
@@ -122,8 +141,6 @@ def test_cgroup_parsers() -> None:
         parse_cpu_stat("user_usec 1\n")
     with pytest.raises(ValueError):
         parse_memory("1\n", "anon 1\n")
-    with pytest.raises(ValueError):
-        parse_inspect("aaa|notapid|bridge|shop\n")
 
 
 def _container(proc: Path, sys: Path, cid: str, pid: int, *, cpu: int, mem: int, net: bool = True) -> None:
@@ -142,11 +159,12 @@ def test_container_map_reads_each_registered_projects_cgroups(box) -> None:
     proc, sys = box
     _container(proc, sys, "aaa111", 4242, cpu=5000, mem=1 << 20)
     _container(proc, sys, "bbb222", 4343, cpu=7000, mem=2 << 20, net=False)
-    calls = []
+    calls, warned = [], []
     def listing():
         calls.append(1)
         return parse_inspect(INSPECT)
-    containers = ContainerMap(lambda: {"shop", "blog"}, listing=listing, proc=proc, sys=sys, clock=lambda: 0.0)
+    containers = ContainerMap(lambda: {"shop", "blog"}, listing=listing, proc=proc, sys=sys, clock=lambda: 0.0,
+                              warn=warned.append, spawn=SYNC)
     result = containers.read()
     assert set(result) == {"shop", "blog"}   # someone-elses is not registered; blog runs nothing
     assert result["blog"] == {}
@@ -166,8 +184,9 @@ def test_a_stopped_container_triggers_a_bounded_remap(box) -> None:
     calls = []
     def listing():
         calls.append(now[0])
-        return [("aaa111", 4242, "bridge", "shop")]
-    containers = ContainerMap(lambda: {"shop"}, listing=listing, proc=proc, sys=sys, clock=lambda: now[0])
+        return [("aaa111", 4242, "bridge", "shop")], []
+    containers = ContainerMap(lambda: {"shop"}, listing=listing, proc=proc, sys=sys, clock=lambda: now[0],
+                              warn=lambda key, detail: None, spawn=SYNC)
     containers.read()
     import shutil
     shutil.rmtree(sys / "fs" / "cgroup" / "system.slice" / "docker-aaa111.scope")
@@ -188,9 +207,12 @@ def test_a_failed_docker_listing_is_missing_and_retried_later(box) -> None:
     def listing():
         calls.append(now[0])
         raise DockerError("Cannot connect to the Docker daemon")
-    containers = ContainerMap(lambda: {"shop"}, listing=listing, proc=box[0], sys=box[1], clock=lambda: now[0])
+    warned = []
+    containers = ContainerMap(lambda: {"shop"}, listing=listing, proc=box[0], sys=box[1], clock=lambda: now[0],
+                              warn=lambda key, detail: warned.append(detail), spawn=SYNC)
     result = containers.read()
-    assert isinstance(result, Missing) and "Docker daemon" in result.reason
+    assert isinstance(result, Missing) and result.reason == NOT_MAPPED
+    assert "Docker daemon" in result.detail and "Docker daemon" in warned[0]
     now[0] = 5.0
     assert isinstance(containers.read(), Missing)
     assert calls == [0.0]
@@ -200,8 +222,42 @@ def test_an_unreadable_cgroup_file_is_missing_for_that_counter(box) -> None:
     proc, sys = box
     _container(proc, sys, "aaa111", 4242, cpu=1, mem=1)
     (sys / "fs" / "cgroup" / "system.slice" / "docker-aaa111.scope" / "io.stat").unlink()
-    containers = ContainerMap(lambda: {"shop"}, listing=lambda: [("aaa111", 4242, "bridge", "shop")],
-                              proc=proc, sys=sys, clock=lambda: 0.0)
+    containers = ContainerMap(lambda: {"shop"}, listing=lambda: ([("aaa111", 4242, "bridge", "shop")], []),
+                              proc=proc, sys=sys, clock=lambda: 0.0, warn=lambda key, detail: None, spawn=SYNC)
     counters = containers.read()["shop"]["aaa111"]
-    assert isinstance(counters["io"], Missing) and "io.stat" in counters["io"].reason
+    assert isinstance(counters["io"], Missing) and "io.stat" in counters["io"].detail
     assert counters["cpu_usec"] == 1
+
+
+def test_a_hung_docker_never_delays_a_reading(box) -> None:
+    import threading
+    import time
+    proc, sys = box
+    _container(proc, sys, "aaa111", 4242, cpu=1, mem=1)
+    release = threading.Event()
+    now = [0.0]
+    def listing():
+        release.wait(10)   # docker hangs until released
+        return [("aaa111", 4242, "bridge", "shop")], []
+    containers = ContainerMap(lambda: {"shop"}, listing=listing, proc=proc, sys=sys, clock=lambda: now[0],
+                              warn=lambda key, detail: None)
+    try:
+        started = time.monotonic()
+        first = containers.read()
+        now[0] = 2.0
+        second = containers.read()
+        assert time.monotonic() - started < 1.0
+        assert isinstance(first, Missing) and first.reason == MAPPING and second == first
+        assert containers.refreshes == 0   # one refresh in flight, not one per tick
+    finally:
+        release.set()
+    deadline = time.monotonic() + 5
+    while containers.refreshes == 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert set(containers.read()["shop"]) == {"aaa111"}
+
+
+def test_box_sources_reasons_carry_no_detail(box) -> None:
+    (box[0] / "stat").write_text("garbage\n")
+    cpu = BoxSources(*box).read()["cpu"]
+    assert cpu.reason == UNREADABLE and str(box[0]) in cpu.detail

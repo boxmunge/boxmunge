@@ -9,34 +9,52 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from boxmunge.host_metrics import DailyWarnings, Missing
 from boxmunge.host_metrics.cgroups import ContainerMap
 from boxmunge.host_metrics.procfs import BoxSources
+from boxmunge.host_metrics.samples import BOX_METRICS
 from boxmunge.host_metrics.sampler import Sampler, shared
 from boxmunge.paths import BoxPaths
 
 
 class LiveSources:
-    def __init__(self, paths: BoxPaths, *, proc: Path = Path("/proc"), sys: Path = Path("/sys"),
-                 **map_options: Any) -> None:
+    """Box and project counters. Neither read waits on Docker (the container
+    map refreshes on its own thread), so both are kernel-file reads taken
+    milliseconds apart. Every Missing's detail goes to *warn* (key, detail)."""
+
+    def __init__(self, paths: BoxPaths, *, warn: Callable[[str, str], None],
+                 proc: Path = Path("/proc"), sys: Path = Path("/sys"), **map_options: Any) -> None:
         from boxmunge.project_registry import load_registered_projects
+        self._warn = warn
         self.box = BoxSources(proc, sys)
-        self.containers = ContainerMap(lambda: load_registered_projects(paths),
+        self.containers = ContainerMap(lambda: load_registered_projects(paths), warn=warn,
                                        proc=proc, sys=sys, **map_options)
 
     def read(self) -> dict[str, Any]:
-        return {**self.box.read(), "projects": self.containers.read()}
-
-
-def _log_failure(paths: BoxPaths) -> Callable[[str], None]:
-    def log(message: str) -> None:
-        from boxmunge.log import log_error
-        log_error("metrics", f"metrics sampler stopped: {message}", paths)
-    return log
+        reading = {**self.box.read(), "projects": self.containers.read()}
+        for metric in BOX_METRICS:
+            if isinstance(reading[metric], Missing):
+                self._warn(metric, reading[metric].detail)
+        projects = reading["projects"]
+        if isinstance(projects, Missing):
+            self._warn("projects", projects.detail)
+            return reading
+        for project, containers in projects.items():
+            for counters in containers.values():
+                for value in counters.values():
+                    if isinstance(value, Missing):
+                        self._warn(f"project {project}", value.detail)
+        return reading
 
 
 def live_sampler(paths: BoxPaths) -> Sampler:
-    return shared(("live", str(paths.root)),
-                  lambda: Sampler(LiveSources(paths).read, on_failure=_log_failure(paths)))
+    from boxmunge.log import log_error, log_warning
+    warnings = DailyWarnings(lambda message: log_warning("metrics", message, paths))
+
+    def failed(message: str) -> None:
+        log_error("metrics", f"metrics sampler stopped: {message}", paths)
+    return shared(("live", str(paths.root)), lambda: Sampler(
+        LiveSources(paths, warn=warnings.warn).read, on_failure=failed))
 
 
 class FixtureSources:

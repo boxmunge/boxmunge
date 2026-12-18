@@ -5,19 +5,22 @@ A reading is {"t": monotonic seconds, "cpu", "memory", "network", "disk_io",
 "disk_space": tuple or Missing, "projects": {project: {container id:
 counters}} or Missing}. A rate needs the counter in both readings and never
 goes negative: a counter that went backwards (a device removed, a container
-restarted) is null for that sample with the reason, not a zero.
+restarted) is null for that sample with the reason, not a zero. A project
+with no running containers is null throughout, with reason NOT_RUNNING.
+Reasons are the stable constants of host_metrics; details never reach here.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
 
-from boxmunge.host_metrics import Missing
+from boxmunge.host_metrics import (
+    BACKWARDS as _BACKWARDS, CPU_COUNT, NO_CPU_TIME, NO_PREVIOUS as _NO_PREVIOUS, NOT_RUNNING,
+    STARTED as _STARTED, Missing,
+)
 
 BOX_METRICS = ("cpu", "memory", "network", "disk_io", "disk_space")
-_NO_PREVIOUS = "No previous reading; rates resume at the next sample."
-_BACKWARDS = "A counter went backwards (device removed or container restarted); rates resume at the next sample."
-_STARTED = "A container started since the last sample; rates resume at the next sample."
+_RATES = ("net_rx_bytes_per_s", "net_tx_bytes_per_s", "disk_read_bytes_per_s", "disk_write_bytes_per_s")
 
 
 def _rates(before: Any, after: Any, dt: float, unavailable: list[str]) -> tuple[int | None, ...]:
@@ -45,7 +48,7 @@ def _cpu_pct(before: Any, after: Any, unavailable: list[str]) -> float | None:
         unavailable.append(_BACKWARDS)
         return None
     if total == 0:
-        unavailable.append("No CPU time elapsed between readings.")
+        unavailable.append(NO_CPU_TIME)
         return None
     return round(100 * busy / total, 1)
 
@@ -73,8 +76,11 @@ def _part(value: Any, index: int) -> Any:
 
 
 def _project(name: str, before: dict[str, Any] | None, after: dict[str, Any], dt: float,
-             cpus: int | None, cpu_missing: str | None) -> dict[str, Any]:
+             cpus: int | None) -> dict[str, Any]:
     """*before* is None when the previous reading could not map projects."""
+    if not after:
+        return {"project": name, "containers": 0, "cpu_pct": None, "mem_bytes": None,
+                **dict.fromkeys(_RATES), "unavailable": NOT_RUNNING}
     reasons: list[str] = []
     started = before is None or any(cid not in before for cid in after)
     if started:
@@ -104,7 +110,7 @@ def _project(name: str, before: dict[str, Any] | None, after: dict[str, Any], dt
 
     cpu_usec = rate(lambda c: c["cpu_usec"])
     if cpu_usec is not None and cpus is None:
-        reasons.append(f"CPU count unknown: {cpu_missing}")
+        reasons.append(CPU_COUNT)
     cpu = None if cpu_usec is None or cpus is None else round(cpu_usec / (cpus * 10_000), 1)
     return {
         "project": name, "containers": len(after), "cpu_pct": cpu,
@@ -129,9 +135,8 @@ def build_sample(prev: dict[str, Any], cur: dict[str, Any], seq: int, at: str) -
         unavailable.append({"metric": "projects", "reason": cur["projects"].reason})
     else:
         cpus = None if isinstance(cur["cpu"], Missing) else cur["cpu"][2]
-        cpu_missing = cur["cpu"].reason if isinstance(cur["cpu"], Missing) else None
         earlier = None if isinstance(prev["projects"], Missing) else prev["projects"]
         projects = [_project(name, None if earlier is None else earlier.get(name, {}),
-                             counters, dt, cpus, cpu_missing)
+                             counters, dt, cpus)
                     for name, counters in sorted(cur["projects"].items())]
     return {"seq": seq, "at": at, "box": box, "projects": projects, "unavailable": unavailable}

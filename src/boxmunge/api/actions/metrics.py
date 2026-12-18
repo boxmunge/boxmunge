@@ -16,6 +16,11 @@ from boxmunge.host_metrics.samples import BOX_METRICS
 from boxmunge.host_metrics.sampler import INTERVAL, WINDOW, SamplerFailed
 
 MAX_SAMPLES = round(WINDOW / INTERVAL)
+DEFAULT_LIMIT = 150
+# Project rows per answer, whatever limit asks for: at the worst row size
+# (~400 bytes: a 63-character name, every reason) about 4 MiB, half the
+# host API's 8 MiB response cap. Older samples are left out to fit.
+MAX_PROJECT_ROWS = 10_000
 NULLABLE_NUMBER: dict[str, Any] = {"type": ["number", "null"]}
 
 BOX_SAMPLE = obj({
@@ -45,14 +50,18 @@ def _metrics_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     if project is not None:
         existing_project(ctx.paths, project)
     try:
-        data = ctx.host.metrics(after=params.get("after"), limit=params.get("limit"))
+        data = ctx.host.metrics(after=params.get("after"), limit=params.get("limit", DEFAULT_LIMIT))
     except SamplerFailed as e:
-        raise ActionError(ErrorCode.FAILED, f"The metrics sampler stopped ({e}); it restarts on the "
-                                            "next read. Inspect the operational log if this repeats.") from e
+        # The detail is in the operational log; plugins get no host paths.
+        raise ActionError(ErrorCode.FAILED, "The metrics sampler stopped; it restarts within "
+                                            "30 seconds. Inspect the operational log if this repeats.") from e
+    samples = data["samples"]
     if project is not None:
-        data = {**data, "samples": [{**s, "projects": [r for r in s["projects"] if r["project"] == project]}
-                                    for s in data["samples"]]}
-    return data
+        samples = [{**s, "projects": [r for r in s["projects"] if r["project"] == project]} for s in samples]
+    rows = len(samples[-1]["projects"]) if samples else 0
+    if rows:
+        samples = samples[-max(1, MAX_PROJECT_ROWS // rows):]
+    return {**data, "samples": samples}
 
 
 ACTIONS = (
@@ -65,7 +74,8 @@ ACTIONS = (
             "after": {"type": "integer", "minimum": 0,
                       "description": "Only samples with a greater seq."},
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_SAMPLES,
-                      "description": f"Only the newest this many samples. Default all ({MAX_SAMPLES})."},
+                      "description": f"Only the newest this many samples. Default {DEFAULT_LIMIT}; "
+                                     "fewer when the box has very many projects."},
         }, optional=("project", "after", "limit")),
         result=METRICS, handler=_metrics_get,
     ),

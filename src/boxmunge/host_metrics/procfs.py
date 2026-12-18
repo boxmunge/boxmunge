@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from boxmunge.host_metrics import Missing
+from boxmunge.host_metrics import UNREADABLE, Missing
 
 MAX_BYTES = 1 << 20
 SECTOR_BYTES = 512
@@ -83,16 +83,16 @@ def parse_diskstats(text: str, include: Callable[[str], bool]) -> tuple[int, int
 
 
 def source(label: str, read: Callable[[], Any]) -> Any:
-    """read(), or a Missing naming *label* and the error."""
+    """read(), or a Missing whose detail names *label* and the error."""
     try:
         return read()
     except (OSError, ValueError) as e:
-        return Missing(f"Cannot read {label}: {e}")
+        return Missing(UNREADABLE, f"Cannot read {label}: {e}")
 
 
 class BoxSources:
     """The box-wide counters. Network counts physical interfaces only and
-    disk I/O whole physical disks only: veth, bridges, loop, dm and md
+    disk I/O whole physical disks only (by where their sysfs entry resolves): veth, bridges, loop, dm and md
     devices carry the same bytes again."""
 
     def __init__(self, proc: Path = Path("/proc"), sys: Path = Path("/sys"),
@@ -100,7 +100,11 @@ class BoxSources:
         self.proc, self.sys, self.disk_path = proc, sys, disk_path
 
     def _physical_interface(self, name: str) -> bool:
-        return name != "lo" and not (self.sys / "devices" / "virtual" / "net" / name).exists()
+        """Only an interface that still has a sysfs entry outside
+        devices/virtual: one that vanished since net/dev was read (a veth
+        torn down) is not counted as physical."""
+        real = os.path.realpath(self.sys / "class" / "net" / name)
+        return name != "lo" and "/devices/virtual/" not in real and os.path.exists(real)
 
     def _whole_disks(self) -> frozenset[str]:
         with os.scandir(self.sys / "block") as entries:

@@ -32,7 +32,7 @@ def reading(projects):
 
 def filled_sampler(projects=("blog", "shop")) -> Sampler:
     clock = [0.0]
-    sampler = Sampler(lambda: reading({name: {} for name in projects}), clock=lambda: clock[0])
+    sampler = Sampler(lambda: reading({name: {} for name in projects}), clock=lambda: clock[0], epoch=0)
     for _ in range(4):
         clock[0] += 2.0
         sampler.tick()
@@ -158,3 +158,101 @@ def test_many_streams_share_one_sampling_thread(fixture_paths, sock_path, fast_m
             connection.close()
     (sampler,) = fast_metrics.values()
     assert sampler.threads_started == 1
+
+
+class FailingHost(StubHost):
+    """A host whose sampler has failed (SamplerFailed until the backoff ends)."""
+
+    def metrics(self, *, after, limit):
+        from boxmunge.host_metrics.sampler import SamplerFailed
+        raise SamplerFailed("RuntimeError: /sys/fs/cgroup/secret parser bug")
+
+
+def test_a_sampler_failure_is_failed_without_host_detail(paths):
+    invoker = Invoker(build_registry(), paths, FailingHost(), AuditLog(paths.audit_log, create=True))
+    with pytest.raises(ActionError) as failed:
+        invoker.invoke('metrics.get', {}, Principal.operator('ssh'))
+    assert failed.value.code is ErrorCode.FAILED and '/sys' not in failed.value.message
+
+
+def test_a_metrics_failure_ends_metrics_not_the_fleet_stream(fixture_paths, sock_path, monkeypatch):
+    from boxmunge.api.dev import fixture_host
+    monkeypatch.setattr(sse, "FLEET_POLL_INTERVAL", 0.05)
+    monkeypatch.setattr(sse, "MAX_DURATION", 0.4)
+    monkeypatch.setattr(metrics_feed, "MIN_POLL", 0.03)
+    calls = []
+    def metrics(self, *, after, limit):
+        from boxmunge.host_metrics.sampler import SamplerFailed
+        calls.append(after)
+        if len(calls) > 1:
+            raise SamplerFailed("RuntimeError: parser bug")
+        return {"interval_s": 0, "window_s": 900, "since": None, "cpus": None, "samples": []}
+    monkeypatch.setattr(fixture_host.FixtureHost, "metrics", metrics)
+    app = build_dev_app(fixture_paths.root, "dashboard")
+    with serving(app, sock_path):
+        connection, response = open_stream(sock_path, "/v1/events?metrics=1")
+        assert response.status == 200
+        received = messages(response.read())
+        connection.close()
+    errors = [m for m in received if m["event"] == "metrics-error"]
+    assert len(errors) == 1 and errors[0]["data"]["data"]["code"] == "failed"
+    assert len(calls) == 2   # no metrics reads after the error
+    snapshots = [i for i, m in enumerate(received) if m["event"] == "snapshot"]
+    assert received[-1]["event"] == "reconnect"   # the fleet stream ran its full course
+    assert snapshots
+
+
+def test_a_bad_stream_query_is_refused_before_any_watcher(installed, monkeypatch):
+    from boxmunge.api import state_events
+    made = []
+    monkeypatch.setattr(state_events, "StateEvents", lambda *args: made.append(args))
+    for target in ('/v1/events?metrics=2', '/v1/events?x=1', '/v1/nope'):
+        with pytest.raises(ActionError):
+            installed().event_stream(target, None)
+    assert made == []
+
+
+def test_the_largest_answer_fits_the_host_api_response_cap(paths):
+    from boxmunge.api.actions.metrics import MAX_PROJECT_ROWS
+    from boxmunge.api.local_rpc import MAX_RESPONSE
+    from boxmunge.host_metrics import BACKWARDS, CPU_COUNT, NO_PREVIOUS, STARTED, UNREADABLE
+
+    class Huge:
+        """450 samples of 2000 projects, every row at its largest."""
+
+        def snapshot(self, *, after, limit):
+            names = sorted(f"p{i:04d}-" + "x" * 57 for i in range(2000))
+            reason = "; ".join((UNREADABLE, NO_PREVIOUS, BACKWARDS, STARTED, CPU_COUNT))
+            rows = [{"project": name, "containers": 999, "cpu_pct": 100.0, "mem_bytes": 2**53 - 1,
+                     "net_rx_bytes_per_s": 2**53 - 1, "net_tx_bytes_per_s": 2**53 - 1,
+                     "disk_read_bytes_per_s": 2**53 - 1, "disk_write_bytes_per_s": 2**53 - 1,
+                     "unavailable": reason} for name in names]
+            box = dict.fromkeys(("mem_used_bytes", "mem_total_bytes", "net_rx_bytes_per_s", "net_tx_bytes_per_s",
+                                 "disk_read_bytes_per_s", "disk_write_bytes_per_s", "disk_used_bytes",
+                                 "disk_total_bytes"), 2**53 - 1)
+            samples = [{"seq": 2**53 - 451 + i, "at": "2026-12-18T10:00:00Z", "box": {"cpu_pct": 100.0, **box},
+                        "projects": rows, "unavailable": [{"metric": m, "reason": UNREADABLE}
+                                                          for m in ("cpu", "memory", "network", "disk_io")]}
+                       for i in range(450)]
+            return {"interval_s": 2, "window_s": 900, "since": "2026-12-18T10:00:00Z", "cpus": 512,
+                    "samples": samples[-limit:]}
+
+    invoker = Invoker(build_registry(), paths, StubHost(metrics=Huge()), AuditLog(paths.audit_log, create=True))
+    data = invoker.invoke('metrics.get', {'limit': 450}, Principal.operator('ssh')).data
+    assert len(data['samples']) == MAX_PROJECT_ROWS // 2000
+    envelope = json.dumps({"ok": True, "data": {"status": 200, "response": {"ok": True, "data": data}}})
+    # About 4.3 MB at the worst row size: well inside the 8 MiB cap.
+    assert len(envelope.encode()) < MAX_RESPONSE * 0.6
+
+
+def test_the_default_limit_is_five_minutes(installed):
+    seen = []
+
+    class Recording:
+        def snapshot(self, *, after, limit):
+            seen.append(limit)
+            return {"interval_s": 2, "window_s": 900, "since": None, "cpus": None, "samples": []}
+
+    installed()._invoker._host.metrics_sampler = Recording()
+    assert request(installed(), {})[0] == 200
+    assert seen == [150]

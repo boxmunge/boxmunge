@@ -64,7 +64,9 @@ def test_metrics_read_route_takes_numeric_cursors_only():
     assert route_api('/api/metrics?project=shop&after=7&limit=150') == (
         'metrics.get', {'project': 'shop', 'after': 7, 'limit': 150})
     import pytest
-    for path in ['/api/metrics?after=-1', '/api/metrics?limit=1e3', '/api/metrics?id=x']:
+    assert route_api('/api/metrics?after=1797618120') == ('metrics.get', {'after': 1797618120})
+    for path in ['/api/metrics?after=-1', '/api/metrics?limit=1e3', '/api/metrics?id=x',
+                 '/api/metrics?after=9007199254740992', '/api/metrics?limit=451']:
         with pytest.raises(ValueError):
             route_api(path)
 
