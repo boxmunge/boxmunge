@@ -6,6 +6,7 @@ naming it, never an error."""
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 
 import pytest
@@ -22,8 +23,10 @@ BASE = {
     "services": {"web": {"port": 3000, "smoke": "x.sh", "limits": {"memory": "1g"},
                          "routes": [{"path": "/"}]}},
 }
-IDENTITY = "identity is reserved for a later boxmunge; upgrade boxmunge to use it."
-GATE = "gate is reserved for a later boxmunge; upgrade boxmunge to use it."
+FIX = ("is reserved for a later boxmunge; remove it from manifest.yml "
+       "(this boxmunge ignores it) or upgrade boxmunge to use it.")
+IDENTITY = f"`identity:` {FIX}"
+GATE = f"route `gate:` {FIX}"
 
 
 def _gated(manifest: dict) -> dict:
@@ -59,7 +62,7 @@ def test_both_are_named_once_each() -> None:
 
 def test_plugin_identity_is_refused() -> None:
     manifest = {**document(), "identity": {}}
-    with pytest.raises(ValueError, match="^" + IDENTITY.replace(".", r"\.") + "$"):
+    with pytest.raises(ValueError, match="^" + re.escape(IDENTITY) + "$"):
         release_manifest(manifest)
     assert IDENTITY in validate_manifest(manifest, "dashboard")[0]
 
@@ -67,7 +70,7 @@ def test_plugin_identity_is_refused() -> None:
 def test_plugin_route_gate_is_refused() -> None:
     manifest = document()
     manifest["plugin"]["routes"]["gate"] = "required"
-    with pytest.raises(ValueError, match="gate is reserved for a later boxmunge"):
+    with pytest.raises(ValueError, match="route `gate:` is reserved for a later boxmunge; remove it"):
         release_manifest(manifest)
     assert problems(manifest) == [GATE]
     errors, _ = validate_manifest(manifest, "dashboard")

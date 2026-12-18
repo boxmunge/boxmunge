@@ -69,12 +69,12 @@ class TestMigrateOnLoad:
         {"identity": {}},
         {"services": {"web": {"port": 80, "routes": [{"path": "/", "gate": "required"}]}}},
     ])
-    def test_a_reserved_key_is_refused_at_any_schema(
+    def test_a_stray_reserved_key_does_not_make_a_stored_manifest_too_new(
         self, tmp_path: Path, reserved: dict,
     ) -> None:
+        """Deployed earlier on 0.13.x and ignored; only schema_version judges."""
         path = _write(tmp_path / "manifest.yml", {**V1, **reserved})
-        with pytest.raises(ManifestTooNew, match="reserved for a later boxmunge"):
-            load_manifest(path)
+        assert load_manifest(path)["schema_version"] == CURRENT_SCHEMA_VERSION
 
     def test_a_newer_schema_is_refused_not_half_read(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "manifest.yml", {**V1, "schema_version": CURRENT_SCHEMA_VERSION + 1})

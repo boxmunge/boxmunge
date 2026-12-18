@@ -125,3 +125,15 @@ def test_domain_index(box) -> None:
     assert index[GOOD].domains and index[NEW].state == UNREADABLE
     _names_new(index[NEW].problem)
     assert unreadable_projects(list(index.values())) == [NEW]
+
+
+def test_health_summary_carries_the_action_for_the_too_new_project(box, capsys) -> None:
+    from boxmunge.commands import health_cmd
+    from boxmunge.health_checks import projects
+    from boxmunge.manifest import ManifestTooNew
+    checks = [("config-drift", lambda: projects.check_config_drift(box))]
+    with patch.object(health_cmd, "_checks", return_value=checks):
+        health_cmd.run_health(box)
+    out = capsys.readouterr().out
+    assert "RESULT: WARNINGS" in out   # a warning, never an error
+    assert NEW in out and REASON in out and ManifestTooNew.ACTION in out, out

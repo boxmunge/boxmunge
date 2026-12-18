@@ -30,7 +30,7 @@ class ManifestError(Exception):
 
 class ManifestTooNew(ManifestError):
     """A stored manifest written for a newer boxmunge: a schema_version above
-    the newest supported, or a key reserved for a later release. Loops over
+    the newest supported. Loops over
     every project skip and name such a project; `reason` says why."""
 
     ACTION = "upgrade boxmunge or redeploy a compatible manifest"

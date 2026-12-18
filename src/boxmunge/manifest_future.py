@@ -3,8 +3,8 @@
 
 A rolled-back box can meet a manifest written for a newer boxmunge. Keys a
 later release gives meaning to (`identity:` at the top level, `gate:` on a
-route) are refused outright at any schema, so an older server can never
-serve a project with its access control silently dropped. Any other key this
+route) are refused at deploy validation at any schema; a stored manifest is judged
+by its schema_version alone (a later boxmunge writes a higher one). Any other key this
 boxmunge does not know draws a warning naming it, never an error.
 """
 from typing import Any
@@ -26,7 +26,9 @@ PLUGIN_KEYS = frozenset({"plugin", "build"})
 
 
 def reserved_message(key: str) -> str:
-    return f"{key} is reserved for a later boxmunge; upgrade boxmunge to use it."
+    where = "route `gate:`" if key in RESERVED_ROUTE else f"`{key}:`"
+    return (f"{where} is reserved for a later boxmunge; remove it from manifest.yml "
+            f"(this boxmunge ignores it) or upgrade boxmunge to use it.")
 
 
 def reserved_keys(manifest: dict[str, Any]) -> list[str]:
@@ -70,7 +72,9 @@ def stored_problem(manifest: dict[str, Any]) -> tuple[str, str] | None:
     """Why a stored manifest cannot be read by this boxmunge, or None.
 
     Returns (kind, detail): kind "newer" when it needs a newer boxmunge
-    (a schema_version above the newest supported, or a reserved key),
+    (a schema_version above the newest supported; a reserved key at an
+    ordinary schema is a stray one this boxmunge ignored at deploy, so the
+    project stays readable),
     "corrupt" when its schema_version is not a positive integer (a stored
     manifest passed validation at deploy, so that is damage, not authoring).
     """
@@ -82,9 +86,4 @@ def stored_problem(manifest: dict[str, Any]) -> tuple[str, str] | None:
     if version > newest:
         return "newer", (f"this project's manifest uses schema_version {version}, newer "
                          f"than this boxmunge supports (up to {newest})")
-    reserved = reserved_keys(manifest)
-    if reserved:
-        keys = ", ".join(f"{key}:" for key in reserved)
-        return "newer", (f"this project's manifest uses {keys}, reserved for a later "
-                         f"boxmunge")
     return None
