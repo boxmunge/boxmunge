@@ -134,3 +134,83 @@ def test_unbound_older_codes_are_retired_without_losing_live_sessions(service):
         store.exchange("older-code", "ui.example.com", "a" * 64)
     assert store.touch(session, "ui.example.com")
     assert not store._read()["codes"]
+
+
+@pytest.fixture
+def writes(service, monkeypatch):
+    store = service[0]
+    count = [0]
+    original = store._write
+
+    def counting(doc):
+        count[0] += 1
+        original(doc)
+    monkeypatch.setattr(store, "_write", counting)
+    return count
+
+
+def test_touch_writes_once_per_minute(service, writes):
+    store, now, _, session = service
+    for step in range(20):
+        now[0] = 1000 + step
+        store.touch(session, "ui.example.com")
+    assert writes[0] == 0
+    now[0] = 1000 + 60
+    store.touch(session, "ui.example.com")
+    store.touch(session, "ui.example.com")
+    assert writes[0] == 1
+    now[0] = 1000 + 121
+    store.touch(session, "ui.example.com")
+    assert writes[0] == 2
+
+
+def test_revocation_refused_on_next_touch_without_a_write_due(service, writes):
+    store, now, active, session = service
+    store.touch(session, "ui.example.com")
+    store.revoke(session)
+    with pytest.raises(VerificationError):
+        store.touch(session, "ui.example.com")
+    code = store.issue_code("credential", "ui.example.com", "0" * 64)
+    other = store.exchange(code, "ui.example.com", "0" * 64)
+    store.touch(other, "ui.example.com")
+    active[0] = False
+    with pytest.raises(VerificationError):
+        store.touch(other, "ui.example.com")
+
+
+def test_touch_still_enforces_host_binding(service):
+    store, _, _, session = service
+    with pytest.raises(VerificationError):
+        store.touch(session, "other.example.com")
+
+
+def test_idle_boundary_with_throttled_touch(service):
+    store, now, _, session = service
+    now[0] = 1000 + IDLE - 60
+    store.touch(session, "ui.example.com")  # valid, records seen
+    now[0] = 1000 + IDLE - 1
+    store.touch(session, "ui.example.com")  # throttled; still valid
+    now[0] = 1000 + IDLE - 60 + IDLE
+    with pytest.raises(VerificationError):
+        store.touch(session, "ui.example.com")
+
+
+def test_idle_session_just_over_twelve_hours_refused(service):
+    store, now, _, session = service
+    now[0] = 1000 + IDLE - 1
+    store.touch(session, "ui.example.com")
+    now[0] = 1000 + IDLE
+    # seen was refreshed at IDLE-1 (>60s old), so this is idle for 1s only
+    store.touch(session, "ui.example.com")
+    now[0] = 1000 + IDLE + IDLE
+    with pytest.raises(VerificationError):
+        store.touch(session, "ui.example.com")
+
+
+def test_concurrent_touches_all_succeed_with_one_write(service, writes):
+    store, now, _, session = service
+    now[0] = 1000 + 61
+    with ThreadPoolExecutor(20) as pool:
+        results = list(pool.map(lambda _: store.touch(session, "ui.example.com"), range(20)))
+    assert all(r["session"] == digest(session) for r in results)
+    assert writes[0] == 1

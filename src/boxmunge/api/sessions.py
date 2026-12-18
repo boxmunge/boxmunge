@@ -25,6 +25,7 @@ from boxmunge.state import StateError
 IDLE = 12 * 60 * 60
 ABSOLUTE = 7 * 24 * 60 * 60
 PROOF_LIFETIME = 60
+TOUCH_INTERVAL = 60  # idle expiry is 12 h; minute-grain last-seen loses nothing
 MAX_SESSIONS = 128
 MAX_PROOFS = 4096
 
@@ -146,15 +147,28 @@ class Sessions:
             self._write(doc)
             return session
 
+    def _checked(self, session: str, host: str) -> tuple[dict, dict]:
+        doc = self._read()
+        record = self._active(doc, digest(session))
+        if record["host"] != host:
+            raise VerificationError("Session belongs to another UI host. Sign in here.")
+        return doc, record
+
     def touch(self, session: str, host: str) -> dict:
-        with exclusive_lock(self.lock):
-            doc = self._read()
-            record = self._active(doc, digest(session))
-            if record["host"] != host:
-                raise VerificationError("Session belongs to another UI host. Sign in here.")
-            record["seen"] = int(self.clock())
-            self._write(doc)
-            return {"session": digest(session), "credential": record["credential"]}
+        """Validate on every call; refresh `seen` at most once per TOUCH_INTERVAL.
+
+        The unlocked read is safe: the store is replaced atomically, so a read
+        sees a whole document. Validity is re-derived from it on every call;
+        only the bookkeeping write is throttled, and re-checked under the lock."""
+        _, record = self._checked(session, host)
+        if int(self.clock()) - record["seen"] >= TOUCH_INTERVAL:
+            with exclusive_lock(self.lock):
+                doc, record = self._checked(session, host)
+                now = int(self.clock())
+                if now - record["seen"] >= TOUCH_INTERVAL:
+                    record["seen"] = now
+                    self._write(doc)
+        return {"session": digest(session), "credential": record["credential"]}
 
     def revoke(self, session: str) -> None:
         with exclusive_lock(self.lock):
