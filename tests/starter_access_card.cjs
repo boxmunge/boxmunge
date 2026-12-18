@@ -19,7 +19,7 @@ for(const file of ['layout.js','controls.js'])vm.runInContext(fs.readFileSync('p
  const view=new Element();await context.appPanels('shop',view,()=>true);
  const text=view.textContent;
  assert.match(text,/Platform actions .*needs manage on shop/i,'the platform-actions card must not vanish');
- assert.ok(view.all().some(n=>n.tagName==='pre'&&n.textContent==='sudo boxmunge-server plugin access add dashboard --project shop --level manage'),'exact manage command shown');
+ assert.ok(view.all().some(n=>n.tagName==='pre'&&n.textContent==='plugins: {allow: {dashboard: manage}}'),'exact manage command shown');
  assert.match(text,/No observe access to shop/,'the app-data refusal still shows');
  console.log('Starter access card: unobservable project keeps the platform-actions needs-access card with the manage command');
 })().catch(e=>{console.error(e);process.exitCode=1;});

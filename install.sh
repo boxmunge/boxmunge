@@ -529,6 +529,8 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/consent-snapshot.
     || note_incomplete "the consent snapshot helper is not ready (see above); plugin consent needs publication after install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/app-keys.sh" \
     || note_incomplete "the app key helper is not ready (see above); admin deploys fail until install.sh runs again"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/ui-enable.sh" \
+    || note_incomplete "the ui enable helper is not ready (see above); deploy's ui enable fails until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/build-worker-user.sh" \
     || note_incomplete "the build workers' account is not ready (see above); project builds fail until install.sh runs again"
 

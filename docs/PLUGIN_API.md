@@ -93,8 +93,8 @@ absent policy uses the built-in ceiling. It can disable `app_data`,
 `app_action`, platform actions or reads, sensitive reads and security views. It
 cannot add new operations or change their ceremony. Invalid/unreadable policy or
 box-consent state denies plugin access and appears in health; a missing
-box-consent file is an error, never an allow-all default. `ui setup` creates it empty; root recreates a missing one
-with `sudo boxmunge-server plugin access init`.
+box-consent file is an error, never an allow-all default. `ui setup` creates it empty; `ui enable AUTH_HOST`
+from the deploy shell recreates a missing one.
 
 `project.backup`, `project.health` and `project.resume` require manage plus a
 live gate-session proof. `project.pause`, `project.rollback`, `project.restore`,
@@ -643,8 +643,12 @@ first (a box back on 0.12 has no such commands: the supervisor removes each path
 refusal names with `sudo rm -r <path>`).
 Removal works on a box that is not remapped yet.
 
-The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
-boxmunge-cli's supervisor transport. It checks DNS and any existing auth host
+The first-run entry point is `ui enable AUTH_HOST`, from the deploy shell (root's
+fixed `boxmunge-ui enable *` sudo rule), over supervisor SSH, or through
+boxmunge-cli's supervisor transport. Enable writes root's `"*"` observe entry for
+the dashboard (origin `ui enable`) so it views every project, including later
+ones, and opens a 24-hour claim window that one passkey sign-in closes; see
+OPERATIONS.md, "Enable the optional UI". It checks DNS and any existing auth host
 before changing state, then probes anonymous registry access. A release installs
 `ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version
 (including `X.Y.Z-rc.N`), verified by digest against the `release.yml` identity

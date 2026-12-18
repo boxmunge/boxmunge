@@ -16,6 +16,12 @@ from boxmunge.api.timefmt import format_utc
 from boxmunge.api.webauthn import VerificationError
 
 
+# Entries refused while the dashboard is switched off (ui_claim): sign-in and
+# status screens. Enrollment, approvals and appearance need neither.
+CLAIM_GATED = frozenset({"login.start", "login.complete", "session.exchange",
+                         "wall.exchange", "wall.check"})
+
+
 class UiService:
     def __init__(self, authorization):
         self.auth = authorization
@@ -46,6 +52,10 @@ class UiService:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid gate request values. Reload this page and start again.")
         if "host" in params:
             self.host_plugin(params["host"])
+        if name in CLAIM_GATED:
+            from boxmunge import ui_claim
+            if ui_claim.is_off(self.auth.paths):
+                raise VerificationError(ui_claim.refusal(self.auth.paths))
         identifier = params.get("id")
         if name == "login.complete":
             identifier = hashlib.sha256(identifier.encode()).hexdigest()
@@ -92,6 +102,11 @@ class UiService:
                     not hmac.compare_digest(pending["payload"]["nonce_hash"], p["nonce_hash"])):
                 raise VerificationError("Login belongs to another UI host. Start again here.")
             result = c.complete(p["id"], "login", p["response"])
+            # A real passkey sign-in claims the dashboard (ui_claim), before
+            # any session exists. A window that closed meanwhile refuses it.
+            from boxmunge import ui_claim
+            if ui_claim.claim(self.auth.paths) == ui_claim.OFF:
+                raise VerificationError(ui_claim.refusal(self.auth.paths))
             return {"code": self.sessions.issue_code(result["credential"], p["host"], pending["payload"]["nonce_hash"])}
         if name == "session.exchange":
             return {"session": self.sessions.exchange(p["code"], p["host"], p["nonce_hash"])}

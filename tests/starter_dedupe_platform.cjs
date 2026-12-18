@@ -28,7 +28,7 @@ const render=async(names)=>{const body=new Element();await panel.render(body,{pr
  const errors=text(two);
  assert.equal(errors.length,1,'shared error is said once');
  assert.match(errors[0],/applies to shop, blog/);
- for(const p of ['shop','blog'])assert.ok(two.all().some(n=>n.tagName==='pre'&&n.textContent===`sudo boxmunge-server plugin access add dashboard --project ${p} --level manage`),`needs-manage card for ${p} survives`);
+ for(const p of ['shop','blog'])assert.ok(two.all().some(n=>n.tagName==='pre'&&n.textContent==="plugins: {allow: {dashboard: manage}}"),`needs-manage card for ${p} survives`);
  assert.equal(two.all().filter(n=>n.tagName==='h4').length,2,'project headings stay');
  const one=await render(['shop']);
  assert.ok(!/applies to/.test(one.textContent),'a single project gets no dedupe');

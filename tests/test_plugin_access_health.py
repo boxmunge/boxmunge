@@ -25,7 +25,7 @@ def test_absent_access_file_with_plugin_installed_health_gives_command(paths):
     check = health(paths)
     assert check.status == "error"
     assert "plugins have no access" in check.detail.lower()
-    assert "sudo boxmunge-server plugin access init" in check.detail
+    assert "`ui enable AUTH_HOST` over SSH" in check.detail and "sudo" not in check.detail
 
 
 @pytest.mark.parametrize("name", ["plugin-access.yml", "plugin-policy.yml"])

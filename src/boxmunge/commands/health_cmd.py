@@ -359,6 +359,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("plugin-runner", _in("plugin_runner", "check_plugin_runner", paths)),
         ("plugin-scan", _in("plugin_scan", "check_plugin_scan", paths)),
         ("dashboard-version", _in("dashboard_version", "check_dashboard_version", paths)),
+        ("dashboard-claim", _in("dashboard_claim", "check_dashboard_claim", paths)),
         ("alerts", _in("alerts", "check_alerts", paths)),
         ("appearance", _in("appearance", "check_appearance", paths)),
         ("host-config", _in("host_config", "check_host_config", paths)),

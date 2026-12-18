@@ -48,18 +48,19 @@ operator must explicitly pin that publisher during `plugin install`. The
 platform supplies a read-only root filesystem, mapped UID, private API socket
 and private ingress network. It grants no app or Docker connection or secrets.
 The published starter requests only `observe: all`, with no operate confirmation.
-Grant operations on a chosen project deliberately, as root over SSH:
+`ui enable` gives it view access to every project, including projects added
+later (root's `"*"` observe entry, origin `ui enable`). Grant operations on a
+chosen project deliberately, in that project's manifest, and redeploy it:
 
-```sh
-sudo boxmunge-server plugin access add dashboard --project PROJECT --level operate
+```yaml
+plugins:
+  allow:
+    dashboard: operate
 ```
 
-Replace `PROJECT` with the chosen project name, and use `--level manage` for
-platform actions (pause, backup, deploy, rollback, restore). Each command adds one
-project's entry; `plugin access show dashboard` lists what applies and why, and
-`plugin access remove dashboard --project PROJECT` takes an entry away. A
-project's own manifest can allow the plugin instead (`plugins: allow:
-{dashboard: operate}`). Starter updates through `ui enable` never change access.
+Use `manage` for platform actions (pause, backup, deploy, rollback, restore).
+`plugin access show dashboard` lists what applies and why. Starter updates
+through the platform upgrade never change access.
 Use a project list in a custom plugin to narrow observe scope.
 
 The local build is only a build check. To distribute it, publish an explicit

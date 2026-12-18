@@ -4901,13 +4901,19 @@ in `boxmunge.yml`. For `hostname: box.example.com`, the starter host is
 `ui.box.example.com`, regardless of the auth host's parent domain. Enable checks
 both before changing anything and reports all DNS failures together, with the
 A/AAAA records to create. A DNS refusal leaves the box unchanged.
-To turn it on, use the supervisor account over SSH:
+To turn it on, run this from the deploy shell (no sudo):
 
 ```sh
-sudo boxmunge-server ui enable auth.example.com
+ssh deploy@box ui enable auth.example.com
 ```
 
-From the client, use the same existing supervisor SSH/sudo route:
+The deploy shell reaches root's enable through one fixed sudo rule,
+`/opt/boxmunge/bin/boxmunge-ui enable *`. Its wrapper accepts exactly `enable`
+and one lowercase hostname and refuses every other argument or flag; enable then
+validates the host again. The supervisor can still run
+`sudo boxmunge-server ui enable auth.example.com`.
+
+The older client route goes through the supervisor account over SSH and sudo:
 
 ```sh
 boxmunge ui enable auth.example.com --server box.example.com
@@ -4915,8 +4921,28 @@ boxmunge ui enable auth.example.com --server box.example.com
 
 The client defaults to SSH port 922 and account `supervisor`; use `--port` and
 `--user` for an existing account with passwordless sudo. The SSH host key must
-already be recorded, as it is after `server-setup`. This command does not grant
-the restricted deploy account any additional authority.
+already be recorded, as it is after `server-setup`.
+
+**The dashboard sees every project.** Enable gives the dashboard view (observe)
+access to every project, including projects added later, through root's
+existing `"*"` entry in `config/plugin-access.yml` (origin `ui enable`). It does
+not replace an existing `"*"` entry for the dashboard. Logs and security findings
+are sensitive reads and still need your separate grant. Boxes enabled before
+0.13.5 get this view by running `ui enable AUTH_HOST` once more.
+
+**24-hour claim window.** A first enable switches the dashboard on for 24 hours.
+Enable prints the time it switches off, and sends the same as a Pushover alert
+when Pushover is configured. One passkey sign-in to the dashboard before then
+claims it, and it stays on. A status-screen session, an enrollment or an approval
+does not count. If nobody signs in, root's five-minute health tick switches it
+off: the gate refuses sign-in and status screens and says why, and an audit line
+(`ui.claim_expired`), an operational-log warning and a Pushover alert record it.
+Off is light: the gate and API services, the starter, settings, layouts,
+passkeys, grants and consent all stay. `ui enable AUTH_HOST` switches it on again
+with a new 24-hour window. While the window is open, and after a switch-off, the
+`dashboard-claim` health check says so in plain words. Boxes whose UI was
+enabled before 0.13.5 count as claimed. The window record is
+`config/ui-claim.json` (root's, readable by deploy); `ui teardown` removes it.
 
 `auth.example.com` is the passkey authentication host. The starter's separate UI
 host uses its manifest's existing default (`ui.<box-hostname>`); both need DNS
@@ -5115,7 +5141,7 @@ sudo boxmunge-server plugin access add ops-dashboard --project shop --level mana
 sudo boxmunge-server plugin access remove ops-dashboard --project shop
 ```
 
-`show` and `list` need no root. `ui setup` creates the empty consent file; `sudo boxmunge-server plugin access init` only recreates it if it is missing (health names it then). A project's own `plugins: allow:` block in its manifest grants per-project access at deploy with no root; use `add` for box-wide grants.
+`show` and `list` need no root. `ui setup` creates the empty consent file; rerunning `ui enable AUTH_HOST` from the deploy shell recreates it if it is missing (health names it then). A project's own `plugins: allow:` block in its manifest grants per-project access at deploy with no root; use `add` for box-wide grants.
 
 `add` sets that box entry's level; the three lines show alternatives, rather
 than levels you must add individually. Observe permits app reads; operate

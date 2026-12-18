@@ -1,0 +1,12 @@
+{
+  "id": "0.13.5-ui-enable-deploy-shell",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "ui enable runs from the deploy shell; the dashboard sees every project",
+  "change": "ui enable AUTH_HOST now works from the deploy shell without sudo, through one fixed sudo rule (bin/boxmunge-ui enable *) whose wrapper accepts exactly one auth host. Enable gives the dashboard view access to every project, including projects added later, through root's existing \"*\" consent entry (origin ui enable); logs and security findings still need a separate grant. A first enable opens a 24-hour claim window: unless someone signs in with a passkey before it closes, the dashboard switches itself off (sign-in and status screens are refused; settings, layouts, passkeys and grants are kept) and ui enable switches it on again. A box whose UI was enabled before this release counts as claimed and is never switched off; nothing changes on it until you run ui enable again.",
+  "verify": "To give an existing dashboard its view of every project, run ui enable AUTH_HOST once from the deploy shell; it changes nothing else on a claimed box. Inspect the dashboard-claim health check. Downgrade: the older release ignores config/ui-claim.json, so a switched-off dashboard serves again; its deploy shell cannot run ui enable.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

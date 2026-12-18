@@ -149,12 +149,12 @@ window.BM = (() => {
   const plugin = "dashboard";
   function grant(project, level) {
     return {title: `Needs ${level} on ${project}`,
-      line: `This plugin has no ${level} access to ${project}. Add plugins: allow: {${plugin}: ${level}} to ${project}'s manifest.yml and redeploy. To grant it without a redeploy, root can run:`,
-      command: `sudo boxmunge-server plugin access add ${plugin} --project ${project} --level ${level}`};
+      line: `This plugin has no ${level} access to ${project}. Add this to ${project}'s manifest.yml and redeploy it:`,
+      command: `plugins: {allow: {${plugin}: ${level}}}`};
   }
   const sensitive = {"security.project": project => ({title: `CVE findings for ${project} need a passkey`,
-    line: `Findings are a sensitive read: root must allow it, and each view needs a fresh passkey, which this starter cannot request yet. Read them over SSH with boxmunge security ${project}; to allow the read for a future dashboard, run:`,
-    command: `sudo boxmunge-server plugin access sensitive add ${plugin} --read security --project ${project}`})};
+    line: `Findings are a sensitive read: it needs your separate grant, and each view needs a fresh passkey, which this starter cannot request yet. Read them over SSH from the deploy shell:`,
+    command: `security ${project}`})};
   function when(value) {
     if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT/.test(value)) return value;
     const time = new Date(value);

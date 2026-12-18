@@ -26,13 +26,14 @@ signer="$BOXMUNGE_ROOT/bin/boxmunge-backup-sign"
 shim_entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
 consent="$BOXMUNGE_ROOT/bin/boxmunge-consent-snapshot"
 appkeys="$BOXMUNGE_ROOT/bin/boxmunge-app-keys"
-entries="$shim_entries, $signer check, $signer sign *, $consent publish *, $consent remove *, $appkeys ensure *"
+ui="$BOXMUNGE_ROOT/bin/boxmunge-ui"
+entries="$shim_entries, $signer check, $signer sign *, $consent publish *, $consent remove *, $appkeys ensure *, $ui enable *"
 defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
 expected_rule="Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $entries
 $defaults
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"
 rules="$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")"
-[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide the signer's check and sign, consent publish and remove, and app-keys ensure" \
+[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide the signer's check and sign, consent publish and remove, app-keys ensure and ui enable" \
     || fail "unexpected sudoers rule: $rules"
 # Every NOPASSWD command is the alias the Defaults line covers, nothing else.
 nopasswd="$(grep 'NOPASSWD:' "$BOXMUNGE_SUDOERS_FILE" | sed 's/.*NOPASSWD:[[:space:]]*//')"
