@@ -104,7 +104,8 @@ def identity_refusal_hint(entry, name, kind, request):
         return (f"The bundle's manifest names a different plugin than the installed {name}. Fix the manifest "
                 f"name, or remove {name} and install the bundle as its own plugin: "
                 + remove_then_install(name, '<the source you intend to run (the refused bundle only after you have reviewed it)>'))
-    return f'Root can reinstall the recorded source: {plugin_install_command(entry, name)}'
+    return ('Nothing was changed: the installed plugin keeps running its recorded source, and the publisher must fix the bundle manifest. '
+            f'If you need to reinstall it, root can reinstall the recorded source: {plugin_install_command(entry, name)}')
 
 
 def plugin_install_command(entry, name, request=None):

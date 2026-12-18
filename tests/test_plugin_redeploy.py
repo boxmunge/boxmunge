@@ -196,7 +196,7 @@ def test_source_identity_refusals_name_the_right_root_step(runner, source_build,
             '. After reviewing the bundle, root can accept the change with: '
             f'sudo boxmunge-server plugin install --source {bundle} --host ui.example.com')
     else:
-        assert 'Root can reinstall the recorded source: sudo boxmunge-server plugin install' in reason
+        assert 'root can reinstall the recorded source: sudo boxmunge-server plugin install' in reason
     assert 'fix the source and retry' not in result['reason']
     assert run.spool.result(REQUEST['id']) == result
     assert not builds and backend.running == OLD
