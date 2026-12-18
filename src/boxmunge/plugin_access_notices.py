@@ -18,14 +18,23 @@ def current_notices(notices, *, box, flags, projects):
         narrowed = re.match(r'WARNING: (\S+): legacy access narrowed:', line)
         if narrowed and flags is not None:
             plugin = narrowed[1]
+            # Only the projects the migration narrowed: a project registered later and covered
+            # by "*" is not legacy and must not keep the note alive.
             targets = {project for project in projects
-                       if plugin in box.entries.get(project, {}) or plugin in box.entries.get('*', {})}
+                       if getattr(box.entries.get(project, {}).get(plugin), 'origin', '').startswith('migrated')}
             if targets and all(flags.permits_sensitive(project, plugin, read)
                                for project in targets for read in ('project.logs', 'security.project')):
                 _, separator, remaining = line.partition(' Legacy operate')
                 if separator:
                     result.append(f'INFO: {plugin}: legacy operate{remaining}')
                 continue
+        missing = re.match(r'WARNING: (\S+): grant on nonexistent project (\S+) not migrated;', line)
+        if missing:
+            plugin, project = missing[1], missing[2]
+            if project in projects and plugin in box.entries.get(project, {}):
+                continue
+            # A project that never appears leaves nothing to fix: information, not a standing warning.
+            line = line.replace('WARNING:', 'INFO:', 1)
         result.append(line)
     return result
 
