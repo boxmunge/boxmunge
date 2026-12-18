@@ -30,14 +30,17 @@ def cmd_plugin_layouts(args):
             raise ValueError(f'Registry plugin {name}: fetch its layouts as root with sudo boxmunge-server plugin-layouts {name}.')
         if release.get('kind') != 'source' and not isinstance(release.get('publisher'), dict):
             raise ValueError(f'Plugin {name} has no registered data storage identity. Inspect plugin list over SSH.')
-        files = fetch(name, release, identifier)
+        files, skipped = fetch(name, release, identifier)
         output = files[identifier] if identifier is not None else normalized_tar(files)
         AuditLog(paths.audit_log, create=False).append(audit_record(
             'operator:supervisor' if os.geteuid() == 0 else 'operator:deploy',
             'plugin.layouts_fetch', 'succeeded',
-            params={'files': len(files), 'bytes': sum(map(len, files.values()))}))
+            params={'plugin': name, **({'id': identifier} if identifier is not None else {}),
+                    'files': len(files), 'bytes': sum(map(len, files.values()))}))
         for key, content in sorted(files.items()):
             print(f'{key}  {len(content) / 1024:.1f} KiB  sha256:{hashlib.sha256(content).hexdigest()}', file=sys.stderr)
+        for leftover in skipped:
+            print(f'Skipped {leftover}: an unfinished save left it behind; it is not a layout.', file=sys.stderr)
         if not files:
             print(f'Plugin {name} has no edited layouts (nothing saved in the editor).', file=sys.stderr)
         print(f'{len(files)} layouts, {sum(map(len, files.values()))} bytes.', file=sys.stderr)

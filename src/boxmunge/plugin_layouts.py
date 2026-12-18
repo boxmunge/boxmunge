@@ -14,6 +14,8 @@ from boxmunge.docker_run import docker_env, run
 # Same identifier and limits as the separately shipped starter's layout store.
 IDENTIFIER = re.compile(r'[a-z][a-z0-9_-]{0,62}')
 _MEMBER = re.compile(r'layouts/([a-z][a-z0-9_-]{0,62})\.json')
+# A save that crashed midway leaves one of these behind; it is reported, not fetched.
+_LEFTOVER = re.compile(r'layouts/\.layout-[A-Za-z0-9._-]{1,100}')
 MAX_FILE = 256 * 1024
 MAX_FILES = 64
 MAX_ARCHIVE = 17 * 1024 * 1024
@@ -55,7 +57,7 @@ def fetch(name, release, identifier=None):
     if result.returncode == _EMPTY and not result.stdout:
         if identifier is not None:
             raise ValueError(f'Plugin {name} has no edited layout {identifier}.')
-        return {}
+        return {}, []
     if result.returncode:
         detail = result.stderr[:2048].decode('utf-8', errors='replace')
         raise ValueError(f'Plugin {name} layout helper failed (exit {result.returncode}): {detail!r}')
@@ -78,10 +80,14 @@ def _constant(value):
 def _read_archive(raw, identifier):
     if len(raw) > MAX_ARCHIVE:
         raise ValueError('Layout archive exceeds 17 MiB.')
-    files = {}
+    files, skipped = {}, []
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as archive:
             for member in archive:
+                if (_LEFTOVER.fullmatch(member.name) and member.type in (tarfile.REGTYPE, tarfile.AREGTYPE)
+                        and member.sparse is None and not member.linkname):
+                    skipped.append(member.name)
+                    continue
                 match = _MEMBER.fullmatch(member.name)
                 if (not match or member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
                         or member.sparse is not None or member.linkname):
@@ -106,7 +112,7 @@ def _read_archive(raw, identifier):
         raise ValueError(f'Cannot read layout archive: {exc}') from exc
     if identifier is not None and identifier not in files:
         raise ValueError(f'No edited layout {identifier} in the helper result.')
-    return files
+    return files, skipped
 
 
 def normalized_tar(files):

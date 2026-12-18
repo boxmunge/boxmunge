@@ -561,12 +561,13 @@ redeploying, use **Revert** for each override to select its new shipped copy.
 An absent or empty override directory succeeds with an empty tar. A missing
 `--id` file fails. The fetch refuses the whole result, names the entry on
 stderr and leaves stdout empty for links (including hard-link archive members),
-devices, subdirectories, temporary `.layout-*` files, unexpected names or invalid
-JSON. Each document must be an object with `format: "boxmunge.layout/1"` and
+devices, subdirectories, unexpected names or invalid
+JSON. A regular `.layout-*` file left by a save that crashed midway is skipped and
+named on stderr; it is not a layout. Each document must be an object with `format: "boxmunge.layout/1"` and
 an `id` matching its filename. Limits are 64 files, 256 KiB per file and 17 MiB
 of helper output. Full schema validation remains with the source repository.
-The operational action log records `plugin.layouts_fetch` with file and byte
-counts only, never layout contents or identifiers.
+The operational action log records `plugin.layouts_fetch` with the plugin, the
+layout id when `--id` is given, and file and byte counts, never layout contents.
 
 The editor saves with `merge: true`. It owns root `title` and `grid`, panel
 membership, and panel `type`, `title`, `at`, `source`, `action`, `params`, `show`,

@@ -81,7 +81,7 @@ def test_normalized_tar_and_counts_only_log(fetcher, paths, capsysbinary):
     assert hashlib.sha256(document()).hexdigest().encode() in captured.err
     record = json.loads(paths.audit_log.read_text().splitlines()[-1])
     assert record['action'] == 'plugin.layouts_fetch' and record['outcome'] == 'succeeded'
-    assert record['params'] == {'files': 2, 'bytes': len(document()) + len(document('zebra'))}
+    assert record['params'] == {'plugin': 'dash', 'files': 2, 'bytes': len(document()) + len(document('zebra'))}
     assert fake.inspections == [('dash', {'kind': 'source', 'source': 'dash.tar.gz', 'path': '.'})]
     argv, options = fake.calls[0]
     assert argv[argv.index('--mount') + 1] == 'type=volume,src=boxmunge-plugin-dash-data,dst=/data,readonly'
@@ -90,6 +90,24 @@ def test_normalized_tar_and_counts_only_log(fetcher, paths, capsysbinary):
     assert options['keep'] == options['budget'] == 17 * 1024 * 1024
     assert options['timeout'] <= 60
     assert fake.cleanups[0][0][0] == ['docker', 'rm', '-f', argv[argv.index('--name') + 1]]
+
+
+def test_unfinished_save_leftovers_are_skipped_and_named(fetcher, capsysbinary):
+    command, _, fake, _ = fetcher
+    fake.blob = archive(member(), member('layouts/.layout-abcd', raw=b'half'))
+    command.cmd_plugin_layouts(['dash'])
+    captured = capsysbinary.readouterr()
+    with tarfile.open(fileobj=io.BytesIO(captured.out), mode='r:') as result:
+        assert result.getnames() == ['layouts/ops.json']
+    assert b'Skipped layouts/.layout-abcd: an unfinished save left it behind' in captured.err
+
+
+def test_the_audit_record_names_the_plugin_and_the_id_when_given(fetcher, paths, capsysbinary):
+    command, _, fake, _ = fetcher
+    fake.blob = archive(member())
+    command.cmd_plugin_layouts(['dash', '--id', 'ops'])
+    record = json.loads(paths.audit_log.read_text().splitlines()[-1])
+    assert record['params'] == {'plugin': 'dash', 'id': 'ops', 'files': 1, 'bytes': len(document())}
 
 
 def test_single_layout_bytes_and_selection(fetcher, capsysbinary):
@@ -116,7 +134,7 @@ def test_bad_id_before_registry_or_helper(fetcher, monkeypatch, identifier, caps
     member(kind=tarfile.CHRTYPE), member(kind=tarfile.BLKTYPE), member(kind=tarfile.FIFOTYPE),
     member('layouts/nested', kind=tarfile.DIRTYPE), member('layouts', kind=tarfile.DIRTYPE),
     member('layouts/odd.txt'), member('layouts/../ops.json'), member('/layouts/ops.json'),
-    member('other/ops.json'), member('layouts/.layout-abcd'), member('layouts/UPPER.json'),
+    member('other/ops.json'), member('layouts/.layout-abcd', kind=tarfile.SYMTYPE), member('layouts/UPPER.json'),
     member('layouts/nested/ops.json'), member('layouts//ops.json'),
 ])
 def test_refuses_entire_fetch_naming_bad_entry(fetcher, bad, capsysbinary):
