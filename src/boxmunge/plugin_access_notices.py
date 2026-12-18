@@ -18,23 +18,26 @@ def current_notices(notices, *, box, flags, projects):
         narrowed = re.match(r'WARNING: (\S+): legacy access narrowed:', line)
         if narrowed and flags is not None:
             plugin = narrowed[1]
-            # Only the projects the migration narrowed: a project registered later and covered
-            # by "*" is not legacy and must not keep the note alive.
-            targets = {project for project in projects
-                       if getattr(box.entries.get(project, {}).get(plugin), 'origin', '').startswith('migrated')}
-            # No narrowed project left (all removed) counts as satisfied too.
-            if all(flags.permits_sensitive(project, plugin, read)
+            # The projects the migration narrowed: every current project when it wrote a "*"
+            # entry, otherwise the projects with migrated entries of their own. A project
+            # registered later and covered by an operator's "*" is not legacy.
+            if getattr(box.entries.get('*', {}).get(plugin), 'origin', '').startswith('migrated'):
+                targets, settled = set(projects), bool(projects)
+            else:
+                targets = {project for project in projects if getattr(
+                    box.entries.get(project, {}).get(plugin), 'origin', '').startswith('migrated')}
+                settled = True                    # none left (all removed) counts as satisfied
+            if settled and all(flags.permits_sensitive(project, plugin, read)
                                for project in targets for read in ('project.logs', 'security.project')):
                 _, separator, remaining = line.partition(' Legacy operate')
                 if separator:
                     result.append(f'INFO: {plugin}: legacy operate{remaining}')
                 continue
         missing = re.match(r'WARNING: (\S+): grant on nonexistent project (\S+) not migrated;', line)
-        if missing:
-            plugin, project = missing[1], missing[2]
-            if project in projects and plugin in box.entries.get(project, {}):
-                continue
-            # A project that never appears leaves nothing to fix: information, not a standing warning.
+        if missing and missing[2] not in projects and missing[1] not in box.entries.get(missing[2], {}) \
+                and missing[1] not in box.entries.get('*', {}):
+            # A project that is still absent leaves nothing to fix: information, not a standing
+            # warning. Once it exists, health resolves the line from its consent as before.
             line = line.replace('WARNING:', 'INFO:', 1)
         result.append(line)
     return result

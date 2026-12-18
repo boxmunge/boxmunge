@@ -128,7 +128,8 @@ def test_a_grant_on_a_project_that_never_existed_is_information(paths, notes):
     box = Box.load(paths)
     assert current_notices([line], box=box, flags=None, projects={'shop'})[0].startswith('INFO: dashboard: grant on')
     BoxConsent.add(paths, 'ghost', 'dashboard', 'observe', 'operator')
-    assert current_notices([line], box=Box.load(paths), flags=None, projects={'shop', 'ghost'}) == []
+    # Once the project exists the line is left for health to resolve from its consent, as before.
+    assert current_notices([line], box=Box.load(paths), flags=None, projects={'shop', 'ghost'}) == [line]
 
 
 def test_the_note_resolves_when_no_narrowed_project_is_left(paths, notes):
