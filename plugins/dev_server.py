@@ -390,7 +390,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._relay("POST", "/v1/session", document={}, lane="control",
                             proof=self.headers.get("X-Boxmunge-Session-Proof"))
                 return
-            if parsed.path in {"/api/security/sessions", "/api/security/passkeys", "/api/security/signins", "/api/security/audit"}:
+            if parsed.path in {"/api/security/sessions", "/api/security/passkeys", "/api/security/signins", "/api/security/audit",
+                               "/api/security/shield"}:
                 self._relay("GET", "/v1" + self.path.removeprefix("/api"), lane="read")
                 return
             if parsed.path == "/api/ui":

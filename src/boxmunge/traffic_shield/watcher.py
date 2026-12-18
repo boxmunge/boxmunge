@@ -1,0 +1,211 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One watcher thread per process for traffic and shield, however many viewers.
+
+The first read starts the thread. Every STEP seconds it scrapes Caddy; while
+a shield read came in the last SHIELD_LINGER seconds it also reads CrowdSec
+and the audit log every SHIELD_EVERY seconds (a first shield read wakes it at
+once). Caddy keeps no history, so the thread lingers LINGER (24 h) after the
+last read to keep the 24 h window whole; then it stops and the next read
+starts afresh (`since` says when). An unexpected error (a bug, not a missing
+source) is logged, stops the thread and is raised to readers as SamplerFailed
+for RESTART_BACKOFF seconds, as for host_metrics.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from typing import Any, Protocol
+
+from boxmunge.host_metrics.sampler import RESTART_BACKOFF, SamplerFailed, shared
+from boxmunge.traffic_shield import PENDING, Missing, report
+from boxmunge.traffic_shield.caddy_metrics import Scrape
+from boxmunge.traffic_shield.traffic import TrafficHistory
+
+STEP = 10.0
+LINGER = 86400.0
+SHIELD_EVERY = 60.0
+SHIELD_LINGER = 900.0
+HOSTS_EVERY = 60.0
+
+
+class Sources(Protocol):
+    def scrape(self) -> Scrape | Missing: ...
+    def projects(self) -> dict[str, list[str]] | Missing: ...
+    def shield(self, now: float) -> dict[str, Any]: ...
+
+
+class Watcher:
+    def __init__(self, sources: Sources, *, step: float = STEP, linger: float = LINGER,
+                 clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time,
+                 on_failure: Callable[[str], None] | None = None, backoff: float = RESTART_BACKOFF) -> None:
+        self._sources, self._clock, self._wall, self._on_failure = sources, clock, wall, on_failure
+        self.step, self._linger, self._backoff = step, linger, backoff
+        self._lock = threading.Lock()
+        self._stop, self._wake = threading.Event(), threading.Event()
+        self._thread: threading.Thread | None = None
+        self._history = TrafficHistory()
+        self._projects: dict[str, list[str]] | Missing = Missing(PENDING)
+        self._projects_at = float("-inf")
+        self._shield: dict[str, Any] | None = None
+        self._shield_at = float("-inf")
+        self._last_read = self._last_shield_read = float("-inf")
+        self._failed_at: float | None = None
+        self._failure: str | None = None
+        self.threads_started = 0
+
+    def traffic(self) -> dict[str, Any]:
+        self._demand()
+        with self._lock:
+            return report.traffic(self._history, self._projects, self._wall(), round(self.step))
+
+    def shield(self, *, detail: bool = False) -> dict[str, Any]:
+        self._demand(shield=True)
+        with self._lock:
+            readings = self._shield
+        return report.shield_detail(readings) if detail else report.shield(readings)
+
+    def _demand(self, *, shield: bool = False) -> None:
+        with self._lock:
+            now = self._clock()
+            if self._failed_at is not None:
+                if now - self._failed_at < self._backoff:
+                    raise SamplerFailed(self._failure)
+                self._failed_at = self._failure = None
+            self._last_read = now
+            if shield:
+                if now - self._last_shield_read > SHIELD_LINGER:
+                    self._wake.set()   # newly watched: read the shield now, not in a minute
+                self._last_shield_read = now
+            if self._thread is None and not self._stop.is_set():
+                self._history = TrafficHistory()
+                self._shield, self._shield_at = None, float("-inf")
+                self._thread = threading.Thread(target=self._run, name="traffic-watcher", daemon=True)
+                self.threads_started += 1
+                self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            started = self._clock()
+            try:
+                self.tick()
+            except Exception as e:  # noqa: BLE001 - reported to the next reader, not swallowed
+                message = f"{type(e).__name__}: {e}"
+                if self._on_failure is not None:
+                    self._on_failure(message)
+                with self._lock:
+                    self._failure, self._thread = message, None
+                    self._failed_at = self._clock()
+                return
+            with self._lock:
+                if self._clock() - self._last_read > self._linger:
+                    self._thread = None
+                    return
+            self._wake.wait(max(0.0, self.step - (self._clock() - started)))
+            self._wake.clear()
+            if self._stop.is_set():
+                with self._lock:
+                    self._thread = None
+                return
+
+    def tick(self) -> None:
+        """One pass: Caddy always; the project map and the shield when due."""
+        now = self._clock()
+        scrape = self._sources.scrape()
+        at = self._wall()
+        projects = None
+        if now - self._projects_at >= HOSTS_EVERY:
+            projects, self._projects_at = self._sources.projects(), now
+        with self._lock:
+            self._history.add(scrape, now, at)
+            if projects is not None:
+                self._projects = projects
+            watched = now - self._last_shield_read <= SHIELD_LINGER
+            due = watched and (self._shield is None or now - self._shield_at >= SHIELD_EVERY)
+        if due:
+            readings = {**self._sources.shield(at), "at": at}
+            with self._lock:
+                self._shield, self._shield_at = readings, now
+
+    def stop(self) -> None:
+        """Stop for good (tests and process shutdown)."""
+        self._stop.set()
+        self._wake.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=5)
+
+
+class LiveSources:
+    """The box: Caddy's metrics socket, the manifests' hosts, cscli, the audit log."""
+
+    def __init__(self, paths: Any, *, warn: Callable[[str, str], None],
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        from boxmunge.traffic_shield.passkey_failures import PasskeyFailures
+        self._paths, self._warn = paths, warn
+        self._socket: Any = None
+        self._located_at = float("-inf")
+        self._stale = False
+        self._passkeys = PasskeyFailures(paths.audit_log)
+
+    def _checked(self, key: str, value: Any) -> Any:
+        if isinstance(value, Missing):
+            self._warn(key, value.detail or value.reason)
+        return value
+
+    def scrape(self) -> Scrape | Missing:
+        from boxmunge.traffic_shield import caddy_metrics
+        # One docker inspect to find the socket, again only after a failure
+        # (Caddy recreated, say) and at most once a minute.
+        now = self._clock()
+        if self._socket is None or (self._stale and now - self._located_at >= HOSTS_EVERY):
+            self._socket, self._located_at = caddy_metrics.locate(), now
+        result = self._socket if isinstance(self._socket, Missing) else caddy_metrics.scrape(self._socket)
+        self._stale = isinstance(result, Missing)
+        return self._checked("caddy metrics", result)
+
+    def projects(self) -> dict[str, list[str]] | Missing:
+        from boxmunge.manifest import ManifestError, load_manifest
+        from boxmunge.project_registry import ProjectRegistryError, load_registered_projects
+        from boxmunge.traffic_shield import NOT_MAPPED
+        try:
+            names = sorted(load_registered_projects(self._paths))
+        except ProjectRegistryError as e:
+            return self._checked("projects", Missing(NOT_MAPPED, str(e)))
+        mapped: dict[str, list[str]] = {}
+        for name in names:
+            manifest = self._paths.project_manifest(name)
+            if not manifest.exists():
+                continue
+            try:
+                hosts = load_manifest(manifest).get("hosts") or []
+            except ManifestError as e:
+                self._warn(f"project {name}", f"hosts unknown: {e}")
+                continue
+            hosts = [h.lower().rstrip(".") for h in hosts if isinstance(h, str)]
+            if hosts:
+                mapped[name] = hosts
+        return mapped
+
+    def shield(self, now: float) -> dict[str, Any]:
+        from boxmunge.traffic_shield import crowdsec
+        return {"bans": self._checked("crowdsec decisions", crowdsec.read(crowdsec.DECISIONS)),
+                "alerts": self._checked("crowdsec alerts", crowdsec.read(crowdsec.ALERTS)),
+                "passkeys": self._checked("passkey failures", self._passkeys.read(now))}
+
+
+def live_watcher(paths: Any) -> Watcher:
+    from boxmunge.host_metrics import DailyWarnings
+    from boxmunge.log import log_error, log_warning
+    warnings = DailyWarnings(lambda message: log_warning("traffic", message, paths))
+
+    def failed(message: str) -> None:
+        log_error("traffic", f"traffic watcher stopped: {message}", paths)
+    return shared(("traffic", str(paths.root)), lambda: Watcher(
+        LiveSources(paths, warn=warnings.warn), on_failure=failed))
+
+
+def fixture_watcher(paths: Any) -> Watcher:
+    from boxmunge.traffic_shield.fixture import FixtureSources
+    return shared(("traffic-fixture", str(paths.root)), lambda: Watcher(FixtureSources(paths)))

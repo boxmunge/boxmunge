@@ -122,7 +122,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),
-    "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
+    "cdn_trust.py:write_in_place": (1, _ROOT_CONF),
     "ui_sites.py:_ensure_import": (1, _ROOT_CONF),  # the Caddyfile, in place
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
@@ -181,6 +181,8 @@ ANCHORS_ALLOWED: dict[str, tuple[int, str]] = {
     "fs_walk.py:open_dir_path": (2, "the walk's own start, and restart for an absolute link "
                                     "target: / itself"),
     "userns/walk.py:open_parent_nofollow": (1, "/ itself, then every component O_NOFOLLOW"),
+    "traffic_shield/caddy_metrics.py:fetch": (1, "Caddy's metrics socket, O_PATH|O_NOFOLLOW: must "
+                                                 "be a socket, only connected to, never an anchor"),
 }
 
 COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {

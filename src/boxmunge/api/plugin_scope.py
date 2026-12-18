@@ -39,4 +39,9 @@ def filter_result(grant, name, data, paths):
         shown = {project for project in names if permits(paths, grant, 'metrics.get', project)}
         return {**data, 'samples': [{**sample, 'projects': [row for row in sample['projects'] if row['project'] in shown]}
                                     for sample in data['samples']]}
+    if name == 'traffic.get':
+        from boxmunge.api.actions.traffic import only_project
+        names = {row['project'] for window in data['windows'] for row in window['projects']}
+        shown = {project for project in names if permits(paths, grant, 'traffic.get', project)}
+        return only_project(data, shown.__contains__)
     return data
