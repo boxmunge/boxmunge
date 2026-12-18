@@ -144,14 +144,97 @@ def test_health_tick_waits_out_the_retry_then_updates(box, enabled, monkeypatch,
     assert check_dashboard_version(box).status == "ok"
 
 
-def test_a_failure_after_registration_is_retried_as_an_update(box, enabled):
-    enabled.fail = "provision"
+def _fail_provision(backend, monkeypatch, times):
+    """The new version fails after registration `times` times."""
+    real, left = backend.provision, [times]
+    def provision(name, entry, manifest):
+        if left[0]:
+            left[0] -= 1
+            backend.calls.append("provision")
+            raise OSError("injected provision")
+        return real(name, entry, manifest)
+    monkeypatch.setattr(backend, "provision", provision)
+
+
+def _on_probation(monkeypatch):
+    def refuse(paths):
+        raise ValueError("The platform upgrade is still under health checks.")
+    monkeypatch.setattr("boxmunge.plugin_store.require_stable_platform", refuse)
+    monkeypatch.setattr("boxmunge.plugin_lifecycle.require_stable_platform", refuse)
+
+
+def test_a_post_registration_failure_puts_the_previous_version_back(box, enabled, monkeypatch, capsys):
+    _fail_provision(enabled, monkeypatch, 1)
+    before = _untouched(box)
     assert starter_update.update(box, NOW).status == "failed"
+    entry = _entry(box)
+    assert entry["phase"] == "active" and entry["release"]["version"] == "1.2.3"
+    assert _untouched(box) == before
+    err = capsys.readouterr().err
+    assert "failed: injected provision; 1.2.3 was put back and keeps running." in err
+    assert f"from 13:00 UTC {starter_update.AFTER_PROBATION}." in err
+    health = check_dashboard_version(box)
+    assert health.status == "warn" and "is at 1.2.3 and this release ships 1.2.4" in health.detail
+    assert f"after 2026-12-18 13:00 UTC {starter_update.AFTER_PROBATION};" in health.detail
+    # A running dashboard waits out probation; afterwards the tick updates it.
+    with monkeypatch.context() as probation:
+        _on_probation(probation)
+        starter_update.tick(box, NOW + starter_update.RETRY)
+    assert _entry(box)["release"]["version"] == "1.2.3"
+    starter_update.tick(box, NOW + starter_update.RETRY)
+    assert _entry(box)["release"]["version"] == "1.2.4" and _entry(box)["phase"] == "active"
+
+
+def test_a_failed_dashboard_is_retried_during_probation(box, enabled, monkeypatch, capsys):
+    _fail_provision(enabled, monkeypatch, 2)   # the update, then putting 1.2.3 back
+    starter_update.update(box, NOW)
+    assert "putting 1.2.3 back failed too (injected provision), so the dashboard is down" in capsys.readouterr().err
     assert _entry(box)["phase"] == "failed"
-    assert "Dashboard dashboard's update to 1.2.4 did not finish" in check_dashboard_version(box).detail
-    enabled.fail = None
+    health = check_dashboard_version(box)
+    assert ("Dashboard dashboard is down: its last install (1.2.3) did not finish, and this release "
+            "ships 1.2.4") in health.detail
+    assert "The last automatic update failed: injected provision; putting 1.2.3 back failed too" in health.detail
+    assert "after 2026-12-18 13:00 UTC; nothing needs running by hand" in health.detail
+    assert starter_update.AFTER_PROBATION not in health.detail
+    _on_probation(monkeypatch)
+    starter_update.tick(box, NOW + timedelta(minutes=5))
+    assert _entry(box)["phase"] == "failed"   # waits out the hour
     starter_update.tick(box, NOW + starter_update.RETRY)
     assert _entry(box)["phase"] == "active" and _entry(box)["release"]["version"] == "1.2.4"
+    assert check_dashboard_version(box).status == "ok"
+
+
+def test_without_a_record_the_spacing_marker_spaces_retries(box, enabled, monkeypatch, capsys):
+    def unwritable(*a):
+        raise OSError("read-only")
+    monkeypatch.setattr(starter_update, "write_json", unwritable)
+    enabled.fail = "artifact"
+    starter_update.update(box, NOW)
+    assert "the retry record could not be written either (read-only)" in capsys.readouterr().err
+    assert starter_update.spacing_path(box).exists()
+    enabled.calls.clear()
+    starter_update.tick(box, NOW + timedelta(minutes=5))
+    assert enabled.calls == []
+    starter_update.tick(box, NOW + starter_update.RETRY)
+    assert enabled.calls == ["artifact"]
+
+
+def test_retry_spacing_unavailable_is_logged_once_a_day(box, enabled, monkeypatch, capsys):
+    def unwritable(*a):
+        raise OSError("read-only")
+    monkeypatch.setattr(starter_update, "write_json", unwritable)
+    monkeypatch.setattr(starter_update, "write_state", unwritable)
+    enabled.fail = "artifact"
+    starter_update.update(box, NOW)
+    starter_update.update(box, NOW)
+    assert capsys.readouterr().err.count("retry spacing unavailable") == 1
+
+
+def test_a_marker_further_off_than_the_retry_is_ignored(box, enabled):
+    from boxmunge.state import write_state
+    write_state(starter_update.spacing_path(box), {"next": (NOW + timedelta(days=30)).isoformat()})
+    starter_update.tick(box, NOW)
+    assert _entry(box)["release"]["version"] == "1.2.4"
 
 
 def test_health_tick_waits_while_an_upgrade_holds_the_lock(box, enabled):
@@ -193,3 +276,9 @@ def test_an_unexpected_error_never_fails_the_apply(box, monkeypatch, capsys):
     monkeypatch.setattr(starter_update, "update", lambda p: (_ for _ in ()).throw(RuntimeError("boom")))
     assert _apply_last_step(box, monkeypatch) == 0
     assert "the dashboard update did not run (RuntimeError: boom)" in capsys.readouterr().err
+
+
+def test_repair_failed_is_refused_for_a_running_starter(box, enabled):
+    with pytest.raises(ValueError, match="not a failed install"):
+        ui_enable.install_starter(box, NEW, _entry(box)["host"], repair_failed=True)
+    assert _entry(box)["phase"] == "active" and _entry(box)["release"]["version"] == "1.2.3"

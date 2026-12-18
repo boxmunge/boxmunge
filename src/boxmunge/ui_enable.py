@@ -165,13 +165,15 @@ def is_current(existing, pin):
                 and existing["release"].get("version") == pin.version)
 
 
-def install_starter(paths, pin, host, *, auth_host=None, before_changes=None):
+def install_starter(paths, pin, host, *, auth_host=None, before_changes=None, repair_failed=False):
     """Install, or reinstall, the starter at `pin` through the signed plugin
     lifecycle. Without `auth_host` the configured one is kept; enable and the
-    upgrade's starter update (starter_update) both install through here."""
+    upgrade's starter update (starter_update) both install through here.
+    repair_failed: see PluginManager.install."""
     backend = DockerPluginBackend(paths) if auth_host is None else DockerPluginBackend(paths, auth_host=auth_host)
     return PluginManager(paths, backend).install(
-        pin.image_reference, pin.version, pin.identity(), host=host, before_changes=before_changes)
+        pin.image_reference, pin.version, pin.identity(), host=host, before_changes=before_changes,
+        repair_failed=repair_failed)
 
 
 def enable(paths, host):

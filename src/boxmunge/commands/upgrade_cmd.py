@@ -233,7 +233,7 @@ def _update_dashboard(paths: BoxPaths) -> None:
     except Exception as e:  # noqa: BLE001 -- a dashboard update must never roll back an upgrade
         log_error("dashboard-update", f"upgrade could not check the dashboard: {e!r}", paths)
         print(f"  WARNING: the dashboard update did not run ({type(e).__name__}: {e}); the upgrade "
-              f"goes on and the five-minute health tick retries it", file=sys.stderr)
+              f"goes on and the health tick retries it automatically", file=sys.stderr)
         return
     if outcome.line:   # a failure's one line is the log's own stderr echo
         print(f"  {outcome.line}")

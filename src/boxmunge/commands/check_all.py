@@ -91,7 +91,6 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
                              lambda: retry_pending(paths))[0]:
                 worst = max(worst, 1)
                 soak_bad.append("backup adoption failed")
-            _update_dashboard(paths)
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
@@ -130,6 +129,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
 
 def _finish_tick(paths, read_only, worst, soak_bad):
     if not read_only and running_as_root():
+        # After the projects: a slow image pull never delays their checks.
+        _update_dashboard(paths)
         from boxmunge.userns.soak_ledger import finish_tick
         if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
             worst = max(worst, 1)

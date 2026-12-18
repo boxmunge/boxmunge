@@ -4962,13 +4962,18 @@ candidate's final release included) and prints one line, for example
 `Dashboard updated from 0.13.3 to 0.13.4.` It keeps the starter's host and
 data, and leaves DNS, the auth host, consent and grants alone; enrolled passkeys
 keep working, so no enrollment link is minted. A rollback re-applies the older
-release, which puts the starter back to that release's version (0.13.4 and
-later). A starter with another publisher pin or image, or a development build,
+release, which puts the starter back to that release's version when that
+release is 0.13.4 or later. A rollback from 0.13.4 to 0.13.3 leaves the starter
+at 0.13.4: 0.13.3 has no such step, and its plugin heal keeps the 0.13.4 starter
+running. A starter with another publisher pin or image, or a development build,
 is left as it is, with one INFO line saying why. If the update fails, the
 upgrade still completes; the `dashboard-version` health check warns with the
 reason and the retry time, and root's five-minute health tick retries it an
-hour after each failed attempt, waiting out upgrade probation. Nothing needs
-running by hand. `ui enable AUTH_HOST` on a box whose starter matches the
+hour after each failed attempt, once the upgrade's health checks (probation)
+have finished. A failure after the new version was registered has stopped the
+old one, so the upgrade puts the previous version back at once; if that fails
+too, the dashboard is down and the tick retries it hourly even during
+probation. Nothing needs running by hand. `ui enable AUTH_HOST` on a box whose starter matches the
 running release changes nothing.
 
 Before changing anything, enable checks the four hosts the install needs (the
