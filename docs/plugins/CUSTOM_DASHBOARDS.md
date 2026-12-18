@@ -747,8 +747,12 @@ addition; the starter never guesses from project name prefixes.
 
 Platform controls use the action catalogue's parameter schemas, show trusted
 snapshot choices for Restore and known release references for deploy/stage,
-and explain lifecycle or permission refusals beside the controls. Pending
-approvals can be abandoned locally; a gate approval can remain until expiry.
+and explain lifecycle or permission refusals beside the controls. A pending
+approval is settled by its platform state (live `approval` events, then a
+read of `/api/approvals` once its lifetime passes), never by the approval
+window's handle: the gate's COOP header makes that window look closed to the
+dashboard while it is still open. Cancel approval stops waiting locally; a
+gate approval can remain until expiry.
 A queued job is reported as accepted, with its eventual result in job detail.
 The session controls use the plugin-origin gate CSRF/logout routes. See
 [local testing](DEV_TESTING.md#strict-custom-backend-test-gate) for the strict
