@@ -173,7 +173,11 @@ def test_transport_limits_and_absolute_deadline(monkeypatch, response, limit, de
     monkeypatch.setattr("boxmunge.app_transport.connect", lambda *a, **k: left)
     def server():
         try:
-            right.recv(16384)
+            # Drain the whole request first: closing with unread bytes resets the peer
+            # (app_unreachable) when the client sends headers and body separately.
+            data = b""
+            while not data.endswith(b"{}"):
+                data += right.recv(16384)
             right.sendall(response)
             time.sleep(delay)
         finally:

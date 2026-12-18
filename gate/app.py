@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from gate.client import AppearanceUnreadable
-from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
+from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, WALL_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
                            cookie, proof, read_cookie)
 
 ASSETS = Path(__file__).parent / "static"
@@ -31,8 +31,8 @@ BUILTIN_THEMES = frozenset(json.loads((ASSETS / "themes.json").read_text())["the
 THEME_ASSET_PATHS = frozenset({"/theme/tokens.css", "/theme/fonts.css", "/theme/fonts/*.woff2"})
 DEFAULT_APPEARANCE = {"theme": "graphite", "mode": "dark"}
 # Apid side: boxmunge-apid --gate serves only this container, MAX_CONNECTIONS
-# (16) at once, under TasksMax=32. Forward-auth and ceremonies get 8 each so
-# together they never exceed apid's 16, and neither class can starve the other.
+# (16) at once, under TasksMax=32. Owner and screen checks get 4 each and
+# ceremonies get 8, so no class can use another's reserved capacity.
 # Raising these would need apid's bound and its TasksMax raised in step.
 APID_SLOTS = 8
 # A page load fans out (the dashboard starter: 16 assets, one session.check
@@ -109,8 +109,9 @@ class Gate:
         self.apid, self.proof_key, self.proxy_token = apid, proof_key, proxy_token
         self.limits = Limits()
         # Both listeners share the 16-slot apid-gate socket. Bound each class
-        # before opening a connection, preserving capacity in both directions.
-        self.auth_slots = threading.BoundedSemaphore(APID_SLOTS)
+        # before opening a connection, preserving capacity for each purpose.
+        self.auth_slots = threading.BoundedSemaphore(APID_SLOTS // 2)
+        self.wall_slots = threading.BoundedSemaphore(APID_SLOTS // 2)
         self.ceremony_slots = threading.BoundedSemaphore(APID_SLOTS)
         self._appearance_lock = threading.Lock()
         self._appearance_value, self._appearance_until = None, 0.0
@@ -120,7 +121,8 @@ class Gate:
         self._theme_failure = None
 
     def _apid(self, operation, params):
-        slots = self.auth_slots if operation == "session.check" else self.ceremony_slots
+        slots = (self.auth_slots if operation == "session.check" else
+                 self.wall_slots if operation == "wall.check" else self.ceremony_slots)
         if not slots.acquire(timeout=APID_SLOT_WAIT):
             raise UpstreamBusy("Gate request capacity is busy. Retry shortly.")
         try:
@@ -280,7 +282,11 @@ class Gate:
                     or (site not in (None, "same-origin") and mode != "navigate")):
                 return 403, {}, b"Cross-origin UI request refused. Open the dashboard directly and try again."
             session = read_cookie(headers, SESSION_COOKIE)
+            screen = read_cookie(headers, WALL_COOKIE)
             if len(session) != 43:
+                if screen:
+                    from gate.security import wall_forward
+                    return wall_forward(self, host, headers, screen)
                 return self.signed_out(host, headers)
             try:
                 result = self._apid("session.check", {"host": host, "session": session})
@@ -291,8 +297,23 @@ class Gate:
             except UpstreamBusy:
                 raise
             except ValueError:
+                if screen:
+                    from gate.security import wall_forward
+                    return wall_forward(self, host, headers, screen)
                 return self.signed_out(host, headers)
             return 200, {"X-Boxmunge-Session-Proof": proof(self.proof_key, session, result["plugin"])}, b""
+        if method in ('GET', 'HEAD') and host in self.hosts:
+            from gate.wall_paths import WALL_LEAVE_PATH
+            if path == WALL_LEAVE_PATH:
+                return 303, {'Location': '/', 'Set-Cookie': cookie(WALL_COOKIE, '', clear=True)}, b''
+            if path == '/__boxmunge/wall/session.js':
+                return 200, {'Content-Type': 'text/javascript'}, (ASSETS / 'wall-session.js').read_bytes()
+            if path == '/__boxmunge/wall/footer':
+                from gate.security import wall_footer
+                return 200, {'Content-Type': 'text/html; charset=utf-8'}, wall_footer()
+        if method == "GET" and path == "/__boxmunge/wall" and host in self.hosts:
+            from gate.security import wall_exchange
+            return wall_exchange(self, host, headers, query)
         if method == "GET" and path == "/__boxmunge/session" and host in self.hosts:
             values = query.get("code", [])
             if len(values) != 1 or len(values[0]) > 128:
@@ -308,7 +329,7 @@ class Gate:
                     b'<p><a href="/">Sign in again</a></p></html>')
             result = self._apid("session.exchange", {"host": host, "code": values[0],
                                                   "nonce_hash": hashlib.sha256(nonce.encode()).hexdigest()})
-            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": [cookie(SESSION_COOKIE, result["session"]), cookie(LOGIN_COOKIE, "", clear=True, same_site="Lax")]}, (ASSETS / "session.html").read_bytes()
+            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": [cookie(SESSION_COOKIE, result["session"]), cookie(LOGIN_COOKIE, "", clear=True, same_site="Lax"), cookie(WALL_COOKIE, "", clear=True)]}, (ASSETS / "session.html").read_bytes()
         if method == "GET" and path == "/__boxmunge/session.js" and host in self.hosts:
             return 200, {"Content-Type": "text/javascript"}, (ASSETS / "session.js").read_bytes()
         if method == "POST" and path == "/__boxmunge/logout" and host in self.hosts:
@@ -516,15 +537,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Gate request was incomplete. Reload the page.")
             status, headers, payload = self.server.gate.handle(self.command, self.path, self.headers, raw)
         except UpstreamBusy as exc:
-            status, headers, payload = 503, {}, json.dumps({"error": str(exc)}).encode()
+            status, headers, payload = 503, {"Content-Type": "application/json"}, json.dumps({"error": str(exc)}).encode()
         except GateContractError as exc:
-            status, headers, payload = 500, {}, json.dumps({"error": str(exc)}).encode()
+            status, headers, payload = 500, {"Content-Type": "application/json"}, json.dumps({"error": str(exc)}).encode()
         except (ValueError, TypeError, KeyError) as exc:
-            status, headers, payload = 400, {}, json.dumps({"error": str(exc)}).encode()
+            status, headers, payload = 400, {"Content-Type": "application/json"}, json.dumps({"error": str(exc)}).encode()
         except OSError:
-            status, headers, payload = 503, {}, b'{"error":"The gate cannot reach apid. Inspect its systemd service over SSH."}'
+            status, headers, payload = 503, {"Content-Type": "application/json"}, b'{"error":"The gate cannot reach apid. Inspect its systemd service over SSH."}'
         self.send_response(status)
-        for key, value in {"Content-Type": "application/json", "Cache-Control": "no-store",
+        mime = "text/plain; charset=utf-8" if status >= 400 else "application/json"
+        for key, value in {"Content-Type": mime, "Cache-Control": "no-store",
                            "Content-Security-Policy": CSP, "Referrer-Policy": "no-referrer",
                            "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin", **headers}.items():
             for entry in value if isinstance(value, list) else [value]:

@@ -159,6 +159,8 @@ class PluginManager:
                         entries[name] = entry
                         self.store.write(entries)  # pending names are visible to deploy admission
                         published = True
+                    if previous and previous['host'] != ui_host:
+                        self._end_sessions(previous['host'], reason='plugin host changed')
                     self.backend.provision(name, entry, artifact["manifest"])
                     if entry['release'].get('kind') == 'source':
                         from boxmunge.commands.quarantine_gate import scan_plugin_image
@@ -189,13 +191,17 @@ class PluginManager:
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
 
-    def _end_sessions(self, host):
+    def _end_sessions(self, host, *, reason='plugin removed'):
         """Sign out every browser session on a plugin host being removed."""
         from boxmunge.api import root_state
         from boxmunge.api.sessions import Sessions
-        if os.path.lexists(root_state.path(self.paths, "ui-sessions.json")):
-            # Removal needs no proof key: it only deletes session records.
-            Sessions(self.paths, bytes(32), credential_active=lambda _: True).end_host(host)
+        from boxmunge.api.wall_sessions import WallSessions
+        walls = WallSessions.live(self.paths)
+        with root_state.lock(walls.lock):
+            if os.path.lexists(root_state.path(self.paths, "ui-sessions.json")):
+                # Removal needs no proof key: it only deletes session records.
+                Sessions(self.paths, bytes(32), credential_active=lambda _: True).end_host(host)
+            walls._end_host(host, reason)
 
     def _withdraw(self, name, entries):
         """Stop and unroute a plugin whose install failed: None, or why not."""
@@ -230,6 +236,8 @@ class PluginManager:
                     self.store.write(entries)  # deny all new reads/jobs before teardown
                     removal_consent_notice(self.paths, name)
                     self._end_sessions(entries[name]["host"])
+                    from boxmunge.api import plugin_wall
+                    plugin_wall.remove(self.paths, name)
                     options = {"purge": True} if purge else {}
                     if source:
                         from boxmunge.plugin_redeploy import remove_source_resources

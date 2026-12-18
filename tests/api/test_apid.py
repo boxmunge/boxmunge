@@ -288,6 +288,8 @@ API_FRONTENDS = frozenset({
     "ui_config.py",  # operator-owned UI setup and audited key provisioning
     "ui_enable.py",  # supervisor-only lifecycle wrapper catches API errors; enrollment uses ui_cmd
     "commands/ui_cmd.py",  # SSH-only passkey enrollment and recovery
+    "commands/ui_walls.py",  # root-only screen administration through the local operator API
+    "commands/plugin_cmd.py",  # root-only status screen support changes under the shared store lock
     "commands/ui_theme.py",  # operator-only theme removal reads the appearance selection under its lock
     "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans
     "commands/retention_apply_cmd.py",  # retention-apply --purge-now: recorded in the audit log
@@ -296,6 +298,7 @@ API_FRONTENDS = frozenset({
     "commands/audit_cmd.py",  # _audit-seal / _audit-rotate: root seal and rotation of the audit log
     "health_checks/audit_log.py",  # the audit-log health check reads the seal's state
     "health_checks/appearance.py",  # read-only warning for an unknown stored box appearance
+    "health_checks/walls.py",  # root-only read of screen freshness and expiry for health
     "health_checks/jobs_runner.py",  # the jobs-runner health check reads the job queue
     "commands/run_job_cmd.py",  # _run-job: the job worker, started by the job runner
     "commands/job_cmd.py",  # job run/show and jobs: the operator's job frontend (Invoker, JobStore)

@@ -223,9 +223,9 @@ import sys
 import tempfile
 
 src, dest, mode, seed = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4] == 'seed'
-required = {'__init__.py', '__main__.py', 'app.py', 'client.py', 'security.py',
+required = {'__init__.py', '__main__.py', 'app.py', 'client.py', 'security.py', 'wall_paths.py',
             'Dockerfile', 'Dockerfile.dockerignore', 'compose.yml'}
-assets = {'index.html', 'session.html', 'gate.js', 'session.js', 'gate.css'}
+assets = {'index.html', 'session.html', 'gate.js', 'session.js', 'gate.css', 'wall-session.html', 'wall-session.js'}
 image = sorted(name for name in required if name.endswith('.py'))  # gate/Dockerfile COPYs
 
 
@@ -244,6 +244,12 @@ def regular(path, *, private_owner=True):
     return st
 
 
+def status_screen_sources(path):
+    dockerfile = path / 'Dockerfile'
+    regular(dockerfile)
+    return b'gate/wall_paths.py' in dockerfile.read_bytes()
+
+
 def sources(path):
     directory(path)
     names = {entry.name for entry in path.iterdir()}
@@ -251,13 +257,16 @@ def sources(path):
     if os.path.lexists(path / 'static'):
         directory(path / 'static')
         static_names = {entry.name for entry in (path / 'static').iterdir()}
-    missing = sorted(required - names) + ['static/' + name for name in sorted(assets - static_names)]
+    screens = status_screen_sources(path)
+    expected = required if screens else required - {'wall_paths.py'}
+    expected_assets = assets if screens else assets - {'wall-session.html', 'wall-session.js'}
+    missing = sorted(expected - names) + ['static/' + name for name in sorted(expected_assets - static_names)]
     if missing:
         hint = ('Reinstall the current complete 0.13 build first, then retry the upgrade.'
                 if mode == 'record' and seed else
                 'Restore the selected release\'s complete gate sources, then retry.')
         raise ValueError(f'{path}: incomplete gate source record; missing: {", ".join(missing)}. {hint}')
-    selected = required | {name for name in names if name.endswith('.py')}
+    selected = expected | {name for name in names if name.endswith('.py')}
     if mode == 'restore' and names != selected | {'static'}:
         raise ValueError(f'{path}: unexpected entries in gate source record')
     files = [path / name for name in sorted(selected)]
@@ -281,7 +290,8 @@ def copy_file(source, target, *, preserve_owner=False):
 def image_digest(tree):
     # What gate/Dockerfile's check computes over /app/gate:
     # find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum
-    names = image + ['static/' + entry.name for entry in (tree / 'static').iterdir()]
+    modules = image if status_screen_sources(tree) else [name for name in image if name != 'wall_paths.py']
+    names = modules + ['static/' + entry.name for entry in (tree / 'static').iterdir()]
     lines = ''.join(f'{hashlib.sha256((tree / name).read_bytes()).hexdigest()}  ./{name}\n'
                     for name in sorted(names, key=os.fsencode))
     return hashlib.sha256(lines.encode()).hexdigest()

@@ -1170,6 +1170,56 @@ the next request. A line over 256 KiB asks the operator to inspect it over SSH.
 The preview adapters expose `/api/session` and
 `/api/security/{sessions,passkeys,signins,audit}` at the plugin's own host.
 
+Status screens use three inline, high-risk UI-role actions, each requiring a
+fresh, single-use passkey approval through the normal approval flow. They do
+not require the root security flag. Creating and extending also require permission
+to read the bound project with `project.get`. Ending remains available after the
+plugin loses that project permission.
+
+- `walls.create` takes `{layout, label, project?, days?}`. Labels have 1–40
+  printable characters without control or bidi characters; `days` is 7, 30 or
+  90 (default 30). The host comes from the caller's active registration.
+  It returns `{id, url}`: a single-use pairing link valid for ten minutes.
+  First creation turns on status screens unless root explicitly denied them.
+- `walls.extend` takes `{id, days?}` and returns `{}`. It sets expiry to now
+  plus the chosen 7, 30 or 90 days, without changing the browser cookie.
+  Ended or expired status screens cannot be extended.
+- `walls.end` takes `{id}` and returns `{}`. Use a listing's 64-character hex
+  id for one status screen, or `"all"` for all on the caller's host. This leaves
+  owner sessions and status screen support enabled.
+
+Status screens appear with `kind: "wall"` in the passkey-gated Sessions view.
+Extend and End refuse ids belonging to another plugin host, both when approval
+is requested and when the approved action executes. Root's
+`sudo boxmunge-server plugin wall <plugin> off` denies future creation and ends
+existing status screens; only root's corresponding `on` clears that denial.
+`ui teardown` deletes ui-state, including root's status screen denials.
+Screen cookies last 400 days and renew on valid responses when fewer than
+30 days remain; the record's expiry, idle limit and revocation still govern.
+
+For screen-capable plugin authors, the trusted request hand-off for status screens
+is `X-Boxmunge-Wall: <layout>[@<project>]` together with
+`X-Boxmunge-Wall-Expires: <ISO-8601 UTC date-time>`. The expiry is the record's
+server expiry, formatted as `YYYY-MM-DDTHH:MM:SSZ` with optional fractional
+seconds, and reflects extensions on subsequent checks. It is independent of the
+400-day browser cookie. Caddy strips all client-sent copies before forward-auth
+and forwards only the gate's values, once each; owner requests carry neither
+header. The gate accepts exactly the four apid `wall.check` fields
+`{layout, project, plugin, expires}` and fails closed on malformed expiry values
+or missing or extra fields. Never infer the expiry from cookies. The starter
+serving step will use this expiry from seven days before it to render
+“This status screen stops on <date>. Extend it from the dashboard.”
+
+apid cannot tell screen traffic apart from the plugin's other traffic: it sees the
+plugin's own identity and grant. So a plugin's status-screen safety depends on its
+own code. The owner's passkey approval that switches status screens on for a
+plugin is the consent to that. The starter's screen routes use only the safe
+observe reads (never logs, security reads or actions, even when the plugin's grant
+includes them; some boxes give the dashboard sensitive grants), refuse every
+`/api` route except the two screen routes while `X-Boxmunge-Wall` is present,
+and never call the editor or save endpoints. In 0.14 the route gate or the IdP
+should move projection enforcement server-side.
+
 `sessions.end` takes `{id}` (a 64-character lowercase hex session hash) from the
 session listing and is always a high-risk job requiring the root security flag
 and a fresh passkey approval, independently of project consent. Use the normal

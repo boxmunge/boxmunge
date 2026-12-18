@@ -49,3 +49,4 @@ class ActionContext:
     plan: dict[str, Any] | None = None
     app_relay: Any = None
     job_id: str | None = None
+    approving_credential: str | None = None

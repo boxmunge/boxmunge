@@ -25,7 +25,7 @@ def test_teardown_requires_plugin_and_app_key_removal(paths, monkeypatch):
         ui_teardown.teardown(paths)
 
 
-def test_teardown_stops_instances_and_clears_keys_and_sessions(paths, monkeypatch):
+def test_teardown_stops_instances_and_clears_keys_and_sessions(paths, monkeypatch, capsys):
     monkeypatch.setattr(ui_teardown.os, "geteuid", lambda: 0)
     monkeypatch.setattr(ui_teardown, "installed", lambda paths: {})
     paths.audit_log.touch()
@@ -57,6 +57,16 @@ def test_teardown_stops_instances_and_clears_keys_and_sessions(paths, monkeypatc
                    for call in calls if call[0] in {"disable", "stop"} for arg in call)
     assert not staging.exists()
     assert not state.exists() and not (paths.config / "ui-proof.key").exists()
+    from boxmunge.commands import ui_cmd, ui_walls
+    monkeypatch.setattr(ui_cmd, "BoxPaths", lambda: paths)
+    class UnavailableOperator:
+        def walls(self, *args):
+            pytest.fail("screen listing reached the stopped API after teardown")
+    monkeypatch.setattr(ui_walls, "Operator", UnavailableOperator)
+    with pytest.raises(SystemExit) as exc:
+        ui_cmd.cmd_ui(["walls", "list"])
+    assert exc.value.code == 1
+    assert capsys.readouterr().err == "ERROR: UI is not set up.\n"
 
 
 @pytest.mark.parametrize("where", ["new", "old", "both"])

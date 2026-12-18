@@ -161,7 +161,7 @@ class Invoker:
         if audited:
             self._accepted(principal, name, safe_params)
         try:
-            data = self._run(action, params, principal)
+            data = self._run(action, params, principal, authorized=authorized)
         except ActionError as e:
             if audited:
                 self._outcome(principal, name, safe_params, "failed", e.code.value, e.message)
@@ -345,9 +345,11 @@ class Invoker:
         return ActionResult(action=name, data=record, job=True)
 
     def _run(self, action: Action, params: dict[str, Any],
-             principal: Principal) -> dict[str, Any]:
+             principal: Principal, *, authorized=None) -> dict[str, Any]:
         ctx = ActionContext(principal=principal, paths=self._paths, host=self._host,
-                            result_schemas=self._result_schema_of, app_relay=self._app_relay)
+                            result_schemas=self._result_schema_of, app_relay=self._app_relay,
+                            approving_credential=authorized.evidence["credential"] if authorized else None,
+                            plan=authorized.execution if authorized else None)
         with ExitStack() as stack:
             if principal.kind is PrincipalKind.PLUGIN and action.name in ("app.catalog", "app.data"):
                 with self._read_guard:

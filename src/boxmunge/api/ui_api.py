@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from datetime import datetime, timezone
 
 from boxmunge.api.admission import parse
 from boxmunge.api.plan_text import describe as plan_text
@@ -11,6 +12,7 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp, ok_body
+from boxmunge.api.timefmt import format_utc
 from boxmunge.api.webauthn import VerificationError
 
 
@@ -29,6 +31,7 @@ class UiService:
     def call(self, name: str, params: dict) -> dict:
         fields = {
             "appearance.get": set(),
+            "wall.exchange": {"host", "code"}, "wall.check": {"host", "session"},
             "login.start": {"host", "nonce_hash", "address"}, "login.complete": {"host", "id", "response", "address", "nonce_hash"},
             "session.exchange": {"host", "code", "nonce_hash"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
@@ -49,7 +52,7 @@ class UiService:
         metadata = {"operation": name, "id": identifier, "host": params.get("host")}
         # Do not log cookies, codes, enrollment tokens, assertions or proofs.
         action = "ui." + name.replace(".", "_")
-        quiet = name in ("session.check", "session.exchange", "appearance.get")
+        quiet = name in ("session.check", "session.exchange", "appearance.get", "wall.check", "wall.exchange")
         if not quiet:
             self.audit.append(audit_record("gate", action, "accepted", params=metadata))
         try:
@@ -62,7 +65,7 @@ class UiService:
             if not quiet:
                 outcome(self.audit, self.auth.paths, "gate", action, "failed", metadata)
             raise
-        if name not in ("session.check", "appearance.get"):
+        if name not in ("session.check", "appearance.get", "wall.check", "wall.exchange"):
             outcome(self.audit, self.auth.paths, "gate", action, "succeeded", metadata)
         return result
 
@@ -70,6 +73,14 @@ class UiService:
         if name == "appearance.get":
             from boxmunge.api.appearance import read
             return read(self.auth.paths)
+        if name in ('wall.check', 'wall.exchange'):
+            from boxmunge.api.wall_sessions import WallSessions
+            walls = WallSessions.live(self.auth.paths, actor="gate")
+            if name == 'wall.exchange':
+                return {'session': walls.exchange(p['code'], p['host'])}
+            record = walls.check(p['session'], p['host'])
+            return {'layout': record['layout'], 'project': record['project'], 'plugin': record['plugin'],
+                    'expires': format_utc(datetime.fromtimestamp(record['expires'], timezone.utc))}
         c = self.ceremonies
         if name == "login.start":
             return c.login(p["host"], nonce_hash=p["nonce_hash"], address=p["address"])

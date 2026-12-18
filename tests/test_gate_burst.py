@@ -34,14 +34,14 @@ def test_a_page_fan_out_of_24_session_checks_all_succeed():
     with ThreadPoolExecutor(max_workers=24) as pool:
         results = list(pool.map(lambda _: gate.handle("GET", "/forward-auth", request, b""), range(24)))
     assert [status for status, _, _ in results] == [200] * 24
-    assert gate.auth_slots._value == 8
+    assert gate.auth_slots._value == 4
 
 
 def test_overflow_past_the_ceiling_waits_for_a_slot_then_runs_out(monkeypatch):
     release = threading.Event()
     gate = dashboard_gate(lambda *a: (release.wait(5), {"plugin": "dashboard"})[1])
     with ThreadPoolExecutor(max_workers=9) as pool:
-        holders = [pool.submit(gate._apid, "session.check", {}) for _ in range(8)]
+        holders = [pool.submit(gate._apid, "session.check", {}) for _ in range(4)]
         until = time.monotonic() + 3
         while gate.auth_slots._value and time.monotonic() < until:
             time.sleep(.01)
@@ -54,7 +54,7 @@ def test_overflow_past_the_ceiling_waits_for_a_slot_then_runs_out(monkeypatch):
             holder.result(timeout=3)
     # A ceiling still full after the wait is refused.
     monkeypatch.setattr("gate.app.APID_SLOT_WAIT", .2)
-    for _ in range(8):
+    for _ in range(4):
         gate.auth_slots.acquire()
     started = time.monotonic()
     with pytest.raises(UpstreamBusy):

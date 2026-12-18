@@ -40,7 +40,8 @@ from boxmunge import (
 )
 from boxmunge import ui_config
 from boxmunge import plugin_host, app_keys
-from boxmunge.api import job_writer, ui_digest, root_state
+from boxmunge.api import job_writer, ui_digest, root_state, wall_sessions
+from boxmunge.api import plugin_wall
 from boxmunge.api.job_events import EventLog
 from boxmunge.api.job_retention import JOB_RETAIN_COUNT, prune
 from boxmunge.api.jobs import JobStore
@@ -273,6 +274,11 @@ READERS = [
            {"version": 1, "auth_host": "auth.example.com"}, lambda p: ui_config.read(p, owner=os.getuid())),
     Reader("UI public key", lambda p: p.config / "ui-admission.pub", "p" * 32,
            lambda p: ui_keys.key_bytes(p.config / "ui-admission.pub", owner=os.getuid())),
+    Reader("status screen sessions", lambda p: root_state.path(p, "ui-walls.json"),
+           {"version": 1, "walls": {}, "codes": {}},
+           lambda p: wall_sessions.WallSessions(p, credential_active=lambda _: True)._read()),
+    Reader("status screen support", lambda p: plugin_wall.path(p, P),
+           {"state": "on"}, lambda p: plugin_wall.read(p, P)),
     Reader("browser sessions", lambda p: root_state.path(p, "ui-sessions.json"),
            {"version": 1, "sessions": {}, "codes": {}, "nonces": {}},
            lambda p: sessions.Sessions(p, bytes(32), credential_active=lambda _: True)._read()),
@@ -508,7 +514,7 @@ def _outcome(fn: Callable[[], Any], fifo: Path | None = None, seconds: float = 5
 def _write(path: Path, record: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(record if isinstance(record, str) else json.dumps(record))
-    if path.parent.name == "ui-state":
+    if path.parent.name == "ui-state" or path.parent.name == "walls-support":
         path.chmod(0o600)
 
 

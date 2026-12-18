@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Closed projections and bound panel reads for status screen serving code."""
+import json
+import math
+import re
+
+SAFE_SOURCES = frozenset({'status.get', 'health.get', 'jobs.list', 'job.get', 'project.get',
+                          'backups.list', 'app.data', 'appearance.get', 'themes.list'})
+JOB_FIELDS = ('id', 'action', 'project', 'state', 'created_at', 'started_at', 'finished_at')
+
+
+def scalar(value):
+    return (isinstance(value, str) and len(value) <= 256 or type(value) in (bool, int)
+            or type(value) is float and math.isfinite(value))
+
+
+def pick(data, fields):
+    return {key: data[key] for key in fields if key in data and (data[key] is None or scalar(data[key]))}
+
+
+def job(data):
+    result = pick(data, JOB_FIELDS)
+    if isinstance(data.get('error'), dict):
+        result['error'] = pick(data['error'], ('code',))
+    elif data.get('error') is None:
+        result['error'] = None
+    return result
+
+
+def project(name, data, *, show=()):
+    if name not in SAFE_SOURCES:
+        raise ValueError('This source is not shown on a status screen; sensitive reads need a passkey each time.')
+    if name == 'job.get':
+        return job(data)
+    if name == 'jobs.list':
+        return {'jobs': [job(row) for row in data['jobs']]}
+    if name == 'project.get':
+        result = pick(data, ('project', 'lifecycle', 'backup_available'))
+        for field, fields in (('health', ('status', 'last_check')), ('deploy', ('deployed_at',)), ('paused', ('paused_at',))):
+            if field in data:
+                result[field] = pick(data[field], fields) if isinstance(data[field], dict) else None
+        result['quarantine'] = data.get('quarantine') is not None
+        return result
+    if name == 'backups.list':
+        return {'snapshots': [pick(row, ('kind', 'taken_at', 'size', 'status')) for row in data['snapshots']]}
+    if name == 'status.get':
+        return {'projects': [pick(row, ('status', 'last_check', 'deployed_at')) for row in data['projects']]}
+    if name == 'health.get':
+        return {**pick(data, ('healthy', 'exit_code')), 'checks': [pick(row, ('status',)) for row in data['checks']]}
+    if name == 'app.data':
+        value = json.loads(data['json'])
+        fields = ([show] if show else []) if isinstance(show, str) else list(show)
+        if any(not isinstance(key, str) or not re.fullmatch(r'[a-zA-Z0-9_.-]{1,128}', key) for key in fields):
+            raise ValueError('Choose explicit fields from the status screen panel.')
+        rows = value[:50] if isinstance(value, list) else [value]
+        output, omitted = [], 0
+        for row in rows:
+            selected = {}
+            for field in fields:
+                child = row
+                for key in field.split('.'):
+                    child = child.get(key) if isinstance(child, dict) else None
+                if scalar(child):
+                    selected[field] = child
+                else:
+                    omitted += 1
+            output.append(selected)
+        return {'rows': output, 'omitted_fields': omitted,
+                'notice': f'{omitted} fields not shown on a status screen' if omitted else ''}
+    if name == 'appearance.get':
+        return pick(data, ('theme', 'mode'))
+    # Theme catalogue data is cosmetic, but construct a fresh JSON value.
+    return json.loads(json.dumps(data))
+
+
+def panel(layout, identity, bound_project, *, query=''):
+    """No client parameters: action, project and arguments come from the layout."""
+    if query:
+        raise ValueError('Status screen panel reads take no query parameters.')
+    candidates = [value for value in layout['panels'] if value['id'] == identity]
+    if len(candidates) != 1:
+        raise KeyError(identity)
+    value = candidates[0]
+    source = value.get('source', {})
+    if 'box' in source:
+        name = source['box']
+        params = dict(value.get('params', {}))
+        project_name = source.get('project')
+        if project_name is not None:
+            params['project'] = project_name
+    elif 'app' in source:
+        name = 'app.data'
+        params = {'project': source['app'], 'name': source['data'],
+                  'arguments': json.dumps(value.get('params', {}), separators=(',', ':'))}
+    else:
+        raise ValueError('Action panels show a label and risk only on a status screen.')
+    if name not in SAFE_SOURCES:
+        raise ValueError('This source is not shown on a status screen; sensitive reads need a passkey each time.')
+    if params.get('project') == '@scope':
+        if bound_project is None:
+            raise ValueError('This status screen needs a bound project.')
+        params['project'] = bound_project
+    return name, params, value.get('show', '')

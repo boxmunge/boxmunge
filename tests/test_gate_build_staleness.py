@@ -98,3 +98,31 @@ def test_a_record_carries_no_env(tmp_path: Path) -> None:
     result = run_transfer(_release(tmp_path / "r1", b"x\n"), record, "record")
     assert result.returncode == 0, result.stderr
     assert not (record / ".env").exists()
+
+
+def test_installer_and_rollback_transfer_helpers_are_identical():
+    shim = (REPO / 'scripts/boxmunge-upgrade.d/units.sh').read_text()
+    assert transfer_code() == shim.split("<<'PYGATE'\n", 1)[1].split('\nPYGATE', 1)[0]
+
+
+def test_older_gate_sources_can_still_be_recorded_and_restored(tmp_path):
+    old = _release(tmp_path / 'old', b"print('older release')\n")
+    (old / 'wall_paths.py').unlink()
+    for name in ('wall-session.html', 'wall-session.js'):
+        (old / 'static' / name).unlink()
+    dockerfile = old / 'Dockerfile'
+    dockerfile.write_text(dockerfile.read_text().replace(' gate/wall_paths.py', ''))
+    record, dest = tmp_path / 'record', tmp_path / 'live'
+    for src, target, mode in ((old, record, 'record'), (record, dest, 'restore')):
+        result = run_transfer(src, target, mode)
+        assert result.returncode == 0, result.stderr
+    assert (dest / 'app.py').read_bytes() == (old / 'app.py').read_bytes()
+    assert not (dest / 'wall_paths.py').exists()
+
+
+def test_new_gate_refuses_incomplete_status_screen_sources(tmp_path):
+    for name in ('wall_paths.py', 'static/wall-session.js', 'static/wall-session.html'):
+        tree = _release(tmp_path / name.replace('/', '-'), b"print('new release')\n")
+        (tree / name).unlink()
+        result = run_transfer(tree, tmp_path / ('dest-'+name.replace('/', '-')), 'install')
+        assert result.returncode != 0 and 'missing' in result.stderr

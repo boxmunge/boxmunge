@@ -41,6 +41,7 @@ Internal: reconcile any interrupted swap, then drain the source plugin queue as 
        sudo boxmunge-server plugin access sensitive add|remove NAME
            --read logs|security --project PROJECT
        sudo boxmunge-server plugin access security NAME on|off
+       sudo boxmunge-server plugin wall NAME on|off
        sudo boxmunge-server plugin remove NAME [--purge]
        sudo boxmunge-server plugin heal
 
@@ -68,6 +69,8 @@ project, never "*". All access changes ask for terminal confirmation.
 plugin access security controls one per-plugin root flag for all /v1/security/*
 views, supply_chain.summary and supply_chain.project, and ending other sessions.
 Every use needs a passkey. Use plugin access show to inspect entries and origins.
+plugin wall NAME off ends status screens and records a root denial in ui-state.
+ui teardown deletes ui-state, including that denial; configure support again afterwards.
 Removal keeps /data unless --purge, and keeps project files/backups for inspection; heal restores host
 wiring from root-owned registrations after an interrupted install or upgrade.""",
     "ui": """Usage: sudo boxmunge-server ui enable auth.example.com
@@ -75,6 +78,11 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        boxmunge ui enrollment ID
        boxmunge ui passkeys list [--json]
        boxmunge ui passkeys remove ID
+       sudo boxmunge-server ui walls list [--json]
+       sudo boxmunge-server ui walls revoke ID|--all
+       sudo boxmunge-server ui walls create PLUGIN --layout ID --label LABEL
+           --credential ID [--project PROJECT] [--days 7|30|90]
+       sudo boxmunge-server ui walls extend ID [--days 7|30|90]
        sudo boxmunge-server ui theme install DIR [--yes]
        boxmunge-server ui theme list
        sudo boxmunge-server ui theme remove ID
@@ -92,6 +100,11 @@ sets the auth host, installs the starter published with the running release,
 and prints enrollment. Rerun it after an upgrade to move the starter to the
 running release. A development build has no published starter: enable refuses
 without changing state; use plugin install with a reviewed version and publisher.
+Status screens have separate sessions, a 14-day idle limit and a 90-day maximum
+lifetime. Root's plugin wall NAME off ends them and denies dashboard creation;
+only root's on clears that denial. ui walls revoke --all ends screens without
+changing support or owner sessions. Creation uses an active credential id from
+ui passkeys list and prints a one-use link that expires in ten minutes.
 Enroll and recover passkeys over SSH. Links expire after ten minutes.
 --wait checks for completion for two minutes. Removing a key revokes its sessions
 and unused approvals. Changing the host requires removing all passkeys first;
