@@ -38,8 +38,10 @@ class Sources(Protocol):
 class Watcher:
     def __init__(self, sources: Sources, *, step: float = STEP, linger: float = LINGER,
                  clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time,
-                 on_failure: Callable[[str], None] | None = None, backoff: float = RESTART_BACKOFF) -> None:
+                 on_failure: Callable[[str], None] | None = None, backoff: float = RESTART_BACKOFF,
+                 warn: Callable[[str, str], None] | None = None) -> None:
         self._sources, self._clock, self._wall, self._on_failure = sources, clock, wall, on_failure
+        self._warn = warn
         self.step, self._linger, self._backoff = step, linger, backoff
         self._lock = threading.Lock()
         self._stop, self._wake = threading.Event(), threading.Event()
@@ -124,9 +126,13 @@ class Watcher:
                 self._projects = projects
             mapped = self._projects
             known = None if isinstance(mapped, Missing) else {h for hosts in mapped.values() for h in hosts}
-            self._history.add(scrape, now, at, known=known)
+            folded = self._history.add(scrape, now, at, known=known)
             watched = now - self._last_shield_read <= SHIELD_LINGER
             due = watched and (self._shield is None or now - self._shield_at >= SHIELD_EVERY)
+        if self._warn is not None:
+            for host in sorted(folded):
+                self._warn(f"traffic host {host}", "counted box-wide only: no project's manifest "
+                                                    "lists it (the UI, or an override's own host?)")
         if due:
             readings = {**self._sources.shield(at), "at": at}
             with self._lock:
@@ -208,7 +214,7 @@ def live_watcher(paths: Any) -> Watcher:
     def failed(message: str) -> None:
         log_error("traffic", f"traffic watcher stopped: {message}", paths)
     return shared(("traffic", str(paths.root)), lambda: Watcher(
-        LiveSources(paths, warn=warnings.warn), on_failure=failed))
+        LiveSources(paths, warn=warnings.warn), on_failure=failed, warn=warnings.warn))
 
 
 def fixture_watcher(paths: Any) -> Watcher:

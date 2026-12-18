@@ -27,13 +27,19 @@ from boxmunge.traffic_shield import NO_CROWDSEC, TOO_LARGE, UNEXPECTED, UNREADAB
 MAX_BYTES = 8 << 20
 ALERTS_LIMIT = 2000
 TIMEOUT = 20
-MAX_LABEL = 64
 TOP_SCENARIOS = 8
 MAX_DETAIL = 500
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DECISIONS = ("decisions", "list", "-l", "0", "-o", "json")
 ALERTS = ("alerts", "list", "--since", "24h", "-l", str(ALERTS_LIMIT), "-o", "json")
-_SCENARIO = re.compile(r"[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,96}")
+# Scenario authors of what boxmunge installs (bootstrap/crowdsec-acquis.sh: the
+# crowdsecurity/caddy, sshd and linux collections; boxmunge's own files are
+# parsers and allowlists, not scenarios). Anything else (a manual ban's
+# `--reason`, which may be an address, a list, a hand-made scenario) is
+# `manual` or `other`, never reported as written.
+AUTHORS = frozenset({"crowdsecurity"})
+# A letter first, then letters, digits, - and _: never an address, range or number.
+_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,95}")
 
 # Scenario (without its author) -> what it means, for an owner who is not on duty.
 LABELS = {
@@ -80,30 +86,33 @@ def timestamp(value: Any) -> str | None:
 
 
 def scenario_id(scenario: str) -> str:
-    """The scenario as `author/name`, or `manual` / `other` for free text."""
-    if _SCENARIO.fullmatch(scenario):
+    """The scenario as `author/name` for a known author and a plain
+    name (a letter first; no address, number or range), else `manual` (a
+    cscli ban) or `other`."""
+    author, slash, name = scenario.partition("/")
+    if slash and author in AUTHORS and _NAME.fullmatch(name):
         return scenario
     return "manual" if scenario.lower().startswith("manual") else "other"
 
 
 def label(scenario: str) -> str:
-    """Plain words for a scenario; an unknown one reads as its own name, cut
-    to MAX_LABEL characters."""
+    """Plain words for a scenario, from a fixed list: a name not in LABELS
+    gets a generic label by its kind, never the name itself."""
     scenario = scenario_id(scenario)
     if scenario == "manual":
         return "Manual ban"
     if scenario == "other":
         return "Other"
-    return _label(scenario.rsplit("/", 1)[-1])[:MAX_LABEL]
-
-
-def _label(name: str) -> str:
+    name = scenario.split("/", 1)[1].lower()
     if name in LABELS:
         return LABELS[name]
-    lowered = name.lower()
-    if "cve" in lowered or lowered.startswith("vpatch-") or "-rce" in lowered:
+    if "cve" in name or name.startswith("vpatch-") or "-rce" in name or name.endswith("rce"):
         return "Exploit attempt (known flaw)"
-    return name.replace("_", " ").replace("-", " ")
+    if name.startswith("ssh"):
+        return "Other SSH attack"
+    if name.startswith("http"):
+        return "Other web attack"
+    return "Other attack"
 
 
 def cscli(args: tuple[str, ...]) -> str | Missing:

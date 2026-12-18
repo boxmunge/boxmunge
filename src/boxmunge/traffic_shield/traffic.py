@@ -81,21 +81,24 @@ class TrafficHistory:
         self.unavailable: Missing | None = None
         self.since: float | None = None
 
-    def add(self, scrape: Scrape | Missing, t: float, at: float, *, known: set[str] | None = None) -> None:
+    def add(self, scrape: Scrape | Missing, t: float, at: float, *,
+            known: set[str] | None = None) -> set[str]:
         """One scrape taken at monotonic *t*, wall-clock (Unix) *at*. A host
         not in *known* (when given) is kept as OTHER_HOST, so the history
-        holds one row per project host plus one, whatever Caddy labels."""
+        holds one row per project host plus one, whatever Caddy labels.
+        Returns the hosts folded so (with traffic in this step)."""
         if isinstance(scrape, Missing):
             self.unavailable = scrape
-            return
+            return set()
         self.unavailable = None
         base, self._base = self._base, scrape
         prev_t, self._base_t = self._base_t, t
         if base is None:
             self.since = at
-            return
+            return set()
         restarted = scrape.reload != base.reload
         steps: dict[str, Step] = {}
+        folded: set[str] = set()
         for host, counters in scrape.hosts.items():
             now = _vector(counters)
             before = None if restarted else base.hosts.get(host)
@@ -105,6 +108,8 @@ class TrafficHistory:
             step = tuple(a - b for a, b in zip(now, then))
             if any(step):
                 key = host if known is None or host in known else OTHER_HOST
+                if key != host and host != OTHER_HOST:
+                    folded.add(host)
                 merged = steps.get(key)
                 steps[key] = step if merged is None else tuple(a + b for a, b in zip(merged, step))
         dt = t - prev_t
@@ -115,6 +120,7 @@ class TrafficHistory:
         index, covered, totals = self.minutes[-1]
         _add(totals, steps)
         self.minutes[-1] = (index, covered + dt, totals)
+        return folded
 
     def window(self, seconds: int, now: float) -> tuple[dict[str, list[int]], float]:
         """Per-host totals and covered seconds of the last *seconds*."""

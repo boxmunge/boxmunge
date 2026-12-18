@@ -58,6 +58,20 @@ def test_socket_path_comes_from_caddys_mounts():
             socket_path(odd)
 
 
+def test_dockers_own_no_such_object_reaches_the_fresh_install_check(monkeypatch):
+    """docker_run's DockerError ends with docker's stderr (docker 29 prints it lowercase)."""
+    import subprocess
+    from boxmunge import docker_run
+    monkeypatch.setattr(docker_run.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(
+        cmd, 1, "", "error: no such object: boxmunge-caddy\n"))
+    with pytest.raises(caddy_metrics.NoCaddy):
+        caddy_metrics.find_socket()
+    monkeypatch.setattr(docker_run.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(
+        cmd, 1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n"))
+    with pytest.raises(docker_run.DockerError):
+        caddy_metrics.find_socket()
+
+
 def test_locate_tells_a_missing_container_from_a_missing_mount(monkeypatch):
     from boxmunge import docker_run
 
@@ -252,11 +266,30 @@ def test_detail_carries_addresses_countries_and_api_timestamps():
 def test_scenario_labels_are_plain_words():
     assert crowdsec.label("crowdsecurity/http-sensitive-files") == "Probing for secret files"
     assert crowdsec.label("crowdsecurity/CVE-2023-22515") == "Exploit attempt (known flaw)"
-    assert crowdsec.label("someone/odd_thing-here") == "odd thing here"
+    assert crowdsec.label("crowdsecurity/http-new-thing") == "Other web attack"
+    assert crowdsec.label("crowdsecurity/ssh-new-thing") == "Other SSH attack"
+    assert crowdsec.label("crowdsecurity/odd_thing-here") == "Other attack"
     assert crowdsec.label("manual 'ban' from 'web-01.internal'") == "Manual ban"
     assert crowdsec.scenario_id("manual 'ban' from 'web-01.internal'") == "manual"
     assert crowdsec.scenario_id("lists:firehol_cruzit") == "other"
-    assert len(crowdsec.label("someone/" + "x" * 90)) == crowdsec.MAX_LABEL
+
+
+@pytest.mark.parametrize("free_text", [
+    "1.2.3.4/32", "203.0.113.0/24", "2001:db8::/32", "crowdsecurity/1.2.3.4", "crowdsecurity/203",
+    "someone/odd_thing-here", "web-01.internal/secret", "crowdsecurity/a/b", "crowdsecurity/",
+    "crowdsecurity/x.y", "crowdsecurity/" + "x" * 97, "",
+])
+def test_free_text_never_passes_as_a_scenario_or_a_label(free_text):
+    assert crowdsec.scenario_id(free_text) == "other"
+    assert crowdsec.label(free_text) == "Other"
+
+
+def test_every_label_comes_from_a_fixed_list():
+    fixed = set(crowdsec.LABELS.values()) | {"Exploit attempt (known flaw)", "Other SSH attack",
+                                               "Other web attack", "Other attack", "Manual ban", "Other"}
+    for name in ("crowdsecurity/whatever-attack", "crowdsecurity/ssh-bf", "manual x", "x/y",
+                 "crowdsecurity/Vpatch-CVE-2024-1", "crowdsecurity/http-probing"):
+        assert crowdsec.label(name) in fixed
 
 
 def test_cscli_reads_every_ban_and_a_bounded_day_of_alerts():

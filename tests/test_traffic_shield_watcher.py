@@ -98,6 +98,18 @@ def test_traffic_groups_hosts_by_project_and_matches_its_schema():
     assert len(fifteen["series"]) == 3 and data["unavailable"] == []
 
 
+def test_a_host_outside_every_project_is_warned_about_not_dropped():
+    clock, sources, warned = [0.0], Sources(), []
+    w = Watcher(sources, clock=lambda: clock[0], wall=lambda: 1797600000.0 + clock[0],
+                warn=lambda key, detail: warned.append(key))
+    w._thread = object()
+    for _ in range(3):
+        w.tick()
+        clock[0] += 10.0
+    assert warned == ["traffic host ui.example.com"] * 2        # DailyWarnings keeps it to one a day
+    assert w.traffic()["windows"][0]["box"]["requests"] == 28
+
+
 def test_before_two_scrapes_traffic_is_pending_and_null():
     clock, sources = [0.0], Sources()
     w = watcher(sources, clock)

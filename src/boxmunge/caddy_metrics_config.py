@@ -141,7 +141,22 @@ def apply(paths: BoxPaths) -> bool:
                 print(f"  WARN: {e} The Caddyfile is changed; Caddy loads it when it starts.")
                 return True
             write_in_place(paths.caddyfile, old)
+            # A failure can come after Caddy loaded the new file (caddy_site_guard's
+            # after_reload check): load the old one again, so the running config
+            # and the file never disagree. Failing before any load, this loads
+            # nothing either.
+            again = _reload_old(paths)
             if isinstance(e, (DockerError, ValueError)):
-                raise MetricsConfigError(_refusal(e)) from e
+                raise MetricsConfigError(_refusal(e) + again) from e
             raise
         return True
+
+
+def _reload_old(paths: BoxPaths) -> str:
+    """Reload the restored Caddyfile; what went wrong, or "" when it loaded."""
+    try:
+        caddy_reload_locked(paths.caddy)
+    except Exception as e:  # noqa: BLE001 - named in the error raised for the first failure
+        return (f" Reloading the restored Caddyfile failed too ({e}); run doctor, and reload "
+                f"Caddy once the cause is fixed.")
+    return ""

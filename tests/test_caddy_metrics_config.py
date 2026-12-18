@@ -113,6 +113,28 @@ def test_any_reload_failure_puts_the_old_caddyfile_back(box, monkeypatch, error,
     assert box.caddyfile.read_text() == CADDYFILE       # a later restart or reload loads the old file
 
 
+def test_a_failure_after_caddy_loaded_the_new_file_loads_the_old_one_again(box, monkeypatch):
+    """caddy_site_guard.after_reload can fail once the new config is loaded."""
+    loaded = []
+
+    def reload(*a):
+        loaded.append(box.caddyfile.read_text())
+        if len(loaded) == 1:
+            raise ReservedHostSites("after reload: shop.conf names ui.example.com", [], "")
+    monkeypatch.setattr(caddy_metrics_config, "caddy_reload_locked", reload)
+    with pytest.raises(caddy_metrics_config.MetricsConfigError, match="reserved host"):
+        caddy_metrics_config.apply(box)
+    assert loaded == [with_metrics(CADDYFILE), CADDYFILE]
+    assert box.caddyfile.read_text() == loaded[-1]          # running config and file agree
+
+
+def test_a_second_failed_reload_is_named_in_the_error(box, monkeypatch):
+    failing_reload(box, monkeypatch, DockerError("compose exec failed"))
+    with pytest.raises(caddy_metrics_config.MetricsConfigError, match="failed too"):
+        caddy_metrics_config.apply(box)
+    assert box.caddyfile.read_text() == CADDYFILE and len(box.reloads) == 2
+
+
 def test_an_unexpected_reload_error_still_puts_the_file_back_and_is_raised(box, monkeypatch):
     failing_reload(box, monkeypatch, RuntimeError("bug"))
     with pytest.raises(RuntimeError):
