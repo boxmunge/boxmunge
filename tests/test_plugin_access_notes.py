@@ -136,3 +136,12 @@ def test_the_note_resolves_when_no_narrowed_project_is_left(paths, notes):
     assert 'legacy access narrowed' in check_plugin_access(paths).detail
     (paths.state / 'projects.txt').write_text('pathos\n')                  # shop and blog are gone
     assert 'legacy access narrowed' not in check_plugin_access(paths).detail
+
+
+def test_chippers_case_an_operator_wildcard_and_an_absent_project_is_information(paths, notes):
+    from boxmunge.plugin_access_notices import current_notices
+    BoxConsent.add(paths, '*', 'dashboard', 'observe', 'operator via plugin access')
+    line = ('WARNING: dashboard: grant on nonexistent project ghost not migrated; '
+            'add explicit consent after registering the project')
+    out = current_notices([line], box=BoxConsent.load(paths), flags=None, projects={'pathos'})
+    assert out and out[0].startswith('INFO: dashboard: grant on nonexistent project ghost')

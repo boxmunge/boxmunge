@@ -34,10 +34,9 @@ def current_notices(notices, *, box, flags, projects):
                     result.append(f'INFO: {plugin}: legacy operate{remaining}')
                 continue
         missing = re.match(r'WARNING: (\S+): grant on nonexistent project (\S+) not migrated;', line)
-        if missing and missing[2] not in projects and missing[1] not in box.entries.get(missing[2], {}) \
-                and missing[1] not in box.entries.get('*', {}):
-            # A project that is still absent leaves nothing to fix: information, not a standing
-            # warning. Once it exists, health resolves the line from its consent as before.
+        if missing and missing[2] not in projects and missing[1] not in box.entries.get(missing[2], {}):
+            # A project that is still absent leaves nothing to fix, whatever "*" grants: information,
+            # not a standing warning. Once it exists, health resolves the line from its consent.
             line = line.replace('WARNING:', 'INFO:', 1)
         result.append(line)
     return result
