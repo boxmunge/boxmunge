@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Current grants determine whether historical access notes need action."""
+import os
+
+import pytest
+import yaml
+
+from boxmunge import plugin_policy, plugin_store
+from boxmunge.commands.plugin_access_cmd import _show
+from boxmunge.health_checks.plugin_access import check_plugin_access
+from boxmunge.plugin_access import BoxConsent
+from boxmunge.plugin_grant_migration import _plan
+from boxmunge.plugin_root_flags import RootFlags
+from tests.test_plugin_consent_snapshot import active
+from boxmunge.plugin_consent_snapshot import publish
+
+
+@pytest.fixture
+def notes(paths, monkeypatch):
+    monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid())
+    monkeypatch.setattr(plugin_policy, 'GROUP', os.getgid())
+    monkeypatch.setattr(plugin_store, 'installed', lambda p: {'dashboard': object()})
+    (paths.state / 'projects.txt').write_text('shop\nblog\n')
+    BoxConsent.add(paths, 'shop', 'dashboard', 'observe', 'migrated')
+    BoxConsent.add(paths, 'blog', 'dashboard', 'observe', 'migrated')
+    from types import SimpleNamespace
+    plugin = SimpleNamespace(registration=lambda: {'grant': {}, 'all': 'observe'}, security_view=False, release=None)
+    lines = _plan({'dashboard': plugin}, {'shop', 'blog'})[2]
+    marker = paths.state / 'plugin-access-migrated'
+    marker.write_text(yaml.safe_dump({'source_revision': 'absent', 'notices': lines}))
+    marker.chmod(0o644)
+    return marker
+
+
+def test_completed_recommendations_clear_in_health_and_show(paths, notes, capsys):
+    original = notes.read_bytes()
+    assert 'future projects need explicit consent' in check_plugin_access(paths).detail
+    BoxConsent.add(paths, '*', 'dashboard', 'observe', 'operator')
+    for project in ('shop', 'blog'):
+        for read in ('project.logs', 'security.project'):
+            RootFlags.grant_sensitive(paths, project, 'dashboard', read)
+    check = check_plugin_access(paths)
+    assert check.status == 'ok'
+    assert 'future projects need explicit consent' not in check.detail
+    assert 'legacy access narrowed' not in check.detail
+    _show(paths, 'dashboard')
+    output = capsys.readouterr().out
+    assert 'future projects need explicit consent' not in output
+    assert 'legacy access narrowed' not in output
+    assert notes.read_bytes() == original
+    RootFlags.revoke_sensitive(paths, 'blog', 'dashboard', 'security.project')
+    assert 'legacy access narrowed' in check_plugin_access(paths).detail
+    BoxConsent.remove(paths, '*', 'dashboard')
+    assert 'future projects need explicit consent' in check_plugin_access(paths).detail
+
+
+def test_partial_sensitive_grants_keep_note(paths, notes):
+    for read in ('project.logs', 'security.project'):
+        RootFlags.grant_sensitive(paths, 'shop', 'dashboard', read)
+    assert 'legacy access narrowed' in check_plugin_access(paths).detail
+
+
+def test_missing_plugin_project_consent_is_information_with_removal_steps(paths, monkeypatch, capsys):
+    monkeypatch.setattr(plugin_policy, 'OWNER', os.getuid())
+    monkeypatch.setattr(plugin_policy, 'GROUP', os.getgid())
+    monkeypatch.setattr(plugin_store, 'installed', lambda p: {})
+    active(paths, {'allow': {'optimus-ui': 'observe'}})
+    publish(paths, 'shop')
+    BoxConsent.create_empty(paths)
+    check = check_plugin_access(paths)
+    assert check.status == 'ok'
+    assert 'waits for plugin optimus-ui to be installed' in check.detail
+    assert 'plugins.allow' in check.detail and 'redeploy shop' in check.detail
+    _show(paths, 'optimus-ui')
+    output = capsys.readouterr().out
+    assert 'waits for plugin optimus-ui to be installed' in output
+    assert 'plugins.allow' in output and 'redeploy shop' in output
+
+
+def test_manage_recommendation_needs_manage_and_keeps_operation_limits_as_information(paths, notes, capsys):
+    from types import SimpleNamespace
+    plugin = SimpleNamespace(registration=lambda: {'grant': {'shop': 'observe'}, 'all': 'operate'},
+                             security_view=True, release=None)
+    lines = _plan({'dashboard': plugin}, {'shop', 'blog'})[2]
+    notes.write_text(yaml.safe_dump({'source_revision': 'absent', 'notices': lines}))
+    BoxConsent.add(paths, '*', 'dashboard', 'observe', 'operator')
+    assert 'future projects are not auto-covered' in check_plugin_access(paths).detail
+    BoxConsent.add(paths, '*', 'dashboard', 'manage', 'operator')
+    assert 'future projects are not auto-covered' not in check_plugin_access(paths).detail
+    assert 'security_view for dashboard not migrated' in check_plugin_access(paths).detail
+    RootFlags.set_security(paths, 'dashboard', True)
+    for project in ('shop', 'blog'):
+        for read in ('project.logs', 'security.project'):
+            RootFlags.grant_sensitive(paths, project, 'dashboard', read)
+    check = check_plugin_access(paths)
+    assert check.status == 'ok'
+    assert 'security_view for dashboard not migrated' not in check.detail
+    assert 'legacy operate no longer enables' in check.detail
+    _show(paths, 'dashboard')
+    output = capsys.readouterr().out
+    assert 'WARNING:' not in output
+    assert 'legacy operate no longer enables' in output
+
+
+def test_unavailable_flags_do_not_hide_sensitive_recommendation(paths, notes):
+    (paths.config / 'plugin-root-flags.yml').write_text('version: broken\n')
+    check = check_plugin_access(paths)
+    assert check.status == 'error'
+    assert 'legacy access narrowed' in check.detail

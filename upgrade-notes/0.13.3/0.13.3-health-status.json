@@ -1,0 +1,12 @@
+{
+  "id": "0.13.3-health-status",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Health reports startup and private plugin state accurately",
+  "change": "Deploy-side health reports the visible plugin runner unit state and marks root-only queue inspection as skipped, with the root health command. A failed private app worker socket is now an app-admin error even without a UI. Source plugins with no admission record matching their installed image warn immediately and name plugin heal. A missing gate container is reported as starting during the first 60 seconds after boot; after that it is an error. Other gate failures remain errors during startup.",
+  "verify": "Run health as deploy and root. The deploy report explains any skipped private runner inspection. The app-admin row includes boxmunge-apid-worker.socket. Gate startup stops being informational after 60 seconds from boot.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}
