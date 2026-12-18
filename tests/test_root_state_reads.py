@@ -41,7 +41,7 @@ from boxmunge import (
 from boxmunge import ui_config
 from boxmunge import plugin_host, app_keys
 from boxmunge.api import job_writer, ui_digest, root_state, wall_sessions
-from boxmunge import plugin_wall
+from boxmunge.api import plugin_wall
 from boxmunge.api.job_events import EventLog
 from boxmunge.api.job_retention import JOB_RETAIN_COUNT, prune
 from boxmunge.api.jobs import JobStore

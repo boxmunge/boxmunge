@@ -98,7 +98,13 @@ class RootRequests:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid operator request fields.")
         if isinstance(doc['operation'], str) and doc['operation'].startswith('walls.'):
             from boxmunge.api.wall_operator import call
-            return call(self.invoker.paths, doc['operation'], doc['value'])
+            from boxmunge.api.webauthn import VerificationError
+            try:
+                return call(self.invoker.paths, doc['operation'], doc['value'])
+            except VerificationError as exc:
+                raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
+            except ValueError as exc:
+                raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
         if doc["operation"] == "app.health":
             from boxmunge.app_health import listener
             from boxmunge.app_bridge import definition

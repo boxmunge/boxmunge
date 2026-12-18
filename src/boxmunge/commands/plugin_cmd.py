@@ -63,7 +63,7 @@ def run(args, paths):
         name, state = parsed.positional
         if state not in ('on', 'off'):
             usage_error('plugin', 'Choose on or off for status screen support.')
-        from boxmunge import plugin_wall
+        from boxmunge.api import plugin_wall
         plugin_wall.set_support(paths, name, state == 'on')
         print(f'Status screens for {name}: {state}.')
         return

@@ -45,7 +45,8 @@ and a read-only root filesystem, and asks Caddy to validate generated routing ru
 not prove the separate app socket mapping required before enabling the app relay.
 
 Forward-auth has its own listener on port 8001; static pages and body requests use port 8000.
-Each traffic class may use eight of the shared apid socket's sixteen slots. Only top-level
+Owner and screen checks each have four reserved apid slots; ceremonies have eight,
+within the shared socket's sixteen-slot limit. Only top-level
 page navigation redirects to login and sets the five-minute nonce cookie; an older browser
 without Fetch Metadata headers also qualifies when it accepts text/html. Requests with
 Sec-Purpose (including prefetch or prerender) always receive 401 while signed out. Other
@@ -54,6 +55,10 @@ the resolved client IP, including on boxes that trust a CDN's forwarding header.
 Login codes require the initiating browser's HttpOnly nonce cookie. Gate pages send COOP and
 approval results appear only on the plugin's existing SSE stream, with a GET for reconnect
 catch-up. The operator can inspect or revoke browser sessions over SSH with `ui sessions`.
+Plain-text refusals use `text/plain; charset=utf-8`; JSON errors retain their JSON
+content type and status-screen pages use HTML. Reopening a used pairing link with
+a still-valid screen cookie navigates to `/wall/` without changing that cookie.
+Without a valid screen cookie, the page asks the owner for a new pairing link.
 
 
 For local browser automation, use the separate [loopback dev gate and signed local apps](../docs/plugins/DEV_TESTING.md). It is excluded from the production gate image and always displays TEST MODE.
@@ -76,7 +81,7 @@ Missing appearance fields and a missing or duplicated template marker return HTT
 with a message naming the broken contract or marker.
 Successful reads are cached for five seconds, with one in-flight refresh shared by
 concurrent page loads. A refresh uses at most one ceremony slot, preserving the other
-seven and the existing eight forward-auth slots. Failed refreshes, including unreadable
+seven and the separate owner/screen check allocations. Failed refreshes, including unreadable
 state, are not cached: the next load retries apid, and defaults apply only to the
 responses receiving that specific state error.
 Each follower waits at most one second for an in-flight refresh (less than the leader's

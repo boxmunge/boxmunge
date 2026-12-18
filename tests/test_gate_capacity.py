@@ -51,7 +51,8 @@ def test_body_deadline_and_independent_forward_auth_listener():
 @pytest.mark.parametrize("held", ["login.start", "session.check"])
 def test_apid_capacity_is_reserved_between_forward_auth_and_ceremonies(held, monkeypatch):
     monkeypatch.setattr("gate.app.APID_SLOT_WAIT", .1)
-    entered, release = threading.Barrier(9), threading.Event()
+    count = 8 if held == 'login.start' else 4
+    entered, release = threading.Barrier(count+1), threading.Event()
     def apid(operation, params):
         if operation == held:
             entered.wait(timeout=5)
@@ -60,7 +61,7 @@ def test_apid_capacity_is_reserved_between_forward_auth_and_ceremonies(held, mon
     gate = Gate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}},
                 apid, KEY, TOKEN)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        requests = [pool.submit(gate._apid, held, {}) for _ in range(8)]
+        requests = [pool.submit(gate._apid, held, {}) for _ in range(count)]
         try:
             entered.wait(timeout=5)
             with pytest.raises(UpstreamBusy, match="capacity"):
@@ -76,7 +77,7 @@ def test_apid_capacity_is_reserved_between_forward_auth_and_ceremonies(held, mon
         for request in requests:
             request.result(timeout=5)
     # Every exit path returns its allocation.
-    assert gate.auth_slots._value == 8 and gate.ceremony_slots._value == 8
+    assert gate.auth_slots._value == 4 and gate.ceremony_slots._value == 8
 
 
 def test_anonymous_page_burst_shares_one_refresh_and_leaves_ceremonies_available():
@@ -106,7 +107,7 @@ def test_anonymous_page_burst_shares_one_refresh_and_leaves_ceremonies_available
             release.set()
         assert all(request.result(timeout=10)[0] == 200 for request in requests)
     assert calls == ['appearance.get']
-    assert gate.auth_slots._value == 8 and gate.ceremony_slots._value == 8
+    assert gate.auth_slots._value == 4 and gate.ceremony_slots._value == 8
 
 
 def test_cached_appearance_has_a_short_ttl_and_leaves_the_last_ceremony_slot_free(monkeypatch):
@@ -217,7 +218,7 @@ def test_an_immediate_retry_during_failure_publication_starts_a_new_refresh(monk
     assert calls == ['appearance.get'] * 2
 
 
-@pytest.mark.parametrize("operation", ["login.start", "session.check"])
+@pytest.mark.parametrize("operation", ["login.start", "session.check", "wall.check"])
 @pytest.mark.parametrize("error", [OSError, ValueError])
 def test_apid_failures_return_upstream_capacity(operation, error):
     def apid(*args):
@@ -226,4 +227,5 @@ def test_apid_failures_return_upstream_capacity(operation, error):
     for _ in range(12):
         with pytest.raises(error, match="injected failure"):
             gate._apid(operation, {})
-    assert gate.auth_slots._value == 8 and gate.ceremony_slots._value == 8
+    assert gate.auth_slots._value == 4 and gate.ceremony_slots._value == 8
+    assert gate.wall_slots._value == 4
