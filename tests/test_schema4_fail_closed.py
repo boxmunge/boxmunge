@@ -53,7 +53,10 @@ def test_stored_manifest_loader_refuses_schema_4(box) -> None:
 
 
 def test_schema_3_still_loads(box) -> None:
-    box.project_manifest(NAME).write_text(yaml.safe_dump({**V4, "schema_version": 3}))
+    v3 = {**V4, "schema_version": 3,
+          "services": {"web": {"port": 3000, "smoke": "x.sh", "routes": [{"path": "/"}]}}}
+    del v3["identity"]
+    box.project_manifest(NAME).write_text(yaml.safe_dump(v3))
     assert load_manifest(box.project_manifest(NAME))["schema_version"] == 3
 
 

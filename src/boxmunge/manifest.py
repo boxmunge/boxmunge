@@ -15,6 +15,7 @@ from boxmunge.manifest_fields import (
     host_problem, port_problem, proxied_hosts_problems,
     retention_problem, route_path_problem, strategy_problem,
 )
+from boxmunge.manifest_future import reserved_problems, stored_problem, unknown_key_warnings
 from boxmunge.migration import MigrationError, migrate_manifest
 from boxmunge.user_entries import (
     USER_ENTRIES, is_user_entry, split_user_entries, user_entry_problems,
@@ -25,6 +26,19 @@ CURRENT_SCHEMA_VERSION = 3
 
 class ManifestError(Exception):
     """Raised when a manifest file cannot be loaded."""
+
+
+class ManifestTooNew(ManifestError):
+    """A stored manifest written for a newer boxmunge: a schema_version above
+    the newest supported, or a key reserved for a later release. Loops over
+    every project skip and name such a project; `reason` says why."""
+
+    ACTION = "upgrade boxmunge or redeploy a compatible manifest"
+
+    def __init__(self, reason: str, path: Path) -> None:
+        self.reason = reason
+        super().__init__(f"Unsupported manifest {path}: {reason}. Upgrade boxmunge to use "
+                         f"this manifest, or redeploy a compatible one.")
 
 
 def load_manifest_as_written(path: Path) -> dict[str, Any]:
@@ -58,7 +72,8 @@ def at_current_schema(manifest: dict[str, Any], path: Path) -> dict[str, Any]:
     A git project's manifest.yml is a link into its checkout, which the
     upgrade never rewrites, so it can stay at an older schema indefinitely.
     A schema_version that is not a supported integer is returned unchanged
-    for validate_manifest to report. An absent one means 1, as documented
+    for validate_manifest to report (load_manifest refuses it first). An
+    absent one means 1, as documented
     and as validate_manifest and migrate_manifest read it: deploy writes the
     bundle's manifest as authored, so an unversioned manifest is normal.
     """
@@ -78,18 +93,17 @@ def load_manifest(path: Path) -> dict[str, Any]:
     """Load a manifest.yml file at the current schema (see at_current_schema).
 
     Raises ManifestError, naming the file, if it doesn't exist, can't be
-    read, parsed or migrated.
+    read, parsed or migrated, or if its schema_version is not a positive
+    integer (it passed validation at deploy, so that is damage). Raises
+    ManifestTooNew for one written for a newer boxmunge (manifest_future).
     """
     written = load_manifest_as_written(path)
-    version = written.get("schema_version", 1)
-    if isinstance(version, int) and not isinstance(version, bool):
-        from boxmunge.plugin_manifest import CURRENT_PLUGIN_SCHEMA_VERSION
-        newest = CURRENT_PLUGIN_SCHEMA_VERSION if "plugin" in written else CURRENT_SCHEMA_VERSION
-        if version > newest:  # a stored manifest from a newer boxmunge must never be half-read
-            raise ManifestError(
-                f"Unsupported schema_version {version} in {path}. This boxmunge "
-                f"supports schema_version up to {newest}. Upgrade boxmunge to use "
-                f"this manifest.")
+    problem = stored_problem(written)
+    if problem is not None:  # a stored manifest from a newer boxmunge must never be half-read
+        kind, detail = problem
+        if kind == "corrupt":
+            raise ManifestError(f"Manifest {path} is damaged: {detail}. Redeploy the project.")
+        raise ManifestTooNew(detail, path)
     return at_current_schema(written, path)
 
 
@@ -143,8 +157,10 @@ def validate_manifest(
     if not isinstance(manifest, dict):
         errors.append("manifest.yml must be a YAML mapping at the top level")
         return errors, warnings
+    errors.extend(reserved_problems(manifest))
+    warnings.extend(unknown_key_warnings(manifest))
     from boxmunge.plugin_manifest import CURRENT_PLUGIN_SCHEMA_VERSION, problems as plugin_problems
-    errors.extend(plugin_problems(manifest))
+    errors.extend(p for p in plugin_problems(manifest) if p not in errors)
     if "plugin" not in manifest:
         from boxmunge.plugin_consent_schema import parse_project_consent
         try:

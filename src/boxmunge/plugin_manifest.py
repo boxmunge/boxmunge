@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_grant_map import request
 from boxmunge.closed_manifest import check_fields
+from boxmunge.manifest_future import RESERVED_ROUTE, RESERVED_TOP_LEVEL, reserved_message
 
 
 CURRENT_PLUGIN_SCHEMA_VERSION = 4
@@ -48,6 +49,9 @@ def validate(block, *, schema_version=3):
                 or PurePosixPath(path) == PurePosixPath(".")):
             raise ValueError("plugin.source.dockerfile must be a relative file path inside the source tree.")
     routes = block["routes"]
+    for key in RESERVED_ROUTE:
+        if isinstance(routes, dict) and key in routes:
+            raise ValueError(reserved_message(key))
     check_fields(routes, "plugin.routes", {"host"})
     validate_project_name(routes["host"])
     return block
@@ -70,6 +74,9 @@ def problems(manifest):
 
 
 def release_manifest(manifest):
+    for key in RESERVED_TOP_LEVEL:
+        if isinstance(manifest, dict) and key in manifest:
+            raise ValueError(reserved_message(key))
     check_fields(manifest, "", {"project", "plugin"}, {"schema_version", "services", "build"})
     if "build" in manifest:
         check_fields(manifest["build"], "build", set(), {"network"})
