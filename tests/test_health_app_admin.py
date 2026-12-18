@@ -40,3 +40,18 @@ def test_probe_includes_worker_socket(monkeypatch):
                             'Id=boxmunge-apid-worker.socket\nActiveState=failed\nResult=resources\n', ''))
     app_admin.unit_state()
     assert 'boxmunge-apid-worker.socket' in calls[0]
+
+
+def test_inactive_worker_socket_with_app_keys_warns_with_start_command(paths):
+    (paths.config / 'app-keys').mkdir(parents=True)
+    (paths.config / 'app-keys' / 'myapp.key').write_text('k')
+    check = check_app_admin(paths, show=lambda: {
+        UNIT: {'ActiveState': 'active'}, 'boxmunge-apid-worker.socket': {'ActiveState': 'inactive'}})
+    assert check.status == 'warn'
+    assert 'sudo systemctl start boxmunge-apid-worker.socket' in check.detail
+
+
+def test_inactive_worker_socket_without_app_keys_is_ok(paths):
+    check = check_app_admin(paths, show=lambda: {
+        UNIT: {'ActiveState': 'active'}, 'boxmunge-apid-worker.socket': {'ActiveState': 'inactive'}})
+    assert check.status == 'ok'

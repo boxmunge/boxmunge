@@ -181,7 +181,8 @@ def test_source_identity_refusals_include_root_command(runner, source_build, tre
 
     assert result['status'] == 'refused' and why in result['reason']
     assert result['reason'].endswith(
-        '. Root command: sudo boxmunge-server plugin install --source bundle.tar.gz --host ui.example.com')
+        f'. Root command: sudo boxmunge-server plugin install --source {bundle} --host ui.example.com')
+    assert '..' not in result['reason']
     assert result['reason'].count('Root command:') == 1
     assert 'fix the source and retry' not in result['reason']
     assert run.spool.result(REQUEST['id']) == result

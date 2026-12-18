@@ -82,7 +82,8 @@ def plugin_install_command(entry, name, request=None):
     release = (entry or {}).get('release', {})
     if release.get('kind') != 'source':
         return f'sudo boxmunge-server plugin remove {name}; then sudo boxmunge-server plugin install --source <source>'
-    source = release['source'] if len(release['commit_or_sha256']) == 40 else release.get('selector', {}).get('bundle', release['source'])
+    source = release['source'] if len(release['commit_or_sha256']) == 40 else (request or {}).get(
+        'bundle', release.get('selector', {}).get('bundle', release['source']))
     args = ['sudo', 'boxmunge-server', 'plugin', 'install', '--source', source]
     if len(release['commit_or_sha256']) == 40:
         args += ['--path', release['path']]

@@ -11,6 +11,11 @@ FIX = f'sudo systemctl reset-failed {UNIT} && sudo boxmunge-server ui app-keys h
 SOCKET_FIX = f'sudo systemctl reset-failed {SOCKET} && sudo systemctl start {SOCKET}'
 
 
+def has_app_keys(paths):
+    keys = paths.config / 'app-keys'
+    return keys.is_dir() and any(keys.iterdir())
+
+
 def unit_state():
     try:
         done = subprocess.run(['systemctl', 'show', UNIT, SOCKET, '-p', 'Id', '-p', 'ActiveState', '-p', 'Result'],
@@ -40,5 +45,8 @@ def check_app_admin(paths, *, show=unit_state):
     if failures:
         return HealthCheck('app-admin', 'error',
                            '; '.join(failures))
+    if socket.get('ActiveState') == 'inactive' and has_app_keys(paths):
+        return HealthCheck('app-admin', 'warn', f'{SOCKET} is inactive but app keys are provisioned; app job workers '
+                           f'cannot use the signing socket. Remedy: sudo systemctl start {SOCKET}')
     return HealthCheck('app-admin', 'ok', f'{UNIT} is {state.get("ActiveState", "not installed")}; '
                        f'{SOCKET} is {socket.get("ActiveState", "not installed")}')
