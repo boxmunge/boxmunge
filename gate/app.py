@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from gate.client import AppearanceUnreadable
+from gate.client import APID_TIMEOUT, AppearanceUnreadable
 from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, WALL_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
                            cookie, proof, read_cookie)
 
@@ -35,11 +35,22 @@ DEFAULT_APPEARANCE = {"theme": "graphite", "mode": "dark"}
 # ceremonies get 8, so no class can use another's reserved capacity.
 # Raising these would need apid's bound and its TasksMax raised in step.
 APID_SLOTS = 8
-# A page load fans out (the dashboard starter: 16 assets, one session.check
-# each). Overflow queues for a free slot instead of failing: a check takes
-# milliseconds, so the queue drains in well under this wait. Only a stalled
-# apid or a flood runs the wait out, and then the browser gets a 503.
+# A page load fans out (the dashboard starter: ~30 assets, one forward-auth
+# each, all on one cookie). Concurrent checks of one cookie share a single
+# apid call (SingleFlight below), so a burst costs one slot, not thirty:
+# apid serialises every check on its session-store lock, so queueing them
+# here only stacked lock turns until the slot wait below ran out (503s on an
+# owner's first load). Other overflow still queues for a free slot; only a
+# stalled apid or a flood of distinct cookies runs this wait out.
 APID_SLOT_WAIT = 3.0
+# A request sharing another's check waits as long as that check can take (slot
+# wait plus the apid socket timeout), so it never fails where the shared call
+# would have succeeded; this stays under the 15 s request watchdog.
+SHARED_CHECK_WAIT = APID_SLOT_WAIT + APID_TIMEOUT
+# A forward-auth 503 reaches the browser as the asset's response, so it says
+# what happened in plain words.
+BUSY_TEXT = (b"This box is busy checking sign-ins right now. Nothing changed; "
+             b"reload the page in a few seconds.")
 # Accepted connections per listener. Each in-flight request is one handler
 # thread (deadlines share one reaper thread), so both listeners plus the main,
 # forward and reaper threads fit the container's pids_limit of 64 with room:
@@ -103,6 +114,47 @@ class GateContractError(RuntimeError):
     """A server-owned response or template is broken, not the browser request."""
 
 
+class SingleFlight:
+    """Concurrent identical sign-in checks share one apid call. Nothing
+    outlives the call: the key is dropped before the answer is handed out, so
+    the next request asks apid again. A revoke is seen by the next request
+    that starts after it, as without sharing, and failures are never kept:
+    every waiter gets the error the calling request got."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._calls = {}
+
+    def run(self, key, call):
+        with self._lock:
+            pending = self._calls.get(key)
+            leader = pending is None
+            if leader:
+                pending = self._calls[key] = Future()
+        if not leader:
+            try:
+                return pending.result(timeout=SHARED_CHECK_WAIT)
+            except TimeoutError:
+                if pending.done():
+                    # The call itself may have failed with a socket
+                    # TimeoutError; hand that error on, not a wait limit.
+                    return pending.result()
+                raise UpstreamBusy("Gate request capacity is busy. Retry shortly.") from None
+        try:
+            result = call()
+        except BaseException as exc:
+            self._drop(key)
+            pending.set_exception(exc)
+            raise
+        self._drop(key)
+        pending.set_result(result)
+        return result
+
+    def _drop(self, key):
+        with self._lock:
+            del self._calls[key]  # only the leader drops its own key
+
+
 class Gate:
     def __init__(self, config, apid, proof_key, proxy_token):
         self.auth_host, self.hosts = config["auth_host"], config["hosts"]
@@ -113,6 +165,7 @@ class Gate:
         self.auth_slots = threading.BoundedSemaphore(APID_SLOTS // 2)
         self.wall_slots = threading.BoundedSemaphore(APID_SLOTS // 2)
         self.ceremony_slots = threading.BoundedSemaphore(APID_SLOTS)
+        self._checks = SingleFlight()
         self._appearance_lock = threading.Lock()
         self._appearance_value, self._appearance_until = None, 0.0
         self._appearance_pending = None
@@ -129,6 +182,12 @@ class Gate:
             return self.apid(operation, params)
         finally:
             slots.release()
+
+    def check(self, operation, host, secret):
+        """An owner (session.check) or screen (wall.check) check, shared by
+        every concurrent request carrying the same cookie for the same host."""
+        key = (operation, host, hashlib.sha256(secret.encode()).digest())
+        return self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret}))
 
     def appearance(self):
         try:
@@ -264,6 +323,39 @@ class Gate:
             return self.login_redirect(host)
         return 401, {}, b"Signed out. Open the dashboard to sign in again."
 
+    def forward_auth(self, host, headers):
+        # Caddy supplies the original method. A sibling project's page
+        # cannot mint proofs through hidden requests carrying UI cookies.
+        original = headers.get("X-Forwarded-Method", "GET")
+        origin = headers.get("Origin")
+        site = headers.get("Sec-Fetch-Site")
+        mode = headers.get("Sec-Fetch-Mode")
+        if ((origin is not None and origin != "https://" + host)
+                or (original not in ("GET", "HEAD") and origin != "https://" + host)
+                or (site not in (None, "same-origin") and mode != "navigate")):
+            return 403, {}, b"Cross-origin UI request refused. Open the dashboard directly and try again."
+        session = read_cookie(headers, SESSION_COOKIE)
+        screen = read_cookie(headers, WALL_COOKIE)
+        if len(session) != 43:
+            if screen:
+                from gate.security import wall_forward
+                return wall_forward(self, host, headers, screen)
+            return self.signed_out(host, headers)
+        try:
+            result = self.check("session.check", host, session)
+            if result["plugin"] != self.hosts.get(host):
+                raise ValueError("Plugin host changed. Sign in again.")
+        except OSError:
+            return 503, {}, b"The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH."
+        except UpstreamBusy:
+            raise
+        except ValueError:
+            if screen:
+                from gate.security import wall_forward
+                return wall_forward(self, host, headers, screen)
+            return self.signed_out(host, headers)
+        return 200, {"X-Boxmunge-Session-Proof": proof(self.proof_key, session, result["plugin"])}, b""
+
     def handle(self, method, target, headers, body):
         host = headers.get("Host", "")
         if (not hmac.compare_digest(headers.get("X-Gate-Proxy", ""), self.proxy_token)
@@ -271,37 +363,10 @@ class Gate:
             return 403, {}, b"Gate proxy or host is not trusted. Inspect the Caddy gate configuration."
         path, query = urlsplit(target).path, parse_qs(urlsplit(target).query, max_num_fields=8)
         if method == "GET" and path == "/forward-auth":
-            # Caddy supplies the original method. A sibling project's page
-            # cannot mint proofs through hidden requests carrying UI cookies.
-            original = headers.get("X-Forwarded-Method", "GET")
-            origin = headers.get("Origin")
-            site = headers.get("Sec-Fetch-Site")
-            mode = headers.get("Sec-Fetch-Mode")
-            if ((origin is not None and origin != "https://" + host)
-                    or (original not in ("GET", "HEAD") and origin != "https://" + host)
-                    or (site not in (None, "same-origin") and mode != "navigate")):
-                return 403, {}, b"Cross-origin UI request refused. Open the dashboard directly and try again."
-            session = read_cookie(headers, SESSION_COOKIE)
-            screen = read_cookie(headers, WALL_COOKIE)
-            if len(session) != 43:
-                if screen:
-                    from gate.security import wall_forward
-                    return wall_forward(self, host, headers, screen)
-                return self.signed_out(host, headers)
             try:
-                result = self._apid("session.check", {"host": host, "session": session})
-                if result["plugin"] != self.hosts.get(host):
-                    raise ValueError("Plugin host changed. Sign in again.")
-            except OSError:
-                return 503, {}, b"The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH."
+                return self.forward_auth(host, headers)
             except UpstreamBusy:
-                raise
-            except ValueError:
-                if screen:
-                    from gate.security import wall_forward
-                    return wall_forward(self, host, headers, screen)
-                return self.signed_out(host, headers)
-            return 200, {"X-Boxmunge-Session-Proof": proof(self.proof_key, session, result["plugin"])}, b""
+                return 503, {"Retry-After": "3"}, BUSY_TEXT
         if method in ('GET', 'HEAD') and host in self.hosts:
             from gate.wall_paths import WALL_LEAVE_PATH
             if path == WALL_LEAVE_PATH:
