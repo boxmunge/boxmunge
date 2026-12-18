@@ -6,6 +6,8 @@ import json
 import re
 import socket
 
+APID_TIMEOUT = 5.0
+
 
 class AppearanceUnreadable(OSError):
     """Apid explicitly reports unreadable cosmetic state, not an RPC failure."""
@@ -13,7 +15,7 @@ class AppearanceUnreadable(OSError):
 
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path):
-        super().__init__("apid", timeout=5)
+        super().__init__("apid", timeout=APID_TIMEOUT)
         self.path = path
 
     def connect(self):

@@ -157,7 +157,7 @@ def wall_forward(gate, host, headers, secret):
     except ValueError:
         return wall_ended(heading='This status screen is not valid.')
     try:
-        result = gate._apid('wall.check', {'host': host, 'session': secret})
+        result = gate.check('wall.check', host, secret)
     except OSError:
         return 503, {}, WALL_UNAVAILABLE
     except ValueError as exc:
