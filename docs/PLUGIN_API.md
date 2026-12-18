@@ -1170,6 +1170,32 @@ the next request. A line over 256 KiB asks the operator to inspect it over SSH.
 The preview adapters expose `/api/session` and
 `/api/security/{sessions,passkeys,signins,audit}` at the plugin's own host.
 
+Status screens use three inline, high-risk UI-role actions, each requiring a
+fresh, single-use passkey approval through the normal approval flow. They do
+not require the root security flag. The caller must also be allowed to read the
+bound project with `project.get`.
+
+- `walls.create` takes `{layout, label, project?, days?}`. Labels have 1–40
+  printable characters without control or bidi characters; `days` is 7, 30 or
+  90 (default 30). The host comes from the caller's active registration.
+  It returns `{id, url}`: a single-use pairing link valid for ten minutes.
+  First creation turns on status screens unless root explicitly denied them.
+- `walls.extend` takes `{id, days?}` and returns `{}`. It sets expiry to now
+  plus the chosen 7, 30 or 90 days, without changing the browser cookie.
+  Ended or expired status screens cannot be extended.
+- `walls.end` takes `{id}` and returns `{}`. Use a listing's 64-character hex
+  id for one status screen, or `"all"` for all on the caller's host. This leaves
+  owner sessions and status screen support enabled.
+
+Status screens appear with `kind: "wall"` in the passkey-gated Sessions view.
+Extend and End refuse ids belonging to another plugin host, both when approval
+is requested and when the approved action executes. Root's
+`sudo boxmunge-server plugin wall <plugin> off` denies future creation and ends
+existing status screens; only root's corresponding `on` clears that denial.
+`ui teardown` deletes ui-state, including root's status screen denials.
+Screen cookies last 400 days and renew on valid responses when fewer than
+30 days remain; the record's expiry, idle limit and revocation still govern.
+
 `sessions.end` takes `{id}` (a 64-character lowercase hex session hash) from the
 session listing and is always a high-risk job requiring the root security flag
 and a fresh passkey approval, independently of project consent. Use the normal

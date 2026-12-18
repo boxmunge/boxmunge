@@ -9,8 +9,9 @@ from boxmunge.api import root_state
 from boxmunge.api.webauthn import VerificationError
 from boxmunge.plugin_policy import SECURITY_OPERATIONS, SENSITIVE_READS
 
+WALL_OPERATIONS = frozenset({'walls.create', 'walls.extend', 'walls.end'})
 SECURITY_READS = (SECURITY_OPERATIONS - {'sessions.end'}) | SENSITIVE_READS
-INLINE_CEREMONIES = SECURITY_READS | {'appearance.set', 'project.health'}
+INLINE_CEREMONIES = SECURITY_READS | WALL_OPERATIONS | {'appearance.set', 'project.health'}
 
 
 SECURITY_VIEWS = frozenset({'sessions', 'passkeys', 'audit', 'signins'})
@@ -30,7 +31,9 @@ def plan(name, params):
 
 def consume(auth, principal, name, params, approval):
     if not isinstance(approval, dict) or set(approval) != {'approval_id'}:
-        raise ActionError(ErrorCode.APPROVAL_REQUIRED, f'{name} needs a fresh passkey for every use. Confirm it in the UI.')
+        raise ActionError(ErrorCode.APPROVAL_REQUIRED,
+                          ('Status screen changes need' if name in WALL_OPERATIONS else name+' needs') +
+                          ' a fresh passkey for every use. Confirm it in the UI.')
     try:
         record = auth.ceremonies.approved(approval['approval_id'], principal, name, params)
         with root_state.lock(auth.ceremonies.lock):

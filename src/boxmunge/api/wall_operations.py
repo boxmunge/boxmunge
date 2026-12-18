@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Status screen operations bind the caller's host and live project permission."""
+from urllib.parse import urlencode
+
+from boxmunge import plugin_wall
+from boxmunge.api import root_state
+from boxmunge.api.plugin_permissions import permits, enforce
+from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.wall_sessions import WallSessions, values, lifetime
+from boxmunge.api.webauthn import VerificationError
+
+
+def canonical_params(name, params, paths, grant):
+    """Only server facts extend the public parameters stored in an approval."""
+    walls = WallSessions.live(paths)
+    with walls.locked():
+        return _canonical_params(name, params, paths, grant, walls)
+
+
+def _canonical_params(name, params, paths, grant, walls):
+    support = plugin_wall.require(paths, grant.name)
+    if name == 'walls.create':
+        layout, project, label, days = params['layout'], params.get('project'), params['label'], params.get('days', 30)
+        values(layout, project, label, days)
+        result = {'layout': layout, 'project': project, 'label': label, 'days': days,
+                  'host': grant.host, 'plugin': grant.name, 'turn_on': support is None}
+    else:
+        # Already under the store lock: avoid taking a second flock.
+        record = walls._prune(walls._read())['walls'].get(params['id']) if params['id'] != 'all' else None
+        if params['id'] != 'all' and record is None:
+            raise VerificationError('This status screen has ended. Create a new one.')
+        if record is not None and record['host'] != grant.host:
+            raise VerificationError('This status screen belongs to another dashboard host.')
+        project = record['project'] if record else None
+        result = {'id': params['id'], 'host': grant.host, 'plugin': grant.name, 'project': project}
+        if record is not None:
+            result.update(label=record['label'], layout=record['layout'])
+        if name == 'walls.extend':
+            lifetime(params.get('days', 30))
+            result['days'] = params.get('days', 30)
+    if not permits(paths, grant, 'project.get', project):
+        raise ActionError(ErrorCode.FORBIDDEN, 'This plugin cannot read the status screen project. Inspect plugin access.')
+    if project is None:
+        result.pop('project', None)
+    return result
+
+
+def execute(name, params, ctx):
+    from boxmunge.api.plugin_grants import PluginGrants
+    walls = WallSessions.live(ctx.paths, actor=ctx.principal.id)
+    try:
+        with walls.locked():
+            # Removal publishes phase=removing before waiting for this lock.
+            grant = PluginGrants(ctx.paths, owner=root_state.OWNER).get(ctx.principal.name)
+            enforce(ctx.paths, grant, name, params)
+            bound = _canonical_params(name, params, ctx.paths, grant, walls)
+            if not ctx.approving_credential:
+                raise ActionError(ErrorCode.APPROVAL_REQUIRED, 'Status screen changes need a fresh passkey approval.')
+            from boxmunge.api.security_ceremony import plan
+            if ctx.plan != plan(name, bound):
+                raise ActionError(ErrorCode.STALE_APPROVAL,
+                                  'The status screen host or support state changed. Request a fresh approval.')
+            if name == 'walls.create':
+                plugin_wall.enable_for_create(ctx.paths, grant.name)
+                result = walls._create(ctx.approving_credential, grant.host, bound['layout'], bound.get('project'),
+                                       bound['label'], bound['days'], plugin=grant.name)
+                return {'id': result['id'], 'url': 'https://'+grant.host+'/__boxmunge/wall?'+urlencode({'code': result['code']})}
+            if name == 'walls.extend':
+                walls._extend(bound['id'], bound['days'], host=grant.host, credential=ctx.approving_credential)
+            else:
+                walls._revoke(bound['id'], host=grant.host, reason='dashboard')
+            return {}
+    except VerificationError as exc:
+        raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc

@@ -79,3 +79,6 @@ class Operator:
 
     def revoke_session(self, identifier):
         return self.client.call("operator", {"operation": "sessions.revoke", "value": identifier})
+
+    def walls(self, operation, value=""):
+        return self.client.call("operator", {"operation": "walls."+operation, "value": value})

@@ -46,9 +46,16 @@ class Apid:
             raw = response.read(131073)
             if len(raw) > 131072:
                 raise ValueError("Apid response is too large. Inspect the apid log over SSH.")
-            doc = json.loads(raw)
+            try:
+                doc = json.loads(raw)
+            except (ValueError, UnicodeError) as exc:
+                raise OSError("Apid response is not valid JSON. Inspect its service log over SSH.") from exc
+            if not isinstance(doc, dict) or type(doc.get('ok')) is not bool:
+                raise OSError("Apid response has an unexpected shape. Inspect its service log over SSH.")
             if response.status != 200 or not doc.get("ok"):
                 error = doc.get("error", {})
+                if not isinstance(error, dict):
+                    raise OSError("Apid response has an unexpected error. Inspect its service log over SSH.")
                 message = error.get("message", "Apid refused the request. Start again.")
                 if (operation == "appearance.get" and error.get("code") == "failed"
                         and error.get("details") == {"reason": "appearance_unreadable"}):
@@ -56,6 +63,8 @@ class Apid:
                 if error.get("code") in ("approval_invalid", "forbidden", "invalid_params"):
                     raise ValueError(message)
                 raise OSError(message)
+            if 'data' not in doc:
+                raise OSError("Apid response is missing its data. Inspect its service log over SSH.")
             return doc["data"]
         except http.client.HTTPException as exc:
             raise OSError("Cannot read the apid response. Inspect the apid service over SSH.") from exc

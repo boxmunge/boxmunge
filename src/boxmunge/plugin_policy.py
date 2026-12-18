@@ -59,8 +59,8 @@ SECURITY_OPERATIONS = frozenset({
 # chooses to expose: it is custom app data (needs observe consent), not a default read.
 APP_DATA_OPERATIONS = frozenset({"app.catalog", "app.data"})
 
-# Cosmetic writes use registration role and a live session, separately from consent.
-UI_ROLE_OPERATIONS = MappingProxyType({"appearance.set": "ui"})
+# UI-role writes, each passkey-approved; appearance uses a live session.
+UI_ROLE_OPERATIONS = MappingProxyType({"appearance.set": "ui", "walls.create": "ui", "walls.extend": "ui", "walls.end": "ui"})
 
 # Catalogue operations with supervisor_only or without a required project.
 # This set only refuses platform ACTION Needs; reads use DEFAULT_READS.
@@ -73,7 +73,7 @@ BOX_WIDE_ACTIONS = frozenset({
     "sessions.end", "status.get", "supply_chain.accept_drift",
     "supply_chain.skip_cooldown", "supply_chain.summary",
     "supply_chain.trust_host", "supply_chain.untrust_host",
-    "themes.asset", "themes.list",
+    "themes.asset", "themes.list", "walls.create", "walls.extend", "walls.end",
 })
 
 # All listed platform actions need manage consent and the named ceremony.

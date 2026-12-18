@@ -56,6 +56,17 @@ def run(args, paths):
         from boxmunge.commands.plugin_access_cmd import run as access
         access(args[1:], paths)
         return
+    if sub == 'wall':
+        if os.geteuid() != 0:
+            raise PermissionError('Status screen support needs root. Run sudo boxmunge-server plugin wall.')
+        parsed = parse_args('plugin', args[1:], min_positional=2, max_positional=2)
+        name, state = parsed.positional
+        if state not in ('on', 'off'):
+            usage_error('plugin', 'Choose on or off for status screen support.')
+        from boxmunge import plugin_wall
+        plugin_wall.set_support(paths, name, state == 'on')
+        print(f'Status screens for {name}: {state}.')
+        return
     if sub == "grants":
         usage_error("plugin", "plugin grants was removed; use plugin access show or plugin access add.")
     if sub not in {"install", "remove", "heal"}:

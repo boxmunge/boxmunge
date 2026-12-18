@@ -42,7 +42,7 @@ def setup_locked(paths, host):
 
 def run(args, paths):
     if not args:
-        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys, theme, or auth-host.")
+        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys, walls, theme, or auth-host.")
     from boxmunge.api import root_state
     from boxmunge.api.local_rpc import Operator
     remote = os.geteuid() != root_state.OWNER
@@ -67,7 +67,7 @@ def run(args, paths):
         if os.geteuid() != 0:
             raise PermissionError("UI teardown needs sudo boxmunge-server ui teardown.")
         from boxmunge.commands.confirm import confirm
-        print("This stops the gate and API units and removes UI keys, passkeys and sessions. Remove plugins and app keys first.")
+        print("This stops the gate and API units and removes UI keys, passkeys, sessions and status screen support, including root denials. Remove plugins and app keys first.")
         if not parsed.has("--yes") and not confirm("ui teardown"):
             raise SystemExit(1)
         from boxmunge.ui_teardown import teardown
@@ -93,6 +93,9 @@ def run(args, paths):
             from boxmunge.platform_services import restart
             restart(paths)
         print("Auth host changed. Every passkey must be enrolled again with ui enroll.")
+    elif args[:1] == ["walls"]:
+        from boxmunge.commands.ui_walls import run as run_walls
+        run_walls(args[1:], paths)
     elif args[:1] == ["theme"]:
         from boxmunge.commands.ui_theme import run_theme
         run_theme(args[1:], paths)

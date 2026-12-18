@@ -33,6 +33,8 @@ class RootRequests:
                 self.invoker.paths, record, read(self.invoker.paths, record)["plan"], action)
             return {"principal": principal.id,
                     "execution": execution, "evidence": evidence}
+        if isinstance(doc.get('operation'), str) and doc['operation'].startswith('walls.') and peer[1] != 0:
+            raise ActionError(ErrorCode.FORBIDDEN, 'Status screen administration requires root.')
         return self.operator(doc)
 
     def app(self, peer):
@@ -94,6 +96,9 @@ class RootRequests:
         from boxmunge.api.passkeys import PasskeyStore
         if set(doc) != {"operation", "value"} or not isinstance(doc["value"], str) or len(doc["value"]) > 2048:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid operator request fields.")
+        if isinstance(doc['operation'], str) and doc['operation'].startswith('walls.'):
+            from boxmunge.api.wall_operator import call
+            return call(self.invoker.paths, doc['operation'], doc['value'])
         if doc["operation"] == "app.health":
             from boxmunge.app_health import listener
             from boxmunge.app_bridge import definition

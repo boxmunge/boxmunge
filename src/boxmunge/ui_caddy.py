@@ -77,6 +77,10 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
             name = plugins[host]
             validate_project_name(name)
             lines += ["    route {", "        request_header -X-Boxmunge-Session-Proof",
+                "        request_header -X-Boxmunge-Wall",
+                "        request_header -X-Boxmunge-Wall-Cookie",
+                "        request_header -X-Forwarded-Uri",
+                "        request_header -X-Forwarded-Method",
                 "        request_header -X-Gate-Proxy",
                 "        handle /__boxmunge/* {", "            request_body {", "                max_size 16KB", "            }", "            reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 16)
@@ -86,15 +90,18 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
             # access log CrowdSec reads, and every refused one is logged.
             lines += ["            }", "        }", "        handle {", "            route {",
                 "                forward_auth " + GATE_UPSTREAM.replace(":8000", ":8001") + " {", "                    uri /forward-auth",
-                "                    copy_headers X-Boxmunge-Session-Proof"]
+                "                    copy_headers X-Boxmunge-Session-Proof X-Boxmunge-Wall Set-Cookie>X-Boxmunge-Wall-Cookie"]
             lines += _proxy_headers(proxy_token, 20)
             lines += ["                }", "                log_skip",
+                "                @wall_cookie header X-Boxmunge-Wall-Cookie *",
+                "                header @wall_cookie +Set-Cookie {http.request.header.X-Boxmunge-Wall-Cookie}",
                 "                @service_worker header Service-Worker script",
                 '                respond @service_worker "Service workers are unavailable on this dashboard." 403',
                 f"                reverse_proxy {plugin_upstream(name)} {{",
                 "                    flush_interval -1", "                    stream_timeout 0",
                 "                    transport http {", "                        read_timeout 0", "                    }",
                 "                    header_up -Cookie", "                    header_up -Authorization",
+                "                    header_up -X-Boxmunge-Wall-Cookie",
                 "                    header_up -X-Gate-Proxy", "                    header_down -Set-Cookie",
                 "                    header_down -Service-Worker-Allowed", "                }", "            }", "        }", "    }"]
         sites.append("\n".join([*lines, "}", ""]))

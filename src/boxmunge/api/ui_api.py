@@ -29,6 +29,7 @@ class UiService:
     def call(self, name: str, params: dict) -> dict:
         fields = {
             "appearance.get": set(),
+            "wall.exchange": {"host", "code"}, "wall.check": {"host", "session"},
             "login.start": {"host", "nonce_hash", "address"}, "login.complete": {"host", "id", "response", "address", "nonce_hash"},
             "session.exchange": {"host", "code", "nonce_hash"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
@@ -49,7 +50,7 @@ class UiService:
         metadata = {"operation": name, "id": identifier, "host": params.get("host")}
         # Do not log cookies, codes, enrollment tokens, assertions or proofs.
         action = "ui." + name.replace(".", "_")
-        quiet = name in ("session.check", "session.exchange", "appearance.get")
+        quiet = name in ("session.check", "session.exchange", "appearance.get", "wall.check", "wall.exchange")
         if not quiet:
             self.audit.append(audit_record("gate", action, "accepted", params=metadata))
         try:
@@ -62,7 +63,7 @@ class UiService:
             if not quiet:
                 outcome(self.audit, self.auth.paths, "gate", action, "failed", metadata)
             raise
-        if name not in ("session.check", "appearance.get"):
+        if name not in ("session.check", "appearance.get", "wall.check", "wall.exchange"):
             outcome(self.audit, self.auth.paths, "gate", action, "succeeded", metadata)
         return result
 
@@ -70,6 +71,13 @@ class UiService:
         if name == "appearance.get":
             from boxmunge.api.appearance import read
             return read(self.auth.paths)
+        if name in ('wall.check', 'wall.exchange'):
+            from boxmunge.api.wall_sessions import WallSessions
+            walls = WallSessions.live(self.auth.paths, actor="gate")
+            if name == 'wall.exchange':
+                return {'session': walls.exchange(p['code'], p['host'])}
+            record = walls.check(p['session'], p['host'])
+            return {'layout': record['layout'], 'project': record['project'], 'plugin': record['plugin']}
         c = self.ceremonies
         if name == "login.start":
             return c.login(p["host"], nonce_hash=p["nonce_hash"], address=p["address"])

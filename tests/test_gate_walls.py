@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Status screen requests admit only canonical read paths and never mint proofs."""
+from email.message import Message
+
+import pytest
+
+from gate.app import Gate
+from boxmunge.ui_caddy import generate
+
+TOKEN = 'a'*64
+SECRET = 's'*43
+
+
+def setup_gate(response=None):
+    calls = []
+    def apid(operation, params):
+        calls.append(operation)
+        if operation == 'session.check':
+            return {'plugin': 'dashboard'}
+        if isinstance(response, Exception):
+            raise response
+        return response if response is not None else {'layout': 'office', 'project': None, 'plugin': 'dashboard'}
+    return Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, b'g'*32, TOKEN), calls
+
+
+def headers(uri='/wall/', method='GET', owner=False):
+    from gate.security import wall_cookie
+    screen = wall_cookie(b'g'*32, 'ui.example.com', SECRET).split(';', 1)[0]
+    values = Message()
+    for key, value in [('Host', 'ui.example.com'), ('X-Gate-Proxy', TOKEN),
+                       ('Cookie', screen + ('; __Host-boxmunge-session='+SECRET if owner else '')),
+                       ('X-Forwarded-Uri', uri), ('X-Forwarded-Method', method)]:
+        if value is not None:
+            values[key] = value
+    return values
+
+
+@pytest.mark.parametrize('uri', ['/wall/', '/favicon.ico', '/wall/main.js', '/wall/style.css', '/wall/themes.json',
+                                 '/wall/panels/stat.js', '/wall/fonts/geist.woff2', '/wall/icons/box.svg',
+                                 '/wall/tex/noise.svg', '/wall/theme/custom.css', '/wall/theme/fonts/f12.woff2',
+                                 '/wall/theme/tex/t0.webp', '/api/wall/layout', '/api/wall/panel/cpu-1'])
+@pytest.mark.parametrize('method', ['GET', 'HEAD'])
+def test_allowed_paths_no_proof(uri, method):
+    gate, calls = setup_gate()
+    status, result, _ = gate.handle('GET', '/forward-auth', headers(uri, method), b'')
+    assert status == 200
+    assert result == {'X-Boxmunge-Wall': 'office'}
+    assert calls == ['wall.check']
+
+
+@pytest.mark.parametrize('uri', ['/wall/%2ejs', '/wall/Main.js', '//wall/main.js', '/wall/../main.js',
+                                 '/api/wall/panel/cpu?q=x', '/wall/a.js?v=1', '/wall/a;js', '/wall/a\\b.js',
+                                 '/api/actions', '/api/security/sessions', '/api/layouts', '/wall/a.html', '/api/wall/panel/1bad'])
+def test_noncanonical_and_other_routes_refused(uri):
+    gate, _ = setup_gate()
+    assert gate.handle('GET', '/forward-auth', headers(uri), b'')[0] == 403
+
+
+@pytest.mark.parametrize('missing', ['X-Forwarded-Uri', 'X-Forwarded-Method'])
+def test_missing_or_repeated_headers_refused(missing):
+    gate, _ = setup_gate()
+    h = headers()
+    del h[missing]
+    assert gate.handle('GET', '/forward-auth', h, b'')[0] == 403
+    h = headers()
+    h[missing] = h[missing]
+    assert gate.handle('GET', '/forward-auth', h, b'')[0] == 403
+
+
+@pytest.mark.parametrize('method', ['POST', 'PUT', 'DELETE', 'get', ''])
+def test_wrong_methods_refused(method):
+    gate, _ = setup_gate()
+    assert gate.handle('GET', '/forward-auth', headers(method=method), b'')[0] == 403
+
+
+def test_owner_cookie_takes_precedence_and_root_redirects():
+    gate, calls = setup_gate()
+    # Owner POST retains the existing origin requirement.
+    h = headers('/api/actions', 'POST', owner=True)
+    h['Origin'] = 'https://ui.example.com'
+    status, response, _ = gate.handle('GET', '/forward-auth', h, b'')
+    assert status == 200 and 'X-Boxmunge-Session-Proof' in response and 'X-Boxmunge-Wall' not in response
+    assert calls == ['session.check']
+    status, response, _ = gate.handle('GET', '/forward-auth', headers('/'), b'')
+    assert status == 303 and response['Location'] == '/wall/'
+
+
+@pytest.mark.parametrize('response', [None, {}, {'layout': 'bad@project', 'project': None, 'plugin': 'dashboard'},
+                                      {'layout': 'office', 'project': None, 'plugin': 'other'}, OSError('offline')])
+def test_unexpected_apid_fails_closed(response):
+    gate, _ = setup_gate(response={} if response is None else response)
+    assert gate.handle('GET', '/forward-auth', headers(), b'')[0] == 503
+
+
+def test_ended_clears_cookie_without_login_redirect():
+    gate, _ = setup_gate(ValueError('ended'))
+    status, response, body = gate.handle('GET', '/forward-auth', headers(), b'')
+    assert status == 401 and 'Max-Age=0' in response['Set-Cookie']
+    assert b'This status screen was turned off by the owner.' in body and 'Location' not in response
+
+
+def test_exchange_and_owner_refusal():
+    gate, calls = setup_gate({'session': SECRET})
+    status, response, body = gate.handle('GET', '/__boxmunge/wall?code=ABCD-ABCD-ABCD', headers(), b'')
+    assert status == 200 and b'/__boxmunge/wall/session.js' in body
+    assert 'Location' not in response
+    assert '__Host-boxmunge-wall=' in response['Set-Cookie'] and 'Max-Age=34560000' in response['Set-Cookie']
+    status, _, body = gate.handle('GET', '/__boxmunge/wall?code=ABCD-ABCD-ABCD', headers(owner=True), b'')
+    assert status == 403 and b'Sign out first' in body
+    assert calls == ['wall.exchange']
+
+
+def test_caddy_strips_spoofs_before_auth_and_copies_mode():
+    text = generate('auth.example.com', {'ui.example.com': 'dashboard'}, TOKEN, {})
+    for header in ['X-Boxmunge-Wall', 'X-Forwarded-Uri', 'X-Forwarded-Method']:
+        assert text.index('request_header -'+header) < text.index('forward_auth')
+    assert 'copy_headers X-Boxmunge-Session-Proof X-Boxmunge-Wall' in text
+
+
+def test_forwarded_project_binding_is_server_owned():
+    gate, _ = setup_gate({'layout': 'office', 'project': 'shop', 'plugin': 'dashboard'})
+    assert gate.handle('GET', '/forward-auth', headers(), b'')[1] == {'X-Boxmunge-Wall': 'office@shop'}
+
+
+def test_route_table_is_the_gate_and_test_source():
+    from gate.wall_paths import WALL_FILE_TABLE, WALL_PATTERNS, wall_path_allowed
+    examples = [path.replace('{name}', 'custom').replace('{index}', '12').replace('{raster}', 'webp').replace('{panel}', 'cpu-1')
+                for path in WALL_FILE_TABLE]
+    assert len(WALL_PATTERNS) == len(WALL_FILE_TABLE)
+    for pattern, path in zip(WALL_PATTERNS, examples):
+        assert pattern.fullmatch(path)
+    assert all(wall_path_allowed(path) for path in examples)
+    assert all(not wall_path_allowed(path) for path in ['/wall/a.js?', '/wall/a.js#x', '/wall/a b.js', '/wall/café.js'])
+
+
+
+@pytest.mark.parametrize('raw', [b'{', b'[]', b'{"ok":true}', b'{"ok":false,"error":[]}'])
+def test_malformed_apid_wire_response_is_unavailable(monkeypatch, raw):
+    from gate import client
+    class Response:
+        status = 200
+        def read(self, _):
+            return raw
+    class Connection:
+        def __init__(self, _):
+            pass
+        def request(self, *_args, **_kwargs):
+            pass
+        def getresponse(self):
+            return Response()
+        def close(self):
+            pass
+    monkeypatch.setattr(client, 'UnixConnection', Connection)
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}},
+                client.Apid('/unused'), b'g'*32, TOKEN)
+    assert gate.handle('GET', '/forward-auth', headers(), b'')[0] == 503
+
+
+def test_owner_signin_clears_screen_cookie():
+    gate, _ = setup_gate({'session': SECRET})
+    h = headers()
+    del h['Cookie']
+    h['Cookie'] = '__Host-boxmunge-wall='+SECRET+'; __Host-boxmunge-login-nonce='+SECRET
+    status, response, _ = gate.handle('GET', '/__boxmunge/session?code=login', h, b'')
+    assert status == 200
+    assert any(c.startswith('__Host-boxmunge-wall=') and 'Max-Age=0' in c for c in response['Set-Cookie'])
+
+
+def test_leave_screen_mode_and_ended_footer_link():
+    from gate.security import wall_path_allowed, wall_ended
+    gate, calls = setup_gate()
+    uri = '/__boxmunge/wall/leave'
+    assert wall_path_allowed(uri)
+    status, response, body = gate.handle('GET', uri, headers(uri), b'')
+    assert status == 303 and response['Location'] == '/'
+    assert 'Max-Age=0' in response['Set-Cookie'] and not calls
+    assert uri.encode() in wall_ended()[2]
+    assert b'Sign in as the owner on this browser' in wall_ended()[2]
+    status, _, body = gate.handle('GET', '/__boxmunge/wall/session.js', headers(), b'')
+    assert status == 200 and b'location.replace("/wall/")' in body
+
+
+def test_unshipped_screen_assets_are_refused():
+    from gate.security import wall_path_allowed
+    for path in ['/wall/editor.js', '/wall/session.js', '/wall/panels/action.js', '/wall/fonts/unshipped.woff2']:
+        assert not wall_path_allowed(path)
+
+
+def test_screen_cookie_outlives_server_extensions():
+    gate, _ = setup_gate({'session': SECRET})
+    _, response, _ = gate.handle('GET', '/__boxmunge/wall?code=ABCD-ABCD-ABCD', headers(), b'')
+    assert 'Max-Age=34560000' in response['Set-Cookie']
+
+
+def test_invalid_owner_cookie_with_screen_cookie_uses_screen_mode():
+    calls = []
+    def apid(operation, params):
+        calls.append(operation)
+        if operation == 'session.check':
+            raise ValueError('Owner session ended')
+        return {'plugin': 'dashboard', 'layout': 'office', 'project': None}
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, b'g'*32, TOKEN)
+    status, response, _ = gate.handle('GET', '/forward-auth', headers(owner=True), b'')
+    assert status == 200 and response == {'X-Boxmunge-Wall': 'office'}
+    assert calls == ['session.check', 'wall.check']

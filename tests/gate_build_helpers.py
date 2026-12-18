@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-GATE_PY = ("__init__.py", "__main__.py", "app.py", "client.py", "security.py")
+GATE_PY = ("__init__.py", "__main__.py", "app.py", "client.py", "security.py", "wall_paths.py")
 
 
 def gate_image_digest(gate: Path) -> str:
