@@ -3,7 +3,7 @@
 import re
 import time
 
-_LENGTH = re.compile(rb"\r\ncontent-length:[ \t]*(\d+)", re.I)
+_LENGTH = re.compile(rb"\r\ncontent-length:[ \t]*(\d{1,9})(?!\d)", re.I)
 
 
 def drain_request(request):

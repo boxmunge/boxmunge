@@ -99,3 +99,11 @@ def test_a_complete_request_is_not_waited_on_again(module):
     drain(post)
     assert not any(post.chunks)                       # the announced body was read
     assert [e for e in post.events if e[0] == 'recv'] == [('recv', 4096)] * 2
+
+
+@pytest.mark.parametrize('module', ['boxmunge.api.http_refusal', 'plugins.http_refusal'])
+def test_an_absurd_content_length_does_not_raise(module):
+    drain = importlib.import_module(module).drain_request
+    request = Request([b'POST /x HTTP/1.1\r\nContent-Length: ' + b'9' * 5000 + b'\r\n\r\n'])
+    drain(request)                                   # no ValueError escapes the accept loop
+    assert request.chunks == []
