@@ -3215,11 +3215,16 @@ those checks and writes what they found to `state/root-health.json` (root's, mod
 deploy): each check's name, status and one-line detail, and the time. The deploy shell's `health`
 (and `doctor`) runs its own checks live and, for each root check it could not make, or that root
 found worse, shows root's result with its age, for example `(root's check, 3 min ago)`. Before
-writing, root scrubs every detail of secret-shaped text and of this box's secret values (host
-`secrets.env`, credentials in `boxmunge.yml`), so the record never holds a secret. The deploy
-shell can delete or rename the file but cannot write one root's way, so `health` trusts only a
-file owned by root that group and other cannot write. When the record is missing, untrusted or
-older than 15 minutes, `health` shows one warning, `root-health-record`, saying so (a record that
+writing, root scrubs every detail of secret-shaped text (private keys, tokens, JWTs, a URL's
+`user:password@`, `name = value` pairs under credential-like names) and of this box's secret
+values in plain, URL-encoded and shell-quoted form (host `secrets.env`, `rclone.conf`,
+credentials in `boxmunge.yml`), so the record never holds a secret; if one of those files cannot
+be read or parsed, no record is written. The deploy shell can delete or rename the file but
+cannot write one root's way, so `health` trusts only a file owned by root that group and other
+cannot write, with well-formed entries, dated no more than a minute ahead. One limit remains:
+deploy can rename the current file aside and back, so `health` may show root's results from up
+to 15 minutes ago; the age beside each result says how old they are. When the record is missing,
+untrusted or older than 15 minutes, `health` shows one warning, `root-health-record`, saying so (a record that
 old means the root health timer is not running, or its write fails; the operational log's
 `check-all` entries say which) and shows the root checks as `SKIP`, never old results.
 `sudo boxmunge-server health` still runs every check live as root.

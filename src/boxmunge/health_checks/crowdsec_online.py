@@ -46,7 +46,8 @@ def _unit_problem(run=_run) -> str | None:
     if props.get("SubState") == "auto-restart":
         return ("crowdsec.service crashed and is waiting to be started again; after "
                 f"{props.get('NRestarts') or '?'} automatic restart(s) systemd waits longer each "
-                f"time, up to 1 hour, and never stops trying. {_WHY}; {_START}")
+                f"time, up to 1 hour, and never stops trying, so it runs again by itself once "
+                f"the cause is gone; nothing needs restarting. {_WHY}")
     return None
 
 

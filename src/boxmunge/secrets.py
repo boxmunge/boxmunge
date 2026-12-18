@@ -286,6 +286,20 @@ def list_keys(secrets: SecretsFile) -> list[str]:
     return sorted(_parse(secrets.path))
 
 
+def values(secrets: SecretsFile) -> list[str]:
+    """Every value in the file, for scrubbing (root_health_scrub): each as
+    Compose reads it, and a legacy line's as written, with any surrounding
+    quotes removed and without an inline ` #` comment. Raises SecretsFileError."""
+    out: list[str] = []
+    for entry in _parse(secrets.path).values():
+        if entry.value is not None:
+            out.append(entry.value)
+            continue
+        raw = entry.line.partition("=")[2].strip()
+        out += [raw, raw.strip("'\""), raw.split(" #", 1)[0].strip().strip("'\"")]
+    return out
+
+
 def inventory(secrets: SecretsFile) -> Inventory:
     return _inventory(_parse(secrets.path))
 

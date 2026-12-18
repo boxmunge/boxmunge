@@ -14,35 +14,36 @@ are closed to it, and opening one would take a sudo rule. deploy can write
 state/, so it could remove or rename the file, but not make one: the
 reader trusts only a regular, singly linked file owned by root that group
 and other cannot write. A file removed, or an old copy renamed back, shows
-as a missing or stale record (one WARN), never as current data.
+as a missing or stale record (one WARN), never as current data. What it
+cannot stop: deploy renaming the current file aside and back within the
+15 minutes a record stays fresh shows root's results from up to 15 minutes
+ago. A boot id or counter would not help, since deploy could replay any
+second file the same way; the age shown says how old the results are.
 
 What: per check its name, status and detail (one line: the reason and its
 remedy, as health prints them), and when root wrote it. Every detail is
-scrubbed first (scrub): secret-shaped text and this box's own secret
-values (host secrets.env, credential keys in boxmunge.yml) never reach the
-file, whichever check read them.
+scrubbed first (root_health_scrub): secret-shaped text and this box's own
+secret values (host secrets.env, rclone.conf, credential keys in
+boxmunge.yml) never reach the file, whichever check read them.
 """
 from __future__ import annotations
 
 import json
 import os
-import re
 import stat
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
-
-import yaml
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import open_regular_nofollow, read_bytes_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.paths import BoxPaths
+from boxmunge.root_health_scrub import scrub, secret_values
 
 VERSION = 1
 NAME = "root-health-record"
 STALE_AFTER = timedelta(minutes=15)
-MAX_DETAIL = 600
+FUTURE_SLACK = timedelta(minutes=1)
 TRUSTED_UID = 0   # tests point it at their own uid
 _READ_LIMIT = 256 * 1024
 
@@ -58,19 +59,6 @@ ROOT_CHECKS = frozenset({
 })
 
 _SEVERITY = {"skip": -1, "ok": 0, "warn": 1, "error": 2}
-_REDACTED = "[redacted]"
-_SECRET_SHAPES = (
-    re.compile(r"AGE-SECRET-KEY-[0-9A-Za-z]+"),
-    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
-               re.S),
-    re.compile(r"(?i)\bbearer\s+[^\s'\",;]{6,}"),
-    re.compile(r"(?i)\b(token|secret|password|passwd|passphrase|app_token|user_key)"
-               r"\s*[=:]\s*['\"]?[^\s'\",;]{6,}"),
-)
-# Every value under such a key, at any depth (webhooks: their URLs are secrets too).
-_CREDENTIAL_KEY = re.compile(
-    r"(?i)(token|secret|password|passwd|passphrase|credential|webhook|_key$|^key$)")
-_MIN_VALUE = 6   # shorter values are too common to scrub without mangling the text
 
 
 class RecordUnusable(Exception):
@@ -89,66 +77,23 @@ def write_record(paths: BoxPaths, checks: list[HealthCheck], *,
                  now: datetime | None = None) -> None:
     """Write root's record of `checks`, scrubbed. Raises when a secret source
     cannot be read: a record that might leak one is never written."""
-    secrets = _secret_values(paths)
+    secrets = secret_values(paths)
     doc = {
         "version": VERSION,
         "written_at": (now or datetime.now(timezone.utc)).isoformat(),
         "checks": [{"name": c.name, "status": c.status, "detail": scrub(c.detail, secrets)}
                    for c in checks if c.name in ROOT_CHECKS],
     }
-    group = os.stat(paths.state).st_gid   # state/ is deploy's
+    group = os.lstat(paths.state).st_gid   # state/ is deploy's; atomic_write refuses a link
     atomic_write_bytes(paths.root_health, (json.dumps(doc, indent=1) + "\n").encode(),
                        mode=0o640, owner=(os.geteuid(), group))
 
 
-def scrub(detail: str, secrets: frozenset[str]) -> str:
-    """`detail` as one line of at most MAX_DETAIL characters, with every
-    secret-shaped run and every value in `secrets` replaced."""
-    for value in sorted(secrets, key=len, reverse=True):
-        detail = detail.replace(value, _REDACTED)
-    for shape in _SECRET_SHAPES:
-        detail = shape.sub(_REDACTED, detail)
-    detail = " ".join(detail.split())
-    return detail if len(detail) <= MAX_DETAIL else detail[:MAX_DETAIL - 1] + "…"
-
-
-def _secret_values(paths: BoxPaths) -> frozenset[str]:
-    """Values in host secrets.env and under credential-named keys of
-    boxmunge.yml. A missing file holds none; one that cannot be read or
-    parsed raises."""
-    found: set[str] = set()
-    try:
-        text = read_bytes_nofollow(paths.host_secrets).decode("utf-8")
-    except FileNotFoundError:
-        text = ""
-    for line in text.split("\n"):
-        key, sep, raw = line.partition("=")
-        if sep and not key.lstrip().startswith("#"):
-            found.add(raw.strip())
-            found.add(raw.strip().strip("'\""))
-    try:
-        config = yaml.safe_load(read_bytes_nofollow(paths.config_file).decode("utf-8"))
-    except FileNotFoundError:
-        config = None
-    _credentials(config, found, credential=False)
-    return frozenset(v for v in found if len(v) >= _MIN_VALUE)
-
-
-def _credentials(node: Any, found: set[str], *, credential: bool) -> None:
-    if isinstance(node, dict):
-        for key, value in node.items():
-            _credentials(value, found,
-                         credential=credential or bool(_CREDENTIAL_KEY.search(str(key))))
-    elif isinstance(node, list):
-        for item in node:
-            _credentials(item, found, credential=credential)
-    elif credential and isinstance(node, (str, int)) and not isinstance(node, bool):
-        found.add(str(node))
 
 
 # --- reading (deploy's health and doctor) -----------------------------------
 
-def read_record(paths: BoxPaths) -> Record | None:
+def read_record(paths: BoxPaths, now: datetime | None = None) -> Record | None:
     """Root's record; None when there is none. Raises RecordUnusable for one
     deploy could have made or changed, or that does not parse."""
     path = paths.root_health
@@ -171,11 +116,32 @@ def read_record(paths: BoxPaths) -> Record | None:
         written = datetime.fromisoformat(doc["written_at"])
         if written.tzinfo is None:
             raise ValueError("written_at has no time zone")
-        checks = {e["name"]: HealthCheck(e["name"], e["status"], e["detail"])
-                  for e in doc["checks"] if e["status"] in _SEVERITY}
+        checks = _checks(doc["checks"])
     except (ValueError, KeyError, TypeError) as e:
         raise RecordUnusable(f"{path} does not parse ({type(e).__name__}: {e})") from e
+    if written - (now or datetime.now(timezone.utc)) > FUTURE_SLACK:
+        raise RecordUnusable(f"{path} is dated {written.isoformat()}, in the future")
     return Record(written, checks)
+
+
+def _checks(entries: object) -> dict[str, HealthCheck]:
+    """The record's checks; ValueError for anything but a list of entries
+    with a str name and detail, a known status and no name twice."""
+    if not isinstance(entries, list):
+        raise ValueError("checks is not a list")
+    checks: dict[str, HealthCheck] = {}
+    for e in entries:
+        if not isinstance(e, dict) or set(e) != {"name", "status", "detail"}:
+            raise ValueError("a check entry is not {name, status, detail}")
+        name, status, detail = e["name"], e["status"], e["detail"]
+        if not isinstance(name, str) or not isinstance(detail, str):
+            raise ValueError("a check's name or detail is not text")
+        if status not in _SEVERITY:
+            raise ValueError(f"check {name!r} has unknown status {status!r}")
+        if name in checks:
+            raise ValueError(f"check {name!r} appears twice")
+        checks[name] = HealthCheck(name, status, detail)
+    return checks
 
 
 def age_text(age: timedelta) -> str:
@@ -194,7 +160,7 @@ def problem(paths: BoxPaths, now: datetime | None = None) -> tuple[Record | None
     timer = ("root's health timer (boxmunge-health.timer, every 5 minutes) writes it; the "
              "root-only checks below are not shown until it does")
     try:
-        record = read_record(paths)
+        record = read_record(paths, now)
     except (RecordUnusable, PermissionError) as e:
         return None, HealthCheck(NAME, "warn", f"root's health record cannot be used: {e}; {timer}")
     if record is None:

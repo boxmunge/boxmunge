@@ -14,6 +14,7 @@ from boxmunge import root_health
 from boxmunge.commands import check_all, health_cmd
 from boxmunge.commands.health_cmd import HealthCheck, collect_health
 from boxmunge.paths import BoxPaths
+from boxmunge.root_health_scrub import ScrubSourceError
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
 AGE_SECRET = "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
@@ -192,7 +193,7 @@ def test_a_linked_secrets_file_writes_no_record(paths, tmp_path):
     target = tmp_path / "elsewhere.env"
     target.write_text(f"X={ENV_SECRET}\n")
     paths.host_secrets.symlink_to(target)
-    with pytest.raises(OSError):
+    with pytest.raises(ScrubSourceError):
         _write(paths, [HealthCheck("age-key", "ok", "fine")], NOW)
     assert not paths.root_health.exists()
 
@@ -204,6 +205,34 @@ def test_a_linked_record_is_not_trusted(paths, tmp_path):
     paths.root_health.symlink_to(real)
     with pytest.raises(root_health.RecordUnusable):
         root_health.read_record(paths)
+
+
+def _raw(paths: BoxPaths, checks: object, written: datetime = NOW) -> None:
+    paths.root_health.write_text(json.dumps(
+        {"version": 1, "written_at": written.isoformat(), "checks": checks}))
+    os.chmod(paths.root_health, 0o640)
+
+
+@pytest.mark.parametrize("checks", [
+    [{"name": "ufw", "status": "fine", "detail": "x"}],
+    [{"name": 7, "status": "ok", "detail": "x"}],
+    [{"name": "ufw", "status": "ok", "detail": ["x"]}],
+    [{"name": "ufw", "status": "ok", "detail": "a"}, {"name": "ufw", "status": "ok", "detail": "b"}],
+    [{"name": "ufw", "status": "ok"}],
+    {"ufw": "ok"},
+])
+def test_a_malformed_entry_makes_the_record_unusable(paths, checks):
+    _raw(paths, checks)
+    with pytest.raises(root_health.RecordUnusable):
+        root_health.read_record(paths, NOW)
+
+
+def test_a_record_dated_in_the_future_is_unusable(paths, monkeypatch):
+    _raw(paths, [], NOW + timedelta(minutes=2))
+    with pytest.raises(root_health.RecordUnusable, match="in the future"):
+        root_health.read_record(paths, NOW)
+    _raw(paths, [], NOW + timedelta(seconds=30))   # clock skew within a minute is fine
+    assert root_health.read_record(paths, NOW) is not None
 
 
 @pytest.mark.usefixtures("docker_down")
