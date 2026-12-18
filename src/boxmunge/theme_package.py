@@ -299,23 +299,34 @@ def validate_package(root):
         document = parse_json(files["theme.json"])
         if not isinstance(document, dict):
             raise ValueError("expected JSON object")
-    except (ValueError, RecursionError) as exc:
+    except json.JSONDecodeError as exc:
+        reasons.append(
+            f"theme.json: Invalid JSON at line {exc.lineno}, column {exc.colno}. Fix the JSON syntax and try again."
+        )
+        raise ThemeValidationError(reasons) from exc
+    except UnicodeDecodeError as exc:
+        reasons.append("theme.json: Expected UTF-8 text. Save the manifest as UTF-8 and try again.")
+        raise ThemeValidationError(reasons) from exc
+    except RecursionError as exc:
+        reasons.append("theme.json: JSON nesting is too deep. Simplify the manifest and try again.")
+        raise ThemeValidationError(reasons) from exc
+    except ValueError as exc:
         reasons.append(f"theme.json: {exc}")
         raise ThemeValidationError(reasons) from exc
     required = {"format", "id", "name", "version", "licence", "fonts", "tokens"}
     for key in sorted(required - set(document)):
-        reasons.append(f"theme.json/{key}: missing field")
+        reasons.append(f"theme.json/{key}: Missing field. Add {key} using the package format in docs/plugins/THEMES.md#9-theme-package-and-installation.")
     for key in sorted(set(document) - required):
         reasons.append(f"theme.json/{key}: unknown field")
-    if document.get("format") != "boxmunge.theme/1":
+    if "format" in document and document["format"] != "boxmunge.theme/1":
         reasons.append("theme.json/format: expected boxmunge.theme/1")
     identity = document.get("id")
-    if not valid_id(identity):
+    if "id" in document and not valid_id(identity):
         reasons.append(
             "theme.json/id: expected ^[a-z][a-z0-9-]{1,31}$ and not a built-in ID"
         )
     name = document.get("name")
-    if (
+    if "name" in document and (
         not isinstance(name, str)
         or not 1 <= len(name) <= 64
         or not name.strip()
@@ -325,18 +336,21 @@ def validate_package(root):
             "theme.json/name: expected 1..64 characters of plain text without markup or controls"
         )
     version = document.get("version")
-    if (
+    if "version" in document and (
         not isinstance(version, str)
         or len(version) > 128
         or not SEMVER.fullmatch(version)
     ):
         reasons.append("theme.json/version: expected semver string")
     licence = document.get("licence")
-    if not isinstance(licence, str) or licence not in SPDX:
+    if "licence" in document and (not isinstance(licence, str) or licence not in SPDX):
         reasons.append(
             "theme.json/licence: expected a recognised SPDX licence identifier"
         )
-    families, allowed, faces = check_fonts(document.get("fonts"), files, reasons)
+    families, allowed, faces = (
+        check_fonts(document["fonts"], files, reasons)
+        if "fonts" in document else ([], set(), [])
+    )
     for file, data in files.items():
         if file.startswith("fonts/") and file not in allowed:
             reasons.append(f"{file}: extra unlisted font or licence file")
@@ -353,14 +367,25 @@ def validate_package(root):
                 continue
             reasons.append(f"{file}: expected PNG or WebP extension and signature")
     tokens = document.get("tokens")
-    reasons.extend(validate_tokens(tokens, families))
+    token_reasons = validate_tokens(tokens, families) if "tokens" in document else []
+    for reason in token_reasons:
+        if reason.endswith(": missing token"):
+            reason += ". Add this token to the variant using docs/plugins/THEMES.md#3-token-reference."
+        reasons.append(reason)
     if isinstance(tokens, dict):
-        reasons.extend(check_contrast(tokens))
+        for reason in check_contrast(tokens):
+            if ": cannot measure contrast:" in reason:
+                mode = reason.split(":", 1)[0]
+                # Token errors already explain why this variant cannot be measured.
+                if any(r.startswith((mode + "/", mode + ":")) for r in token_reasons):
+                    continue
+                reason = f"{mode}: Contrast could not be measured. Use the colour and gradient forms in docs/plugins/THEMES.md#5-how-the-gate-uses-a-theme."
+            reasons.append(reason)
     try:
         css = files.get("theme.css", b"").decode("utf-8")
         reasons.extend(f"theme.css: {reason}" for reason in check_css(css, set(files)))
     except UnicodeDecodeError:
-        reasons.append("theme.css: expected UTF-8 text")
+        reasons.append("theme.css: Line 1: Expected UTF-8 text. Save theme.css as UTF-8; see docs/plugins/THEMES.md#6-dashboard-css-rules for allowed properties and syntax.")
     if reasons:
         raise ThemeValidationError(reasons)
     compiled = token_css(

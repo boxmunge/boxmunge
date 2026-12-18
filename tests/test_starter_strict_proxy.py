@@ -77,10 +77,14 @@ def test_proxy_maps_origin_and_cookies_and_injects_fresh_verifiable_proof(tmp_pa
     assert app.handle('POST', '/v1/session', canonical({'session_proof': second['X-Boxmunge-Session-Proof']}).encode())[0] == 401
 
 
-def test_unprepared_fixture_names_core_bootstrap_blocker(tmp_path):
+def test_fresh_strict_fixture_starts_without_remap_stubs(tmp_path):
     make_fixture(tmp_path / 'fixture')
-    with pytest.raises(ValueError, match='core dev-controls key provisioning fix'):
-        build_strict(tmp_path / 'fixture', 'dashboard-starter')
+    app = build_strict(tmp_path / 'fixture', 'dashboard-starter')
+    try:
+        status, body = app.handle('GET', '/v1/ui', None)
+        assert status == 200 and body['data']['strict_proofs'] is True
+    finally:
+        app.close()
 
 
 def test_strict_loopback_browser_session_flow(tmp_path, monkeypatch):

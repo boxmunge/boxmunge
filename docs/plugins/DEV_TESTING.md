@@ -5,7 +5,11 @@ Every page has a permanent **TEST MODE** banner. An explicit test approval can
 change your configured local app data. This is a developer tool for a marked
 fixture directory; it grants no access to an installed box.
 
-Start a new fixture and its API from the repository environment:
+Start a new fixture and its API from the repository environment as your ordinary
+local account (non-root, UID/GID below 65536). No Docker daemon, user-namespace
+remapping or root setup is needed. Controls provision signing keys inside the
+marked fixture with offset zero, bound to your current UID/GID. Installed boxes
+still require verified user-namespace remapping.
 
 ```sh
 python -m boxmunge.api.apid --make-fixture .cache/dev-box
@@ -32,6 +36,12 @@ Open `http://127.0.0.1:47479`. A high-risk action opens the test gate, displays
 its pinned plan and offers **Approve (test)**. Its result arrives through the
 existing dashboard SSE connection. There is no approval-result polling or
 popup message channel.
+
+The preview lists its four bundled themes; it has no installed custom themes.
+Without `--controls`, it reports that actions are unavailable and explains how
+to enable the fixture controls. Layout edits are saved under
+`plugins/dashboard-starter/.local-layouts/`, which Git ignores. Delete that
+directory to return to the shipped layouts.
 
 The gate refuses to start without `--dev`, refuses non-loopback or DNS-name
 binds, and refuses a production or observe-only API. Its source module and
@@ -139,14 +149,8 @@ installed session verifier. Missing, expired, reused and other-plugin proofs
 are refused. The existing `--dev-controls` demo still supplies proofs itself;
 its successful actions do not establish that a custom backend forwards proofs.
 
-**Current prerequisite:** this checkout's core dev-controls builder passes
-zero to `AppKeys.provision`, which now requires a verified remapped host.
-The strict launcher reports this as a fixture bootstrap error. The core fixture
-builder must support local key provisioning before the following recipe runs
-on an ordinary laptop. Do not remap the laptop as a workaround. The isolated
-unit tests simulate that prerequisite and exercise the real proof consumer.
-
-After that core fix, stop other fixture API processes and run:
+The strict launcher uses the same fixture-only local signing keys as the
+controls demo. Stop other fixture API processes and run:
 
 ```sh
 python -m plugins.strict_dev --fixture .cache/dev-box \

@@ -38,7 +38,7 @@
   <div class="bm-app">
     <header class="bm-top">
       <a class="bm-brand" href="#overview"><i class="bm-ico" data-i="box" aria-hidden="true"></i>boxmunge</a>
-      <nav class="bm-tabs" aria-label="Dashboard"><button class="bm-tab" id="overview-tab" aria-current="page">Overview</button><button class="bm-tab" id="project-tab">Project operations</button></nav>
+      <nav class="bm-tabs" aria-label="Dashboard"><button class="bm-tab" id="overview-tab" aria-current="page">Overview</button><button class="bm-tab" id="project-tab">Project operations</button><button class="bm-tab" id="edit-layout-entry" type="button">Edit layout</button></nav>
       <div class="bm-top__end"><span class="bm-conn" id="connection" data-conn="reconnecting" role="status"><span class="bm-dot" aria-hidden="true"></span><span id="connection-text">Connecting</span></span><button class="bm-iconbtn" id="refresh" type="button" title="Refresh layouts and grants" aria-label="Refresh layouts and grants" data-protected><i class="bm-ico" data-i="refresh" aria-hidden="true"></i></button><button class="bm-iconbtn" id="appearance-open" type="button" title="Appearance" aria-label="Appearance" data-protected><i class="bm-ico" data-i="sliders" aria-hidden="true"></i></button><span class="bm-session"><span class="bm-avatar" aria-hidden="true"><i class="bm-ico" data-i="key"></i></span><span id="session-identity" data-protected>Checking session…</span></span><a class="bm-btn" data-size="sm" id="sign-in" href="/" hidden>Sign in again</a><button class="bm-btn" data-variant="ghost" data-size="sm" id="sign-out" type="button"><i class="bm-ico" data-i="signout" aria-hidden="true"></i>Sign out</button></div>
     </header>
     <main class="bm-main">
@@ -59,7 +59,7 @@
           <p id="appearance-status" class="bm-small" role="status" aria-live="polite"></p>
         </div>
       </section>
-      <div class="bm-pagehead"><h2 tabindex="-1" id="layout-title" class="bm-h2">Overview</h2><div class="bm-pagehead__end"><label class="bm-field bm-field--inline"><input type="checkbox" id="include-infrastructure">Show fixture, plugin and system projects</label><span class="bm-diff" id="layout-override" hidden>Differs from repo</span><label class="bm-field">Layout<select class="bm-select" id="layout-picker"></select></label><label class="bm-field" id="project-picker-label" hidden>Project<select class="bm-select" id="project-picker" data-protected></select></label></div></div>
+      <div class="bm-pagehead"><h2 tabindex="-1" id="layout-title" class="bm-h2">Overview</h2><div class="bm-pagehead__end"><label class="bm-field bm-field--inline"><input type="checkbox" id="include-infrastructure">Show fixture, plugin and system projects</label><span class="bm-diff" id="layout-override" hidden>Edited from the shipped layout. Revert restores it.</span><label class="bm-field">Layout<select class="bm-select" id="layout-picker"></select></label><label class="bm-field" id="project-picker-label" hidden>Project<select class="bm-select" id="project-picker" data-protected></select></label></div></div>
       <section id="layout-editor"></section>
       <p id="error" class="bm-banner" data-tone="error" role="alert" hidden></p>
       <div class="bm-starter-action"><p id="action-status" class="bm-small" role="status" aria-live="polite"></p><button class="bm-btn" data-size="sm" id="approval-abandon" type="button" hidden>Abandon pending approval</button></div>

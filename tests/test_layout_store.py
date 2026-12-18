@@ -46,6 +46,45 @@ def record(storage, identifier='shop'):
     return next(item for item in storage.list()['layouts'] if item['id'] == identifier)
 
 
+def test_polish_damaged_layout_has_owner_remedy_without_parser_details(storage):
+    storage.overrides.mkdir()
+    (storage.overrides / 'shop.json').write_text('{ bad json')
+    error = record(storage)['error']
+    assert 'Download' in error and 'Delete' in error
+    assert 'Expecting' not in error and 'char ' not in error
+
+
+def test_polish_revert_refuses_when_already_shipped(storage):
+    from plugins.layout_store import StoreError
+    with pytest.raises(StoreError, match='Already.*shipped') as error:
+        storage.revert('shop', record(storage)['revision'])
+    assert error.value.status == 409
+
+
+def test_polish_overlap_names_both_panels(storage):
+    from plugins.dashboard_layouts import validate_layout
+    layout = document()
+    layout['panels'].append({**copy.deepcopy(layout['panels'][0]), 'id': 'other', 'title': 'Other'})
+    with pytest.raises(ValueError, match='Orders.*Other.*overlap'):
+        validate_layout(layout)
+
+
+def test_polish_overlapping_file_stays_editable_and_can_be_repaired(storage):
+    layout = document()
+    layout['panels'].append({**copy.deepcopy(layout['panels'][0]), 'id': 'other', 'title': 'Other'})
+    storage.overrides.mkdir()
+    path = storage.overrides / 'shop.json'
+    original = json.dumps(layout).encode()
+    path.write_bytes(original)
+    loaded = record(storage)
+    assert loaded['document'] == layout and loaded['error'] is None
+    assert 'Orders' in loaded['warnings'][0] and 'Other' in loaded['warnings'][0]
+    assert path.read_bytes() == original
+    layout['panels'][1]['at']['x'] = 4
+    storage.save('shop', layout, loaded['revision'], merge=True)
+    assert not record(storage).get('warnings')
+
+
 def test_list_preserves_loader_fields_and_hashes_exact_effective_bytes(storage):
     item = record(storage)
     assert item == {'id': 'shop', 'override': False, 'document': document(), 'error': None,
@@ -228,7 +267,8 @@ def test_revert_both_kinds_and_stale_revert(storage):
     storage.duplicate('shop', 'local', 'Local')
     assert storage.revert('local', record(storage, 'local')['revision']) == {'revision': None}
     assert not (storage.overrides / 'local.json').exists()
-    assert storage.revert('shop', revision(shipped)) == {'revision': revision(shipped)}
+    with pytest.raises(StoreError, match='nothing to revert'):
+        storage.revert('shop', revision(shipped))
 
 
 def test_invalid_stored_json_remains_visible_and_can_be_repaired_or_reverted(storage):
@@ -564,6 +604,7 @@ def test_merge_route_stores_chart_options(storage, new_panel):
     panel = copy.deepcopy(edited['panels'][0])
     if new_panel:
         panel['id'] = 'chart'
+        panel['at']['y'] = 2
         edited['panels'].append(panel)
     panel.update(type='chart', kind='bar', y='auto')
     if not new_panel:

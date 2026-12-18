@@ -22,6 +22,8 @@ BM.editorGrid = (() => {
     for (const [control, label] of [[handle, S.move], [resize, S.resize]]) {
       control.type = "button"; control.setAttribute("aria-label", `${label}: ${spec.title}`); control.title = S.keys;
     }
+    const body = element.querySelector(".bm-panel__body");
+    if (body) body.inert = true;
     element.append(handle, resize);
     element.addEventListener("focusin", () => editor.select(spec.id));
     element.addEventListener("keydown", event => {
@@ -60,5 +62,5 @@ BM.editorGrid = (() => {
       for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) control.addEventListener(name, end);
     }
   }
-  return {place, empty, attach};
+  return {place, empty, attach, overlap};
 })();

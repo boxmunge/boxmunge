@@ -8,6 +8,7 @@
   const recentEvents = new Map();
   let receivedAt = null, displayedAt = null, deferred = false, issueSection = null, includeInfrastructure = false;
   let focusAfterRender = false, connected = false;
+  let layoutCheckAt = 0, checkingLayouts = false;
   const initial = BM.location?.read() || {};
   active = initial.layout || active; selectedProject = initial.project; issueSection = initial.section;
   function remember() { try { localStorage.setItem("bm.project", selectedProject || ""); } catch { /* storage is optional */ } }
@@ -39,7 +40,7 @@
       records = (await BM.api("/api/layouts")).layouts;
       if (!records.some(record => record.id === id)) id = records[0]?.id;
       active = id;
-      $("layout-picker").replaceChildren(...records.map(record => { const option = BM.node("option", record.document?.title || record.id); option.value = record.id; return option; }));
+      layoutPicker();
       if (!keepEditing) ++generation;
       await render(true);
     }});
@@ -93,6 +94,7 @@
     deferred = false;
     $("layout-title").textContent = record.document?.title || record.id;
     $("layout-override").hidden = !record.differs;
+    if (BM.editorStrings) $("layout-override").textContent = BM.editorStrings.changedShipped;
     $("project-picker-label").hidden = record.document?.scope !== "project";
     $("layout-picker").value = active;
     $("overview-tab").setAttribute("aria-current", active === "overview" ? "page" : "false");
@@ -152,7 +154,7 @@
     });
     source.addEventListener("snapshot", event => {
       if (fleet !== source) return;
-      try { snapshot = envelope(event); connected = true; receivedAt = new Date().toLocaleTimeString(); picker(); render(); connState("live", "Live"); freshness(); $("error").hidden = true; }
+      try { snapshot = envelope(event); connected = true; receivedAt = new Date().toLocaleTimeString(); picker(); render(); checkSavedLayout(); connState("live", "Live"); freshness(); $("error").hidden = true; }
       catch (value) { error(value); }
     });
     source.addEventListener("approval", event => { if (fleet !== source) return; try { window.dispatchEvent(new CustomEvent("boxmunge-approval", {detail: envelope(event)})); } catch (value) { error(value); } });
@@ -178,6 +180,15 @@
       else error(new Error("The event stream disconnected. Reconnecting automatically; inspect the plugin logs if it persists."));
     };
   }
+  async function checkSavedLayout() {
+    if (!editor?.dirty || checkingLayouts || Date.now() - layoutCheckAt < 15000) return;
+    checkingLayouts = true; layoutCheckAt = Date.now();
+    try {
+      const value = await BM.api("/api/layouts"); if (!editor.dirty || editor.busy) return; records = value.layouts;
+      const saved = records.find(item => item.id === active); if (saved) editor.viewRecord(saved);
+    } catch { /* Save still checks the revision if this background read fails. */ }
+    finally { checkingLayouts = false; }
+  }
   $("layout-picker").addEventListener("change", () => { const id = $("layout-picker").value; $("layout-picker").value = active; navigate(() => { active = id; issueSection = null; focusAfterRender = true; saveLocation(); render(true); }); });
   $("project-picker").addEventListener("change", () => { const project = $("project-picker").value; $("project-picker").value = selectedProject; navigate(() => { selectedProject = project; focusAfterRender = true; saveLocation(); render(true); }); });
   $("overview-tab").addEventListener("click", () => navigate(() => { active = "overview"; issueSection = null; focusAfterRender = true; saveLocation(); render(true); }));
@@ -200,12 +211,24 @@
     try {
     const [layouts, actions] = await Promise.all([BM.api("/api/layouts"), BM.api("/api/catalog")]);
     records = layouts.layouts; catalog = actions;
-    $("layout-picker").replaceChildren(...records.map(record => { const option = BM.node("option", record.document?.title || record.id); option.value = record.id; return option; }));
+    layoutPicker();
     if (!records.length) throw new Error("No layouts were found. Restore layouts/overview.json and refresh.");
     if (!records.some(record => record.id === active)) active = records[0].id;
     connect();
     if (initial.job && !selectedJob) openJob(initial.job, false);
     } catch (value) { error(value); }
   }
+  function layoutPicker() {
+    const counts = new Map(); for (const record of records) { const title = record.document?.title; if (title) counts.set(title, (counts.get(title) || 0) + 1); }
+    $("layout-picker").replaceChildren(...records.map(record => {
+      const title = record.document?.title;
+      const label = record.error || !record.document ? BM.editorStrings ? `${record.id} (${BM.editorStrings.unreadable})` : record.id : counts.get(title) > 1 ? `${title} (${record.id})` : title;
+      const option = BM.node("option", label); option.value = record.id; return option;
+    }));
+  }
   bootstrap();
+  $("edit-layout-entry")?.addEventListener("click", async () => {
+    if (editor && !editor.editing && !editor.busy) await editor.start();
+    $("layout-editor").scrollIntoView?.({block: "start"});
+  });
 })();

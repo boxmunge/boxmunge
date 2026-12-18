@@ -91,3 +91,9 @@
 
 /* Focus moved by navigation (for screen readers) needs no ring on headings. */
 [tabindex="-1"]:focus:not(:focus-visible),.bm-h2[tabindex="-1"]:focus{outline:none}
+
+/* Dialog dimming becomes opaque when transparency is disabled. */
+.bm[data-glass="off"] dialog::backdrop,.bm[data-glass="off"] #layout-editor dialog::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--bm-bg)}
+@media (prefers-reduced-transparency:reduce){
+  .bm dialog::backdrop,.bm #layout-editor dialog::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--bm-bg)}
+}

@@ -510,23 +510,67 @@ each authorised project through apid; it does not need that future feature.
 
 ### Design mode and layout editing
 
-The starter offers an **Edit layout** toggle, a grid of up to 12 columns,
-drag and resize handles, and a tray of registered panel types. The source picker
-lists granted box reads, app data and actions; panel forms follow the registered
-option schemas. Panels show real data while editing, but action buttons are
-inert. Focus a panel or its handle and use arrow keys to move it; Shift + arrow
-keys resizes it. Positions stay within the grid and moves cannot overlap panels.
-Editing needs a container at least 720px wide. Narrowing the window pauses
-editing and keeps unsaved changes.
+The starter offers **Edit layout** in the header and beside the layout, a grid
+of up to 12 columns, drag and resize handles, and an **Add a panel** tray with
+plain names and visible instructions. Disabled buttons explain why beside the
+control. Panel settings and Remove stay visible while editing and identify
+their panel to assistive technology. Panels show real data, but their inner
+controls are inert while editing. Focus a panel or its handle and use arrow
+keys to move it; Shift + arrow keys resizes it. Moves stay within the grid and
+cannot overlap panels. Position messages identify the column and row beside
+the panel; refused moves explain the overlap there. Scrolling panel content
+has a visible continuation cue and leaves room for the resize handle.
+
+The source picker groups **Box reads**, **App data** and **Actions**, with
+plain names for box reads and the selected-project binding (`@scope`). It
+offers box reads suited to the panel type; charts and sparklines use app data.
+There is no default source: choose one before Add. One failed project catalogue
+does not block the form: available projects remain selectable and failed ones
+are listed with a plain reason, without server paths. Actions requiring higher
+consent stay disabled. A current binding that is no longer allowed or available
+requires a new choice before Apply changes.
+
+Each add form names the panel type, starts with a blank title, explains its
+display fields, scrolls into view and takes focus. Choosing a data source reads
+it and shows its fields or array size. Add waits for that read and validates
+chart, sparkline, stat and timeline data. A stat bound to an object requires a
+**Value field** selecting one value; charts and sparklines require an array of
+numbers or consistently shaped `{t, v}` points. An unavailable source must be
+changed, or the form reopened to retry. Settings use the same checks. Escape
+closes the form and returns focus to its panel or invoking control.
+
+Adding or changing a panel selects it, focuses it and scrolls it into view.
+Removing one focuses a remaining panel. Dialog cancellation returns focus to
+the panel or invoking control. The editor uses one announcement region next
+to its bar; confirmations clear after six seconds. Editing needs a container
+at least 720px wide. Narrowing pauses editing, retains the draft and mentions
+unsaved changes only when present. Widening resumes editing and clears the
+width message. Leaving with unsaved changes offers Cancel, Discard changes
+and **Save and exit**; a failed save keeps editing open.
 
 Shipped files live in `layouts/`. Saving writes the plugin's own
 `/data/layouts/<id>.json`; loading never rewrites files. **Duplicate** creates a
-local copy with a new ID and title. Save changes before duplicating.
-**Differs from repo** means an override's bytes differ from the shipped copy.
+local copy with a layout name and title, suggesting `<name>-copy` and
+“Title copy”. Editing the title derives a layout name until you edit that name
+directly; validation appears beside the fields. Successful duplication names
+the copy. Save changes before duplicating. The layout picker includes layout
+names when titles collide and marks unreadable files.
+**Edited from the shipped layout. Revert restores it.** means an override's
+bytes differ from the shipped copy.
 **Download** retrieves the saved effective file, including a safely readable
 invalid file. **Revert** removes an override and restores the shipped layout.
 A local-only layout instead offers **Delete**, which permanently deletes that
-layout after confirmation. Download it first to keep a copy.
+layout after confirmation. Both confirmations name the layout; Revert explains
+that saved and unsaved edits are removed and the shipped layout returns.
+Revert is disabled when there are no saved or unsaved changes to remove, with
+a visible reason. Download a layout first to keep a copy.
+
+Damaged layouts explain how to Download and Delete a local layout or Revert
+to restore a shipped layout. Unsafe or unreadable files cannot be downloaded;
+Download is disabled with a visible reason. Unknown panel modules offer
+**Change type** and **Remove** in editing. Files containing overlapping panels
+remain editable, identify both panels, and invite moving or removing one;
+Save refuses any overlap still present. Reading never rewrites these files.
 
 To keep a layout in source control, download it, commit the file into your
 image's `layouts/` directory and redeploy. Revert the local override to use the
@@ -563,12 +607,21 @@ In the table, `L` means a complete layout and `R` means its exact byte revision,
 Routes accept no query parameters. IDs match `[a-z][a-z0-9_-]{0,62}`.
 Status is `repo`, `override` or `local-only`; `override` is true for the last
 two. A local-only layout has no repo comparison, so `differs` is false.
-Invalid safely readable files have `document:null`, an error and a revision;
-unreadable files have a visible error and `revision:null`.
+Invalid safely readable files have `document:null`, a plain error with a
+dashboard recovery action and a revision; unreadable files have a visible
+error and `revision:null`. Overlap is the exception: a structurally valid
+document stays available with `warnings` so the editor can repair its geometry.
 
 A stale save or revert returns **409** with `error.message` and the current
 `error.revision` (possibly null). The editor keeps your draft and offers
-**Download yours** or **Reload layout**; it never retries a save automatically.
+**Download yours**, **Reload layout** or **Save mine anyway**. The conflict
+lists the latest saved title and panels added, changed or removed, plus grid
+changes. While a dirty editor receives snapshots, it checks saved layouts at
+most once every 15 seconds and warns about a changed revision before Save.
+Save mine anyway requires confirmation, fetches the latest revision, and makes
+one revision-checked save; another concurrent change is still refused. Saves
+are never retried automatically. A DELETE with no override returns 409 with
+“Already the shipped layout; nothing to revert”.
 An existing duplicate ID also returns 409. Invalid layouts return **422** with
 `error.reasons`; the editor displays them beside the affected panels. Use a null
 base revision only for a new PUT or an unreadable override being removed.
@@ -581,11 +634,15 @@ room for a full layout and its revision. Writes are atomic and revision-checked.
 
 ### Chart and sparkline panels
 
-Both panels accept box or app data sources and a `show` field path selecting an
-array of 1–1000 points. Use either finite numbers (index supplies the x value)
+Handwritten bindings may use box or app data; the editor offers app data and a
+**Value field** (`show`) path selecting an array of points. Use either finite numbers (index supplies the x value)
 or objects `{t, v}` throughout. `v` is finite numeric data; `t` is a finite
-number or a date string the browser can parse. Invalid or oversized data shows
-a broken panel with a remedy; it is not truncated. Keep history in the app.
+number or a date string the browser can parse. Empty arrays say **No data yet**.
+Charts and sparklines display the newest 1,000 array entries and say when older
+points are omitted. Invalid shapes show a broken panel with a remedy. Keep
+complete history in the app. Stale panels visibly say how long ago their last
+successful update occurred. Stat panels require a field containing one number
+or text value rather than an object or array.
 
 | Panel | Options |
 |---|---|

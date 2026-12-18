@@ -4,9 +4,26 @@
   const $ = id => document.getElementById(id);
   const root = $("dashboard"), strings = BM.appearanceStrings;
   let stored = {theme: "graphite", mode: "dark"}, active = stored;
+  let ready = false, saving = false;
+  const saveButton = $("appearance-form").querySelector("button[type=submit]");
   let themes = new Map(), links = [], generation = 0, catalogFailed = false;
   const preference = key => { try { return localStorage.getItem("bm." + key); } catch { return null; } };
   function save(key, value) { try { localStorage.setItem("bm." + key, value); } catch { /* browser storage is optional */ } }
+  const choice = () => ({theme: $("theme").value, mode: $("box-mode").value});
+  const changed = () => ready && (choice().theme !== stored.theme || choice().mode !== stored.mode);
+  function sync(message) {
+    const dirty = changed();
+    saveButton.disabled = !dirty || saving;
+    if (dirty && !saving) saveButton.dataset.variant = "primary";
+    else delete saveButton.dataset.variant;
+    $("appearance-status").textContent = message || (dirty ? strings.preview : strings.unchanged);
+  }
+  for (const [id, text] of Object.entries(strings.labels)) {
+    const control = $(id); control.setAttribute("aria-label", text);
+    const label = control.closest("label");
+    if (label?.firstChild?.nodeType === 3) label.firstChild.textContent = text;
+  }
+  sync();
   function applyMode() {
     const browser = $("browser-mode").value;
     root.dataset.mode = browser === "box" ? active.mode : browser;
@@ -64,18 +81,20 @@
   $("welcome-dismiss").addEventListener("click", () => { $("welcome").hidden = true; save("welcome", "dismissed"); $("appearance-open").focus(); });
   $("browser-mode").addEventListener("change", () => { save("mode", $("browser-mode").value); applyMode(); });
   $("glass").addEventListener("change", () => { save("glass", $("glass").value); applyMode(); });
-  $("theme").addEventListener("change", () => select({theme: $("theme").value, mode: $("box-mode").value}));
-  $("box-mode").addEventListener("change", () => { active = {...active, mode: $("box-mode").value}; applyMode(); });
+  $("theme").addEventListener("change", () => { select(choice()); sync(); });
+  $("box-mode").addEventListener("change", () => { active = {...active, mode: $("box-mode").value}; applyMode(); sync(); });
   $("appearance-form").addEventListener("submit", async event => {
     event.preventDefault();
-    const button = event.submitter || $("appearance-form").querySelector("button");
-    button.disabled = true; button.dataset.state = "inflight";
+    if (!changed() || saving) return;
+    const selection = choice();
+    saving = true; sync(strings.preview); saveButton.dataset.state = "inflight";
     try {
-      stored = await json("/api/appearance", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({theme: $("theme").value, mode: $("box-mode").value})});
-      await select(); button.dataset.state = "done";
-      $("appearance-status").textContent = strings.saved;
-    } catch (error) { button.dataset.state = "failed"; $("appearance-status").textContent = error.message; }
-    finally { button.disabled = false; }
+      stored = await json("/api/appearance", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(selection)});
+      // Changes made while saving stay in preview and can be saved next.
+      await select(choice()); saveButton.dataset.state = "done";
+      sync(changed() ? strings.preview : strings.saved);
+    } catch { saveButton.dataset.state = "failed"; sync(strings.saveFailed); }
+    finally { saving = false; sync($("appearance-status").textContent); }
   });
   select();
   async function catalog() {
@@ -97,11 +116,11 @@
       if (record.builtin) {
         const preview = document.createElement("button"); preview.type = "button"; preview.className = "bm-theme-preview";
         preview.dataset.theme = record.id; preview.dataset.mode = "dark"; preview.textContent = record.name || record.id;
-        preview.addEventListener("click", () => { $("theme").value = record.id; select({theme: record.id, mode: $("box-mode").value}); });
+        preview.addEventListener("click", () => { $("theme").value = record.id; select(choice()); sync(); });
         $("theme-previews").append(preview);
       }
       option.disabled = Boolean(record.error); $("theme").append(option);
     }
-    stored = value; $("theme").value = stored.theme; $("box-mode").value = stored.mode; await select();
+    stored = value; $("theme").value = stored.theme; $("box-mode").value = stored.mode; ready = true; await select(); sync();
   }).catch(error => { $("appearance-status").textContent = error.message; });
 })();

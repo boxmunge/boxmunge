@@ -23,6 +23,9 @@ build/
 # VM test cache (downloaded images, overlays, ephemeral keys)
 .cache/
 
+# Layout overrides saved by the local dashboard preview
+plugins/dashboard-starter/.local-layouts/
+
 # Superpowers brainstorm sessions
 .superpowers/
 
