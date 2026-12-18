@@ -277,11 +277,11 @@ def refresh_db(*, strict: bool = False) -> str | None:
         return f"the download timed out after {timeout}s"
     except subprocess.CalledProcessError as e:
         stderr = (e.stderr or "").strip()
+        last = safe_text.line(stderr.splitlines()[-1] if stderr else "", _REASON_LIMIT)
         if strict:
-            raise ScannerError(f"Trivy DB refresh failed (exit {e.returncode}): {stderr}") from e
+            raise ScannerError(f"Trivy DB refresh failed (exit {e.returncode}): {last}") from e
         # Trivy's log is many lines; its last one names the error. The whole
         # of it stays in the log's detail.
-        last = safe_text.line(stderr.splitlines()[-1] if stderr else "", _REASON_LIMIT)
         _LOGGER.log(
             warn, "trivy DB refresh failed (exit %d): %s — continuing with existing DB",
             e.returncode, last,

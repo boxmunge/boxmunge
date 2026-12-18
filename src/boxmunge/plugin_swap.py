@@ -19,8 +19,9 @@ class Swap:
     def _start(self, name, entry, entries, *, restoring=False):
         image = entry['release']['image_id']
         notice = None
+        scan = None
         try:
-            self.scan(name, image)
+            scan = self.scan(name, image)
         except PluginScanIncomplete as exc:
             if not restoring:
                 raise
@@ -35,6 +36,8 @@ class Swap:
         self.backend.redeploy(name, entry, entries)
         self.fault('after_compose')
         self.backend.wait_healthy(name, image)
+        if scan is not None:
+            self.record_scan(name, scan)
         return notice
 
     def swap(self, request, uid, entries, old, target):
