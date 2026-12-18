@@ -182,7 +182,7 @@ def test_every_command_in_an_alert_ends_its_sentence(
     sent = [a for a in box.alerts if a[0].startswith("Docker patch")]
     assert len(sent) == 3
     for _, body, _ in sent:
-        assert "docker-patch --status." in body
+        assert "(its docker-patching row)." in body
         _commands_end_their_sentence(body)
 
 

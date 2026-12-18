@@ -87,6 +87,7 @@ ELSEWHERE: dict[Site, str] = {
     ("health_checks/projects.py", "_drifted"): "test_remaining_raw_reads.py",
     ("project_yaml.py", "read_project_bytes"): "test_remaining_raw_reads.py",
     ("secrets.py", "_parse"): "test_remaining_raw_reads.py",
+    ("root_health.py", "_secret_values"): "test_root_health.py (a linked secrets file raises, so no record is written)",
     ("tui/project_detail.py", "_caddy_text"): "test_remaining_raw_reads.py",
 }
 

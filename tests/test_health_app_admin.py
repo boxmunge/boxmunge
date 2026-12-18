@@ -60,7 +60,7 @@ def test_inactive_worker_socket_without_app_keys_is_ok(paths, monkeypatch):
 
 
 INACTIVE = lambda: {UNIT: {'ActiveState': 'active'}, 'boxmunge-apid-worker.socket': {'ActiveState': 'inactive'}}
-SKIP_TEXT = 'inactive; app keys can only be inspected as root; run sudo boxmunge-server health'
+SKIP_TEXT = "inactive; app keys can only be inspected as root; root's health timer checks it"
 
 
 def test_inactive_worker_socket_as_non_root_skips(paths, monkeypatch):

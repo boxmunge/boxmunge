@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Health check: can this box still sign its backups, and are they signed?
 
-Run as root (an upgrade's probation, or a supervisor's `sudo boxmunge-server health`), it warns when:
+Run as root (root's five-minute health tick, whose record deploy's `health` shows, or an
+upgrade's probation), it warns when:
 - the signer says it cannot sign (signer_client.check: the key or its
   public record missing, unreadable or not matching, the wrapper absent or
   failing), with the signer's own cause and fix;
@@ -47,7 +48,7 @@ _SHOWN = 5
 
 def check_backup_signing(paths: BoxPaths, *, sudoers: Path = SUDOERS_FILE) -> HealthCheck:
     if not running_as_root():
-        return HealthCheck(NAME, "skip", "needs root; `sudo boxmunge-server health` checks it")
+        return HealthCheck(NAME, "skip", "needs root; root's health timer checks it")
     if not paths.bin.is_dir():
         return HealthCheck(NAME, "skip", f"no {paths.bin}: not an installed box")
     problems: list[str] = []

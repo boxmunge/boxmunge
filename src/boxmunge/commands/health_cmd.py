@@ -285,14 +285,17 @@ def _code_defect(e: Exception) -> str | None:
     return None
 
 
-def run_guarded(name: str, check: Callable[[], HealthCheck], paths: BoxPaths) -> HealthCheck:
+def run_guarded(name: str, check: Callable[[], HealthCheck], paths: BoxPaths, *,
+                log: bool = True) -> HealthCheck:
     """Run one check so that nothing it raises takes the report down.
 
     A timed-out probe warns, naming the command. A PermissionError from a
-    non-root caller (the deploy shell) is a SKIP: the root health timer gives
-    the verdict. A defect in boxmunge's own code (_code_defect) is an error,
-    so an upgrade's probation rolls the release back. Anything else warns
-    with the exception. Both are logged.
+    non-root caller (the deploy shell) is a SKIP: root's health timer runs the
+    check and collect_health shows its record (root_health). A defect in
+    boxmunge's own code (_code_defect) is an error, so an upgrade's probation
+    rolls the release back. Anything else warns with the exception. Both are
+    logged, unless `log` is False (root's five-minute tick, whose record
+    carries the message instead of a log entry every five minutes).
     """
     try:
         return check()
@@ -300,14 +303,14 @@ def run_guarded(name: str, check: Callable[[], HealthCheck], paths: BoxPaths) ->
         return HealthCheck(name, "warn", timeout_detail(e))
     except Exception as e:  # noqa: BLE001 -- reported below, never swallowed
         if isinstance(e, PermissionError) and os.geteuid() != 0:
-            return HealthCheck(name, "skip", f"needs root ({e}); "
-                               f"`sudo boxmunge-server health` checks it")
+            return HealthCheck(name, "skip", f"needs root ({e}); root's health timer checks it")
         from boxmunge.log import log_error
         defect = _code_defect(e)
         message = (f"the {name} check cannot run: this boxmunge release is broken "
                    f"({defect}; {type(e).__name__}: {e})" if defect else
                    f"the {name} check failed unexpectedly ({type(e).__name__}: {e})")
-        log_error("health", message, paths)
+        if log:
+            log_error("health", message, paths)
         if defect:
             return HealthCheck(name, "error", f"{message}; reinstall or roll back the release")
         return HealthCheck(name, "warn", f"{message}; run `health` again, and report it "
@@ -407,9 +410,22 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
 
 
 def collect_health(paths: BoxPaths) -> HealthReport:
-    """Run every health check. `health` and the MCP health tool both use this."""
-    return HealthReport(checks=[run_guarded(name, check, paths)
-                                for name, check in _checks(paths)])
+    """Run every health check. `health` and the MCP health tool both use this.
+
+    Run as anyone but root, the checks root alone can make come from root's
+    health record (root_health.merge), with their age."""
+    checks = [run_guarded(name, check, paths) for name, check in _checks(paths)]
+    if os.geteuid() != 0:
+        from boxmunge.root_health import merge
+        checks = merge(checks, paths)
+    return HealthReport(checks=checks)
+
+
+def collect_root_checks(paths: BoxPaths) -> list[HealthCheck]:
+    """Root's tick: run the checks that need root (root_health.ROOT_CHECKS)."""
+    from boxmunge.root_health import ROOT_CHECKS
+    return [run_guarded(name, check, paths, log=False)
+            for name, check in _checks(paths) if name in ROOT_CHECKS]
 
 
 def run_health(paths: BoxPaths, *, as_json: bool = False) -> int:

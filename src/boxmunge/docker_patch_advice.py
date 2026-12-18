@@ -24,7 +24,7 @@ def _mode(paths: BoxPaths) -> tuple[str, str]:
     return ("manual" if setting.manual else "window"), ""
 
 
-_STATUS = "sudo boxmunge-server docker-patch --status"
+_STATUS = "`health` (its docker-patching row)"
 _NOW = "sudo boxmunge-server docker-patch --now"
 
 

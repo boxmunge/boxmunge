@@ -81,8 +81,7 @@ def check_crowdsec_online(paths: BoxPaths, *, run=_run, now: datetime | None = N
         if problems:
             return HealthCheck(NAME, "warn", problems[0])
         return HealthCheck(NAME, "skip", "crowdsec.service is not failed; whether CrowdSec "
-                                         "steps are pending needs root (sudo boxmunge-server "
-                                         "health)")
+                                         "steps are pending needs root; root's health timer checks it")
     except RecordError as e:
         problems.append(f"the record of CrowdSec's pending steps cannot be trusted ({e})")
         state = None

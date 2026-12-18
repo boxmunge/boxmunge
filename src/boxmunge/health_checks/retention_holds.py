@@ -45,8 +45,7 @@ def check_retention_holds(paths: BoxPaths, *, now: datetime | None = None) -> He
         holds = [h for h in store.load(paths) if h.open]
     except store.HoldStateError as e:
         return HealthCheck(NAME, "warn", f"the preservation holds record cannot be read ({e}); "
-                                         f"the log retention run prunes nothing until it can. "
-                                         f"`sudo boxmunge-server hold list` shows the problem")
+                                         f"the log retention run prunes nothing until it can")
     if not holds:
         return HealthCheck(NAME, "ok", "no preservation hold is open")
     overdue = [h for h in holds if h.overdue(now)]
@@ -58,7 +57,7 @@ def check_retention_holds(paths: BoxPaths, *, now: datetime | None = None) -> He
                    "still needed, or end it: "
                    + "; ".join(f"{_RENEW.format(id=h.id)} or {_END.format(id=h.id)}"
                                for h in overdue))
-    return HealthCheck(NAME, "warn", detail + ". `sudo boxmunge-server hold list` shows them")
+    return HealthCheck(NAME, "warn", detail)
 
 
 def _message(hold: Hold, now: datetime) -> str:

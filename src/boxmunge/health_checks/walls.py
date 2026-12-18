@@ -13,7 +13,7 @@ def check_walls(paths):
     if not ui_config.configured(paths):
         return HealthCheck('ui-walls', 'skip', 'UI is not set up')
     if os.geteuid() != 0:
-        return HealthCheck('ui-walls', 'skip', 'needs root; `sudo boxmunge-server health` checks it')
+        return HealthCheck('ui-walls', 'skip', "needs root; root's health timer checks it")
     try:
         records = WallSessions.live(paths).listing()
         now = int(time.time())
