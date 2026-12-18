@@ -79,6 +79,7 @@ from boxmunge.commands.userns_cmd import cmd_userns
 from boxmunge.commands.version_cmd import cmd_version
 from boxmunge.commands.ui_cmd import cmd_ui
 from boxmunge.commands.plugin_deploy_cmd import cmd_plugin_deploy, cmd_plugin_rollback, cmd_plugin_status
+from boxmunge.commands.plugin_layouts_cmd import cmd_plugin_layouts
 from boxmunge.commands.plugin_runner_cmd import cmd_plugin_runner
 from boxmunge.commands.plugin_cmd import cmd_plugin
 from boxmunge.commands.plugin_consent_cmd import cmd_plugin_consent
@@ -162,6 +163,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "plugin-deploy": cmd_plugin_deploy,
     "plugin-rollback": cmd_plugin_rollback,
     "plugin-status": cmd_plugin_status,
+    "plugin-layouts": cmd_plugin_layouts,
     "upgrade-readiness": cmd_upgrade_readiness,
     "mcp-serve": cmd_mcp_serve,
     "project-add": cmd_project_add,
@@ -187,7 +189,7 @@ UNWIND_ON_SIGTERM = frozenset({
     "backup", "backup-all", "restore", "test-restore", "self-test",
     "check", "check-all", "security", "container-update", "upgrade", "auto-update", "userns",
     "docker-patch",
-    "_run-job", "_plugin-runner", "certs", "supply-chain",
+    "_run-job", "_plugin-runner", "plugin-layouts", "certs", "supply-chain",
 })
 
 

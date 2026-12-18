@@ -203,7 +203,13 @@ def test_bad_directory_is_quarantined_and_next_request_runs(paths, monkeypatch, 
             return real_unlink(name, *a, **kw)
         monkeypatch.setattr(os, 'unlink', unlink)
     spool.submit(REQUEST)
-    monkeypatch.setattr('boxmunge.fs_tree.rmtree_beneath', lambda *a: (_ for _ in ()).throw(OSError('cannot delete')))
+    # plugin_spool imports its retention module lazily, and that module binds
+    # rmtree_beneath at import: import it before the patch so a worker's first
+    # import cannot keep the failing stand-in for later tests.
+    import boxmunge.plugin_spool_retention as retention
+    fail = lambda *a: (_ for _ in ()).throw(OSError('cannot delete'))
+    monkeypatch.setattr('boxmunge.fs_tree.rmtree_beneath', fail)
+    monkeypatch.setattr(retention, 'rmtree_beneath', fail)
     try:
         assert [r[0] for r in spool.claims()] == [REQUEST['id']]
         assert spool.result('0'*16)['status'] == 'refused'

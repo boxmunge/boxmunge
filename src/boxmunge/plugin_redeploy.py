@@ -85,7 +85,7 @@ from boxmunge.commands.quarantine_gate import scan_plugin_image as scan_image
 SCAN_IMPLEMENTED = True
 
 
-def scan_gate(paths, plugin, image_id) -> None:
+def scan_gate(paths, plugin, image_id):
     """Supply-chain admission point for every image about to start."""
     if not callable(scan_image):
         raise ValueError('Plugin scanner is not wired; refusing to start an image.')
@@ -316,7 +316,13 @@ class Runner(Swap):
         return result
 
     def scan(self, name, image):
-        scan_gate(self.paths, name, image)
+        return scan_gate(self.paths, name, image)
+
+    def record_scan(self, name, scan):
+        from boxmunge.cve.scan_state import write_scan_state
+        write_scan_state(self.paths.project_scan_state(name), decisions=scan.decisions,
+                         basis=scan.basis, stopped_reason=scan.stopped_reason,
+                         unscanned=tuple(scan.incomplete_reasons()))
 
     def prune(self, name, release):
         prune_images(self.paths, name, release)

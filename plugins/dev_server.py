@@ -23,10 +23,12 @@ from pathlib import Path
 from urllib.parse import urlencode, parse_qs, urlsplit
 
 if __package__:
+    from plugins.http_refusal import drain_request
     from plugins.routes import POST_ROUTES, post_route, query, parse, route_api
     from plugins.layout_store import layout_route
     from plugins.theme_relay import theme_route
 else:
+    from http_refusal import drain_request
     from routes import POST_ROUTES, post_route, query, parse, route_api
     from layout_store import layout_route
     from theme_relay import theme_route
@@ -225,8 +227,9 @@ class DevServer(ThreadingHTTPServer):
     def process_request(self, request, address):
         if not self.slots.acquire(timeout=ACCEPT_WAIT):
             try:
-                request.setblocking(False)
-                request.send(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                drain_request(request)
+                request.settimeout(.1)
+                request.sendall(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
             except OSError:
                 pass
             finally:

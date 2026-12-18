@@ -22,6 +22,10 @@ LOG_LINES = 20
 _FAILED = ("restarting", "exited", "dead")
 
 
+class GateMissing(ValueError):
+    """Docker has no gate container while its boot service may be rebuilding it."""
+
+
 @dataclass(frozen=True)
 class GateState:
     status: str
@@ -60,6 +64,8 @@ def inspect_state():
                          keep=4096, budget=64 * 1024, capture_output=True, text=True,
                          env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
     if result.returncode:
+        if any(text in result.stderr.lower() for text in ('no such object:', 'no such container:')):
+            raise GateMissing(f"docker inspect {CONTAINER} failed: {result.stderr.strip()}")
         raise ValueError(f"docker inspect {CONTAINER} failed: "
                          f"{result.stderr.strip() or f'exit {result.returncode}'}")
     text = result.stdout

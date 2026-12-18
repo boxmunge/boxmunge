@@ -5178,6 +5178,42 @@ missing project snapshots instead remove only manifest consent and warn. Repair
 state as root; messages name the missing layer. Never widen policy or add manage
 just to silence a sensitive-read refusal.
 
+## Fetch edited plugin layouts over SSH
+
+`plugin-layouts NAME [--id ID]` reads only the named installed plugin's data
+volume through the existing helper, mounted read-only after checking its
+publisher/source identity. Deploy may fetch source plugins; registry plugins
+require `sudo boxmunge-server plugin-layouts NAME` as root. This command adds
+no sudoers rule, privileged helper or persistent state.
+
+Stdout is a deterministic tar of `layouts/<id>.json`, or the single file's
+unchanged bytes with `--id ID`. Stderr reports sizes, SHA256 hashes and counts.
+The layout id must match `[a-z][a-z0-9_-]{0,62}`. The command validates the
+complete helper result before writing stdout and never extracts it on the
+server. Only regular JSON objects with matching `id` and
+`format: "boxmunge.layout/1"` are accepted. Links, hard-link archive members,
+devices, subdirectories, temporary files, duplicate members and unexpected
+names refuse the whole fetch and name the entry. Limits: 64 files, 256 KiB
+per file, 17 MiB helper output, 60 seconds. No saved layouts succeeds with an
+empty tar; a missing `--id` fails. The action log records
+`plugin.layouts_fetch` with file and byte counts only.
+
+From the local source checkout:
+
+```sh
+ssh deploy@box plugin-layouts dash > /tmp/dash-layouts.tar &&
+  tar -xf /tmp/dash-layouts.tar -C plugins/dash
+ssh deploy@box plugin-layouts dash --id ops > /tmp/ops.json &&
+  cp /tmp/ops.json plugins/dash/layouts/ops.json
+```
+
+Check the diff and run the repository's layout/schema checks. Commit the
+files in the image source's `layouts/`, push the commit (or upload a rebuilt
+bundle), then use `plugin-deploy` to redeploy. Revert the overrides in the
+editor afterwards to use the new shipped files. See
+[Design mode and layout editing](../plugins/CUSTOM_DASHBOARDS.md#design-mode-and-layout-editing)
+for the full sequence. Full schema validation belongs to the source repository.
+
 ## Source plugin redeploy runner
 
 See [Private plugins from
