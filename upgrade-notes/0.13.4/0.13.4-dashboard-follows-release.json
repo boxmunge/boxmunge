@@ -1,0 +1,12 @@
+{
+ "id": "0.13.4-dashboard-follows-release",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "The dashboard updates with the platform",
+ "change": "Upgrading the platform now also updates the dashboard that ui enable installed, to the version that ships with the new release; this upgrade does it for 0.13.4 too. A rollback puts it back to the version of the release you return to, when that release is 0.13.4 or later. The upgrade prints one line such as Dashboard updated from 0.13.3 to 0.13.4. Its address, sign-in host, passkeys, access settings and data stay as they are. If the update cannot finish, the platform upgrade still completes, health shows a dashboard-version warning with the reason, and boxmunge tries again by itself about an hour later. A dashboard you installed from another publisher, and development builds, are left alone. You no longer need to run ui enable after an upgrade.",
+ "verify": "After the upgrade, run health. The dashboard-version row says the dashboard runs this release's version, or why it does not yet and when the next try is.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

@@ -4951,17 +4951,30 @@ release signatures: issuer
 subject regexp
 `^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$`.
 It accepts any release tag, so the recorded pin stays the same from one release
-to the next, and a later `ui enable` can update the starter; the version picks
+to the next, and each platform upgrade can update the starter; the version picks
 the image.
 Development versions have no starter pin: enable refuses without creating keys,
 lock files, routes or services and gives the manual `plugin install` route.
 
-**After a platform upgrade**, the starter keeps running the version it was
-installed at. Run `sudo boxmunge-server ui enable AUTH_HOST` again: it
-reinstalls the starter at the running release's version (a candidate's final
-release included), keeps its host and data, and mints no enrollment link because
-enrolled passkeys still work. Consent remains separate. Once the starter matches
-the running release, a rerun changes nothing.
+**Platform upgrades update the starter.** The upgrade reinstalls a starter with
+this publisher pin and image repository at the new release's version (a
+candidate's final release included) and prints one line, for example
+`Dashboard updated from 0.13.3 to 0.13.4.` It keeps the starter's host and
+data, and leaves DNS, the auth host, consent and grants alone; enrolled passkeys
+keep working, so no enrollment link is minted. A rollback re-applies the older
+release, which puts the starter back to that release's version when that
+release is 0.13.4 or later. A rollback from 0.13.4 to 0.13.3 leaves the starter
+at 0.13.4: 0.13.3 has no such step, and its plugin heal keeps the 0.13.4 starter
+running. A starter with another publisher pin or image, or a development build,
+is left as it is, with one INFO line saying why. If the update fails, the
+upgrade still completes; the `dashboard-version` health check warns with the
+reason and the retry time, and root's five-minute health tick retries it an
+hour after each failed attempt, once the upgrade's health checks (probation)
+have finished. A failure after the new version was registered has stopped the
+old one, so the upgrade puts the previous version back at once; if that fails
+too, the dashboard is down and the tick retries it hourly even during
+probation. Nothing needs running by hand. `ui enable AUTH_HOST` on a box whose starter matches the
+running release changes nothing.
 
 Before changing anything, enable checks the four hosts the install needs (the
 egress table in `docs/on-server/SECURITY.md`, "Egress"): on `ghcr.io` it fetches an
@@ -5036,7 +5049,7 @@ sudo boxmunge-server plugin install ghcr.io/boxmunge/dashboard-starter \
 
 Use your running release's version in `--version` (a candidate's, for example
 `0.13.0-rc.1`, as it is). Keep the subject exactly as shown: it is the same pin
-`ui enable` stores, so a later `ui enable` can update the starter. Install still
+`ui enable` stores, so platform upgrades update the starter. Install still
 verifies the image against exactly `refs/tags/v<version>`. Omit `--auth-host` when it
 is already configured. Then run `ui enroll` over SSH.
 

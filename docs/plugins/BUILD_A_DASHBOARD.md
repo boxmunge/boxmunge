@@ -261,8 +261,8 @@ uses Caddy's `local_certs`.
 For the shipped starter, releases publish
 `ghcr.io/boxmunge/dashboard-starter:<version>`; `ui enable AUTH_HOST` selects the
 running release's version, including `X.Y.Z-rc.N` candidates, and keeps a publisher pin for the
-`boxmunge/boxmunge` release workflow, verifying each image at exactly its release tag; rerun it after
-a platform upgrade to move the starter to the running version. Allow HTTPS to `ghcr.io` and
+`boxmunge/boxmunge` release workflow, verifying each image at exactly its release tag. Each platform upgrade
+(and rollback) moves the starter to the running version by itself. Allow HTTPS to `ghcr.io` and
 `pkg-containers.githubusercontent.com`, plus the signature-verification hosts
 in the egress table of `docs/on-server/SECURITY.md`. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify; the box needs
