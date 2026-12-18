@@ -102,3 +102,12 @@ def test_non_ui_role_refused(system):
     with pytest.raises(ActionError, match='UI-role') as exc:
         listing(system)
     assert exc.value.code is ErrorCode.FORBIDDEN
+
+
+def test_successful_listing_is_not_audited_but_a_refusal_is(screens, paths):
+    before = paths.audit_log.read_text()
+    listing(screens)
+    assert 'walls.list' not in paths.audit_log.read_text()[len(before):]
+    with pytest.raises(ActionError):
+        listing(screens, proof='not-a-proof')
+    assert 'walls.list' in paths.audit_log.read_text()[len(before):]

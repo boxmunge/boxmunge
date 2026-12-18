@@ -73,6 +73,8 @@ from boxmunge.ulid import generate_ulid
 ALL_TIERS = frozenset(Tier)
 # A refused name is client-chosen; the audit log keeps only its head.
 MAX_AUDITED_NAME = 128
+# Inline only to consume a session proof; success returns nothing sensitive.
+QUIET_SUCCESS_READS = frozenset({"walls.list"})
 
 
 class Invoker:
@@ -158,7 +160,10 @@ class Invoker:
         if action.job and not action.supervisor_only:
             return self._publish(action, params, safe_params, principal)
         audited = action.tier is not Tier.OBSERVE or (name in INLINE_CEREMONIES and principal.kind is PrincipalKind.PLUGIN)
-        if audited:
+        # walls.list is inline only to consume a session proof; like other observe
+        # reads it returns nothing sensitive, so success is not audited. Failures are.
+        quiet = name in QUIET_SUCCESS_READS
+        if audited and not quiet:
             self._accepted(principal, name, safe_params)
         try:
             data = self._run(action, params, principal, authorized=authorized)
@@ -171,7 +176,7 @@ class Invoker:
                 self._outcome(principal, name, safe_params, "failed", ErrorCode.FAILED.value,
                               f"internal error: {type(e).__name__}: {e}")
             raise
-        if audited:
+        if audited and not quiet:
             self._outcome(principal, name, safe_params, "succeeded")
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
             # Re-read the grant after the handler too. A revocation cannot leak a

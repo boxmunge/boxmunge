@@ -1192,7 +1192,9 @@ A UI-role dashboard lists its own status screens with `walls.list`, a low-risk
 read that needs a fresh login `session_proof` and no passkey. Like the actions
 above it does not need the root security flag; a plugin without the UI role is
 refused. Call it as `POST /v1/actions/walls.list` with
-`{"params": {}, "session_proof": "<fresh gate proof>"}`. It returns:
+`{"params": {}, "session_proof": "<fresh gate proof>"}`. Call it when the
+screens panel opens and after a create, extend or end; never on a timer. A
+successful listing is not audited; a refused or failed one is. It returns:
 
 ```json
 {"walls": [{"id": "<64 hex>", "label": "Office TV", "layout": "office",
