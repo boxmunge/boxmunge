@@ -183,3 +183,7 @@ else
     # Health is safe to repeat; other timer jobs are left to their schedules.
     systemctl start --no-block boxmunge-health.service
 fi
+# The setup helper's socket listens on every box, UI or not: only the apid
+# worker can use it. Started at once even under the shim, unlike a timer: it
+# runs nothing until asked, and its service runs the release env-active names.
+systemctl enable --now boxmunge-setupd.socket

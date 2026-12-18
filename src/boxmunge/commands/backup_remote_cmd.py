@@ -13,30 +13,23 @@ probe fails nothing is written, and the rclone error is summarised.
 """
 from __future__ import annotations
 
-import os
-import stat
 import sys
 from pathlib import Path
-from typing import NoReturn
 
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.commands.backup_remote_show import run_show
 from boxmunge.commands.confirm import ask, ask_secret, confirm
-from boxmunge.config import ConfigError, check_text, load_config
-from boxmunge.fileutil import RenamedNotSyncedError, atomic_write_bytes
-from boxmunge.fs_nofollow import read_text_nofollow
+from boxmunge.config import ConfigError, load_config
 from boxmunge.fs_walk import running_as_root
-from boxmunge.lock_file import root_lock
-from boxmunge.log import log_error, log_operation
-from boxmunge.offsite_config_edit import EditError, with_remote
-from boxmunge.offsite_probe import ProbeDeclined, ProbeError, probe
 from boxmunge.offsite_remote import (
     BACKENDS, DEFAULT_MAX_AGE, DEFAULT_NAME, DEFAULT_S3_PROVIDER, RemoteError, RemoteSpec,
     check_bucket, check_endpoint, check_name, check_path, check_provider, check_region,
-    check_secret, mask, replace_section, sections,
+    check_secret,
 )
+from boxmunge.offsite_settings import apply, describe
 from boxmunge.paths import BoxPaths
 from boxmunge.retention_config import LIFECYCLE_EXTERNAL, parse_age
+from boxmunge.settings_files import Refused
 
 COMMAND = "backup-remote"
 COMPONENT = "backup-remote"
@@ -46,10 +39,6 @@ RETRY = (f"give every value as a flag: {SET} --backend b2 --bucket BUCKET --key-
 SET_OPTIONS = {"--backend", "--bucket", "--path", "--key-id", "--key-file", "--remote-name",
                "--max-age", "--region", "--provider", "--endpoint"}
 SET_FLAGS = {"--key-stdin", "--lifecycle-external", "--yes"}
-
-
-class Refused(Exception):
-    """`set` stops, changing nothing; the message says why."""
 
 
 def _value(parsed, option: str, question: str, *, default: str | None = None,
@@ -142,120 +131,47 @@ def gather(parsed, hostname: str) -> RemoteSpec:
                       endpoint=endpoint)
 
 
-def _describe(spec: RemoteSpec) -> str:
-    retention = (f"snapshots older than {spec.max_age} are deleted by backup-sync"
-                 if spec.max_age else "the bucket's own lifecycle rule expires snapshots")
-    return (f"{spec.backup_remote} ({spec.backend}, key ID {mask(spec.key_id)}); "
-            f"{retention}")
-
-
-def _replacing(paths: BoxPaths, current: str, spec: RemoteSpec, conf_text: str) -> list[str]:
-    """What setting `spec` replaces, one line each; empty when nothing."""
-    lines = []
-    if current and current != spec.backup_remote:
-        lines.append(f"backup_remote is {current} (snapshots already there are not moved)")
-    old = sections(conf_text).get(spec.name)
-    if old is not None:
-        lines.append(f"{paths.rclone_config} has a [{spec.name}] section "
-                     f"(type {old.get('type', 'unset')}); it is replaced")
-    return lines
-
-
-def _occupied_check(spec: RemoteSpec, current: str, yes: bool):
+def _occupied_check(spec: RemoteSpec, yes: bool):
     """Whether to go on into a target path that already holds entries. This
     box's own current path is expected to; any other may be another box's."""
-    def occupied(entries: list[str]) -> bool:
-        shown = ", ".join(entries[:5]) + (f" and {len(entries) - 5} more"
-                                           if len(entries) > 5 else "")
-        if spec.backup_remote == current:
-            print(f"{spec.bucket}/{spec.path} holds this box's off-site copies ({shown}).")
-            return True
-        print(f"WARNING: {spec.bucket}/{spec.path} already holds {shown}. If another box "
-              f"uses this path, the two boxes expire each other's snapshots: give each box "
-              f"its own path (--path).")
-        return yes or confirm(f"{COMMAND} set")
-    return occupied
-
-
-def _stat_and_text(path: Path) -> tuple[os.stat_result, str]:
-    try:
-        st = os.lstat(path)
-        return st, read_text_nofollow(path)
-    except FileNotFoundError as e:
-        raise Refused(f"{path} does not exist; the installer makes it. Re-run the "
-                      f"installer (sudo bash boxmunge-install.sh), then try again") from e
-    except (OSError, UnicodeDecodeError) as e:
-        raise Refused(f"{path} cannot be read: {e}") from e
-
-
-def _write(path: Path, st: os.stat_result, text: str, mode: int) -> None:
-    """Replace path atomically with the old file's owner. A file renamed into
-    place whose directory sync failed holds the new text: said, not raised."""
-    try:
-        atomic_write_bytes(path, text.encode("utf-8"), mode=mode,
-                           owner=(st.st_uid, st.st_gid), refuse_link=True)
-    except RenamedNotSyncedError as e:
-        print(f"WARN: {path} is written, but its directory could not be synced ({e}); "
-              f"a crash before the next sync could bring back the old file.", file=sys.stderr)
+    def for_current(current: str):
+        def occupied(entries: list[str]) -> bool:
+            shown = ", ".join(entries[:5]) + (f" and {len(entries) - 5} more"
+                                               if len(entries) > 5 else "")
+            if spec.backup_remote == current:
+                print(f"{spec.bucket}/{spec.path} holds this box's off-site copies ({shown}).")
+                return True
+            print(f"WARNING: {spec.bucket}/{spec.path} already holds {shown}. If another box "
+                  f"uses this path, the two boxes expire each other's snapshots: give each box "
+                  f"its own path (--path).")
+            return yes or confirm(f"{COMMAND} set")
+        return occupied
+    return for_current
 
 
 def commit(paths: BoxPaths, spec: RemoteSpec, yes: bool) -> int:
-    """Probe the remote and, only when it passes, write both files. Holds
-    the backup-remote lock throughout. Raises Refused."""
-    with root_lock(paths, paths.backup_remote_lock):
-        conf_st, conf_text = _stat_and_text(paths.rclone_config)
-        yml_st, yml_text = _stat_and_text(paths.config_file)
-        current = load_config(paths).get("backup_remote") or ""
-        try:
-            new_yml = with_remote(yml_text, {
-                "backup_remote": spec.backup_remote, "backup_remote_max_age": spec.max_age,
-                "backup_remote_lifecycle": LIFECYCLE_EXTERNAL if spec.lifecycle_external
-                else None})
-        except EditError as e:
-            raise Refused(f"{paths.config_file} cannot be edited safely: {e}. Set the remote "
-                          f"by hand (OPERATIONS.md, 'Setting up off-site backup by hand')") from e
-        try:
-            check_text(yml_text, paths.config_file)
-        except ConfigError as e:
-            raise Refused(f"{paths.config_file} already has a problem, so nothing was changed. "
-                          f"Fix it first, then run {COMMAND} set again: {e}") from e
-        try:
-            check_text(new_yml, paths.config_file)
-        except ConfigError as e:
-            raise Refused(f"{paths.config_file} would not be valid with this remote, so "
-                          f"nothing was changed: {e}") from e
-        replaced = _replacing(paths, current, spec, conf_text)
-        if replaced:
-            print("This replaces the off-site remote set now:\n  "
-                  + "\n  ".join(replaced) + f"\nwith {_describe(spec)}.")
-            if not yes and not confirm(f"{COMMAND} set"):
-                return 1
+    """Probe the remote and, only when it passes, write both files
+    (offsite_settings.apply, the path the dashboard's helper takes too).
+    Raises Refused."""
+    def confirm_replace(replaced: list[str]) -> bool:
+        print("This replaces the off-site remote set now:\n  "
+              + "\n  ".join(replaced) + f"\nwith {describe(spec)}.")
+        return yes or confirm(f"{COMMAND} set")
+
+    def announce() -> None:
         print(f"Checking {spec.backend} bucket {spec.bucket}: listing it, then writing, "
               f"reading back and deleting a test file under {spec.bucket}/{spec.path}...")
-        try:
-            result = probe(paths, spec, _occupied_check(spec, current, yes))
-        except ProbeDeclined as e:
-            raise Refused(f"nothing was changed: {e}") from e
-        except ProbeError as e:
-            log_error(COMPONENT, f"remote {spec.backup_remote} failed its probe; nothing "
-                                 f"changed: {e}", paths)
-            raise Refused(f"the remote failed its check, so nothing was changed: {e}") from e
-        new_conf = replace_section(conf_text, spec.name, spec.section())
-        _write(paths.rclone_config, conf_st, new_conf, stat.S_IMODE(conf_st.st_mode) & 0o640)
-        try:
-            _write(paths.config_file, yml_st, new_yml, stat.S_IMODE(yml_st.st_mode))
-        except OSError as e:
-            _put_back(paths, conf_st, conf_text, e)
-    log_operation(COMPONENT, f"off-site remote set: {_describe(spec)}", paths, detail={
-        "remote": spec.backup_remote, "backend": spec.backend,
-        "replaced": bool(replaced), "max_age": spec.max_age,
-        "lifecycle_external": spec.lifecycle_external})
-    _report(spec, result.left_behind)
+
+    applied = apply(paths, spec, confirm=confirm_replace, occupied=_occupied_check(spec, yes),
+                    announce=announce)
+    if applied is None:
+        return 1
+    _report(spec, applied.left_behind)
     return 0
 
 
 def _report(spec: RemoteSpec, left_behind: str | None) -> None:
-    print(f"Off-site remote set: {_describe(spec)}.")
+    print(f"Off-site remote set: {describe(spec)}.")
     if left_behind:
         print(f"NOTE: the key may not delete files, so the probe's test file {left_behind} "
               f"stays; that is fine with the bucket's own lifecycle rule. Remove it from "
@@ -268,19 +184,6 @@ def _report(spec: RemoteSpec, left_behind: str | None) -> None:
               "their .sig files the same rule.")
     print("The 03:00 backup-sync copies the snapshots there; to copy them now, run "
           "backup-sync in the deploy shell.")
-
-
-def _put_back(paths: BoxPaths, conf_st: os.stat_result, conf_text: str,
-              cause: OSError) -> NoReturn:
-    """boxmunge.yml was not written: rclone.conf goes back to what it was."""
-    try:
-        _write(paths.rclone_config, conf_st, conf_text, stat.S_IMODE(conf_st.st_mode))
-    except OSError as e:
-        raise Refused(f"{paths.config_file} could not be written ({cause}), and "
-                      f"{paths.rclone_config}, already holding the new section, could not "
-                      f"be put back ({e}). Check both files by hand") from e
-    raise Refused(f"{paths.config_file} could not be written ({cause}); "
-                  f"{paths.rclone_config} was put back as it was. Nothing changed") from cause
 
 
 def run_set(paths: BoxPaths, parsed) -> int:

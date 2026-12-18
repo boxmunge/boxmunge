@@ -281,6 +281,8 @@ API_FRONTENDS = frozenset({
     "commands/app_keys_ensure.py",  # fixed root deploy helper records app-key setup
     "commands/plugin_layouts_cmd.py",  # read-only layout fetch records its counts in the action audit log
 
+    # The setup helper: the approval binding key (root_state), canonical JSON and closed schemas.
+    "setup_lane/binding.py", "setup_lane/operations.py", "setup_lane/server.py",
     "plugin_host.py",  # gate key copies for host provisioning; plugins receive no key files
     "plugin_store.py",  # root-owned registrations shared with admission/worker readers
     "plugin_lifecycle.py",  # operator-only lifecycle and grant changes are audited

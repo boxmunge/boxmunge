@@ -1,0 +1,17 @@
+[Unit]
+Description=boxmunge setup helper socket (the apid worker's lane to recommended setup changes)
+
+[Socket]
+# root:root 0600 in a root 0700 directory: only root can connect, and the
+# helper refuses any peer outside boxmunge-apid-worker.service. Its own
+# directory, so /run/boxmunge (the deploy-reachable worker socket) keeps 0755.
+ListenStream=/run/boxmunge-setup/setup.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0700
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

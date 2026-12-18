@@ -516,6 +516,13 @@ exec /opt/boxmunge/env-active/bin/boxmunge-apid "$@"
 WRAPPER
 chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-apid"
 
+# The setup helper (boxmunge-setupd.socket): root, closed operations, apid worker only.
+cat > "${BOXMUNGE_ROOT}/bin/boxmunge-setupd" <<'WRAPPER'
+#!/usr/bin/env bash
+exec /opt/boxmunge/env-active/bin/boxmunge-setupd "$@"
+WRAPPER
+chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-setupd"
+
 # deploy's login shell and SFTP wrapper, sshd's SFTP Subsystem, and boxmunge's
 # sshd drop-in (key-only logins, no forwarding for deploy).
 # shellcheck source=bootstrap/install-ssh.sh

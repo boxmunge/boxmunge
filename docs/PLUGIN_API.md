@@ -1310,6 +1310,76 @@ project lock applies to a gate session; the store has its own stable lock.
 Duplicate worker delivery is refused. Ending a session never removes its
 passkey.
 
+### Box settings: off-site backup and alerts
+
+A UI-role dashboard can show and change the box's off-site backup remote and its
+Pushover alert keys. Secrets are write-only: no action returns one, and the
+server redacts them before the result schema check. This is the same redaction
+`backup-remote show` uses, and it applies to every plugin, including one that holds
+the security views. Plugins without the UI role are refused.
+
+`settings.get` and `settings.test_alerts` use a fresh login `session_proof`, as
+`walls.list` does, and no passkey. `settings.get` returns:
+
+```json
+{"offsite": {"configured": true, "inline": false, "remote": "offsite",
+             "backend": "b2", "bucket": "my-bucket", "path": "box1.example.com",
+             "region": null, "provider": null, "endpoint": null,
+             "key_id": "****0001", "key": "set", "max_age": "35d",
+             "lifecycle_external": false, "default_path": "box1.example.com",
+             "last_success": "2026-12-18T03:00:12Z", "failing_since": null},
+ "alerts": {"configured": true, "user_key": "****wxyz", "app_token": "set"}}
+```
+
+The key ID and user key show at most their last four characters, as `"****abcd"`,
+or as `"**** (short; hidden)"` when the value is short. The secret key and the
+application token show only as `"set"` or `null`. A remote written as an inline
+rclone connection string, which can carry keys, is reported only as `inline: true`.
+`default_path` is the path inside the bucket that the dashboard should suggest.
+`settings.test_alerts` sends a test alert with the saved keys and returns
+`{"sent": true}`. It fails with `failed` if Pushover refuses the alert, and with
+`invalid_params` if no keys are set.
+
+The four writes are high-risk and run inline. Each needs a fresh, single-use
+passkey approval through the normal approval flow, and none needs project
+consent or the security flag:
+
+- `settings.set_offsite` takes `{backend: "b2"|"s3", bucket, path, key_id, key}`
+  plus exactly one of `max_age` (like `"35d"` or `"8w"`) or
+  `lifecycle_external: true`. For S3 it also takes `region`, and optionally
+  `provider` and `endpoint`. The remote is checked live first, within about ten
+  seconds: the server lists the bucket, then writes, reads back and deletes a test
+  file. If any step fails, nothing is saved and the error says why with the keys
+  struck out. A path that already holds another box's files is refused, because two
+  boxes on one path expire each other's snapshots. It returns
+  `{remote, replaced, left_behind}`. `left_behind` is true when the key could
+  not delete the test file, which is allowed only with `lifecycle_external`. For
+  a slower remote, use `backup-remote set` over SSH.
+- `settings.clear_offsite` takes `{}`. Backups stop going off-site, and snapshots
+  already there stay. It returns `{section_removed}`; only boxmunge's own
+  `[offsite]` rclone section is removed.
+- `settings.set_alerts` takes `{user_key, app_token}`, each 30 letters and digits.
+  A test notification is sent with the new keys first, and nothing is saved
+  unless Pushover accepts it. It returns `{replaced}`.
+- `settings.clear_alerts` takes `{}` and turns alerts off, after which health's
+  `alerts` check warns. It returns `{was_set}`.
+
+An approval binds the parameters with each secret replaced by a keyed hash. The
+approval page, the ceremony store and the nightly digest never hold a secret.
+The approval also binds the settings as they were when it was granted. If
+boxmunge.yml or rclone.conf changes before the action runs, for example by
+`backup-remote set` at the terminal, the call fails with `stale_approval` and
+nothing is written. If another settings change is running, the call fails with
+`busy`. The audit log records the call with the secrets as `<redacted>`, and the
+operations log records what changed, never a key.
+
+The apid worker cannot write root's configuration. It hands each approved write
+to `boxmunge-setupd`, a socket-activated root helper. The helper serves a closed set of typed
+operations and accepts connections only from the apid worker. It refuses an
+unknown operation or a parameter outside the operation's schema, and it re-checks
+both bindings under the settings lock before running the same code as
+`backup-remote set`.
+
 ### Sign out of the current browser
 
 Self sign-out is a gate operation on the **plugin origin**, independent of

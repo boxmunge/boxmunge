@@ -1,0 +1,30 @@
+[Unit]
+Description=boxmunge setup helper (closed, typed setup operations for the apid worker)
+Requires=boxmunge-setupd.socket
+After=docker.service boxmunge-setupd.socket
+
+[Service]
+Type=exec
+User=root
+# Serves the connections systemd hands it one at a time, then exits after
+# ten idle seconds; the socket starts it again on the release then active.
+ExecStart=/opt/boxmunge/bin/boxmunge-setupd
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+# Docker's socket for the off-site probe; HTTPS to the remote and Pushover.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+# boxmunge.yml is replaced by a rename in config/, so config/ is writable;
+# upgrade-root holds the settings lock; logs and state take the oplog.
+ReadWritePaths=/opt/boxmunge/config /opt/boxmunge/upgrade-root /opt/boxmunge/logs /opt/boxmunge/state
+MemoryMax=256M
+TasksMax=64
+Restart=no
+TimeoutStopSec=30

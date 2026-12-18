@@ -31,7 +31,9 @@
 # 0.13 adds the plugin API sockets (boxmunge-apid-gate.socket,
 # boxmunge-apid-worker.socket, the boxmunge-apid@.socket template and its
 # numeric instances). 0.12.8 has no plugin code: rollback and heal retire
-# them (0.13 shim), the instances before their template.
+# them (0.13 shim), the instances before their template. 0.13.5 adds the
+# setup helper (boxmunge-setupd.socket and .service), retired the same way
+# on a rollback past it and enabled again by a restore that ships it.
 
 SYSTEMD_UNIT_DIR="${BOXMUNGE_SYSTEMD_DIR:-/etc/systemd/system}"
 
@@ -444,7 +446,9 @@ restore_slot_units() {
     # units keep the watch they loaded, so changed paths are restarted too.
     while IFS= read -r unit; do
         name="${unit##*/}"
-        [[ "$name" != *.service && "$name" != *.socket ]] || continue
+        # Sockets stay as `ui enable` left them, but the setup helper's
+        # listens on every box (bootstrap/systemd-units.sh), so it comes back too.
+        [[ "$name" != *.service && "$name" != *.socket ]] || [[ "$name" == boxmunge-setupd.socket ]] || continue
         enabled+=("$name")
         if [[ "$name" == *.path ]] && ! cmp -s "$unit" "$SYSTEMD_UNIT_DIR/$name"; then changed+=("$name"); fi
     done < <(units_in "$src")

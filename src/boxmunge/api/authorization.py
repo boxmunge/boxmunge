@@ -24,7 +24,7 @@ from boxmunge.api.principal import Principal, Tier, refusal
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
-from boxmunge.api.security_ceremony import SECURITY_READS, SESSION_CALLS, WALL_OPERATIONS, consume as consume_security
+from boxmunge.api.security_ceremony import SESSION_CALLS, SINGLE_USE, consume as consume_security
 from boxmunge.api.sessions import Sessions
 from boxmunge.api.webauthn import VerificationError, decode, encode
 from boxmunge.fileutil import LockError
@@ -63,7 +63,7 @@ class PluginAuthorization:
               approval: dict | None, proof: str | None) -> Authorized:
         grant = self.grants.authorize(principal, params)
         enforce(self.paths, grant, action.name, params)
-        if action.name in (SECURITY_READS | WALL_OPERATIONS):
+        if action.name in SINGLE_USE:
             record = consume_security(self, principal, action.name, params, approval)
             return Authorized(record['payload']['plan'], {'session': None, 'credential': record['credential']})
         session_call = action.name in SESSION_CALLS

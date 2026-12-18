@@ -18,6 +18,7 @@ boxmunge-server = "boxmunge.cli:main"
 boxmunge-shell = "boxmunge.shell:main"
 boxmunge-sftp = "boxmunge.sftp_receive:main"
 boxmunge-apid = "boxmunge.api.apid:main"
+boxmunge-setupd = "boxmunge.setup_lane.server:main"
 
 [build-system]
 requires = ["setuptools>=68.0"]

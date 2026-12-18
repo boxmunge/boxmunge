@@ -14,6 +14,8 @@ SCRIPT = REPO / "bootstrap" / "systemd-units.sh"
 TIMERS = sorted(p.name for p in (REPO / "systemd").glob("*.timer"))
 PATHS = sorted(p.name for p in (REPO / "systemd").glob("*.path"))
 ENABLED = sorted(TIMERS + PATHS)
+# The setup helper's socket: on every box, started even under the shim (it runs nothing unasked).
+SETUPD = "enable --now boxmunge-setupd.socket"
 
 
 def _run(tmp_path: Path, bundle: Path, **env: str) -> list[str]:
@@ -58,6 +60,7 @@ def test_installs_every_unit_and_enables_every_timer(tmp_path) -> None:
     installed = sorted(p.name for p in (tmp_path / "etc-systemd").iterdir())
     assert installed == sorted(p.name for p in (REPO / "systemd").iterdir())
     assert calls[:2] == ["daemon-reload", "enable --now " + " ".join(ENABLED)]
+    assert calls[-1] == SETUPD
 
 
 def test_installs_the_path_unit_and_enables_it(tmp_path) -> None:
@@ -77,8 +80,8 @@ def test_a_changed_path_unit_is_restarted_so_its_watch_applies(tmp_path) -> None
     _run(tmp_path, bundle)
     changed = bundle / "systemd" / "boxmunge-jobs.path"
     changed.write_text(changed.read_text() + "# changed\n")
-    assert _run(tmp_path, bundle)[-2:] == [
-        "restart boxmunge-jobs.path", "start --no-block boxmunge-health.service"]
+    assert _run(tmp_path, bundle)[-3:] == [
+        "restart boxmunge-jobs.path", "start --no-block boxmunge-health.service", SETUPD]
 
 
 def test_units_record_includes_path_units(tmp_path) -> None:
@@ -111,8 +114,8 @@ def test_a_changed_timer_is_restarted_so_its_schedule_applies(tmp_path) -> None:
     changed = bundle / "systemd" / "boxmunge-backup.timer"
     changed.write_text(changed.read_text().replace("OnCalendar=", "OnCalendar=*-*-* 05:00\n#"))
     calls = _run(tmp_path, bundle)
-    assert calls[-2:] == ["restart boxmunge-backup.timer",
-                          "start --no-block boxmunge-health.service"]
+    assert calls[-3:] == ["restart boxmunge-backup.timer",
+                          "start --no-block boxmunge-health.service", SETUPD]
 
 
 def test_upgrade_rearms_every_active_timer_immediately_after_reload(tmp_path):
@@ -126,7 +129,7 @@ def test_upgrade_rearms_every_active_timer_immediately_after_reload(tmp_path):
     assert calls[0] == "daemon-reload"
     # Backup's unit is unchanged: reload still requires re-arming it. New
     # inactive timers remain deferred, so they cannot run on the old code.
-    assert calls == ["daemon-reload", "restart " + active, "enable " + " ".join(ENABLED)]
+    assert calls == ["daemon-reload", "restart " + active, "enable " + " ".join(ENABLED), SETUPD]
     assert not any(c.startswith("start ") for c in calls)
 
 
@@ -269,7 +272,7 @@ def test_under_the_shim_inactive_triggers_are_enabled_and_never_started(tmp_path
     changed = bundle / "systemd" / "boxmunge-backup.timer"
     changed.write_text(changed.read_text().replace("OnCalendar=", "OnCalendar=*-*-* 05:00\n#"))
     calls = _run(tmp_path, bundle, FROM_UPGRADE_SHIM="1")
-    assert calls == ["daemon-reload", "enable " + " ".join(ENABLED)]
+    assert calls == ["daemon-reload", "enable " + " ".join(ENABLED), SETUPD]
     assert (tmp_path / "etc-systemd" / "boxmunge-backup.timer").read_text() == changed.read_text()
 
 
