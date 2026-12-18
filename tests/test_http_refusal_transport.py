@@ -87,3 +87,15 @@ def test_refusal_drain_has_byte_and_time_bounds(module, monkeypatch):
     request = Request(chunks)
     helper.drain_request(request)
     assert len([event for event in request.events if event[0] == 'recv']) == 1
+
+
+@pytest.mark.parametrize('module', ['boxmunge.api.http_refusal', 'plugins.http_refusal'])
+def test_a_complete_request_is_not_waited_on_again(module):
+    drain = importlib.import_module(module).drain_request
+    get = Request([b'GET /x HTTP/1.1\r\nHost: a\r\n\r\n'])
+    drain(get)
+    assert [e for e in get.events if e[0] == 'recv'] == [('recv', 4096)]    # no second read
+    post = Request([b'POST /x HTTP/1.1\r\nContent-Length: 6\r\n\r\nab', b'cdef'])
+    drain(post)
+    assert not any(post.chunks)                       # the announced body was read
+    assert [e for e in post.events if e[0] == 'recv'] == [('recv', 4096)] * 2
