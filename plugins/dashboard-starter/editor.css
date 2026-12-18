@@ -16,6 +16,7 @@
 .bm-grid[data-editing="true"] .bm-panel__body{overflow:auto;min-height:min-content;flex-shrink:0;scrollbar-color:var(--bm-text-2) var(--bm-surface-solid);scrollbar-width:thin}
 .bm-grid[data-editing="true"] .bm-panel__body[inert]{border:var(--bm-bw) dashed var(--bm-stale)}
 .bm-grid[data-editing="true"] .bm-btn[data-action]{opacity:1;color:var(--bm-stale);border-style:dashed;cursor:default}
+/* 44px is the accessibility minimum touch target: keep it a literal, never a token, so a theme cannot shrink it. */
 .bm-grid[data-editing="true"] :is(.bm-handle,.bm-resize){touch-action:none;min-width:44px;min-height:44px;width:calc(var(--bm-s4) * 2);height:calc(var(--bm-s4) * 2);font-family:var(--bm-font-mono)}
 .bm-grid[data-editing="true"] > .bm-panel:focus-visible,.bm-editor-panel-tools button:focus-visible,
 .bm-grid[data-editing="true"] :is(.bm-handle,.bm-resize):focus-visible{outline:2px solid var(--bm-focus);outline-offset:var(--bm-s1)}

@@ -109,7 +109,7 @@ window.BM = (() => {
     if (!error.expired) console.error(error);
     const text = String(error.message || panelStrings.readFailed).slice(0, 4096)
       .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g, " ").replace(/<[^>]*>/g, " ")
-      .replace(/(?:[a-z]:\\|\/)[^\s<>"']+/gi, "[path]").replace(/\s+/g, " ").trim();
+      .replace(/(?<!\w)(?:[a-z]:\\|\/)[^\s<>"']+/gi, "[path]").replace(/\s+/g, " ").trim();
     const message = text.length > 320 ? text.slice(0, 319) + "…" : text;
     return error.expired ? message : `${message || panelStrings.readFailed} ${panelStrings.readFailedNext}`;
   }
