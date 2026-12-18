@@ -53,12 +53,17 @@ class TestMigrateOnLoad:
         assert load_manifest(link)["schema_version"] == CURRENT_SCHEMA_VERSION
         assert link.is_symlink()
 
-    @pytest.mark.parametrize("bad", [True, "2", CURRENT_SCHEMA_VERSION + 1, 0])
+    @pytest.mark.parametrize("bad", [True, "2", 0])
     def test_invalid_schema_version_is_left_for_validation(
         self, tmp_path: Path, bad: object,
     ) -> None:
         path = _write(tmp_path / "manifest.yml", {**V1, "schema_version": bad})
         assert load_manifest(path)["schema_version"] == bad
+
+    def test_a_newer_schema_is_refused_not_half_read(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "manifest.yml", {**V1, "schema_version": CURRENT_SCHEMA_VERSION + 1})
+        with pytest.raises(ManifestError, match="up to 3"):
+            load_manifest(path)
 
     def test_as_written_is_not_migrated(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "manifest.yml", V1)

@@ -80,7 +80,17 @@ def load_manifest(path: Path) -> dict[str, Any]:
     Raises ManifestError, naming the file, if it doesn't exist, can't be
     read, parsed or migrated.
     """
-    return at_current_schema(load_manifest_as_written(path), path)
+    written = load_manifest_as_written(path)
+    version = written.get("schema_version", 1)
+    if isinstance(version, int) and not isinstance(version, bool):
+        from boxmunge.plugin_manifest import CURRENT_PLUGIN_SCHEMA_VERSION
+        newest = CURRENT_PLUGIN_SCHEMA_VERSION if "plugin" in written else CURRENT_SCHEMA_VERSION
+        if version > newest:  # a stored manifest from a newer boxmunge must never be half-read
+            raise ManifestError(
+                f"Unsupported schema_version {version} in {path}. This boxmunge "
+                f"supports schema_version up to {newest}. Upgrade boxmunge to use "
+                f"this manifest.")
+    return at_current_schema(written, path)
 
 
 def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
