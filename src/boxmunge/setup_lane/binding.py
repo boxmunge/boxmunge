@@ -70,9 +70,9 @@ def digest(operation: str, bound_params: dict[str, Any]) -> str:
 
 
 def strike(text: str, params: dict[str, Any]) -> str:
-    """text with every secret value in params struck out."""
-    for name in SECRET_FIELDS & set(params):
-        value = params[name]
-        if isinstance(value, str) and value:
-            text = text.replace(value, "****")
+    """text with every secret value in params struck out, the longest first,
+    so a secret inside another leaves no tail of the longer one."""
+    values = [params[name] for name in SECRET_FIELDS & set(params)]
+    for value in sorted((v for v in values if isinstance(v, str) and v), key=len, reverse=True):
+        text = text.replace(value, "****")
     return text

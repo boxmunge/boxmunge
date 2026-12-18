@@ -126,17 +126,22 @@ def _read(conn: socket.socket) -> Any:
 def serve_one(paths: BoxPaths, conn: socket.socket,
               peer_check: Callable[[socket.socket], bool] = peer_is_worker) -> None:
     conn.settimeout(READ_TIMEOUT)
+    doc: Any = None
     try:
         if not peer_check(conn):
             reply = {"ok": False, "code": "forbidden",
                      "message": f"only {WORKER_UNIT} may use the setup helper"}
         else:
             try:
-                reply = answer(paths, _read(conn))
+                doc = _read(conn)
+                reply = answer(paths, doc)
             except Refusal as e:
                 reply = {"ok": False, "code": e.code, "message": e.message}
-    except Exception as e:   # a bug: said in the journal, never a parameter value
-        traceback.print_exc(file=sys.stderr)
+    except Exception as e:   # a bug: said in the journal, with the request's secrets struck
+        text = traceback.format_exc()
+        params = doc.get("params") if isinstance(doc, dict) else None
+        print(strike(text, params) if isinstance(params, dict) else text,
+              file=sys.stderr, end="")
         reply = {"ok": False, "code": "failed",
                  "message": f"the setup helper failed ({type(e).__name__}); see its journal: "
                             f"journalctl -u boxmunge-setupd"}

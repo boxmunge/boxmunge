@@ -276,6 +276,28 @@ def test_secrets_are_struck_from_failures_and_their_log(box, monkeypatch):
     assert leaked(box, json.dumps(reply)) == []
 
 
+def test_strike_replaces_the_longest_secret_first():
+    from boxmunge.setup_lane.binding import strike
+    inner, outer = "abcdefgh", "abcdefgh12345678"
+    params = {"key_id": inner, "key": outer}
+    assert strike(f"a {outer} and {inner}.", params) == "a **** and ****."
+
+
+def test_a_crash_traceback_is_printed_with_secrets_struck(box, monkeypatch, capsys):
+    def crash(_paths, _doc):
+        raise RuntimeError(f"bug near {APP_TOKEN} and {USER_KEY}")
+    monkeypatch.setattr(server, "answer", crash)
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        theirs.sendall(json.dumps(request(box, "alerts.set", ALERTS)).encode())
+        theirs.shutdown(socket.SHUT_WR)
+        server.serve_one(box, ours, lambda _conn: True)
+        reply = json.loads(theirs.recv(65536))
+    err = capsys.readouterr().err
+    assert reply["code"] == "failed" and "RuntimeError" in err and "****" in err
+    assert leaked(box, err, json.dumps(reply)) == []
+
+
 def test_a_request_that_never_arrives_is_refused_in_time(box, monkeypatch):
     monkeypatch.setattr(server, "READ_TIMEOUT", 0.3)
     ours, theirs = socket.socketpair()
@@ -284,6 +306,31 @@ def test_a_request_that_never_arrives_is_refused_in_time(box, monkeypatch):
         server.serve_one(box, ours, lambda _conn: True)
         reply = json.loads(theirs.recv(65536))
     assert reply["code"] == "refused" and "in time" in reply["message"]
+
+
+class _Conn:
+    """A peer whose SO_PEERCRED says root and whose SO_PEERPIDFD fails."""
+
+    def __init__(self, errno_value):
+        self.errno_value = errno_value
+
+    def getsockopt(self, _level, option, *_size):
+        import os
+        import struct
+        from boxmunge.setup_lane import peer
+        if option == peer.SO_PEERPIDFD:
+            raise OSError(self.errno_value, os.strerror(self.errno_value))
+        return struct.pack("3i", os.getpid(), 0, 0)
+
+
+@pytest.mark.parametrize("errno_name, admitted", [
+    ("ENOPROTOOPT", True), ("EBADF", False), ("ENOMEM", False)])
+def test_only_a_missing_pidfd_feature_falls_back(monkeypatch, errno_name, admitted):
+    import errno
+    from boxmunge.setup_lane import peer
+    monkeypatch.setattr(peer.socket, "SO_PEERCRED", 17, raising=False)
+    monkeypatch.setattr(peer, "_cgroup_lines", lambda _pid: [peer.CGROUP_LINE])
+    assert peer.peer_is_worker(_Conn(getattr(errno, errno_name))) is admitted
 
 
 linux_only = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"),

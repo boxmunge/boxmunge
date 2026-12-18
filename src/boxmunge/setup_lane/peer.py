@@ -17,6 +17,7 @@ have had to be root to connect).
 """
 from __future__ import annotations
 
+import errno
 import os
 import signal
 import socket
@@ -36,10 +37,14 @@ def _cgroup_lines(pid: int) -> list[str]:
 
 
 def _peer_pidfd(conn: socket.socket) -> int | None:
+    """The peer's pidfd; None only on a kernel without SO_PEERPIDFD
+    (ENOPROTOOPT). Any other failure raises: the caller refuses."""
     try:
         return conn.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD)
-    except OSError:
-        return None   # an older kernel: fall back to the SO_PEERCRED pid
+    except OSError as e:
+        if e.errno == errno.ENOPROTOOPT:
+            return None   # an older kernel: fall back to the SO_PEERCRED pid
+        raise
 
 
 def _pidfd_pid(pidfd: int) -> int:
@@ -63,7 +68,10 @@ def peer_is_worker(conn: socket.socket) -> bool:
     pid, uid, _gid = struct.unpack("3i", creds)
     if uid != ROOT_UID:
         return False
-    pidfd = _peer_pidfd(conn)
+    try:
+        pidfd = _peer_pidfd(conn)
+    except OSError:
+        return False   # fail closed: only a missing feature falls back
     try:
         if pidfd is not None:
             pid = _pidfd_pid(pidfd)
