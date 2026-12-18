@@ -438,9 +438,9 @@ class Handler(BaseHTTPRequestHandler):
     def _stream(self, parsed) -> None:
         query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=2)
         if parsed.path == "/api/live":
-            if query:
-                raise ValueError("Fleet streams take no query parameters.")
-            target = "/v1/events"
+            if query and query != {"metrics": ["1"]}:
+                raise ValueError("Fleet streams take no query parameters except metrics=1.")
+            target = "/v1/events?metrics=1" if query else "/v1/events"
         else:
             if set(query) != {"id"} or len(query["id"]) != 1 or not JOB.fullmatch(query["id"][0]):
                 raise ValueError("Choose a job from Recent jobs to open its event stream.")

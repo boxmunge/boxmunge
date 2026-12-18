@@ -108,14 +108,14 @@ class ApiApp:
 
     def event_stream(self, target: str, last_ids: list[str] | None) -> sse.EventStream:
         from boxmunge.api.state_events import StateEvents
-        watch = None
-        if target == "/v1/events" and self._invoker._authorization is not None:
+        watch, fleet = None, sse.parse_target(target)[0] is None  # a bad target is refused before any watcher
+        if fleet and self._invoker._authorization is not None:
             watch = StateEvents(self._invoker.paths)
         app_events = None
         try:
             relay, auth = getattr(self._invoker, "_app_relay", None), self._invoker._authorization
             from boxmunge.api.principal import PrincipalKind
-            if target == "/v1/events" and relay is not None and auth is not None and self._principal.kind is PrincipalKind.PLUGIN:
+            if fleet and relay is not None and auth is not None and self._principal.kind is PrincipalKind.PLUGIN:
                 def allowed():
                     from boxmunge.project_registry import load_registered_projects
                     grant = auth.grants.authorize(self._principal, {})

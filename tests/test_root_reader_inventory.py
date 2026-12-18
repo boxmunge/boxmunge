@@ -168,6 +168,7 @@ RAW_READS: dict[str, int] = {
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "health_checks/host_defences.py": 1,  # /proc/swaps is kernel-owned: deploy cannot write it
     "health_checks/build_worker.py": 1,  # /proc/sys is kernel-owned: deploy cannot write it
+    "host_metrics/procfs.py": 1,  # /proc, /sys and cgroup files are kernel-owned: deploy cannot write them
     "system_container.py": 1,
     "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install
     "theme_package.py": 1,  # shipped theme_spdx.json: deploy cannot write the install

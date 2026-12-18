@@ -34,3 +34,8 @@ class LiveHost:
         """Raises DockerError when the log cannot be read."""
         from boxmunge.caddy_runtime_log import read_caddy_runtime_log
         return read_caddy_runtime_log(since_minutes)
+
+    def metrics(self, *, after: int | None, limit: int | None) -> dict[str, Any]:
+        """The process's shared sampler's buffer (host_metrics.sampler)."""
+        from boxmunge.host_metrics.live import live_sampler
+        return live_sampler(self._paths).snapshot(after=after, limit=limit)

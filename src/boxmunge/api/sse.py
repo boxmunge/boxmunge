@@ -2,7 +2,8 @@
 """Bounded, authorized SSE streams over apid's existing Unix transport.
 
 Job streams replay durable events by sequence; fleet streams send current
-snapshots, not a historical change journal. Fleet and job reads go through invoke on every refresh. Approval changes
+snapshots, not a historical change journal. `/v1/events?metrics=1` also sends
+each new live metrics sample (metrics_feed). Fleet and job reads go through invoke on every refresh. Approval changes
 use kernel notifications; they never depend on snapshot refresh timers.
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ FLEET_POLL_INTERVAL = 5.0
 HEARTBEAT_INTERVAL = 10.0
 WRITE_TIMEOUT = 2.0
 RETRY_MS = 2000
+METRICS_QUERY = "metrics=1"
 _JOB = re.compile(rf"/v1/jobs/({JOB_ID_PATTERN})/events")
 _CURSOR = re.compile(r"0|[1-9][0-9]{0,15}")
 Read = Callable[[str, dict[str, Any]], dict[str, Any]]
@@ -56,25 +58,39 @@ def frame(event: str, data: Any, identifier: int | str | None = None) -> bytes:
     return f"{header}event: {event}\ndata: {payload}\n\n".encode()
 
 
+def parse_target(target: str) -> tuple[str | None, bool]:
+    """(job id or None for the fleet stream, whether metrics were asked for).
+    Checked before any watcher or subscription is made for the stream."""
+    parsed = urlsplit(target)
+    wants_metrics = parsed.path == "/v1/events" and parsed.query == METRICS_QUERY
+    if parsed.query and not wants_metrics or parsed.fragment:
+        raise ActionError(ErrorCode.INVALID_PARAMS,
+                          f"Event streams take no query parameters except {METRICS_QUERY} on /v1/events; "
+                          "use Last-Event-ID for a job resume.")
+    match = _JOB.fullmatch(parsed.path)
+    if match is None and parsed.path != "/v1/events":
+        raise ActionError(ErrorCode.NOT_FOUND,
+                          "Unknown event stream. Use /v1/events or /v1/jobs/<id>/events.")
+    return (match[1] if match else None), wants_metrics
+
+
 class EventStream:
     def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None, approval_watch=None, app_events=None) -> None:
-        parsed = urlsplit(target)
-        if parsed.query or parsed.fragment:
-            raise ActionError(ErrorCode.INVALID_PARAMS,
-                              "Event streams take no query parameters; use Last-Event-ID for a job resume.")
-        match = _JOB.fullmatch(parsed.path)
-        if match is None and parsed.path != "/v1/events":
-            raise ActionError(ErrorCode.NOT_FOUND,
-                              "Unknown event stream. Use /v1/events or /v1/jobs/<id>/events.")
-        self.read, self.job_id = read, match[1] if match else None
+        job_id, wants_metrics = parse_target(target)
+        self.read, self.job_id = read, job_id
         self.after = cursor(last_ids) if self.job_id else 0
         self.app_events = app_events
         self.approvals = approvals
         self.approval_watch = approval_watch
         self.approval_states = {}
         self.fingerprint: str | None = None
+        self.metrics = None
         try:
             self.initial = self._poll(initial=True) + self._approval_events()
+            if wants_metrics:
+                from boxmunge.api.metrics_feed import MetricsFeed
+                self.metrics = MetricsFeed(read)
+                self.initial += self.metrics.initial
             if self.app_events is not None:
                 self.initial += self.app_events.poll()
         except BaseException:
@@ -142,12 +158,15 @@ class EventStream:
             start = heartbeat = time.monotonic()
             interval = FLEET_POLL_INTERVAL if self.job_id is None else POLL_INTERVAL
             refresh = start + interval
+            metrics_due = (start + self.metrics.interval if self.metrics is not None and not self.metrics.stopped
+                           else float("inf"))
             while not getattr(self, "done", False) and not stopping.is_set():
                 now = time.monotonic()
                 pending = [state["expires"] for state in self.approval_states.values()
                            if state["status"] in {"pending", "approved", "failed"}]
                 expiry = now + max(0, min(pending) - time.time()) if pending else start + MAX_DURATION
-                wait = max(0, min(refresh, heartbeat + HEARTBEAT_INTERVAL, start + MAX_DURATION, expiry) - now)
+                wait = max(0, min(refresh, metrics_due, heartbeat + HEARTBEAT_INTERVAL,
+                                  start + MAX_DURATION, expiry) - now)
                 app_projects = self.app_events is not None and bool(self.app_events.projects)
                 if self.approval_watch is None:
                     if app_projects:
@@ -169,6 +188,9 @@ class EventStream:
                 if now >= refresh:
                     yield from self._poll()
                     refresh = now + interval
+                if now >= metrics_due:
+                    yield from self.metrics.poll()
+                    metrics_due = float("inf") if self.metrics.stopped else now + self.metrics.interval
                 if now - heartbeat >= HEARTBEAT_INTERVAL:
                     yield b": heartbeat\n\n"
                     heartbeat = now

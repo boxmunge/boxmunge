@@ -18,7 +18,8 @@ class StubHost:
     def __init__(self, *, health: dict[str, Any] | None = None,
                  checks: dict[str, dict[str, Any]] | None = None,
                  logs: dict[str, Any] | None = None,
-                 caddy_log: str | Exception = "") -> None:
+                 caddy_log: str | Exception = "", metrics: Any = None) -> None:
+        self.metrics_sampler = metrics  # a host_metrics Sampler, or None
         self.health = health or {"healthy": True, "exit_code": 0, "checks": []}
         self.checks = checks or {}
         self.logs = logs or {}
@@ -44,6 +45,9 @@ class StubHost:
         if isinstance(self.caddy_log, Exception):
             raise self.caddy_log
         return self.caddy_log
+
+    def metrics(self, *, after: int | None, limit: int | None) -> dict[str, Any]:
+        return self.metrics_sampler.snapshot(after=after, limit=limit)
 
 
 def make_invoker(paths: BoxPaths, *, registry: Registry | None = None,

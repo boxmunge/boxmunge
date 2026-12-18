@@ -15,6 +15,7 @@ OPERATION_NEEDS = MappingProxyType({
     'app.action': Need.APP_ACTION,
     'status.get': Need.PLATFORM_READ('status.get'),
     'health.get': Need.PLATFORM_READ('health.get'),
+    'metrics.get': Need.PLATFORM_READ('metrics.get'),
     'jobs.list': Need.PLATFORM_READ('jobs.list'),
     'job.get': Need.PLATFORM_READ('job.get'),
     'project.get': Need.PLATFORM_READ('project.get'),

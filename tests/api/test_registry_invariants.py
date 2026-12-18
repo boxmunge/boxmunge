@@ -28,7 +28,7 @@ WALL_READS = {"walls.list"}
 THEME_READS = {"themes.list", "themes.asset"}
 
 PHASE_A_ACTIONS = {
-    "appearance.get", "platform.info", "status.get", "projects.list", "health.get",
+    "appearance.get", "platform.info", "status.get", "projects.list", "health.get", "metrics.get",
     "project.get", "project.health", "inbox.list",
     "project.logs", "oplog.query",
     "domains.list", "domain.lookup", "project.tls_log",
@@ -159,6 +159,7 @@ def _sweep_calls(paths) -> list[tuple[str, dict]]:
     job_id = JobStore(paths, result_schemas=registry_results).recent().jobs[0]["id"]
     return [
         ("appearance.get", {}), ("platform.info", {}), ("status.get", {}), ("projects.list", {}), ("health.get", {}),
+        ("metrics.get", {}),
         ("project.get", {"project": "shop"}), ("project.get", {"project": "newapp"}),
         ("project.health", {"project": "wiki"}),
         ("inbox.list", {}),
