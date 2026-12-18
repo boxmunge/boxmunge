@@ -97,8 +97,8 @@ host and ui.<box-hostname> (the hostname configured in boxmunge.yml). An install
 starter keeps its existing host. enable checks both before changing anything.
 Enable the UI explicitly; it stays off until configured. enable checks DNS,
 sets the auth host, installs the starter published with the running release,
-and prints enrollment. Rerun it after an upgrade to move the starter to the
-running release. A development build has no published starter: enable refuses
+and prints enrollment. Platform upgrades move the starter to the running
+release by themselves. A development build has no published starter: enable refuses
 without changing state; use plugin install with a reviewed version and publisher.
 Status screens have separate sessions, a 14-day idle limit and a 90-day maximum
 lifetime. Root's plugin wall NAME off ends them and denies dashboard creation;

@@ -141,7 +141,9 @@ def _registry(pin):
                          + remedy[0].upper() + remedy[1:] + ", then run ui enable again.") from exc
 
 
-def _existing(paths, pin):
+def existing_starter(paths, pin):
+    """The installed starter's registration ({name, **entry}) when its
+    publisher pin and image repository are `pin`'s; otherwise None."""
     from boxmunge.supply_chain.refs import parse_image_ref
     if not os.path.lexists(paths.config / "plugins.yml"):
         return None
@@ -154,6 +156,22 @@ def _existing(paths, pin):
                 and parse_image_ref(release.get("image", "")).repository == pin.image_reference):
             return {"name": name, **entry}
     return None
+
+
+def is_current(existing, pin):
+    """Whether the installed starter is active at `pin`'s version. A starter
+    from another release is reinstalled at this release's version."""
+    return bool(existing and existing["phase"] == "active"
+                and existing["release"].get("version") == pin.version)
+
+
+def install_starter(paths, pin, host, *, auth_host=None, before_changes=None):
+    """Install, or reinstall, the starter at `pin` through the signed plugin
+    lifecycle. Without `auth_host` the configured one is kept; enable and the
+    upgrade's starter update (starter_update) both install through here."""
+    backend = DockerPluginBackend(paths) if auth_host is None else DockerPluginBackend(paths, auth_host=auth_host)
+    return PluginManager(paths, backend).install(
+        pin.image_reference, pin.version, pin.identity(), host=host, before_changes=before_changes)
 
 
 def enable(paths, host):
@@ -170,7 +188,7 @@ def enable(paths, host):
     config = _auth_host(paths, host)
     pin = DASHBOARD_STARTER_PIN
     def starter_state():
-        return _step("starter state", "sudo boxmunge-server plugin list --json", lambda: _existing(paths, pin))
+        return _step("starter state", "sudo boxmunge-server plugin list --json", lambda: existing_starter(paths, pin))
     existing = starter_state() if pin is not None else None
     # ui enable selects the shipped starter's ui route explicitly; install
     # receives the checked host even if the image's default route changes.
@@ -196,9 +214,7 @@ def enable(paths, host):
         print("For another one-time enrollment link, run ui enroll over SSH.")
         access_hint()
     def current(existing):
-        # A starter from an earlier release is reinstalled at this release's version.
-        return (existing and existing["phase"] == "active"
-                and existing["release"].get("version") == pin.version)
+        return is_current(existing, pin)
     if config and current(existing):
         already_enabled(existing)
         return
@@ -223,10 +239,8 @@ def enable(paths, host):
         if config is not None:
             print(f"Auth host {host} is already configured.")
         def install():
-            backend = DockerPluginBackend(paths) if config is not None else DockerPluginBackend(paths, auth_host=host)
-            return PluginManager(paths, backend).install(
-                pin.image_reference, pin.version, pin.identity(), host=starter_host,
-                before_changes=setup if config is None else None)
+            return install_starter(paths, pin, starter_host, auth_host=None if config is not None else host,
+                                   before_changes=setup if config is None else None)
         record = _step("starter install", _install_command(pin), install)
         access_hint()
         if config and existing:

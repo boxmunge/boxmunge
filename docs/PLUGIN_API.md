@@ -650,8 +650,10 @@ before changing state, then probes anonymous registry access. A release installs
 of any release tag in `boxmunge/boxmunge` (the upgrade shim's pin), with issuer
 `https://token.actions.githubusercontent.com`. Development versions refuse and
 print the manual `plugin install` route. It wraps the existing setup, plugin
-install and enrollment steps, and a completed rerun makes no changes. After a
-platform upgrade, a rerun reinstalls the starter at the running version.
+install and enrollment steps, and a completed rerun makes no changes. Each
+platform upgrade or rollback reinstalls the starter at the running version by
+itself (the `dashboard-version` health check reports a failed attempt and its
+automatic retry).
 
 Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for the image,
 plus `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for its signature (the

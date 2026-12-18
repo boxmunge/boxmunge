@@ -91,6 +91,7 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
                              lambda: retry_pending(paths))[0]:
                 worst = max(worst, 1)
                 soak_bad.append("backup adoption failed")
+            _update_dashboard(paths)
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
@@ -173,6 +174,15 @@ def _recent(stamp: object, now: datetime) -> bool:
         return now - datetime.fromisoformat(stamp) < timedelta(days=1)   # type: ignore[arg-type]
     except (TypeError, ValueError):
         return False
+
+
+def _update_dashboard(paths: BoxPaths) -> None:
+    """Root's retry of the dashboard's update to the running release
+    (starter_update.tick). Its failures are its own: recorded, logged and
+    shown by the dashboard-version health check, never this tick's, so a
+    dashboard that cannot update does not hold back the userns soak."""
+    from boxmunge.starter_update import tick as dashboard_tick
+    _pre_pass(paths, "the dashboard update", lambda: dashboard_tick(paths))
 
 
 def _watch_certificates(paths: BoxPaths) -> bool:

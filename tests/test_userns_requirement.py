@@ -44,7 +44,7 @@ def setup_callers(monkeypatch):
     monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", object())
     monkeypatch.setattr(ui_enable, "_auth_host", lambda *a: None)
     monkeypatch.setattr(ui_enable, "_dns", lambda *a: None)
-    monkeypatch.setattr(ui_enable, "_existing", lambda *a: None)
+    monkeypatch.setattr(ui_enable, "existing_starter", lambda *a: None)
 
 
 @pytest.mark.parametrize("operation", ["plugin install", "plugin install --auth-host", "ui setup",
