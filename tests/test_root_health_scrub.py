@@ -73,6 +73,22 @@ def test_rclone_values_are_secrets(paths):
     assert "b2" not in secrets   # shorter than MIN_VALUE
 
 
+def test_only_rclone_credential_fields_are_secrets(paths):
+    paths.rclone_config.parent.mkdir(parents=True)
+    paths.rclone_config.write_text(
+        "[s3]\ntype = s3\nprovider = Other\nuser = deploy\n"
+        "endpoint = s3.fixture-region.example.com\nregion = fixture-region-1\n"
+        "access_key_id = AKIAFIXTUREID0001\nsecret_access_key = fixtureSecretAccess0001\n"
+        "[sftp]\ntype = sftp\npass = fixture-obscured-pass\n")
+    secrets = secret_values(paths)
+    detail = ("deploy pushed to s3.fixture-region.example.com (fixture-region-1) with "
+              "AKIAFIXTUREID0001/fixtureSecretAccess0001 via fixture-obscured-pass")
+    out = scrub(detail, secrets)
+    assert out.startswith("deploy pushed to s3.fixture-region.example.com (fixture-region-1)")
+    for secret in ("AKIAFIXTUREID0001", "fixtureSecretAccess0001", "fixture-obscured-pass"):
+        assert secret not in out
+
+
 def test_an_unparseable_rclone_conf_raises_without_its_text(paths):
     paths.rclone_config.parent.mkdir(parents=True)
     paths.rclone_config.write_text("[b2]\nkey = K00secretfixture\n[b2]\nkey = again\n")

@@ -49,7 +49,7 @@ _SHAPES: tuple[tuple[re.Pattern[str], str], ...] = (
 # Every value under such a key in boxmunge.yml, at any depth (webhooks: their
 # URLs are secrets too). Case-insensitive, so apiKey, user_key, access_key_id
 # and keyId all count.
-_CREDENTIAL_KEY = re.compile(rf"(?i)({_CRED_NAME}$|token|secret|passw|credential|webhook)")
+_CREDENTIAL_KEY = re.compile(rf"(?i)({_CRED_NAME}$|token|secret|passw|pass$|credential|webhook)")
 _CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]|[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -104,6 +104,13 @@ def _env_values(paths: BoxPaths) -> set[str]:
 
 
 def _rclone_values(paths: BoxPaths) -> set[str]:
+    """rclone.conf's credential fields: those boxmunge writes for each backend
+    (offsite_remote.CREDENTIALS), and any other credential-named field a
+    hand-written remote has (pass, token, client_secret...). Not user,
+    endpoint, region or provider: those are not secrets, and scrubbing them
+    would garble every detail that names them."""
+    from boxmunge.offsite_remote import CREDENTIALS
+    known = {field for fields in CREDENTIALS.values() for field in fields}
     text = _read(paths.rclone_config)
     if text is None:
         return set()
@@ -114,7 +121,9 @@ def _rclone_values(paths: BoxPaths) -> set[str]:
         lineno = getattr(e, "lineno", None)
         raise ScrubSourceError(f"{paths.rclone_config} does not parse ({type(e).__name__}"
                                f"{', line ' + str(lineno) if lineno else ''})") from None
-    return {v.strip() for s in parser.sections() for v in parser[s].values()}
+    return {value.strip() for section in parser.sections()
+            for field, value in parser[section].items()
+            if field in known or _CREDENTIAL_KEY.search(field)}
 
 
 def _config_values(paths: BoxPaths) -> set[str]:
