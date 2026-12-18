@@ -145,3 +145,19 @@ def test_chippers_case_an_operator_wildcard_and_an_absent_project_is_information
             'add explicit consent after registering the project')
     out = current_notices([line], box=BoxConsent.load(paths), flags=None, projects={'pathos'})
     assert out and out[0].startswith('INFO: dashboard: grant on nonexistent project ghost')
+
+
+def test_show_filters_migration_notes_to_the_named_plugin(paths, notes, capsys):
+    marker = paths.state / 'plugin-access-migrated'
+    data = yaml.safe_load(marker.read_text())
+    data['notices'] = ['WARNING: other: migrated all-projects operate to root "*": manage; this includes future projects.',
+                       'WARNING: security_view for other not migrated: it only allowed viewing; x',
+                       'INFO: dashboard: legacy operate stays.', 'WARNING: dashboardx: unrelated.']
+    marker.write_text(yaml.safe_dump(data))
+    _show(paths, 'dashboard')
+    out = capsys.readouterr().out
+    assert 'INFO: dashboard: legacy operate stays.' in out
+    assert 'other' not in out and 'dashboardx' not in out
+    _show(paths, None)
+    out = capsys.readouterr().out
+    assert 'WARNING: other:' in out and 'security_view for other' in out

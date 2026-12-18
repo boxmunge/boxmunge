@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Operator access choices use the consent stores' root-only locked mutations."""
 import os
+import re
 
 from boxmunge import plugin_policy, plugin_store
 from boxmunge.commands.argv import parse_args, usage_error
@@ -15,6 +16,11 @@ from boxmunge.project_inventory import _records_a_deploy
 
 SECURITY_SCOPE = ('The security flag covers all /v1/security/* views, supply_chain.summary and '
                   'supply_chain.project, and ending other sessions. Every use needs a passkey.')
+
+
+def notice_names(notice, plugin):
+    """Whether a migration note is about this plugin (notes lead with the plugin or 'security_view for')."""
+    return re.match(rf'(?:WARNING|INFO): (?:{re.escape(plugin)}:|security_view for {re.escape(plugin)} )', notice) is not None
 
 
 def _show(paths, plugin):
@@ -80,7 +86,8 @@ def _show(paths, plugin):
                   f'policy permits: {", ".join(sorted(policy.security_views)) or "none"}. {SECURITY_SCOPE}')
     for notice in current_notices(migration_notices(paths), box=box, flags=flags,
                                   projects=projects - installed.keys()):
-        print(notice)
+        if plugin is None or notice_names(notice, plugin):
+            print(notice)
     print('Levels: observe reads app data; operate also runs app actions; manage also runs project platform actions. '
           'Box policy limits every level. Root project "*" accepts every level; manifest plugin "*" accepts observe only.')
 

@@ -142,6 +142,8 @@ def test_identity_refusals(runner, monkeypatch, change, why):
     result = run.run_request({**REQUEST, 'bundle': 'bundle.tar.gz'}, os.getuid())
     assert result['status'] == 'refused' and why in result['reason']
     assert 'sudo boxmunge-server plugin' in result['reason']
+    if change == 'host':
+        assert 'After reviewing the bundle, root can accept the change with: sudo boxmunge-server plugin install' in result['reason']
     assert backend.running == OLD
 
 
@@ -151,7 +153,7 @@ def test_identity_refusals(runner, monkeypatch, change, why):
     ('invalid-role', 'plugin.role must be ui, assistant or service.'),
     ('role', 'Manifest plugin.role differs from the installed role.'),
     ('another-bundle', 'Plugin source manifest name differs from the installed plugin name.')])
-def test_source_identity_refusals_include_root_command(runner, source_build, tree, monkeypatch, change, why):
+def test_source_identity_refusals_name_the_right_root_step(runner, source_build, tree, monkeypatch, change, why):
     import yaml
     from boxmunge import plugin_redeploy as rd
     from boxmunge.plugin_spool import Spool
@@ -180,9 +182,21 @@ def test_source_identity_refusals_include_root_command(runner, source_build, tre
     result = run.run_request({**REQUEST, 'bundle': bundle}, os.getuid())
 
     assert result['status'] == 'refused' and why in result['reason']
-    assert result['reason'].endswith(
-        '. Root command: sudo boxmunge-server plugin install --source bundle.tar.gz --host ui.example.com')
-    assert result['reason'].count('Root command:') == 1
+    reason = result['reason']
+    assert '..' not in reason and 'Root command:' not in reason
+    if change in ('name', 'another-bundle'):
+        assert f'--source {bundle}' not in reason
+        assert reason.endswith(
+            ". The bundle's manifest names a different plugin than the installed dashboard. Fix the manifest "
+            "name, or remove dashboard and install the bundle as its own plugin: "
+            "sudo boxmunge-server plugin remove dashboard; then sudo boxmunge-server plugin install --source "
+            "<the source you intend to run (the refused bundle only after you have reviewed it)>")
+    elif change == 'role':
+        assert reason.endswith(
+            '. After reviewing the bundle, root can accept the change with: '
+            f'sudo boxmunge-server plugin install --source {bundle} --host ui.example.com')
+    else:
+        assert 'root can reinstall the recorded source: sudo boxmunge-server plugin install' in reason
     assert 'fix the source and retry' not in result['reason']
     assert run.spool.result(REQUEST['id']) == result
     assert not builds and backend.running == OLD
