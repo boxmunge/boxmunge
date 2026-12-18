@@ -8,6 +8,7 @@
   const recentEvents = new Map();
   let receivedAt = null, displayedAt = null, deferred = false, issueSection = null, includeInfrastructure = false;
   let focusAfterRender = false, connected = false;
+  let liveTimer = null, renderBlocked = false;
   let layoutCheckAt = 0, checkingLayouts = false;
   const initial = BM.location?.read() || {};
   active = initial.layout || active; selectedProject = initial.project; issueSection = initial.section;
@@ -22,7 +23,7 @@
     $("connection-banner-line").textContent = connected ? "Panels hold still while you edit or focus them. Show the latest now, or finish editing." : `Panels show data as of ${displayedAt || "no snapshot yet"}; nothing on screen is live. Reconnect, or check the plugin logs if this persists.`;
     $("connection-retry").textContent = connected ? "Show latest" : "Reconnect";
     $("connection-banner").dataset.conn = connected ? "snapshot" : "disconnected";
-    for (const panel of $("layout-grid").children) if (stale && !["broken", "error"].includes(panel.dataset.state)) panel.dataset.state = "stale";
+    for (const panel of $("layout-grid").children) if (!connected && !["loading", "broken", "error"].includes(panel.dataset.state)) panel.dataset.state = "stale";
   }
   function openIssue(check) {
     const target = $("issue-detail"); target.hidden = false;
@@ -82,13 +83,21 @@
     $("project-picker").replaceChildren(...names.map(project => { const option = BM.protectedText("option", project.project); option.value = project.project; return option; }));
     $("project-picker").value = selectedProject || "";
   }
+  function scheduleRender() {
+    if (editor?.editing || renderBlocked) { deferred = true; freshness(); return; }
+    if (liveTimer !== null) return;
+    liveTimer = setTimeout(() => { liveTimer = null; render(); }, 2000);
+  }
   async function render(force = false) {
     let record = records.find(item => item.id === active);
     if (!record || !snapshot) return;
-    if (editor?.dragging || (!force && !editor?.editing && $("layout-grid").contains(document.activeElement)) || $("confirm-action").open) { deferred = true; freshness(); return; }
+    if (editor?.dragging || (!force && (editor?.editing || renderBlocked || $("layout-grid").contains(document.activeElement))) || $("confirm-action").open) { deferred = true; freshness(); return; }
     if (editor) record = editor.viewRecord(record);
     const key = active + ":" + selectedProject;
+    if (rendering && !force) { deferred = true; freshness(); return; }
     if (rendering) { queued = true; queuedForce ||= force; if (key !== renderingKey) ++generation; return; }
+    clearTimeout(liveTimer); liveTimer = null;
+    if (force) { renderBlocked = false; $("layout-read-status").hidden = true; }
     rendering = true; renderingKey = key;
     const current = ++generation, received = receivedAt;
     deferred = false;
@@ -103,6 +112,12 @@
       editor?.beforeRender();
       await BM.renderLayout(record, $("layout-grid"), {editing: editor?.editing, snapshot, catalog, project: selectedProject,
         projects: allowedProjects(), current: () => current === generation, retry: () => render(true),
+        panelReady: () => editor?.rendered(), onTimeout: () => {
+          renderBlocked = true; const target = $("layout-read-status");
+          const retry = BM.node("button", BM.panelStrings.retry, "bm-btn"); retry.type = "button";
+          retry.addEventListener("click", () => render(true));
+          target.replaceChildren(BM.protectedText("span", BM.panelStrings.readTimeout), retry); target.hidden = false;
+        },
         events: recentEvents.get(selectedProject) || [], includeInfrastructure, openProject, openJob, openIssue});
       if (current === generation) {
         editor?.rendered(); displayedAt = received;
@@ -113,7 +128,7 @@
         }
         freshness();
       }
-    } finally { rendering = false; if (queued) { const force = queuedForce; queued = queuedForce = false; render(force); } }
+    } finally { rendering = false; if (queued) { const force = queuedForce; queued = queuedForce = false; render(force); } else if (deferred && !editor?.editing && !renderBlocked) scheduleRender(); }
   }
   function openProject(project, section = "release") { navigate(() => { selectedProject = project; issueSection = section; active = "project-ops"; picker(); focusAfterRender = true; saveLocation(); render(true); }); }
   function openJob(id, reset = true) {
@@ -161,7 +176,7 @@
     source.addEventListener("app", event => {
       if (fleet !== source) return;
       try { const data = envelope(event); if (!allowedProjects().some(project => project.project === data.project)) return;
-        const events = recentEvents.get(data.project) || []; events.push(data); if (/\.(dropped|reload|snapshot)$/.test(data.stream_event) || data.payload?.dropped) BM.clearAppPages?.(data.project); recentEvents.set(data.project, events.slice(-100)); render();
+        const events = recentEvents.get(data.project) || []; events.push(data); if (/\.(dropped|reload|snapshot)$/.test(data.stream_event) || data.payload?.dropped) BM.clearAppPages?.(data.project); recentEvents.set(data.project, events.slice(-100)); scheduleRender();
       } catch (value) { error(value); }
     });
     source.addEventListener("api_error", event => { if (fleet !== source) return; try { envelope(event); } catch (value) { connected = false; freshness(); connState("disconnected", "Disconnected"); streamError(source, $("live-stream-error"), value.message, connect); } });
@@ -169,7 +184,7 @@
     const liveNames = new Set(records.flatMap(record => record.document?.panels.map(panel => panel.live).filter(name => name && name !== "snapshot") || []));
     for (const name of liveNames) source.addEventListener(name, event => {
       if (fleet !== source) return;
-      try { envelope(event); render(); }
+      try { envelope(event); scheduleRender(); }
       catch (value) { error(value); }
     });
     source.onerror = () => {
@@ -228,7 +243,7 @@
   }
   bootstrap();
   $("edit-layout-entry")?.addEventListener("click", async () => {
-    if (editor && !editor.editing && !editor.busy) await editor.start();
+    if (editor && !editor.busy) { if (editor.editing) await editor.toggle(); else await editor.start(); }
     $("layout-editor").scrollIntoView?.({block: "start"});
   });
 })();

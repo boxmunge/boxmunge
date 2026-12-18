@@ -6,6 +6,7 @@ window.BM = (() => {
     statField: "Choose a value field in Panel settings to show one number or text value from this source.",
     noData: "No data yet", waitForData: "Readings will appear here when the source sends them.",
     latestPoints: "Showing the newest 1000 points.", point: number => `Point ${number}`,
+    readTimeout: "This panel is taking longer than expected. Retry to read it again.", retry: "Retry",
     stale: age => `Stale · ${age}`, unknownAge: "Last update time is unknown",
     updated: (amount, unit) => `Updated ${amount} ${unit} ago`, justUpdated: "Updated just now"
   });
@@ -49,13 +50,28 @@ window.BM = (() => {
   // reads wait here, so an open view never queues past the adapter's backlog.
   const READS = 2, waiting = [];
   let reading = 0;
-  async function get(path) {
-    if (reading < READS) reading++;
-    else await new Promise(resolve => waiting.push(resolve));
+  async function get(path, {signal} = {}) {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
-    const timeout = controller ? setTimeout(() => controller.abort(), 20000) : null;
-    try { return await fetch(path, {cache: "no-store", ...(controller ? {signal: controller.signal} : {})}); }
-    finally { if (timeout) clearTimeout(timeout); const next = waiting.shift(); if (next) next(); else reading--; }
+    const abort = () => controller?.abort();
+    const timeout = controller ? setTimeout(abort, 20000) : null;
+    let acquired = false, entry;
+    const stopped = () => Object.assign(new Error(panelStrings.readTimeout), {name: "AbortError"});
+    try {
+      signal?.addEventListener("abort", abort, {once: true});
+      if (signal?.aborted) abort();
+      if (controller?.signal.aborted) throw stopped();
+      if (reading < READS) { reading++; acquired = true; }
+      else await new Promise((resolve, reject) => {
+        const cancel = () => { const index = waiting.indexOf(entry); if (index >= 0) waiting.splice(index, 1); reject(stopped()); };
+        entry = () => { controller?.signal.removeEventListener("abort", cancel); acquired = true; resolve(); };
+        waiting.push(entry); controller?.signal.addEventListener("abort", cancel, {once: true});
+      });
+      return await fetch(path, {cache: "no-store", ...(controller ? {signal: signal || controller.signal} : {})});
+    } finally {
+      if (timeout) clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      if (acquired) { const next = waiting.shift(); if (next) next(); else reading--; }
+    }
   }
   // The one place a response body is read. The gate answers an expired session with plain text, so
   // 401 is checked before any parse; other non-JSON bodies surface their status and text.
@@ -68,10 +84,10 @@ window.BM = (() => {
     try { return JSON.parse(text); }
     catch { throw new Error(`HTTP ${response.status}: ${text.trim() || "empty response"}`); }
   }
-  async function api(path) {
-    const response = await get(path);
+  async function api(path, options) {
+    const response = await get(path, options);
     const value = await body(response);
-    if (!response.ok || !value.ok) throw new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH.");
+    if (!response.ok || !value.ok) throw Object.assign(new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH."), {status: response.status, code: value.error?.code});
     return value.data;
   }
   async function backupReason(project, read = api) {
@@ -186,8 +202,8 @@ window.BM = (() => {
     const body = panel.querySelector(".bm-panel__body"), line = node("p", undefined, failedRead ? "bm-error" : "bm-broken");
     line.append(icon(failedRead ? "fail" : "warn"), protectedText("span", message)); body.replaceChildren(line);
     if (retry) {
-      const button = node("button", undefined, "bm-iconbtn"); button.type = "button"; button.dataset.size = "sm";
-      button.setAttribute("aria-label", "Retry this panel"); button.title = "Retry this panel"; button.append(icon("refresh"));
+      const button = node("button", panelStrings.retry, "bm-btn"); button.type = "button"; button.dataset.size = "sm";
+      button.setAttribute("aria-label", "Retry this panel"); button.title = "Retry this panel";
       button.addEventListener("click", retry); line.append(button);
     }
   }
@@ -208,8 +224,10 @@ window.BM = (() => {
     grid.dataset.density = record.document.grid.density;
     const previous = new Map(Array.from(grid.childNodes).map(panel => [panel.dataset?.panelId, panel]));
     const shells = [];
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    let timedOut = false;
     const reads = new Map(); // panels showing the same source share one read per render
-    const shared = path => { if (!reads.has(path)) reads.set(path, api(path)); return reads.get(path); };
+    const shared = path => { if (!reads.has(path)) reads.set(path, api(path, controller ? {signal: controller.signal} : {})); return reads.get(path); };
     const work = [...record.document.panels].sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x).map(async spec => {
       const panel = node("article", undefined, "bm-panel"); panel.dataset.panelId = spec.id; panel.dataset.kind = spec.type; panel.dataset.state = "loading";
       panel.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
@@ -224,19 +242,23 @@ window.BM = (() => {
       if (previous.get(spec.id)?.dataset.binding !== panel.dataset.binding) previous.delete(spec.id);
       const retained = previous.get(spec.id);
       shells.push(retained || panel);
-      if (retained) retained.dataset.state = "stale";
-      try {
+      if (retained && !context.editing && !["broken", "error"].includes(retained.dataset.state)) retained.dataset.state = "stale";
+      let expired = false, timeout;
+      const current = () => !expired && (!context.current || context.current());
+      const populate = async () => {
+        const body = node("div", undefined, "bm-panel__body");
+
         const resolved = resolve(spec, context);
         if (resolved.panel.accessRequired) {
-          panel.dataset.state = "needs-access";
           access(body, resolved.panel.accessRequired);
+          return {body, state: "needs-access"};
         } else {
           let value;
           try { value = await read(resolved.panel, context, shared); }
           catch (error) { error.retry = true; throw error; }
-          if (context.current && !context.current()) return;
+          if (!current()) return;
           body.replaceChildren();
-          const renderContext = {...context, node, protectedText, api: shared};
+          const renderContext = {...context, current, node, protectedText, api: shared};
           if (resolved.panel.source?.app && resolved.panel.type === "table") {
             const slot = node("div"); body.append(slot);
             const draw = () => {
@@ -261,10 +283,25 @@ window.BM = (() => {
               finally { more.disabled = false; }
             }); body.append(more, status);
           } else await resolved.type.render(body, value, resolved.panel, renderContext);
-          panel.dataset.updatedAt = String(Date.now());
-          delete panel.dataset.state;
+          return {body};
         }
-      } catch (error) { broken(panel, error.message, !!error.retry, error.retry && context.retry ? () => context.retry() : null); }
+      };
+      try {
+        const deadline = typeof setTimeout === "function" ? new Promise((resolve, reject) => {
+          timeout = setTimeout(() => {
+            expired = true;
+            if (!timedOut) { timedOut = true; controller?.abort(); if (!context.current || context.current()) context.onTimeout?.(); }
+            reject(Object.assign(new Error(panelStrings.readTimeout), {retry: true}));
+          }, 10000);
+        }) : new Promise(() => {});
+        const result = await Promise.race([populate(), deadline]);
+        if (result && (!context.current || context.current())) {
+          body.replaceChildren(...result.body.childNodes);
+          if (result.state) panel.dataset.state = result.state;
+          else { panel.dataset.updatedAt = String(Date.now()); delete panel.dataset.state; }
+        }
+      } catch (error) { broken(panel, timedOut ? panelStrings.readTimeout : error.message, !!error.retry, error.retry && context.retry ? () => context.retry() : null); }
+      finally { if (timeout) clearTimeout(timeout); }
       if (!context.current || context.current()) {
         const retained = previous.get(spec.id);
         if (retained && retained.parentNode === grid) {
@@ -276,9 +313,10 @@ window.BM = (() => {
           });
           retained.replaceWith(panel);
         }
+        context.panelReady?.();
       }
     });
-    grid.replaceChildren(...shells);
+    grid.replaceChildren(...shells); context.panelReady?.();
     await Promise.all(work);
     if (!context.current || context.current()) {
       grid.inert = false; grid.setAttribute("aria-busy", "false");

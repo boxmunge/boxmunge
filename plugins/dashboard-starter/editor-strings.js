@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 "use strict";
 BM.editorStrings = Object.freeze({
-  edit: "Edit layout", save: "Save layout", saved: "Layout saved", saving: "Saving layout…",
+  edit: "Edit layout", done: "Done editing", editing: "Editing", loadingSources: "Loading sources…", save: "Save layout", saved: "Layout saved", saving: "Saving layout…",
   saveFirst: "Save changes before duplicating", moveGlyph: "↔", resizeGlyph: "↘",
   download: "Download", downloadMine: "Download yours", reload: "Reload layout", revert: "Revert", duplicate: "Duplicate",
   cancel: "Cancel", discard: "Discard changes", unsaved: "Discard unsaved changes?", remove: "Remove panel", removeTitle: "Remove this panel?",

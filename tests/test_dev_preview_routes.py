@@ -69,6 +69,36 @@ def test_controls_preview_keeps_api_configuration_and_test_gate(monkeypatch):
     assert calls == [("GET", "/v1/ui", {"lane": "read"})]
 
 
+def test_synthetic_preview_session_is_explicit_test_identity(monkeypatch):
+    (status, body), calls = request(monkeypatch, "/api/session", controls=True)
+    assert status == 200 and body["data"].get("test_mode") is True
+    assert calls == [("GET", "/v1/ui", {"lane": "read"})]
+
+
+def test_observe_preview_identity_does_not_claim_a_gate_session(monkeypatch):
+    (status, body), calls = request(monkeypatch, "/api/session")
+    assert status == 200 and body["data"].get("preview") is True
+    assert not calls
+
+
+def test_strict_preview_session_still_consumes_the_gate_proof(monkeypatch):
+    from plugins.dev_preview import preview_route
+    handler = SimpleNamespace(path="/api/session", server=SimpleNamespace(fixture_controls=True),
+                              _request_api=lambda *a, **kw: (200, {"ok": True, "data": {"fixture": True, "strict_proofs": True}}))
+    assert preview_route(handler) is False
+
+
+def test_reused_preview_appearance_failure_has_a_remedy_without_server_paths(monkeypatch):
+    from plugins.dev_preview import preview_route
+    sent = []
+    handler = SimpleNamespace(path="/api/appearance", server=SimpleNamespace(fixture_controls=False),
+                              _request_api=lambda *a, **kw: (500, {"ok": False, "error": {"message": "Cannot read /private/box/config/ui-state/appearance.json: wrong owner"}}),
+                              _json=lambda status, body: sent.append((status, body)))
+    assert preview_route(handler) is True
+    assert sent[0][0] == 500 and sent[0][1]["ok"] is False
+    assert "/private" not in str(sent) and "--make-fixture" in str(sent)
+
+
 @pytest.mark.parametrize("controls", [False, True])
 def test_test_mode_banner_uses_existing_theme_components(controls):
     handler = object.__new__(dev.Handler)

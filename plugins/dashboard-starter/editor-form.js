@@ -56,15 +56,18 @@ BM.editorForm = (() => {
   async function bindings(type, context, api) {
     const result = [], projects = context.projects.map(item => item.project);
     // Each catalogue failure remains visible without discarding successful reads.
-    const catalogs = [];
-    for (const project of type.sources.some(source => ["app", "action"].includes(source)) ? projects : []) {
+    const failures = [];
+    const catalogs = (await Promise.all((type.sources.some(source => ["app", "action"].includes(source)) ? projects : []).map(async project => {
       try {
         const catalog = await api("/api/app-catalog?" + new URLSearchParams({project}));
         if (!Array.isArray(catalog.data) || !Array.isArray(catalog.actions)) throw new Error(S.unavailable);
-        catalogs.push({project, catalog});
+        return {project, catalog};
+      } catch (error) {
+        const forbidden = error.code === "forbidden" || error.status === 403 || /forbidden|not allowed|does not allow|grant/i.test(error.message);
+        failures.push({label: `${project}: ${forbidden ? S.notAllowed : /timeout|timed out/i.test(error.message) ? S.timeout : S.unavailable}`, detail: forbidden && /Add.*plugins.*allow/i.test(error.message) && !/(?:^|\s)\//.test(error.message) ? error.message : "", group: S.unavailableProjects, needs: true});
+        return null;
       }
-      catch (error) { result.push({label: `${project}: ${error.status === 403 || /forbidden|not allowed|grant/i.test(error.message) ? S.notAllowed : /timeout|timed out/i.test(error.message) ? S.timeout : S.unavailable}`, group: S.unavailableProjects, needs: true}); }
-    }
+    }))).filter(Boolean);
     const names = [...projects, ...(context.project && projects.includes(context.project) ? [S.scope] : [])];
     if (type.sources.includes("box")) for (const box of Object.keys(BM.readRoutes)) {
       const accepted = {"health-strip": ["health.get"], "status-grid": ["status.get"], "app-panels": ["status.get"], timeline: ["jobs.list", "project.get"], chart: [], sparkline: [], feed: ["status.get"]}[type.name];
@@ -86,17 +89,23 @@ BM.editorForm = (() => {
         result.push({group: S.actions, label: `${S.actionLabel(item.name)} · ${project === S.scope ? S.selectedProject : project}`, action: item.name, params: {project}, schema: item.params, needs: BM.actionAllowed(item, actual) ? null : "manage"});
       }
     }
-    return result;
+    return result.concat(failures);
   }
   async function panel(parent, type, existing, context, api, submit, cancel, failure) {
-    const choices = await bindings(type, context, api);
     const form = node("form", undefined, "bm-editor-form");
     form.append(node("h3", S.formTitle(S.typeNames[type.name] || type.name, existing), "bm-h3"));
     const readTitle = field(form, "title", {type: "string", maxLength: 256}, existing?.title || "", true);
+    const loading = node("p", S.loadingSources, "bm-small"); loading.setAttribute("role", "status");
+    const cancelLoading = node("button", S.cancel, "bm-btn"); cancelLoading.type = "button"; cancelLoading.addEventListener("click", cancel);
+    form.append(loading, cancelLoading); parent.replaceChildren(form); form.setAttribute("aria-busy", "true"); form.querySelector("input")?.focus();
+    const choices = await bindings(type, context, api);
+    if (context.current && !context.current()) return;
+    loading.remove(); cancelLoading.remove(); form.setAttribute("aria-busy", "false");
     const label = node("label", S.binding, "bm-field"), select = node("select", undefined, "bm-select"); select.name = "binding"; label.append(select); form.append(label);
     const placeholder = node("option", S.chooseSource); placeholder.value = ""; select.append(placeholder); select.required = true;
     const groups = new Map();
     choices.forEach((choice, i) => {
+      if (choice.group === S.unavailableProjects) return;
       if (!groups.has(choice.group)) { const group = node("optgroup"); group.label = choice.group; groups.set(choice.group, group); select.append(group); }
       const option = node("option", choice.needs && choice.needs !== true ? `${choice.label} (needs ${choice.needs})` : choice.label);
       option.value = String(i); option.disabled = !!choice.needs; groups.get(choice.group).append(option);
@@ -105,7 +114,7 @@ BM.editorForm = (() => {
     select.value = index < 0 ? "" : String(index);
     if (existing && index < 0) form.append(node("p", S.unavailableBinding, "bm-error"));
     if (!choices.some(choice => !choice.needs)) form.append(node("p", S.noSources, "bm-small"));
-    for (const choice of choices.filter(choice => choice.group === S.unavailableProjects)) form.append(node("p", choice.label, "bm-small"));
+    for (const choice of choices.filter(choice => choice.group === S.unavailableProjects)) form.append(node("p", [choice.label, choice.detail].filter(Boolean).join(". "), "bm-small"));
     const params = node("fieldset"), options = node("fieldset"); form.append(params, options);
     const preview = node("p", undefined, "bm-small"), localError = node("p", undefined, "bm-error"); form.append(preview, localError);
     let readParams = () => ({}), data, ready = false, generation = 0;
@@ -162,7 +171,7 @@ BM.editorForm = (() => {
         submit(result);
       } catch (error) { localError.textContent = error.message; failure(error.message); }
     });
-    parent.replaceChildren(form); form.querySelector("input")?.focus();
+    if (!context.current || context.current()) { parent.replaceChildren(form); form.querySelector("input")?.focus(); }
   }
   return {identifier, title, field, panel};
 })();

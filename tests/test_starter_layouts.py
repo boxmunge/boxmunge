@@ -205,7 +205,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_navigation.cjs', 'starter_actions.cjs', 'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs', 'starter_dedupe_platform.cjs', 'starter_no_observe.cjs'])
+@pytest.mark.parametrize('script', ['starter_render_wait.cjs', 'starter_navigation.cjs', 'starter_actions.cjs', 'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs', 'starter_dedupe_platform.cjs', 'starter_no_observe.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -336,7 +336,7 @@ def test_editor_tools_and_scroll_cues_use_readable_theme_tokens():
     assert '.bm-editor-panel-tools{position:relative' in css
     assert '.bm-editor-panel-tools{visibility:hidden}' not in css
     assert 'scrollbar-color:var(--bm-text-2) var(--bm-surface-solid)' in css
-    assert '.bm-editor-overflow{padding-inline-end:' in css
+    assert re.search(r'\.bm-editor-overflow\{[^}]*padding-inline-end:', css)
     assert '::-webkit-scrollbar-thumb{background:var(--bm-text-2)}' in css
     assert 'color:var(--bm-text);border:var(--bm-bw) solid var(--bm-text-2)' in css
     assert 'forced-colors:active' in css
@@ -364,9 +364,10 @@ def test_starter_css_is_served_and_uses_theme_tokens_only():
 
 def test_panel_content_cannot_cause_horizontal_page_overflow():
     css = (ASSETS / 'style.css').read_text()
-    for selector in (r'\.bm-panel', r'\.bm-panel__body', r'\.bm-stat__value'):
+    for selector in (r'\.bm-panel', r'\.bm-panel__body'):
         rules = re.findall(selector + r'\s*\{([^}]+)\}', css)
-        assert any('overflow-wrap:anywhere' in rule and 'min-width:0' in rule for rule in rules)
+        assert any('overflow-wrap:break-word' in rule and 'word-break:normal' in rule and 'min-width:0' in rule for rule in rules)
+    assert re.search(r'\.bm-stat__value\s*\{[^}]*overflow-wrap:anywhere', css)
     assert re.search(r'\.bm-panel\s*\{[^}]*overflow-x:clip', css)
     assert not re.search(r'\.bm-chart__y\s*\{[^}]*margin:-', css)
 
@@ -377,3 +378,35 @@ def test_dialog_backdrop_is_solid_without_transparency():
     assert '.bm #layout-editor dialog::backdrop' in css
     for prefix in (r'\.bm\[data-glass="off"\]', r'@media \(prefers-reduced-transparency:reduce\)'):
         assert re.search(prefix + r'[^}]*dialog::backdrop[^}]*backdrop-filter:none[^}]*background:var\(--bm-bg\)', css)
+
+
+def test_edit_rows_grow_to_fit_content_and_keep_cues_inside():
+    css = (ASSETS / 'editor.css').read_text()
+    assert 'grid-auto-rows:minmax(160px,auto)' in css
+    assert re.search(r'\.bm-grid\[data-editing="true"\] \.bm-panel__body\{[^}]*flex-shrink:0', css)
+    assert re.search(r'\.bm-editor-overflow\{[^}]*max-width:100%', css)
+    assert 'grid-column:1/-1' in (ASSETS / 'starter.css').read_text()
+
+
+@pytest.mark.parametrize('theme', ['graphite', 'fathom', 'sodium', 'phosphor'])
+@pytest.mark.parametrize('mode', ['dark', 'light'])
+def test_dialog_uses_readable_theme_text_and_background(theme, mode):
+    from boxmunge.theme_contrast import colour, contrast, surfaces, over
+    css = (ASSETS / 'style.css').read_text()
+    assert re.search(r'\.bm-dialog\{[^}]*color:var\(--bm-text\)', css)
+    assert re.search(r'\.bm-dialog\{[^}]*background:var\(--bm-surface\)', css)
+    tokens = json.loads(Path('src/boxmunge/theme_tokens.json').read_text())['themes'][theme][mode]
+    assert min(contrast(colour(tokens['text']), surface) for surface in surfaces(tokens)) >= 4.5
+    assert contrast(colour(tokens['on-accent']), colour(tokens['accent'])) >= 4.5
+    editor_css = (ASSETS / 'editor.css').read_text()
+    assert 'background:color-mix(in srgb,var(--bm-danger) 10%,var(--bm-surface-solid))' in editor_css
+    danger = colour(tokens['danger'])
+    assert min(contrast(danger, over((*danger[:3], .1), surface)) for surface in surfaces(tokens)) >= 4.5
+
+
+def test_editor_state_and_responsive_controls_use_theme_tokens():
+    css = (ASSETS / 'editor.css').read_text()
+    assert '[aria-pressed="true"]' in css and 'var(--bm-on-accent)' in css
+    assert re.search(r'\.bm-editor-control\{[^}]*flex:1 1', css)
+    css = (ASSETS / 'starter.css').read_text()
+    assert re.search(r'\.bm-tabs\{[^}]*flex-wrap:wrap[^}]*overflow:visible', css)

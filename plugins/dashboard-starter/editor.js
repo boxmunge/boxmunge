@@ -32,13 +32,16 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
   function sync() {
     host.dataset.editing = String(editing); grid.dataset.editing = String(editing);
     container.classList.toggle("bm-editing", editing);
+    buttons.edit.textContent = editing ? S.done : S.edit;
+    const entry = document.getElementById("edit-layout-entry");
+    if (entry) { entry.textContent = editing ? S.done : S.edit; entry.setAttribute("aria-pressed", String(editing)); entry.setAttribute("aria-current", editing ? "true" : "false"); }
     buttons.edit.setAttribute("aria-pressed", String(editing)); buttons.edit.disabled = narrow || busy || !draft;
     buttons.save.disabled = busy || narrow || !dirty(); buttons.revert.disabled = busy || !record || !(record.override || ["override", "local-only"].includes(record.status) || dirty());
     buttons.revert.textContent = record?.status === "local-only" ? S.delete : S.revert;
     buttons.duplicate.disabled = busy || !record || !draft || dirty(); buttons.duplicate.title = dirty() ? S.saveFirst : ""; buttons.download.disabled = !record || record.revision === null;
     widthLabel.hidden = true; widthLabel.textContent = paused ? dirty() ? S.editingOff : S.paused : S.narrow;
     tray.hidden = !editing; hint.hidden = trayTitle.hidden = !editing; drawer.hidden = !editing || !drawer.childNodes.length;
-    badge.textContent = dirty() ? S.changed : "";
+    badge.textContent = [editing ? S.editing : "", dirty() ? S.changed : ""].filter(Boolean).join(" · ");
     for (const control of tray.querySelectorAll("button")) control.disabled = busy;
     const text = {edit: narrow ? widthLabel.textContent : busy ? S.busy : !draft ? record ? S.noRecord : S.loading : "", save: busy ? S.busy : narrow ? S.narrow : !dirty() ? S.nothingSave : "",
       duplicate: busy ? S.busy : dirty() ? S.saveFirst : !record || !draft ? S.noLayout : "", download: !record ? S.noDownload : record.revision === null ? S.downloadUnavailable : "", revert: busy ? S.busy : !record ? S.noLayout : buttons.revert.disabled ? S.noRevert : ""};
@@ -55,8 +58,9 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     if (dialog.open) return;
     rememberFocus(); clearErrors(); dialogTitle.textContent = title; dialogBody.replaceChildren();
     if (body) dialogBody.append(node("p", body));
-    button(dialogBody, S.cancel, closeDialog);
-    const acceptButton = button(dialogBody, acceptLabel, async () => { closeDialog(); await accept(); });
+    const foot = node("div", undefined, "bm-dialog__foot"); dialogBody.append(foot);
+    button(foot, S.cancel, closeDialog);
+    const acceptButton = button(foot, acceptLabel, async () => { closeDialog(); await accept(); });
     if ([S.delete, S.remove, S.revert, S.discard, S.keepMine].includes(acceptLabel)) acceptButton.dataset.variant = "danger";
     dialog.showModal(); dialogBody.querySelector("button").focus();
   }
@@ -66,7 +70,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     if (busy) return false;
     if (dirty()) {
       ask(S.unsaved, S.discard, () => { reset(); stop(); next(); });
-      button(dialogBody, S.saveExit, async () => {
+      button(dialogBody.querySelector(".bm-dialog__foot"), S.saveExit, async () => {
         if (await save()) { closeDialog(); stop(); await next(); }
         else {
           dialogBody.querySelector(".bm-error")?.remove(); const message = node("p", errors.textContent, "bm-error");
@@ -103,7 +107,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     const readTitle = BM.editorForm.field(form, "title", {type: "string", maxLength: 256}, suggestedTitle, true);
     const readId = BM.editorForm.field(form, "new_id", {type: "string", maxLength: 63}, record.id.slice(0, 58) + "-copy", true);
     const localError = node("p", undefined, "bm-error"); form.append(localError);
-    const row = node("div", undefined, "bm-btnrow"); form.append(row);
+    const row = node("div", undefined, "bm-dialog__foot"); form.append(row);
     button(row, S.cancel, closeDialog); const submit = button(row, S.duplicate, () => {}); submit.type = "submit";
     const nameInput = form.querySelectorAll("input")[1], titleInput = form.querySelector("input"); let nameEdited = false;
     localError.id = "editor-copy-error"; nameInput.setAttribute("aria-describedby", localError.id); titleInput.setAttribute("aria-describedby", localError.id);
@@ -185,7 +189,10 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
       const result = await request("PUT", "", {layout: clone(draft), base_revision: revision, merge: true});
       record.document = clone(draft); record.revision = revision = result.revision;
       baseline = JSON.stringify(draft); conflictRevision = null; clearErrors(); conflictActions.replaceChildren(); sync();
-      await reload(record.id, true); announce(S.saved); return true;
+      const savedPanel = selected;
+      await reload(record.id, true); announce(S.saved);
+      const target = Array.from(grid.children).find(panel => panel.dataset.panelId === savedPanel) || buttons.edit;
+      target.focus(); return true;
     } catch (error) { handleError(error); return false; }
   }
   function download(mine) {
@@ -197,10 +204,9 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
   }
   async function openForm(type, existing = null) {
     if (!editing || busy) return;
-    const current = ++formGeneration; rememberFocus(); clearErrors(); drawer.replaceChildren(); drawer.hidden = false;
+    const current = ++formGeneration; rememberFocus(); clearErrors(); const stage = node("div"); drawer.replaceChildren(stage); drawer.hidden = false; drawer.scrollIntoView?.({block: "nearest"});
     try {
-      const stage = node("div");
-      await BM.editorForm.panel(stage, type, existing, context(), api, values => {
+      await BM.editorForm.panel(stage, type, existing, {...context(), current: () => current === formGeneration && editing}, api, values => {
         if (!editing || narrow || busy) return;
         if (existing) { draft.panels[draft.panels.findIndex(panel => panel.id === existing.id)] = values; focusPanel = existing.id; }
         else {
@@ -241,12 +247,14 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     reasons = draft.panels.flatMap((panel, index) => draft.panels.slice(index + 1).filter(other => geometry.overlap(panel.at, other.at)).map(other => S.overlapNamed(panel, other)));
     for (const element of grid.children) {
       const spec = draft.panels.find(panel => panel.id === element.dataset.panelId); if (!spec) continue;
-      geometry.attach(element, spec, editor);
+      const attached = !!element.querySelector(".bm-editor-panel-tools");
+      if (!attached) geometry.attach(element, spec, editor);
       const body = element.querySelector(".bm-panel__body"); if (body) body.inert = true;
       for (const control of element.querySelectorAll("button")) if (control.dataset.risk !== undefined) {
         control.disabled = true; control.inert = true; control.dataset.action = ""; control.setAttribute("aria-disabled", "true");
       }
       if (spec.type === "action") element.querySelector(".bm-panel__body").inert = true;
+      if (attached) continue;
       const controls = node("div", undefined, "bm-editor-panel-tools");
       if (BM.types.has(spec.type)) { const settings = button(controls, S.settings, () => openForm(BM.types.get(spec.type), spec)); settings.setAttribute("aria-label", `${S.settings}: ${spec.title}`); }
       else {
@@ -272,6 +280,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     focused = null; focusPanel = null; showReasons();
   }
   const editor = {grid, get draft() { return draft; }, get dirty() { return dirty(); }, get busy() { return busy; }, get editing() { return editing; }, dragging: false,
+    toggle() { return buttons.edit.click(); },
     start() { if (!editing && !buttons.edit.disabled) { buttons.edit.click(); buttons.edit.focus(); } else if (buttons.edit.disabled) { host.scrollIntoView?.({block: "nearest"}); announce(narrow ? S.narrow : S.loading); } },
     select, position, leave, rendered, refresh: redraw,
     beforeRender() {
