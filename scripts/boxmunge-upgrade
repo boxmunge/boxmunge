@@ -195,6 +195,7 @@ upgrade_to() {
     if [[ "$mode" == "force" ]]; then
         userns_guard_target "$version"
         plugins_guard_target "$version"
+        source_plugins_guard_target "$version"
     fi
     cmd_install_sudoers
     seed_slot_docs "$ACTIVE_SLOT"

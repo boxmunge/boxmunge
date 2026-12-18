@@ -28,6 +28,8 @@ def source_plugin(paths, monkeypatch):
     store.write({'dashboard': {'revision': 'before', 'grant': {}, 'all': 'observe',
                  'host': 'ui.example.com', 'uid': 62000, 'security_view': False,
                  'phase': 'active', 'release': release()}})
+    from boxmunge.plugin_admission import admit
+    admit(paths, 'dashboard', OLD)
     monkeypatch.setattr('boxmunge.plugin_store.installed', lambda _: store.read())
     entry = Entry('python:3', 'docker.io/library/python',
                   Approval('sha256:' + 'f' * 64, 'deploy', NOW), None, (), None, None)

@@ -1,0 +1,12 @@
+{
+  "id": "0.13.3-http-busy-responses",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Busy APIs deliver their 503 response",
+  "change": "When the host API or a plugin HTTP adapter reaches its connection limit, it consumes pending request bytes within a short fixed deadline before returning HTTP 503. Ordinary callers can read the busy response and retry after existing requests finish. Slow or oversized requests cannot keep the accept loop waiting indefinitely.",
+  "verify": "Send a request while the listener is at its connection limit; the caller should receive HTTP 503.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

@@ -79,7 +79,7 @@ class QuarantineRefused(DeployRefused):
     """The release cannot ship as a quarantine's fix; nothing was started."""
 
 
-def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> None:
+def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> ProjectScan:
     """Rescan a source image and recorded bases before any swap or restart.
 
     B2's runner serializes image changes and calls this again immediately
@@ -101,6 +101,7 @@ def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> None:
     if not scan.complete:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan; refusing image change: "
                                    + "; ".join([*scan.incomplete_reasons(), *scan.warnings]))
+    return scan
 
 
 @dataclass(frozen=True)

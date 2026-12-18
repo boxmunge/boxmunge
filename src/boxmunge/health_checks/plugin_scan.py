@@ -20,13 +20,20 @@ def check_plugin_scan(paths):
     if not source:
         return HealthCheck('plugin-scan', 'ok', 'No source plugins installed.')
     details = []
-    from boxmunge.plugin_admission import warnings
+    from boxmunge.plugin_admission import admitted_image, warnings
     try:
         heal_warnings = warnings(paths)
     except (OSError, ValueError) as exc:
         details.append(f'Heal scan record unreadable ({exc}); run sudo boxmunge-server plugin heal')
         heal_warnings = {}
     for name, entry in source.items():
+        try:
+            if admitted_image(paths, name) != entry.release['image_id']:
+                details.append(f'{name}: admitted image unknown for the installed image; '
+                               'run sudo boxmunge-server plugin heal')
+        except (OSError, ValueError) as exc:
+            details.append(f'{name}: admission record unreadable ({exc}); '
+                           'run sudo boxmunge-server plugin heal')
         warning = heal_warnings.get(name)
         if warning:
             details.append(warning['detail'])

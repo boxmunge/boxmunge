@@ -1015,6 +1015,18 @@ def test_the_reason_is_the_last_error_line_clean_and_capped(monkeypatch) -> None
     assert reason.endswith("...")
 
 
+def test_strict_refresh_failure_uses_the_same_clean_capped_reason(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _failing_download(monkeypatch, has_db=False)
+    with pytest.raises(scanner.ScannerError) as raised:
+        scanner.refresh_db(strict=True)
+    reason = str(raised.value)
+    assert reason.startswith("Trivy DB refresh failed (exit 1): 2026-12-15T22:00:09Z")
+    assert "\n" not in reason and "\x1b" not in reason and "step 3" not in reason
+    assert len(reason) <= len("Trivy DB refresh failed (exit 1): ") + 200
+    assert reason.endswith("...")
+
+
 def test_no_existing_db_means_no_continuing_with_existing_db_warning(monkeypatch) -> None:
     from boxmunge.cve import scanner
     _failing_download(monkeypatch, has_db=False)

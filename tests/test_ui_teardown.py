@@ -107,13 +107,16 @@ def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monk
     from boxmunge import lock_file
     from boxmunge.plugin_store import require_stable_platform
     from boxmunge.upgrade_state import write_probation
-    attempted, calls = threading.Event(), []
+    waiting, calls = threading.Event(), []
     real_lock = lock_file.root_lock
     @contextmanager
     def observed_lock(box, path, on_wait=None):
-        if path == paths.upgrade_lock:
-            attempted.set()
-        with real_lock(box, path, on_wait=on_wait):
+        def observed_wait():
+            if on_wait is not None:
+                on_wait()
+            if path == paths.upgrade_lock:
+                waiting.set()
+        with real_lock(box, path, on_wait=observed_wait):
             yield
     def setup(*args):
         require_stable_platform(paths)
@@ -127,12 +130,12 @@ def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monk
             monkeypatch.setattr(lock_file, 'root_lock', observed_lock)
             request = pool.submit(ui_cmd.run, ['setup', '--auth-host', 'auth.example.com'], paths)
             try:
-                assert attempted.wait(1), 'setup did not acquire upgrade.lock'
+                assert waiting.wait(5), 'setup did not wait for upgrade.lock'
                 assert not request.done() and calls == []
             finally:
                 write_probation(paths, '0.13.0', 'blue')
         with pytest.raises(ValueError, match='probation'):
-            request.result(timeout=2)
+            request.result(timeout=5)
     assert calls == []
     assert 'Waiting for the running upgrade to finish' in capsys.readouterr().out
 

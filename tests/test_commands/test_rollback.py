@@ -68,6 +68,25 @@ class TestDeployKeepsThePreviousRelease:
 
 
 class TestRollbackRestoresCode:
+    def test_without_terminal_explains_refusal_and_keeps_the_release(
+        self, paths, two_releases, monkeypatch, capsys,
+    ) -> None:
+        import io
+
+        monkeypatch.setattr("sys.stdin", io.StringIO(""))
+        before = tree_snapshot(two_releases)
+        state = read_state(paths.project_deploy_state("myapp"))
+        capsys.readouterr()
+        with patch("boxmunge.commands.rollback._locked") as locked:
+            assert run_rollback("myapp", paths) == 1
+        locked.assert_not_called()
+        output = capsys.readouterr()
+        assert "Rollback myapp:" in output.out
+        assert "asks 'Proceed? [y/N]', but stdin is not a terminal" in output.err
+        assert "ssh" in output.err and "-t" in output.err and "--yes" in output.err
+        assert tree_snapshot(two_releases) == before
+        assert read_state(paths.project_deploy_state("myapp")) == state
+
     def test_rollback_puts_back_the_previous_code(self, paths, two_releases) -> None:
         with _docker() as up:
             assert run_rollback("myapp", paths, yes=True) == 0

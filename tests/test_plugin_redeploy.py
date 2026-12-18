@@ -145,6 +145,51 @@ def test_identity_refusals(runner, monkeypatch, change, why):
     assert backend.running == OLD
 
 
+@pytest.mark.parametrize('change,why', [
+    ('name', 'Plugin source manifest name differs from the installed plugin name.'),
+    ('project-name', 'Plugin name differs from its project.'),
+    ('invalid-role', 'plugin.role must be ui, assistant or service.'),
+    ('role', 'Manifest plugin.role differs from the installed role.'),
+    ('another-bundle', 'Plugin source manifest name differs from the installed plugin name.')])
+def test_source_identity_refusals_include_root_command(runner, source_build, tree, monkeypatch, change, why):
+    import yaml
+    from boxmunge import plugin_redeploy as rd
+    from boxmunge.plugin_spool import Spool
+
+    run, backend = runner
+    source, builds = source_build
+    manifest = copy.deepcopy(MANIFEST)
+    bundle = 'bundle.tar.gz'
+    if change in ('name', 'another-bundle'):
+        manifest['project'] = manifest['plugin']['name'] = 'another'
+        if change == 'another-bundle':
+            bundle = 'another.tar.gz'
+    elif change == 'project-name':
+        manifest['plugin']['name'] = 'another'
+    else:
+        manifest['plugin']['role'] = 'invalid' if change == 'invalid-role' else 'service'
+    (tree / 'manifest.yml').write_text(yaml.safe_dump(manifest))
+    monkeypatch.setattr(rd, 'build_source', source.build_source)
+    monkeypatch.setattr('boxmunge.plugin_store.installed', lambda p: run.store.read())
+    monkeypatch.setattr(source, '_fetch', lambda p, spec, staging: (tree, bundle, '', 'b' * 64))
+    monkeypatch.setattr(rd, 'scan_gate', lambda *a: pytest.fail('identity refusal must precede scan'))
+    run.spool = Spool(run.paths, owner=os.getuid())
+    run.spool.initialize()
+    before = run.store.entries()
+
+    result = run.run_request({**REQUEST, 'bundle': bundle}, os.getuid())
+
+    assert result['status'] == 'refused' and why in result['reason']
+    assert result['reason'].endswith(
+        '. Root command: sudo boxmunge-server plugin install --source bundle.tar.gz --host ui.example.com')
+    assert result['reason'].count('Root command:') == 1
+    assert 'fix the source and retry' not in result['reason']
+    assert run.spool.result(REQUEST['id']) == result
+    assert not builds and backend.running == OLD
+    assert run.store.entries() == before
+    assert not run.intent_path.exists() and not run.ready_path.exists()
+
+
 def test_swap_success_retains_one_previous(runner):
     run, backend = runner
     result = run.run_request(REQUEST, os.getuid())

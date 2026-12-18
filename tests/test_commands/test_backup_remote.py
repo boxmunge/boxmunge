@@ -250,6 +250,23 @@ class TestSet:
         assert cmd.run_set(box, parsed) == 1
         assert "--bucket is missing" in capsys.readouterr().err
 
+    @pytest.mark.parametrize("stdin", [io.StringIO(""), None])
+    def test_missing_key_without_terminal_prints_one_error(
+        self, box, remote, monkeypatch, capsys, stdin,
+    ) -> None:
+        monkeypatch.setattr("sys.stdin", stdin)
+        before = _snapshot(box)
+        parsed = parse_args("backup-remote", [
+            "--backend", "b2", "--bucket", "my-bucket", "--key-id", KEY_ID,
+            "--max-age", "35d",
+        ], options=cmd.SET_OPTIONS, flags=cmd.SET_FLAGS)
+        assert cmd.run_set(box, parsed) == 1
+        err = capsys.readouterr().err
+        assert err.count("ERROR:") == 1
+        assert "stdin is not a terminal" in err
+        assert "--key-file FILE" in err and "--key-stdin" in err
+        assert _snapshot(box) == before and remote.argv == []
+
     def test_key_file(self, box, remote, tmp_path) -> None:
         key_file = tmp_path / "key"
         key_file.write_text(KEY + "\n")
