@@ -17,7 +17,7 @@ from boxmunge.plugin_manifest import release_manifest
 from boxmunge.plugin_images import prune_images
 from boxmunge.plugin_swap import Swap
 from boxmunge.plugin_spool import Spool
-from boxmunge.redeploy_hint import plugin_install_command
+from boxmunge.redeploy_hint import identity_refusal_hint, plugin_install_command
 from boxmunge.plugin_runner_lock import upgrade_section, UpgradeBusy
 from boxmunge.root_record import read_json, write_json
 
@@ -284,7 +284,7 @@ class Runner(Swap):
                 bundle = self._spec(request, entry)['bundle']
                 reason = f'Recorded bundle {bundle} is absent; upload it again or pass --bundle FILE explicitly.'
             if identity_refusal and 'Root command:' not in reason:
-                reason = reason.rstrip('. ') + '. Root command: ' + plugin_install_command(entry, request.get('plugin', '<name>'), request)
+                reason = reason.rstrip('. ') + '. ' + identity_refusal_hint(entry, name, reason, request)
             elif not journalled and not identity_refusal and entry is not None:
                 reason += ('; wait and retry.' if any(word in reason.lower() for word in ('busy', 'another', 'rate limit'))
                            else '; fix the source and retry with --bundle or --ref.')

@@ -76,12 +76,30 @@ def deploy_known_good(paths: BoxPaths, project: str) -> str:
     return f"upload a known-good bundle, then `prod-deploy {project}`"
 
 
+def remove_then_install(name):
+    return f'sudo boxmunge-server plugin remove {name}; then sudo boxmunge-server plugin install --source <source>'
+
+
+def identity_refusal_hint(entry, name, reason, request):
+    """Root's next step after a deploy-user bundle is refused on identity.
+    Only a role change is accepted by installing the refused bundle; a name
+    mismatch never echoes it into a root command (it is unvetted code, and
+    install cannot rename it)."""
+    if 'plugin.role differs from the installed role' in reason:
+        return ('After reviewing the bundle, root can accept the new role with: '
+                + plugin_install_command(entry, name, request))
+    if 'name differs' in reason:
+        return (f"The bundle's manifest names a different plugin than the installed {name}. Fix the manifest "
+                f"name, or remove {name} and install the bundle as its own plugin: {remove_then_install(name)}")
+    return f'Root can review the source and reinstall it: {remove_then_install(name)}'
+
+
 def plugin_install_command(entry, name, request=None):
     """The root source install needed when a deploy-user selector is refused."""
     import shlex
     release = (entry or {}).get('release', {})
     if release.get('kind') != 'source':
-        return f'sudo boxmunge-server plugin remove {name}; then sudo boxmunge-server plugin install --source <source>'
+        return remove_then_install(name)
     source = release['source'] if len(release['commit_or_sha256']) == 40 else (request or {}).get(
         'bundle', release.get('selector', {}).get('bundle', release['source']))
     args = ['sudo', 'boxmunge-server', 'plugin', 'install', '--source', source]

@@ -42,7 +42,8 @@ def test_probe_includes_worker_socket(monkeypatch):
     assert 'boxmunge-apid-worker.socket' in calls[0]
 
 
-def test_inactive_worker_socket_with_app_keys_warns_with_start_command(paths):
+def test_inactive_worker_socket_with_app_keys_warns_with_start_command(paths, monkeypatch):
+    monkeypatch.setattr('os.geteuid', lambda: 0)
     (paths.config / 'app-keys').mkdir(parents=True)
     (paths.config / 'app-keys' / 'myapp.key').write_text('k')
     check = check_app_admin(paths, show=lambda: {
@@ -51,7 +52,30 @@ def test_inactive_worker_socket_with_app_keys_warns_with_start_command(paths):
     assert 'sudo systemctl start boxmunge-apid-worker.socket' in check.detail
 
 
-def test_inactive_worker_socket_without_app_keys_is_ok(paths):
+def test_inactive_worker_socket_without_app_keys_is_ok(paths, monkeypatch):
+    monkeypatch.setattr('os.geteuid', lambda: 0)
     check = check_app_admin(paths, show=lambda: {
         UNIT: {'ActiveState': 'active'}, 'boxmunge-apid-worker.socket': {'ActiveState': 'inactive'}})
     assert check.status == 'ok'
+
+
+INACTIVE = lambda: {UNIT: {'ActiveState': 'active'}, 'boxmunge-apid-worker.socket': {'ActiveState': 'inactive'}}
+SKIP_TEXT = 'inactive; app keys can only be inspected as root; run sudo boxmunge-server health'
+
+
+def test_inactive_worker_socket_as_non_root_skips(paths, monkeypatch):
+    monkeypatch.setattr('os.geteuid', lambda: 1000)
+    check = check_app_admin(paths, show=INACTIVE)
+    assert check.status == 'skip' and check.detail == SKIP_TEXT
+
+
+def test_unreadable_app_keys_directory_skips_not_errors(paths, monkeypatch):
+    from pathlib import Path
+    monkeypatch.setattr('os.geteuid', lambda: 0)
+    (paths.config / 'app-keys').mkdir(parents=True)
+
+    def denied(self):
+        raise PermissionError(13, 'Permission denied')
+    monkeypatch.setattr(Path, 'iterdir', denied)
+    check = check_app_admin(paths, show=INACTIVE)
+    assert check.status == 'skip' and check.detail == SKIP_TEXT
