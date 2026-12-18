@@ -1102,10 +1102,23 @@ less than 30 days remaining. Bare cookies are invalid. Cookies whose signatures
 no longer match show a pairing-again page with the owner's next action, including
 after proof-key rotation. Apid receives only the bearer and governs record validity.
 Caddy copies the gate's renewal into a stripped internal request header and
-adds it to the browser response; that header, `X-Boxmunge-Wall`, and all cookies
-are removed before proxying to the plugin. The starter must not rely on an
-upstream `X-Boxmunge-Wall` header for the layout/project binding. Ended screens
-clear the cookie instead.
+adds it to the browser response; that renewal header and all cookies are removed
+before proxying to the plugin. Ended screens clear the cookie instead.
+
+The starter hand-off for status screens is the gate's two request headers:
+`X-Boxmunge-Wall: <layout>[@<project>]` and
+`X-Boxmunge-Wall-Expires: <ISO-8601 UTC date-time>`. Apid `wall.check` returns
+exactly `{layout, project, plugin, expires}`; `expires` formats the record's
+server expiry as `YYYY-MM-DDTHH:MM:SSZ` (optional fractional seconds), independent
+of the browser cookie's lifetime. The gate refuses missing or extra fields and
+malformed expiry values, then forwards the expiry unchanged. Caddy strips
+client-sent copies of both headers before forward-auth and copies only the gate's
+values through to the plugin. Owner responses supply neither status screen header.
+The starter uses these trusted headers for its binding and expiry notice; it must
+not infer expiry from cookie age. From seven days before expiry the starter will
+render “This status screen stops on <date>. Extend it from the dashboard.”
+Rendering that footer belongs to the starter serving step.
+
 Reopening a used or stale pairing link checks any existing screen cookie against
 apid. A valid screen returns the same same-origin navigation page as the initial
 exchange, without setting or clearing its cookie. Without a valid screen, the

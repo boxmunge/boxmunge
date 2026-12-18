@@ -9,6 +9,7 @@ from boxmunge.ui_caddy import generate
 
 TOKEN = 'a'*64
 SECRET = 's'*43
+EXPIRES = '2030-06-17T12:34:56Z'
 
 
 def setup_gate(response=None):
@@ -19,7 +20,7 @@ def setup_gate(response=None):
             return {'plugin': 'dashboard'}
         if isinstance(response, Exception):
             raise response
-        return response if response is not None else {'layout': 'office', 'project': None, 'plugin': 'dashboard'}
+        return response if response is not None else {'layout': 'office', 'project': None, 'plugin': 'dashboard', 'expires': EXPIRES}
     return Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, b'g'*32, TOKEN), calls
 
 
@@ -44,7 +45,7 @@ def test_allowed_paths_no_proof(uri, method):
     gate, calls = setup_gate()
     status, result, _ = gate.handle('GET', '/forward-auth', headers(uri, method), b'')
     assert status == 200
-    assert result == {'X-Boxmunge-Wall': 'office'}
+    assert result == {'X-Boxmunge-Wall': 'office', 'X-Boxmunge-Wall-Expires': EXPIRES}
     assert calls == ['wall.check']
 
 
@@ -79,14 +80,15 @@ def test_owner_cookie_takes_precedence_and_root_redirects():
     h = headers('/api/actions', 'POST', owner=True)
     h['Origin'] = 'https://ui.example.com'
     status, response, _ = gate.handle('GET', '/forward-auth', h, b'')
-    assert status == 200 and 'X-Boxmunge-Session-Proof' in response and 'X-Boxmunge-Wall' not in response
+    assert status == 200 and 'X-Boxmunge-Session-Proof' in response
+    assert 'X-Boxmunge-Wall' not in response and 'X-Boxmunge-Wall-Expires' not in response
     assert calls == ['session.check']
     status, response, _ = gate.handle('GET', '/forward-auth', headers('/'), b'')
     assert status == 303 and response['Location'] == '/wall/'
 
 
-@pytest.mark.parametrize('response', [None, {}, {'layout': 'bad@project', 'project': None, 'plugin': 'dashboard'},
-                                      {'layout': 'office', 'project': None, 'plugin': 'other'}, OSError('offline')])
+@pytest.mark.parametrize('response', [None, {}, {'layout': 'bad@project', 'project': None, 'plugin': 'dashboard', 'expires': EXPIRES},
+                                      {'layout': 'office', 'project': None, 'plugin': 'other', 'expires': EXPIRES}, OSError('offline')])
 def test_unexpected_apid_fails_closed(response):
     gate, _ = setup_gate(response={} if response is None else response)
     assert gate.handle('GET', '/forward-auth', headers(), b'')[0] == 503
@@ -112,14 +114,14 @@ def test_exchange_and_owner_refusal():
 
 def test_caddy_strips_spoofs_before_auth_and_copies_mode():
     text = generate('auth.example.com', {'ui.example.com': 'dashboard'}, TOKEN, {})
-    for header in ['X-Boxmunge-Wall', 'X-Forwarded-Uri', 'X-Forwarded-Method']:
+    for header in ['X-Boxmunge-Wall', 'X-Boxmunge-Wall-Expires', 'X-Forwarded-Uri', 'X-Forwarded-Method']:
         assert text.index('request_header -'+header) < text.index('forward_auth')
-    assert 'copy_headers X-Boxmunge-Session-Proof X-Boxmunge-Wall' in text
+    assert 'copy_headers X-Boxmunge-Session-Proof X-Boxmunge-Wall X-Boxmunge-Wall-Expires' in text
 
 
 def test_forwarded_project_binding_is_server_owned():
-    gate, _ = setup_gate({'layout': 'office', 'project': 'shop', 'plugin': 'dashboard'})
-    assert gate.handle('GET', '/forward-auth', headers(), b'')[1] == {'X-Boxmunge-Wall': 'office@shop'}
+    gate, _ = setup_gate({'layout': 'office', 'project': 'shop', 'plugin': 'dashboard', 'expires': EXPIRES})
+    assert gate.handle('GET', '/forward-auth', headers(), b'')[1] == {'X-Boxmunge-Wall': 'office@shop', 'X-Boxmunge-Wall-Expires': EXPIRES}
 
 
 def test_route_table_is_the_gate_and_test_source():
@@ -198,8 +200,38 @@ def test_invalid_owner_cookie_with_screen_cookie_uses_screen_mode():
         calls.append(operation)
         if operation == 'session.check':
             raise ValueError('Owner session ended')
-        return {'plugin': 'dashboard', 'layout': 'office', 'project': None}
+        return {'plugin': 'dashboard', 'layout': 'office', 'project': None, 'expires': EXPIRES}
     gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, b'g'*32, TOKEN)
     status, response, _ = gate.handle('GET', '/forward-auth', headers(owner=True), b'')
-    assert status == 200 and response == {'X-Boxmunge-Wall': 'office'}
+    assert status == 200 and response == {'X-Boxmunge-Wall': 'office', 'X-Boxmunge-Wall-Expires': EXPIRES}
     assert calls == ['session.check', 'wall.check']
+
+
+@pytest.mark.parametrize('fields', [
+    {'layout': 'office', 'project': None, 'plugin': 'dashboard'},
+    {'layout': 'office', 'project': None, 'plugin': 'dashboard', 'expires': EXPIRES, 'extra': True},
+])
+def test_check_requires_exactly_four_fields(fields):
+    gate, _ = setup_gate(fields)
+    status, response, _ = gate.handle('GET', '/forward-auth', headers(), b'')
+    assert status == 503 and not response
+
+
+@pytest.mark.parametrize('expires', [None, 2000000000, True, '', '2030-06-17',
+    '2030-06-17T12:34:56', '2030-06-17T12:34:56+01:00', '2030-02-30T12:34:56Z',
+    '2030-06-17T24:34:56Z', '2030-06-17T12:34:56Z\r\nInjected: true'])
+def test_malformed_expiry_fails_closed(expires):
+    gate, _ = setup_gate({'layout': 'office', 'project': None, 'plugin': 'dashboard', 'expires': expires})
+    status, response, _ = gate.handle('GET', '/forward-auth', headers(), b'')
+    assert status == 503 and not response
+
+
+def test_expiry_and_binding_come_only_from_apid():
+    gate, _ = setup_gate()
+    h = headers()
+    for name in ['X-Boxmunge-Wall', 'X-Boxmunge-Wall-Expires']:
+        h[name] = 'spoofed'
+        h[name] = 'second-spoof'
+    status, response, _ = gate.handle('GET', '/forward-auth', h, b'')
+    assert status == 200
+    assert response == {'X-Boxmunge-Wall': 'office', 'X-Boxmunge-Wall-Expires': EXPIRES}

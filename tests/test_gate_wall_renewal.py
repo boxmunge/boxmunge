@@ -4,7 +4,7 @@ import pytest
 
 from gate import security
 from boxmunge.ui_caddy import generate
-from tests.test_gate_walls import SECRET, TOKEN, headers, setup_gate
+from tests.test_gate_walls import EXPIRES, SECRET, TOKEN, headers, setup_gate
 
 DAY = 86400
 
@@ -39,7 +39,7 @@ def test_renewal_passes_only_bearer_to_apid(monkeypatch):
     gate, _ = setup_gate()
     def apid(operation, params):
         assert params == {'host': 'ui.example.com', 'session': SECRET}
-        return {'layout': 'office', 'project': None, 'plugin': 'dashboard'}
+        return {'layout': 'office', 'project': None, 'plugin': 'dashboard', 'expires': EXPIRES}
     gate._apid = apid
     assert gate.handle('GET', '/forward-auth', h, b'')[0] == 200
 
@@ -106,6 +106,7 @@ def test_caddy_delivers_only_gate_cookie_to_browser():
     assert 'Set-Cookie>X-Boxmunge-Wall-Cookie' in config
     assert 'header @wall_cookie +Set-Cookie {http.request.header.X-Boxmunge-Wall-Cookie}' in config
     assert 'header_up -X-Boxmunge-Wall-Cookie' in config
-    assert 'header_up -X-Boxmunge-Wall\n' in config
+    assert 'header_up -X-Boxmunge-Wall\n' not in config
+    assert 'header_up -X-Boxmunge-Wall-Expires' not in config
     assert 'header_up -Cookie' in config
     assert 'header_down -Set-Cookie' in config

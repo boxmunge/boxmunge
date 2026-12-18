@@ -7,7 +7,7 @@ import pytest
 
 from gate import security
 from gate.app import Handler
-from tests.test_gate_walls import SECRET, headers, setup_gate
+from tests.test_gate_walls import EXPIRES, SECRET, headers, setup_gate
 
 
 @pytest.mark.parametrize('reason', ['used', 'stale', 'unknown'])
@@ -23,7 +23,7 @@ def test_pairing_retry_preserves_valid_screen(reason, cookie_state):
         assert params == {'host': 'ui.example.com', 'session': SECRET}
         if cookie_state == 'ended':
             raise ValueError('ended')
-        return {'plugin': 'dashboard', 'layout': 'office', 'project': None}
+        return {'plugin': 'dashboard', 'layout': 'office', 'project': None, 'expires': EXPIRES}
 
     gate._apid = apid
     h = headers()

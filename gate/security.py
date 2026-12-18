@@ -9,6 +9,7 @@ import ipaddress
 import secrets
 import threading
 import time
+from datetime import datetime
 from http.cookies import SimpleCookie
 
 from gate.wall_paths import WALL_LEAVE_PATH, wall_path_allowed
@@ -133,6 +134,17 @@ def _one(headers, name):
     return values[0] if len(values) == 1 else None
 
 
+def _wall_expiry_valid(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z', value):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def wall_forward(gate, host, headers, secret):
     uri, method = _one(headers, 'X-Forwarded-Uri'), _one(headers, 'X-Forwarded-Method')
     if method not in ('GET', 'HEAD') or not wall_path_allowed(uri):
@@ -153,7 +165,8 @@ def wall_forward(gate, host, headers, secret):
         if isinstance(exc, UpstreamBusy):
             raise
         return wall_ended()
-    if (not isinstance(result, dict) or set(result) != {'layout', 'project', 'plugin'}
+    if (not isinstance(result, dict) or set(result) != {'layout', 'project', 'plugin', 'expires'}
+            or not _wall_expiry_valid(result['expires'])
             or result['plugin'] != gate.hosts.get(host)
             or not isinstance(result['layout'], str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,62}', result['layout'])
             or result['project'] is not None and (not isinstance(result['project'], str)
@@ -163,7 +176,8 @@ def wall_forward(gate, host, headers, secret):
     if uri == '/':
         return 303, {**response, 'Location': '/wall/'}, b''
     binding = result['layout'] + ('@'+result['project'] if result['project'] is not None else '')
-    return 200, {**response, 'X-Boxmunge-Wall': binding}, b''
+    return 200, {**response, 'X-Boxmunge-Wall': binding,
+                 'X-Boxmunge-Wall-Expires': result['expires']}, b''
 
 
 def wall_exchange(gate, host, headers, query):
