@@ -41,6 +41,12 @@ To rule out deadlock, a process only ever acquires them in this order
    install for retry. Ordinary project operations hold only their own lock
    and never acquire plugins.lock, so they cannot form the opposite order.
 
+7. Root plugin support switches and removal take ``config/plugins.lock``
+   before ``config/ui-state/ui-walls.lock``, then the passkeys lock. Apid
+   status screen operations take only the latter two, in that order, and
+   re-read the active grant under the screen lock. Ceremony locks are never
+   held while acquiring the screen lock.
+
 Gating checks (paused, quarantined, monitor-stopped) that decide whether a
 project may be mutated are made *after* taking the project lock, so a
 concurrent quarantine cannot land between the check and the action.

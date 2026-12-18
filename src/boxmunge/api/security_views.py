@@ -103,6 +103,8 @@ def route(app, method, target, body):
         if parsed.path == "/v1/security/sessions" and not query:
             result = {"sessions": [{**auth.sessions.info(s["id"], host=s["host"]), "credential": s["credential"]}
                                    for s in auth.sessions.listing(operator)]}
+            from boxmunge.api.wall_sessions import WallSessions
+            result['sessions'].extend(WallSessions.live(auth.paths).listing())
         elif parsed.path == "/v1/security/passkeys" and not query:
             result = {"passkeys": PasskeyStore(auth.paths).listing(operator)}
         elif parsed.path in {"/v1/security/audit", "/v1/security/signins"}:

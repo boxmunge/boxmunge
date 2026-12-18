@@ -76,7 +76,7 @@ def enforce(paths, grant, name, params):
     if name in UI_ROLE_OPERATIONS:
         configuration(paths, owner=grant.access_owner)
         if (grant.release or {}).get('role') != UI_ROLE_OPERATIONS[name]:
-            raise ActionError(ErrorCode.FORBIDDEN, 'Only a UI-role plugin can change the box appearance.')
+            raise ActionError(ErrorCode.FORBIDDEN, 'This operation requires a UI-role plugin.')
         return
     result = decision(paths, grant, name, params)
     if not result.allowed:

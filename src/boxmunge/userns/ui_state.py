@@ -86,7 +86,8 @@ def _refuse_unless_empty_dir(report: Report, directory: Path, *, ignore: tuple[s
 def _refuse(report: Report, what: str) -> None:
     report.refusals.append(
         f"{what} exists; the migration and its rollback run only on a box with no plugins, "
-        "UI or app keys. On 0.13 or later, remove them with plugin remove, ui app-keys remove "
+        "UI or app keys. Status screen state also prevents migration; ui teardown clears it. "
+        "On 0.13 or later, remove them with plugin remove, ui app-keys remove "
         "and ui teardown. On 0.12, which has no such commands, the supervisor removes each "
         "path named here by hand (sudo rm -r <path>), then retry.")
 

@@ -7,6 +7,8 @@ plugin operate calls until Invoker and live grant revalidation are wired.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import hashlib
 import hmac
 import secrets
@@ -22,7 +24,7 @@ from boxmunge.api.plans import resolution_lock, require_plugin_plan
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
-from boxmunge.api.security_ceremony import SECURITY_READS, approval_schema, plan as security_plan
+from boxmunge.api.security_ceremony import SECURITY_READS, WALL_OPERATIONS, approval_schema, plan as security_plan
 from boxmunge.api.schema import validate
 from boxmunge.api.webauthn import VerificationError, decode, encode, registration
 from boxmunge.api import root_state
@@ -135,7 +137,7 @@ class Ceremonies:
 
     def request_approval(self, principal: Principal, name: str, params: dict[str, Any], *, authorize=None, return_to=None) -> dict[str, Any]:
         action = self.registry.get(name)
-        if principal.kind is not PrincipalKind.PLUGIN or (action.tier is not Tier.OPERATE and name not in SECURITY_READS):
+        if principal.kind is not PrincipalKind.PLUGIN or (action.tier is not Tier.OPERATE and name not in (SECURITY_READS | WALL_OPERATIONS)):
             raise VerificationError("Only plugin operate calls may request an action approval.")
         violations = validate(approval_schema(action), params)
         if violations:
@@ -163,15 +165,18 @@ class Ceremonies:
             destination = {"return_to": return_path(return_to), "return_host": grant.host}
         if action.risk_level(params, self.paths) is not Risk.HIGH:
             raise VerificationError("This action uses your login session. Send it through the UI without an approval.")
-        if name not in SECURITY_READS:
+        if name not in (SECURITY_READS | WALL_OPERATIONS):
             require_plugin_plan(name)
-        resolver = (lambda p, paths: security_plan(name, p)) if name in SECURITY_READS else action.resolve
+        resolver = (lambda p, paths: security_plan(name, p)) if name in (SECURITY_READS | WALL_OPERATIONS) else action.resolve
         if resolver is None:
             raise VerificationError("Action has no pinned resolver; use its command over SSH.")
+        if name in WALL_OPERATIONS:
+            from boxmunge.api.wall_operations import canonical_params
+            params = canonical_params(name, params, self.paths, grant)
         record = self._issue("approve", {"principal": principal.id, "action": name,
             "params": params, "plan": None, **destination}, 120, before_issue=authorize)
         try:
-            with resolution_lock(params, self.paths):
+            with nullcontext() if name in WALL_OPERATIONS else resolution_lock(params, self.paths):
                 plan = resolver(params, self.paths)
             with exclusive_lock(self.lock):
                 records = self._read()
@@ -260,6 +265,9 @@ class Ceremonies:
                     if owner == principal.id and allows(name, params)]
 
     def approved(self, identifier: str, principal: Principal, name: str, params: dict[str, Any]) -> dict:
+        if name in WALL_OPERATIONS:
+            from boxmunge.api.wall_operations import canonical_params
+            params = canonical_params(name, params, self.paths, self.authorize_resource(principal, params))
         with exclusive_lock(self.lock):
             record = self._require(self._read(), identifier, "approve")
             payload = record["payload"]

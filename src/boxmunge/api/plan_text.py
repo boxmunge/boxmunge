@@ -4,6 +4,19 @@ from boxmunge.api.admission import canonical
 
 
 def describe(action: str, params: dict, plan: dict) -> str:
+    if action.startswith('walls.'):
+        if action == 'walls.create':
+            text = (f"New status screen on {params['host']} showing layout {params['layout']!r}, "
+                    f"for {params['days']} days, label {params['label']!r}")
+            if params.get('project'):
+                text += f", project {params['project']!r}"
+            if params['turn_on']:
+                text += f", and turns on status screens for {params['plugin']}"
+            return text+'.'
+        target = 'all status screens' if params['id'] == 'all' else f"status screen {params['label']!r} (layout {params['layout']!r})"
+        if action == 'walls.extend':
+            return f"Extend {target} on {params['host']} for {params['days']} days."
+        return f"End {target} on {params['host']}."
     lines = [f"Action: {action}", f"Project: {params.get('project', 'box')}"]
     targets = plan.get("targets", {})
     if action == "app.action":

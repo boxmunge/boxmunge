@@ -21,6 +21,8 @@ REPO = Path(__file__).resolve().parents[2]
 API_SRC = REPO / "src" / "boxmunge" / "api"
 REGISTRY = build_registry()
 
+WALL_ACTIONS = {"walls.create", "walls.extend", "walls.end"}
+
 THEME_READS = {"themes.list", "themes.asset"}
 
 PHASE_A_ACTIONS = {
@@ -56,7 +58,7 @@ def _subschemas(schema: dict, path: str = "$"):
 
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
-        PHASE_A_ACTIONS | THEME_READS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS
+        PHASE_A_ACTIONS | THEME_READS | WALL_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS
         | GOVERN_HOST | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == PHASE_A_ACTIONS | THEME_READS | {"app.catalog", "app.data"}
@@ -68,14 +70,18 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     """The job worker takes the project lock for the handler, which never
     takes it; the action names the command the operator runs instead."""
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
-    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | {"app.action", "sessions.end", "appearance.set"}
+    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | WALL_ACTIONS | {"app.action", "sessions.end", "appearance.set"}
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
     assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST
     for action in operate + govern:
-        if action.name in {"app.action", "sessions.end", "appearance.set"}:
+        if action.name in WALL_ACTIONS | {"app.action", "sessions.end", "appearance.set"}:
             assert action.kinds == frozenset({PrincipalKind.PLUGIN})
         else:
             assert action.cli is not None, action.name
+        if action.name in WALL_ACTIONS:
+            from boxmunge.api.risk import Risk
+            assert not action.job and action.locks == () and action.risk is Risk.HIGH
+            continue
         if action.name == "appearance.set":
             # Root writes cosmetic private state inline after a UI session check.
             # Its scope is the box, independent of project-tier coverage.
@@ -232,6 +238,9 @@ def test_every_published_enum_value_is_a_lowercase_machine_value(action) -> None
     for label, schema in (("params", action.params), ("result", action.result)):
         for path, sub in _subschemas(schema):
             for value in [*sub.get("enum", []), *([sub["const"]] if "const" in sub else [])]:
+                if (action.name in WALL_ACTIONS and label == 'params' and path == '$.days'
+                        and sub['type'] == 'integer' and type(value) is int):
+                    continue
                 if value is not None and not (isinstance(value, str)
                                               and _ENUM_VALUE.fullmatch(value)):
                     bad.append(f"{label} {path}: {value!r}")

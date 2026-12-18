@@ -380,6 +380,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `plugin_spool.py` | `claims`, `interrupted`, `last_result`, `progress`, `_cancel`, `result` | Descriptor-relative, single-link regular files only; 4 KiB requests and progress, 16 KiB results. Interrupted claims supply reporting labels only. Root owns the 0755 spool parent; processing and rejected entries are 0700; queue/staging are root:deploy 1730, results root:deploy 0750 and files 0640. Status uses a bounded per-plugin index; startup expires old records; each drain claims at most 64 entries and logs one malformed-name count; malformed directories are renamed into rejected/. Tested in test_plugin_redeploy.py | `spool/plugin-requests/` |
 | `plugin_source.py` | `_manifest`, `build_source`, `_build_image`, `walk` | Root-held manifest (64 KiB), rate stamp and image ID (128 bytes); deploy's source copied through descriptors, with no links, at most 512 MiB and 20,000 entries. Tested in test_plugin_source.py | `upgrade-root/`, private deploy staging |
 | `plugin_artifact.py` | `_load_runtime_image` | Root-held OCI manifest/config (4 MiB each); remove image-declared volumes before pinning the source image | private image export |
+| `api/plugin_wall.py` | `read` | Root-owned 0600 status screen switch; no-follow reads, tested by READERS in test_root_state_reads.py | `config/ui-state/walls-support/<plugin>.json` |
 | `plugin_ownership.py` | `record` | Root-owned plugin project identity; tested in test_plugin_ownership.py |
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
 | `health_checks/ui_sites.py` | `drift` | the Caddyfile, for the UI sites' import line (root's, not deploy-writable; read the same way all the same) | `caddy/` |
@@ -1059,3 +1060,82 @@ install transaction must record. Existing checkout-based project registration, d
 hooks remain unchanged. Per-project source keys, optional signed-tag policy, explicit remote-hook
 acceptance and journaled migration/rollback are not wired; do not treat the primitives as a complete
 or enabled Git-source v2 deployment path.
+
+Status screen sessions use the separate `config/ui-state/ui-walls.json` and
+`ui-walls.lock`, through `api/root_state.py`; READERS in
+`tests/test_root_state_reads.py` exercises both this store and the root-owned
+`config/ui-state/walls-support/<plugin>.json` switch. Support is absent, `on` or
+`denied`; only root's `plugin wall <plugin> on` clears a denial. Root support switches and plugin removal take `config/plugins.lock`
+before the session store lock, and support is written
+before a binding. Removal uses `unlink_nofollow`; no process spawn or Docker
+environment inventory entry is added. Existing root reader, removal and
+Docker environment inventory tests cover these helpers. Pairing links contain
+60 random bits. Cookie derivation uses the existing private UI proof key with
+a distinct HMAC domain; only cookie and code hashes are persisted, and an
+exchanged or expired code is refused before derivation.
+
+Apid status screen operations take only `ui-walls.lock`, then re-read the
+active plugin grant and compare its host with the approved plan before writing.
+`api.plugin_wall.enable_for_create` is the only apid support writer: callers hold
+the walls lock, and it changes only absent support to `on`. Root's support
+command alone writes `denied` or replaces it with `on`. The writer inventory
+in `tests/api/test_walls_amendment.py` guards that boundary. `ui teardown`
+deletes the support files too, including root denials.
+Approval checks refuse a busy screen lock immediately before spending approval.
+Create checks the 16-screen cap before issuing approval and again at execution,
+so filling the final slot during the passkey ceremony cannot exceed the cap.
+After consumption, inline execution waits up to two seconds for the screen lock.
+A timeout changes no screen state and explains that retry needs a fresh approval
+because the previous one was consumed.
+All their writes stay in state, logs or config/ui-state, matching the
+apid-worker sandbox.
+
+Each screen records its plugin name. Exchange and every screen check re-read
+that plugin through `PluginGrants` under the walls lock and require an active
+UI registration on the recorded host, with support still `on`. Lifecycle
+cleanup publishes the changed grant first, then holds the walls lock while
+ending both owner sessions and screens.
+
+The browser cookie lasts 400 days. The gate signs its expiry and bearer
+together, bound to the host, and renews it on valid screen responses with
+less than 30 days remaining. Bare cookies are invalid. Cookies whose signatures
+no longer match show a pairing-again page with the owner's next action, including
+after proof-key rotation. Apid receives only the bearer and governs record validity.
+Caddy copies the gate's renewal into a stripped internal request header and
+adds it to the browser response; that renewal header and all cookies are removed
+before proxying to the plugin. Ended screens clear the cookie instead.
+
+The starter hand-off for status screens is the gate's two request headers:
+`X-Boxmunge-Wall: <layout>[@<project>]` and
+`X-Boxmunge-Wall-Expires: <ISO-8601 UTC date-time>`. Apid `wall.check` returns
+exactly `{layout, project, plugin, expires}`; `expires` formats the record's
+server expiry as `YYYY-MM-DDTHH:MM:SSZ` (optional fractional seconds), independent
+of the browser cookie's lifetime. The gate refuses missing or extra fields and
+malformed expiry values, then forwards the expiry unchanged. Caddy strips
+client-sent copies of both headers before forward-auth and copies only the gate's
+values through to the plugin. Owner responses supply neither status screen header.
+The starter uses these trusted headers for its binding and expiry notice; it must
+not infer expiry from cookie age. From seven days before expiry the starter will
+render “This status screen stops on <date>. Extend it from the dashboard.”
+Rendering that footer belongs to the starter serving step.
+
+Reopening a used or stale pairing link checks any existing screen cookie against
+apid. A valid screen returns the same same-origin navigation page as the initial
+exchange, without setting or clearing its cookie. Without a valid screen, the
+page asks the owner for a new pairing link and leaves cookies untouched.
+Root's screen commands preserve validation and refusal messages through the
+operator API; `ui walls list` checks the UI setup predicate before contacting it.
+Owner session checks and screen checks have separate four-slot semaphores;
+ceremonies retain eight slots, keeping the total within apid's sixteen connections.
+
+`gate/wall_paths.py` is the shared status screen path-to-file table. The gate
+and its tests import it; the starter serving step must import `WALL_ALIASES`
+from the same module and copy the module into its image. `@` entries are
+explicit generated handlers, including selected theme assets and the bound
+layout/panel APIs. `wall.html`, `wall.js` and `wall.css` are the serving step's
+page assets; the remaining aliases name existing shipped files. Do not serve
+a directory or add independent permissive path patterns. The gate image and
+source transfer include the module and the same-origin pairing script.
+`/__boxmunge/wall/footer` renders the shared owner-sign-in link; the starter
+footer must include it (or use `WALL_LEAVE_PATH` from the table). After an
+ended response, stop polling so the screen does not keep requesting sign-in.
