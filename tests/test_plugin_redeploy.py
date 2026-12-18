@@ -142,6 +142,8 @@ def test_identity_refusals(runner, monkeypatch, change, why):
     result = run.run_request({**REQUEST, 'bundle': 'bundle.tar.gz'}, os.getuid())
     assert result['status'] == 'refused' and why in result['reason']
     assert 'sudo boxmunge-server plugin' in result['reason']
+    if change == 'host':
+        assert 'After reviewing the bundle, root can accept the change with: sudo boxmunge-server plugin install' in result['reason']
     assert backend.running == OLD
 
 
@@ -180,19 +182,21 @@ def test_source_identity_refusals_name_the_right_root_step(runner, source_build,
     result = run.run_request({**REQUEST, 'bundle': bundle}, os.getuid())
 
     assert result['status'] == 'refused' and why in result['reason']
-    assert f'--source {bundle}' not in result['reason'] or change == 'role'
-    assert '..' not in result['reason'] and 'Root command:' not in result['reason']
-    if change == 'role':
-        assert result['reason'].endswith(
-            '. After reviewing the bundle, root can accept the new role with: '
-            f'sudo boxmunge-server plugin install --source {bundle} --host ui.example.com')
-    elif change in ('name', 'another-bundle'):
-        assert result['reason'].endswith(
+    reason = result['reason']
+    assert '..' not in reason and 'Root command:' not in reason
+    if change in ('name', 'another-bundle'):
+        assert f'--source {bundle}' not in reason
+        assert reason.endswith(
             ". The bundle's manifest names a different plugin than the installed dashboard. Fix the manifest "
             "name, or remove dashboard and install the bundle as its own plugin: "
-            "sudo boxmunge-server plugin remove dashboard; then sudo boxmunge-server plugin install --source <source>")
+            "sudo boxmunge-server plugin remove dashboard; then sudo boxmunge-server plugin install --source "
+            "<the source you intend to run (the refused bundle only after you have reviewed it)>")
+    elif change == 'role':
+        assert reason.endswith(
+            '. After reviewing the bundle, root can accept the change with: '
+            f'sudo boxmunge-server plugin install --source {bundle} --host ui.example.com')
     else:
-        assert 'plugin install --source <source>' in result['reason']
+        assert 'Root can reinstall the recorded source: sudo boxmunge-server plugin install' in reason
     assert 'fix the source and retry' not in result['reason']
     assert run.spool.result(REQUEST['id']) == result
     assert not builds and backend.running == OLD

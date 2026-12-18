@@ -1,0 +1,12 @@
+{
+  "id": "0.13.4-identity-refusal-hints",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Plugin identity refusals say what root can do",
+  "change": "Plugin identity refusals now say what root can do: after reviewing the bundle, accept a role, host or source change by reinstalling it; for a name mismatch, remove and reinstall. A refused bundle is never turned into a ready-made root command.",
+  "verify": "A refused plugin redeploy names the root step in its reason, and a name-mismatch refusal carries no install command for the refused bundle.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

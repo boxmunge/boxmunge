@@ -17,7 +17,7 @@ from boxmunge.plugin_manifest import release_manifest
 from boxmunge.plugin_images import prune_images
 from boxmunge.plugin_swap import Swap
 from boxmunge.plugin_spool import Spool
-from boxmunge.redeploy_hint import identity_refusal_hint, plugin_install_command
+from boxmunge.redeploy_hint import CHANGE, NAME, ROLE, IdentityRefusal, identity_refusal_hint, plugin_install_command
 from boxmunge.plugin_runner_lock import upgrade_section, UpgradeBusy
 from boxmunge.root_record import read_json, write_json
 
@@ -160,16 +160,16 @@ class Runner(Swap):
             raise ValueError('Redeploy requires schema 4.')
         block = release_manifest(prepared.manifest)
         if block['name'] != name:
-            raise ValueError('Manifest plugin.name differs from the installed plugin name.')
+            raise IdentityRefusal('Manifest plugin.name differs from the installed plugin name.', NAME)
         if block['role'] != entry['release']['role']:
-            raise ValueError('Manifest plugin.role differs from the installed role.')
+            raise IdentityRefusal('Manifest plugin.role differs from the installed role.', ROLE)
         if block['routes']['host'] != entry['release']['manifest_host']:
-            raise ValueError('Manifest routes.host differs from the installed host.')
+            raise IdentityRefusal('Manifest routes.host differs from the installed host.', CHANGE)
         expected_source = spec.get('git_url', spec.get('bundle'))
         if prepared.source != expected_source:
-            raise ValueError('Fetched source differs from the installed source selector.')
+            raise IdentityRefusal('Fetched source differs from the installed source selector.', CHANGE)
         if _git(entry['release']) and spec['path'] != entry['release']['path']:
-            raise ValueError('Source path differs from the installed source path.')
+            raise IdentityRefusal('Source path differs from the installed source path.', CHANGE)
 
     def run_request(self, request, uid):
         artifact, journalled, entry = None, False, None
@@ -227,8 +227,7 @@ class Runner(Swap):
                         before_build=check_prepared, lock_during_build=False)
                 except ValueError as exc:
                     # Manifest identity validation can refuse before check_prepared.
-                    if str(exc) in (
-                        'Plugin source manifest name differs from the installed plugin name.',
+                    if isinstance(exc, IdentityRefusal) or str(exc) in (
                         'Plugin name differs from its project. Ask its publisher to fix the release manifest.',
                         'plugin.role must be ui, assistant or service.',
                     ):
@@ -284,7 +283,7 @@ class Runner(Swap):
                 bundle = self._spec(request, entry)['bundle']
                 reason = f'Recorded bundle {bundle} is absent; upload it again or pass --bundle FILE explicitly.'
             if identity_refusal and 'Root command:' not in reason:
-                reason = reason.rstrip('. ') + '. ' + identity_refusal_hint(entry, name, reason, request)
+                reason = reason.rstrip('. ') + '. ' + identity_refusal_hint(entry, name, getattr(exc, 'kind', None), request)
             elif not journalled and not identity_refusal and entry is not None:
                 reason += ('; wait and retry.' if any(word in reason.lower() for word in ('busy', 'another', 'rate limit'))
                            else '; fix the source and retry with --bundle or --ref.')

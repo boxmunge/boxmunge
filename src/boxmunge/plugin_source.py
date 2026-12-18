@@ -32,6 +32,7 @@ from boxmunge.paths import validate_project_name
 from boxmunge.platform_names import plugin_builder_name, plugin_image_tag, plugin_retention_name
 from boxmunge.plugin_artifact import ImageResources, runtime_image
 from boxmunge.plugin_manifest import release_manifest
+from boxmunge.redeploy_hint import NAME, IdentityRefusal
 from boxmunge.release_target import DeployRefused
 from boxmunge.safe_text import line
 
@@ -306,7 +307,7 @@ def _manifest(tree: Path, plugin_name):
         raise ValueError('Plugin source refuses admin:; app endpoints belong to ordinary projects.')
     block = release_manifest(manifest)
     if plugin_name is not None and block['name'] != plugin_name:
-        raise ValueError('Plugin source manifest name differs from the installed plugin name.')
+        raise IdentityRefusal('Plugin source manifest name differs from the installed plugin name.', NAME)
     check_dockerfile(tree, block.get('source', {}).get('dockerfile', 'Dockerfile'))
     return manifest, block
 
