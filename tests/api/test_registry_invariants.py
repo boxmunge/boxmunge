@@ -22,6 +22,8 @@ API_SRC = REPO / "src" / "boxmunge" / "api"
 REGISTRY = build_registry()
 
 WALL_ACTIONS = {"walls.create", "walls.extend", "walls.end"}
+# The UI-role dashboard's own screen listing: inline, session-proof only.
+WALL_READS = {"walls.list"}
 
 THEME_READS = {"themes.list", "themes.asset"}
 
@@ -58,10 +60,11 @@ def _subschemas(schema: dict, path: str = "$"):
 
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
-        PHASE_A_ACTIONS | THEME_READS | WALL_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS
-        | GOVERN_HOST | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
+        PHASE_A_ACTIONS | THEME_READS | WALL_ACTIONS | WALL_READS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
+        | GOVERN_JOBS | GOVERN_HOST | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
-    assert {a.name for a in observe} == PHASE_A_ACTIONS | THEME_READS | {"app.catalog", "app.data"}
+    assert {a.name for a in observe} == PHASE_A_ACTIONS | THEME_READS | WALL_READS | {"app.catalog", "app.data"}
+    assert all(a.kinds == frozenset({PrincipalKind.PLUGIN}) for a in observe if a.name in WALL_READS)
     assert not any(a.job or a.locks for a in observe if not a.name.startswith("app."))
     assert all(a.locks == () for a in observe if a.name.startswith("app."))
 
@@ -129,7 +132,7 @@ def test_no_plugin_or_assistant_reaches_govern_or_platform(kind, grant) -> None:
 
 def test_catalog_is_json(paths) -> None:
     catalog = make_invoker(paths).catalog(Principal.plugin("webui"))
-    assert {entry["name"] for entry in json.loads(json.dumps(catalog))} == PHASE_A_ACTIONS | THEME_READS
+    assert {entry["name"] for entry in json.loads(json.dumps(catalog))} == PHASE_A_ACTIONS | THEME_READS | WALL_READS
 
 
 def _forbidden_calls(path: Path) -> list[str]:

@@ -46,6 +46,26 @@ def _canonical_params(name, params, paths, grant, walls):
     return result
 
 
+LIST_FIELDS = ('label', 'layout', 'project', 'created', 'expires')
+
+
+def listing(ctx):
+    """The caller's live screens on its own grant host; never bearer, pairing or passkey material."""
+    from boxmunge.api.plugin_grants import PluginGrants
+    walls = WallSessions.live(ctx.paths, actor=ctx.principal.id)
+    with root_state.lock(walls.lock):
+        grant = PluginGrants(ctx.paths, owner=root_state.OWNER).get(ctx.principal.name)
+        enforce(ctx.paths, grant, 'walls.list', {})
+        support = plugin_wall.read(ctx.paths, grant.name)
+        # Pruning drops expired, idle and passkey-removed screens, so ended screens never appear.
+        records = walls._prune(walls._read())['walls']
+        rows = [{'id': identity, **{key: record[key] for key in LIST_FIELDS},
+                 'last_seen': record['seen'] - record['seen'] % 60}
+                for identity, record in records.items() if record['host'] == grant.host]
+    rows.sort(key=lambda row: (row['created'], row['id']))
+    return {'walls': rows, 'support': support or 'unset'}
+
+
 def execute(name, params, ctx):
     from boxmunge.api.plugin_grants import PluginGrants
     walls = WallSessions.live(ctx.paths, actor=ctx.principal.id)

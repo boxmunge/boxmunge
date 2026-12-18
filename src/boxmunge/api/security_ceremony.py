@@ -11,7 +11,9 @@ from boxmunge.plugin_policy import SECURITY_OPERATIONS, SENSITIVE_READS
 
 WALL_OPERATIONS = frozenset({'walls.create', 'walls.extend', 'walls.end'})
 SECURITY_READS = (SECURITY_OPERATIONS - {'sessions.end'}) | SENSITIVE_READS
-INLINE_CEREMONIES = SECURITY_READS | WALL_OPERATIONS | {'appearance.set', 'project.health'}
+# Plugin calls that run inline on a fresh login-session proof, with no plan and no passkey.
+SESSION_CALLS = frozenset({'project.health', 'walls.list'})
+INLINE_CEREMONIES = SECURITY_READS | WALL_OPERATIONS | SESSION_CALLS | {'appearance.set'}
 
 
 SECURITY_VIEWS = frozenset({'sessions', 'passkeys', 'audit', 'signins'})
