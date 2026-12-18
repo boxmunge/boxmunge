@@ -141,8 +141,13 @@ def _restart(paths: BoxPaths, step: int, total: int, refused: dict[str, str],
              excluded: Exclusions) -> Restart:
     print(f"[{step}/{total}] Restarting projects...")
     restart = restart_projects(paths, refused=refused, excluded=excluded.names())
-    if restart.succeeded:
-        print(f"  Restarted: {', '.join(restart.succeeded)}")
+    if restart.restarted:
+        print(f"  Restarted: {', '.join(restart.restarted)}")
+    if restart.unchanged:
+        print(f"  Unchanged (containers kept running): {', '.join(restart.unchanged)}")
+    if restart.changes_unknown:
+        print(f"  Compose applied (container changes could not be determined): "
+              f"{', '.join(restart.changes_unknown)}")
     if restart.skipped_locked:
         print(f"  WARNING: Skipped (locked): {', '.join(restart.skipped_locked)}",
               file=sys.stderr)
@@ -172,7 +177,10 @@ def _finish(paths: BoxPaths, label: str, migrated: ManifestMigration, regen: Reg
             "migrated_in_memory": migrated.in_memory,
             "git_unlinked": sorted(migrated.unlinked),
             "excluded": excluded.by_cause(),
-            "restarted": restart.succeeded,
+            "compose_applied": restart.succeeded,
+            "restarted": restart.restarted,
+            "unchanged": restart.unchanged,
+            "container_changes_unknown": restart.changes_unknown,
             "skipped_locked": restart.skipped_locked,
             "monitor_stopped": restart.monitor_stopped,
             "refused": sorted(regen.refused),

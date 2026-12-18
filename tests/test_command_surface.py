@@ -20,6 +20,7 @@ from boxmunge.paths import BoxPaths
 # Minimal valid leading arguments for each command, so the bogus flag is
 # appended where the command would otherwise accept it.
 BASE_ARGS: dict[str, list[str]] = {
+    "plugin-layouts": ["dash"],
     "add-git-project": ["myapp", "https://example.com/r.git"],
     "backup": ["myapp"],
     "backup-key": ["show"],

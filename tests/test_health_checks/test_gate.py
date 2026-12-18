@@ -193,3 +193,24 @@ def test_upgrade_service_refresh_leaves_crash_loop_for_health(paths, docker, mon
                         pytest.fail("upgrade service refresh must not wait for the gate"))
     restart_services(paths)
     assert gate_check(paths).status == "error"
+
+
+@pytest.mark.parametrize('elapsed,status', [(12, 'skip'), (59, 'skip'), (60, 'error'), (120, 'error')])
+def test_missing_gate_has_a_bounded_boot_startup_window(paths, docker, monkeypatch, elapsed, status):
+    from boxmunge.health_checks import gate
+    configured(paths)
+    calls = docker(inspect_code=1, inspect_stderr='Error: No such object: boxmunge-gate')
+    monkeypatch.setattr(gate, 'boot_elapsed', lambda: elapsed, raising=False)
+    check = gate_check(paths)
+    assert check.status == status
+    if status == 'skip':
+        assert 'starting' in check.detail and '60' in check.detail
+        assert [cmd[1] for cmd, _ in calls] == ['inspect']
+
+
+def test_other_docker_errors_are_not_hidden_during_boot(paths, docker, monkeypatch):
+    from boxmunge.health_checks import gate
+    configured(paths)
+    docker(inspect_code=1, inspect_stderr='Cannot connect to the Docker daemon')
+    monkeypatch.setattr(gate, 'boot_elapsed', lambda: 12, raising=False)
+    assert gate_check(paths).status == 'error'

@@ -179,7 +179,7 @@ class Spool:
     def _discard(self, directory, name):
         try:
             info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-            if stat.S_ISDIR(info.st_mode):
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 self._quarantine(directory, name)
             else:
                 try:
@@ -211,10 +211,17 @@ class Spool:
             for name in sorted(selected):
                 self.claimed_count += 1
                 request_id = name[:-5] if len(name) == 21 and name.endswith('.json') else ''
-                if len(request_id) != 16 or any(c not in '0123456789abcdef' for c in request_id):
-                    self.malformed_count += 1
-                    self._discard(queue, name)
-                    continue
+                malformed_name = len(request_id) != 16 or any(c not in '0123456789abcdef' for c in request_id)
+                if malformed_name:
+                    try:
+                        info = os.stat(name, dir_fd=queue, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                        self.malformed_count += 1
+                        self._discard(queue, name)
+                        continue
+                    request_id = secrets.token_hex(8)
                 claimed = request_id + '.json'
                 try:
                     rename_noreplace(queue, name, claimed, dest_dir_fd=held)
@@ -227,27 +234,30 @@ class Spool:
                     continue
                 sync_dir(queue)
                 os.fsync(held)
-                uid, request, completed = None, None, False
+                uid, request, completed, info = None, None, False, None
                 try:
                     info = os.stat(claimed, dir_fd=held, follow_symlinks=False)
                     uid = info.st_uid
                     if not stat.S_ISREG(info.st_mode):
-                        raise ValueError('Request must be a regular file; quarantined in rejected/.')
+                        raise ValueError('Request must be a regular file; quarantined in rejected/. Submit a new regular request file.')
                     if self.result(request_id) is not None:
                         if self.on_result:
                             self.on_result({'id': request_id, 'plugin': None, 'status': 'refused',
                                             'requester_uid': uid, 'reason': 'Request id was already consumed.'})
                         continue  # already completed: do not execute or replace the outcome
-                    if name != request_id + '.json':
-                        raise ValueError('Request file name must be <16 hex id>.json.')
+                    if malformed_name:
+                        raise ValueError(f'Request {name!r} must be named <16 hex id>.json; quarantined in rejected/. Submit a new regular request file.')
                     request = parse_request(read_bytes_nofollow(Path(claimed), limit=LIMIT, dir_fd=held))
                     if request['id'] != request_id:
                         raise ValueError('Request id differs from its file name.')
                     yield request_id, request, uid
                     completed = True
                 except (ValueError, OSError, UnicodeError) as exc:
+                    reason = (f'Request {name!r}: {exc}' if malformed_name else str(exc))[:3500]
+                    if info is not None and info.st_nlink != 1 and stat.S_ISREG(info.st_mode):
+                        reason += '; quarantined in rejected/. Submit a new regular request file without extra links.'
                     self.finish(request_id, {'plugin': (request or {}).get('plugin'), 'status': 'refused',
-                                             'reason': str(exc)[:4096], 'requester_uid': uid})
+                                             'reason': reason, 'requester_uid': uid})
                 finally:
                     if request_id not in self.deferred and (completed or self.result(request_id) is not None):
                         self._discard(held, claimed)

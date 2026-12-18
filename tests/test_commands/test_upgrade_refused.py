@@ -63,7 +63,7 @@ def test_restart_skips_refused_projects(paths) -> None:
     with patch("boxmunge.compose_guard.compose_up") as up:
         restart = restart_projects(paths, refused={"bad": "x"})
     assert [c.kwargs["project_name"] for c in up.call_args_list] == ["good"]
-    assert restart == Restart(succeeded=["good"])
+    assert restart == Restart(succeeded=["good"], changes_unknown=["good"])
 
 
 @patch("boxmunge.commands.upgrade_cmd.caddy_reload")

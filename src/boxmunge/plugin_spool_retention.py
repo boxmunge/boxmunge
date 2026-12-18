@@ -36,13 +36,12 @@ def trim(directory, owner):
 
 
 def trim_rejected(directory, owner, path):
-    """Keep only the newest MAX_REJECTED quarantined entries (files or directories)."""
+    """Bound every quarantined entry beneath the root-held rejected directory."""
     entries = []
     with os.scandir(directory) as items:
         for item in items:
             info = item.stat(follow_symlinks=False)
-            if info.st_uid == owner and (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
-                entries.append((info.st_mtime_ns, item.name, stat.S_ISDIR(info.st_mode)))
+            entries.append((info.st_mtime_ns, item.name, stat.S_ISDIR(info.st_mode)))
     for _, name, is_dir in sorted(entries, reverse=True)[MAX_REJECTED:]:
         if is_dir:
             rmtree_beneath(directory, name, path / name)

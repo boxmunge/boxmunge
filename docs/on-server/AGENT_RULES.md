@@ -340,6 +340,21 @@ What each autofix alert means, and the one step for it:
 
 ---
 
+## Keep edited dashboard layouts in source control
+
+For source plugins, run `plugin-layouts NAME` over the deploy key to fetch a
+normalised tar of saved `layouts/<id>.json` overrides. `plugin-layouts NAME
+--id ID` fetches one file's bytes. Status, sizes and hashes go to stderr;
+stdout contains only the tar or JSON. Check SSH success before using the
+result. Fetching a registry plugin requires the supervisor account.
+
+Extract locally into the plugin image's source directory, check the diff and
+run its layout/schema checks, then commit `layouts/` and push or upload the new
+source bundle. Redeploy with `plugin-deploy NAME`; revert the local overrides
+in the editor to use the new shipped layouts. See
+[Fetch edited plugin layouts over SSH](OPERATIONS.md#fetch-edited-plugin-layouts-over-ssh)
+for commands and limits.
+
 ## When In Doubt
 
 Run `doctor` and `status`.

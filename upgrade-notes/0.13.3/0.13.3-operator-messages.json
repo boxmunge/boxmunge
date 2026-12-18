@@ -1,0 +1,12 @@
+{
+  "id": "0.13.3-operator-messages",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Upgrade results and refused operations explain what happened",
+  "change": "Upgrade output distinguishes observed container starts from projects whose containers kept running, and says when container changes cannot be determined. A forced downgrade to 0.13.0 stops before preparing the older slot when source plugins are installed; the message names each plugin, its removal command and how to clear an earlier blocklist entry. This pre-check makes no new blocklist entry. FIFO, symlink and hardlink plugin queue entries now leave refusal results and entries in bounded rejected/ storage. Actions refused because the approved project state or target changed write a stale_approval operational-log entry naming the action and project. Nothing runs; inspect the project and request a new approval. Without a terminal or a supplied key, backup-remote set prints one error explaining --key-file and --key-stdin. Plugin name and role refusals, including another plugin's bundle, now include the root reinstall command.",
+  "verify": "Check the per-project upgrade result. A downgrade refused for source plugins names plugin remove and clear-blocklist commands. Stale approvals appear under api-plans in the operational log. backup-remote set without a terminal or key explains how to supply the key once.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

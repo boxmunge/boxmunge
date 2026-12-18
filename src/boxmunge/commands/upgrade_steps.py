@@ -317,6 +317,9 @@ class Restart:
     """What restart_projects did with each project it did not leave offline
     on purpose (paused and quarantined projects are not listed)."""
     succeeded: list[str] = field(default_factory=list)
+    restarted: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+    changes_unknown: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     skipped_locked: list[str] = field(default_factory=list)
     monitor_stopped: list[str] = field(default_factory=list)
@@ -399,10 +402,21 @@ def _restart_locked(
                       paths, project=project_name)
         return
 
+    before = _start_states(paths, project_name, component)
     try:
         compose_up_checked(paths, project_name, component=component,
                            compose_files=_compose_files(paths, project_name))
         result.succeeded.append(project_name)
+        after = _start_states(paths, project_name, component)
+        if before is None or not after or not any(state.running for state in after.values()):
+            result.changes_unknown.append(project_name)
+        elif before == after:
+            result.unchanged.append(project_name)
+        elif any(state.running and before.get(name) != state
+                 for name, state in after.items()):
+            result.restarted.append(project_name)
+        else:
+            result.changes_unknown.append(project_name)
     except ComposeRefused:
         # Logged and alerted by the check (its files or mounts changed since
         # deploy). Not a failed upgrade: rolling back would only restore a
@@ -412,3 +426,16 @@ def _restart_locked(
         result.failed.append(project_name)
         log_error(component, f"Failed to restart {project_name}: {e}",
                   paths, project=project_name)
+
+
+def _start_states(paths: BoxPaths, name: str, component: str):
+    """Observe starts for reporting without changing whether Compose runs."""
+    from boxmunge import docker_containers
+    try:
+        return docker_containers.start_states(name)
+    except DockerError as exc:
+        message = f"{name}: container changes could not be determined: {exc}"
+        log_warning(component, message, paths, project=name)
+        import sys
+        print(f"  WARNING: {message}", file=sys.stderr)
+        return None

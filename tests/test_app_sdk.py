@@ -169,13 +169,20 @@ await listenAdmin(createServer((req, res) => {res.setHeader("Content-Type", "app
             command = ["node", "--input-type=module", "-e", code]
         process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            until = time.monotonic() + 4
-            while not socket_path.exists() and process.poll() is None and time.monotonic() < until:
-                select.select([], [], [], .01)
-            assert socket_path.exists(), process.communicate(timeout=1)
-            assert socket_path.stat().st_mode & 0o777 == 0o600
             connection = UnixHTTPConnection(socket_path)
             try:
+                until = time.monotonic() + 10
+                while True:
+                    try:
+                        connection.connect()
+                        break
+                    except (ConnectionRefusedError, FileNotFoundError) as exc:
+                        if process.poll() is not None:
+                            pytest.fail(f"{stack} listener exited: {process.communicate(timeout=1)!r}")
+                        if time.monotonic() >= until:
+                            pytest.fail(f"{stack} listener did not accept a connection: {exc}")
+                        select.select([], [], [], .01)
+                assert socket_path.stat().st_mode & 0o777 == 0o600
                 connection.putrequest("GET", "/admin/stats?cursor=a%2Fb%20c")
                 connection.putheader("X-SDK-Value", "one")
                 connection.putheader("X-SDK-Value", "two")

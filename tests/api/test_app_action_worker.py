@@ -211,3 +211,24 @@ def test_unresolvable_target_logs_underlying_cause_and_preserves_refusal(paths, 
     assert "app.action" in record["msg"] and "Permission denied" in record["msg"]
     assert "binding.json" in record["msg"]
     assert "PermissionError" in record["detail"]["traceback"]
+
+
+def test_changed_key_logs_stale_approval_without_plan_contents(paths, keys, declared):
+    plan = resolve(declared, paths)
+    keys.provision("myapp", 1000, 0, S, rotate=True)
+    with pytest.raises(ActionError) as caught:
+        revalidate("app.action", declared, paths, plan, resolver=resolve)
+    assert caught.value.code is ErrorCode.STALE_APPROVAL
+    assert caught.value.message == (
+        "Project state or the approved target changed. Nothing was run. "
+        "Inspect the project and request a new approval.")
+    records = [json.loads(line) for line in paths.log_file.read_text().splitlines()]
+    records = [record for record in records if record["component"] == "api-plans"]
+    assert len(records) == 1
+    record = records[0]
+    assert record["level"] == "error" and record["project"] == "myapp"
+    assert "app.action" in record["msg"] and "stale_approval" in record["msg"]
+    assert "changed" in record["msg"] and "Nothing was run" in record["msg"]
+    assert "request a new approval" in record["msg"]
+    assert declared["arguments"] not in json.dumps(record)
+    assert plan["targets"]["key_id"] not in json.dumps(record)

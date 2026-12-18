@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from boxmunge.api import API_VERSION, sse
+from boxmunge.api.http_refusal import drain_request
 from boxmunge.api.invoke import Invoker
 from boxmunge.api.peer_stopping import PeerStopping as PeerStopping
 from boxmunge.api.principal import Principal
@@ -602,7 +603,8 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
                 f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n"
                 f"Connection: close\r\n\r\n").encode()
         try:
-            request.settimeout(1)
+            drain_request(request)
+            request.settimeout(.1)
             request.sendall(head + payload)
         except OSError:
             pass
