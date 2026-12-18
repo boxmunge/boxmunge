@@ -21,13 +21,14 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode, parse_qs, urlsplit
-
 if __package__:
+    from plugins.wall_guard import ScreenRoutes, screen_request
     from plugins.http_refusal import drain_request
     from plugins.routes import POST_ROUTES, post_route, query, parse, route_api
     from plugins.layout_store import layout_route
     from plugins.theme_relay import theme_route
 else:
+    from wall_guard import ScreenRoutes, screen_request
     from http_refusal import drain_request
     from routes import POST_ROUTES, post_route, query, parse, route_api
     from layout_store import layout_route
@@ -260,7 +261,8 @@ class DevServer(ThreadingHTTPServer):
         super().server_close()
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(ScreenRoutes, BaseHTTPRequestHandler):
+    wall_errors = (Busy, UpstreamError)
     def setup(self) -> None:
         super().setup()
         self.connection.settimeout(5)
@@ -273,7 +275,8 @@ class Handler(BaseHTTPRequestHandler):
                      ("same-origin", "none")))
 
     def _send(self, status: int, body: bytes, content_type: str, *, headers=None) -> None:
-        if getattr(self.server, "fixture_controls", False) and content_type.startswith("text/html"):
+        if (getattr(self.server, "fixture_controls", False) and content_type.startswith("text/html")
+                and not screen_request(getattr(self, "headers", {}))):
             banner = b'<aside id="test-mode-banner" class="bm-banner" role="status" data-protected><span class="bm-banner__title">TEST MODE</span><span class="bm-banner__line">Test operator \xc2\xb7 Local app actions may change dev data</span></aside>'
             root = re.search(br'<div\b[^>]*\bid="dashboard"[^>]*>', body)
             body = (body[:root.end()] + banner + body[root.end():] if root else
@@ -281,11 +284,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", (headers or {}).get("Cache-Control", "no-store"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for name, value in (headers or {}).items():
-            self.send_header(name, value)
+            if name != "Cache-Control":
+                self.send_header(name, value)
         if self.path.startswith("/fixture-approve/"):
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
@@ -293,7 +297,8 @@ class Handler(BaseHTTPRequestHandler):
                          "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
                          "form-action 'none'")
         self.end_headers()
-        self.wfile.write(body)
+        if getattr(self, "command", "GET") != "HEAD":
+            self.wfile.write(body)
 
     def _json(self, status: int, document: dict) -> None:
         self._send(status, json.dumps(document).encode(), "application/json")
@@ -338,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
     def _relay(self, method, target, params=None, *, lane, **kwargs):
         self._json(*self._request_api(method, target, params, lane=lane, **kwargs))
 
-    def do_GET(self) -> None:
+    def _owner_GET(self) -> None:
         shell = (self.path == "/" or getattr(self.server, "fixture_controls", False)
                  and self.path.startswith("/fixture-approve/"))
         document_navigation = (shell and self.headers.get("Sec-Fetch-Mode") == "navigate"
@@ -542,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
             from local_session import local_session
         return local_session(self, method)
 
-    def do_POST(self) -> None:
+    def _owner_POST(self) -> None:
         if self._local_session("POST"):
             self.close_connection = True
             return
@@ -592,12 +597,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(502, {"ok": False, "error": {"message": str(exc)}})
         return True
 
-    def do_PUT(self) -> None:
+    def _owner_PUT(self) -> None:
         if not self._layout_mutation("PUT"):
             self._discard_body()
             self._json(405, {"ok": False, "error": {"message": "Unknown layout mutation route."}})
 
-    def do_DELETE(self) -> None:
+    def _owner_DELETE(self) -> None:
         if not self._layout_mutation("DELETE"):
             self._discard_body()
             self._json(405, {"ok": False, "error": {"message": "Unknown layout mutation route."}})
