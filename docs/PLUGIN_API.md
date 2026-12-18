@@ -51,7 +51,7 @@ above. The plugin cannot request access in its own schema-4 manifest.
 | `manage` | Operate plus permitted platform actions on that project. |
 
 Default platform reads need no project consent: `status.get`, `health.get`,
-`jobs.list`, `job.get`, `project.get` and `backups.list`. This list excludes app
+`jobs.list`, `job.get`, `project.get`, `backups.list` and `metrics.get`. This list excludes app
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
@@ -217,7 +217,7 @@ Failure:
 | `POST /v1/actions/<name>` | yes | Invoke. Body: `{"params": {...}}` |
 | `GET /v1/jobs/<id>` | yes | One job record (same as `job.get`) |
 | `GET /v1/jobs/<id>/events` | operator callers | Job SSE; installed plugins currently get 403 `forbidden` because the stream calls refused `job.events` |
-| `GET /v1/events` | yes | Status, health, recent-job snapshots and own approval state changes |
+| `GET /v1/events` | yes | Status, health, recent-job snapshots and own approval state changes; `?metrics=1` adds [live metrics](#live-box-metrics) samples |
 | `POST /v1/approvals` | yes, installed plugins | Request an approval with a fresh live-session proof |
 | `GET /v1/approvals` | yes | Current states of this plugin’s own approvals for reconnect catch-up |
 | `GET /v1/approvals/<id>` | yes | One of this plugin’s own approval states |
@@ -365,6 +365,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
+| `metrics.get` | `project`?, `after`? (seq), `limit`? (1-450) | Live CPU, memory, network and disk `samples`, box-wide and per project, oldest first; see [Live box metrics](#live-box-metrics) |
 | `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
@@ -778,6 +779,46 @@ available to operator callers. Installed job SSE also calls `job.events`, which
 policy refuses, so it currently returns HTTP 403 `forbidden`. Installed plugins
 must poll `job.get` for the final job record; they cannot receive job-event
 progress in this tree.
+
+### Live box metrics
+
+`metrics.get` is a default read at the observe level: any registered plugin may
+call it without project consent, unless the box policy's `platform_reads` list
+leaves it out. Project rows are filtered like `status.get`. One sampler per box
+serves every caller: it reads the kernel's counters every 2 seconds (`/proc`,
+`/sys` and each container's cgroup v2 files; never `docker stats`) and keeps
+15 minutes of samples. It starts at the first read and stops 15 minutes after
+the last one, so a box nobody watches pays nothing. The first read after a quiet
+spell returns no samples; the first arrives within `interval_s`.
+
+The result has `interval_s` (2), `window_s` (900), `since` (when this run of the
+sampler started; older history does not exist), `cpus` and `samples`, oldest first:
+
+| Field | Meaning |
+|---|---|
+| `seq` | Increases by one per sample for the life of the host service. A gap means you missed samples: read them with `after`. |
+| `at` | When the sample was taken (UTC). |
+| `box` | `cpu_pct` (0-100, the whole box), `mem_used_bytes`, `mem_total_bytes`, `net_rx_bytes_per_s`, `net_tx_bytes_per_s` (physical interfaces), `disk_read_bytes_per_s`, `disk_write_bytes_per_s` (physical disks), `disk_used_bytes`, `disk_total_bytes` (the root filesystem) |
+| `projects` | One row per registered project: `project`, `containers` (running), `cpu_pct` (share of the whole box, comparable with `box.cpu_pct`), `mem_bytes` (as `docker stats`), `net_rx_bytes_per_s`, `net_tx_bytes_per_s`, `disk_read_bytes_per_s`, `disk_write_bytes_per_s`, `unavailable` |
+| `unavailable` | `{metric, reason}` for each box metric (`cpu`, `memory`, `network`, `disk_io`, `disk_space`) or `projects` that could not be read |
+
+A value the box cannot measure is `null` with a reason, never `0`: a missing or
+malformed kernel file nulls that metric and lists it in `unavailable`; a project
+row's own problems are in its `unavailable` string, and only the fields they
+touch are `null`. Rates are `null` for one sample after a container starts or
+restarts or a counter goes backwards. A project with nothing running is a real
+zero (`containers: 0`). When Docker cannot be asked which containers belong to
+which project, `projects` is empty and `unavailable` names `projects`.
+
+Charts: read history once with `metrics.get` (`limit` caps it: 150 samples is
+5 minutes), then open `GET /v1/events?metrics=1`. That is the fleet stream with
+one extra `metrics` message per new sample, whose `data` is one sample. Metrics
+messages carry no SSE `id`, so the fleet and app resume IDs are unchanged. After
+a reconnect, compare `seq` with the last one you drew and fill any gap with
+`metrics.get` `after`. Each poll is an ordinary `metrics.get` read, so a grant or
+policy change applies within one interval. Sizes: about 0.3 KB per sample for
+the box plus about 0.25 KB per project row. Pass `project` to keep one project's
+row. Any other query on an event stream is refused with `invalid_params`.
 
 ## Risk and the gate trust boundary
 

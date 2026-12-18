@@ -34,4 +34,9 @@ def filter_result(grant, name, data, paths):
         return {**data, 'jobs': [job for job in data['jobs'] if visible_job(paths, grant, job, operation=name)]}
     if name == 'status.get':
         return {**data, 'projects': [row for row in data['projects'] if permits(paths, grant, 'project.get', row['project'])]}
+    if name == 'metrics.get':
+        names = {row['project'] for sample in data['samples'] for row in sample['projects']}
+        shown = {project for project in names if permits(paths, grant, 'metrics.get', project)}
+        return {**data, 'samples': [{**sample, 'projects': [row for row in sample['projects'] if row['project'] in shown]}
+                                    for sample in data['samples']]}
     return data

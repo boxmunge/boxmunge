@@ -12,7 +12,13 @@ from boxmunge.paths import BoxPaths
 
 class FixtureHost:
     def __init__(self, paths: BoxPaths) -> None:
+        self._paths = paths
         self._dev = paths.root / DEV_DIR
+
+    def metrics(self, *, after: int | None, limit: int | None) -> dict[str, Any]:
+        """Synthetic counters through the real sampler, so charts move."""
+        from boxmunge.host_metrics.live import fixture_sampler
+        return fixture_sampler(self._paths).snapshot(after=after, limit=limit)
 
     def health_report(self) -> dict[str, Any]:
         return json.loads((self._dev / "health.json").read_text())
