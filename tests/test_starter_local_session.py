@@ -58,6 +58,17 @@ def test_project_jobs_are_scoped_before_limiting():
             route_api(path)
 
 
+def test_metrics_read_route_takes_numeric_cursors_only():
+    from plugins.routes import route_api
+    assert route_api('/api/metrics') == ('metrics.get', {})
+    assert route_api('/api/metrics?project=shop&after=7&limit=150') == (
+        'metrics.get', {'project': 'shop', 'after': 7, 'limit': 150})
+    import pytest
+    for path in ['/api/metrics?after=-1', '/api/metrics?limit=1e3', '/api/metrics?id=x']:
+        with pytest.raises(ValueError):
+            route_api(path)
+
+
 def test_job_detail_has_a_fixed_read_route():
     from plugins.routes import route_api
     assert route_api('/api/job?id=01ARZ3NDEKTSV4RRFFQ69G5FAV') == ('job.get', {'id': '01ARZ3NDEKTSV4RRFFQ69G5FAV'})

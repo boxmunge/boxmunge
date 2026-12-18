@@ -86,6 +86,10 @@ def test_fixture_adapter_and_both_static_plugins(tmp_path):
             assert status == 200 and len(json.loads(body)["data"]["projects"]) == 5
             assert fetch(path, server, "/api/status", method="POST")[0] == 405
             assert fetch(path, server, "/api/live")[0] == 200
+            status, _, body = fetch(path, server, "/api/metrics?limit=5")
+            assert status == 200 and json.loads(body)["data"]["interval_s"] == 2
+            assert fetch(path, server, "/api/live?metrics=1")[0] == 200
+            assert fetch(path, server, "/api/live?other=1")[0] == 400
 
 
 @pytest.mark.parametrize("headers", [{"Host": "evil.example.com"},

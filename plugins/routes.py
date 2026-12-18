@@ -105,7 +105,11 @@ ROUTES = {
     "/api/backups": ("backups.list", ("project",)),
     "/api/job": ("job.get", ("id",)),
     "/api/events": ("job.events", ("id",)),
+    "/api/metrics": ("metrics.get", ()),
 }
+# Optional query fields per read, beyond its required ones.
+OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}}
+COUNT = re.compile(r"0|[1-9][0-9]{0,8}")
 
 
 def route_api(target: str) -> tuple[str, dict]:
@@ -114,7 +118,7 @@ def route_api(target: str) -> tuple[str, dict]:
         raise ValueError("Unknown read route; use the dashboard's project and job links.")
     action, required = ROUTES[parsed.path]
     query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=4)
-    allowed = set(required) | ({"project"} if action == "jobs.list" else set())
+    allowed = set(required) | OPTIONAL.get(action, set())
     if (not set(required) <= set(query) or set(query) - allowed
             or any(len(value) != 1 for value in query.values())):
         raise ValueError(f"Expected only {', '.join(required) or 'no query parameters'}.")
@@ -123,6 +127,11 @@ def route_api(target: str) -> tuple[str, dict]:
         raise ValueError("Invalid project name; choose a project from the overview.")
     if "id" in params and not JOB.fullmatch(params["id"]):
         raise ValueError("Invalid job id; choose a job from Recent jobs.")
+    for key in ("after", "limit"):
+        if key in params:
+            if not COUNT.fullmatch(params[key]):
+                raise ValueError(f"{key} must be a whole number.")
+            params[key] = int(params[key])
     if action == "jobs.list":
         params["limit"] = 12
     return action, params
