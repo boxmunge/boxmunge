@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """UI and plugin command help."""
 PLUGIN_USAGE = {
+    "plugin-layouts": """Usage: boxmunge plugin-layouts NAME [--id LAYOUT]
+
+Fetch edited layouts from this plugin's read-only data volume. Deploy may fetch
+source plugins; root may fetch any plugin with sudo boxmunge-server plugin-layouts.
+Stdout is a normalized tar of layouts/<id>.json, or one file's unchanged JSON
+bytes with --id. Sizes, sha256 hashes and counts go to stderr. An absent layout
+directory produces an empty tar; a missing --id is an error. Refuse the whole
+fetch on unexpected entries, links, invalid JSON, more than 64 files, a file
+over 256 KiB, or helper output over 17 MiB. Nothing is extracted on the server.""",
     "plugin-deploy": """Usage: boxmunge plugin-deploy NAME [--ref REF | --bundle FILE]
 
 Queue a source plugin deploy, keeping root's name, role, host and source location.
