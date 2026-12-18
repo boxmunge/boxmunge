@@ -845,7 +845,7 @@ countries and networks are never in them; they are in the security view
 One watcher per box serves every caller. Nothing is read per request.
 
 **Traffic** comes from Caddy's own per-host metrics, which boxmunge turns on and
-serves on a unix socket only (never a port). The watcher reads them every
+serves on a unix socket in Caddy's own config volume only (never a port). The watcher reads them every
 10 seconds. Caddy keeps no history, so the watcher keeps 15 minutes in 10-second
 steps and 24 hours in 1-minute steps. It starts at the first read and runs until
 24 hours after the last one. `since` says when this run began. Each window's
@@ -871,23 +871,24 @@ A Caddy config reload (every deploy) restarts Caddy's counters; the watcher
 notices and loses nothing but requests finished in the moment between a read and
 the reload. If Caddy cannot be read, `unavailable` holds `{source: "caddy",
 reason}`. The values already gathered stay, and the next good read covers the
-gap. Reasons: `Caddy metrics not enabled` (the Caddyfile or Caddy's metrics
-volume is not in place yet; `sudo boxmunge-server _caddy-metrics-apply`),
+gap. Reasons: `Caddy metrics not enabled` (the Caddyfile's metrics settings
+are not in place yet; `sudo boxmunge-server _caddy-metrics-apply`),
 `source unreadable`, `source output too large`, `unexpected source format`,
 `first reading pending` (the first two readings take 10 seconds), and
 `{source: "projects"}` `hosts not mapped to projects`. Pass `project` to keep
 one project's rows.
 
 **Shield** reads CrowdSec every 60 seconds while a `shield.get` came in the last
-15 minutes. It runs `cscli decisions list` (active local bans) and
-`cscli alerts list --since 24h`. It also counts failed passkey sign-ins in
+15 minutes. It runs `cscli decisions list -l 0` (every active local ban) and
+`cscli alerts list --since 24h -l 2000` (the newest 2000 of the last day's
+alerts). It also counts failed passkey sign-ins in
 the audit log over 24 hours. The result:
 
 | Field | Meaning |
 |---|---|
 | `checked_at` | When the sources were last read; `null` before the first read, which a first `shield.get` starts at once |
-| `bans` | `active` (bans in force), `new_24h` (bans issued), `alerts_24h` (attacks detected) |
-| `scenarios_24h` | Up to 8 `{scenario, label, alerts}`, most alerts first; `label` is plain words, e.g. `crowdsecurity/ssh-bf` is "SSH password guessing" |
+| `bans` | `active` (bans in force), `new_24h` (bans issued), `alerts_24h` (attacks detected), `capped` (true when the day had 2000 alerts or more: the two 24 h counts are of the newest 2000) |
+| `scenarios_24h` | Up to 8 `{scenario, label, alerts}`, most alerts first; `label` is plain words, e.g. `crowdsecurity/ssh-bf` is "SSH password guessing". A scenario that is not `author/name` (a manual ban's free text) is `manual` ("Manual ban") or `other` ("Other") |
 | `passkey_failures` | `count_24h`, and `since`: the count is whole from then (later than 24 hours ago when the audit log was rotated or is longer than the watcher reads on start) |
 | `unavailable` | `{source, reason}` for `bans`, `alerts` or `passkeys`; that source's fields are `null` |
 

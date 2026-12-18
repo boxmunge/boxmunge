@@ -433,10 +433,10 @@ apply_cdn_trust() {
 }
 apply_cdn_trust
 
-# Caddy's per-host traffic metrics (traffic.get), on a unix socket in the
-# caddy_metrics volume only. After refresh_caddy, which recreates Caddy with
-# that volume. Caddy refusing it (too old, not yet recreated) keeps the old
-# Caddyfile; never fatal.
+# Caddy's per-host traffic metrics (traffic.get), on a unix socket in Caddy's
+# /config volume only (every release mounts it, so a downgrade still starts).
+# After refresh_caddy. Any failure (a Caddy too old for `metrics`, one without
+# /config) keeps the old Caddyfile; never fatal.
 apply_caddy_metrics() {
     local venv rc=0
     venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \

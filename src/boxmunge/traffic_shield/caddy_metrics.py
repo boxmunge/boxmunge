@@ -2,10 +2,13 @@
 """Caddy's built-in HTTP metrics, read from its metrics-only unix socket.
 
 boxmunge.caddy_metrics_config turns them on (`metrics { per_host }`) and
-serves them on a site bound to a unix socket in Caddy's `caddy_metrics`
-volume, never on a TCP port. The volume is the (remapped) Caddy's to write,
-so the socket is opened O_PATH|O_NOFOLLOW, must be a socket, and is reached
-through /proc/self/fd: a link Caddy left there is never followed.
+serves them on a site bound to a unix socket in Caddy's /config volume
+(caddy_config, mounted by every release's caddy/compose.yml, so a Caddy
+recreated from an older bundle still starts), never on a TCP port. No site
+serves files from /config and no project mounts it. The volume is the
+(remapped) Caddy's to write, so the socket is opened O_PATH|O_NOFOLLOW, must
+be a socket, and is reached through /proc/self/fd: a link Caddy left there is
+never followed.
 
 Only three families are parsed (request durations' buckets and counts by
 host and code, response bytes by host); Go's and the process's are skipped
@@ -20,14 +23,15 @@ import os
 import re
 import socket
 import stat
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from boxmunge.traffic_shield import NOT_ENABLED, TOO_LARGE, UNEXPECTED, UNREADABLE, Missing
 
 CADDY_CONTAINER = "boxmunge-caddy"            # caddy/compose.yml's container_name
-SOCKET_DIR = "/run/boxmunge-metrics"         # the caddy_metrics volume, inside Caddy
-SOCKET_NAME = "metrics.sock"
+SOCKET_DIR = "/config"                       # the caddy_config volume, inside Caddy
+SOCKET_NAME = "boxmunge-metrics.sock"
 METRICS_HOST = "boxmunge-metrics"             # the metrics site's own name: not traffic
 OTHER_HOST = "_other"                         # Caddy's label for a host it does not serve
 MAX_BYTES = 4 << 20
@@ -69,8 +73,9 @@ def _sample(line: str) -> tuple[str, dict[str, str], float]:
 
 
 def parse_metrics(text: str) -> Scrape:
-    """The per-host counters in Caddy's Prometheus text. ValueError when a
-    line of the families read here cannot be parsed."""
+    """The per-host counters in Caddy's Prometheus text. ValueError,
+    IndexError or OverflowError (an infinite count) when a line of the
+    families read here cannot be parsed."""
     hosts: dict[str, HostCounters] = {}
     reload = None
     for line in text.splitlines():
@@ -103,20 +108,39 @@ def parse_metrics(text: str) -> Scrape:
 
 def socket_path(mounts_json: str) -> Path:
     """The metrics socket's path on the host, from `docker inspect`'s .Mounts.
-    LookupError when Caddy has no caddy_metrics volume mounted."""
-    for mount in json.loads(mounts_json) or []:
-        if mount.get("Destination") == SOCKET_DIR and mount.get("Source"):
+    LookupError when Caddy has nothing mounted at /config; ValueError when
+    the answer is not a list of mounts."""
+    mounts = json.loads(mounts_json) or []
+    if not isinstance(mounts, list) or not all(isinstance(m, dict) for m in mounts):
+        raise ValueError("docker inspect's .Mounts is not a list of mounts")
+    for mount in mounts:
+        if mount.get("Destination") == SOCKET_DIR and isinstance(mount.get("Source"), str) and mount["Source"]:
             return Path(mount["Source"]) / SOCKET_NAME
     raise LookupError(f"{CADDY_CONTAINER} has nothing mounted at {SOCKET_DIR}")
 
 
-def locate() -> Path | Missing:
-    """One docker inspect of Caddy's mounts."""
+class NoCaddy(LookupError):
+    """There is no Caddy container (a fresh install before Caddy starts)."""
+
+
+def find_socket() -> Path:
+    """One docker inspect of Caddy's mounts. NoCaddy without a container,
+    LookupError without the mount, DockerError or ValueError otherwise."""
     from boxmunge.docker_run import DockerError, run
     try:
         result = run(["docker", "inspect", "--format", "{{json .Mounts}}", CADDY_CONTAINER],
                      capture=True, timeout=15)
-        return socket_path(result.stdout)
+    except DockerError as e:
+        if "no such" in str(e).lower():
+            raise NoCaddy(f"there is no {CADDY_CONTAINER} container") from e
+        raise
+    return socket_path(result.stdout)
+
+
+def locate() -> Path | Missing:
+    from boxmunge.docker_run import DockerError
+    try:
+        return find_socket()
     except LookupError as e:
         return Missing(NOT_ENABLED, str(e))
     except (DockerError, ValueError) as e:
@@ -144,17 +168,27 @@ def fetch(path: Path, *, timeout: float = TIMEOUT, limit: int = MAX_BYTES) -> st
     try:
         if not stat.S_ISSOCK(os.fstat(fd).st_mode):
             return Missing(UNREADABLE, f"{path} is not a socket")
+        deadline = time.monotonic() + timeout   # for the whole exchange, not per read
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(timeout)
             conn.connect(f"/proc/self/fd/{fd}")
             conn.sendall(f"GET /metrics HTTP/1.0\r\nHost: {METRICS_HOST}\r\n\r\n".encode())
             chunks, size = [], 0
-            while chunk := conn.recv(65536):
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return Missing(UNREADABLE, f"{path} did not answer in full within {timeout} s")
+                conn.settimeout(left)
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
                 size += len(chunk)
                 if size > limit:
                     return Missing(TOO_LARGE, f"{path} answered more than {limit} bytes")
                 chunks.append(chunk)
         return _http_body(b"".join(chunks))
+    except TimeoutError:
+        return Missing(UNREADABLE, f"{path} did not answer in full within {timeout} s")
     except (OSError, ValueError) as e:
         return Missing(UNREADABLE, f"{path}: {e}")
     finally:
@@ -167,5 +201,5 @@ def scrape(path: Path) -> Scrape | Missing:
         return text
     try:
         return parse_metrics(text)
-    except ValueError as e:
+    except (ValueError, IndexError, OverflowError) as e:
         return Missing(UNEXPECTED, f"Caddy metrics: {e}")

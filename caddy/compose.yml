@@ -17,9 +17,6 @@ services:
       - ./maintenance:/etc/caddy/maintenance:ro
       - caddy_data:/data
       - caddy_config:/config
-      # Caddy's traffic metrics, on a unix socket only (caddy_metrics_config):
-      # the host API reads it; no port, so nothing outside the box can.
-      - caddy_metrics:/run/boxmunge-metrics
     networks:
       - boxmunge-proxy
     # Site access logs go to stdout as JSON; the host's CrowdSec reads them
@@ -45,7 +42,6 @@ services:
 volumes:
   caddy_data:
   caddy_config:
-  caddy_metrics:
 
 networks:
   boxmunge-proxy:

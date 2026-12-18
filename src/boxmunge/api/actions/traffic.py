@@ -12,7 +12,7 @@ from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
-from boxmunge.api.schema import INTEGER, NULLABLE_INTEGER, STRING, arr, enum, obj
+from boxmunge.api.schema import BOOLEAN, INTEGER, NULLABLE_INTEGER, STRING, arr, enum, obj
 from boxmunge.api.timefmt import NULLABLE_TIMESTAMP, TIMESTAMP
 from boxmunge.host_metrics.sampler import SamplerFailed
 
@@ -35,7 +35,8 @@ TRAFFIC = obj({"step_s": INTEGER, "since": NULLABLE_TIMESTAMP, "windows": arr(WI
                "unavailable": UNAVAILABLE})
 SHIELD = obj({
     "checked_at": NULLABLE_TIMESTAMP,
-    "bans": obj({"active": NULLABLE_INTEGER, "new_24h": NULLABLE_INTEGER, "alerts_24h": NULLABLE_INTEGER}),
+    "bans": obj({"active": NULLABLE_INTEGER, "new_24h": NULLABLE_INTEGER, "alerts_24h": NULLABLE_INTEGER,
+                  "capped": BOOLEAN}),
     "scenarios_24h": arr(obj({"scenario": STRING, "label": STRING, "alerts": INTEGER})),
     "passkey_failures": obj({"count_24h": NULLABLE_INTEGER, "since": NULLABLE_TIMESTAMP}),
     "unavailable": UNAVAILABLE,

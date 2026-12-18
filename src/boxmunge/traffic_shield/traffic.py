@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from boxmunge.traffic_shield import Missing
-from boxmunge.traffic_shield.caddy_metrics import BOUNDS, CLASSES, HostCounters, Scrape
+from boxmunge.traffic_shield.caddy_metrics import BOUNDS, CLASSES, OTHER_HOST, HostCounters, Scrape
 
 FINE_WINDOW = 900
 DAY = 86400
@@ -81,8 +81,10 @@ class TrafficHistory:
         self.unavailable: Missing | None = None
         self.since: float | None = None
 
-    def add(self, scrape: Scrape | Missing, t: float, at: float) -> None:
-        """One scrape taken at monotonic *t*, wall-clock (Unix) *at*."""
+    def add(self, scrape: Scrape | Missing, t: float, at: float, *, known: set[str] | None = None) -> None:
+        """One scrape taken at monotonic *t*, wall-clock (Unix) *at*. A host
+        not in *known* (when given) is kept as OTHER_HOST, so the history
+        holds one row per project host plus one, whatever Caddy labels."""
         if isinstance(scrape, Missing):
             self.unavailable = scrape
             return
@@ -102,7 +104,9 @@ class TrafficHistory:
                 then = (0,) * _WIDTH   # reset without a new reload time: count what is there
             step = tuple(a - b for a, b in zip(now, then))
             if any(step):
-                steps[host] = step
+                key = host if known is None or host in known else OTHER_HOST
+                merged = steps.get(key)
+                steps[key] = step if merged is None else tuple(a + b for a, b in zip(merged, step))
         dt = t - prev_t
         self.fine.append((at, dt, steps))
         minute = int(at // MINUTE)

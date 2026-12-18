@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """_caddy-metrics-apply: turn on Caddy's per-host metrics on their unix
-socket (caddy_metrics_config). install.sh runs it on every install and
-upgrade, after Caddy is recreated. Root only: it writes the Caddyfile."""
+socket in /config (caddy_metrics_config). install.sh runs it on every
+install and upgrade, after Caddy is recreated. Any failure leaves the
+Caddyfile as it was. Root only: it writes the Caddyfile."""
 from __future__ import annotations
 
 import sys

@@ -80,7 +80,8 @@ def shield(readings: Readings | None) -> dict[str, Any]:
     counts = crowdsec.aggregates(bans, alerts)
     return {
         "checked_at": None if readings is None else iso(readings["at"]),
-        "bans": {"active": counts["active"], "new_24h": counts["new_24h"], "alerts_24h": counts["alerts_24h"]},
+        "bans": {"active": counts["active"], "new_24h": counts["new_24h"], "alerts_24h": counts["alerts_24h"],
+                 "capped": counts["capped"]},
         "scenarios_24h": counts["scenarios_24h"],
         "passkey_failures": {"count_24h": None if isinstance(keys, Missing) else keys["count"],
                              "since": None if isinstance(keys, Missing) else iso(keys["since"])},

@@ -93,6 +93,7 @@ def test_traffic_groups_hosts_by_project_and_matches_its_schema():
     shop = next(row for row in fifteen["projects"] if row["project"] == "shop")
     assert shop["requests"] == 21 and shop["status"] == {"2xx": 21, "3xx": 0, "4xx": 0, "5xx": 0}
     assert fifteen["box"]["requests"] == 42                         # the UI host counts box-wide only
+    assert set(w._history.window(900, 1797600000.0 + clock[0])[0]) == {"shop.example.com", "_other"}
     assert next(row for row in fifteen["projects"] if row["project"] == "blog")["requests"] == 0
     assert len(fifteen["series"]) == 3 and data["unavailable"] == []
 
@@ -130,7 +131,7 @@ def test_shield_is_read_only_while_watched_and_matches_its_schema():
     w.tick()
     data = w.shield()
     assert validate(SHIELD, data) == [] and sources.shield_reads == 1
-    assert data["bans"] == {"active": 2, "new_24h": 3, "alerts_24h": 4}
+    assert data["bans"] == {"active": 2, "new_24h": 3, "alerts_24h": 4, "capped": False}
     assert data["passkey_failures"]["count_24h"] == 3
     assert "203.0.113" not in json.dumps(data)
     clock[0] += 30.0
@@ -162,7 +163,7 @@ def test_a_missing_crowdsec_is_a_reason_per_source():
     w.shield()
     w.tick()
     data = w.shield()
-    assert data["bans"] == {"active": None, "new_24h": None, "alerts_24h": None}
+    assert data["bans"] == {"active": None, "new_24h": None, "alerts_24h": None, "capped": False}
     assert data["passkey_failures"]["count_24h"] == 0
     assert {(u["source"], u["reason"]) for u in data["unavailable"]} == {
         ("bans", NO_CROWDSEC), ("alerts", NO_CROWDSEC)}
@@ -195,4 +196,26 @@ def test_one_thread_for_many_readers_and_a_crash_is_reported_then_restarted():
     clock[0] += 31.0
     w.traffic()
     assert w.threads_started == 2
+    w.stop()
+
+
+def test_a_failing_failure_log_still_leaves_the_watcher_restartable():
+    clock, done = [0.0], threading.Event()
+
+    class Broken(Sources):
+        def scrape(self):
+            raise RuntimeError("bug")
+
+    def log(message):
+        done.set()
+        raise OSError("log disk full")
+    w = Watcher(Broken(), clock=lambda: clock[0], on_failure=log, backoff=30.0)
+    w.traffic()
+    assert done.wait(5)
+    for _ in range(100):
+        if w._thread is None:
+            break
+        threading.Event().wait(0.02)
+    with pytest.raises(SamplerFailed):
+        w.traffic()
     w.stop()

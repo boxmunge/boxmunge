@@ -91,11 +91,14 @@ class Watcher:
                 self.tick()
             except Exception as e:  # noqa: BLE001 - reported to the next reader, not swallowed
                 message = f"{type(e).__name__}: {e}"
-                if self._on_failure is not None:
-                    self._on_failure(message)
                 with self._lock:
                     self._failure, self._thread = message, None
                     self._failed_at = self._clock()
+                if self._on_failure is not None:
+                    try:
+                        self._on_failure(message)
+                    except Exception:  # noqa: BLE001 - readers still get the failure itself
+                        pass
                 return
             with self._lock:
                 if self._clock() - self._last_read > self._linger:
@@ -117,9 +120,11 @@ class Watcher:
         if now - self._projects_at >= HOSTS_EVERY:
             projects, self._projects_at = self._sources.projects(), now
         with self._lock:
-            self._history.add(scrape, now, at)
             if projects is not None:
                 self._projects = projects
+            mapped = self._projects
+            known = None if isinstance(mapped, Missing) else {h for hosts in mapped.values() for h in hosts}
+            self._history.add(scrape, now, at, known=known)
             watched = now - self._last_shield_read <= SHIELD_LINGER
             due = watched and (self._shield is None or now - self._shield_at >= SHIELD_EVERY)
         if due:

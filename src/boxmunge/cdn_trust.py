@@ -117,14 +117,18 @@ def _region(lines: list[str]) -> tuple[int, int] | None:
 
 def with_trust(text: str, trust: CdnTrust | None) -> str:
     """The Caddyfile text with the managed region as `trust` says: replaced
-    where it is (other managed regions keep their places, so applying each
-    in turn changes nothing), or added before the global block's end."""
+    where it is when that is inside the global block (other managed regions
+    keep their places, so applying each in turn changes nothing), else
+    moved, or added, to the global block's end."""
     lines = text.split("\n")
     existing = _region(lines)
-    if existing is not None:
+    _, close = global_block(lines)
+    if existing is not None and existing[1] < close:
         lines[existing[0]:existing[1] + 1] = trust_region(trust)
         return "\n".join(lines)
-    _, close = global_block(lines)
+    if existing is not None:
+        del lines[existing[0]:existing[1] + 1]
+        _, close = global_block(lines)
     lines[close:close] = trust_region(trust)
     return "\n".join(lines)
 

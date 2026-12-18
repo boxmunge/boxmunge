@@ -47,11 +47,38 @@ def test_a_1xx_or_odd_code_counts_as_a_request_but_in_no_class():
 
 def test_socket_path_comes_from_caddys_mounts():
     mounts = json.dumps([{"Destination": "/data", "Source": "/var/lib/docker/volumes/caddy_caddy_data/_data"},
-                         {"Destination": "/run/boxmunge-metrics",
-                          "Source": "/var/lib/docker/100000.100000/volumes/caddy_caddy_metrics/_data"}])
-    assert socket_path(mounts) == Path("/var/lib/docker/100000.100000/volumes/caddy_caddy_metrics/_data/metrics.sock")
+                         {"Destination": "/config",
+                          "Source": "/var/lib/docker/100000.100000/volumes/caddy_caddy_config/_data"}])
+    assert socket_path(mounts) == Path(
+        "/var/lib/docker/100000.100000/volumes/caddy_caddy_config/_data/boxmunge-metrics.sock")
     with pytest.raises(LookupError):
         socket_path(json.dumps([{"Destination": "/data", "Source": "/x"}]))
+    for odd in ('{"Destination": "/config"}', '["/config"]'):
+        with pytest.raises(ValueError):
+            socket_path(odd)
+
+
+def test_locate_tells_a_missing_container_from_a_missing_mount(monkeypatch):
+    from boxmunge import docker_run
+
+    def absent(*a, **k):
+        raise docker_run.DockerError("Error: No such object: boxmunge-caddy")
+    monkeypatch.setattr(docker_run, "run", absent)
+    with pytest.raises(caddy_metrics.NoCaddy):
+        caddy_metrics.find_socket()
+    assert caddy_metrics.locate().reason == NOT_ENABLED
+
+
+@pytest.mark.parametrize("line", [
+    'caddy_http_request_duration_seconds_count{code="200",host="a.example"} +Inf',
+    'caddy_http_request_duration_seconds_count{code="200",host="a.example"} NaN',
+    'caddy_http_request_duration_seconds_count{code="200",host="a.example"}',
+    'caddy_config_last_reload_success_timestamp_seconds',
+    'caddy_http_request_duration_seconds_bucket{host="a.example",le="fast"} 3',
+])
+def test_a_malformed_metrics_line_is_unexpected_never_a_crash(monkeypatch, line):
+    monkeypatch.setattr(caddy_metrics, "fetch", lambda path: line + "\n")
+    assert caddy_metrics.scrape(Path("/x")).reason == UNEXPECTED
 
 
 def test_locate_says_not_enabled_without_the_volume(monkeypatch):
@@ -95,6 +122,27 @@ def test_fetch_never_follows_a_link_left_in_the_volume(tmp_path):
     _serve(target, b"HTTP/1.0 200 OK\r\n\r\n")
     (tmp_path / "metrics.sock").symlink_to(target)
     assert caddy_metrics.fetch(tmp_path / "metrics.sock").reason == UNREADABLE
+
+
+@linux_only
+def test_a_slow_answer_is_cut_off_at_one_overall_deadline(tmp_path):
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(tmp_path / "slow.sock"))
+    server.listen(1)
+
+    def trickle():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(4096)
+            for _ in range(40):          # one byte every 0.1 s: each read is quick, the whole is not
+                try:
+                    conn.sendall(b"x")
+                except OSError:
+                    return
+                threading.Event().wait(0.1)
+    threading.Thread(target=trickle, daemon=True).start()
+    missing = caddy_metrics.fetch(tmp_path / "slow.sock", timeout=0.5)
+    assert missing.reason == UNREADABLE and "within" in missing.detail
 
 
 @linux_only
@@ -205,6 +253,27 @@ def test_scenario_labels_are_plain_words():
     assert crowdsec.label("crowdsecurity/http-sensitive-files") == "Probing for secret files"
     assert crowdsec.label("crowdsecurity/CVE-2023-22515") == "Exploit attempt (known flaw)"
     assert crowdsec.label("someone/odd_thing-here") == "odd thing here"
+    assert crowdsec.label("manual 'ban' from 'web-01.internal'") == "Manual ban"
+    assert crowdsec.scenario_id("manual 'ban' from 'web-01.internal'") == "manual"
+    assert crowdsec.scenario_id("lists:firehol_cruzit") == "other"
+    assert len(crowdsec.label("someone/" + "x" * 90)) == crowdsec.MAX_LABEL
+
+
+def test_cscli_reads_every_ban_and_a_bounded_day_of_alerts():
+    assert crowdsec.DECISIONS[crowdsec.DECISIONS.index("-l") + 1] == "0"
+    assert crowdsec.ALERTS[crowdsec.ALERTS.index("--since") + 1] == "24h"
+    assert crowdsec.ALERTS[crowdsec.ALERTS.index("-l") + 1] == str(crowdsec.ALERTS_LIMIT) != "0"
+    day = [{"scenario": "crowdsecurity/ssh-bf", "decisions": []}] * crowdsec.ALERTS_LIMIT
+    assert crowdsec.aggregates([], day)["capped"] is True
+    assert crowdsec.aggregates([], day[:-1])["capped"] is False
+
+
+def test_manual_ban_text_never_reaches_observe_reads():
+    active = crowdsec.parse_alerts((FIXTURES / "cscli-decisions.json").read_text())
+    counts = crowdsec.aggregates(active, active)
+    assert {"scenario": "manual", "label": "Manual ban", "alerts": 1} in counts["scenarios_24h"]
+    assert "localhost" not in json.dumps(counts)
+    assert crowdsec.detail(active, active)["bans"][1]["scenario"] == "manual"
 
 
 def test_cscli_absent_or_failing_is_a_reason(monkeypatch):
