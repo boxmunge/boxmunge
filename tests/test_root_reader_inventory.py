@@ -153,7 +153,7 @@ RAW_READS: dict[str, int] = {
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
-    "setup_lane/server.py": 1,  # the peer's /proc/<pid>/cgroup: kernel-owned
+    "setup_lane/peer.py": 2,  # the peer's /proc/<pid>/cgroup and our pidfd's fdinfo: kernel-owned
     "commands/auto_update_cmd.py": 1, "commands/bundle_cmd.py": 1,
     "commands/doctor.py": 1, "commands/health_cmd.py": 1, "commands/help.py": 1,
     "commands/backup_remote_cmd.py": 1,  # --key-file: the file the operator names, read as root at their word

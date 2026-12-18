@@ -18,9 +18,17 @@ from typing import Any
 
 from boxmunge.api import root_state
 from boxmunge.api.admission import canonical
+from boxmunge.offsite_remote import mask
 from boxmunge.paths import BoxPaths
+from boxmunge.setup_lane.operations import OPERATIONS
 
-SECRET_FIELDS = frozenset({"key_id", "key", "user_key", "app_token"})
+# Every parameter an operation's schema marks secret.
+SECRET_FIELDS = frozenset(name for op in OPERATIONS.values()
+                          for name, schema in op.params["properties"].items()
+                          if schema.get("secret") is True)
+# Identifiers the owner recognises by their last four characters (mask()):
+# bound into the approval so its text can show them. Other secrets show as "new".
+SHOWN_FIELDS = frozenset({"key_id", "user_key"})
 KEY_FILE = "settings-binding.key"
 LOCK_FILE = "settings-binding.lock"
 
@@ -45,13 +53,26 @@ def _key(paths: BoxPaths, *, create: bool) -> bytes:
 
 
 def bound(paths: BoxPaths, params: dict[str, Any], *, create: bool = False) -> dict[str, Any]:
-    """params with each secret replaced by {"hmac": ...}."""
+    """params with each secret replaced by {"hmac": ...}, plus
+    {"shown": mask(value)} for SHOWN_FIELDS."""
     key = _key(paths, create=create) if SECRET_FIELDS & set(params) else b""
-    return {name: ({"hmac": hmac.new(key, value.encode(), hashlib.sha256).hexdigest()}
-                   if name in SECRET_FIELDS else value)
+
+    def sealed(name: str, value: str) -> dict[str, str]:
+        out = {"hmac": hmac.new(key, value.encode(), hashlib.sha256).hexdigest()}
+        return {**out, "shown": mask(value)} if name in SHOWN_FIELDS else out
+    return {name: sealed(name, value) if name in SECRET_FIELDS else value
             for name, value in params.items()}
 
 
 def digest(operation: str, bound_params: dict[str, Any]) -> str:
     return hashlib.sha256(canonical({"operation": operation,
                                      "params": bound_params}).encode()).hexdigest()
+
+
+def strike(text: str, params: dict[str, Any]) -> str:
+    """text with every secret value in params struck out."""
+    for name in SECRET_FIELDS & set(params):
+        value = params[name]
+        if isinstance(value, str) and value:
+            text = text.replace(value, "****")
+    return text

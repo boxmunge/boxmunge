@@ -259,3 +259,73 @@ def test_units_only_root_reaches_the_socket():
     assert 'boxmunge-setupd = "boxmunge.setup_lane.server:main"' in (repo / "pyproject.toml").read_text()
     assert "/opt/boxmunge/env-active/bin/boxmunge-setupd" in (repo / "install.sh").read_text()
     assert "enable --now boxmunge-setupd.socket" in (repo / "bootstrap" / "systemd-units.sh").read_text()
+    assert "ReadWritePaths=/opt/boxmunge/config /opt/boxmunge/upgrade-root /opt/boxmunge/logs" in unit
+
+
+def test_secret_fields_come_from_the_schemas():
+    from boxmunge.setup_lane.binding import SECRET_FIELDS
+    assert SECRET_FIELDS == {"key_id", "key", "user_key", "app_token"}
+
+
+def test_secrets_are_struck_from_failures_and_their_log(box, monkeypatch):
+    def leaky(*_args, **_kwargs):
+        raise OSError(f"cannot write {APP_TOKEN} or {USER_KEY}")
+    monkeypatch.setattr("boxmunge.alerts_settings.apply", leaky)
+    reply = server.answer(box, request(box, "alerts.set", ALERTS))
+    assert reply["code"] == "failed" and "****" in reply["message"]
+    assert leaked(box, json.dumps(reply)) == []
+
+
+def test_a_request_that_never_arrives_is_refused_in_time(box, monkeypatch):
+    monkeypatch.setattr(server, "READ_TIMEOUT", 0.3)
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        theirs.sendall(b'{"operation": ')   # and then nothing, never EOF
+        server.serve_one(box, ours, lambda _conn: True)
+        reply = json.loads(theirs.recv(65536))
+    assert reply["code"] == "refused" and "in time" in reply["message"]
+
+
+linux_only = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"),
+                                reason="SO_PEERCRED is Linux's")
+
+
+@linux_only
+@pytest.mark.parametrize("lines, root, admitted", [
+    (["0::/system.slice/boxmunge-apid-worker.service"], True, True),
+    (["0::/system.slice/boxmunge-apid-worker.service/child"], True, False),
+    (["0::/system.slice/evil-boxmunge-apid-worker.service"], True, False),
+    (["1:name=systemd:/system.slice/boxmunge-apid-worker.service"], True, False),
+    (["0::/system.slice/boxmunge-apid-worker.service"], False, False),
+], ids=["worker", "sub-cgroup", "suffix", "v1-line", "not-root"])
+def test_the_real_peer_check(monkeypatch, lines, root, admitted):
+    import os
+    from boxmunge.setup_lane import peer
+    if root:
+        monkeypatch.setattr(peer, "ROOT_UID", os.getuid())
+    read: list[int] = []
+
+    def cgroup(pid):
+        read.append(pid)
+        return lines
+    monkeypatch.setattr(peer, "_cgroup_lines", cgroup)
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        assert peer.peer_is_worker(ours) is admitted
+    assert read == ([os.getpid()] if root else [])
+
+
+@linux_only
+def test_a_peer_gone_before_the_check_is_refused(monkeypatch):
+    import os
+    from boxmunge.setup_lane import peer
+    monkeypatch.setattr(peer, "ROOT_UID", os.getuid())
+    monkeypatch.setattr(peer, "_cgroup_lines", lambda _pid: [peer.CGROUP_LINE])
+    monkeypatch.setattr(peer, "_alive", lambda _fd: False)
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        pidfd = peer._peer_pidfd(ours)
+        if pidfd is not None:
+            os.close(pidfd)
+        # With a pidfd the peer is checked alive after the read; without, the pid alone decides.
+        assert peer.peer_is_worker(ours) is (pidfd is None)

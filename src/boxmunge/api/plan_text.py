@@ -18,7 +18,7 @@ def describe(action: str, params: dict, plan: dict) -> str:
             return f"Extend {target} on {params['host']} for {params['days']} days."
         return f"End {target} on {params['host']}."
     if action.startswith('settings.'):
-        return _settings(action, params)
+        return _settings(action, params, plan)
     lines = [f"Action: {action}", f"Project: {params.get('project', 'box')}"]
     targets = plan.get("targets", {})
     if action == "app.action":
@@ -34,17 +34,41 @@ def describe(action: str, params: dict, plan: dict) -> str:
 _STALE = " If the settings change before this runs, it stops without changing anything."
 
 
-def _settings(action: str, params: dict) -> str:
-    """Box settings in words. Params hold keyed hashes, never secrets; neither is shown."""
+def _shown(value) -> str:
+    """A bound secret's masked form ("****abcd"), never its hash."""
+    return value.get("shown", "") if isinstance(value, dict) else ""
+
+
+def _settings(action: str, params: dict, plan: dict) -> str:
+    """Box settings in words. Params hold keyed hashes, never secrets, and
+    neither is shown; key IDs and user keys by their last four at most. What
+    the change replaces comes from the plan, bound by the settings version."""
+    now = (plan.get("targets") or {}).get("current") or {}
     if action == 'settings.set_offsite':
         keep = (f"deleting snapshots older than {params['max_age']}" if params.get('max_age')
                 else "leaving expiry to the bucket's own lifecycle rule")
+        s3 = "".join(f", {key} {params[key]!r}" for key in ("region", "provider", "endpoint")
+                     if key in params)
+        new = f"offsite:{params['bucket']}/{params['path']}"
+        if now.get("remote") is None:
+            replacing = ""
+        elif now["remote"] == new:
+            replacing = f" This REPLACES the keys of the current remote {new}."
+        else:
+            replacing = (f" This REPLACES the current off-site remote, {now['remote']}; "
+                         f"snapshots already there are not moved.")
         return (f"Copy backups off-site to {params['backend']} bucket {params['bucket']!r}, path "
-                f"{params['path']!r}, {keep}, with a new key (not shown). The remote is checked "
-                f"live first; nothing is saved if the check fails." + _STALE)
+                f"{params['path']!r}{s3}, {keep}, with key ID {_shown(params.get('key_id'))} and "
+                f"a new secret key (not shown).{replacing} The remote is checked live first; "
+                f"nothing is saved if the check fails." + _STALE)
     if action == 'settings.clear_offsite':
-        return "Stop copying backups off-site. Snapshots already there stay." + _STALE
+        what = f" ({now['remote']})" if now.get("remote") else ""
+        return f"Stop copying backups off-site{what}. Snapshots already there stay." + _STALE
     if action == 'settings.set_alerts':
-        return ("Send this box's alerts with new Pushover keys (not shown). A test notification "
-                "goes first; nothing is saved if Pushover refuses it." + _STALE)
-    return "Turn Pushover alerts off." + _STALE
+        replacing = (f" This REPLACES the keys now set (user key {now['alerts']})."
+                     if now.get("alerts") else "")
+        return (f"Send this box's alerts with Pushover user key {_shown(params.get('user_key'))} "
+                f"and a new application token (not shown).{replacing} A test notification goes "
+                f"first; nothing is saved if Pushover refuses it." + _STALE)
+    what = f" (user key {now['alerts']})" if now.get("alerts") else ""
+    return f"Turn Pushover alerts off{what}." + _STALE

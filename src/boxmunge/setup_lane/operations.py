@@ -88,6 +88,9 @@ def _own_path_only(spec: RemoteSpec) -> Callable[[str], Occupied]:
 
 def _offsite_set(paths: BoxPaths, params: dict[str, Any], version: str) -> dict[str, Any]:
     spec = offsite_spec(params)
+    # No one is at a terminal to confirm a replacement here: the passkey text
+    # named the remote it replaces (api/plan_text), and the settings version
+    # the approval binds refuses the change if that remote changed since.
     applied = offsite_settings.apply(
         paths, spec, confirm=lambda _replaced: True, occupied=_own_path_only(spec),
         expect_version=version, wait=False, deadline=time.monotonic() + PROBE_BUDGET)

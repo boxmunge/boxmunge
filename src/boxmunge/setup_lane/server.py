@@ -21,10 +21,9 @@ from __future__ import annotations
 import json
 import os
 import socket
-import struct
 import sys
+import time
 import traceback
-from pathlib import Path
 from typing import Any, Callable
 
 from boxmunge.api.schema import obj, validate
@@ -34,8 +33,9 @@ from boxmunge.offsite_remote import RemoteError
 from boxmunge.paths import BoxPaths
 from boxmunge.settings_files import Busy, Refused, Stale
 from boxmunge.setup_lane import MAX_MESSAGE, WORKER_UNIT
-from boxmunge.setup_lane.binding import BindingError, bound, digest
+from boxmunge.setup_lane.binding import BindingError, bound, digest, strike
 from boxmunge.setup_lane.operations import OPERATIONS
+from boxmunge.setup_lane.peer import peer_is_worker
 
 COMPONENT = "setupd"
 IDLE = 10
@@ -89,28 +89,28 @@ def answer(paths: BoxPaths, doc: Any) -> dict[str, Any]:
     try:
         return {"ok": True, "result": dispatch(paths, doc)}
     except Refusal as e:
+        # Handlers never put a secret in a message; strike any all the same
+        # (an OSError or a library's text could quote one), before the log too.
+        params = doc.get("params") if isinstance(doc, dict) else None
+        message = strike(e.message, params) if isinstance(params, dict) else e.message
         if e.code != "refused":
-            log_error(COMPONENT, f"{doc.get('operation')} did not run: {e.message}", paths)
-        return {"ok": False, "code": e.code, "message": e.message}
-
-
-def peer_is_worker(conn: socket.socket) -> bool:
-    """The peer is root in the apid worker's own systemd unit (cgroup)."""
-    creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-    pid, uid, _gid = struct.unpack("3i", creds)
-    if uid != 0:
-        return False
-    try:
-        lines = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
-    except OSError:
-        return False
-    return any(line.rsplit("/", 1)[-1] == WORKER_UNIT for line in lines)
+            log_error(COMPONENT, f"{doc.get('operation')} did not run: {message}", paths)
+        return {"ok": False, "code": e.code, "message": message}
 
 
 def _read(conn: socket.socket) -> Any:
+    """The whole request, within READ_TIMEOUT overall (not per recv)."""
+    deadline = time.monotonic() + READ_TIMEOUT
     chunks, size = [], 0
     while True:
-        chunk = conn.recv(65536)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Refusal("refused", "the setup request did not arrive in time")
+        conn.settimeout(left)
+        try:
+            chunk = conn.recv(65536)
+        except TimeoutError as e:
+            raise Refusal("refused", "the setup request did not arrive in time") from e
         if not chunk:
             break
         size += len(chunk)
@@ -141,6 +141,7 @@ def serve_one(paths: BoxPaths, conn: socket.socket,
                  "message": f"the setup helper failed ({type(e).__name__}); see its journal: "
                             f"journalctl -u boxmunge-setupd"}
     try:
+        conn.settimeout(READ_TIMEOUT)
         conn.sendall(json.dumps(reply).encode())
     except OSError:
         pass   # the worker gave up waiting; what ran is in the oplog

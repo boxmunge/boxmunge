@@ -177,13 +177,42 @@ def test_alerts_set_end_to_end_single_use_and_no_secret_anywhere(ui, box, sent):
     assert leaks(box, json.dumps(result.data)) == []
 
 
-def test_the_approval_text_shows_no_secret(ui, box):
+def approval_text(system, name, params):
     from boxmunge.api.plan_text import describe
-    approved = approval(ui, "settings.set_offsite", OFFSITE)
-    payload = ui[1].ceremonies.pending(approved["approval_id"], "approve")["payload"]
+    approved = approval(system, name, params)
+    payload = system[1].ceremonies.pending(approved["approval_id"], "approve")["payload"]
     text = describe(payload["action"], payload["params"], payload["plan"])
+    assert not any(s in text for s in SECRETS)
+    assert not any(s in json.dumps(payload) for s in SECRETS)
+    assert "hmac" not in text
+    return text
+
+
+def test_the_approval_text_shows_no_secret(ui, box):
+    text = approval_text(ui, "settings.set_offsite", OFFSITE)
     assert "my-bucket" in text and "35d" in text and "not shown" in text
-    assert "hmac" not in text and not any(s in text for s in SECRETS)
+    assert "key ID ****0001" in text and "REPLACES" not in text
+
+
+def test_the_approval_text_shows_s3_details(ui, box):
+    s3 = {**OFFSITE, "backend": "s3", "region": "eu-central-1", "provider": "Wasabi",
+          "endpoint": "s3.eu-central-1.wasabisys.com"}
+    text = approval_text(ui, "settings.set_offsite", s3)
+    assert ("region 'eu-central-1', provider 'Wasabi', endpoint "
+            "'s3.eu-central-1.wasabisys.com'") in text
+
+
+def test_the_approval_text_names_the_remote_it_replaces(ui, box):
+    _configure(box)
+    assert "REPLACES the current off-site remote, offsite:my-bucket/box1;" in approval_text(
+        ui, "settings.set_offsite", OFFSITE)
+    assert "(offsite:my-bucket/box1)" in approval_text(ui, "settings.clear_offsite", {})
+    text = approval_text(ui, "settings.set_alerts", ALERTS)
+    assert f"user key ****{USER_KEY[-4:]}" in text and "REPLACES the keys now set" in text
+    box.config_file.write_text(YML.replace('backup_remote: ""',
+                                           f'backup_remote: ":b2,account={KEY_ID},key={KEY}:b/p"'))
+    text = approval_text(ui, "settings.set_offsite", OFFSITE)
+    assert "REPLACES the current off-site remote, an inline rclone connection string" in text
 
 
 def test_a_stale_approval_writes_nothing(ui, box, sent):

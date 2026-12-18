@@ -31,11 +31,28 @@ def canonical_params(params: dict[str, Any], paths, *, create: bool = False) -> 
     return bound(paths, params, create=create)
 
 
+def current(paths) -> dict[str, str | None]:
+    """What a change would replace, as the approval text names it: the
+    remote (an inline one only described) and the alert user key, masked."""
+    from boxmunge.config import load_config
+    from boxmunge.notify import pushover_credentials
+    from boxmunge.offsite_remote import is_inline, mask
+    config = load_config(paths)
+    remote = str(config.get("backup_remote") or "") or None
+    if remote and is_inline(remote):
+        remote = "an inline rclone connection string (not shown, as it can hold keys)"
+    user_key, app_token = pushover_credentials(config)
+    return {"remote": remote, "alerts": mask(user_key) if user_key and app_token else None}
+
+
 def resolver(name: str):
-    """The plan an approval for `name` carries, from its canonical params."""
+    """The plan an approval for `name` carries, from its canonical params.
+    The settings version binds what `current` names: if it changes, the
+    helper refuses the approval as stale."""
     def plan(params: dict[str, Any], paths) -> dict[str, Any]:
         return {"version": 1, "state": digest(LANE_OPERATIONS[name], params),
-                "targets": {"config_version": settings_files.version(paths)}}
+                "targets": {"config_version": settings_files.version(paths),
+                            "current": current(paths)}}
     return plan
 
 

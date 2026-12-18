@@ -9,6 +9,10 @@ User=root
 # Serves the connections systemd hands it one at a time, then exits after
 # ten idle seconds; the socket starts it again on the release then active.
 ExecStart=/opt/boxmunge/bin/boxmunge-setupd
+# The off-site probe drives the Docker daemon (docker exec into the system
+# container), and Docker's socket is root-equivalent: this sandbox limits
+# mistakes, it does NOT contain a compromised helper. What keeps the helper
+# narrow is its closed operation set (src/boxmunge/setup_lane).
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -18,12 +22,13 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
-# Docker's socket for the off-site probe; HTTPS to the remote and Pushover.
+# Docker's socket for the off-site probe; HTTPS to Pushover.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
-# boxmunge.yml is replaced by a rename in config/, so config/ is writable;
-# upgrade-root holds the settings lock; logs and state take the oplog.
-ReadWritePaths=/opt/boxmunge/config /opt/boxmunge/upgrade-root /opt/boxmunge/logs /opt/boxmunge/state
+# boxmunge.yml is replaced by a rename in config/ (so config/, which holds
+# config/rclone/ too); upgrade-root holds the settings lock it shares with
+# `backup-remote set`; logs takes the oplog.
+ReadWritePaths=/opt/boxmunge/config /opt/boxmunge/upgrade-root /opt/boxmunge/logs
 MemoryMax=256M
 TasksMax=64
 Restart=no

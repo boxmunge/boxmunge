@@ -184,6 +184,12 @@ else
     systemctl start --no-block boxmunge-health.service
 fi
 # The setup helper's socket listens on every box, UI or not: only the apid
-# worker can use it. Started at once even under the shim, unlike a timer: it
-# runs nothing until asked, and its service runs the release env-active names.
+# worker can use it. Started at once even under the shim, unlike a timer: a
+# socket runs nothing until asked. Before the swap, env-active is still the
+# previous release. One that predates the helper has no worker that connects
+# and no boxmunge-setupd in its venv (a connection would only fail the
+# service, writing nothing); one that has it serves its own worker with its
+# own helper, as before. After the swap the next connection starts the
+# service on the new release; a helper still running exits within ten idle
+# seconds.
 systemctl enable --now boxmunge-setupd.socket

@@ -1366,6 +1366,9 @@ consent or the security flag:
 
 An approval binds the parameters with each secret replaced by a keyed hash. The
 approval page, the ceremony store and the nightly digest never hold a secret.
+The approval page shows the bucket, path, retention, S3 region, provider and
+endpoint, the key ID and Pushover user key by their last four characters, and
+names the remote or keys the change replaces.
 The approval also binds the settings as they were when it was granted. If
 boxmunge.yml or rclone.conf changes before the action runs, for example by
 `backup-remote set` at the terminal, the call fails with `stale_approval` and
@@ -1378,7 +1381,10 @@ to `boxmunge-setupd`, a socket-activated root helper. The helper serves a closed
 operations and accepts connections only from the apid worker. It refuses an
 unknown operation or a parameter outside the operation's schema, and it re-checks
 both bindings under the settings lock before running the same code as
-`backup-remote set`.
+`backup-remote set`. These checks catch a worker bug, swapped parameters or a
+settings change made after approval. They do not authenticate the passkey
+itself: the helper trusts the worker to have verified it. The lane stays narrow
+because its operations, schemas and limits are fixed.
 
 ### Sign out of the current browser
 
