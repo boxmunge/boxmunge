@@ -20,6 +20,9 @@ class Connection:
     def settimeout(self, timeout):
         pass
 
+    def recv(self, limit):
+        return b''
+
     def sendall(self, wire):
         self.wire += wire
 

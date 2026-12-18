@@ -1,6 +1,7 @@
 **
 !plugins
 !plugins/dev_server.py
+!plugins/http_refusal.py
 !plugins/routes.py
 !plugins/server.py
 !plugins/dashboard-starter

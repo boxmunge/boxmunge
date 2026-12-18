@@ -6,6 +6,7 @@ from boxmunge import plugin_policy, plugin_store
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import validate_project_name, validate_storage_project_name
 from boxmunge.plugin_access import BoxConsent, ConsentEntry, check_project
+from boxmunge.plugin_access_notices import current_notices, waiting_consent
 from boxmunge.plugin_consent_snapshot import current_snapshot, snapshot_projects, SnapshotUnavailable
 from boxmunge.plugin_grant_migration import migration_notices
 from boxmunge.plugin_root_flags import RootFlags
@@ -63,6 +64,8 @@ def _show(paths, plugin):
         for name, tier in sorted(consent.allow.items()):
             if plugin is None or name == plugin:
                 print(f'Project: {identity(name)} / {scope(project)}: {capped(tier)}; origin: published project plugins: block')
+                if name not in installed:
+                    print('INFO: ' + waiting_consent(project, name))
         if consent.wildcard:
             print(f'Project: * / {scope(project)}: {capped(consent.wildcard)}; origin: published project plugins: block; '
                   'covers later-installed plugins')
@@ -75,7 +78,8 @@ def _show(paths, plugin):
         if plugin is None or plugin == name:
             print(f'Root security flag: {identity(name)}: on; origin: root flag; '
                   f'policy permits: {", ".join(sorted(policy.security_views)) or "none"}. {SECURITY_SCOPE}')
-    for notice in migration_notices(paths):
+    for notice in current_notices(migration_notices(paths), box=box, flags=flags,
+                                  projects=projects - installed.keys()):
         print(notice)
     print('Levels: observe reads app data; operate also runs app actions; manage also runs project platform actions. '
           'Box policy limits every level. Root project "*" accepts every level; manifest plugin "*" accepts observe only.')

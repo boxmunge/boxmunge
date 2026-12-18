@@ -4,6 +4,7 @@ import os
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.plugin_access import ACCESS_INIT_COMMAND, BoxConsent
+from boxmunge.plugin_access_notices import current_notices, waiting_consent
 from boxmunge.plugin_consent_snapshot import SnapshotUnavailable, current_snapshot, read_snapshot, snapshot_projects
 from boxmunge.plugin_policy import AccessUnavailable, BoxPolicy
 from boxmunge.plugin_root_flags import RootFlags
@@ -32,6 +33,7 @@ def check_plugin_access(paths):
             errors.append(f"{exc}; plugins have no access. Initialize absent consent with `{ACCESS_INIT_COMMAND}`.")
     with read_only_registry():
         projects = load_registered_projects(paths) - plugins
+    flags = None
     try:
         flags = RootFlags.load(paths)
         for project, entries in flags.sensitive.items():
@@ -50,8 +52,10 @@ def check_plugin_access(paths):
     if box is not None:
         from boxmunge.plugin_grant_migration import migration_notices
         import re
-        for line in migration_notices(paths):
+        for line in current_notices(migration_notices(paths), box=box, flags=flags, projects=projects):
             if not line.startswith('WARNING:'):
+                if line.startswith('INFO:'):
+                    grants.append(line)
                 continue
             missing = re.match(r'WARNING: (\S+): grant on nonexistent project (\S+) not migrated', line)
             if missing and (missing[1] not in plugins or missing[1] in box.entries.get(missing[2], {})
@@ -116,7 +120,7 @@ def check_plugin_access(paths):
                 warnings.append(str(exc))
         for plugin in consent.allow:
             if plugin not in plugins:
-                warnings.append(f"plugin-consent/{project}.json names plugin {plugin}, which is not installed.")
+                grants.append(waiting_consent(project, plugin))
     status = "error" if errors else "warn" if warnings else "ok"
     detail = "; ".join(errors + warnings + grants) or "Plugin access files and consent names are usable."
     return HealthCheck("plugin-access", status, detail)

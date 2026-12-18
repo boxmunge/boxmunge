@@ -1,0 +1,12 @@
+{
+  "id": "0.13.3-scanner-errors",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Plugin scan download errors stay readable",
+  "change": "When the scanner cannot refresh its database before a source plugin image change, the refusal shows the final download error as one bounded line with terminal control characters removed.",
+  "verify": "A source plugin database download failure should name its exit code and final error on one short line.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

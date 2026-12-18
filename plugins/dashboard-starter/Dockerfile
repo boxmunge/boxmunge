@@ -1,6 +1,6 @@
 FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
 WORKDIR /app
-COPY plugins/dev_server.py plugins/routes.py plugins/server.py plugins/dashboard_layouts.py plugins/layout_store.py plugins/theme_relay.py plugins/local_session.py /app/plugins/
+COPY plugins/dev_server.py plugins/http_refusal.py plugins/routes.py plugins/server.py plugins/dashboard_layouts.py plugins/layout_store.py plugins/theme_relay.py plugins/local_session.py /app/plugins/
 COPY plugins/dashboard-starter/ /app/plugins/dashboard-starter/
 # The published manifest requests observe on all projects; operators grant actions separately.
 COPY plugins/dashboard-starter/manifest.yml /boxmunge/manifest.yml
