@@ -485,7 +485,8 @@ def test_ui_usage_is_true_for_release_and_development_builds():
     assert 'This release has no published starter' not in text
     assert 'installs the starter published with the running release' in text
     assert 'A development build has no published starter: enable refuses without changing state' in text
-    assert 'Rerun it after an upgrade' in text
+    assert 'Platform upgrades move the starter to the running release by themselves' in text
+    assert 'Rerun it after an upgrade' not in text
 
 
 @pytest.mark.parametrize('metadata,version', [('0.13.1', '0.13.1'), ('0.13.0rc2', '0.13.0-rc.2')])

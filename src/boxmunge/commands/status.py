@@ -18,7 +18,7 @@ from boxmunge.cve.quarantine import (
 from boxmunge.git_target import recorded_target
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.paths import BoxPaths, InvalidProjectName
-from boxmunge.manifest import ManifestError
+from boxmunge.manifest import ManifestError, ManifestTooNew, load_manifest
 from boxmunge.release_txn import open_install_reason
 from boxmunge.project_inventory import (
     Inventory, classify, damaged_detail, project_dir_names, project_dirs,
@@ -152,6 +152,7 @@ def collect_status(paths: BoxPaths, *, projects: tuple[str, ...] | None = None) 
         try:
             if classify(name, paths) is Inventory.DAMAGED:
                 raise ManifestError(damaged_detail(name))
+            _refuse_too_new(paths, name)
             row = _project_row(name, paths, supply_chain)
             snapshot.rows.append(row)
             if supply_chain.config is not None and row["supply_chain_error"] is None:
@@ -168,6 +169,19 @@ def collect_status(paths: BoxPaths, *, projects: tuple[str, ...] | None = None) 
             snapshot.failures.append((name, e))
             snapshot.rows.append(_row(name, "error", error=f"{name}: {e}"))
     return snapshot
+
+
+def _refuse_too_new(paths: BoxPaths, name: str) -> None:
+    """Raise ManifestTooNew for a manifest written for a newer boxmunge: the
+    row is then an error naming why and what to do, since this boxmunge
+    cannot tell how that project runs. Any other manifest fault keeps the
+    row's state and is named in its supply-chain cell, as before."""
+    try:
+        load_manifest(paths.project_manifest(name))
+    except ManifestTooNew:
+        raise
+    except ManifestError:
+        return   # reported by supply_chain.counts on the same row
 
 
 def _non_default_manifest(paths: BoxPaths, name: str) -> str | None:

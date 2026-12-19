@@ -129,6 +129,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
 
 def _finish_tick(paths, read_only, worst, soak_bad):
     if not read_only and running_as_root():
+        # After the projects: a slow image pull never delays their checks.
+        _update_dashboard(paths)
         from boxmunge.userns.soak_ledger import finish_tick
         if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
             worst = max(worst, 1)
@@ -173,6 +175,15 @@ def _recent(stamp: object, now: datetime) -> bool:
         return now - datetime.fromisoformat(stamp) < timedelta(days=1)   # type: ignore[arg-type]
     except (TypeError, ValueError):
         return False
+
+
+def _update_dashboard(paths: BoxPaths) -> None:
+    """Root's retry of the dashboard's update to the running release
+    (starter_update.tick). Its failures are its own: recorded, logged and
+    shown by the dashboard-version health check, never this tick's, so a
+    dashboard that cannot update does not hold back the userns soak."""
+    from boxmunge.starter_update import tick as dashboard_tick
+    _pre_pass(paths, "the dashboard update", lambda: dashboard_tick(paths))
 
 
 def _watch_certificates(paths: BoxPaths) -> bool:

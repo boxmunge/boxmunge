@@ -24,7 +24,7 @@ from boxmunge.api.principal import Principal, Tier, refusal
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
-from boxmunge.api.security_ceremony import SECURITY_READS, WALL_OPERATIONS, consume as consume_security
+from boxmunge.api.security_ceremony import SECURITY_READS, SESSION_CALLS, WALL_OPERATIONS, consume as consume_security
 from boxmunge.api.sessions import Sessions
 from boxmunge.api.webauthn import VerificationError, decode, encode
 from boxmunge.fileutil import LockError
@@ -66,10 +66,11 @@ class PluginAuthorization:
         if action.name in (SECURITY_READS | WALL_OPERATIONS):
             record = consume_security(self, principal, action.name, params, approval)
             return Authorized(record['payload']['plan'], {'session': None, 'credential': record['credential']})
-        if action.name != "project.health":
+        session_call = action.name in SESSION_CALLS
+        if not session_call:
             require_plugin_plan(action.name)
         try:
-            risk = Risk.LOW if action.name == "project.health" else action.risk_level(params, self.paths)
+            risk = Risk.LOW if session_call else action.risk_level(params, self.paths)
             if risk is Risk.HIGH:
                 if not isinstance(approval, dict) or set(approval) != {"approval_id"}:
                     raise ActionError(ErrorCode.APPROVAL_REQUIRED,
@@ -81,10 +82,10 @@ class PluginAuthorization:
             if approval is not None:
                 raise ActionError(ErrorCode.INVALID_PARAMS, "This action uses your login session. Omit approval.")
             session = self.sessions.consume(proof, principal.name, host=grant.host)
-            if action.name != "project.health" and action.resolve is None:
+            if not session_call and action.resolve is None:
                 raise ActionError(ErrorCode.UNAVAILABLE, "This action has no execution plan. Run it over SSH.")
             with resolution_lock(params, self.paths):
-                plan = {} if action.name == "project.health" else action.resolve(params, self.paths)
+                plan = {} if session_call else action.resolve(params, self.paths)
             return Authorized(plan, {"revision": grant.revision, "risk": "low",
                                      "session": session["session"], "credential": None,
                                      "approved_at": int(time.time()), "not_after": int(time.time()) + ADMISSION_LIFETIME})

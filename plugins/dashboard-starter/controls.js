@@ -81,7 +81,7 @@
     window.dispatchEvent(new CustomEvent("boxmunge-job", {detail: job.id}));
   }
   function clearPending() {
-    if (pending) { clearTimeout(pending.timeout); clearInterval(pending.poll); }
+    if (pending) clearTimeout(pending.timeout);
     $("approval-abandon").hidden = true;
     pending = null;
   }
@@ -94,22 +94,47 @@
   $("approval-abandon").addEventListener("click", () => {
     if (!pending) return;
     const call = pending.call; pending.popup.close(); clearPending(); busy = false;
-    message("Approval abandoned locally. No action was submitted. A gate approval may remain until it expires.", call, "denied");
+    message("Cancelled. No action was submitted. Close the approval window: a passkey used there now will not run this action, and the unused approval expires within two minutes.", call, "denied");
   });
-  window.addEventListener("boxmunge-approval", async (event) => {
-    const state = event.detail;
+  // The approval's server-side state is the only source of truth. The popup
+  // handle is not: the gate sends COOP same-origin, so once the popup reaches
+  // the gate the opener sees popup.closed === true while it is still open.
+  const APPROVAL_LIFETIME_MS = 120000, RECHECK_MS = 5000;
+  const approvalEnded = {
+    expired: "Approval expired before it was used. No action was submitted. Request the action again.",
+    failed: "That approval was already used or failed. No action was submitted from this page. Inspect project state before retrying.",
+    unavailable: "The platform no longer lists this approval (expired or removed). No action was submitted. Request the action again.",
+  };
+  async function settle(state) {
     if (!pending || state.approval_id !== pending.id || state.status === "pending") return;
     const call = pending.call, id = pending.id;
     clearPending();
     if (state.status !== "approved") {
-      busy = false; message("Approval is " + state.status + ". Inspect project state, then start again.", call, "denied");
+      busy = false; message(approvalEnded[state.status] || `Approval is ${state.status}. No action was submitted. Inspect project state, then start again.`, call, "denied");
       return;
     }
     busy = true;
     try { await execute(call, id); } catch (error) { message(error.message, call, "failed"); } finally { busy = false; }
-  });
+  }
+  window.addEventListener("boxmunge-approval", event => settle(event.detail));
+  // Approval changes arrive over the live stream. Past the approval's own
+  // lifetime, read its state from the platform rather than assuming expiry.
+  function checkLater(id, delay) {
+    if (pending?.id !== id) return;
+    pending.timeout = setTimeout(async () => {
+      try {
+        const state = (await BM.api("/api/approvals")).approvals.find(item => item.approval_id === id);
+        if (state?.status === "pending") checkLater(id, RECHECK_MS);
+        else await settle(state || {approval_id: id, status: "unavailable"});
+      } catch (error) {
+        if (pending?.id !== id) return;
+        message(`Cannot read the approval state (${error.message}). Retrying; use Cancel approval to stop waiting.`, pending.call);
+        checkLater(id, RECHECK_MS);
+      }
+    }, delay);
+  }
   async function start(call) {
-    if (pending || chosen || busy) { message("Finish or close the open approval window before starting another action."); return false; }
+    if (pending || chosen || busy) { message("Finish or cancel the pending approval before starting another action."); return false; }
     busy = true; activeCall = call; feedback(call);
     try {
       await configuration();
@@ -142,12 +167,9 @@
       if (url.origin !== origin || url.pathname !== expectedPath || url.search || url.hash || url.username || url.password) throw new Error("Approval URL did not match the platform gate. Nothing was sent.");
       pending = {call, id: approval.approval_id, popup};
       $("approval-abandon").hidden = false;
-      pending.poll = setInterval(() => {
-        if (popup.closed && pending?.call === call) { clearPending(); busy = false; message("Approval window closed. No action was submitted; inspect project state before retrying.", call, "denied"); }
-      }, 500);
-      pending.timeout = setTimeout(() => { clearPending(); busy = false; message("Approval expired. Inspect project state, then request a new action.", call, "denied"); }, 120000);
+      checkLater(approval.approval_id, APPROVAL_LIFETIME_MS);
       popup.location.replace(url.href);
-      message(ui.fixture ? "Confirm the synthetic approval in the fixture window." : "Check the platform plan in the approval window and use your passkey.");
+      message((ui.fixture ? "Confirm the synthetic approval in the fixture window." : "Check the platform plan in the approval window and use your passkey.") + " This page waits for the platform's answer; use Cancel approval to stop waiting.");
     } catch (error) { popup.close(); clearPending(); busy = false; message(error.message, call, "failed"); }
   });
 

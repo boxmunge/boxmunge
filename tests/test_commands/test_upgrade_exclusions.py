@@ -109,7 +109,8 @@ def test_apply_passes_the_excluded_set_to_the_restart(paths) -> None:
 
 
 def test_the_apply_log_tells_each_kind_of_exclusion_apart(paths) -> None:
-    excluded = Exclusions(install={"b": "why"}, busy=["c"], unreadable={"e": "record"})
+    excluded = Exclusions(install={"b": "why"}, busy=["c"], unreadable={"e": "record"},
+                          newer={"f": "schema 5"})
     from boxmunge.commands.upgrade_steps import ManifestMigration, Regeneration, Restart
     with patch("boxmunge.commands.upgrade_cmd.apply_projects",
                return_value=(ManifestMigration(), Regeneration(), excluded)), \
@@ -120,7 +121,8 @@ def test_the_apply_log_tells_each_kind_of_exclusion_apart(paths) -> None:
             patch("boxmunge.commands.upgrade_cmd.log_operation") as logged:
         assert _run_apply(paths, "0.10.1", "0.11.0") == 0
     assert logged.call_args.kwargs["detail"]["excluded"] == {
-        "open_install": ["b"], "busy": ["c"], "unreadable_record": ["e"]}
+        "open_install": ["b"], "busy": ["c"], "unreadable_record": ["e"],
+        "newer_manifest": ["f"]}
 
 
 def _empty():

@@ -121,7 +121,7 @@ def _migrate_regenerate_reload(
     if regen.refused:
         print("  Refused projects keep their previous configs and containers and "
               "are not restarted. Fix the cause each line names and redeploy.")
-    for name, why in sorted({**excluded.install, **excluded.unreadable}.items()):
+    for name, why in sorted(excluded.left().items()):
         print(f"  LEFT AS IS: {name}: {why}")
     if excluded.busy:
         print(f"  WARNING: Skipped (busy through the wait and a retry; not regenerated): "
@@ -218,7 +218,25 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     print(f"  Started: {', '.join(started) or 'none'}")
     if disabled:
         print(f"  WARNING: Not started (not enabled): {', '.join(disabled)}", file=sys.stderr)
+    _update_dashboard(paths)
     return 0
+
+
+def _update_dashboard(paths: BoxPaths) -> None:
+    """The dashboard starter to this release's version (starter_update), on
+    this release's code: after an upgrade, and after a rollback's re-apply
+    of the older release. The shim holds upgrade.lock, so the health tick's
+    retry waits. Never fails the upgrade, whatever goes wrong in it."""
+    try:
+        from boxmunge.starter_update import update
+        outcome = update(paths)
+    except Exception as e:  # noqa: BLE001 -- a dashboard update must never roll back an upgrade
+        log_error("dashboard-update", f"upgrade could not check the dashboard: {e!r}", paths)
+        print(f"  WARNING: the dashboard update did not run ({type(e).__name__}: {e}); the upgrade "
+              f"goes on and the health tick retries it automatically", file=sys.stderr)
+        return
+    if outcome.line:   # a failure's one line is the log's own stderr echo
+        print(f"  {outcome.line}")
 
 
 def _adopt_snapshots(paths: BoxPaths, replaced: str, header: str) -> None:

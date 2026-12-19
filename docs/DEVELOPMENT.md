@@ -31,6 +31,7 @@ src/boxmunge/            server package
   mcp_server.py          MCP tool registry (_TOOL_DEFS); mcp_tools.py holds the handlers
   paths.py               every on-box path, derived from one root (BoxPaths)
   manifest.py            manifest loading and validation; migration.py upgrades old schemas
+  manifest_future.py     keys reserved for a later boxmunge, and the top-level keys this one reads
   compose.py             generates the compose overlay (networking, env, limits)
   security_overlay.py    per-service container hardening
   compose_validate.py    rejects unsafe user compose files, checked on the resolved model from
@@ -65,6 +66,8 @@ services/version-check/  the public update-discovery service (itself deployed as
 upgrade-notes/           what each release asks of projects and boxes (see "Upgrade notes")
 tests/                   server tests; tests/integration/ uses real Docker; tests/vm/ boots a VM
 ```
+
+The plugin manifest schema (CURRENT_PLUGIN_SCHEMA_VERSION, now 4) must not reach 5 without revisiting the 0.14 identity schema (project `identity:` and route `gate:` will require schema_version 5).
 
 ## How a command works
 

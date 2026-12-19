@@ -52,16 +52,25 @@ class PluginManager:
         self.audit = AuditLog(paths.audit_log, create=False)
 
     def install(self, source, version=None, publisher=None, *, host=None,
-                confirm_operate=False, confirm=None, data_limit_bytes=None, before_changes=None):
+                confirm_operate=False, confirm=None, data_limit_bytes=None, before_changes=None,
+                repair_failed=False):
         """Confirm source builds before changes; access comes from consent stores.
 
         confirm_operate is the existing source-build --yes switch.
+        repair_failed reinstalls a registered plugin whose last install
+        failed: it is down already, so upgrade probation does not hold the
+        retry back (remapping must still be committed). Refused for any
+        other plugin.
         """
         source_kind = isinstance(source, dict)
         if source_kind:
             from boxmunge.plugin_source import validate_source
             validate_source(source)
-        require_stable_platform(self.paths)
+        if repair_failed:
+            from boxmunge.userns.requirement import require_remap_committed
+            require_remap_committed(self.paths)
+        else:
+            require_stable_platform(self.paths)
         # Stored: the stable publisher pin. Verified: that pin at this version's tag.
         signer = None if source_kind else for_version(publisher, version)
         metadata = {"source": source, "version": version, "host": host}
@@ -114,6 +123,8 @@ class PluginManager:
                 if artifact["manifest"].get("project") != name:
                     raise ValueError("Plugin name differs from its project name. Ask its publisher to fix the manifest.")
                 previous = entries.get(name)
+                if repair_failed and (previous is None or previous["phase"] != "failed"):
+                    raise ValueError(f"Plugin {name} is not a failed install; it waits for upgrade probation to finish.")
                 kind = "source" if source_kind else "registry"
                 if previous and previous["release"].get("kind", "registry") != kind:
                     raise ValueError("Plugin source kind differs from its registration. Remove the plugin before changing its source kind.")

@@ -650,8 +650,10 @@ before changing state, then probes anonymous registry access. A release installs
 of any release tag in `boxmunge/boxmunge` (the upgrade shim's pin), with issuer
 `https://token.actions.githubusercontent.com`. Development versions refuse and
 print the manual `plugin install` route. It wraps the existing setup, plugin
-install and enrollment steps, and a completed rerun makes no changes. After a
-platform upgrade, a rerun reinstalls the starter at the running version.
+install and enrollment steps, and a completed rerun makes no changes. Each
+platform upgrade or rollback reinstalls the starter at the running version by
+itself (the `dashboard-version` health check reports a failed attempt and its
+automatic retry).
 
 Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for the image,
 plus `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for its signature (the
@@ -1212,11 +1214,32 @@ End always invokes `walls.end`; `/api/session-end` remains for owner sessions.
 These inline results are never jobs. The starter's
 `bmExecuteStatusScreen(action, params, approvalId)` helper returns the `data`
 object unchanged; the status screen UI calls it after the gate approval.
-For the listing, request `security.summary` with exactly
-`{"view":"sessions"}` through `/api/approval`, then pass the single-use
-approval ID to `GET /api/security/sessions?approval_id=<id>`.
 
-Status screens appear with `kind: "wall"` in the passkey-gated Sessions view.
+A UI-role dashboard lists its own status screens with `walls.list`, a low-risk
+read that needs a fresh login `session_proof` and no passkey. Like the actions
+above it does not need the root security flag; a plugin without the UI role is
+refused. Call it as `POST /v1/actions/walls.list` with
+`{"params": {}, "session_proof": "<fresh gate proof>"}`. Call it when the
+screens panel opens and after a create, extend or end; never on a timer. A
+successful listing is not audited; a refused or failed one is. It returns:
+
+```json
+{"walls": [{"id": "<64 hex>", "label": "Office TV", "layout": "office",
+            "project": null, "created": 1765000000, "expires": 1767592000,
+            "last_seen": 1765003200}],
+ "support": "on"}
+```
+
+Only live screens bound to the caller's own registration host are listed,
+oldest first; other plugins' screens never appear. Ended, expired, idle and
+passkey-removed screens are dropped rather than listed as ended. `id` is the
+value `walls.extend` and `walls.end` take. Times are Unix seconds; `last_seen`
+is rounded down to the minute. `support` is `on`, `denied` (root switched
+status screens off for this plugin, so no screens remain) or `unset` (no screen
+created yet). The listing never includes pairing codes, screen cookies or their
+hashes, or passkey identifiers.
+
+Status screens also appear with `kind: "wall"` in the passkey-gated Sessions view.
 Extend and End refuse ids belonging to another plugin host, both when approval
 is requested and when the approved action executes. Root's
 `sudo boxmunge-server plugin wall <plugin> off` denies future creation and ends

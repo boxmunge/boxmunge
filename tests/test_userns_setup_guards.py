@@ -111,7 +111,7 @@ def test_ui_enable_refuses_before_upgrade_lock_or_setup(paths, monkeypatch):
     monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", object())
     monkeypatch.setattr(ui_enable, "_auth_host", lambda *a: None)
     monkeypatch.setattr(ui_enable, "_dns", lambda *a: None)
-    monkeypatch.setattr(ui_enable, "_existing", lambda *a: None)
+    monkeypatch.setattr(ui_enable, "existing_starter", lambda *a: None)
     monkeypatch.setattr(requirement, "required_offset", refuse)
     monkeypatch.setattr(ui_enable, "root_lock", lambda *a: pytest.fail("upgrade lock taken"))
     before = unchanged(paths)

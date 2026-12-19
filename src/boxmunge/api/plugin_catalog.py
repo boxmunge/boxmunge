@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Project coverage in the plugin catalogue comes from live decisions."""
 from boxmunge.api.plugin_permissions import OPERATION_NEEDS, enforce
+from boxmunge.api.principal import Tier
 from boxmunge.api.result import ActionError
 from boxmunge.plugin_policy import AccessUnavailable, UI_ROLE_OPERATIONS
 from boxmunge.project_registry import load_registered_projects
@@ -30,5 +31,5 @@ def entry_for(paths, grant, action):
             return None
     entry = action.catalog_entry()
     entry.update(project_tiers=projects, effective_tier=(
-        'operate' if action.name in UI_ROLE_OPERATIONS else next(iter(projects.values()), 'observe')))
+        'operate' if action.name in UI_ROLE_OPERATIONS and action.tier is Tier.OPERATE else next(iter(projects.values()), 'observe')))
     return entry
