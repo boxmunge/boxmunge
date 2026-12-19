@@ -79,9 +79,10 @@ def record_deploy_state(
     history = current.get("history", [])
     if current.get("current_ref") == ref:
         snapshot = current.get("pre_deploy_snapshot", "")
-        # The same release again (a resume or retry): it stays attributed to whoever began it.
+        # The same release again with no one named (a resume): it stays attributed to whoever
+        # began it. A named caller (an owner redeploy, a timer rebuild) replaces it.
         began = current.get("meta")
-        if meta is not None and began:
+        if meta is not None and meta.get("by") is None and began:
             meta = {**meta, "by": began.get("by"), "via": began["via"]}
     elif "current_ref" in current:
         replaced = replaced_ref or current["current_ref"]

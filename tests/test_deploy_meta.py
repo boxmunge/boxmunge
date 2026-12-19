@@ -76,12 +76,20 @@ def test_a_failing_subject_read_still_records_the_switch(paths: BoxPaths) -> Non
     assert state["current_ref"] == SHA and state["meta"]["commit"] == SHA and state["meta"]["change"] is None
 
 
-def test_the_same_release_again_keeps_who_began_it(paths: BoxPaths) -> None:
+def test_an_unattributed_record_of_the_same_release_keeps_who_began_it(paths: BoxPaths) -> None:
     began = {"by": "agent:mcp(claude)", "via": "promote", "outcome": "failed", "duration_s": 3, "change": None, "commit": None}
     _record(paths, "r1", began)
-    _record(paths, "r1", {**began, "by": "operator:ssh", "via": "deploy", "outcome": "deployed"})
+    _record(paths, "r1", {**began, "by": None, "via": "deploy", "outcome": "deployed"})
     meta = read_state(paths.project_deploy_state("shop"))["meta"]
     assert meta["by"] == "agent:mcp(claude)" and meta["via"] == "promote" and meta["outcome"] == "deployed"
+
+
+def test_an_attributed_record_of_the_same_release_replaces_it(paths: BoxPaths) -> None:
+    began = {"by": "agent:mcp(claude)", "via": "promote", "outcome": "deployed", "duration_s": 3, "change": None, "commit": None}
+    _record(paths, "r1", began)
+    _record(paths, "r1", {**began, "by": "timer:boxmunge-container-update", "via": "rebuild-bases"})
+    meta = read_state(paths.project_deploy_state("shop"))["meta"]
+    assert meta["by"] == "timer:boxmunge-container-update" and meta["via"] == "rebuild-bases"
 
 
 def test_meta_moves_into_history_with_its_release(paths: BoxPaths) -> None:
