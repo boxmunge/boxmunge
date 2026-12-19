@@ -239,6 +239,7 @@ def test_corrupt_status_is_reported_and_replaced(paths):
     paths.alert_channel_state.mkdir(parents=True)
     (paths.alert_channel_state / "a.json").write_text("{nope")
     with patch.object(send, "_sender", lambda kind: _ok), \
+            patch.object(send, "_now", return_value=T0), \
             patch("boxmunge.alert_channels.send.log_error") as err:
         assert deliver(paths, [ch("a", "slack", webhook_url=SLACK)], alert())[0].delivered
     assert "a.json is unreadable" in err.call_args.args[1]
