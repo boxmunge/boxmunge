@@ -46,8 +46,13 @@ window.BM = window.BM || {};
     const s = Math.max(0, Math.round(ms / 1000));
     return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
   }
-  /** snake_case / kebab names to "Sentence case words". */
-  const humanise = name => { const t = String(name || "").replace(/[_-]+/g, " ").trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+  /** snake_case, kebab and camelCase names to "Sentence case words": "CertExpiryTs" is "Cert expiry ts";
+      all-caps words stay ("UserID" is "User ID"). */
+  const humanise = name => {
+    const words = String(name || "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .split(/[\s_-]+/).filter(Boolean).map((w, i) => i && /^[A-Z][a-z]/.test(w) ? w.toLowerCase() : w);
+    const t = words.join(" "); return t.charAt(0).toUpperCase() + t.slice(1);
+  };
 
   /* ---------- event bus ---------- */
   const handlers = new Map();

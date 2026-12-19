@@ -80,7 +80,15 @@
     if (kind === "text" && typeof v === "string" && v) return `<span class="clamp"${v.length > TEXT_LONG ? tip(v) : ""}>${esc(v)}</span>`;
     return valueHtml(v);
   }
-  const CELL_CLASS = {time: "nw", id: "idc", num: "r nw", token: "nw", text: "txt", any: ""};
+  /** A column or field label in words; a time drops its Ts/At/Time suffix ("CertExpiryTs" is "Cert expiry", "Ts" is "Time"). */
+  function label(key, kind) {
+    if (kind !== "time") return humanise(key);
+    const base = String(key).replace(TIME_KEY, "").replace(/[\s_-]+$/, "");
+    return base ? humanise(base) : "Time";
+  }
+  /** The rest of an opening tag plus the label: the raw key on hover when the words differ from it. */
+  const named = (key, kind) => { const l = label(key, kind); return `${l === key ? "" : tip(key)}>${esc(l)}`; };
+  const CELL_CLASS ={time: "nw", id: "idc", num: "r nw", token: "nw", text: "txt", any: ""};
 
   function columns(rows) {
     const cols = [];
@@ -94,11 +102,14 @@
     const more = rows.length > MAX_ROWS ? `<div class="foot t3">Showing ${num(MAX_ROWS)} of ${num(rows.length)}</div>` : "";
     const body = shown.map(r => `<tr>${cols.map((k, i) => `<td${attr(CELL_CLASS[kinds[i]])}>${cellHtml(kinds[i], r[k])}</td>`).join("")}</tr>`).join("");
     return (caption ? `<div class="subh">${esc(caption)}<span class="meta t3">${esc(plural(rows.length, "row", "rows"))}</span></div>` : "")
-      + `<div class="tbl-x${shown.length > TALL_ROWS ? " tall" : ""}"><table class="tbl wide"><thead><tr>${cols.map((k, i) => `<th${attr(kinds[i] === "num" ? "r" : "")}>${esc(humanise(k))}</th>`).join("")}</tr></thead>`
+      + `<div class="tbl-x${shown.length > TALL_ROWS ? " tall" : ""}"><table class="tbl wide"><thead><tr>${cols.map((k, i) => `<th${attr(kinds[i] === "num" ? "r" : "")}${named(k, kinds[i])}</th>`).join("")}</tr></thead>`
       + `<tbody>${body}</tbody></table></div>${more}`;
   }
   const scalarHtml = (key, v) => { const k = kindOf(key, [v]); return k === "time" || k === "id" ? cellHtml(k, v) : valueHtml(v); };
-  const stat = (label, v, key) => `<div class="stat"><div class="l">${esc(label)}</div><div class="n">${key == null ? valueHtml(v) : scalarHtml(key, v)}</div></div>`;
+  /** A tile: a lone value under a given label, or a field labelled and formatted by its key. */
+  const stat = (name, v, key) => key == null
+    ? `<div class="stat"><div class="l">${esc(name)}</div><div class="n">${valueHtml(v)}</div></div>`
+    : `<div class="stat"><div class="l"${named(key, kindOf(key, [v]))}</div><div class="n">${scalarHtml(key, v)}</div></div>`;
   function list(items, caption) {
     return (caption ? `<div class="subh">${esc(caption)}</div>` : "")
       + `<ul class="vlist">${items.slice(0, MAX_ROWS).map(v => `<li>${valueHtml(v)}</li>`).join("")}</ul>`;
@@ -109,8 +120,8 @@
     const tables = keys.filter(k => isRows(o[k]));
     const lists = keys.filter(k => Array.isArray(o[k]) && o[k].length && o[k].every(isScalar));
     const rest = keys.filter(k => !tiles.includes(k) && !tables.includes(k) && !lists.includes(k));
-    let out = tiles.length ? `<div class="stats">${tiles.map(k => stat(humanise(k), o[k], k)).join("")}</div>` : "";
-    if (rest.length) out += `<dl class="kv appkv">${rest.map(k => `<dt>${esc(humanise(k))}</dt><dd>${isScalar(o[k]) ? scalarHtml(k, o[k]) : valueHtml(o[k])}</dd>`).join("")}</dl>`;
+    let out = tiles.length ? `<div class="stats">${tiles.map(k => stat(null, o[k], k)).join("")}</div>` : "";
+    if (rest.length) out += `<dl class="kv appkv">${rest.map(k => `<dt${named(k, kindOf(k, [o[k]]))}</dt><dd>${isScalar(o[k]) ? scalarHtml(k, o[k]) : valueHtml(o[k])}</dd>`).join("")}</dl>`;
     for (const k of tables) out += `<div class="appsub">${table(o[k], humanise(k))}</div>`;
     for (const k of lists) out += `<div class="appsub">${list(o[k], humanise(k))}</div>`;
     return out || `<div class="empty">Nothing yet</div>`;
@@ -286,5 +297,5 @@
     return s;
   }
 
-  BM.appdata = {render, merge, summarise, valueHtml, kindOf, cellHtml, stamp, fields, parseSchema, page, section, NO_ACCESS, PK_NOTE};
+  BM.appdata = {render, merge, summarise, valueHtml, kindOf, cellHtml, stamp, label, fields, parseSchema, page, section, NO_ACCESS, PK_NOTE};
 })();

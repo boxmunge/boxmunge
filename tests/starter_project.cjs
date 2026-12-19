@@ -25,7 +25,8 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   const rows = [{order_id: '#1', customer: 'Ada', items: 3, total_gbp: 64, lines: [{a: 1}, {a: 2}, {a: 3}], meta: {x: 1, y: 2}, c7: 1, c8: 2, c9: 'dropped'}];
   const html = appdata.render(rows);
   assert.match(html, /<table class="tbl wide">/, 'app tables keep their columns and scroll sideways on a phone');
-  assert.match(html, /<th>Order id<\/th>/); assert.match(html, /<th class="r">Total gbp<\/th>/);
+  assert.match(html, /<th data-tip="order_id">Order id<\/th>/, 'the raw key is on hover'); assert.match(html, /<th class="r" data-tip="total_gbp">Total gbp<\/th>/);
+  assert.match(html, /<th>customer<\/th>|<th data-tip="customer">Customer<\/th>/);
   assert.equal((html.match(/<th[ >]/g) || []).length, 8, 'max 8 columns');
   assert.doesNotMatch(html, /dropped|C9/);
   assert.match(text(html), /3 items/); assert.match(text(html), /2 values/);
@@ -104,8 +105,17 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   assert.match(appdata.cellHtml('id', long), new RegExp(`data-tip="${long}"`), 'a long id has its full value on hover');
   // Tiles and key/values use the same rules.
   const o = appdata.render({LastTs: 1797616459599, GroupId: 1364, Total: 1364, detail: {a: 1}, CertExpiryTs: 0});
-  assert.match(text(o), /LastTs 18 Dec( 2026)? 17:54/); assert.match(text(o), /GroupId 1364/); assert.match(text(o), /Total 1,364/);
-  assert.match(text(o), /CertExpiryTs –/);
+  assert.match(text(o), /Last 18 Dec( 2026)? 17:54/); assert.match(text(o), /Group id 1364/); assert.match(text(o), /Total 1,364/);
+  assert.match(text(o), /Cert expiry –/); assert.match(o, /<div class="l" data-tip="CertExpiryTs">Cert expiry<\/div>/);
+
+  // Headers in words: camelCase splits, a time drops its Ts/At/Time suffix, a bare "Ts" is "Time"; the raw key is on hover.
+  const heads = html => (html.match(/<th[^>]*>[^<]*<\/th>/g) || []);
+  assert.deepEqual(heads(appdata.render(quakes.slice(0, 2))), ['<th data-tip="GroupId">Group id</th>', '<th class="r">N</th>', '<th data-tip="Ts">Time</th>']);
+  assert.match(t, /<th data-tip="CertExpiryTs">Cert expiry<\/th><th data-tip="LastTs">Last<\/th>/);
+  assert.match(t, /<th data-tip="LastError">Last error<\/th>/);
+  for (const [key, kind, want] of [['CertExpiryTs', 'time', 'Cert expiry'], ['LastTs', 'time', 'Last'], ['Ts', 'time', 'Time'], ['At', 'time', 'Time'],
+    ['created_at', 'time', 'Created'], ['updatedAt', 'time', 'Updated'], ['ts', 'time', 'Time'], ['GroupId', 'id', 'Group id'],
+    ['UserID', 'id', 'User ID'], ['HTTPStatus', 'num', 'HTTP status'], ['LastTs', 'num', 'Last ts'], ['order_id', 'id', 'Order id']]) assert.equal(appdata.label(key, kind), want, key);
 
   // The scroll box starts above 15 rows.
   const n = k => appdata.render(Array.from({length: k}, (_, i) => ({N: i})));

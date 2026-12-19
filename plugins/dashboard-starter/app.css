@@ -26,9 +26,11 @@ html.bm body{margin:0;min-height:100vh;background-image:var(--bm-bg-image);backg
 
 /* ---------- shell ---------- */
 .app{display:grid;grid-template-columns:212px minmax(0,1fr);min-height:100vh}
-.rail{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:var(--bm-s4);padding:var(--bm-s4) var(--bm-s3);
-  border-right:var(--bm-bw) solid var(--bm-surface-border);background:color-mix(in srgb,var(--bm-surface-solid) 55%,transparent);
-  backdrop-filter:blur(var(--bm-glass-blur));-webkit-backdrop-filter:blur(var(--bm-glass-blur));overflow-y:auto}
+/* The rail's surface runs the full height of the page; the rail itself stays in view while the page scrolls. */
+.app::before{content:"";grid-column:1;grid-row:1;border-right:var(--bm-bw) solid var(--bm-surface-border);
+  background:color-mix(in srgb,var(--bm-surface-solid) 55%,transparent);backdrop-filter:blur(var(--bm-glass-blur));-webkit-backdrop-filter:blur(var(--bm-glass-blur))}
+.rail{grid-column:1;grid-row:1;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:var(--bm-s4);padding:var(--bm-s4) var(--bm-s3);overflow-y:auto}
+.app>.main{grid-column:2;grid-row:1}
 .brand{display:flex;align-items:center;gap:8px;padding:2px 6px;font-weight:var(--bm-w-strong);font-size:var(--bm-size-4);letter-spacing:-.01em;min-width:0}
 .brand .mark{width:22px;height:22px;border-radius:var(--bm-r-md);display:grid;place-items:center;background:var(--bm-accent);color:var(--bm-on-accent);flex:none}
 .brand .mark .ic{width:14px;height:14px}
@@ -210,7 +212,8 @@ details.tech[open]>summary::before{content:"▾ ";}
 /* ---------- responsive ---------- */
 @media (max-width:960px){
   .app{grid-template-columns:minmax(0,1fr)}
-  .rail{display:none}
+  .rail,.app::before{display:none}
+  .app>.main{grid-column:1}
   .top .brand{display:flex}
   .crumbs .home-link{display:none}
 }
