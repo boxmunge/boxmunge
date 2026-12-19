@@ -70,8 +70,9 @@ def _run_dry(paths: BoxPaths) -> int:
     except Exception as e:
         semver, _ = parse_version_string(get_build_version())
         retry = (f"The upgrade shim blocklists this version after a failed dry run: once it "
-                 f"is fixed, run `sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist "
-                 f"{semver}` and retry.")
+                 f"is fixed, run `upgrade --clear-blocklist {semver}` from the deploy shell "
+                 f"(as supervisor on a box still on a release before 0.13.6: `sudo "
+                 f"/opt/boxmunge/bin/boxmunge-upgrade clear-blocklist {semver}`) and retry.")
         print(f"  ERROR: {e}\n  {retry}", file=sys.stderr)
         return 1
     for line in report:

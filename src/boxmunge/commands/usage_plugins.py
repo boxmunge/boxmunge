@@ -83,9 +83,10 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        sudo boxmunge-server ui walls create PLUGIN --layout ID --label LABEL
            --credential ID [--project PROJECT] [--days 7|30|90]
        sudo boxmunge-server ui walls extend ID [--days 7|30|90]
-       sudo boxmunge-server ui theme install DIR [--yes]
-       boxmunge-server ui theme list
-       sudo boxmunge-server ui theme remove ID
+       boxmunge ui theme install DIR [--yes]
+       boxmunge ui theme install - --yes < theme.tar
+       boxmunge ui theme list
+       boxmunge ui theme remove ID
        sudo boxmunge-server ui app-keys provision PROJECT [--uid UID --gid GID]
        sudo boxmunge-server ui app-keys rotate PROJECT [--uid UID --gid GID]
        sudo boxmunge-server ui app-keys heal
@@ -115,5 +116,8 @@ ui passkeys list and prints a one-use link that expires in ten minutes.
 Enroll and recover passkeys over SSH. Links expire after ten minutes.
 --wait checks for completion for two minutes. Removing a key revokes its sessions
 and unused approvals. Changing the host requires removing all passkeys first;
-enroll them again afterwards. Setup creates keys once and never replaces them.""",
+enroll them again afterwards. Setup creates keys once and never replaces them.
+theme install and remove run from the deploy shell through root's fixed helper;
+root reads only package files the calling account owns. install - reads a tar of
+the package from stdin (at most 8 MiB, files and directories only).""",
 }

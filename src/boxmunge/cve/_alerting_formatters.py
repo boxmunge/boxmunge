@@ -83,10 +83,10 @@ def _cooldown_lines(project: str, cooldown: Sequence[CooldownNote]) -> list[str]
         "Newer images the cooldown holds (container-update applies nothing to a "
         "quarantined project, so they wait for the operator either way):",
         *(when(note) for note in cooldown),
-        "To start them now (operator, as the supervisor account): sudo boxmunge-server "
-        f"supply-chain skip-cooldown {project} --reason '...', then boxmunge security "
-        f"resume {project} (it rescans, and lifts the quarantine only if the new images "
-        f"clear it).",
+        "Starting them before their cooldown clears sets the cooldown aside, a deliberate "
+        "override kept for the supervisor account: sudo boxmunge-server supply-chain "
+        f"skip-cooldown {project} --reason '...', then boxmunge security resume {project} "
+        f"(it rescans, and lifts the quarantine only if the new images clear it).",
     ]
 
 

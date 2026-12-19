@@ -1,5 +1,13 @@
 # Upgrading to 0.13.0
 
+A failed upgrade blocklists that version on the box, and auto-update skips it. A newer
+release supersedes a blocklisted one: auto-update installs it on its own (it checks every
+4 hours). To retry the blocklisted version sooner, once the cause is fixed, run
+`upgrade --clear-blocklist VERSION` and then `upgrade` from the deploy shell (from 0.13.6).
+On a box that runs an older release, clearing is a supervisor step:
+`sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist VERSION`, which is what the steps
+below name, since they upgrade from older releases.
+
 Docker user-namespace remapping is required from 0.13.0. Install the **0.12.10 bridge**
 first (`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.12.10`). A box below 0.12.10 is
 refused before the 0.13 upgrade changes it, naming that bridge. Auto-update never
@@ -574,13 +582,19 @@ blocklist and run the upgrade again, as above.
 **`Rollback PARTIAL`.** The rollback switched back to your old release, but could not
 re-apply it. In the rehearsal that happened when Caddy was not running:
 `ERROR: upgrade failed: Caddy reload failed: Caddy is not running ...`. Fix what it names,
-then re-apply the old release and check:
+then re-apply the old release and check. There is no upgrade-shim command for the
+re-apply: the shim itself runs the restored release's `boxmunge-server upgrade --apply`
+(migrate, regenerate, reload, restart) and that step is what failed. Once you have fixed the
+cause, run the same step by hand, as root; it is safe to repeat:
 
 ```
 sudo docker start boxmunge-caddy     # the fix in that case
-sudo boxmunge-server upgrade --apply
+sudo /opt/boxmunge/env-active/bin/boxmunge-server upgrade --apply
 deploy> doctor
 ```
+
+The release that failed is blocklisted; when you want to retry it (or auto-update has moved on to
+a newer one), see the top of this page.
 
 ## Getting help
 

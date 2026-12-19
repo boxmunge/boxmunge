@@ -303,7 +303,8 @@ def test_dashboard_candidate_grant_note():
     assert "release candidates" in note.change
     assert "shop" in note.change
     assert "if you did not choose" in note.change
-    assert "sudo boxmunge-server plugin grants dashboard --observe all" in note.change
+    assert "sudo boxmunge-server plugin access remove dashboard --project PROJECT" in note.change
+    assert "plugin grants dashboard" not in note.change   # the removed command
 
 
 def test_project_plugin_consent_rollback_note():

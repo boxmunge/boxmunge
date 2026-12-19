@@ -178,25 +178,30 @@ def install_starter(paths, pin, host, *, auth_host=None, before_changes=None, re
 
 
 # Root's narrow entry for deploy (bootstrap/ui-enable.sh): exactly
-# `enable HOST [--all-projects]`.
+# `enable HOST [--all-projects]`, `theme install ABS_PATH` or `theme remove ID`.
 HELPER = "boxmunge-ui"
 ALL_PROJECTS = "--all-projects"
 VIEW_TEXT = ("view every project, including projects added later: its status, health and app "
              "data. Only logs and security findings need separate grants.")
 
 
-def enable_as_deploy(paths, host, *, all_projects=False):
-    """Deploy's `ui enable HOST`: root's helper through its fixed sudo rule."""
-    ui_config.validate_host(host)
+def run_helper(paths, label, *args):
+    """Run root's fixed helper through deploy's sudo rule with a fixed
+    environment; a failure exits with the helper's code."""
     helper = paths.bin / HELPER
     if not os.path.lexists(helper):
-        raise StateError(f"This box has no ui enable helper yet ({helper}); it is installed by the "
+        raise StateError(f"This box has no {label} helper yet ({helper}); it is installed by the "
                          "upgrade to this release. Run upgrade, then retry. Nothing was changed.")
-    argv = ["sudo", "-n", str(helper), "enable", host, *([ALL_PROJECTS] if all_projects else [])]
-    result = subprocess.run(argv, stdin=subprocess.DEVNULL, check=False,
+    result = subprocess.run(["sudo", "-n", str(helper), *args], stdin=subprocess.DEVNULL, check=False,
                             env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
     if result.returncode:
         raise SystemExit(result.returncode)
+
+
+def enable_as_deploy(paths, host, *, all_projects=False):
+    """Deploy's `ui enable HOST`: root's helper through its fixed sudo rule."""
+    ui_config.validate_host(host)
+    run_helper(paths, "ui enable", "enable", host, *([ALL_PROJECTS] if all_projects else []))
 
 
 def view_all(paths, name, host, *, join):

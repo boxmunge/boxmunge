@@ -119,25 +119,25 @@ Platform updates:
   upgrade --repair-deps   Install the installed release's missing hash-pinned
                           dependencies (e.g. MCP), also during probation (deploy
                           shell; as root: boxmunge-upgrade repair-deps)
+  upgrade --clear-blocklist VER
+                          Let auto-update and upgrade try VER again after its
+                          failed upgrade, once the cause is fixed (a newer
+                          release installs without this)
   upgrade-howto           What to change before and after an upgrade, on the box
                           and in each project (--version VER: for that release)
   upgrade-check           Run the target release's readiness check: PASS, BLOCKED
                           or CAN'T VERIFY; upgrade only on PASS (--version VER)
+  docker-patch --now      Patch Docker Engine, containerd and runc now, as the
+                          nightly window does (every container restarts)
+  docker-patch --status   Show their patch state (root's health result)
   mcp-serve               Run MCP server (stdio) for AI agent integration
 
 Operator only (as root, not in the deploy shell):
-  app-keys ensure <p>     Deploy helper: set up app keys from recorded service IDs
-  plugin-consent publish <p>
-                          Publish the active release's project consent snapshot
-  plugin-consent remove <p>
-                          Remove its snapshot and project box-consent entries
   auto-update             Check for and apply a platform update now, as the
                           auto-update timer does (deploy shell: upgrade)
   upgrade-readiness       Check this box and its projects against the installed
                           release's rules (--json: the upgrade check's contract)
   container-update        Pull and recreate Caddy and project image: containers
-  docker-patch            Patch Docker Engine, containerd and runc now (--now), as
-                          its nightly window does, or show their state (--status)
   install-txn <p> --drop  Drop a stale install record
   supply-chain skip-cooldown <p> [svc]
                           Apply now the digest the cooldown holds (--reason,
@@ -175,8 +175,8 @@ Operator only (as root, not in the deploy shell):
   boxmunge-upgrade userns-migrate [--check] | userns-rollback | userns-commit
                           Remap Docker's user namespaces (OPERATIONS.md)
 
-Internal (run by the upgrade shim, a timer or the job runner, not by hand):
-_discover-update, staging-teardown-all, _audit-rotate, _run-job,
+Internal (run by the upgrade shim, a timer, the job runner or a deploy, not by hand):
+app-keys, plugin-consent, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _plugin-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
 _caddy-trust-apply, _caddy-metrics-apply, _caddy-sites-check, _crowdsec-apply,
 _kev-prime, _backup-key-ensure

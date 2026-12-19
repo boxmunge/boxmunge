@@ -6,7 +6,7 @@
 # Python code — it only calls Python commands as subprocesses and checks
 # exit codes. This ensures rollback works even if the new code is broken.
 #
-# Entry points (deploy may sudo only the five marked *; see install-sudoers):
+# Entry points (deploy may sudo only the entries marked *; see install-sudoers):
 # * auto                       discover the latest release and upgrade to it
 # * target <version>           upgrade to a specific newer, non-blocklisted version
 # * repair-deps                install the installed release's hash-pinned
@@ -22,7 +22,7 @@
 #                              version of release class <class> (the bundle URL
 #                              is always derived from <version>)
 #   check-probation            health timer: promote or roll back a probation
-#   clear-blocklist <version>  operator only: forget a failed version
+# * clear-blocklist <version>  forget a failed version, so a retry is allowed (one version only)
 #   install-sudoers            install.sh and upgrades: (re)write deploy's sudo rule
 #   install-docs <dir>         install.sh and upgrades: replace docs/ with <dir>/*.md
 #   userns-migrate [--check]   operator only: remap the Docker daemon (check: read-only report)
@@ -496,9 +496,14 @@ cmd_force_target() {
 }
 
 cmd_clear_blocklist() {
-    local version="${1:?Usage: boxmunge-upgrade clear-blocklist <version>}"
+    [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade clear-blocklist <version> (exactly one version)"
+    local version="$1"
     require_semver "$version" "requested version"
     load_active_slot
+    if ! is_blocklisted "$version"; then
+        echo "Version $version is not blocklisted on this box; nothing changed."
+        return 0
+    fi
     BM_VERSION="$version" "$(active_venv)/bin/python" -c "
 import os
 from boxmunge.upgrade_state import remove_from_blocklist

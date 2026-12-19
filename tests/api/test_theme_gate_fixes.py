@@ -108,7 +108,7 @@ def test_same_size_damage_is_reported_by_health_and_doctor(paths, installed, ass
         result = check_appearance(paths, for_doctor=for_doctor)
         assert result.status == 'error'
         assert 'sha256' in result.detail and 'reinstall' in result.detail
-        assert 'sudo boxmunge-server ui theme list' in result.detail
+        assert 'Run ui theme list over SSH' in result.detail and 'sudo' not in result.detail
 
 
 @pytest.mark.usefixtures('docker_down')
