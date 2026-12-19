@@ -84,9 +84,9 @@ def test_panel_uses_only_bound_app_arguments_and_project(reader):
 
 
 @pytest.mark.parametrize('source,params,result,expected', [
-    ('status.get', {}, {'projects': [{'status': 'running', 'error': 'secret'}]}, {'projects': [{'status': 'running'}]}),
-    ('health.get', {}, {'healthy': True, 'exit_code': 0, 'checks': [{'status': 'ok', 'detail': 'secret'}]},
-     {'healthy': True, 'exit_code': 0, 'checks': [{'status': 'ok'}]}),
+    ('status.get', {}, {'projects': [{'project': 'shop', 'status': 'running', 'error': 'secret'}]}, {'projects': [{'project': 'shop', 'status': 'running'}]}),
+    ('health.get', {}, {'healthy': True, 'exit_code': 0, 'checks': [{'name': 'caddy', 'status': 'ok', 'detail': 'secret'}]},
+     {'healthy': True, 'exit_code': 0, 'checks': [{'name': 'Web server', 'status': 'ok'}]}),
     ('jobs.list', {'limit': 200}, {'jobs': [{'id': 'j', 'params': 'secret', 'error': {'code': 'failed', 'message': 'secret'}}]},
      {'jobs': [{'id': 'j', 'error': {'code': 'failed'}}]}),
     ('job.get', {'id': '01ARZ3NDEKTSV4RRFFQ69G5FAV'}, {'id': 'j', 'result': 'secret'}, {'id': 'j', 'error': None}),

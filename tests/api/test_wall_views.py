@@ -38,8 +38,10 @@ def test_status_and_health_expose_no_freeform_detail():
                                               'quarantine': {'explanation': 'secret'}, 'supply_chain': {'trusted': 3, 'reason': 'secret'}}]})
     assert 'secret' not in json.dumps(result)
     assert result['projects'][0]['status'] == 'running'
-    assert wall_views.project('health.get', {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'custom secret path', 'status': 'error', 'detail': 'secret'}]}) == {
-        'healthy': False, 'exit_code': 1, 'checks': [{'status': 'error'}]}
+    assert result['projects'][0]['project'] == 'shop'
+    health = wall_views.project('health.get', {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'ufw', 'status': 'error', 'detail': 'secret'}]})
+    assert health == {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'Firewall', 'status': 'error'}]}
+    assert 'detail' not in health['checks'][0]
 
 
 def test_app_data_only_selected_scalars_bounded_rows_and_notice():
@@ -60,7 +62,7 @@ def test_panel_binding_refuses_client_query_and_unbound_panel():
 
 
 @pytest.mark.parametrize('source,field', [
-    ('jobs.list', 'jobs'), ('status.get', 'projects'), ('health.get', 'checks'),
+    ('jobs.list', 'jobs'), ('status.get', 'projects'),
     ('backups.list', 'snapshots'), ('themes.list', 'themes'),
 ])
 def test_every_list_projection_has_bounded_rows(source, field):
@@ -100,3 +102,39 @@ def test_panel_rejects_extra_read_params_and_bounds_jobs():
     value['params'] = {'cursor': 'secret'}
     with pytest.raises(ValueError, match='status screen'):
         wall_views.panel({'panels': [value]}, 'cpu', None)
+
+
+def test_screen_health_names_functions_never_products():
+    from boxmunge.commands.health_cmd import _checks
+    names = [name for name, _ in _checks(None)]
+    checks = [{'name': name, 'status': 'ok', 'detail': 'secret'} for name in names] + [{'name': 'brand-new', 'status': 'warn'}]
+    text = json.dumps(wall_views.project('health.get', {'healthy': True, 'exit_code': 0, 'checks': checks}))
+    for product in ('ufw', 'crowdsec', 'fail2ban', 'aide', 'caddy', 'docker', 'sshd', 'secret'):
+        assert product not in text.lower()
+    assert 'Platform check' in text
+
+
+def test_every_health_check_is_classified_for_screens():
+    from boxmunge.commands.health_cmd import _checks
+    unclassified = [name for name, _ in _checks(None) if name not in wall_views.LABEL_OF]
+    assert not unclassified, f'Add these health checks to wall_views.CHECK_LABELS: {unclassified}'
+    assert all(name in {n for n, _ in _checks(None)} for name in wall_views.LABEL_OF), 'stale label entry'
+
+
+def test_shared_labels_merge_to_the_worst_status():
+    rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-firewall', 'status': 'error'}, {'name': 'crowdsec-bouncer', 'status': 'warn'},
+            {'name': 'aide', 'status': 'skip'}, {'name': 'x', 'status': 'ok'}, {'name': 'y', 'status': 'warn'}]
+    result = wall_views.project('health.get', {'healthy': False, 'exit_code': 1, 'checks': rows})['checks']
+    assert result == [{'name': 'Firewall', 'status': 'error'}, {'name': 'File integrity', 'status': 'skip'},
+                      {'name': 'Platform check', 'status': 'warn'}]
+
+
+def test_health_labels_are_merged_before_the_cap_so_a_late_failure_still_shows():
+    rows = [{'name': 'docker', 'status': 'ok'}] * 60 + [{'name': 'ufw', 'status': 'error'}]
+    result = wall_views.project('health.get', {'checks': rows})['checks']
+    assert {'name': 'Firewall', 'status': 'error'} in result and len(result) <= 50
+
+
+def test_unknown_or_missing_status_counts_as_error_when_merging():
+    rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-bouncer'}, {'name': 'crowdsec-firewall', 'status': 'weird'}]
+    assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error'}]
