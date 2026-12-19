@@ -133,6 +133,10 @@ def _finish_tick(paths, read_only, worst, soak_bad):
             worst = max(worst, 1)
         # After the projects: a slow image pull never delays their checks.
         _update_dashboard(paths)
+        # An unclaimed dashboard switches itself off at its deadline (ui_claim).
+        from boxmunge.ui_claim import expire
+        if not _pre_pass(paths, "the dashboard claim window", lambda: expire(paths))[0]:
+            worst = max(worst, 1)
         from boxmunge.userns.soak_ledger import finish_tick
         if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
             worst = max(worst, 1)

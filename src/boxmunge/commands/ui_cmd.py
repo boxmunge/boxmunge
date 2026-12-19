@@ -48,9 +48,9 @@ def run(args, paths):
     remote = os.geteuid() != root_state.OWNER
     principal = Principal.operator("supervisor" if os.geteuid() == 0 else "ssh")
     if args[0] == "enable":
-        parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1)
+        parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1, flags={"--all-projects"})
         from boxmunge.ui_enable import enable
-        enable(paths, parsed.positional[0])
+        enable(paths, parsed.positional[0], all_projects=parsed.has("--all-projects"))
     elif args[0] == "setup":
         parsed = parse_args("ui", args[1:], options={"--auth-host"})
         if not parsed.get("--auth-host"):

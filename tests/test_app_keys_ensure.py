@@ -224,7 +224,7 @@ def test_enable_units_only_for_configured_ui(paths, setup, capsys, configured):
         expected.append(('enable', '--now', 'boxmunge-apid-worker.socket'))
     assert setup.units == expected
     assert capsys.readouterr().out == ('' if configured else
-        'Admin socket is ready; the UI is not enabled yet (sudo boxmunge-server ui enable ...).\n')
+        'Admin socket is ready; the UI is not enabled yet (run ui enable AUTH_HOST over SSH).\n')
     setup.units.clear()
     assert setup.command.ensure(paths, 'shop') == 'noop'
     assert setup.units == []

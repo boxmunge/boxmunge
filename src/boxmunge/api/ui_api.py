@@ -14,6 +14,17 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp, ok_body
 from boxmunge.api.timefmt import format_utc
 from boxmunge.api.webauthn import VerificationError
+from boxmunge.state import StateError
+
+
+# Everything but appearance is refused while the dashboard is switched off
+# (ui_claim): sign-in, sessions, enrollment, approvals and status screens.
+CLAIM_GATED = frozenset({"login.start", "login.complete", "session.exchange", "session.check",
+                         "enroll.options", "enroll.complete", "approval.options",
+                         "approval.complete", "wall.exchange", "wall.check"})
+# A UI state file apid cannot trust or read: the gate shows only this plain text.
+STATE_REFUSAL = ("The dashboard's private UI state cannot be read. "
+                 "Inspect config/ui-state as supervisor over SSH.")
 
 
 class UiService:
@@ -46,6 +57,10 @@ class UiService:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid gate request values. Reload this page and start again.")
         if "host" in params:
             self.host_plugin(params["host"])
+        if name in CLAIM_GATED:
+            from boxmunge import ui_claim
+            if ui_claim.is_off(self.auth.paths):
+                raise VerificationError(ui_claim.refusal(self.auth.paths))
         identifier = params.get("id")
         if name == "login.complete":
             identifier = hashlib.sha256(identifier.encode()).hexdigest()
@@ -92,6 +107,11 @@ class UiService:
                     not hmac.compare_digest(pending["payload"]["nonce_hash"], p["nonce_hash"])):
                 raise VerificationError("Login belongs to another UI host. Start again here.")
             result = c.complete(p["id"], "login", p["response"])
+            # A real passkey sign-in claims the dashboard (ui_claim), before
+            # any session exists. A window that closed meanwhile refuses it.
+            from boxmunge import ui_claim
+            if ui_claim.claim(self.auth.paths) == ui_claim.OFF:
+                raise VerificationError(ui_claim.refusal(self.auth.paths))
             return {"code": self.sessions.issue_code(result["credential"], p["host"], pending["payload"]["nonce_hash"])}
         if name == "session.exchange":
             return {"session": self.sessions.exchange(p["code"], p["host"], p["nonce_hash"])}
@@ -159,6 +179,8 @@ class GateApiApp(ApiApp):
             return 200, ok_body(self.service.call(path.removeprefix("/v1/gate/"), params))
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
             raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
+        except StateError as exc:
+            raise ActionError(ErrorCode.FORBIDDEN, STATE_REFUSAL) from exc
 
     def event_stream(self, target, last_ids):
         raise ActionError(ErrorCode.FORBIDDEN, "The gate cannot read project event streams.")

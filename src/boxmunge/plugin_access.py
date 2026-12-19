@@ -29,8 +29,6 @@ from boxmunge.plugin_consent_schema import ConsentTier, ProjectConsent
 from boxmunge.redeploy_hint import redeploy_either
 from boxmunge.plugin_policy import BOX_WIDE_ACTIONS, AccessUnavailable, BoxPolicy
 
-ACCESS_INIT_COMMAND = "sudo boxmunge-server plugin access init"
-
 if TYPE_CHECKING:
     from boxmunge.plugin_root_flags import RootFlags
 
@@ -38,6 +36,9 @@ SECURITY_COMMAND = "sudo boxmunge-server plugin access security {plugin} on"
 SENSITIVE_ADD_COMMAND = "sudo boxmunge-server plugin access sensitive add {plugin} --read {read} --project {project}"
 
 ACCESS_ADD_COMMAND = "sudo boxmunge-server plugin access add {plugin} --project {project} --level {tier}"
+# The origin of root's "*" observe entry that `ui enable` writes for the
+# platform dashboard: it views every project, including ones added later.
+AUTO_JOIN_ORIGIN = "ui enable"
 
 
 def check_project(name):
@@ -184,6 +185,20 @@ class BoxConsent:
         def mutate(entries):
             entries.setdefault(project, {})[plugin] = entry
         return cls._change(paths, mutate)
+
+    @classmethod
+    def add_if_absent(cls, paths, project, plugin, tier, origin):
+        """Add the entry only if `plugin` has none for `project`, decided under
+        the consent lock so a concurrent grant is never replaced. Whether it was added."""
+        check_project(project)
+        validate_project_name(plugin)
+        entry, added = ConsentEntry(tier, origin), []
+        def mutate(entries):
+            if plugin not in entries.get(project, {}):
+                entries.setdefault(project, {})[plugin] = entry
+                added.append(True)
+        cls._change(paths, mutate)
+        return bool(added)
 
     @classmethod
     def remove(cls, paths, project, plugin):

@@ -3,7 +3,7 @@
 import sys
 
 from boxmunge.paths import validate_storage_project_name
-from boxmunge.plugin_access import BoxConsent
+from boxmunge.plugin_access import AUTO_JOIN_ORIGIN, BoxConsent
 from boxmunge.plugin_policy import AccessUnavailable
 from boxmunge.plugin_root_flags import RootFlags
 
@@ -22,6 +22,11 @@ def project_name_reuse_notices(paths, project):
     lines = []
     for scope in (project, "*"):
         for plugin, entry in sorted(consent.entries.get(scope, {}).items()):
+            if scope == "*" and entry.tier == "observe" and entry.origin == AUTO_JOIN_ORIGIN:
+                lines.append(f"The dashboard ({plugin}) can view project {project}, including its app "
+                             "data, as it views every project. Only logs and security findings need "
+                             "separate grants.")
+                continue
             lines.append(f"Project {project} inherits config/plugin-access.yml entry "
                          f"{scope}: {plugin} ({entry.tier}). {remedy}")
     for plugin, reads in sorted(flags.sensitive.get(project, {}).items()):

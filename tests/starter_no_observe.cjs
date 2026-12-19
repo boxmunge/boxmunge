@@ -22,7 +22,7 @@ const record={id:'project-ops',document:JSON.parse(fs.readFileSync('plugins/dash
  await context.BM.renderLayout(record,grid,{snapshot:{},catalog:{actions:[]},project:'webc',projects:[{project:'webc'}],events:[],current:()=>true});
  const text=grid.textContent;
  assert.match(text,/Platform actions .*needs manage on webc/i,'needs-manage card must render');
- assert.ok(grid.all().some(n=>n.tagName==='pre'&&n.textContent==='sudo boxmunge-server plugin access add dashboard --project webc --level manage'),'manage command shown');
+ assert.ok(grid.all().some(n=>n.tagName==='pre'&&n.textContent==='plugins: {allow: {dashboard: manage}}'),'manage command shown');
  assert.match(text,/does not allow plugin dashboard to observe/,'the observe refusal still shows');
  console.log('Starter no-observe: needs-manage card and observe refusal both render');
 })().catch(e=>{console.error(e);process.exitCode=1;});

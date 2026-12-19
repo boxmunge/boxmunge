@@ -9,7 +9,8 @@ from boxmunge.paths import PLUGIN_PROJECT_STAGE
 def files(paths):
     """The UI's config files. Its Caddy sites are ui_sites' to remove."""
     return tuple(paths.config / name for name in (
-        "ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key", "plugins.yml"))
+        "ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key", "plugins.yml",
+        "ui-claim.json"))
 
 
 def directories(paths):

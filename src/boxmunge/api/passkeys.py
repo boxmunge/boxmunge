@@ -92,12 +92,15 @@ class PasskeyStore:
                 outcome(audit, self.paths, principal.id, "ui.enroll", "failed", params)
                 raise
             outcome(audit, self.paths, principal.id, "ui.enroll", "succeeded", params)
-        # Enrollment is operator-only, and always alerts. Import here to
-        # keep verification independent of network notification plumbing.
+        # Enrollment is operator-only, and always sends an informational
+        # alert. Import here to keep verification independent of network
+        # notification plumbing.
         from boxmunge.notify import notify
+        added = datetime.fromisoformat(now.replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M UTC")
         notify(self.paths, "boxmunge: passkey enrolled",
-               f"Passkey '{label}' enrolled. Inspect ui passkeys list if this was unexpected.",
-               component="ui", priority=1)
+               f"Passkey '{label}' was added at {added}. If you did not add it, remove it from the "
+               "deploy shell: run ui passkeys list, then ui passkeys remove ID.",
+               component="ui", priority=0)
 
     def remove(self, principal: Principal, credential_id: str) -> None:
         _operator(principal)
