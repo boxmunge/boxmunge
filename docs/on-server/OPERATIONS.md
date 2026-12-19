@@ -5208,10 +5208,17 @@ sudo boxmunge-server plugin access security ops-dashboard off
 ```
 
 The root flags live in `config/plugin-root-flags.yml`. Logs maps to
-`project.logs`, security to `security.project`; both need a passkey every use.
-The security flag covers `/v1/security/*`, `security.summary`,
-`supply_chain.summary`, `supply_chain.project` and ending other sessions; each
-use still needs a passkey. It does not grant passkey enrollment/removal or
+`project.logs`, security to `security.project`. The security flag covers the
+`/v1/security/*` views (sessions, passkeys, sign-ins, audit log, shield),
+`security.summary`, `supply_chain.summary`, `supply_chain.project` and ending
+other sessions.
+
+A plugin granted these reads can read them whenever a browser signed in to it
+with a passkey is using it: the sign-in unlocks them for that session, with no
+second passkey per read. That includes the sessions and passkeys views. Sign-out,
+ending the session or removing the grant stops it; apid audits every read.
+Ending a session, and every other change, still needs a fresh passkey each time.
+The flag does not grant passkey enrollment/removal or
 replace per-project sensitive flags. `show`/`list` and health expose the flags.
 Self sign-out uses the gate without either flag.
 

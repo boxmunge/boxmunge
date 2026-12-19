@@ -22,6 +22,12 @@ class HostProbe(Protocol):
     def health_report(self) -> dict[str, Any]:
         """The platform health report, shaped like `health --json`."""
 
+    def health_pass(self, tier: str, *, log: Callable[[str], bool] = ...) -> list[dict[str, Any]]:
+        """One health tier's checks ("fast" or "slow"), for the live-state collector."""
+
+    def health_assemble(self, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Checks in report order with root's record merged in; root's carry `root_at`."""
+
     def project_check(self, project: str) -> dict[str, Any]:
         """One project's smoke check, shaped like `check <project> --json`."""
 

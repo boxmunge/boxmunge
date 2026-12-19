@@ -59,7 +59,7 @@ def test_cold_load_thirty_static_gets_all_succeed(tmp_path, monkeypatch, install
         connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         try:
             ready.wait(timeout=5)
-            target = ("/app.js", "/style.css", "/tokens.css", "/layout.js", "/appearance.js")[index % 5]
+            target = ("/core.js", "/app.css", "/tokens.css", "/layout.js", "/main.js")[index % 5]
             connection.request("GET", target, headers={"Host": server.host})
             response = connection.getresponse()
             response.read()
@@ -96,7 +96,7 @@ def test_cold_load_thirty_http_socketpairs_wait_for_accept_capacity(monkeypatch)
 
     def get_asset(peer):
         peer.settimeout(5)
-        peer.sendall(b"GET /app.js HTTP/1.1\r\nHost: dashboard.example\r\n\r\n")
+        peer.sendall(b"GET /core.js HTTP/1.1\r\nHost: dashboard.example\r\n\r\n")
         response = http.client.HTTPResponse(peer)
         response.begin()
         response.read()
@@ -157,3 +157,19 @@ def test_read_retries_once_but_actions_approvals_sessions_and_controls_do_not(mo
         assert handler._request_api(method, target, lane=lane) == refusal
         assert len(calls) == 1 and responses == [success], (method, target, lane)
         assert sleeps == []
+
+
+def test_a_slow_settings_probe_never_holds_the_control_lane():
+    from plugins import routes
+    assert set(routes.SLOW_CONTROLS) <= routes.POST_ROUTES
+    assert (dev.READ_LANE, dev.CONTROL_LANE, dev.WALL_LANE) == (2, 1, 1)
+    budget = dev.Budget()
+    with budget.lane("probe"):
+        with pytest.raises(dev.Busy, match="already running"):
+            with budget.lane("probe"):
+                pass
+        with budget.lane("control"):   # an approval goes straight through
+            with budget.lane("read"):  # and a read still has its slot
+                pass
+    with budget.lane("probe"):
+        pass

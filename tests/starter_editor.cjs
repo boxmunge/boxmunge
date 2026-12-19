@@ -57,7 +57,7 @@ const tick = () => new Promise(setImmediate);
 (async () => {
   if (process.argv.includes('--polish-form')) { await polishFormStates(); console.log('Editor polish form passed'); return; }
   if (process.argv.includes('--polish-states')) { await polishStates(); console.log('Editor polish states passed'); return; }
-  if (process.argv.includes('--polish-app')) { await appIntegration(); console.log('Editor polish app passed'); return; }
+  if (process.argv.includes('--polish-app')) { await customiseIntegration(); console.log('Editor polish app passed'); return; }
   if (process.argv.includes('--polish-actions')) { await polishActions(); console.log('Editor polish actions passed'); return; }
   if (process.argv.includes('--fix-states')) { await fixStates(); console.log('Polish fix states passed'); return; }
   if (process.argv.includes('--r3')) { await roundThree(); console.log('Polish round 3 states passed'); return; }
@@ -151,7 +151,7 @@ const tick = () => new Promise(setImmediate);
   if (process.argv.includes('--chart-save')) return;
   await deletionControls();
   await polishActions();
-  await appIntegration();
+  await customiseIntegration();
   console.log('Starter editor: 18 behavioral groups passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
@@ -309,55 +309,60 @@ async function polishFormStates() {
   assert.deepEqual(failures, []);
 }
 
-async function appIntegration() {
-  const elements = new Map(), get = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
-  const app = new Element(); let resizeApp, mutations = [], live, now = 100000;
-  document = {createElement: tag => new Element(tag), getElementById: get, querySelector: () => app, addEventListener() {}, activeElement: null};
-  let records = ['overview', 'project-ops'].map(id => ({id, revision: 'one', differs: false, document: {format: 'boxmunge.layout/1', id, title: id, grid: {columns: 12, density: 'regular'}, panels: [{id: 'stat', type: 'stat', title: 'Value', at: {x: 0, y: 0, w: 3, h: 1}, source: {box: 'health.get'}, show: 'value'}]}}));
-  records.push(...['copy-one', 'copy-two'].map(id => ({...clone(records[0]), id, document: {...clone(records[0].document), id, title: 'Copy'}})), {id: 'damaged', revision: 'bad', document: null, error: 'Damaged'});
-  class Stream { constructor() { live = this; this.listeners = new Map(); } addEventListener(k, fn) { this.listeners.set(k, fn); } close() {} emit(value) { this.listeners.get('snapshot')({data: JSON.stringify({ok: true, data: {status: {projects: [{project: 'shop'}]}, health: {value}, jobs: {jobs: []}}})}); } }
-  const c = {document, console, URLSearchParams, Intl, Date: class extends Date { static now() { return now; } }, setTimeout, clearTimeout, EventSource: Stream, getComputedStyle: context.getComputedStyle,
-    ResizeObserver: class {constructor(fn) { resizeApp = fn; } observe() {}}, addEventListener() {},
+// Customise mode (customise.js) mounts this editor full screen on the owner dashboard: lazy loads,
+// starts editing, Done saves and closes, leaving keeps a draft, narrow windows are refused.
+async function customiseIntegration() {
+  const body = new Element('body'), html = new Element('html'), toasts = [], routes = [], loaded = [], mutations = [];
+  let resize, closed = 0, width = 1200;
+  html.classList = {add(name) { html.className = name; }, remove() { html.className = ''; }};
+  document = {createElement: tag => new Element(tag), body, documentElement: html, getElementById: () => null, addEventListener() {}, activeElement: null};
+  let records = ['overview', 'project-ops'].map(id => ({id, revision: 'one', differs: false, document: {format: 'boxmunge.layout/1', id, title: id === 'overview' ? 'Overview' : 'Project operations', scope: id === 'overview' ? 'box' : 'project', grid: {columns: 12, density: 'regular'}, panels: [{id: 'stat', type: 'stat', title: 'Value', at: {x: 0, y: 0, w: 3, h: 1}, source: {box: 'health.get'}, show: 'value'}]}}));
+  records.push({id: 'damaged', revision: 'bad', document: null, error: 'Damaged'});
+  const c = {document, console, URLSearchParams, Intl, Date, setTimeout, clearTimeout, getComputedStyle: context.getComputedStyle,
+    get innerWidth() { return width; }, ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} }, addEventListener() {},
     fetch: async (path, init = {}) => {
-      if (init.method) { mutations.push({path, ...init}); const body = JSON.parse(init.body); records[0] = {...records[0], document: body.layout, revision: 'two', differs: true}; }
-      const data = path === '/api/layouts' ? {layouts: clone(records)} : path === '/api/catalog' ? {actions: [{name: 'project.get', project_tiers: {shop: 'observe'}}]} : {revision: 'two'};
-      return {ok: true, json: async () => ({ok: true, data}), text: async () => JSON.stringify(({ok: true, data}))};
+      if (init.method) { mutations.push({path, ...init}); const sent = JSON.parse(init.body); records[0] = {...records[0], document: sent.layout, revision: 'two', differs: true, override: true}; }
+      const data = path === '/api/layouts' ? {layouts: clone(records)} : {revision: 'two'};
+      return {ok: true, status: 200, text: async () => JSON.stringify({ok: true, data})};
     }};
   c.window = c; vm.createContext(c);
-  for (const file of ['layout.js', 'panels/stat.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'app.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + file, 'utf8'), c, {filename: file});
-  await tick(); live.emit(42); await tick();
-  assert.match(get('layout-picker').textContent, /Copy \(copy-one\).*Copy \(copy-two\).*damaged \(unreadable\)/);
-  const host = get('layout-editor'), grid = get('layout-grid'); assert.match(grid.textContent, /42/);
-  await get('edit-layout-entry').emit('click'); await tick(); const panel = grid.children[0]; panel.focus();
-  assert.equal(grid.dataset.editing, 'true', 'header opens the editor');
-  assert.equal(get('edit-layout-entry').attributes['aria-current'], 'true');
-  await panel.emit('keydown', {key: 'ArrowRight'});
-  const stablePanel = grid.children[0];
-  for (let i = 0; i < 20; i++) { live.emit(99); await tick(); }
-  assert.equal(grid.children[0], stablePanel, 'live event bursts keep every editing panel and its handles');
-  assert.notEqual(stablePanel.dataset.state, 'stale', 'editing pauses are not stale reads');
-  assert.equal(stablePanel.querySelector('.bm-handle') !== null, true);
-  assert.doesNotMatch(grid.textContent, /99/); assert.equal(grid.children[0].style.gridColumn, '2 / span 3'); assert.equal(document.activeElement, grid.children[0]);
-  await button(host, S.save).emit('click'); await tick(); assert.equal(mutations.length, 1); assert.equal(get('layout-override').hidden, false);
-  assert.match(get('layout-override').textContent, /Edited from the shipped layout.*Revert restores/);
-  assert.match(get('layout-picker').textContent, /Copy \(copy-one\).*Copy \(copy-two\).*damaged \(unreadable\)/, 'labels survive save and reload');
-  await grid.children[0].emit('keydown', {key: 'ArrowRight'}); grid.children[0].focus();
-  now += 15000; records[0].revision = 'external'; records[0].document.panels[0].title = 'External value'; live.emit(105); await tick();
-  assert.match(host.textContent, /changed elsewhere/i, 'snapshot checks notice a saved change before Save');
-  assert.match(host.textContent, /External value/);
-  resizeApp([{contentRect: {width: 719}}]); await tick();
-  assert.equal(get('edit-layout-entry').hidden, true);
-  assert.equal(get('edit-layout-entry').disabled, true);
-  assert.equal(get('edit-layout-entry').getAttribute('aria-describedby'), 'editor-disabled-edit');
-  assert.equal(grid.children[0].querySelector('.bm-handle'), null, 'narrow transition renders viewing state even with panel focus');
-  assert.equal(grid.children[0].style.gridColumn, '3 / span 3');
-  resizeApp([{contentRect: {width: 900}}]); await tick();
-  assert.equal(get('edit-layout-entry').hidden, false);
-  get('layout-picker').value = 'project-ops'; await get('layout-picker').emit('change'); await tick();
-  assert.equal(get('layout-picker').value, 'overview'); assert.equal(host.querySelector('dialog').open, true);
-  await button(host.querySelector('dialog'), S.cancel).emit('click'); assert.equal(get('layout-title').textContent, 'overview');
-  get('layout-picker').value = 'project-ops'; await get('layout-picker').emit('change'); await button(host.querySelector('dialog'), S.discard).emit('click'); await tick();
-  assert.equal(get('layout-title').textContent, 'project-ops'); assert.equal(get('layout-picker').value, 'project-ops');
+  const ui = {ic: () => '', toast: text => toasts.push(text), loadScripts: async paths => {
+    for (const path of paths) { loaded.push(path); if (path.endsWith('.js')) vm.runInContext(fs.readFileSync('plugins/dashboard-starter' + path, 'utf8'), c, {filename: path}); }
+  }};
+  c.BM = {ui, words: {say: text => text}, on() {}, emit() {},
+    store: {snap: {status: {projects: [{project: 'shop'}]}, health: {value: 42}}, catalog: {actions: [{name: 'project.get', project_tiers: {shop: 'observe'}}]},
+      projects: () => [{project: 'shop'}], can: () => true, loadCatalog: async () => {}},
+    router: {route: {project: null, overlay: 'customise'}, go: (...args) => routes.push(args), closeOverlay: () => closed++}};
+  vm.runInContext(fs.readFileSync('plugins/dashboard-starter/customise.js', 'utf8'), c, {filename: 'customise.js'});
+  const BMc = c.BM;
+  await BMc.customise.enter(); await tick();
+  for (const path of ['/style.css', '/editor.css', '/layout.js', '/panels/stat.js', '/panels/feed.js', '/editor.js']) assert.ok(loaded.includes(path), path);
+  assert.equal(BMc.ui, ui, 'layout.js merges into the foundation BM instead of replacing it');
+  assert.equal(typeof BMc.renderLayout, 'function');
+  const root = body.children[0], grid = root.querySelector('.bm-grid'), side = root.all().find(n => n.id === 'layout-editor');
+  assert.equal(root.id, 'customise'); assert.equal(root.hidden, false); assert.equal(html.className, 'cz-open');
+  assert.match(grid.textContent, /42/); assert.equal(grid.dataset.editing, 'true', 'customise starts editing at once');
+  const [layoutSelect, projectSelect] = root.querySelectorAll('select');
+  assert.match(layoutSelect.textContent, /Overview.*Project operations.*damaged \(unreadable\)/);
+  assert.equal(projectSelect.parentElement.hidden, true, 'the project picker shows only for project layouts');
+  const top = text => root.querySelector('.cz-bar').all().find(n => n.tagName === 'BUTTON' && n.textContent === text);
+  assert.ok(top('Done') && top('Revert'), 'the top bar carries Done and Revert');
+  await grid.children[0].emit('keydown', {key: 'ArrowRight'}); await tick();
+  assert.equal(grid.children[0].style.gridColumn, '2 / span 3');
+  BMc.customise.exit(); assert.equal(root.hidden, true); assert.match(toasts.at(-1), /Unsaved layout changes kept/);
+  await BMc.customise.enter(); await tick();
+  assert.equal(root.hidden, false); assert.equal(grid.children[0].style.gridColumn, '2 / span 3', 'the draft survives leaving and coming back');
+  await top('Done').emit('click'); await tick(); await tick();
+  assert.equal(mutations.length, 1, 'Done saves'); assert.equal(mutations[0].method, 'PUT'); assert.equal(closed, 1, 'Done closes customise');
+  BMc.customise.exit(); await tick();
+  layoutSelect.value = 'project-ops'; await BMc.customise.enter(); await tick();
+  layoutSelect.value = 'project-ops'; await layoutSelect.emit('change'); await tick(); await tick();
+  assert.equal(layoutSelect.value, 'project-ops'); assert.equal(projectSelect.parentElement.hidden, false); assert.equal(projectSelect.value, 'shop');
+  BMc.customise.exit();
+  width = 800; const before = toasts.length; await BMc.customise.enter();
+  assert.match(toasts[before], /wider window/); assert.deepEqual(routes.at(-1), [null, 'settings']); assert.equal(root.hidden, true);
+  assert.ok(side.querySelector('.bm-editbar'), 'the editor bar keeps status and errors in the side panel');
+  void resize;
 }
 
 

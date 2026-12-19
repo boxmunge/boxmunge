@@ -318,7 +318,9 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
   const editor = {grid, get draft() { return draft; }, get dirty() { return dirty(); }, get busy() { return busy; }, get editing() { return editing; }, dragging: false,
     toggle() { return buttons.edit.click(); },
     start() { if (!editing && !buttons.edit.disabled) { buttons.edit.click(); buttons.edit.focus(); } else if (buttons.edit.disabled) { host.scrollIntoView?.({block: "nearest"}); announce(narrow ? S.narrow : S.loading); } },
-    select, position, leave, rendered, refresh: redraw,
+    select, position, leave, rendered, refresh: redraw, save,
+    // Customise mode's top bar drives these; the bar's own buttons stay for keyboard and tests.
+    revert() { if (buttons.revert.disabled) return false; buttons.revert.click(); return true; },
     beforeRender() {
       const active = document.activeElement, panel = active?.closest?.("[data-panel-id]");
       if (!focusPanel) focused = panel && grid.contains(panel) ? {id: panel.dataset.panelId, element: active, kind: active.className === "bm-handle" || active.className === "bm-resize" ? active.className : null} : null;

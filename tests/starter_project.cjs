@@ -1,0 +1,137 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Pure logic of the Project screen: the generic app-data renderer, params_schema -> form fields,
+   release rows and backup rows. Run: node tests/starter_project.cjs */
+'use strict';
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const dir = __dirname + '/../plugins/dashboard-starter/';
+const noop = () => {};
+const sandbox = {console, Intl, Date, URLSearchParams, JSON, Math, Number, String, Array, Object, Set, Map, setTimeout, clearTimeout,
+  location: {hash: '#/'}, document: {addEventListener: noop}, addEventListener: noop, performance: {now: () => 0}};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+const load = f => vm.runInContext(fs.readFileSync(dir + f, 'utf8'), sandbox, {filename: f});
+load('core.js');
+vm.runInContext(`BM.http = {q: (p, o) => p + '?' + new URLSearchParams(Object.entries(o || {}).filter(([, v]) => v != null))};
+  BM.cache = {peek: () => undefined}; BM.store = {can: () => true, tier: () => 'observe', entry: () => null, snap: {}, metrics: {projects: new Map()}};`, sandbox);
+load('strings.js'); load('appdata.js'); load('project.js');
+const {appdata, project} = sandbox.BM;
+const plain = v => JSON.parse(JSON.stringify(v));
+
+const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces leaked: ' + text(html)); assert.doesNotMatch(html, /\[object Object\]/); };
+
+/* table: array of objects, humanised headers, max 8 columns, numbers right-aligned, nested summarised */
+{
+  const rows = [{order_id: '#1', customer: 'Ada', items: 3, total_gbp: 64, lines: [{a: 1}, {a: 2}, {a: 3}], meta: {x: 1, y: 2}, c7: 1, c8: 2, c9: 'dropped'}];
+  const html = appdata.render(rows);
+  assert.match(html, /<table class="tbl">/);
+  assert.match(html, /<th>Order id<\/th>/); assert.match(html, /<th class="r">Total gbp<\/th>/);
+  assert.equal((html.match(/<th[ >]/g) || []).length, 8, 'max 8 columns');
+  assert.doesNotMatch(html, /dropped|C9/);
+  assert.match(text(html), /3 items/); assert.match(text(html), /2 values/);
+  assert.match(html, /data-l="Customer"/); assert.doesNotMatch(html, /<td data-l="Order id"/, 'first column carries no stacked label');
+  noJson(html);
+}
+/* object: scalar tiles, nested row lists as sub-tables, other nested as key/value summaries; next_cursor hidden */
+{
+  const html = appdata.render({count: 12, fixture: true, updated_at: '2026-12-18T22:02:37Z', recent: [{id: 1}, {id: 2}], tags: ['a', 'b'], config: {deep: {deeper: 1}}, empty: [], next_cursor: 'abc'});
+  assert.match(html, /class="stats"/);
+  assert.match(text(html), /Count 12/); assert.match(text(html), /Fixture Yes/);
+  assert.match(html, /class="when"/, 'timestamps are relative with the absolute time on hover');
+  assert.match(html, /<div class="subh">Recent/); assert.match(html, /<table class="tbl">/);
+  assert.match(html, /<ul class="vlist">/);
+  assert.match(text(html), /Config 1 value/); assert.match(text(html), /Empty Nothing/);
+  assert.doesNotMatch(html, /abc|Next cursor/);
+  noJson(html);
+}
+/* scalars and odd shapes */
+{
+  assert.match(text(appdata.render(42, 'Queue')), /^Queue 42$/);
+  assert.match(text(appdata.render(null, 'Queue')), /Queue –/);
+  assert.match(text(appdata.render([])), /Nothing yet/);
+  assert.match(text(appdata.render([1, 'two', {x: 1}, [1, 2]])), /1 two 1 value 2 items/);
+  assert.equal(appdata.summarise([1, 2, 3]), '3 items'); assert.equal(appdata.summarise({a: 1}), '1 value');
+  for (const v of [{a: {b: {c: {d: 1}}}}, [[1, [2]]], [{a: [{b: {c: 1}}]}]]) noJson(appdata.render(v));
+}
+/* hostile strings are escaped everywhere: keys, values, list items */
+{
+  const evil = '<img src=x onerror=alert(1)>"\'&';
+  const html = appdata.render({[evil]: evil, rows: [{[evil]: evil}], list: [evil]}) + appdata.render([{[evil]: evil}]) + appdata.render(evil, evil);
+  assert.doesNotMatch(html, /<img/); assert.doesNotMatch(html, /onerror=alert\(1\)>"/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
+}
+/* paging merges rows */
+{
+  assert.deepEqual(JSON.parse(JSON.stringify(appdata.merge([1], [2]))), [1, 2]);
+  const m = appdata.merge({rows: [{a: 1}], total: 1}, {rows: [{a: 2}], total: 2});
+  assert.equal(m.rows.length, 2); assert.equal(m.total, 2);
+  const p = appdata.page({json: '{"rows":[1]}', next_cursor: 'c2'}); assert.equal(p.cursor, 'c2'); assert.equal(p.value.rows[0], 1);
+  assert.equal(appdata.page({json: '[]'}).cursor, null);
+  assert.throws(() => appdata.page({json: '{bad'}), /could not be read/);
+}
+/* params_schema -> fields */
+{
+  const schema = JSON.stringify({type: 'object', additionalProperties: false, required: ['amount', 'mode'], properties: {
+    amount: {type: 'integer', minimum: 1, maximum: 10}, ratio: {type: 'number', description: 'How much'}, note: {type: 'string', maxLength: 40, minLength: 2},
+    dry_run: {type: 'boolean', default: true}, mode: {type: 'string', enum: ['fast_lane', 'slow']}, user_name: {type: ['string', 'null'], title: 'Who'}}});
+  const {fields, blocked} = appdata.fields(schema);
+  assert.equal(blocked, false);
+  const by = Object.fromEntries(fields.map(f => [f.name, f]));
+  assert.deepEqual(plain(by.amount), {name: 'amount', label: 'Amount', required: true, type: 'integer', min: 1, max: 10});
+  assert.equal(by.ratio.type, 'number'); assert.equal(by.ratio.help, 'How much'); assert.equal(by.ratio.required, false);
+  assert.equal(by.note.maxLength, 40); assert.equal(by.note.minLength, 2);
+  assert.equal(by.dry_run.type, 'boolean'); assert.equal(by.dry_run.value, true); assert.equal(by.dry_run.label, 'Dry run');
+  assert.equal(by.mode.type, 'enum'); assert.deepEqual(plain(by.mode.options.map(o => o.label)), ['Fast lane', 'Slow']); assert.deepEqual(plain(by.mode.options.map(o => o.value)), ['fast_lane', 'slow']);
+  assert.equal(by.user_name.label, 'Who'); assert.equal(by.user_name.type, 'string');
+  assert.equal(appdata.fields(JSON.stringify({type: 'object', required: ['x'], properties: {x: {type: 'object'}}})).blocked, true);
+  const opt = appdata.fields(JSON.stringify({type: 'object', properties: {x: {type: 'array'}, y: {type: 'integer'}}}));
+  assert.equal(opt.blocked, false); assert.deepEqual(plain(opt.fields.map(f => f.name)), ['y']);
+  for (const bad of [undefined, '', '{nope', '[]', 'null']) assert.deepEqual(JSON.parse(JSON.stringify(appdata.fields(bad))), {fields: [], blocked: false});
+}
+/* release rows */
+{
+  const p = {deploy: {current_ref: 'shop-2026-12-18T220237', deployed_at: '2026-12-18T22:02:37Z', history: [
+      {ref: 'shop-2026-12-10T220237', deployed_at: '2026-12-10T22:02:37Z'}, {ref: 'shop-2026-12-15T220237', deployed_at: '2026-12-15T22:02:37Z'},
+      {ref: 'shop-2026-12-18T220237', deployed_at: '2026-12-18T22:02:37Z'}]},
+    staging: {active: true, ref: 'shop-2026-12-19T000237', state: 'ready'}};
+  const rows = project.releaseRows(p);
+  assert.deepEqual(plain(rows.map(r => r.state)), ['staged', 'live', 'old', 'old'], 'the live ref is not repeated from history');
+  assert.equal(rows[0].ready, true); assert.equal(rows[0].at, Date.UTC(2026, 11, 19, 0, 2, 37));
+  assert.equal(rows[2].ref, 'shop-2026-12-15T220237'); assert.equal(rows[2].rollback, true);
+  assert.equal(rows[3].rollback, false, 'only the previous release can be rolled back to');
+  const withNotes = project.releaseRows({deploy: {current_ref: 'r2', deployed_at: '2026-12-18T00:00:00Z', message: 'Gift cards\nmore', git_sha: 'abcdef0123456789',
+    history: [{ref: 'r1', deployed_at: '2026-12-17T00:00:00Z', change: 'Fix VAT', commit: '91d6f47aa'}]}});
+  assert.equal(withNotes[0].change, 'Gift cards'); assert.equal(withNotes[0].commit, 'abcdef0'); assert.equal(withNotes[1].change, 'Fix VAT'); assert.equal(withNotes[1].commit, '91d6f47');
+  assert.equal(rows[1].change, null); assert.equal(rows[1].commit, null);
+  assert.equal(project.siteHost({hostname: null}, {domains: ['https://shop.example.com/x']}), 'shop.example.com');
+  assert.equal(project.siteHost({hostname: 'not a host'}, {}), null); assert.equal(project.siteHost(null, undefined), null);
+  assert.equal(project.siteHost({domain: 'javascript:alert(1)'}), null);
+  assert.deepEqual(project.releaseRows({deploy: {}, staging: {active: false, ref: null}}).length, 0);
+  assert.deepEqual(project.releaseRows(null).length, 0);
+  assert.ok(Number.isNaN(project.refTime('main')));
+}
+/* backup rows and health */
+{
+  const rows = project.backupRows({snapshots: [
+    {name: 'a', kind: 'nightly', taken_at: '2026-12-18T19:02:37Z', size: 4096, status: 'signed'},
+    {name: 'b', kind: 'predeploy', taken_at: '2026-12-18T22:02:37Z', size: 2.5e8, status: 'unsigned'},
+    {name: 'c', kind: 'weird_kind', taken_at: '2026-12-16T23:02:37Z', size: null, status: 'bad'}]});
+  assert.deepEqual(plain(rows.map(r => r.name)), ['b', 'a', 'c']);
+  assert.equal(rows[0].kind, 'Before deploy'); assert.equal(rows[0].size, '250 MB'); assert.equal(rows[0].status, null, 'unsigned shows nothing'); assert.equal(rows[0].unsigned, true); assert.equal(rows[0].restorable, false); assert.equal(rows[1].restorable, true); assert.equal(rows[2].restorable, false);
+  assert.equal(rows[1].status.label, 'Verified'); assert.equal(rows[2].kind, 'Weird kind'); assert.equal(rows[2].size, null); assert.equal(rows[2].status.tone, 'danger');
+  const failedAfter = [{project: 'shop', action: 'project.backup', state: 'failed', created_at: '2026-12-18T23:00:00Z', finished_at: '2026-12-18T23:01:00Z'}];
+  assert.equal(project.backupHealth(rows, failedAfter, 'shop').failing, true);
+  const failedBefore = [{project: 'shop', action: 'project.backup', state: 'failed', created_at: '2026-12-18T20:00:00Z', finished_at: '2026-12-18T20:01:00Z'}];
+  assert.equal(project.backupHealth(rows, failedBefore, 'shop').failing, false);
+  assert.equal(project.backupHealth(rows, failedAfter, 'wiki').latest, rows[0].at);
+  assert.equal(project.backupHealth([], failedAfter, 'shop').failing, true);
+  assert.equal(project.backupRows(null).length, 0);
+}
+/* activity and vulnerabilities */
+{
+  const snap = {jobs: {jobs: Array.from({length: 7}, (_, i) => ({id: 'j' + i, project: i === 6 ? 'wiki' : 'shop', created_at: `2026-12-1${i}T00:00:00Z`}))}};
+  assert.deepEqual(plain(project.jobsFor(snap, 'shop').map(j => j.id)), ['j5', 'j4', 'j3', 'j2', 'j1']);
+  const v = project.vulnSummary({findings: [{disposition: 'quarantine'}, {disposition: 'still_running_at_risk'}, {disposition: 'awaiting_fix'}, {disposition: 'informational'}, {disposition: 'suppressed'}]});
+  assert.deepEqual(plain(v.c), {risk: 2, waiting: 1, info: 1, handled: 1}); assert.equal(v.top.length, 3);
+}
+console.log('starter_project: ok');

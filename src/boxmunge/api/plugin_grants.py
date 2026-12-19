@@ -44,7 +44,20 @@ class PluginGrants:
         self.path, self.owner = paths.config / "plugins.yml", owner
 
     def read(self, *, fd=None) -> dict[str, PluginGrant]:
-        """Read a checked file, optionally borrowing the cache's opened descriptor."""
+        """Read a checked file, optionally borrowing the cache's opened descriptor.
+        Without one, reused while the file is unchanged (file_token)."""
+        if fd is not None:
+            return self._read(fd=fd)
+        import copy
+        from boxmunge.api.file_token import ACCESS
+        # Grants hold release and registration dicts: every caller gets its own copy.
+        return ACCESS.get(("grants", str(self.path), self.owner), self.inputs(), self._read, copy.deepcopy)
+
+    def inputs(self) -> list:
+        """Every path _read opens (tested)."""
+        return [self.paths.root, self.path.parent, self.path]
+
+    def _read(self, *, fd=None) -> dict[str, PluginGrant]:
         try:
             opened = open_regular_nofollow(self.path, os.O_RDONLY) if fd is None else os.dup(fd)
             with os.fdopen(opened, "r") as stream:
