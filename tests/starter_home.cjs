@@ -78,7 +78,7 @@ assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)},
   {jobs: [{project: 'live', action: 'project.backup', state: 'succeeded', finished_at: at(30e3)}]}).label, 'Unknown');      // a backup changes no state
 assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(7 * 60e3)}).label, 'Unknown');   // a reading that never comes still shows
 assert.equal(ps({project: 'live', status: 'ok', deployed_at: at(5e3)}).label, 'Running');
-assert.equal(W0.checkDetail('x', 'checking the disk'), 'checking the disk');
+assert.equal(W0.checkDetail('x', 'checking the disk'), 'Checking the disk.');
 
 // Box checks
 assert.equal(H.checks(null), null);
@@ -158,6 +158,131 @@ assert.match(needs[2].tip, /Check the database is running/); assert.doesNotMatch
 assert.equal(W.checkDetail('lifecycle', 'quarantined: billing (CVE-2026-32003); paused: blog'), 'billing offline; blog paused.');
 assert.doesNotMatch(W.checkDetail('project-containers', 'All 2 checked project(s) have running containers (2 blocked — see `lifecycle`)'), /blocked|lifecycle|`/);
 assert.doesNotMatch(H.checks({checks: [{name: 'lifecycle', status: 'warn', detail: 'quarantined: billing (CVE-1); paused: blog'}]}).tip, /quarantined|paused:/);
+
+// VM gate: needs rows read as whole owner sentences, never CLI detail with its commands cut out.
+const PRERELEASE = 'this box runs the pre-release 0.13.5-rc.4, so it gets no automatic updates (security fixes included) until it moves to the final: '
+  + '`upgrade --target 0.13.5` once 0.13.5 is out (or a later candidate by name); to go back, `sudo /opt/boxmunge/bin/boxmunge-upgrade force-target <release>` as supervisor';
+const CROWDSEC = 'CrowdSec not active (last result: exit-code), so nothing detects attacks; `sudo journalctl -u crowdsec` says why';
+const ALERTS = 'Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box can alert you: health failures, '
+  + 'CVE quarantines, failed container updates, blocked security releases and failing OS updates go unreported. Set user_key and app_token '
+  + 'under `pushover:` in /opt/boxmunge/config/boxmunge.yml, then run `test-alert`';
+// Unset alerts and the pre-release are setup gaps (listed under "to set up", below), the shield a need.
+const gateSnap = snapWith([{name: 'platform-updates', status: 'warn', detail: PRERELEASE}, {name: 'crowdsec', status: 'warn', detail: CROWDSEC},
+  {name: 'alerts', status: 'warn', detail: ALERTS}]);
+assert.deepEqual(Array.from(W.needs(gateSnap), n => n.why), ['The shield is not running, so nothing detects attacks.']);
+const gate = [...W.needs(gateSnap), ...W.setup(gateSnap)];
+assert.deepEqual(Array.from(gate, n => n.why), [
+  'The shield is not running, so nothing detects attacks.',
+  'This box runs the test version 0.13.5-rc.4, so it gets no automatic updates, security fixes included, until it moves to a final release.',
+  "Alerts aren't set up yet: set them up in Settings."]);
+for (const n of gate) {
+  assert.doesNotMatch(n.why, /pushover|user_key|app_token|supervisor|says why|once 0\.13\.5 is out|`|sudo/i, n.why);
+  assert.match(n.why, /^[A-Z].*[.!?]$/, n.why);
+}
+// Any other check keeps only its whole clauses before the first command, and never says "No detail given".
+assert.equal(W.checkDetail('x', PRERELEASE), 'This box runs the pre-release 0.13.5-rc.4, so it gets no automatic updates (security fixes included) until it moves to the final.');
+assert.equal(W.checkDetail('x', CROWDSEC), 'CrowdSec not active (last result: exit-code), so nothing detects attacks.');
+assert.equal(W.checkDetail('x', ALERTS), 'Pushover is not configured.');
+assert.equal(W.checkDetail('x', 'Run sudo boxmunge-server fix.'), '');
+assert.equal(W.checkDetail('alerts', 'Pushover configured (`test-alert` confirms delivery)'), 'Alerts are set up.');
+assert.equal(W.checkDetail('alerts', 'no alert can be sent until this is corrected: pushover: not a mapping'), "Alerts can't be sent because a setting is wrong: check them in Settings.");
+assert.equal(W.checkDetail('x', 'The cert is fine. It renews in 20 days. Nothing to do. Really.'), 'The cert is fine. It renews in 20 days. Nothing to do.');
+assert.equal(W.checkDetail('backups', 'wiki: no backup yet'), 'wiki: no backup yet.', 'a leading project name keeps its case');
+
+// Review round (#581): every real detail the reviewer named reads as whole owner sentences, with no
+// fragment, config key, unit name or command, and never as nothing.
+const REAL = [
+  ['crowdsec-online', 'CrowdSec steps pending: console enrolment; the last attempt, 2026-12-18 10:00 UTC, failed (network: timed out). CrowdSec keeps running on the rules already installed. The next install.sh run after 2026-12-19 10:00 UTC tries again: the supervisor user re-runs the installer, or an upgrade does it; asking CrowdSec\'s servers sooner may make their block last longer (CrowdSec\'s own guidance)',
+    'Some shield setup steps are still pending. The shield keeps running on the rules it already has, and the steps are retried later.'],
+  ['crowdsec-online', 'crowdsec.service failed (exit-code), so nothing detects attacks until it runs. `sudo journalctl -u crowdsec` says why it failed; once fixed, the supervisor user runs `sudo systemctl restart crowdsec`',
+    'The shield is not running, so nothing detects attacks until it starts again.'],
+  ['crowdsec-online', 'crowdsec.service crashed and is waiting to be started again; after 3 automatic restart(s) systemd waits longer each time, up to 1 hour, and never stops trying, so it runs again by itself once the cause is gone; nothing needs restarting. `sudo journalctl -u crowdsec` says why it failed'],
+  ['cdn-trust', "boxmunge.yml's 'cdn' block is not in the Caddyfile yet; run: sudo boxmunge-server _caddy-trust-apply"],
+  ['cdn-trust', "hosts behind a CDN (shop: shop.example.com) but boxmunge.yml has no 'cdn' block, so CrowdSec sees the CDN's address, not the visitor's, and a ban on it would shut out every visitor. Set cdn.trusted_proxies and cdn.client_ip_header (OPERATIONS.md), then run: sudo boxmunge-server _caddy-trust-apply"],
+  ['cdn-trust', 'CrowdSec is installed but its CDN allowlist is missing; run: sudo boxmunge-server _caddy-trust-apply'],
+  ['jobs-runner', 'boxmunge-jobs.path is inactive (result success), not started; no queued job runs until it is active again. Start it as supervisor: sudo systemctl reset-failed boxmunge-jobs.path boxmunge-jobs.service && sudo systemctl start boxmunge-jobs.path, then see why the runner failed: journalctl -u boxmunge-jobs.service',
+    'The job runner is stopped, so queued jobs do not run until it starts again.'],
+  ['jobs-runner', 'boxmunge-jobs.path is failed (result unit-start-limit-hit), rate-limited: boxmunge-jobs.service failed to start too often, so systemd stopped starting it; no queued job runs until it is active again. Start it as supervisor: sudo systemctl start boxmunge-jobs.path'],
+  ['jobs-runner', 'job j-1 (project.backup on wiki) has been queued for 14 min without starting; see why the runner does not start it: journalctl -u boxmunge-jobs.service; job j-2 (project.deploy on shop) has been queued for 12 min without starting; see why the runner does not start it: journalctl -u boxmunge-jobs.service',
+    '2 queued jobs have not started.'],
+  ['sshd-deploy-env', 'deploy accepts only LANG, LC_*, COLORTERM, NO_COLOR; every deploy session runs the restricted shell'],
+  ['sshd-deploy-env', 'deploy accepts FOO, LANG from clients, not exactly COLORTERM, LANG, LC_*, NO_COLOR; PermitUserEnvironment is not no. Remove the sshd setting that widens it (`sudo sshd -T -C user=deploy,host=localhost,addr=127.0.0.1` shows the result) and reload sshd; install.sh refuses such a box, so this changed after install'],
+  ['sshd-deploy-env', "`sshd -T` failed (bad option), so deploy's effective settings could not be checked. `sudo sshd -t` names a config error; otherwise re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it"],
+  ['sysctl', 'Non-hardened: net.ipv4.tcp_syncookies=0 (expected 1); kernel.kptr_restrict=1 (expected 2)', '2 kernel security settings are not at their hardened values.'],
+  ['host-config', "2 setting(s) need correcting: 'backup.retention' in /opt/boxmunge/config/boxmunge.yml must be a whole number; 'logging.max_age' in /opt/boxmunge/config/boxmunge.yml must be a duration. A job that reads one of them refuses to run, as do the commands you run by hand; everything else carries on",
+    "2 settings in the box's config need correcting. Jobs that use them refuse to run until then; everything else carries on."],
+  ['host-config', 'webhooks[0] in /opt/boxmunge/config/boxmunge.yml is a legacy unsigned webhook. Set webhooks[0].secret using openssl rand -hex 32, then enable signature verification at the receiver (agent-help WEBHOOKS).'],
+  ['timers', 'Inactive: boxmunge-backup.timer, boxmunge-auto-update.timer', '2 scheduled tasks are not running, so their jobs do not happen.'],
+  ['timers', 'boxmunge-userns-commit.service failed; inspect: sudo journalctl -u boxmunge-userns-commit.service'],
+  ['timers', 'boxmunge-backup.timer has no next elapse (boxmunge-backup.service ActiveState=failed); run: systemctl restart boxmunge-backup.timer'],
+  ['ufw', 'Missing rules: SSH (2222/tcp), HTTP (80/tcp)', 'Missing rules: SSH (2222/tcp), HTTP (80/tcp).'],
+  ['audit-log', '/opt/boxmunge/logs/audit.log is missing, so every audited action is refused; recreate as root: boxmunge-server _audit-seal'],
+  ['audit-log', '/opt/boxmunge/logs/audit.log is not append-only; set it again as root: boxmunge-server _audit-seal', 'The audit log is not protected against tampering.'],
+  ['audit-log', 'not append-only: this host cannot set the attribute (Operation not supported), so deploy can rewrite the audit log on this host'],
+  ['audit-log', 'rotation in progress: the monthly rotation is switching to a new log for a moment; run `health` again'],
+  ['sshd-hardening', "/etc/ssh/sshd_config.d/00-boxmunge.conf differs from the copy this release ships: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it"],
+  ['sshd-hardening', "/etc/ssh/sshd_config.d/00-boxmunge.conf is missing: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it"],
+  ['upgrade-slot', '/opt/boxmunge/env-active points at /tmp/x, not env-a or env-b: the upgrade shim refuses to run until it is repaired'],
+  ['upgrade-slot', "/opt/boxmunge/upgrade-state/active-slot holds 'c', not a or b: every upgrade and check-probation refuses it; put it back as supervisor: echo a | sudo tee /opt/boxmunge/upgrade-state/active-slot"],
+  ['upgrade-slot', "/opt/boxmunge/upgrade-state/active-slot says 'b' but env-active points at env-a: every upgrade and check-probation refuses to guess which venv is live. env-active is root's and is the live slot; unless an upgrade is running, put it back as supervisor: echo a | sudo tee /opt/boxmunge/upgrade-state/active-slot"],
+  ['upgrade-probation', 'the probation of 0.13.4 expired 3 h ago and was not promoted. `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` shows why. To accept 0.13.4 now, `sudo rm /opt/boxmunge/upgrade-state/probation.json`, or run `backup <project>` from the deploy shell, which ends a probation the deploy user can read',
+    'The trial period of 0.13.4 ended 3 h ago without being confirmed.'],
+  ['upgrade-probation', "/opt/boxmunge/upgrade-state/probation.json has no usable expires_at (bad date), so check-probation cannot end the probation of 0.13.4; repair it as root, or `sudo rm /opt/boxmunge/upgrade-state/probation.json` to accept 0.13.4"],
+  ['platform-updates', PRERELEASE], ['crowdsec', CROWDSEC], ['alerts', ALERTS],
+];
+const LEAK = /`|\/|\bsudo\b|\bssh\b|supervisor|journalctl|systemctl|\b[\w-]+\.(?:service|timer|path)\b|\b[a-z]+\.[a-z][\w.]*\b|AcceptEnv|PermitUserEnvironment|ForceCommand|expires_at|says why|env-active/;
+for (const [name, detail, want] of REAL) {
+  const text = W.checkDetail(name, detail);
+  assert.ok(text, `${name}: empty for ${detail}`);
+  if (want) assert.equal(text, want, name);
+  for (const s of text.split(/(?<=[.!?])\s+/)) {
+    assert.doesNotMatch(s, /^[a-z]/, `${name}: lower-case sentence start in "${text}"`);
+    assert.ok(!(s.split(/\s+/).length <= 2 && s.endsWith('.')), `${name}: fragment "${s}" in "${text}"`);
+  }
+  if (name !== 'ufw') assert.doesNotMatch(text.replace(/\b\d+\.\d+\.\d+(?:-rc\.\d+)?\b/g, 'V'), LEAK, `${name}: "${text}"`);
+}
+// The fallback drops a kept head that is only an instruction, and a fragment becomes "" (callers say NEEDS_LOOK).
+assert.equal(W.checkDetail('x', 'the frobnicator is stale; run: sudo boxmunge-server frob'), 'The frobnicator is stale.');
+assert.equal(W.checkDetail('x', 'stale. run: sudo boxmunge-server frob'), '');
+assert.equal(W.needs(snapWith([{name: 'x', status: 'warn', detail: 'Run `sudo boxmunge-server fix`.'}]))[0].why, W.NEEDS_LOOK);
+
+// "To set up": setup gaps never count as needs; the verdict stays "All fine" and names how many.
+const fullVerdict = snap => H.verdict(W.needs(snap), H.checksState(snap), W.setup(snap).length);
+const UNSET = {name: 'alerts', status: 'warn', detail: ALERTS}, PRE = {name: 'platform-updates', status: 'warn', detail: PRERELEASE};
+const onlySetup = snapWith([{name: 'docker', status: 'ok'}, UNSET, PRE]);
+assert.equal(W.needs(onlySetup).length, 0);
+assert.equal(fullVerdict(onlySetup).text, 'All fine · 2 to set up'); assert.equal(fullVerdict(onlySetup).tone, 'ok');
+const gaps = W.setup(onlySetup);
+assert.deepEqual(Array.from(gaps, g => [g.check, g.section]), [['alerts', 'alerts'], ['platform-updates', null]]);
+assert.equal(gaps[0].why, "Alerts aren't set up yet: set them up in Settings.");
+assert.match(gaps[1].why, /^This box runs the test version 0\.13\.5-rc\.4, so it gets no automatic updates/);
+assert.equal(W.setup(snapWith([{name: 'offsite-backup', status: 'warn', detail: 'No off-site backup is set up: backups stay on this box only.'}]))[0].section, 'backups');
+// Any other off-site warning (e.g. a failing sync) is a need, never setup.
+assert.equal(W.setup(snapWith([{name: 'offsite-backup', status: 'warn', detail: 'off-site sync failing since 2026-12-19'}])).length, 0);
+for (const g of gaps) { assert.match(g.why, /^[A-Z].*\.$/); assert.doesNotMatch(g.why, /`|sudo|pushover\.|user_key/); }
+// Setup plus a real need: the need decides the verdict, the gaps are still listed apart.
+const mixed = snapWith([UNSET, {name: 'disk', status: 'error', detail: 'Disk 97% full.'}]);
+assert.equal(fullVerdict(mixed).text, '1 thing needs you'); assert.equal(W.needs(mixed).length, 1); assert.equal(W.setup(mixed).length, 1);
+// A wrong alert setting, another platform-updates warning, or a failing setup check is a need, never setup.
+for (const c of [{name: 'alerts', status: 'warn', detail: 'no alert can be sent until this is corrected: pushover: not a mapping'},
+  {name: 'platform-updates', status: 'warn', detail: 'auto-update is off'}, {name: 'alerts', status: 'error', detail: ALERTS},
+  {name: 'offsite-backup', status: 'fail', detail: 'no off-site backup'}]) {
+  const s = snapWith([c]);
+  assert.equal(W.setup(s).length, 0, c.detail); assert.equal(W.needs(s).length, 1, c.detail); assert.notEqual(fullVerdict(s).text.slice(0, 8), 'All fine');
+}
+// The checks chip agrees with "All fine": setup gaps count as passing, and the tip names them.
+const chip = H.checks(onlySetup.health);
+assert.equal(chip.text, '3 of 3'); assert.equal(chip.tone, 'ok');
+assert.equal(chip.tip, 'Every box check passes. To set up: Alerts, Platform updates.');
+const chipMixed = H.checks(mixed.health);
+assert.equal(chipMixed.text, '1 of 2'); assert.equal(chipMixed.tone, 'danger'); assert.match(chipMixed.tip, /^Disk space: .* To set up: Alerts\.$/);
+const chipWrong = H.checks({checks: [{name: 'alerts', status: 'warn', detail: 'no alert can be sent until this is corrected: x'}]});
+assert.equal(chipWrong.text, '0 of 1'); assert.equal(chipWrong.tone, 'warn');
+// Stale or pending checks never read as fine, setup gaps or not.
+assert.equal(fullVerdict({...onlySetup, stale: [{section: 'health', reason: 'Not refreshed.'}]}).text, 'Checks delayed');
+assert.equal(H.verdict([], {state: 'pending'}, 2).text, 'Checking…');
+// The checks chip's tooltip uses the same "needs a look" words when a detail has nothing plain left.
+assert.match(H.checks({checks: [{name: 'x', status: 'warn', detail: 'Run `sudo boxmunge-server fix`.'}]}).tip, /^X: Needs a look: the health report has the details\.$/);
 
 // Stopped projects: dash and flat line unless containers still run
 assert.equal(H.usage('paused', 0).show, false); assert.equal(H.usage('quarantined', null).show, false);

@@ -295,6 +295,7 @@
   }
   /** which: settings|screens; arg "access" with a project opens at that project's Access row, its Allow lines showing. */
   let pendingFocus = null;
+  const SECTION_ARGS = new Set(["alerts", "backups"]);
   function openModal(which = "settings", arg = null, project = null) {
     const focusRow = arg === "access" && project;
     if (focusRow) open.add(project);
@@ -303,6 +304,8 @@
       modal.querySelector("[data-close]").focus({preventScroll: true, focusVisible: false});
     } else if (focusRow) paint("access");
     if (which === "screens") modal.querySelector("#s-screens").scrollIntoView({block: "start"});
+    // #/settings/alerts and #/settings/backups (the home "to set up" list) open at that row.
+    if (which === "settings" && SECTION_ARGS.has(arg)) modal.querySelector(`#s-${arg}`).scrollIntoView({block: "start"});
     if (focusRow) { pendingFocus = project; focusGrant(); }
   }
   /** Scroll to and flash the project's Access row; waits for the catalog when it has not arrived yet. */

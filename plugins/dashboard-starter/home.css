@@ -16,6 +16,9 @@
 .needs{display:flex;flex-direction:column}
 .need{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--bm-s3);padding:var(--bm-s3) var(--bm-s4);
   transition:background var(--bm-dur-instant)}
+/* to set up: quieter than a need (no strong title, muted lead icon) */
+.setup .need b{font-weight:var(--bm-w-medium)}
+.setup .need .ic.lead{color:var(--bm-text-3)}
 a.need:hover{background:color-mix(in srgb,var(--bm-text) 4%,transparent)}
 .need .ic.lead{width:18px;height:18px;color:var(--c)}
 .need .txt{min-width:0}

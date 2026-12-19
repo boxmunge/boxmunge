@@ -2,6 +2,7 @@
 """metrics.get and the `metrics` messages of /v1/events?metrics=1."""
 import json
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -145,6 +146,20 @@ def test_the_fleet_stream_sends_metrics_only_when_asked(fixture_paths, sock_path
         assert response.status == 422
         connection.close()
     assert len(fast_metrics) == 1   # both streams and every poll shared one sampler
+
+
+def test_apid_keeps_the_sampler_running_without_a_viewer(fixture_paths, fast_metrics):
+    from boxmunge.api import apid
+    app = build_dev_app(fixture_paths.root, "dashboard")
+    apid._keep_metrics(app)
+    (sampler,) = fast_metrics.values()
+    deadline = time.monotonic() + 3
+    while len(sampler._samples) < 3 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    status, result = request(app, {})
+    assert status == 200, result
+    assert len(result['data']['samples']) >= 3   # the first read already has history
+    assert sampler.threads_started == 1
 
 
 def test_many_streams_share_one_sampling_thread(fixture_paths, sock_path, fast_metrics):

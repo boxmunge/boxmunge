@@ -43,6 +43,9 @@ class HostProbe(Protocol):
     def metrics(self, *, after: int | None, limit: int | None) -> dict[str, Any]:
         """Live metrics samples, shaped like metrics.get, from one shared sampler."""
 
+    def keep_metrics(self) -> None:
+        """Keep the shared sampler running for the process's life (apid)."""
+
     def traffic(self) -> dict[str, Any]:
         """Web traffic windows, shaped like traffic.get, from one shared watcher."""
 

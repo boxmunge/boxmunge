@@ -20,6 +20,10 @@ class FixtureHost:
         from boxmunge.host_metrics.live import fixture_sampler
         return fixture_sampler(self._paths).snapshot(after=after, limit=limit)
 
+    def keep_metrics(self) -> None:
+        from boxmunge.host_metrics.live import fixture_sampler
+        fixture_sampler(self._paths).keep_running()
+
     def traffic(self) -> dict[str, Any]:
         """Synthetic Caddy counters through the real watcher."""
         from boxmunge.traffic_shield.watcher import fixture_watcher

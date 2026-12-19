@@ -51,8 +51,9 @@ def live_sampler(paths: BoxPaths) -> Sampler:
     from boxmunge.log import log_error, log_warning
     warnings = DailyWarnings(lambda message: log_warning("metrics", message, paths))
 
-    def failed(message: str) -> None:
-        log_error("metrics", f"metrics sampler stopped: {message}", paths)
+    def failed(message: str, retry_in: float | None) -> None:
+        what = "stopped" if retry_in is None else f"failed; retrying in {retry_in:.0f} s"
+        log_error("metrics", f"metrics sampler {what}: {message}", paths)
     return shared(("live", str(paths.root)), lambda: Sampler(
         LiveSources(paths, warn=warnings.warn).read, on_failure=failed))
 

@@ -367,6 +367,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("appearance", _in("appearance", "check_appearance", paths)),
         ("host-config", _in("host_config", "check_host_config", paths)),
         ("backup-freshness", _in("backup_freshness", "check_backup_freshness", paths)),
+        ("offsite-backup", _in("offsite_backup", "check_offsite_backup", paths)),
         ("offsite-retention", _in("offsite_retention", "check_offsite_retention", paths)),
         ("retention-bounds", _in("retention_bounds", "check_retention_bounds", paths)),
         ("retention-holds", _in("retention_holds", "check_retention_holds", paths)),
@@ -436,7 +437,7 @@ def collect_root_checks(paths: BoxPaths) -> list[HealthCheck]:
 # network, log and file scans, host tools) is slow and runs about once a
 # minute, so a new check can never make that hot path expensive by default.
 FAST_CHECKS = frozenset({
-    "permissions", "age-key", "lifecycle", "self-test", "alerts", "appearance",
+    "permissions", "age-key", "lifecycle", "self-test", "alerts", "appearance", "offsite-backup",
     "autofix-queue", "dashboard-claim", "dashboard-version", "host-config",
     "upgrade-probation", "upgrade-slot", "ui-walls", "platform-updates",
     "cve-scan", "kev-watch", "cve-hardening",
