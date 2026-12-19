@@ -52,9 +52,9 @@ def project(name, data, *, show=()):
     if name == 'backups.list':
         return {'snapshots': [pick(row, ('kind', 'taken_at', 'size', 'status')) for row in data['snapshots'][:MAX_ROWS]]}
     if name == 'status.get':
-        return {'projects': [pick(row, ('status', 'last_check', 'deployed_at')) for row in data['projects'][:MAX_ROWS]]}
+        return {'projects': [pick(row, ('project', 'status', 'last_check', 'deployed_at')) for row in data['projects'][:MAX_ROWS]]}
     if name == 'health.get':
-        return {**pick(data, ('healthy', 'exit_code')), 'checks': [pick(row, ('status',)) for row in data['checks'][:MAX_ROWS]]}
+        return {**pick(data, ('healthy', 'exit_code')), 'checks': [pick(row, ('name', 'status')) for row in data['checks'][:MAX_ROWS]]}
     if name == 'app.data':
         value = json.loads(data['json'])
         fields = ([show] if show else []) if isinstance(show, str) else list(show)

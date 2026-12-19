@@ -38,8 +38,10 @@ def test_status_and_health_expose_no_freeform_detail():
                                               'quarantine': {'explanation': 'secret'}, 'supply_chain': {'trusted': 3, 'reason': 'secret'}}]})
     assert 'secret' not in json.dumps(result)
     assert result['projects'][0]['status'] == 'running'
-    assert wall_views.project('health.get', {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'custom secret path', 'status': 'error', 'detail': 'secret'}]}) == {
-        'healthy': False, 'exit_code': 1, 'checks': [{'status': 'error'}]}
+    assert result['projects'][0]['project'] == 'shop'
+    health = wall_views.project('health.get', {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'disk', 'status': 'error', 'detail': 'secret'}]})
+    assert health == {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'disk', 'status': 'error'}]}
+    assert 'detail' not in health['checks'][0]
 
 
 def test_app_data_only_selected_scalars_bounded_rows_and_notice():
