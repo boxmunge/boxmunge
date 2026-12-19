@@ -8,10 +8,9 @@ reject (native, or an xtables DROP/REJECT target from iptables-nft):
 
 - `ufw`: rules in UFW's chains (`ufw-*`, `ufw6-*`) of the `ip filter` and
   `ip6 filter` tables (UFW on Debian 13 is iptables-nft): the invalid
-  packets, the deny, limit and not-local rules, and UFW's default deny,
-  which UFW reaches through its `ufw-skip-to-policy-*` rules. Only a drop by
-  a base chain's own policy, outside UFW's chains, carries no counter and is
-  not counted.
+  packets and the deny, limit and not-local rules. UFW's default deny is
+  not a rule but the INPUT and FORWARD chains' own policy, whose counter
+  nft's JSON does not carry: firewall_drops.policy reads it.
 - `crowdsec`: the input and forward rules of the `ip crowdsec` and `ip6
   crowdsec6` tables (bootstrap/crowdsec-firewall.sh), which drop CrowdSec's
   bans. The bouncer itself is set-only and has no rule of its own.

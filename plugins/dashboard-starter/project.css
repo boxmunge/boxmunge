@@ -41,6 +41,17 @@
 .appdata>.appitem+.appitem,.appitem>.appsub,.appitem>.stats+.appkv{border-top:var(--bm-bw) solid var(--bm-surface-border)}
 .appkv{padding:var(--bm-s3) var(--bm-s4)}
 .tbl-x{overflow-x:auto}
+/* more than 15 rows: their own scroll box, about 15 rows tall, the header row stays put */
+.tbl-x.tall{max-height:min(calc(15 * 2.75em + 2.5em),70vh);overflow:auto;overscroll-behavior:contain}
+.tbl-x.tall thead th{position:sticky;top:0;z-index:1;background:var(--bm-surface-solid);box-shadow:inset 0 calc(-1 * var(--bm-bw)) 0 var(--bm-surface-border)}
+/* app-data cells by column kind: tokens, times and numbers never break mid-word; ids truncate; text wraps at words, two lines */
+/* columns past the right edge: that edge fades, so the table reads as scrollable */
+.tbl-x[data-more]{-webkit-mask-image:linear-gradient(to left,transparent,black 28px);mask-image:linear-gradient(to left,transparent,black 28px)}
+.tbl .cut{display:block;max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbl.wide{width:auto;min-width:min(100%,24rem);max-width:100%}
+.tbl.wide td{overflow-wrap:normal;word-break:normal}
+.tbl td.idc .id{display:block;max-width:20ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--bm-font-mono);font-size:.95em}
+.tbl .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;min-width:20ch;max-width:56ch}
 .vlist{list-style:none;margin:0;padding:0}
 .vlist li{padding:6px var(--bm-s4);border-top:var(--bm-bw) solid var(--bm-surface-border);overflow-wrap:anywhere}
 .subh+.vlist li:first-child{border-top:0}

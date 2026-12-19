@@ -1,12 +1,14 @@
 {
-  "id": "0.13.5-ui-enable-deploy-shell",
-  "scope": "box",
-  "when": "after",
-  "kind": "fact",
-  "title": "ui enable runs from the deploy shell; a first enable lets the dashboard see every project",
-  "change": "ui enable AUTH_HOST now works from the deploy shell without sudo, through one fixed sudo rule (bin/boxmunge-ui enable *) whose wrapper accepts exactly one auth host and optionally --all-projects. A first enable, or --all-projects, gives the dashboard view access to every project, including projects added later, through root's existing \"*\" consent entry (origin ui enable). View access includes each project's status, health and app data; only logs and security findings need separate grants. A rerun never puts back an entry you removed. A first enable opens a 24-hour claim window: if nobody signs in, the dashboard switches itself off (sign-in, sessions, enrollment, approvals and status screens are refused; settings, layouts, passkeys and grants are kept) and ui enable switches it on again. A box whose UI was enabled before this release counts as claimed and is never switched off.",
-  "verify": "To give a dashboard enabled before this release its view of every project, run ui enable AUTH_HOST --all-projects once from the deploy shell; it changes nothing else on a claimed box. Inspect the dashboard-claim health check. Downgrade: the older release ignores the claim record, so a switched-off dashboard serves again; its deploy shell cannot run ui enable.",
-  "files": [],
-  "superseded_by": null,
-  "refs": []
+ "id": "0.13.5-ui-enable-deploy-shell",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "ui enable runs from the deploy shell; a first enable lets the dashboard see every project",
+ "change": "ui enable AUTH_HOST [--all-projects] now works from the deploy shell without typing sudo, through one fixed sudo rule. A first enable, or --all-projects, lets the dashboard view every project, including projects added later: their status, health and app data. Logs and security findings still need separate grants. A box whose dashboard was enabled before this release does not get this by itself: run ui enable AUTH_HOST --all-projects once. A rerun never puts back access you removed. A first enable opens a 24-hour claim window: if nobody signs in with a passkey, the dashboard switches itself off (sign-in, sessions, enrollment, approvals and status screens are refused; settings, layouts, passkeys and grants are kept) and ui enable switches it on again. A box enabled before this release counts as claimed. If a window's deadline passes while the box is back on 0.13.4, upgrading again switches the dashboard off; ui enable brings it back.",
+ "verify": "On a box enabled before this release, run ui enable AUTH_HOST --all-projects once from the deploy shell; it changes nothing else on a claimed box. Inspect the dashboard-claim health check. Downgrade: 0.13.4 ignores the claim record, so a switched-off dashboard serves again. Its deploy shell cannot run ui enable, even if a rollback left the sudo rule.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#552"
+ ]
 }

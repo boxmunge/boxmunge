@@ -14,6 +14,53 @@ SOURCE_PARAMS = {
     'job.get': {'id'}, 'project.get': {'project'}, 'backups.list': {'project'},
     'app.data': {'project', 'name', 'arguments'}, 'appearance.get': set(), 'themes.list': set(),
 }
+# A status screen names what a check protects, never the product behind it. Every health check
+# is classified here (a guard test enforces it); anything unlisted shows as GENERIC_CHECK.
+GENERIC_CHECK = 'Platform check'
+CHECK_LABELS = {label: tuple(names.split()) for label, names in {
+    'Firewall': 'ufw crowdsec-firewall crowdsec-bouncer',
+    'Intrusion blocking': 'crowdsec crowdsec-online crowdsec-sshd',
+    'Login protection': 'fail2ban',
+    'File integrity': 'aide',
+    'SSH settings': 'sshd-hardening sshd-deploy-env',
+    'Audit log': 'audit-log auditd operational-log recent-errors',
+    'Certificates': 'certificates',
+    'Backups': 'backup-freshness backup-signing offsite-backup offsite-retention retention-bounds retention-holds age-key',
+    'Containers': 'docker docker-userns docker-patching system-container project-containers build-userns '
+                  'security-profiles container-updates',
+    'Web server': 'caddy cdn-trust reserved-hosts',
+    'Dashboard': 'gate ui-walls ui-sites dashboard-version dashboard-claim appearance plugin-runner plugin-scan '
+                 'plugin-storage plugin-access app-admin',
+    'Projects': 'lifecycle config-drift registry overlay-regen',
+    'Vulnerability scanning': 'cve-scan kev-watch cve-hardening autofix-queue',
+    'Updates': 'platform-updates upgrade-probation upgrade-slot auto-updates',
+    'Host settings': 'permissions host-config platform-files service-users build-account sysctl swap',
+    'Background jobs': 'jobs-runner timers',
+    'Alerts': 'alerts',
+    'Self-test': 'self-test',
+}.items()}
+LABEL_OF = {name: label for label, names in CHECK_LABELS.items() for name in names}
+# What a status screen says about a check that is not fine: fixed words keyed by check name, never the
+# check's own detail (that can hold paths, hosts and commands). Anything unlisted gets GENERIC_REASON.
+CHECK_REASONS = {
+    'alerts': 'Alerts cannot be sent yet.',
+}
+GENERIC_REASON = 'Needs attention.'
+# A warning that only says something is not set up yet is no fault, so a status screen leaves it out
+# (the owner's home lists it under "to set up"). Same rule as SETUP in the starter's strings.js.
+SETUP_CHECKS = {
+    'alerts': re.compile(r'Pushover is not configured'),
+    'offsite-backup': re.compile(r'No off-site backup is set up'),
+    'platform-updates': re.compile(r'this box runs the pre-release '),
+}
+
+
+def is_setup(row):
+    pattern = SETUP_CHECKS.get(row.get('name')) if isinstance(row.get('name'), str) else None
+    detail = row.get('detail') if isinstance(row.get('detail'), str) else ''
+    return pattern is not None and row.get('status') == 'warn' and pattern.match(detail) is not None
+STATUS_RANK = {'error': 0, 'warn': 1, 'ok': 2, 'skip': 3}
+FAILURE_WORDS = frozenset(('fail', 'failed', 'critical'))
 JOB_FIELDS = ('id', 'action', 'project', 'state', 'created_at', 'started_at', 'finished_at')
 
 
@@ -35,6 +82,31 @@ def job(data):
     return result
 
 
+def screen_checks(rows):
+    """One row per generic label, carrying the worst status of the checks that share it."""
+    merged = {}
+    for row in rows:
+        if is_setup(row):
+            continue
+        name = row.get('name')
+        label = LABEL_OF.get(name, GENERIC_CHECK) if isinstance(name, str) else GENERIC_CHECK
+        status = row.get('status')
+        # One rule with the dashboard's checkTone: failure words are errors; any other status not
+        # known to be fine (missing, unknown, new, not a string) needs attention, never passing.
+        if not isinstance(status, str):
+            status = 'warn'
+        elif status in FAILURE_WORDS:
+            status = 'error'
+        elif status not in STATUS_RANK:
+            status = 'warn'
+        if label not in merged or STATUS_RANK[status] < STATUS_RANK[merged[label]['status']]:
+            merged[label] = {'name': label, 'status': status}
+            if STATUS_RANK[status] < STATUS_RANK['ok']:
+                reason = CHECK_REASONS.get(name) if isinstance(name, str) else None
+                merged[label]['reason'] = reason or GENERIC_REASON
+    return list(merged.values())
+
+
 def project(name, data, *, show=()):
     if name not in SAFE_SOURCES:
         raise ValueError('This source is not shown on a status screen; sensitive reads need a passkey each time.')
@@ -52,9 +124,9 @@ def project(name, data, *, show=()):
     if name == 'backups.list':
         return {'snapshots': [pick(row, ('kind', 'taken_at', 'size', 'status')) for row in data['snapshots'][:MAX_ROWS]]}
     if name == 'status.get':
-        return {'projects': [pick(row, ('status', 'last_check', 'deployed_at')) for row in data['projects'][:MAX_ROWS]]}
+        return {'projects': [pick(row, ('project', 'status', 'last_check', 'deployed_at')) for row in data['projects'][:MAX_ROWS]]}
     if name == 'health.get':
-        return {**pick(data, ('healthy', 'exit_code')), 'checks': [pick(row, ('status',)) for row in data['checks'][:MAX_ROWS]]}
+        return {**pick(data, ('healthy', 'exit_code')), 'checks': screen_checks(data['checks'])[:MAX_ROWS]}
     if name == 'app.data':
         value = json.loads(data['json'])
         fields = ([show] if show else []) if isinstance(show, str) else list(show)

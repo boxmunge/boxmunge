@@ -52,7 +52,7 @@
     return `<a href="#/"${current ? "" : ' aria-current="page"'}>${ic("tiles")}<span class="grow">Box</span></a>` +
       (rows.length ? `<div class="nav-h">Projects</div>` : "") +
       rows.map(r => {
-        const s = BM.words.state(r.status), n = need.get(r.project);
+        const s = BM.store.projectState(r), n = need.get(r.project);
         return `<a href="${esc(BM.router.href(r.project))}"${current === r.project ? ' aria-current="page"' : ""}${tip(n ? n.title : s.tip, s.label)}>` +
           `<span class="dot c-${s.tone}"></span><span class="grow">${esc(r.project)}</span>` +
           (n ? `<span class="k c-${n.tone}">${ic(n.icon, "sm")}</span>` : "") + `</a>`;

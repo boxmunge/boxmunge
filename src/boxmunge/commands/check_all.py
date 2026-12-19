@@ -130,8 +130,6 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
 
 def _finish_tick(paths, read_only, worst, soak_bad):
     if not read_only and running_as_root():
-        if not _write_root_health(paths):
-            worst = max(worst, 1)
         _record_firewall_drops(paths)
         # After the projects: a slow image pull never delays their checks.
         _update_dashboard(paths)
@@ -141,6 +139,11 @@ def _finish_tick(paths, read_only, worst, soak_bad):
             worst = max(worst, 1)
         from boxmunge.userns.soak_ledger import finish_tick
         if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
+            worst = max(worst, 1)
+        # Last, so root's record shows this tick's outcome (a dashboard that
+        # just updated, a claim that just expired), not the one before. Every
+        # step above runs under _pre_pass and cannot stop it being written.
+        if not _write_root_health(paths):
             worst = max(worst, 1)
     return worst
 

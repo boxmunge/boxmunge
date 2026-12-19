@@ -50,6 +50,10 @@ class StubHost:
     def metrics(self, *, after: int | None, limit: int | None) -> dict[str, Any]:
         return self.metrics_sampler.snapshot(after=after, limit=limit)
 
+    def keep_metrics(self) -> None:
+        if self.metrics_sampler is not None:
+            self.metrics_sampler.keep_running()
+
     def traffic(self) -> dict[str, Any]:
         return self.watcher.traffic()
 

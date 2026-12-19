@@ -89,6 +89,9 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  const nested=out('table',[{name:'a',config:{port:8080,tls:true,hosts:['x','y']},tags:['p','q','r'],state:'failing',when:null}]);
  assert.doesNotMatch(nested.textContent,/[{}[\]"]/);assert.match(nested.textContent,/Port: 8080, Tls: Yes, Hosts: 2 items/);assert.match(nested.textContent,/3 items/);assert.match(nested.textContent,/Not responding/);
  assert.equal(nested.all().filter(n=>n.tagName==='PRE'||n.tagName==='DETAILS').length,0);
+ // More than 15 rows sit in their own scroll box (sticky header in style.css); 15 or fewer do not.
+ const rowsOf=n=>Array.from({length:n},(_,i)=>({name:'r'+i}));
+ assert.equal(out('table',rowsOf(15)).querySelector('.bm-tablewrap--tall'),null);assert.ok(out('table',rowsOf(16)).querySelector('.bm-tablewrap--tall'));
  const proj=out('table',{project:'shop',lifecycle:'deployed',health:{status:'failing',failure_reason:'Port 80 refused'},deploy:{current_ref:'v1.2',deployed_at:'2026-01-01T00:00:00Z'},staging:{active:false},quarantine:null},{source:{box:'project.get',project:'shop'}});
  assert.doesNotMatch(proj.textContent,/[{}"]|lifecycle|Lifecycle/);assert.match(proj.textContent,/Not responding/);assert.match(proj.textContent,/Port 80 refused/);assert.equal(proj.all().filter(n=>n.tagName==='PRE').length,0);
  const feed=out('feed',null,{},{events:[{project:'shop',stream_event:'app.shop.changed',payload:{orders:3,nested:{a:1}}},{project:'shop',payload:{message:'Order 7 paid'}}]});
@@ -100,7 +103,39 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  assert.equal(checks.all().filter(n=>n.className?.includes('bm-mono')).length,0,'status words are not monospace');
  const tiles=out('status-grid',{projects:[{project:'shop',status:'pre_registered',supply_chain:{untrusted:2}},{project:'billing',status:'quarantined',quarantine:{cve_id:'CVE-1',explanation:'A flaw.'}}]});
  assert.doesNotMatch(tiles.textContent,/pre_registered|quarantined|untrusted|CVE/);assert.match(tiles.textContent,/Not deployed yet/);assert.match(tiles.textContent,/2 unverified/);assert.match(tiles.textContent,/Offline/);
+ const fresh0=new Date(Date.now()-20000).toISOString(),old0=new Date(Date.now()-3600e3).toISOString();
+ const settling=out('status-grid',{projects:[{project:'live',status:'unknown',deployed_at:fresh0},{project:'idle',status:'unknown',deployed_at:old0}]});
+ const badges=settling.all().filter(n=>n.className==='bm-badge');
+ assert.deepEqual(badges.map(b=>b.textContent),['Checking…','Unknown']);assert.match(badges[0].title,/next health check/);assert.equal(badges[0].dataset.status,'info');
+ // A status screen whose clock is behind the box's: up to 60 s "in the future" still counts, further does not.
+ const ahead=s=>new Date(Date.now()+s*1000).toISOString();
+ const skewed=out('status-grid',{projects:[{project:'a',status:'unknown',deployed_at:ahead(30)},{project:'b',status:'unknown',deployed_at:ahead(90)},{project:'c',status:'unknown'}]});
+ assert.deepEqual(skewed.all().filter(n=>n.className==='bm-badge').map(b=>b.textContent),['Checking…','Unknown','Unknown']);
+ // The checks grid fails closed like the verdict: a missing or new status needs attention, never passes.
+ const odd=out('health-strip',{checks:[{name:'docker',status:'ok'},{name:'gate',status:'skip'},{name:'caddy'},{name:'disk',status:'mystery'}]});
+ assert.match(odd.textContent,/2 of 4 need attention/);
+ // A status screen's fixed reason shows in place of "No detail given." (VM gate: alerts read "Background jobs / No detail given").
+ const screen=out('health-strip',{checks:[{name:'Alerts',status:'warn',reason:'Alerts cannot be sent yet.'}]});
+ assert.deepEqual(screen.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent),['Alerts cannot be sent yet.']);
+ const unnamed=out('status-grid',{projects:[{status:'ok'}]});assert.doesNotMatch(unnamed.textContent,/undefined/);assert.equal(unnamed.all().filter(n=>String(n.title||'').includes('undefined')).length,0);assert.equal(unnamed.querySelector('button').title,undefined);
+ const titled=tiles.all().filter(n=>n.title);assert.ok(titled.some(n=>n.title==='Open shop'));assert.ok(titled.every(n=>!/undefined/.test(n.title)));
  for(const file of fs.readdirSync('plugins/dashboard-starter/panels'))assert.doesNotMatch(fs.readFileSync('plugins/dashboard-starter/panels/'+file,'utf8'),/JSON\.stringify\([^)]*null, ?2|"pre"|text-overflow|over SSH|boxmunge (job|backup|doctor)/,file);
  const ops=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/project-ops.json'));assert.equal(ops.panels.some(p=>p.type==='feed'),false,'the live events feed is gone from project operations');
- console.log('Starter layout renderer: 15 behavioral groups passed, panels print no JSON');
+ // The owner dashboard's plain words (strings.js) drop a detail that is all command or sudo; a passing check then
+ // shows no detail, never failure text ("Platform files: Passing" once read "Something went wrong.").
+ BM.fmt={humanise:human=>String(human)};vm.runInContext(fs.readFileSync('plugins/dashboard-starter/strings.js','utf8'),context);
+ const owner=out('health-strip',{checks:[{name:'platform-files',status:'ok',detail:"bin/, env-a, env-b and deploy's sudo rule are root's alone"},
+  {name:'crowdsec-sshd',status:'ok',detail:''},{name:'audit-log',status:'error',detail:'Run sudo boxmunge-server fix.'}]});
+ assert.doesNotMatch(owner.textContent,/Something went wrong|sudo/);
+ const details=owner.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent);
+ assert.deepEqual(details,['Needs a look: the health report has the details.'],'only the failing check says its detail is elsewhere');
+ const bare=out('health-strip',{checks:[{name:'disk',status:'warn',detail:''}]});
+ assert.deepEqual(bare.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent),['No detail given.']);
+ // A reason that exists is shown as whole sentences, never with its command cut out (VM gate, 0.13.5).
+ const gate=out('health-strip',{checks:[{name:'crowdsec',status:'warn',detail:'CrowdSec not active (last result: exit-code), so nothing detects attacks; `sudo journalctl -u crowdsec` says why'},
+  {name:'alerts',status:'warn',detail:'Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box can alert you'}]});
+ assert.deepEqual(gate.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent),
+  ['The shield is not running, so nothing detects attacks.',"Alerts aren't set up yet: set them up in Settings."]);
+ assert.equal(BM.panelWords.say('Run sudo boxmunge-server fix.'),'');assert.equal(BM.panelWords.reason('Run sudo boxmunge-server fix.'),'It failed.');
+ console.log('Starter layout renderer: 16 behavioral groups passed, panels print no JSON');
 })().catch(error=>{console.error(error);process.exitCode=1;});

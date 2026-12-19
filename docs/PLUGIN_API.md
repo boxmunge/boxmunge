@@ -56,6 +56,7 @@ Default platform reads need no project consent: `status.get`, `health.get`,
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
+Box settings, status screens and appearance are open to any plugin with role `ui`, not only the starter; view access to every project, self-update on platform upgrade and the claim window belong to the starter alone. See [How dashboards share the box](plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box).
 
 In an ordinary schema-3 project manifest, merge this block:
 
@@ -652,7 +653,8 @@ fixed `boxmunge-ui enable *` sudo rule), over supervisor SSH, or through
 boxmunge-cli's supervisor transport. A first enable (or `--all-projects`) writes
 root's `"*"` observe entry for the dashboard (origin `ui enable`) so it views
 every project, including later ones, app data included; a first enable also
-opens a 24-hour claim window that one passkey sign-in closes; see
+opens a 24-hour claim window that one passkey sign-in on any dashboard closes
+(the window covers every dashboard plugin on the box, not only the starter); see
 OPERATIONS.md, "Enable the optional UI". It checks DNS and any existing auth host
 before changing state, then probes anonymous registry access. A release installs
 `ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version
@@ -673,7 +675,10 @@ separately from a connection failure;
 either refusal changes nothing. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify.
 
-`ui setup --auth-host HOST` is the underlying host-key setup command. `ui enroll` creates a
+`ui setup --auth-host HOST` is the underlying host-key setup command. It creates the sign-in keys and host, not the gate; the
+gate is installed with the first plugin. For a box that only runs a custom dashboard, use
+`plugin install --auth-host HOST` and then `ui enroll`: no starter and no claim window.
+See [How dashboards share the box](plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box). `ui enroll` creates a
 short-lived enrollment link over SSH. `ui passkeys list` and `ui passkeys remove`
 are the operator's recovery tools. The gate exposes narrow enrollment, login and
 approval pages. It never gets passkey-store write access or a signing key.
@@ -785,12 +790,16 @@ whatever the number of dashboards, tabs and status screens. It runs only while s
 reads it or a fleet stream is open, and stops two minutes after the last. Jobs and project
 state are reloaded when their files change (checked every one to two seconds) and every 30
 seconds. Health runs in tiers: quick state checks every 5 seconds, Docker, network and
-log checks every 60 seconds and shortly after a job or project change, and root-only results
-come from root's five-minute health record, with its age in their detail. Each answer carries
+log checks every 60 seconds and shortly after a job or project change. The serving daemon
+never runs the root-only checks itself: their results always come from root's five-minute
+health record, with `tier` root, its time as `checked_at` and its age in their detail. While
+that record is missing or stale, those checks are left out and one `root-health-record`
+warning says why. Each answer carries
 `collected_at` (when it was last confirmed against the files it watches) and `stale`: null when current, otherwise the
 reason it may be out of date (a refresh that failed, or none for a while). Old data is never
 presented as current. Permissions apply per caller on every read, exactly as for a live read.
-`health.get` with `fresh: true` runs every check now and updates the shared copy.
+`health.get` with `fresh: true` runs every check now (the root-only ones still come from
+root's record) and updates the shared copy.
 
 `app.data` answers from a short-lived cache per plugin, project, endpoint, arguments and
 cursor: up to 10 seconds old, then served with `stale: "refreshing"` while one background
@@ -822,10 +831,10 @@ leaves it out. The data is box-wide: every registered project's row is included,
 and a project's row needs no consent from that project (as `status.get` rows).
 One sampler per box serves every caller: it reads the kernel's counters every
 2 seconds (`/proc`, `/sys` and each container's cgroup v2 files; never
-`docker stats`) and keeps 15 minutes of samples. It starts at the first read and
-stops 15 minutes after the last one, so a box nobody watches pays nothing. The
-first read after a quiet spell returns no samples; the first arrives within
-`interval_s`.
+`docker stats`) and keeps 15 minutes of samples. On a box it runs for as long
+as the host service does, watched or not, so the first read returns the last 15
+minutes (less only in the first 15 minutes after the service starts). Each tick
+is a few kernel-file reads per container, so running it unwatched costs little.
 
 The result has `interval_s` (2), `window_s` (900), `since` (when this run of the
 sampler started; older history does not exist), `cpus` and `samples`, oldest
@@ -853,7 +862,8 @@ counter goes backwards. A project with nothing running has `containers: 0` and
 `null` values with reason `no running containers`. When Docker cannot say which
 containers belong to which project, `projects` is empty and `unavailable` names
 `projects`. If the sampler itself fails, `metrics.get` answers `failed` for
-30 seconds and then starts a fresh run.
+30 seconds and then starts a fresh run, with an empty history. Each failure in
+a row doubles that wait, up to 10 minutes; a good reading resets it.
 
 Charts: read history once with `metrics.get`, then open
 `GET /v1/events?metrics=1`. That is the fleet stream with one extra `metrics`
@@ -929,15 +939,14 @@ Reasons: `CrowdSec not installed`, `source unreadable`, `source output too large
 
 **Firewall drops.** Reading nftables' counters needs a privilege the API worker
 does not have, so root's five-minute health tick reads them (`nft -j -t list
-ruleset`, at most 10 seconds) and keeps 24 hours of five-minute points in a
+ruleset`, `iptables-save -c` and `ip6tables-save -c`, each at most 10 seconds) and keeps 24 hours of five-minute points in a
 record of its own; the watcher reads that record with the other shield sources.
 `firewall` has `as_of` (when root last wrote the record; `null` when there is
 none), one object per source, and its own `unavailable`. The sources are `ufw`
-(rules in UFW's chains that drop or reject: invalid packets, deny and limit
-rules, and UFW's default deny, which it reaches through its `ufw-skip-to-policy`
-rules; only a drop by a base chain's policy outside UFW's chains carries no
-counter and is not counted) and `crowdsec` (the rules that drop CrowdSec's bans on the input
-and forward hooks). Each has:
+(UFW's rules that drop or reject: invalid packets, deny and limit rules; plus
+UFW's default deny, the `filter` tables' INPUT and FORWARD chain policy, counted
+while it is DROP) and `crowdsec` (the rules that drop CrowdSec's bans on the
+input and forward hooks). Each has:
 
 | Field | Meaning |
 |---|---|

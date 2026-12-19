@@ -95,6 +95,17 @@
     snap.status = d.status; snap.jobs = d.jobs; snap.health = healthPending ? snap.health : d.health;
     snap.stale = staleOf(d); snap.at = Date.now();
   }
+  /** A status row's state word: "Checking…" while a just-deployed or resumed project waits for its first health reading. */
+  function projectState(row) {
+    return BM.words.projectState(row, {jobs: snap.jobs?.jobs || []});
+  }
+  // "Checking…" ends on time even when no snapshot comes: look again every 30 s while any project shows it.
+  let settleTimer = 0;
+  function watchSettling() {
+    clearTimeout(settleTimer);
+    if ((snap.status?.projects || []).some(r => projectState(r).key === "checking"))
+      settleTimer = setTimeout(() => { watchSettling(); emit("snapshot", snap); }, 30000);
+  }
   let ui = null, uiPromise = null;
   function loadUi() { uiPromise ||= get("/api/ui").then(d => (ui = d)); return uiPromise; }
 
@@ -171,7 +182,7 @@
     es.addEventListener("snapshot", e => {
       if (source !== es) return;
       applySnapshot(data(e));
-      setState("live"); emit("snapshot", snap);
+      setState("live"); emit("snapshot", snap); watchSettling();
     });
     es.addEventListener("metrics", e => {
       if (source !== es) return;
@@ -211,7 +222,7 @@
   BM.store = {
     snap, metrics, connect, loadCatalog, loadUi, loadSession, backfill, staleOf,
     get catalog() { return catalog; }, get ui() { return ui; }, get session() { return session; }, get live() { return state; },
-    entry, tier, can,
+    entry, tier, can, projectState,
     /** Projects the owner sees: real ones, minus system and plugin projects unless asked for. */
     projects(includeSystem = false) {
       const rows = snap.status?.projects || [];

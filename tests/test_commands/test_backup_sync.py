@@ -59,8 +59,11 @@ class TestDumpOwnership:
 
 
 def _includes(cmd: list[str]) -> list[str]:
-    """rclone's --include patterns: every snapshot, and its signature with it."""
-    return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--include"]
+    """rclone's include rules: every snapshot, and its signature with it
+    (no --include, which rclone would order before every --filter)."""
+    assert "--include" not in cmd and "--exclude" not in cmd
+    return [cmd[i + 1][2:] for i, arg in enumerate(cmd)
+            if arg == "--filter" and cmd[i + 1].startswith("+ ")]
 
 
 class TestBackupSync:

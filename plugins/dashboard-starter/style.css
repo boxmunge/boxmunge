@@ -157,6 +157,9 @@ body.bm::after{content:"";position:absolute;inset:0;z-index:40;pointer-events:no
 
 /* ============ table ============ */
 .bm-tablewrap{overflow-x:auto;min-width:0}
+/* more than 15 rows: their own scroll box, about 15 rows tall, with the header row kept in view */
+.bm-tablewrap--tall{max-height:min(calc(15 * 2.6em + 2.4em),70vh);overflow:auto;overscroll-behavior:contain}
+.bm-tablewrap--tall thead th{position:sticky;top:0;z-index:1;background:var(--bm-surface-solid);box-shadow:inset 0 calc(-1 * var(--bm-bw)) 0 var(--bm-surface-border)}
 .bm-table{width:100%;border-collapse:collapse;font-size:var(--bm-size-2)}
 .bm-table th{text-align:left;font-size:var(--bm-size-1);font-weight:var(--bm-w-medium);letter-spacing:var(--bm-label-track);text-transform:var(--bm-label-case);
   color:var(--bm-text-3);padding:var(--bm-s2) var(--bm-s3);border-bottom:var(--bm-bw) solid var(--bm-surface-border);white-space:nowrap}

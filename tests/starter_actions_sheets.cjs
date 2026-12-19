@@ -257,6 +257,8 @@ const JOB = '01BX5ZZKBKACTAV9WEVGEMMVRZ';
     const f = h.A.failure('Backup command exited 1: pg_dump: connection refused', 'project.backup', 'failed');
     assert.ok(f.what && f.next); assert.match(f.raw, /pg_dump/); assert.doesNotMatch(f.what, /pg_dump/);
     assert.equal(h.A.failure('boom', 'project.deploy', 'stale_approval').next, 'The project changed after you approved. Start it again.');
+    for (const action of ['settings.set_offsite', 'settings.clear_alerts'])
+      assert.equal(h.A.failure('boom', action, 'stale_approval').next, 'Your box settings changed after you approved; check them and try again.');
     const words = h.BM.words.failure; h.BM.words.failure = undefined;
     assert.deepEqual({...h.A.failure('It broke. Run `sudo x`.', 'project.deploy')}, {what: 'It broke.', next: 'Check the project, then try again.', raw: 'It broke. Run `sudo x`.'});
     h.BM.words.failure = words;

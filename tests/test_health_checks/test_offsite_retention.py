@@ -41,8 +41,14 @@ def test_quiet_once_an_expiry_is_chosen(paths: BoxPaths, extra: str) -> None:
     assert _check(paths, REMOTE + extra).status == "ok"
 
 
-def test_quiet_without_a_remote(paths: BoxPaths) -> None:
-    assert _check(paths, "").status == "ok"
+def test_quiet_without_a_remote_even_after_a_no_offsite_migration(paths: BoxPaths) -> None:
+    """offsite-backup owns the missing remote; the migration's acknowledgement
+    stays in its journal and no longer adds a second warning here."""
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+    save_journal(paths, Journal(FORWARD, "committed", 1048576,
+                                items={"offsite-ack": "2026-12-01 by=root how=typed"}))
+    result = _check(paths, "")
+    assert (result.status, result.detail) == ("ok", "no off-site remote is set (offsite-backup reports it)")
 
 
 def test_never_an_error_when_the_config_is_unreadable(paths: BoxPaths) -> None:

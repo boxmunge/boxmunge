@@ -29,7 +29,10 @@ class HealthTiers:
             return first
 
     def run(self, tier: str, *, now: float, wall: str) -> None:
-        checks = self._host.health_pass(tier, log=self._log_once)
+        # apid's worker runs as root but sandboxed (few capabilities, no
+        # netlink), where the root-only checks would misreport: they always
+        # come from root's five-minute record instead (answer), whatever the uid.
+        checks = self._host.health_pass(tier, log=self._log_once, skip_root=True)
         results = {c["name"]: {**c, "tier": tier, "checked_at": wall} for c in checks}
         with self._lock:
             self._results[tier] = results
@@ -44,7 +47,8 @@ class HealthTiers:
         with self._lock:
             latest = {**self._results["fast"], **self._results["slow"]}
         merged = self._host.health_assemble(
-            [{"name": c["name"], "status": c["status"], "detail": c["detail"]} for c in latest.values()])
+            [{"name": c["name"], "status": c["status"], "detail": c["detail"]} for c in latest.values()],
+            merge_root=True)
         checks = []
         for check in merged:
             own = latest.get(check["name"])

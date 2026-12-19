@@ -18,10 +18,34 @@
     staged: ["Staged", "info", "up", "Built and tested, not deployed yet."],
     pre_registered: ["Not deployed yet", "stale", "stale", "Registered, waiting for its first deploy."],
     error: ["Unreadable", "warn", "warn", "boxmunge could not read this project's state."],
+    checking: ["Checking…", "info", "refresh", "Its state changed moments ago. The next health check runs within a few minutes."],
   };
   function state(status) {
     const s = STATES[status] || [humanise(status || "unknown"), "stale", "unknown", ""];
     return {key: status, label: s[0], tone: s[1], icon: s[2], tip: s[3]};
+  }
+  /* A project's health is read by the box's health timer (every 5 min), not by deploy, promote or resume,
+     so a project that just went live has no reading yet. For a while after such a change "unknown"
+     reads "Checking…"; after that it is "Unknown" again, so a timer that never runs still shows. */
+  const SETTLING_MS = 6 * 60e3, SKEW_MS = 60e3;
+  /** Whether a box time is within the settling window of `now`, allowing the browser's clock to be up to 60 s behind. */
+  function settling(v, now = Date.now()) {
+    const at = BM.fmt.time(v), age = now - at;
+    return Number.isFinite(at) && age >= -SKEW_MS && age < SETTLING_MS;
+  }
+  const SETTLED_BY = new Set(["project.deploy", "project.promote", "project.resume", "project.rollback", "project.restore"]);
+  const jobAt = j => BM.fmt.time(j.finished_at || j.started_at || j.created_at);
+  /** A status row's state word. Anchored on box times only (deployed_at and the newest deploy, promote, resume,
+      rollback or restore job of any outcome), so it does not flap; a later failed job ends "Checking…". */
+  function projectState(row, {jobs = [], now = Date.now()} = {}) {
+    const status = row?.status || "unknown";
+    if (status !== "unknown") return state(status);
+    let job = null;
+    for (const j of jobs) if (j.project === row?.project && SETTLED_BY.has(j.action) && (!job || jobAt(j) > jobAt(job))) job = j;
+    const deployedAt = BM.fmt.time(row?.deployed_at);
+    if (job?.state === "failed" && !(jobAt(job) < deployedAt)) return state(status);
+    const jobDone = job?.state === "succeeded" && settling(job.finished_at, now);
+    return settling(row?.deployed_at, now) || jobDone ? state("checking") : state(status);
   }
 
   /* Box checks: plain names. */
@@ -33,6 +57,10 @@
     backups: "Backups", "offsite-backup": "Off-site backup", disk: "Disk space", memory: "Memory", certs: "Certificates",
   };
   const check = name => CHECKS[name] || humanise(name);
+  /** One reading of a box check's status for every view: "ok" (passing or skipped), "danger" (failing) or
+      "warn". It fails closed: any status not known to be fine (missing, unknown, a new word) needs attention. */
+  const CHECK_TONE = {ok: "ok", skip: "ok", error: "danger", fail: "danger", failed: "danger", critical: "danger"};
+  const checkTone = status => CHECK_TONE[status] || "warn";
 
   /* Platform verbs. passkey: the gate asks for a passkey. input: an action sheet collects it first. */
   const ACTIONS = {
@@ -91,8 +119,9 @@
   }
 
   /* Server text: keep the plain sentence, drop SSH commands, code, paths and JSON. Two sentences at most. */
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g;
   function say(text, fallback = "Something went wrong.") {
-    let t = String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g, " ");
+    let t = String(text ?? "").replace(CONTROL, " ");
     t = t.replace(/`[^`]*`/g, "").replace(/\{[^{}]*\}/g, "").replace(/(?<!\w)\/(?:[\w.-]+\/)+[\w.-]*/g, "");
     const sentences = t.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean)
       .filter(s => !/\bsudo\b|\bssh\b|boxmunge-server|over SSH|deploy shell|\brun\s*[.:]?$/i.test(s));
@@ -128,18 +157,134 @@
   }
 
   /** A box check's detail in owner words: platform states become their labels ("quarantined: billing" -> "billing offline"). */
-  const STATE_WORD = new RegExp(`\\b(${Object.keys(STATES).filter(k => k !== "ok" && k !== "error").join("|")})\\b`, "g");
-  function checkDetail(name, detail) {
+  const STATE_WORD = new RegExp(`\\b(${Object.keys(STATES).filter(k => !["ok", "error", "checking"].includes(k)).join("|")})\\b`, "g");
+  /** The lifecycle check's detail ("failing: wiki; paused: blog (x)") as [[state, [names]]]; [] when not in that form. */
+  function lifecycleParts(detail) {
     const text = String(detail ?? "");
-    if (name === "lifecycle" && /^\s*[a-z_]+:/.test(text)) {
-      const parts = text.split(";").map(part => {
-        const m = /^\s*([a-z_]+):\s*(.*)$/.exec(part); if (!m) return "";
-        const names = m[2].replace(/\([^)]*\)/g, "").split(",").map(x => x.trim()).filter(Boolean);
-        return names.length ? `${names.join(", ")} ${state(m[1]).label.toLowerCase()}` : "";
-      }).filter(Boolean);
+    if (!/^\s*[a-z_]+:/.test(text)) return [];
+    return text.split(";").map(part => /^\s*([a-z_]+):\s*(.*)$/.exec(part)).filter(Boolean)
+      .map(m => [m[1], m[2].replace(/\([^)]*\)/g, "").split(",").map(x => x.trim()).filter(Boolean)]);
+  }
+  const lifecycleNames = detail => lifecycleParts(detail).flatMap(([, names]) => names);
+  /* Owner sentences for check details written for the CLI: check -> [[pattern on the detail, sentence]].
+     The first match wins; a detail that matches none (a passing one, a new wording) goes to plainClauses.
+     Patterns are anchored on the check's own wording, so a different fault never borrows a sentence. */
+  const count = (list, sep) => list.split(sep).filter(s => s.trim()).length;
+  const many = (n, one, more) => n === 1 ? one : more.replace("N", n);
+  const SSH_SETTINGS = "The box's SSH security settings";
+  const OWNER_CHECKS = {
+    alerts: [[/^Pushover is not configured/, () => "Alerts aren't set up yet: set them up in Settings."],
+      [/^no alert can be sent until this is corrected/, () => "Alerts can't be sent because a setting is wrong: check them in Settings."],
+      [/^Pushover configured/, () => "Alerts are set up."]],
+    "platform-updates": [[/^this box runs the pre-release (\S+?),/, m => `This box runs the test version ${m[1]}, so it gets no automatic updates, security fixes included, until it moves to a final release.`]],
+    crowdsec: [[/^CrowdSec not active/, () => "The shield is not running, so nothing detects attacks."],
+      [/^CrowdSec active, but systemd restarted it/, () => "The shield is running, but it failed and was restarted recently."]],
+    "crowdsec-online": [[/^crowdsec\.service failed \(/, () => "The shield is not running, so nothing detects attacks until it starts again."],
+      [/^crowdsec\.service crashed and is waiting/, () => "The shield crashed. It keeps restarting on its own and runs again once the cause is gone."],
+      [/^CrowdSec steps pending:/, () => "Some shield setup steps are still pending. The shield keeps running on the rules it already has, and the steps are retried later."],
+      [/^the record of CrowdSec's pending steps cannot be trusted/, () => "The shield's record of its pending setup steps cannot be read."]],
+    "cdn-trust": [[/^hosts behind a CDN .* has no 'cdn' block/, () => "Some sites are behind a CDN, but the shield sees the CDN's address instead of the visitor's, so one ban could shut out every visitor."],
+      [/'cdn' block is not in the Caddyfile yet/, () => "The CDN settings are saved but the web server does not use them yet."],
+      [/^CrowdSec is installed but its CDN allowlist is missing/, () => "The shield's list of CDN addresses is missing, so it could ban the CDN itself."],
+      [/^cannot (?:tell|read)/, () => "The box could not check how sites behind a CDN are handled."]],
+    "jobs-runner": [[/^\S+ is \S+ \(result [^)]*\), rate-limited/, () => "The job runner failed to start too often and was stopped, so queued jobs do not run until it starts again."],
+      [/^\S+ is \S+ \(result /, () => "The job runner is stopped, so queued jobs do not run until it starts again."],
+      [/^cannot tell whether/, () => "The box could not tell whether the job runner is running."],
+      [/^(?:queue record|job \S+ )/, (_, d) => {
+        const stuck = (d.match(/has been queued for/g) || []).length, bad = (d.match(/^queue record|; queue record/g) || []).length;
+        return [stuck && many(stuck, "A queued job has not started.", "N queued jobs have not started."), bad && many(bad, "A queued job's record cannot be read.", "N queued jobs' records cannot be read.")].filter(Boolean).join(" ");
+      }]],
+    timers: [[/^Inactive: (.*)$/, m => many(count(m[1], ","), "A scheduled task is not running, so its job does not happen.", "N scheduled tasks are not running, so their jobs do not happen.")],
+      [/userns-commit\.service failed/, () => "A setup step for container isolation failed."],
+      [/has no next elapse|cannot read/, (_, d) => many(count(d, /;\s+/), "A scheduled task is not set to run again.", "N scheduled tasks are not set to run again.")],
+      [/^All boxmunge timers active/, () => "Every scheduled task is active."]],
+    sysctl: [[/^Non-hardened: (.*)$/, m => many(count(m[1], ";"), "A kernel security setting is not at its hardened value.", "N kernel security settings are not at their hardened values.")],
+      [/^Kernel parameters hardened/, () => "Kernel security settings are hardened."]],
+    "host-config": [[/^(\d+) setting\(s\) need correcting/, m => `${many(+m[1], "A setting in the box's config needs", "N settings in the box's config need")} correcting. Jobs that use ${+m[1] === 1 ? "it" : "them"} refuse to run until then; everything else carries on.`],
+      [/legacy unsigned webhook/, (_, d) => many((d.match(/is a legacy unsigned webhook/g) || []).length, "A webhook has no signing secret yet.", "N webhooks have no signing secret yet.")],
+      [/^the host config cannot be loaded/, () => "The box's config cannot be read."],
+      [/^every setting in boxmunge\.yml is valid/, () => "Every setting in the box's config is valid."]],
+    "sshd-deploy-env": [[/^deploy accepts only /, () => "The deploy login takes no unsafe settings from clients and always runs the restricted shell."],
+      [/^`sshd -T` failed/, () => "The deploy login's SSH settings could not be checked."],
+      [/from clients, not exactly|PermitUserEnvironment|ForceCommand/, () => "The deploy login's SSH settings allow more than boxmunge permits; they were changed after install."]],
+    "sshd-hardening": [[/ is missing: /, () => `${SSH_SETTINGS} file is missing.`],
+      [/^cannot read /, () => `${SSH_SETTINGS} file cannot be read.`],
+      [/ differs from the copy this release ships/, () => `${SSH_SETTINGS} were changed from what this release ships.`],
+      [/ as shipped$/, () => `${SSH_SETTINGS} are as shipped.`]],
+    "audit-log": [[/^\S+ is missing, so every audited action is refused/, () => "The audit log is missing, so every audited action is refused."],
+      [/^not append-only: this host cannot set/, () => "The audit log is not protected against tampering on this host."],
+      [/^\S+ is not append-only/, () => "The audit log is not protected against tampering."],
+      [/had been left closed to deploy/, () => "The audit log's folder had been left locked by a step that stopped. The health check unlocked it again."],
+      [/may have been left closed/, () => "The audit log's folder may have been left locked by a step that stopped."],
+      [/^rotation in progress/, () => "The audit log is switching to a new month's file. This clears in a moment."],
+      [/^append-only$/, () => "The audit log is protected against tampering."]],
+    "upgrade-slot": [[/ points at .*, not env-a or env-b/, () => "The link to the live release is broken, so upgrades are refused until it is repaired."],
+      [/ holds '.*', not a or b| says '.*' but env-active points at/, () => "The record of which release is live is wrong, so upgrades are refused until it is fixed."],
+      [/^cannot read /, () => "The record of which release is live cannot be read."]],
+    "upgrade-probation": [[/^the probation of (\S+) expired (.+?) ago and was not promoted/, m => `The trial period of ${m[1]} ended ${m[2]} ago without being confirmed.`],
+      [/has no usable expires_at .* the probation of (\S+?);/, m => `The trial period record of ${m[1]} is damaged, so the trial cannot end on its own.`],
+      [/^cannot read the upgrade probation marker/, () => "The upgrade trial record cannot be read."]],
+  };
+  /* Where CLI detail turns into instructions: commands, code, paths, config keys, privileged steps.
+     Case-sensitive: "SSH (2222/tcp)" is a firewall rule's name, `ssh` a command. */
+  const COMMAND = /`|\{|\bsudo\b|\bssh\b|over SSH|boxmunge-server|deploy shell|as supervisor|supervisor user|journalctl|systemctl|(?<!\w)\/(?:[\w.-]+\/)+|\b[a-z]+\.[a-z]+_[a-z_]+\b|\s--[a-z]/;
+  /* A kept head that only says to do something ("run", "set it again as root") is no reason; it is dropped. */
+  const IMPERATIVE = /^(?:then\s+)?(?:run|start|stop|set|see|inspect|repair|remove|recreate|fix|put|check|reload|restart|use|try|edit)\b/i;
+  const sentences = t => t.split(/(?<=[.!?])\s+/).filter(Boolean);
+  /** A text an owner cannot read as whole sentences: a sentence starting in lower case or of two words or fewer. */
+  const fragment = t => sentences(t).some(s => /^[a-z]/.test(s) || s.split(/\s+/).length <= 2);
+  /** The whole clauses before the first instruction, joined with "; " as written (up to three). A clause that
+      leads into one with "X: `cmd`" or "X (`cmd`…" keeps X; any other clause holding one ends the text there,
+      so no sentence is left with its command cut out. "" when what is left is a fragment. */
+  function plainClauses(text) {
+    const kept = [];
+    for (const piece of text.split(/(;\s+|(?<=[.!?])\s+)/)) {
+      if (/^(;\s+|\s+)$/.test(piece)) { if (kept.length) kept.push(piece.startsWith(";") ? "; " : " "); continue; }
+      const m = COMMAND.exec(piece);
+      if (!m) { kept.push(piece); continue; }
+      const head = piece.slice(0, m.index), paren = head.lastIndexOf(" (");
+      const cut = Math.max(head.lastIndexOf(": "), paren > head.lastIndexOf(")") ? paren : -1);
+      const keep = cut > 0 ? head.slice(0, cut).trim() : "";
+      if (keep && !IMPERATIVE.test(keep)) kept.push(keep);
+      break;
+    }
+    const parts = [];
+    for (let i = 0, n = 0; i < kept.length && n < 3; i++) { if (i % 2 === 0) n++; parts.push(kept[i]); }
+    let t = parts.join("").replace(/\s+/g, " ").replace(/[\s;:,]+$/, "").trim();
+    if (!t) return "";
+    // A leading "name: …" (a project, a host) keeps its case; anything else starts a sentence.
+    if (!/^[\w.-]+:\s/.test(t)) t = t[0].toUpperCase() + t.slice(1);
+    t += /[.!?]$/.test(t) ? "" : ".";
+    return fragment(t.replace(/^[\w.-]+:\s/, "X ")) ? "" : t;
+  }
+  /** What a not-fine check says when its own detail has nothing plain left. */
+  const NEEDS_LOOK = "Needs a look: the health report has the details.";
+  /** One to three whole, plain clauses for a box check's detail; "" when nothing plain is left. */
+  function checkDetail(name, detail) {
+    const text = String(detail ?? "").replace(CONTROL, " ");
+    for (const [re, words] of OWNER_CHECKS[name] || []) { const m = re.exec(text); if (m) return words(m, text); }
+    if (name === "lifecycle") {
+      const parts = lifecycleParts(text).map(([key, names]) => names.length ? `${names.join(", ")} ${state(key).label.toLowerCase()}` : "").filter(Boolean);
       if (parts.length) return parts.join("; ") + ".";
     }
-    return say(text.replace(STATE_WORD, k => state(k).label.toLowerCase()).replace(/\(\s*\d+ blocked[^)]*\)/g, ""), "");
+    return plainClauses(text.replace(STATE_WORD, k => state(k).label.toLowerCase()).replace(/\s*\(\s*\d+ blocked[^)]*\)/g, ""));
+  }
+
+  /* Setup gaps: a box check whose warning only says something is not set up yet. They are listed apart
+     ("to set up") and never count as a need. Only a warning in the setup wording qualifies: a failure, a
+     wrong setting or any other warning from the same check stays a need. wall_views.SETUP_CHECKS matches. */
+  const SETUP = {
+    alerts: {re: /^Pushover is not configured/, section: "alerts", title: "Alerts"},
+    "offsite-backup": {re: /^No off-site backup is set up/, section: "backups", title: "Off-site backups", why: "Off-site backups aren't set up yet: set them up in Settings."},
+    "platform-updates": {re: /^this box runs the pre-release /, title: "Automatic updates"},
+  };
+  const isSetup = c => c?.status === "warn" && !!SETUP[c.name]?.re.test(String(c.detail ?? ""));
+  /** The box's setup gaps from the snapshot: [{check, title, why, section}]; section is the Settings row, when one covers it. */
+  function setup(snap) {
+    return (snap.health?.checks || []).filter(isSetup).map(c => {
+      const s = SETUP[c.name];
+      return {check: c.name, title: s.title, why: s.why || checkDetail(c.name, c.detail) || NEEDS_LOOK, section: s.section || null};
+    });
   }
 
   /* What needs the owner, per project, from the snapshot. Most urgent first. */
@@ -165,13 +310,25 @@
           why: at ? `${f.short} · ${BM.fmt.ago(at)}` : f.short, tip: `${f.what}. ${f.next}`, act: "project.backup"});
       }
     }
+    // Every box check that is not fine needs the owner: the verdict counts these, so it can never say
+    // "All fine" while the checks grid shows one failing. The projects check is left out only when every
+    // project it names is already listed above.
+    const listed = new Set(out.map(n => n.project));
     for (const c of snap.health?.checks || []) {
-      if (c.name === "dashboard-claim" && c.status === "warn") {
+      const tone = checkTone(c.status);
+      if (tone === "ok" || isSetup(c)) continue;
+      if (c.name === "lifecycle") { const named = lifecycleNames(c.detail); if (named.length && named.every(p => listed.has(p))) continue; }
+      if (c.name === "dashboard-claim" && tone === "warn") {
         const m = /switches off at (\d{4}-\d\d-\d\d \d\d:\d\d) UTC/.exec(c.detail || "");
         const at = m ? Date.parse(m[1].replace(" ", "T") + ":00Z") : NaN;
         out.push({project: null, tone: "warn", icon: "stale", title: Number.isFinite(at) ? `Dashboard switches off at ${BM.fmt.abs(at)}` : "Dashboard is switching off",
           why: "Unless you sign in with a passkey", tip: "One passkey sign-in keeps it on.", claim: true});
+        continue;
       }
+      const detail = checkDetail(c.name, c.detail);
+      out.push({project: null, check: c.name, tone, icon: tone === "danger" ? "fail" : "warn",
+        title: tone === "danger" ? `${check(c.name)} is failing` : `${check(c.name)} needs attention`,
+        why: detail || NEEDS_LOOK, tip: "Box checks run on their own; this clears once the check passes."});
     }
     const rank = {danger: 0, warn: 1};
     return out.sort((a, b) => (rank[a.tone] ?? 2) - (rank[b.tone] ?? 2));
@@ -188,5 +345,5 @@
     return {live: true, tip: ""};
   }
 
-  BM.words = {running, state, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkDetail, needs, humanise};
+  BM.words = {running, state, projectState, settling, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkTone, checkDetail, NEEDS_LOOK, needs, setup, isSetup, humanise};
 })();

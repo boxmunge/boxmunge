@@ -18,7 +18,7 @@
     if (data.staging?.active) rows.push(["Staged", data.staging.ref || "Yes", !!data.staging.ref]);
     body.append(kv(ctx, rows));
     const cause = data.health?.failure_reason || data.paused?.reason || data.quarantine?.explanation;
-    if (cause) body.append(ctx.protectedText("p", W.say(cause), "bm-reason"));
+    if (cause) body.append(ctx.protectedText("p", W.say(cause, "Open the logs for details."), "bm-reason"));
   }
   function security(body, data, ctx) {
     body.append(kv(ctx, [["Status", W.state(data.status || "unknown").label], ["Last scan", data.last_scan ? BM.when(data.last_scan) : "Never"]]));
@@ -64,6 +64,6 @@
       }
       tbody.append(tr);
     }
-    table.append(tbody); const wrap = ctx.node("div", undefined, "bm-tablewrap"); wrap.append(table); body.append(wrap);
+    table.append(tbody); const wrap = ctx.node("div", undefined, rows.length > 15 ? "bm-tablewrap bm-tablewrap--tall" : "bm-tablewrap"); wrap.append(table); body.append(wrap);
   }});
 })();
