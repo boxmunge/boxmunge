@@ -64,7 +64,11 @@ async function scenario({theme = 'graphite', days = 6, endAt = null, expired = f
     const s = await scenario({theme});
     assert.deepEqual(s.errors, []); assert.equal(s.get('wall').dataset.theme, theme);
     const grid = s.get('wall-grid'); assert.match(grid.textContent, /42/); assert.match(grid.textContent, /1 fields not shown/);
-    assert.match(grid.textContent, /passkey each time/); assert.match(grid.textContent, /high/);
+    assert.match(grid.textContent, /passkey each time/); assert.match(grid.textContent, /Run this from the dashboard/);
+    // Panels show words, never JSON, raw enums or check ids.
+    assert.doesNotMatch(grid.textContent, /[{}[\]"]|\bhealthy\b|\bsucceeded\b|project\.backup/);
+    assert.equal(grid.querySelectorAll('pre').length, 0);
+    assert.match(grid.textContent, /Running/); assert.match(grid.textContent, /Back up/i);
     for (const panel of grid.children) if (panel.dataset.panelId !== 'denied') assert.notEqual(panel.dataset.state, 'broken', panel.textContent);
     assert.doesNotMatch(grid.children.find(p => p.dataset.panelId === 'project').textContent, /Staging|Release/);
     assert.equal(grid.querySelectorAll('button,a,input,details,summary,select').length, 0);

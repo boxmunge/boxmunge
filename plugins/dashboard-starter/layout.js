@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 "use strict";
-window.BM = (() => {
+// Merges into the owner dashboard's BM (core.js, store.js) when present; a status screen has none.
+window.BM = Object.assign(window.BM || {}, (() => {
   const types = new Map();
   const panelStrings = Object.freeze({
     statField: "Choose a value field in Panel settings to show one number or text value from this source.",
@@ -22,6 +23,70 @@ window.BM = (() => {
     stale: age => `Stale · ${age}`, unknownAge: "Last update time is unknown",
     updated: (amount, unit) => `Updated ${amount} ${unit} ago`, justUpdated: "Updated just now"
   });
+  // Plain words for panel text: no enum, check id or JSON reaches the page. The owner dashboard's
+  // BM.words (strings.js) wins where it is loaded; status screens have no strings.js, so these
+  // small maps cover what panels show there.
+  const human = name => { const t = String(name ?? "").replace(/[_.-]+/g, " ").trim(); return t ? t[0].toUpperCase() + t.slice(1) : ""; };
+  const STATES = {ok: ["Running", "ok"], healthy: ["Running", "ok"], failing: ["Not responding", "danger"], failed: ["Failed", "danger"],
+    critical_stopped: ["Stopped", "danger"], quarantined: ["Offline", "danger"], paused: ["Paused", "stale"], pause_incomplete: ["Pausing", "warn"],
+    awaiting_deploy: ["Paused", "stale"], staged: ["Staged", "info"], pre_registered: ["Not deployed yet", "stale"], error: ["Unreadable", "warn"],
+    degraded: ["Degraded", "warn"], held: ["Held", "warn"], unknown: ["Unknown", "stale"], deployed: ["Deployed", "ok"]};
+  const JOBS = {queued: ["Waiting", "stale"], running: ["Running", "info"], succeeded: ["Done", "ok"], failed: ["Failed", "danger"], cancelled: ["Cancelled", "stale"]};
+  const CHECK_STATES = {ok: ["Passing", "ok"], warn: ["Warning", "warn"], warning: ["Warning", "warn"], error: ["Failing", "danger"],
+    fail: ["Failing", "danger"], failed: ["Failing", "danger"], critical: ["Failing", "danger"]};
+  const CHECKS = {docker: "Containers", caddy: "Web server", "system-container": "System service", permissions: "File permissions",
+    "age-key": "Backup key", "project-containers": "Project containers", lifecycle: "Projects", "config-drift": "Config matches",
+    "recent-errors": "Recent errors", ufw: "Firewall", crowdsec: "Shield", "auto-updates": "Security updates", timers: "Scheduled tasks",
+    "dashboard-claim": "Dashboard", "dashboard-version": "Dashboard version", alerts: "Alerts", backups: "Backups",
+    "offsite-backup": "Off-site backup", disk: "Disk space", memory: "Memory", certs: "Certificates"};
+  const VERBS = {deploy: "Deploy", rollback: "Roll back", backup: "Back up", restore: "Restore", pause: "Pause", resume: "Resume",
+    promote: "Make live", unstage: "Discard staged", rescan: "Vulnerability check on", stage: "Stage", action: "App action on"};
+  const BACKUPS = {signed: "Verified", adopted: "Verified", unsigned: "Unsigned"};
+  const READ_NAMES = {"status.get": "Projects", "health.get": "Host checks", "jobs.list": "Recent jobs", "project.get": "Project",
+    "backups.list": "Backups", "app.catalog": "App", "security.project": "Vulnerabilities"};
+  const ENUM_KEYS = new Set(["status", "state", "health", "lifecycle", "disposition", "posture"]);
+  const panelWords = {
+    human,
+    /** kind: "project" (default), "job" or "check". Returns {label, tone}. */
+    state(status, kind = "project") {
+      if (kind === "project" && window.BM?.words?.state) { const word = window.BM.words.state(status); return {label: word.label, tone: word.tone}; }
+      const map = kind === "job" ? JOBS : kind === "check" ? CHECK_STATES : STATES;
+      const [label, tone] = map[status] || STATES[status] || [human(status || "unknown"), "stale"];
+      return {label, tone};
+    },
+    check: name => window.BM?.words?.check ? window.BM.words.check(name) : CHECKS[name] || human(name),
+    read: name => READ_NAMES[name] || human(name),
+    say: text => window.BM?.words?.say ? window.BM.words.say(text) : String(text ?? ""),
+    job(job) {
+      if (window.BM?.words?.jobTitle) return window.BM.words.jobTitle(job);
+      const verb = String(job.action || "job").split(".").pop();
+      return `${VERBS[verb] || human(verb)} ${job.project || "box"}`;
+    },
+    reason(error) {
+      if (!error) return "";
+      const text = typeof error === "string" ? error : error.message || (error.code ? human(error.code) : "It failed.");
+      return panelWords.say(text);
+    },
+    /** One short phrase for any value: nested values become counts or a few key: value pairs. */
+    summary(value, nested = false) {
+      if (value === null || value === undefined || value === "") return "—";
+      if (typeof value === "boolean") return value ? "Yes" : "No";
+      if (Array.isArray(value)) return value.length === 1 ? "1 item" : `${value.length} items`;
+      if (typeof value === "object") {
+        const keys = Object.keys(value);
+        if (nested || !keys.length) return keys.length === 1 ? "1 field" : `${keys.length} fields`;
+        const shown = keys.slice(0, 3).map(key => `${human(key)}: ${panelWords.value(key, value[key], true)}`);
+        return shown.join(", ") + (keys.length > shown.length ? `, ${keys.length - shown.length} more` : "");
+      }
+      return String(when(value));
+    },
+    /** A cell value: status-like fields pass through the word map, everything else is summarised. */
+    value(key, value, nested = false) {
+      if (typeof value === "string" && BACKUPS[value] && key === "status") return BACKUPS[value];
+      if (typeof value === "string" && ENUM_KEYS.has(key)) return panelWords.state(value).label;
+      return panelWords.summary(value, nested);
+    }
+  };
   function freshnessText(panel) {
     if (!panel.dataset.updatedAt) return panelStrings.stale(panelStrings.unknownAge);
     const seconds = Math.max(0, Math.floor((Date.now() - Number(panel.dataset.updatedAt)) / 1000));
@@ -99,7 +164,7 @@ window.BM = (() => {
   async function api(path, options) {
     const response = await get(path, options);
     const value = await body(response);
-    if (!response.ok || !value.ok) throw Object.assign(new Error(value.error?.message || "Cannot read this panel. Refresh and inspect the plugin log over SSH."), {status: response.status, code: value.error?.code});
+    if (!response.ok || !value.ok) throw Object.assign(new Error(value.error?.message || "Cannot read this panel. Refresh to try again."), {status: response.status, code: value.error?.code});
     return value.data;
   }
   function isReadBacklog(error) {
@@ -125,7 +190,7 @@ window.BM = (() => {
   }
   async function backupReason(project, read = api) {
     const detail = await read("/api/project?" + new URLSearchParams({project}));
-    return detail.backup_available === false ? "This project's manifest sets backup: none" : null;
+    return detail.backup_available === false ? "Backups are switched off for this project." : null;
   }
   function register(type) {
     if (!type.name || !type.optionsSchema || !Array.isArray(type.sources) || typeof type.render !== "function" || types.has(type.name)) throw new Error("Invalid or duplicate panel module.");
@@ -147,14 +212,13 @@ window.BM = (() => {
   }
   // The manifest installs this starter as plugin "dashboard"; refusals name the exact root command.
   const plugin = "dashboard";
+  // The command itself is shown only by Settings > Access > Fix; panels name the place, not the command.
   function grant(project, level) {
-    return {title: `Needs ${level} on ${project}`,
-      line: `This plugin has no ${level} access to ${project}. Add this to ${project}'s manifest.yml and redeploy it:`,
-      command: `plugins: {allow: {${plugin}: ${level}}}`};
+    return {title: `No ${level === "manage" ? "change" : "action"} access to ${project}`,
+      line: "Grant it in Settings, under Access.", command: `plugins: {allow: {${plugin}: ${level}}}`};
   }
-  const sensitive = {"security.project": project => ({title: `CVE findings for ${project} need a passkey`,
-    line: `Findings are a sensitive read: it needs your separate grant, and each view needs a fresh passkey, which this starter cannot request yet. Read them over SSH from the deploy shell:`,
-    command: `security ${project}`})};
+  const sensitive = {"security.project": project => ({title: `Vulnerabilities for ${project} need a passkey`,
+    line: "They are not shown in layouts. Open the project to see them."})};
   function when(value) {
     if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT/.test(value)) return value;
     const time = new Date(value);
@@ -164,7 +228,7 @@ window.BM = (() => {
   function access(body, info) {
     const box = node("div", undefined, "bm-access"), head = node("p", undefined, "bm-access__title");
     head.append(icon("lock"), protectedText("span", info.title));
-    box.append(head, protectedText("p", info.line, "bm-small"), protectedText("pre", info.command, "bm-code"));
+    box.append(head, protectedText("p", info.line, "bm-small"));
     body.replaceChildren(box);
   }
   function empty(body, label, iconName = "info") {
@@ -242,8 +306,12 @@ window.BM = (() => {
   }
   function sourceLabel(spec) {
     const binding = spec.source || {};
-    if (spec.action) return typeof spec.action === "string" ? spec.action : `${spec.action.app} · ${spec.action.name}`;
-    return [binding.box || binding.data, binding.app || binding.project].filter(Boolean).join(" · ");
+    if (spec.action) {
+      if (typeof spec.action !== "string") return `${spec.action.app}: ${human(spec.action.name)}`;
+      return window.BM?.words?.action ? window.BM.words.action(spec.action).label : human(spec.action.split(".").pop());
+    }
+    const what = binding.box ? panelWords.read(binding.box) : binding.data ? human(binding.data) : "";
+    return [what, binding.app || binding.project].filter(Boolean).join(", ");
   }
   async function renderLayout(record, grid, context) {
     if (record.error || !record.document) {
@@ -269,7 +337,7 @@ window.BM = (() => {
       panel.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
       panel.style.gridRow = `${spec.at.y + 1} / span ${spec.at.h}`;
       const header = node("div", undefined, "bm-panel__head"); header.append(node("h3", spec.title, "bm-panel__title"));
-      const label = sourceLabel(scope(spec, context.project || "@scope")); if (label && spec.type !== "heading") header.append(protectedText("span", label, "bm-panel__src"));
+      const label = sourceLabel(scope(spec, context.project || "@scope")); if (label && label !== spec.title && spec.type !== "heading") header.append(protectedText("span", label, "bm-panel__src"));
       const freshness = protectedText("p", "", "bm-small bm-panel__freshness");
       freshness.setAttribute("role", "status"); freshness.hidden = true; header.append(freshness);
       const body = node("div", undefined, "bm-panel__body"); skeleton(body, spec.title); body.inert = !!context.editing && spec.type === "action"; panel.append(header, body); stage.append(panel);
@@ -359,5 +427,5 @@ window.BM = (() => {
     }
   }
   function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
-  return {panelStrings, isReadBacklog, readError, retryRead, clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
-})();
+  return {panelStrings, panelWords, isReadBacklog, readError, retryRead, clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
+})());

@@ -105,7 +105,7 @@
     try {
       if (!slot.valid) throw fixed("This panel has an invalid layout position. Ask the owner to repair the layout.");
       if (spec.type === "action") {
-        body.append(BM.protectedText("p", `${spec.title} · ${spec.risk || "Approval required"}`));
+        body.append(BM.protectedText("p", "Run this from the dashboard.", "bm-small"));
       } else {
         if (!allowed.has(spec.type)) throw fixed("This panel type is not shown on a status screen.");
         const value = await read("/api/wall/panel/" + spec.id);

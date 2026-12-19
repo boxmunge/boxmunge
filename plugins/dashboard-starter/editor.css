@@ -56,3 +56,26 @@
 .bm-grid[data-editing="true"] [data-kind="stat"] .bm-panel__body{overflow:visible;padding-block-end:var(--bm-s2)}
 .bm-editor-source-details > summary{cursor:pointer;color:var(--bm-text);font-size:var(--bm-size-2)}
 .bm-editor-source-details > summary:focus-visible{outline:2px solid var(--bm-focus);outline-offset:2px}
+
+/* ============ customise mode (customise.js): full screen over the shell, desktop only ============ */
+.cz{position:fixed;inset:0;z-index:45;display:flex;flex-direction:column;background:var(--bm-bg);color:var(--bm-text)}
+.cz[hidden]{display:none}
+html.cz-open body{overflow:hidden}
+.cz-bar{display:flex;align-items:center;gap:var(--bm-s3);min-height:48px;padding:var(--bm-s2) var(--bm-s5);
+  border-bottom:var(--bm-bw) solid var(--bm-surface-border);background:var(--bm-surface-solid)}
+.cz-bar .grow{flex:1}
+.cz-t{font-size:var(--bm-size-4);font-weight:var(--bm-w-medium)}
+.cz-pick .input{height:var(--bm-ctl-h);min-width:12rem}
+.cz-note{display:inline-flex;align-items:center;gap:var(--bm-s1);font-size:var(--bm-size-2)}
+.cz-body{flex:1;min-height:0;display:flex}
+.cz-canvas{flex:1;min-width:0;overflow:auto;padding:var(--bm-s4) var(--bm-s5)}
+.cz-side{width:300px;flex:none;overflow:auto;padding:var(--bm-s4);border-left:var(--bm-bw) solid var(--bm-surface-border);background:var(--bm-surface-solid)}
+/* The top bar's Done and Revert drive the editor; its own bar keeps status and errors only. */
+.cz #layout-editor .bm-editor-controls{display:none}
+.cz #layout-editor .bm-editbar{border:0;padding:0}
+.cz #layout-editor .bm-editbar:not(:has(:is([role="status"],.bm-error,.bm-btnrow):not(:empty):not([hidden]))){display:none}
+.cz #layout-editor .bm-tray{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;background:none;border:0;box-shadow:none;padding:0}
+.cz #layout-editor .bm-tray__item{width:auto;height:52px;font-size:var(--bm-size-1);border-radius:var(--bm-r-sm)}
+.cz #layout-editor .bm-editor-drawer{width:100%;max-width:none;animation:none}
+.cz #layout-editor .bm-h3{font-size:var(--bm-size-3)}
+.cz .bm-dialog[open]{position:fixed;z-index:60;margin:auto;inset:0;height:fit-content}
