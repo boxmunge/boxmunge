@@ -25,6 +25,7 @@ from typing import Any
 
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_tree import rename_nofollow
 
 FLUSH_EVERY = 300.0
 # About 50 bytes per project per bucket and 1008 buckets: 1 MiB for 20
@@ -45,7 +46,8 @@ class UsageStore:
 
     def version(self) -> Version | None:
         """What changes whenever the file is replaced or rewritten; None
-        when there is none. One lstat: cheap enough for every read."""
+        when there is none. One lstat, cheap enough for every read; it only
+        decides whether to read again, which read() does no-follow."""
         try:
             st = os.lstat(self.path)
         except FileNotFoundError:
@@ -99,7 +101,7 @@ class UsageStore:
     def _set_aside(self, problem: str) -> None:
         aside = self.path.with_name(f"{self.path.name}.corrupt-{int(self._wall())}-{os.urandom(4).hex()}")
         try:
-            os.rename(self.path, aside)
+            rename_nofollow(self.path, aside)   # beneath a descriptor of state/: no link followed
         except OSError as e:
             self._report(f"usage history: {problem}; moving it aside failed ({e}), "
                          f"so the next save replaces it; starting a fresh history")

@@ -4,8 +4,10 @@
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+from boxmunge.deploy_meta import build as release_meta, commit_info, owner
 from boxmunge.consent_snapshot_client import update as update_consent_snapshot
 from boxmunge.admin_startup import warn_unstable_admin
 from boxmunge.plugin_name_reuse import print_project_name_reuse_notices
@@ -335,6 +337,8 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
         print(f"ERROR: {project_name} is CVE-quarantined and the images of {actual_ref} "
               f"were not scanned; nothing was started.", file=sys.stderr)
         raise NotStarted(f"the images of {actual_ref} were not scanned")
+    started_at = time.monotonic()
+    info = commit_info(paths, project_name, actual_ref, component)
     first_deploy = "current_ref" not in read_state(paths.project_deploy_state(project_name))
     if first_deploy:
         print_project_name_reuse_notices(paths, project_name)
@@ -358,7 +362,8 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
     finally:
         if rc == 0 or not first_deploy:
             record_deploy_state(paths, project_name, actual_ref, snapshot_name, replaced_ref,
-                                digests=digests, component=component)
+                                digests=digests, component=component,
+                                meta=release_meta(component, rc, started_at, info))
             update_consent_snapshot(paths, "publish", project_name)
     if rc != 0:
         if clearance is not None:
@@ -529,7 +534,7 @@ def cmd_deploy(args: list[str]) -> None:
         from boxmunge.commands import install_abandon
         sys.exit(install_abandon.run_abandon(project, BoxPaths()))
     paths, reason = BoxPaths(), guard.override_reason("prod-deploy", parsed)
-    with (dns_pending(parsed.has(DNS_PENDING)),
+    with (owner(), dns_pending(parsed.has(DNS_PENDING)),
           prod_deploy_acceptance(paths, project, parsed.has(ACCEPT_FLAG)),
           guard.regression_override(paths, project, reason)):
         sys.exit(run_deploy(project, paths, ref=parsed.get("--ref"),

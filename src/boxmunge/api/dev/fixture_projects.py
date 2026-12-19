@@ -148,8 +148,14 @@ def _write_state(paths: BoxPaths, project: FixtureProject, project_id: str,
         "project_id": project_id, "current_ref": ref(name, deploys[0]),
         "deployed_at": iso(deploys[0]), "last_started_at": iso(deploys[0]),
         "pre_deploy_snapshot": "",
-        "history": [{"ref": ref(name, d), "deployed_at": iso(d), "snapshot": ""}
-                    for d in deploys[1:]],
+        # The newest release carries a meta record, the older ones are as before it existed.
+        "meta": {"by": "operator:ssh", "via": "deploy", "outcome": "deployed",
+                 "duration_s": 14, "change": None, "commit": None},
+        "history": [{"ref": ref(name, d), "deployed_at": iso(d), "snapshot": "",
+                     **({"meta": {"by": "timer:boxmunge-container-update", "via": "deploy",
+                                  "outcome": "failed", "duration_s": 95, "change": None,
+                                  "commit": None}} if i == 0 else {})}
+                    for i, d in enumerate(deploys[1:])],
     })
     ok = project.health == "ok"
     write_json(paths.project_health_state(name), {
