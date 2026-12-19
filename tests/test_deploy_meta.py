@@ -115,3 +115,13 @@ def test_mcp_deploy_is_attributed_to_the_agent() -> None:
     seen = []
     mcp_tools._as_agent(lambda: seen.append(deploy_meta._BY.get()) or 0)
     assert seen == ["agent:mcp(mcp-serve)"]
+
+
+def test_ids_match_the_api_principal_forms() -> None:
+    from boxmunge.api.principal import Principal, Tier
+    with deploy_meta.agent("x"):
+        assert deploy_meta._BY.get() == Principal.agent("x").id
+    with deploy_meta.automatic("boxmunge-auto-update"):
+        assert deploy_meta._BY.get() == Principal.timer("boxmunge-auto-update", Tier.OPERATE).id
+    with patch("boxmunge.deploy_meta.running_as_root", return_value=False), deploy_meta.owner():
+        assert deploy_meta._BY.get() == Principal.operator("ssh").id
