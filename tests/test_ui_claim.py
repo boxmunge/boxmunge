@@ -104,7 +104,9 @@ def wrapper(tmp_path):
     ["themes", "install", "/srv/t"], ["enable", "theme", "install", "/srv/t"],
 ])
 def test_the_wrapper_passes_nothing_but_enable_and_one_host(wrapper, args):
-    result = subprocess.run([str(wrapper), *args], capture_output=True, text=True)
+    # With a valid caller, so each theme form is refused for its own words.
+    result = subprocess.run([str(wrapper), *args], capture_output=True, text=True,
+                            env={"PATH": os.environ["PATH"], "SUDO_UID": "1000"})
     assert result.returncode == 64 and result.stdout == ""
     assert result.stderr.startswith("boxmunge-ui: ")
 
@@ -128,9 +130,24 @@ def test_the_wrapper_scrubs_the_environment_and_runs_only_ui_enable(wrapper, tmp
     env = dict(line.split("=", 1) for line in lines[2:] if "=" in line)
     for key in ("PWD", "SHLVL", "_"):
         env.pop(key, None)
-    assert env == {"LC_ALL": "C", "PYTHONSAFEPATH": "1", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    assert env == {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
                    "SUDO_USER": "deploy", "SUDO_UID": "1000"}
     assert "hidden input" not in result.stdout
+
+
+@pytest.mark.parametrize("uid", [None, "", "0", "00", "-1", "1000x", " 1000", "1e3", "1" * 11])
+def test_theme_install_refuses_without_a_numeric_non_root_caller(wrapper, tmp_path, uid):
+    """Fail closed: root's owner check needs SUDO_UID, so no caller, root or junk is refused."""
+    fake = tmp_path / "python"
+    fake.write_text("#!/bin/sh\necho ran\n")
+    fake.chmod(0o755)
+    local = tmp_path / "wrapper"
+    local.write_text(wrapper.read_text().replace("/opt/boxmunge/env-active/bin/python", str(fake)))
+    env = {"PATH": os.environ["PATH"], **({} if uid is None else {"SUDO_UID": uid})}
+    result = subprocess.run(["sh", str(local), "theme", "install", "/srv/t"], env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 64 and "ran" not in result.stdout
+    assert "SUDO_UID" in result.stderr
 
 
 @pytest.mark.parametrize("args, expected", [

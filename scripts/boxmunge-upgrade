@@ -513,6 +513,7 @@ remove_from_blocklist(BoxPaths(), os.environ['BM_VERSION'])
     interruptions "$version" 0
     pip_failures "$version" 0
     log "Cleared $version from blocklist"
+    bm_log info upgrade "Cleared $version from the blocklist (by $(printable "${SUDO_USER:-root}"))"
 }
 
 # run_detached <verb> [<args>...]: the run detach_from_caller (locks.sh)

@@ -46,6 +46,14 @@ theme)
     [ "$#" -eq 3 ] || usage
     case "$2" in
     install)
+        # Root reads the package only as files SUDO_UID owns: without a
+        # non-zero numeric SUDO_UID that check could not run, so refuse.
+        case "${SUDO_UID:-}" in ''|*[!0-9]*)
+            refuse 'theme install needs sudo'"'"'s caller (SUDO_UID, a non-zero number); nothing was changed' ;;
+        esac
+        if [ "${#SUDO_UID}" -gt 10 ] || [ "$SUDO_UID" -eq 0 ]; then
+            refuse 'theme install needs sudo'"'"'s caller (SUDO_UID, a non-zero number); nothing was changed'
+        fi
         case "$3" in /*) ;; *) refuse 'the theme package path must be absolute' ;; esac
         case "$3" in *[!A-Za-z0-9._/-]*)
             refuse 'the theme package path may contain only letters, digits, dots, underscores, hyphens and slashes' ;;
@@ -71,7 +79,7 @@ theme)
     usage ;;
 esac
 cd / || exit 70
-exec /usr/bin/env -i LC_ALL=C PYTHONSAFEPATH=1 PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+exec /usr/bin/env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     ${SUDO_UID:+"SUDO_UID=$SUDO_UID"} ${SUDO_USER:+"SUDO_USER=$SUDO_USER"} \
     /opt/boxmunge/env-active/bin/python -I -m boxmunge "$@" </dev/null
 WRAPPER

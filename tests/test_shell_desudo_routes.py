@@ -166,32 +166,57 @@ def test_the_wrapper_accepts_nothing_but_now(wrapper, args) -> None:
     assert result.stderr.startswith("boxmunge-docker-patch: ")
 
 
-def _local(wrapper, tmp_path, unit_rc: int, status_rc: int) -> Path:
+def _local(wrapper, tmp_path, unit_rc: int, status_rc: int, *, announce_rc: int = 0,
+           busy: str = "", busy_after_run: bool = False) -> Path:
+    """The wrapper with fake systemd-run, systemctl and python. `busy` names a
+    unit systemctl reports active; `busy_after_run` makes systemd-run mark
+    boxmunge-docker-patch-now active (as when it was already running)."""
     log = tmp_path / "log"
     run = tmp_path / "systemd-run"
-    run.write_text(f'#!/bin/sh\necho "systemd-run $*" >> {log}\nexit {unit_rc}\n')
+    mark = f'touch {tmp_path}/active-boxmunge-docker-patch-now.service\n' if busy_after_run else ""
+    run.write_text(f'#!/bin/sh\necho "systemd-run $*" >> {log}\n{mark}exit {unit_rc}\n')
+    ctl = tmp_path / "systemctl"
+    ctl.write_text(f'#!/bin/sh\n[ "$1 $2" = "is-active --quiet" ] || exit 9\n'
+                   f'[ -e "{tmp_path}/active-$3" ]\n')
+    if busy:
+        (tmp_path / f"active-{busy}").write_text("")
     py = tmp_path / "python"
-    py.write_text(f'#!/bin/sh\necho "python $*" >> {log}\nenv | sort >> {log}\nexit {status_rc}\n')
-    for f in (run, py):
+    py.write_text(f'#!/bin/sh\necho "python $*" >> {log}\nenv | sort >> {log}\n'
+                  f'[ "$2" = -c ] && exit {announce_rc}\nexit {status_rc}\n')
+    for f in (run, ctl, py):
         f.chmod(0o755)
     local = tmp_path / "wrapper"
     local.write_text(wrapper.read_text().replace("/usr/bin/systemd-run", str(run))
+                     .replace("/usr/bin/systemctl", str(ctl))
                      .replace("/opt/boxmunge/env-active/bin/python", str(py)))
     return local
 
 
-def test_the_wrapper_starts_a_unit_then_shows_the_state(wrapper, tmp_path) -> None:
+def _calls(tmp_path) -> list[str]:
+    return [line for line in (tmp_path / "log").read_text().splitlines()
+            if line.startswith(("systemd-run", "python"))]
+
+
+def test_the_wrapper_announces_then_starts_a_unit_then_shows_the_state(wrapper, tmp_path) -> None:
     assert stat.S_IMODE(wrapper.stat().st_mode) == 0o755
     local = _local(wrapper, tmp_path, 0, 0)
     result = subprocess.run(["sh", str(local), "now"], capture_output=True, text=True,
-                            env={"PATH": os.environ["PATH"], "PYTHONPATH": "/evil"})
+                            env={"PATH": os.environ["PATH"], "PYTHONPATH": "/evil", "SUDO_USER": "deploy"})
     assert result.returncode == 0
-    lines = (tmp_path / "log").read_text().splitlines()
-    assert lines[0] == ("systemd-run --quiet --wait --collect --unit=boxmunge-docker-patch-now "
+    calls = _calls(tmp_path)
+    assert calls[0].startswith("python -I -c ") and calls[0].endswith(" deploy")
+    assert calls[1] == ("systemd-run --quiet --wait --collect --unit=boxmunge-docker-patch-now "
                         "--property=Type=oneshot --property=TimeoutStartSec=2h "
                         "/opt/boxmunge/bin/boxmunge docker-patch --now")
-    assert lines[1] == "python -I -m boxmunge docker-patch --status"
-    assert not any(line.startswith("PYTHONPATH=") for line in lines)
+    assert calls[2] == "python -I -m boxmunge docker-patch --status"
+    log = (tmp_path / "log").read_text().splitlines()
+    assert not any(line.startswith(("PYTHONPATH=", "PYTHONSAFEPATH=")) for line in log)
+
+
+def test_the_announce_line_names_the_module(wrapper) -> None:
+    text = wrapper.read_text()
+    assert "from boxmunge.docker_patch_notice import announce; announce(sys.argv[1])" in text
+    assert text.index("docker_patch_notice") < text.index("systemd-run --quiet")
 
 
 @pytest.mark.parametrize("unit_rc,status_rc,expected", [(0, 0, 0), (1, 0, 1), (0, 2, 2), (4, 2, 4)])
@@ -201,6 +226,51 @@ def test_the_wrapper_exits_with_the_patch_runs_status(wrapper, tmp_path, unit_rc
     result = subprocess.run(["sh", str(local), "now"], capture_output=True, text=True,
                             env={"PATH": os.environ["PATH"]})
     assert result.returncode == expected
+
+
+@pytest.mark.parametrize("busy", ["boxmunge-docker-patch-now.service", "boxmunge-docker-patch.service"])
+def test_a_running_patch_is_said_and_nothing_starts(wrapper, tmp_path, busy) -> None:
+    local = _local(wrapper, tmp_path, 0, 0, busy=busy)
+    result = subprocess.run(["sh", str(local), "now"], capture_output=True, text=True,
+                            env={"PATH": os.environ["PATH"], "SUDO_USER": "deploy"})
+    assert result.returncode == 75 and "a patch is already running" in result.stderr
+    assert not (tmp_path / "log").exists()   # no notice, no unit
+
+
+def test_a_unit_started_meanwhile_is_said(wrapper, tmp_path) -> None:
+    local = _local(wrapper, tmp_path, 1, 0, busy_after_run=True)
+    result = subprocess.run(["sh", str(local), "now"], capture_output=True, text=True,
+                            env={"PATH": os.environ["PATH"], "SUDO_USER": "deploy"})
+    assert result.returncode == 75 and "a patch is already running" in result.stderr
+
+
+def test_no_record_no_patch(wrapper, tmp_path) -> None:
+    local = _local(wrapper, tmp_path, 0, 0, announce_rc=1)
+    result = subprocess.run(["sh", str(local), "now"], capture_output=True, text=True,
+                            env={"PATH": os.environ["PATH"], "SUDO_USER": "deploy"})
+    assert result.returncode == 1 and "nothing was started" in result.stderr
+    assert not any(c.startswith("systemd-run") for c in _calls(tmp_path))
+
+
+def test_announce_logs_the_caller_and_sends_the_notice(monkeypatch) -> None:
+    from boxmunge import docker_patch_notice as notice
+    logged, sent = [], []
+    monkeypatch.setattr(notice, "log_operation", lambda c, m, p, detail=None: logged.append((m, detail)))
+    monkeypatch.setattr(notice, "notify", lambda p, t, b, **kw: sent.append((t, b, kw)) or True)
+    notice.announce("deploy", paths=MagicMock())
+    assert logged == [("Docker patch --now started from the deploy shell by deploy",
+                       {"sudo_user": "deploy"})]
+    assert sent == [(notice.TITLE, "Docker patch started from the deploy shell; every container restarts.",
+                     {"component": "docker-patch", "priority": 0})]
+    with pytest.raises(ValueError):
+        notice.announce("deploy; rm", paths=MagicMock())
+
+
+def test_clear_blocklist_logs_sudo_user() -> None:
+    shim = (REPO / "scripts/boxmunge-upgrade").read_text()
+    body = shim[shim.index("cmd_clear_blocklist() {"):]
+    body = body[:body.index("\n}\n")]
+    assert 'bm_log info upgrade "Cleared $version from the blocklist (by $(printable "${SUDO_USER:-root}"))"' in body
 
 
 def test_install_and_upgrade_refresh_the_wrapper() -> None:

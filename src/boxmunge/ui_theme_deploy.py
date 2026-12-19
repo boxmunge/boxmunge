@@ -111,3 +111,52 @@ def stdin_package(stream=None):
         yield str(package)
     finally:
         shutil.rmtree(staging)
+
+
+# --- root's records of a change asked for through sudo (the deploy route) ---
+
+def caller_name():
+    """sudo's caller for root's records: SUDO_USER, else uid:SUDO_UID."""
+    return os.environ.get("SUDO_USER") or f"uid:{caller_uid()}"
+
+
+def log_change(paths, verb, identity):
+    """The operational log line for a theme change made through sudo."""
+    from boxmunge.log import log_operation
+    log_operation("ui", f"Theme {identity} {verb} from the deploy shell by {caller_name()}", paths,
+                  detail={"theme": identity, "sudo_user": os.environ.get("SUDO_USER"),
+                          "sudo_uid": caller_uid()})
+
+
+def selected(paths):
+    """The stored appearance selection, read under its lock."""
+    from boxmunge.api import appearance, root_state
+    with root_state.lock(root_state.path(paths, "appearance.lock")):
+        return appearance.stored(paths).get("theme")
+
+
+REPLACED_TITLE = "boxmunge: theme in use replaced"
+
+
+@contextmanager
+def replacing_selected(paths, identity):
+    """Around root's install of `identity` while it is the selected theme: an
+    accepted audit line first (no line, no install), a succeeded or failed
+    line after, and a priority-0 notice once it is replaced. Not refused."""
+    from boxmunge.api.audit import AuditLog, audit_record
+    from boxmunge.notify import notify
+    audit = AuditLog(paths.audit_log, create=False)
+    principal = f"uid:{caller_uid()}"
+    params = {"theme": identity, "selected": True, "sudo_user": os.environ.get("SUDO_USER"),
+              "sudo_uid": caller_uid()}
+    audit.append(audit_record(principal, "ui.theme.install", "accepted", params=params))
+    try:
+        yield
+    except BaseException as exc:
+        audit.append(audit_record(principal, "ui.theme.install", "failed", params=params,
+                                  message=str(exc)[:500]))
+        raise
+    audit.append(audit_record(principal, "ui.theme.install", "succeeded", params=params))
+    notify(paths, REPLACED_TITLE,
+           f"Theme {identity}, currently in use, was replaced from the deploy shell "
+           f"(by {caller_name()}).", component="ui", priority=0)

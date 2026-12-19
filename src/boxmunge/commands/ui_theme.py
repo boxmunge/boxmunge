@@ -2,7 +2,7 @@
 """SSH theme package commands. Root installs and removes directly; the deploy
 shell validates as itself, then runs root's fixed helper (ui_theme_deploy)."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import os
 import sys
 
@@ -31,7 +31,8 @@ def _root():
 
 def _install(paths, source, yes):
     root = _root()
-    package = validate_package(source, owner=ui_theme_deploy.caller_uid() if root else None)
+    caller = ui_theme_deploy.caller_uid() if root else None
+    package = validate_package(source, owner=caller)
     # Deploy with --yes leaves the warning to root's run of the same install.
     if root or not yes:
         print(WARNING)
@@ -40,8 +41,16 @@ def _install(paths, source, yes):
     if not root:
         ui_theme_deploy.install(paths, source)
         return
-    theme_store.install(paths, package)
-    print(f"Installed theme {package.metadata['id']} {package.metadata['version']}.")
+    identity = package.metadata['id']
+    if caller is None:   # root itself, not through sudo for another account
+        theme_store.install(paths, package)
+    else:
+        guard = (ui_theme_deploy.replacing_selected(paths, identity)
+                 if ui_theme_deploy.selected(paths) == identity else nullcontext())
+        with guard:
+            theme_store.install(paths, package)
+        ui_theme_deploy.log_change(paths, "installed", identity)
+    print(f"Installed theme {identity} {package.metadata['version']}.")
 
 
 def _install_command(paths, args):
@@ -92,6 +101,8 @@ def _remove(paths, identity):
             yield appearance.stored(paths).get("theme")
 
     theme_store.remove(paths, identity, selection_locked)
+    if ui_theme_deploy.caller_uid() is not None:
+        ui_theme_deploy.log_change(paths, "removed", identity)
     print(f"Removed theme {identity}.")
 
 
