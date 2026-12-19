@@ -895,11 +895,41 @@ the audit log over 24 hours. The result:
 | `bans` | `active` (bans in force), `new_24h` (bans issued), `alerts_24h` (attacks detected), `capped` (true when the day had 2000 alerts or more: the two 24 h counts are of the newest 2000) |
 | `scenarios_24h` | Up to 8 `{scenario, label, alerts}`, most alerts first; `label` is plain words, e.g. `crowdsecurity/ssh-bf` is "SSH password guessing". A scenario that is not `author/name` (a manual ban's free text) is `manual` ("Manual ban") or `other` ("Other") |
 | `passkey_failures` | `count_24h`, and `since`: the count is whole from then (later than 24 hours ago when the audit log was rotated or is longer than the watcher reads on start) |
+| `firewall` | Packets the firewall dropped, counts only (see below) |
 | `unavailable` | `{source, reason}` for `bans`, `alerts` or `passkeys`; that source's fields are `null` |
 
 Reasons: `CrowdSec not installed`, `source unreadable`, `source output too large`,
-`unexpected source format` and `first reading pending`. Firewall packet drops
-are not reported yet. If the watcher itself fails, both reads answer `failed`
+`unexpected source format` and `first reading pending`.
+
+**Firewall drops.** Reading nftables' counters needs a privilege the API worker
+does not have, so root's five-minute health tick reads them (`nft -j -t list
+ruleset`, at most 10 seconds) and keeps 24 hours of five-minute points in a
+record of its own; the watcher reads that record with the other shield sources.
+`firewall` has `as_of` (when root last wrote the record; `null` when there is
+none), one object per source, and its own `unavailable`. The sources are `ufw`
+(rules in UFW's chains that drop or reject: invalid packets, deny and limit
+rules; packets UFW's default policy drops carry no counter in nftables and are
+not counted) and `crowdsec` (the rules that drop CrowdSec's bans on the input
+and forward hooks). Each has:
+
+| Field | Meaning |
+|---|---|
+| `packets_5m`, `bytes_5m` | Dropped between root's last two readings, normally 5 minutes apart |
+| `interval_s` | The seconds between those two readings |
+| `per_min` | `packets_5m` per minute of `interval_s` |
+| `packets_24h`, `bytes_24h` | Dropped over the last 24 hours the record covers |
+| `covered_s` | Seconds of the last 24 hours the record covers (at most 86400) |
+
+A rule replaced (a reboot, `ufw reload`, a bouncer restart) starts its counter
+again; its drops are counted from zero, never as a negative. A source in
+`firewall.unavailable` has `null` values and `covered_s` 0. Its reasons:
+`UFW not active`, `CrowdSec firewall tables not loaded`, `no previous reading`
+(the first reading after the record or the source started), `source unreadable`
+(nft could not be read), `source output too large`, `unexpected source format`,
+`firewall counters not recorded yet` (no record: root's health timer has not run
+yet), `firewall record stale` (not written in 15 minutes), `firewall record not
+trusted` (not root's alone), `firewall record dated in the future` and
+`first reading pending`. If the watcher itself fails, both reads answer `failed`
 for 30 seconds and then start a fresh run. The preview adapters relay
 `/api/traffic` (`project`?) and `/api/shield`.
 
