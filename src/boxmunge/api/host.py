@@ -15,6 +15,20 @@ class LiveHost:
         from boxmunge.commands.health_cmd import collect_health
         return collect_health(self._paths).to_dict()
 
+    def health_pass(self, tier: str, *, log=lambda name: True) -> list[dict[str, Any]]:
+        """One tier of the health checks (health_cmd.FAST_CHECKS or the rest)."""
+        from boxmunge.commands.health_cmd import run_tier
+        return [{"name": c.name, "status": c.status, "detail": c.detail}
+                for c in run_tier(self._paths, tier, log=log)]
+
+    def health_assemble(self, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """*checks* in report order with root's record merged in (as
+        collect_health); root's entries carry `root_at`, its record time."""
+        from boxmunge.commands.health_cmd import HealthCheck, assemble
+        merged = assemble(self._paths, [HealthCheck(c["name"], c["status"], c["detail"]) for c in checks])
+        return [{"name": c.name, "status": c.status, "detail": c.detail,
+                 "root_at": None if at is None else at.isoformat()} for c, at in merged]
+
     def project_check(self, project: str) -> dict[str, Any]:
         from boxmunge.commands.check import collect_check
         return collect_check(project, self._paths)
