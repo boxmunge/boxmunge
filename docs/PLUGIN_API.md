@@ -675,8 +675,9 @@ separately from a connection failure;
 either refusal changes nothing. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify.
 
-`ui setup --auth-host HOST` is the underlying host-key setup command; it (or `plugin install --auth-host`) sets up the gate
-without the starter and opens no claim window, for a box that only runs a custom dashboard.
+`ui setup --auth-host HOST` is the underlying host-key setup command. It creates the sign-in keys and host, not the gate; the
+gate is installed with the first plugin. For a box that only runs a custom dashboard, use
+`plugin install --auth-host HOST` and then `ui enroll`: no starter and no claim window.
 See [How dashboards share the box](plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box). `ui enroll` creates a
 short-lived enrollment link over SSH. `ui passkeys list` and `ui passkeys remove`
 are the operator's recovery tools. The gate exposes narrow enrollment, login and

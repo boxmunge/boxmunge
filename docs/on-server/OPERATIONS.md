@@ -4990,8 +4990,11 @@ at enable and on each health tick, so deploy's health can lag a sign-in by up to
 five minutes. `ui teardown` removes both.
 
 **Only running a custom dashboard?** `ui enable` also installs the built-in
-dashboard. To set up just the gate, run `sudo boxmunge-server ui setup
---auth-host auth.example.com`, or install your plugin with `--auth-host`. See
+dashboard. Instead, install your plugin as root with `--auth-host`
+(`sudo boxmunge-server plugin install ... --auth-host auth.example.com`). The
+first plugin install creates the sign-in keys and host and installs the gate;
+then run `ui enroll` for a passkey. `ui setup --auth-host` alone only creates
+the keys and host. See
 [How dashboards share the box](../plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box).
 
 `auth.example.com` is the passkey authentication host. The starter's separate UI
