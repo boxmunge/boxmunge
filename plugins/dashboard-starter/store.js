@@ -119,10 +119,15 @@
     projects: new Map(),
   };
   function projectSeries(name) {
-    if (!metrics.projects.has(name)) metrics.projects.set(name, {cpu: series(), mem: series(), netIn: series(), netOut: series(), containers: null, unavailable: null});
+    const part = () => ({cpu: series(), mem: series(), netIn: series(), netOut: series(), containers: null, unavailable: null});
+    if (!metrics.projects.has(name)) metrics.projects.set(name, {...part(), staging: {...part(), containers: 0}});
     return metrics.projects.get(name);
   }
   const push = (arr, v) => { arr.push(v == null ? null : v); arr.shift(); };
+  /** One environment's figures into its series; a missing part (staging not up, project gone) pushes gaps. */
+  function pushPart(p, row) {
+    push(p.cpu, row?.cpu_pct); push(p.mem, row?.mem_bytes); push(p.netIn, row?.net_rx_bytes_per_s); push(p.netOut, row?.net_tx_bytes_per_s);
+  }
   function addSample(s) {
     if (metrics.seq != null && s.seq <= metrics.seq) return;
     metrics.seq = s.seq; metrics.lastAt = performance.now();
@@ -134,10 +139,11 @@
     const seen = new Set();
     for (const row of s.projects || []) {
       const p = projectSeries(row.project); seen.add(row.project);
-      push(p.cpu, row.cpu_pct); push(p.mem, row.mem_bytes); push(p.netIn, row.net_rx_bytes_per_s); push(p.netOut, row.net_tx_bytes_per_s);
-      p.containers = row.containers; p.unavailable = row.unavailable;
+      pushPart(p, row); p.containers = row.containers; p.unavailable = row.unavailable;
+      // Staging is its own part: null while its containers are not up.
+      pushPart(p.staging, row.staging); p.staging.containers = row.staging?.containers || 0; p.staging.unavailable = row.staging?.unavailable ?? null;
     }
-    for (const [name, p] of metrics.projects) if (!seen.has(name)) { push(p.cpu, null); push(p.mem, null); push(p.netIn, null); push(p.netOut, null); }
+    for (const [name, p] of metrics.projects) if (!seen.has(name)) { pushPart(p, null); pushPart(p.staging, null); p.staging.containers = 0; }
   }
   // The first read fills the history; live samples that land meanwhile wait here, then follow it.
   let held = null;

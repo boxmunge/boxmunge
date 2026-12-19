@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from boxmunge.domain_index import PRODUCTION, STAGING
 from boxmunge.host_metrics import MAPPING, NOT_MAPPED, UNREADABLE, Missing
 from boxmunge.host_metrics.cgroups import (
     ContainerMap, parse_cgroup_path, parse_cpu_stat, parse_inspect, parse_io_stat, parse_memory,
@@ -166,6 +167,8 @@ def test_container_map_reads_each_registered_projects_cgroups(box) -> None:
     containers = ContainerMap(lambda: {"shop", "blog"}, listing=listing, proc=proc, sys=sys, clock=lambda: 0.0,
                               warn=warned.append, spawn=SYNC)
     result = containers.read()
+    assert result[STAGING] == {}
+    result = result[PRODUCTION]
     assert set(result) == {"shop", "blog"}   # someone-elses is not registered; blog runs nothing
     assert result["blog"] == {}
     shop = result["shop"]
@@ -175,6 +178,22 @@ def test_container_map_reads_each_registered_projects_cgroups(box) -> None:
     assert shop["bbb222"]["net"] is None   # shares aaa111's network namespace
     containers.read()
     assert len(calls) == 1   # no Docker call per tick
+
+
+def test_a_staging_copy_maps_to_its_projects_staging_unless_registered_under_that_name(box) -> None:
+    proc, sys = box
+    for cid, pid in (("aaa111", 4242), ("bbb222", 4343), ("ccc333", 4444), ("ddd444", 4545)):
+        _container(proc, sys, cid, pid, cpu=1, mem=1)
+    listing = lambda: ([("aaa111", 4242, "bridge", "shop"), ("bbb222", 4343, "bridge", "shop-staging"),  # noqa: E731
+                        ("ccc333", 4444, "bridge", "old-staging"), ("ddd444", 4545, "bridge", "gone-staging")], [])
+    containers = ContainerMap(lambda: {"shop", "old", "old-staging"}, listing=listing, proc=proc, sys=sys,
+                              clock=lambda: 0.0, warn=lambda key, detail: None, spawn=SYNC)
+    result = containers.read()
+    assert set(result[PRODUCTION]["shop"]) == {"aaa111"} and set(result[STAGING]["shop"]) == {"bbb222"}
+    # A project registered as `old-staging` is its own project, never old's staging copy;
+    # an unregistered project's copy is nobody's.
+    assert set(result[PRODUCTION]["old-staging"]) == {"ccc333"} and result[PRODUCTION]["old"] == {}
+    assert set(result[STAGING]) == {"shop"}
 
 
 def test_a_stopped_container_triggers_a_bounded_remap(box) -> None:
@@ -191,7 +210,7 @@ def test_a_stopped_container_triggers_a_bounded_remap(box) -> None:
     import shutil
     shutil.rmtree(sys / "fs" / "cgroup" / "system.slice" / "docker-aaa111.scope")
     now[0] = 2.0
-    assert containers.read() == {"shop": {}}
+    assert containers.read() == {PRODUCTION: {"shop": {}}, STAGING: {}}
     now[0] = 4.0
     containers.read()
     assert calls == [0.0]   # not before MAP_RETRY
@@ -224,7 +243,7 @@ def test_an_unreadable_cgroup_file_is_missing_for_that_counter(box) -> None:
     (sys / "fs" / "cgroup" / "system.slice" / "docker-aaa111.scope" / "io.stat").unlink()
     containers = ContainerMap(lambda: {"shop"}, listing=lambda: ([("aaa111", 4242, "bridge", "shop")], []),
                               proc=proc, sys=sys, clock=lambda: 0.0, warn=lambda key, detail: None, spawn=SYNC)
-    counters = containers.read()["shop"]["aaa111"]
+    counters = containers.read()[PRODUCTION]["shop"]["aaa111"]
     assert isinstance(counters["io"], Missing) and "io.stat" in counters["io"].detail
     assert counters["cpu_usec"] == 1
 
@@ -254,7 +273,7 @@ def test_a_hung_docker_never_delays_a_reading(box) -> None:
     deadline = time.monotonic() + 5
     while containers.refreshes == 0 and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert set(containers.read()["shop"]) == {"aaa111"}
+    assert set(containers.read()[PRODUCTION]["shop"]) == {"aaa111"}
 
 
 def test_box_sources_reasons_carry_no_detail(box) -> None:

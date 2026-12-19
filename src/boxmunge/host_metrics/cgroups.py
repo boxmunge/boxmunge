@@ -2,7 +2,10 @@
 """Per-project counters from each running container's cgroup v2 directory.
 
 ContainerMap asks Docker which running containers belong to which registered
-project (one `docker ps` and one `docker inspect`, on their own thread, every
+project, and to which of its environments: compose project `<name>` is the
+production part, `<name>-staging` its staging copy, unless a project is
+registered under that very name (then it is that project's own production).
+One `docker ps` and one `docker inspect`, on their own thread, every
 MAP_MAX_AGE seconds or (at most every MAP_RETRY) when a mapped cgroup
 disappears; never per request, never `docker stats`).
 Each container's cgroup directory comes from /proc/<pid>/cgroup, so the
@@ -20,7 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from boxmunge.docker import COMPOSE_PROJECT_LABEL
+from boxmunge.docker import COMPOSE_PROJECT_LABEL, STAGING_SUFFIX
+from boxmunge.domain_index import PRODUCTION, STAGING
 from boxmunge.host_metrics import MAPPING, NOT_MAPPED, Missing
 from boxmunge.host_metrics.procfs import parse_net_dev, read_text, source
 
@@ -137,8 +141,21 @@ def _in_thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, name="metrics-container-map", daemon=True).start()
 
 
+Units = dict[str, dict[str, list[Container]]]   # environment -> project -> containers
+
+
+def _unit(compose: str, registered: set[str]) -> tuple[str, str] | None:
+    """(project, environment) of a compose project, or None if not ours."""
+    if compose in registered:
+        return compose, PRODUCTION
+    base = compose.removesuffix(STAGING_SUFFIX)
+    if base != compose and base in registered:
+        return base, STAGING
+    return None
+
+
 class ContainerMap:
-    """Registered project -> its running containers. The Docker refresh runs
+    """Registered project -> its running containers, per environment. The Docker refresh runs
     off the sampling thread (*spawn*), one at a time: a slow or hung Docker
     never delays a sample, which uses the last map meanwhile. Refreshed on
     age, or (at most every MAP_RETRY) when a container's cgroup disappears.
@@ -154,32 +171,35 @@ class ContainerMap:
         self._proc, self._cgroup_root = proc, sys / "fs" / "cgroup"
         self._clock, self._spawn = clock, spawn
         self._lock = threading.Lock()
-        self._map: dict[str, list[Container]] | Missing = Missing(MAPPING, "first mapping in progress")
+        self._map: Units | Missing = Missing(MAPPING, "first mapping in progress")
         self._due = self._refreshed_at = float("-inf")
         self._refreshing = False
         self.refreshes = 0
 
-    def _mapping(self) -> dict[str, list[Container]]:
-        mapping: dict[str, list[Container]] = {name: [] for name in sorted(self._projects())}
+    def _mapping(self) -> Units:
+        registered = set(self._projects())
+        mapping: Units = {PRODUCTION: {name: [] for name in sorted(registered)}, STAGING: {}}
         rows, bad = self._listing()
         if bad:
             self._warn("docker inspect", f"skipped unreadable lines: {bad[:3]!r}")
-        for cid, pid, mode, project in rows:
-            if project not in mapping or pid <= 0:
+        for cid, pid, mode, compose in rows:
+            unit = _unit(compose, registered)
+            if unit is None or pid <= 0:
                 continue
             try:
                 path = parse_cgroup_path(read_text(self._proc / str(pid) / "cgroup"))
             except FileNotFoundError:
                 continue  # it stopped between docker's answer and this read
             own = mode != "host" and not mode.startswith("container:")
-            mapping[project].append(Container(cid, self._cgroup_root / path, own))
+            project, env = unit
+            mapping[env].setdefault(project, []).append(Container(cid, self._cgroup_root / path, own))
         return mapping
 
     def _refresh(self, started: float) -> None:
         from boxmunge.docker_run import DockerError
         from boxmunge.state import StateError
         try:
-            result: dict[str, list[Container]] | Missing = self._mapping()
+            result: Units | Missing = self._mapping()
         except Exception as e:  # noqa: BLE001 - a dead refresh thread would freeze the map silently
             expected = isinstance(e, (DockerError, OSError, ValueError, StateError))
             self._warn("container map", f"Cannot map containers to projects: "
@@ -191,8 +211,10 @@ class ContainerMap:
             self._refreshed_at = started
             self._due = started + (MAP_RETRY if isinstance(result, Missing) else MAP_MAX_AGE)
 
-    def read(self) -> dict[str, dict[str, dict[str, Any]]] | Missing:
-        """{project: {container id: counters}} from the last map, or a Missing."""
+    def read(self) -> dict[str, dict[str, dict[str, dict[str, Any]]]] | Missing:
+        """{environment: {project: {container id: counters}}} from the last
+        map, or a Missing. Production lists every registered project (empty
+        when nothing runs); staging only the projects whose copy runs."""
         now = self._clock()
         with self._lock:
             start = now >= self._due and not self._refreshing
@@ -204,14 +226,16 @@ class ContainerMap:
                 current = self._map   # a synchronous spawn (tests) has finished
         if isinstance(current, Missing):
             return current
-        result: dict[str, dict[str, dict[str, Any]]] = {}
-        for project, containers in current.items():
-            result[project] = {}
-            for container in containers:
-                counters = container_counters(container, self._proc)
-                if counters is None:
-                    with self._lock:   # it stopped or restarted: remap soon
-                        self._due = min(self._due, self._refreshed_at + MAP_RETRY)
-                else:
-                    result[project][container.id] = counters
+        result: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
+        for env, projects in current.items():
+            result[env] = {}
+            for project, containers in projects.items():
+                found = result[env][project] = {}
+                for container in containers:
+                    counters = container_counters(container, self._proc)
+                    if counters is None:
+                        with self._lock:   # it stopped or restarted: remap soon
+                            self._due = min(self._due, self._refreshed_at + MAP_RETRY)
+                    else:
+                        found[container.id] = counters
         return result

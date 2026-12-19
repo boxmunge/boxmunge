@@ -18,6 +18,7 @@ from boxmunge.api.plugin_grants import PluginGrants
 from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp
+from boxmunge.domain_index import PRODUCTION, STAGING
 from boxmunge.host_metrics import live
 from boxmunge.host_metrics.sampler import Sampler
 from boxmunge.traffic_shield import watcher as traffic_watcher
@@ -29,7 +30,7 @@ from tests.api.unix_http import serving
 
 def reading(projects):
     return {"cpu": (100, 1000, 2), "memory": (8000, 6000), "network": (0, 0), "disk_io": (0, 0),
-            "disk_space": (40, 100), "projects": projects}
+            "disk_space": (40, 100), "projects": {PRODUCTION: projects, STAGING: {}}}
 
 
 def filled_sampler(projects=("blog", "shop")) -> Sampler:
@@ -242,15 +243,16 @@ def test_the_largest_answer_fits_the_host_api_response_cap(paths):
     from boxmunge.host_metrics import BACKWARDS, CPU_COUNT, NO_PREVIOUS, STARTED, UNREADABLE
 
     class Huge:
-        """450 samples of 2000 projects, every row at its largest."""
+        """450 samples of 2000 projects, every row at its largest, staging copies running."""
 
         def snapshot(self, *, after, limit):
             names = sorted(f"p{i:04d}-" + "x" * 57 for i in range(2000))
             reason = "; ".join((UNREADABLE, NO_PREVIOUS, BACKWARDS, STARTED, CPU_COUNT))
-            rows = [{"project": name, "containers": 999, "cpu_pct": 100.0, "mem_bytes": 2**53 - 1,
-                     "net_rx_bytes_per_s": 2**53 - 1, "net_tx_bytes_per_s": 2**53 - 1,
-                     "disk_read_bytes_per_s": 2**53 - 1, "disk_write_bytes_per_s": 2**53 - 1,
-                     "unavailable": reason} for name in names]
+            part = {"containers": 999, "cpu_pct": 100.0, "mem_bytes": 2**53 - 1,
+                    "net_rx_bytes_per_s": 2**53 - 1, "net_tx_bytes_per_s": 2**53 - 1,
+                    "disk_read_bytes_per_s": 2**53 - 1, "disk_write_bytes_per_s": 2**53 - 1,
+                    "unavailable": reason}
+            rows = [{"project": name, **part, "staging": part} for name in names]
             box = dict.fromkeys(("mem_used_bytes", "mem_total_bytes", "net_rx_bytes_per_s", "net_tx_bytes_per_s",
                                  "disk_read_bytes_per_s", "disk_write_bytes_per_s", "disk_used_bytes",
                                  "disk_total_bytes"), 2**53 - 1)
@@ -263,7 +265,7 @@ def test_the_largest_answer_fits_the_host_api_response_cap(paths):
 
     invoker = Invoker(build_registry(), paths, StubHost(metrics=Huge()), AuditLog(paths.audit_log, create=True))
     data = invoker.invoke('metrics.get', {'limit': 450}, Principal.operator('ssh')).data
-    assert len(data['samples']) == MAX_PROJECT_ROWS // 2000
+    assert len(data['samples']) == MAX_PROJECT_ROWS // 4000
     envelope = json.dumps({"ok": True, "data": {"status": 200, "response": {"ok": True, "data": data}}})
     # About 4.3 MB at the worst row size: well inside the 8 MiB cap.
     assert len(envelope.encode()) < MAX_RESPONSE * 0.6
@@ -280,3 +282,19 @@ def test_the_default_limit_is_five_minutes(installed):
     installed()._invoker._host.metrics_sampler = Recording()
     assert request(installed(), {})[0] == 200
     assert seen == [150]
+
+
+def test_the_fixture_box_runs_staging_beside_production_and_alone(fixture_paths):
+    from boxmunge.host_metrics.samples import build_sample
+    from boxmunge.traffic_shield.fixture import FixtureSources as Traffic
+    clock = [0.0]
+    sources = live.FixtureSources(fixture_paths, clock=lambda: clock[0])
+    first = {**sources.read(), "t": 0.0}
+    clock[0] = 2.0
+    rows = {r["project"]: r for r in build_sample(first, {**sources.read(), "t": 2.0}, 1, "x")["projects"]}
+    # wiki: production and staging both up; blog: paused, so only its staging runs.
+    assert rows["wiki"]["containers"] == 1 and rows["wiki"]["staging"]["containers"] == 1
+    assert rows["blog"]["containers"] == 0 and rows["blog"]["staging"]["mem_bytes"] > 0
+    assert rows["shop"]["staging"] is None
+    mapped = Traffic(fixture_paths).projects()
+    assert mapped[("blog", STAGING)] == ["staging.blog.example.test"] and ("shop", STAGING) not in mapped

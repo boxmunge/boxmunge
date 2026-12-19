@@ -43,6 +43,14 @@ a.prow:last-child{border-bottom-left-radius:inherit;border-bottom-right-radius:i
 .prow .name b{display:block;font-weight:var(--bm-w-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prow .name .ago{display:block;font-size:var(--bm-size-2);color:var(--bm-text-3);min-height:1.2em}
 .prow .chev{color:var(--bm-text-3)}
+.prow .state{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}
+.prow .state .only{font-size:var(--bm-size-1);color:var(--bm-text-3);white-space:nowrap}
+/* A project's staging line: under its row, quieter and tighter, no rule between them. */
+.prow.stg[hidden]{display:none}
+.rows>.prow.stg{border-top:0;min-height:0;padding-block:0 var(--bm-s3);margin-top:calc(-1 * var(--bm-s2))}
+.prow.stg .env{display:inline-block;padding-left:var(--bm-s3);border-left:2px solid var(--bm-surface-border);font-size:var(--bm-size-2);color:var(--bm-text-3)}
+.prow.stg .st{font-size:var(--bm-size-1);font-weight:var(--bm-w-regular)}
+.prow.stg .spark canvas{height:16px}
 
 /* activity */
 .sec-h a.see{display:inline-flex;align-items:center;gap:2px}
@@ -80,7 +88,7 @@ a.prow:last-child{border-bottom-left-radius:inherit;border-bottom-right-radius:i
   .prow.head{display:none}
   .prow>.dot{grid-area:d} .prow>.name{grid-area:n} .prow>.state{grid-area:s} .prow>.cpu{grid-area:c} .prow>.mem{grid-area:m} .prow>.chev{display:none}
   .prow .spark .v{width:auto}
-  .prow>.state{justify-self:end}
+  .prow>.state{justify-self:end;align-items:flex-end}
   .prow>.mem{min-width:120px}
   .tstat{padding-inline:var(--bm-s3)}
 }

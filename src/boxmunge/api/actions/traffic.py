@@ -12,7 +12,7 @@ from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
-from boxmunge.api.schema import BOOLEAN, INTEGER, NULLABLE_INTEGER, STRING, arr, enum, obj
+from boxmunge.api.schema import BOOLEAN, INTEGER, NULLABLE_INTEGER, STRING, arr, enum, nullable, obj
 from boxmunge.api.timefmt import NULLABLE_TIMESTAMP, TIMESTAMP
 from boxmunge.host_metrics.sampler import SamplerFailed
 
@@ -28,7 +28,9 @@ POINT = obj({"at": TIMESTAMP, "covered_s": INTEGER, "box": obj(POINT_FIELDS),
              "projects": arr(obj({"project": STRING, **POINT_FIELDS}))})
 WINDOW = obj({
     "window": enum("15m", "24h"), "seconds": INTEGER, "box": obj(SUMMARY_FIELDS),
-    "projects": arr(obj({"project": STRING, **SUMMARY_FIELDS})), "series": arr(POINT),
+    # A project's production hosts; its staging site's under staging (null while none is up).
+    "projects": arr(obj({"project": STRING, **SUMMARY_FIELDS, "staging": nullable(obj(SUMMARY_FIELDS))})),
+    "series": arr(POINT),
 })
 UNAVAILABLE = arr(obj({"source": STRING, "reason": STRING}))
 TRAFFIC = obj({"step_s": INTEGER, "since": NULLABLE_TIMESTAMP, "windows": arr(WINDOW),

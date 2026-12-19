@@ -2,8 +2,11 @@
 """usage.get: each project's share of the box's CPU time and web traffic over
 24 h, 7 d or 30 d, from the API worker's persisted usage history
 (boxmunge.host_metrics.usage_history). Totals, not rates: a pie of shares
-divides each row by the section's sum. Only registered projects are listed;
-any other recorded project (deleted, say) counts in the section's other."""
+divides each row by the section's sum. One row per project environment
+(`env` production or staging) that has figures; staging is part of its
+project, so whoever may see a project sees both. Only registered projects
+are listed; any other recorded project (deleted, say) counts in the
+section's other."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -15,16 +18,17 @@ from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import INTEGER, NULLABLE_INTEGER, STRING, arr, enum, obj
 from boxmunge.api.timefmt import TIMESTAMP
+from boxmunge.domain_index import ENVIRONMENTS
 from boxmunge.host_metrics.usage_history import WINDOWS
 
 NUMBER: dict[str, Any] = {"type": "number", "minimum": 0}
 COUNT: dict[str, Any] = {"type": "integer", "minimum": 0}
 CPU = obj({
-    "projects": arr(obj({"project": STRING, "cpu_seconds": NUMBER})),
+    "projects": arr(obj({"project": STRING, "env": enum(*ENVIRONMENTS), "cpu_seconds": NUMBER})),
     "other_seconds": NUMBER, "total_busy_seconds": NUMBER, "cpus": NULLABLE_INTEGER, "covered_s": INTEGER,
 })
 TRAFFIC = obj({
-    "projects": arr(obj({"project": STRING, "requests": COUNT, "bytes_out": COUNT})),
+    "projects": arr(obj({"project": STRING, "env": enum(*ENVIRONMENTS), "requests": COUNT, "bytes_out": COUNT})),
     "other_requests": COUNT, "other_bytes_out": COUNT, "covered_s": INTEGER,
 })
 USAGE = obj({"window": enum(*WINDOWS), "since": TIMESTAMP, "covered_s": INTEGER, "cpu": CPU, "traffic": TRAFFIC})
@@ -66,7 +70,8 @@ ACTIONS = (
     Action(
         name="usage.get", tier=Tier.OBSERVE,
         summary="Each project's CPU seconds and web requests and bytes out over 24 h, 7 d or 30 d, "
-                "with the rest of the box's, for share-of-box charts (persisted across restarts).",
+                "per environment (production, staging), with the rest of the box's, for "
+                "share-of-box charts (persisted across restarts).",
         params=obj({"window": {**enum(*WINDOWS), "description": "24h, 7d or 30d."}}),
         result=USAGE, handler=_usage_get,
     ),

@@ -106,7 +106,8 @@ def _plugin_project(paths: BoxPaths, name: str) -> bool:
         return False
 
 
-def _project_domains(paths: BoxPaths, name: str) -> ProjectDomains:
+def project_domains(paths: BoxPaths, name: str) -> ProjectDomains:
+    """One project's entry, as collect() lists it."""
     if classify(name, paths) is Inventory.DAMAGED:
         return ProjectDomains(name, DAMAGED, damaged_detail(name), ())
     try:
@@ -128,7 +129,7 @@ def _project_domains(paths: BoxPaths, name: str) -> ProjectDomains:
 
 def collect(paths: BoxPaths) -> list[ProjectDomains]:
     """Every deployed or damaged project with the domains it serves, by name."""
-    return [_project_domains(paths, name) for name in project_dir_names(paths)]
+    return [project_domains(paths, name) for name in project_dir_names(paths)]
 
 
 def project_entry(index: list[ProjectDomains], project: str) -> ProjectDomains | None:

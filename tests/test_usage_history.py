@@ -16,7 +16,8 @@ from boxmunge.host_metrics.usage_feed import (
 from boxmunge.host_metrics.usage_history import UsageHistory
 from boxmunge.host_metrics.usage_store import MAX_BYTES, UsageStore
 from boxmunge.traffic_shield.caddy_metrics import OTHER_HOST
-from tests.test_host_metrics_sampler import counters, reading
+from boxmunge.domain_index import PRODUCTION, STAGING
+from tests.test_host_metrics_sampler import counters, reading, units
 from tests.test_traffic_shield_watcher import Sources
 
 T0 = 1797595200.0          # 2026-12-18T12:00:00Z: a whole hour, so buckets start at T0
@@ -38,22 +39,26 @@ def history(wall: Wall) -> UsageHistory:
 # --- CPU and traffic steps --------------------------------------------------
 
 def test_a_cpu_step_is_exact_microseconds_and_busy_time_from_the_jiffy_share() -> None:
-    prev = reading(0.0, cpu=(100, 1000, 2), projects={"shop": {"a": counters(cpu=0)}, "blog": {}})
+    prev = reading(0.0, cpu=(100, 1000, 2), projects={"shop": {"a": counters(cpu=0)}, "blog": {}},
+                   staging={"blog": {"s": counters(cpu=0)}})
     cur = reading(2.0, cpu=(600, 2000, 2),
-                  projects={"shop": {"a": counters(cpu=1_500_000)}, "blog": {}})
+                  projects={"shop": {"a": counters(cpu=1_500_000)}, "blog": {}},
+                  staging={"blog": {"s": counters(cpu=250_000)}})
     dt, busy, projects, cpus = cpu_step(prev, cur)
     assert (dt, cpus) == (2.0, 2)
     assert busy == 2_000_000                     # half of 2 CPUs for 2 s
-    assert projects == {"shop": 1_500_000}       # a project with no containers has no row
+    # A project's staging copy counts apart from it; no containers, no row.
+    assert projects == {("shop", PRODUCTION): 1_500_000, ("blog", STAGING): 250_000}
 
 
 @pytest.mark.parametrize("change", [
     {"cpu": Missing(UNREADABLE)},                                          # box counter unreadable
     {"cpu": (50, 2000, 2)},                                                # box busy went backwards
     {"projects": Missing(UNREADABLE)},                                     # containers not mapped
-    {"projects": {"shop": {"a": counters(cpu=10)}}},                       # container counter reset
-    {"projects": {"shop": {"b": counters(cpu=10)}}},                       # container started
-    {"projects": {"shop": {"a": {**counters(), "cpu_usec": Missing(UNREADABLE)}}}},
+    {"projects": units({"shop": {"a": counters(cpu=10)}})},                # container counter reset
+    {"projects": units({"shop": {"b": counters(cpu=10)}})},                # container started
+    {"projects": units({"shop": {"a": counters(cpu=900)}}, {"shop": {"c": counters()}})},  # staging started
+    {"projects": units({"shop": {"a": {**counters(), "cpu_usec": Missing(UNREADABLE)}}})},
 ])
 def test_a_step_with_any_untrustworthy_counter_is_left_out_whole(change) -> None:
     prev = reading(0.0, cpu=(100, 1000, 2), projects={"shop": {"a": counters(cpu=500)}})
@@ -65,9 +70,10 @@ def test_traffic_steps_go_to_the_project_listing_the_host_and_the_rest_to_other(
     step = lambda requests, sent: (requests, requests, 0, 0, 0, sent)  # noqa: E731
     projects, other = traffic_step(
         {"shop.example.com": step(5, 500), "www.shop.example.com": step(1, 10),
-         OTHER_HOST: step(3, 30), "ui.example.com": step(2, 20)},
-        {"shop": ["shop.example.com", "www.shop.example.com"], "blog": ["blog.example.com"]})
-    assert projects == {"shop": (6, 510)} and other == (5, 50)
+         OTHER_HOST: step(3, 30), "ui.example.com": step(2, 20), "staging.shop.example.com": step(4, 40)},
+        {("shop", PRODUCTION): ["shop.example.com", "www.shop.example.com"],
+         ("shop", STAGING): ["staging.shop.example.com"], ("blog", PRODUCTION): ["blog.example.com"]})
+    assert projects == {("shop", PRODUCTION): (6, 510), ("shop", STAGING): (4, 40)} and other == (5, 50)
 
 
 # --- buckets and windows ------------------------------------------------------
@@ -76,16 +82,16 @@ def test_steps_sum_into_both_tiers_and_each_window_reads_its_own() -> None:
     wall = Wall()
     h = history(wall)
     for _ in range(3):                                   # 3 steps over the first 10 min
-        h.record_cpu(2.0, 4_000_000, {"shop": 1_000_000, "blog": 500_000}, 4)
-        h.record_traffic(10.0, {"shop": (7, 700)}, (1, 5))
+        h.record_cpu(2.0, 4_000_000, {("shop", PRODUCTION): 1_000_000, ("blog", PRODUCTION): 500_000}, 4)
+        h.record_traffic(10.0, {("shop", PRODUCTION): (7, 700)}, (1, 5))
         wall.now += 200
     data = h.report("24h")
     assert validate(USAGE, data) == []
-    assert data["cpu"] == {"projects": [{"project": "blog", "cpu_seconds": 1.5},
-                                        {"project": "shop", "cpu_seconds": 3.0}],
+    assert data["cpu"] == {"projects": [{"project": "blog", "env": "production", "cpu_seconds": 1.5},
+                                        {"project": "shop", "env": "production", "cpu_seconds": 3.0}],
                            "other_seconds": 7.5, "total_busy_seconds": 12.0, "cpus": 4, "covered_s": 6}
-    assert data["traffic"] == {"projects": [{"project": "blog", "requests": 0, "bytes_out": 0},
-                                            {"project": "shop", "requests": 21, "bytes_out": 2100}],
+    assert data["traffic"] == {"projects": [{"project": "blog", "env": "production", "requests": 0, "bytes_out": 0},
+                                            {"project": "shop", "env": "production", "requests": 21, "bytes_out": 2100}],
                                "other_requests": 3, "other_bytes_out": 15, "covered_s": 30}
     assert data["covered_s"] == 30 and data["since"] == "2026-12-18T12:00:00Z"
     assert len(h._tiers["fine"]) == 2 and len(h._tiers["coarse"]) == 1
@@ -95,9 +101,9 @@ def test_steps_sum_into_both_tiers_and_each_window_reads_its_own() -> None:
 def test_old_steps_leave_the_short_windows_and_age_out_of_each_tier() -> None:
     wall = Wall()
     h = history(wall)
-    h.record_cpu(2.0, 1_000_000, {"shop": 1_000_000}, 2)
+    h.record_cpu(2.0, 1_000_000, {("shop", PRODUCTION): 1_000_000}, 2)
     wall.now += 2 * DAY
-    h.record_cpu(2.0, 3_000_000, {"blog": 2_000_000}, 2)
+    h.record_cpu(2.0, 3_000_000, {("blog", PRODUCTION): 2_000_000}, 2)
     assert [r["project"] for r in h.report("24h")["cpu"]["projects"]] == ["blog"]
     assert h.report("7d")["cpu"]["total_busy_seconds"] == 4.0
     assert list(h._tiers["fine"]) == [int(T0 + 2 * DAY)]     # the day-old 5 min bucket is gone
@@ -109,7 +115,7 @@ def test_old_steps_leave_the_short_windows_and_age_out_of_each_tier() -> None:
 
 def test_other_never_goes_negative_from_read_jitter() -> None:
     h = history(Wall())
-    h.record_cpu(2.0, 999_000, {"shop": 1_000_000}, 1)
+    h.record_cpu(2.0, 999_000, {("shop", PRODUCTION): 1_000_000}, 1)
     assert h.report("24h")["cpu"]["other_seconds"] == 0.0
 
 
@@ -132,8 +138,8 @@ def test_the_history_round_trips_through_its_file(tmp_path) -> None:
     wall, reports = Wall(), []
     recorder = recorder_at(tmp_path, reports, wall)
     assert recorder.history.since == T0
-    recorder.history.record_cpu(2.0, 2_000_000, {"shop": 1_000_000}, 2)
-    recorder.history.record_traffic(10.0, {"shop": (4, 400)}, (1, 1))
+    recorder.history.record_cpu(2.0, 2_000_000, {("shop", PRODUCTION): 1_000_000}, 2)
+    recorder.history.record_traffic(10.0, {("shop", PRODUCTION): (4, 400)}, (1, 1))
     recorder.flush()
     path = tmp_path / "usage-history.json"
     assert oct(path.stat().st_mode & 0o777) == "0o600"
@@ -202,10 +208,10 @@ def test_a_reader_sees_each_later_write_by_the_recorder(tmp_path) -> None:
     reader = UsageRecorder(store(tmp_path, []), wall=wall)
     with pytest.raises(UsageUnavailable, match="no usage history saved"):
         reader.report("24h")
-    writer.history.record_cpu(2.0, 2_000_000, {"shop": 1_000_000}, 2)
+    writer.history.record_cpu(2.0, 2_000_000, {("shop", PRODUCTION): 1_000_000}, 2)
     writer.flush()
     assert reader.report("24h")["cpu"]["total_busy_seconds"] == 2.0
-    writer.history.record_cpu(2.0, 2_000_000, {"shop": 1_000_000}, 2)
+    writer.history.record_cpu(2.0, 2_000_000, {("shop", PRODUCTION): 1_000_000}, 2)
     assert reader.report("24h")["cpu"]["total_busy_seconds"] == 2.0   # not saved yet
     writer.flush()
     assert reader.report("24h") == writer.report("24h")
@@ -272,7 +278,7 @@ def test_recording_flushes_every_few_minutes(tmp_path) -> None:
     wall.now += 300
     recorder.on_reading(prev, cur)
     saved = json.loads(path.read_text())                         # both steps: one hour bucket
-    assert saved["coarse"][0][2] == 2 * 1_000_000 and saved["coarse"][0][6] == {"shop": [800_000, 0, 0]}
+    assert saved["coarse"][0][2] == 2 * 1_000_000 and saved["coarse"][0][6] == [["shop", "production", 800_000, 0, 0]]
     assert len(saved["fine"]) == 2
 
 
@@ -297,7 +303,8 @@ def test_the_watcher_hands_each_mapped_step_to_its_listener() -> None:
     for _ in range(3):
         w.tick()
         clock[0] += 10.0
-    assert heard == [(10.0, ["_other", "shop.example.com"], ["blog", "shop"])] * 2
+    assert heard == [(10.0, ["_other", "shop.example.com", "staging.shop.example.com"],
+                      [("blog", PRODUCTION), ("shop", PRODUCTION), ("shop", STAGING)])] * 2
 
 
 def test_keep_recording_wires_both_feeds_and_marks_the_writer(tmp_path) -> None:

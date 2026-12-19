@@ -52,6 +52,7 @@ class FixtureProject:
     paused_reason: str | None = None
     quarantine_cve: str | None = None
     staged: bool = False
+    staging_up: bool = False   # the staged release runs on its staging site (needs staged)
     install_phase: str | None = None   # an open install (.releases/install.json) at this phase
     findings: tuple[dict[str, Any], ...] = ()
     backups: tuple[tuple[str, float], ...] = ()  # (kind, hours ago)
@@ -71,9 +72,9 @@ PROJECTS: tuple[FixtureProject, ...] = (
         ),
         backups=(("predeploy", 3), ("nightly", 6), ("manual", 50)),
     ),
-    FixtureProject(
+    FixtureProject(   # paused, its redesign running on staging: only staging is up
         "blog", ("web",), deploys_hours_ago=(200,), posture="strict",
-        paused_reason="Content freeze until the redesign ships",
+        paused_reason="Content freeze until the redesign ships", staged=True, staging_up=True,
         backups=(("nightly", 30),),
         smoke=("warning", "smoke could not run (infrastructure, not app): "
                           "container blog-web-1 is not running"),
@@ -92,7 +93,7 @@ PROJECTS: tuple[FixtureProject, ...] = (
     ),
     FixtureProject(
         "wiki", ("web",), deploys_hours_ago=(10, 34), posture="relaxed",
-        health="failing", failure_reason="smoke: GET /health returned 503", staged=True,
+        health="failing", failure_reason="smoke: GET /health returned 503", staged=True, staging_up=True,
         backups=(("predeploy", 10), ("nightly", 30)),
         smoke=("warning", "GET /health returned 503"),
     ),
@@ -120,16 +121,7 @@ def write_project(paths: BoxPaths, project: FixtureProject, now: datetime) -> No
     if not project.deploys_hours_ago:
         return  # pre-registered: a directory without a manifest
     project_id = generate_ulid()
-    project_dir.joinpath("manifest.yml").write_text(yaml.safe_dump({
-        "schema_version": 3, "id": project_id, "project": project.name,
-        "source": "bundle", "hosts": [f"{project.name}.example.test"],
-        "services": {
-            svc: {"port": 8080, "routes": [{"path": "/"}],
-                  "smoke": "boxmunge-scripts/smoke.sh"}
-            for svc in project.services
-        },
-        "security": {"posture": project.posture},
-    }, sort_keys=False))
+    project_dir.joinpath("manifest.yml").write_text(_manifest(project, project_id))
     project_dir.joinpath("compose.yml").write_text(yaml.safe_dump({
         "services": {svc: {"image": f"registry.example.test/{project.name}/{svc}:1"}
                      for svc in project.services},
@@ -138,6 +130,19 @@ def write_project(paths: BoxPaths, project: FixtureProject, now: datetime) -> No
     _write_scan(paths, project, now)
     _write_backups(paths, project, now)
     _write_dev_data(paths, project, now)
+
+
+def _manifest(project: FixtureProject, project_id: str) -> str:
+    return yaml.safe_dump({
+        "schema_version": 3, "id": project_id, "project": project.name,
+        "source": "bundle", "hosts": [f"{project.name}.example.test"],
+        "services": {
+            svc: {"port": 8080, "routes": [{"path": "/"}],
+                  "smoke": "boxmunge-scripts/smoke.sh"}
+            for svc in project.services
+        },
+        "security": {"posture": project.posture},
+    }, sort_keys=False)
 
 
 def _write_state(paths: BoxPaths, project: FixtureProject, project_id: str,
@@ -164,6 +169,11 @@ def _write_state(paths: BoxPaths, project: FixtureProject, project_id: str,
             id="01JF1XTVREST0STAGED0000000", kind="bundle",
             ref=ref(name, now - timedelta(hours=1)), bundle_sha256=None,
             staged_at=iso(now - timedelta(hours=1)), state="ready"))
+        if project.staging_up:
+            (slot / "release" / "manifest.yml").write_text(_manifest(project, project_id))
+            site = paths.project_staging_caddy_site(name)
+            site.parent.mkdir(parents=True, exist_ok=True)
+            site.write_text(f"staging.{name}.example.test {{\n\treverse_proxy {name}-staging-web-1:8080\n}}\n")
     if project.install_phase is not None:
         _write_install(paths, name, ref(name, deploys[0]), project.install_phase, now)
     if project.paused_reason is not None:

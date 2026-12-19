@@ -143,10 +143,11 @@
       at: job.finished_at || job.started_at || job.created_at};
   }
   /** Whether a project's usage figures mean anything: stopped projects show a dash and a flat line,
-      unless containers still run (a paused app's maintenance page), which is worth saying. */
-  function usage(status, containers) {
-    const r = BM.words.running(status, {containers});
-    return {show: r.live, tip: r.tip};
+      unless containers still run (a paused app's maintenance page), which is worth saying.
+      `staging`: the staging containers running; `staging: true` in the answer adds the staging line. */
+  function usage(status, containers, staging = 0) {
+    const r = BM.words.running(status, {containers, staging: {containers: staging}});
+    return {show: r.live, staging: r.staging, tip: r.tip};
   }
   /** Byte readouts: "4.7 GB" as a number and a small unit. Rates share one unit across values. */
   function sized(text) { const i = text.lastIndexOf(" "); return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<small>${esc(text.slice(i + 1))}</small>`; }
@@ -174,10 +175,11 @@
   let el = null, S = {}, visible = false, dirty = true, refreshTimer = 0, pendingTimer = 0;
   const net = {traffic: null, trafficErr: null, shield: null, shieldErr: null};
   const rows = new Map();                        // project -> row element (keyed, canvases kept)
+  const stagingRows = new Map();                 // project -> its staging line (kept while the row is, hidden when staging is down)
   const showSystem = () => !!BM.settings?.prefs?.().system;
   const FLAT = new Array(M.N).fill(0);
   const DASH_EM = "—";
-  const usageOf = name => usage(BM.store.project(name)?.status, M.projects.get(name)?.containers);
+  const usageOf = name => { const p = M.projects.get(name); return usage(BM.store.project(name)?.status, p?.containers, p?.staging?.containers); };
 
   function cell(key, label, series, format, colors, opts) {
     return {key, label, series, format, colors, opts};
@@ -297,17 +299,32 @@
   function makeRow(name) {
     const a = document.createElement("a");
     a.className = "prow"; a.href = BM.router.href(name);
-    a.innerHTML = `<span class="dot"></span><span class="name"><b>${esc(name)}</b><span class="ago"></span></span><span class="state"></span>
-      <span class="spark cpu"><canvas aria-hidden="true"></canvas><span class="v"></span></span>
-      <span class="spark mem"><canvas aria-hidden="true"></canvas><span class="v"></span></span><span class="chev">${ic("chevr", "sm")}</span>`;
-    const ser = key => () => usageOf(name).show ? M.projects.get(name)?.[key] : FLAT;
-    const dim = () => !usageOf(name).show;
-    const shown = f => values => usageOf(name).show ? f(values) : DASH_EM;
+    a.innerHTML = `<span class="dot"></span><span class="name"><b>${esc(name)}</b><span class="ago"></span></span><span class="state"><span class="sw"></span><span class="only" hidden>Only staging is running</span></span>
+      ${sparks()}<span class="chev">${ic("chevr", "sm")}</span>`;
+    mountSparks(a, () => usageOf(name).show, () => M.projects.get(name));
+    return a;
+  }
+  const sparks = () => `<span class="spark cpu"><canvas aria-hidden="true"></canvas><span class="v"></span></span>
+      <span class="spark mem"><canvas aria-hidden="true"></canvas><span class="v"></span></span>`;
+  /** A line's CPU and memory sparklines: `live()` says whether its figures mean anything, `part()` gives its series. */
+  function mountSparks(a, live, part) {
+    const ser = key => () => live() ? part()?.[key] : FLAT;
+    const dim = () => !live();
+    const shown = f => values => live() ? f(values) : DASH_EM;
     const [cc, mc] = a.querySelectorAll("canvas"), [cv, mv] = a.querySelectorAll(".v");
     BM.charts.mount(cc, {kind: "spark", win: 150, series: [ser("cpu")], color: ["series-1"], floor: 5, dim});
     BM.charts.mount(mc, {kind: "spark", win: 150, series: [ser("mem")], color: ["series-2"], range: true, dim});
     BM.charts.readout(cv, {series: [ser("cpu")], format: shown(fPct)});
     BM.charts.readout(mv, {series: [ser("mem")], format: shown(fBytes)});
+  }
+  /** The project's staging line: subordinate, its own state, CPU and memory; shown only while staging runs. */
+  function makeStagingRow(name) {
+    const a = document.createElement("a");
+    a.className = "prow stg"; a.href = BM.router.href(name); a.hidden = true;
+    a.setAttribute("aria-label", `${name}, staging`);
+    a.innerHTML = `<span></span><span class="name"><span class="env">staging</span></span><span class="state"><span class="st c-ok"${tip("Staging's containers are running.")}>Running</span></span>
+      ${sparks()}<span></span>`;
+    mountSparks(a, () => usageOf(name).staging, () => M.projects.get(name)?.staging);
     return a;
   }
   function renderProjects() {
@@ -316,15 +333,16 @@
     for (const s of S.projects.querySelectorAll(".skel")) s.remove();
     BM.ui.patch(S.pcount, String(list.length));
     const keep = new Set(list.map(r => r.project));
-    for (const [name, row] of rows) if (!keep.has(name)) { row.remove(); rows.delete(name); }
+    for (const [name, row] of rows) if (!keep.has(name)) { row.remove(); rows.delete(name); stagingRows.get(name)?.remove(); stagingRows.delete(name); }
     for (const r of list) {
       let row = rows.get(r.project);
       if (!row) { row = makeRow(r.project); rows.set(r.project, row); }
       const s = BM.store.projectState(r);
       row.firstElementChild.className = `dot c-${s.tone}`;
       BM.ui.patch(row.querySelector(".ago"), r.deployed_at ? BM.ui.when(r.deployed_at, "") : "");
-      BM.ui.patch(row.querySelector(".state"), `<span class="st c-${s.tone}"${tip(s.tip)}>${esc(s.label)}</span>`);
-      S.projects.append(row);                    // keeps order; moving a node keeps its canvases
+      BM.ui.patch(row.querySelector(".sw"), `<span class="st c-${s.tone}"${tip(s.tip)}>${esc(s.label)}</span>`);
+      if (!stagingRows.has(r.project)) stagingRows.set(r.project, makeStagingRow(r.project));
+      S.projects.append(row, stagingRows.get(r.project));   // keeps order; moving a node keeps its canvases
     }
     rowTips();
     if (!list.length) BM.ui.patch(S.pcount, "0");
@@ -332,10 +350,13 @@
     if (!list.length && !empty) S.projects.insertAdjacentHTML("beforeend", `<div class="empty">No projects yet.</div>`);
     else if (list.length && empty) empty.remove();
   }
-  /** The usage tooltip on each row's figures (a paused app with running containers says so). */
+  /** The usage tooltip on each row's figures (a paused app with running containers says so), and the
+      staging line, shown while staging runs (live samples, not snapshots, say when it comes and goes). */
   function rowTips() {
     for (const [name, row] of rows) {
-      const t = usageOf(name).tip;
+      const u = usageOf(name), t = u.tip, line = stagingRows.get(name), only = row.querySelector(".only");
+      if (line && line.hidden === u.staging) line.hidden = !u.staging;
+      if (only.hidden === (u.staging && !u.show)) only.hidden = !(u.staging && !u.show);
       for (const sp of row.querySelectorAll(".spark")) {
         if ((sp.getAttribute("data-tip") || "") === t) continue;
         if (t) sp.setAttribute("data-tip", t); else sp.removeAttribute("data-tip");
@@ -409,10 +430,13 @@
       share.memInput = {used, total: M.box.memTotal, colors: BM.share.colors(),
         failed: M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && used == null ? "The box could not measure its memory just now." : "",
         asOf: used != null && staleWhy ? {time: clock(Date.now() - age), reason: staleWhy} : null,
-        users: users.map(r => {
-          const v = lastOf(M.projects.get(r.project)?.mem);
-          if (v != null) return {name: r.project, value: v};
-          return usageOf(r.project).show ? {name: r.project, value: null, reason: say(M.projects.get(r.project)?.unavailable, "No reading yet.")} : {name: r.project, value: 0};
+        users: users.flatMap(r => {
+          const p = M.projects.get(r.project), u = usageOf(r.project), v = lastOf(p?.mem), sv = lastOf(p?.staging?.mem);
+          const prod = v != null ? {name: r.project, value: v}
+            : u.show ? {name: r.project, value: null, reason: say(p?.unavailable, "No reading yet.")} : {name: r.project, value: 0};
+          if (!u.staging) return [prod];   // staging not up: no row (a stopped staging is not news)
+          return [prod, sv != null ? {name: r.project, env: "staging", value: sv}
+            : {name: r.project, env: "staging", value: null, reason: say(p.staging.unavailable, "No reading yet.")}];
         }),
         sys: system.map(r => ({name: r.project, value: lastOf(M.projects.get(r.project)?.mem) ?? 0}))};
     }

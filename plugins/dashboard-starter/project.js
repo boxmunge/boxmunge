@@ -98,7 +98,10 @@
         <div class="panel"><div class="strip two">
           <div class="cell"><div class="cell-h"><span class="lbl"${tip("Share of the whole box")}>CPU</span><span class="val" data-read="cpu"></span></div><canvas data-group="proj" aria-label="CPU, last 15 minutes"></canvas></div>
           <div class="cell"><div class="cell-h"><span class="lbl" data-part="memlbl">Memory</span><span class="val" data-read="mem"></span></div><canvas data-group="proj" aria-label="Memory, last 15 minutes"></canvas></div>
-        </div><div class="strip-f" data-group="proj"><span>15 min ago</span><span class="t">now</span></div></div>
+        </div><div class="stg-live" data-part="stg" hidden><div class="stg-h"${tip("The staged release, on the staging address. Not live.")}>Staging</div><div class="strip two">
+          <div class="cell"><div class="cell-h"><span class="lbl">CPU</span><span class="val" data-read="stg-cpu"></span></div><canvas data-env="staging" data-group="proj" aria-label="Staging CPU, last 15 minutes"></canvas></div>
+          <div class="cell"><div class="cell-h"><span class="lbl">Memory</span><span class="val" data-read="stg-mem"></span></div><canvas data-env="staging" data-group="proj" aria-label="Staging memory, last 15 minutes"></canvas></div>
+        </div></div><div class="strip-f" data-group="proj"><span>15 min ago</span><span class="t">now</span></div></div>
       </section>
       <section class="sec" aria-label="App" data-part="app"></section>
       <div class="pgrid">
@@ -127,15 +130,23 @@
   const runState = name => BM.words.running(BM.store.project(name)?.status, metricsOf(name) || null);
   function stopped(name) { return !runState(name).live; }
   function mountCharts(r) {
-    const [cpu, mem] = r.root.querySelectorAll("canvas"), m = () => metricsOf(r.name);
+    const [cpu, mem] = r.root.querySelectorAll(".panel > .strip canvas"), m = () => metricsOf(r.name);
     FLAT ||= new Array(BM.store.metrics.N).fill(0);
     const pick = k => () => stopped(r.name) ? FLAT : m()?.[k];
     BM.charts.mount(cpu, {kind: "strip", group: "proj", series: [pick("cpu")], color: ["series-1"], floor: 5, dim: () => stopped(r.name)});
     BM.charts.mount(mem, {kind: "strip", group: "proj", series: [pick("mem")], color: ["series-2"], floor: 64e6, dim: () => stopped(r.name),
       limit: () => m()?.memLimit ?? null});
-    const unit = (v, f) => { if (v == null || stopped(r.name)) return `—`; const [n, u] = f(v).split(" "); return `${esc(n)}<small>${esc(u ?? "")}</small>`; };
+    const fmtUnit = (v, f) => { if (v == null) return `—`; const [n, u] = f(v).split(" "); return `${esc(n)}<small>${esc(u ?? "")}</small>`; };
+    const unit = (v, f) => stopped(r.name) ? `—` : fmtUnit(v, f);
     BM.charts.readout(r.root.querySelector('[data-read="cpu"]'), {group: "proj", series: [() => m()?.cpu], format: ([v]) => unit(v, x => pct(x).replace("%", " %"))});
     BM.charts.readout(r.root.querySelector('[data-read="mem"]'), {group: "proj", series: [() => m()?.mem], format: ([v]) => unit(v, x => bytes(x))});
+    // Staging's own line: drawn only while its containers run (the section is hidden otherwise).
+    const [scpu, smem] = r.root.querySelectorAll('canvas[data-env="staging"]'), s = () => m()?.staging;
+    const off = () => !runState(r.name).staging, sunit = (v, f) => off() ? `—` : fmtUnit(v, f);
+    BM.charts.mount(scpu, {kind: "strip", group: "proj", series: [() => off() ? FLAT : s()?.cpu], color: ["series-1"], floor: 5, dim: off});
+    BM.charts.mount(smem, {kind: "strip", group: "proj", series: [() => off() ? FLAT : s()?.mem], color: ["series-2"], floor: 64e6, dim: off});
+    BM.charts.readout(r.root.querySelector('[data-read="stg-cpu"]'), {group: "proj", series: [() => s()?.cpu], format: ([v]) => sunit(v, x => pct(x).replace("%", " %"))});
+    BM.charts.readout(r.root.querySelector('[data-read="stg-mem"]'), {group: "proj", series: [() => s()?.mem], format: ([v]) => sunit(v, x => bytes(x))});
   }
 
   /* ---------- section renderers ---------- */
@@ -181,13 +192,16 @@
     }).join(""));
   }
   function drawLive(r) {
-    const m = metricsOf(r.name), failed = BM.store.metrics.failed;
+    const m = metricsOf(r.name), failed = BM.store.metrics.failed, rs = runState(r.name);
     const meta = failed ? `<span${tip(BM.words.say(failed))}>${ic("warn", "sm")}Charts stopped</span>`
       : !m ? `${ic("chart", "sm")}Waiting for data`
-      : stopped(r.name) ? `<span${tip(runState(r.name).tip || "Nothing is running, so there is nothing to measure.")}>${ic("pause", "sm")}Not running</span>`
-      : runState(r.name).tip ? `<span${tip(runState(r.name).tip)}>${ic("warn", "sm")}Still running</span>`
+      : !rs.live && rs.staging ? `<span${tip(rs.tip)}>${ic("pause", "sm")}Only staging is running</span>`
+      : !rs.live ? `<span${tip(rs.tip || "Nothing is running, so there is nothing to measure.")}>${ic("pause", "sm")}Not running</span>`
+      : rs.still ? `<span${tip(rs.tip)}>${ic("warn", "sm")}Still running</span>`
       : `${ic("chart", "sm")}Last 15 min`;
     patch(r.part("livemeta"), meta);
+    const stg = r.part("stg");
+    if (stg.hidden === !!rs.staging) stg.hidden = !rs.staging;
     const lim = m?.memLimit;
     patch(r.part("memlbl"), lim ? `<span${tip(`Limit ${bytes(lim)}. The app restarts if it goes over.`)}>Memory</span>` : "Memory");
   }

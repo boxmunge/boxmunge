@@ -18,6 +18,7 @@ from boxmunge.api.plugin_permissions import OPERATION_NEEDS
 from boxmunge.api.principal import Principal, Tier
 from boxmunge.api.schema import validate
 from boxmunge.api.server import ApiApp
+from boxmunge.domain_index import PRODUCTION, STAGING
 from boxmunge.host_metrics.usage_history import UsageHistory
 from tests.api.fakes import StubHost
 
@@ -26,8 +27,10 @@ T0 = 1797595200.0
 
 def filled_history():
     h = UsageHistory(wall=lambda: T0 + 600, since=T0)
-    h.record_cpu(2.0, 6_000_000, {"shop": 2_000_000, "blog": 1_000_000, "gone": 500_000}, 4)
-    h.record_traffic(10.0, {"shop": (10, 1000), "gone": (2, 20)}, (3, 30))
+    h.record_cpu(2.0, 6_000_000, {("shop", PRODUCTION): 2_000_000, ("shop", STAGING): 250_000,
+                                  ("blog", PRODUCTION): 1_000_000, ("gone", PRODUCTION): 500_000}, 4)
+    h.record_traffic(10.0, {("shop", PRODUCTION): (10, 1000), ("shop", STAGING): (1, 5),
+                            ("gone", PRODUCTION): (2, 20)}, (3, 30))
     return h
 
 
@@ -61,10 +64,13 @@ def test_a_registered_plugin_reads_usage_by_default_and_deleted_projects_count_a
     data = result['data']
     assert validate(USAGE, data) == []
     assert data['window'] == '7d' and data['since'] == '2026-12-18T12:00:00Z'
-    assert data['cpu']['projects'] == [{'project': 'blog', 'cpu_seconds': 1.0},
-                                       {'project': 'shop', 'cpu_seconds': 2.0}]
-    assert data['cpu']['other_seconds'] == 3.0 and data['cpu']['total_busy_seconds'] == 6.0
-    assert [r['project'] for r in data['traffic']['projects']] == ['blog', 'shop']
+    # One row per project environment with figures; staging is its project's, never "other".
+    assert data['cpu']['projects'] == [{'project': 'blog', 'env': 'production', 'cpu_seconds': 1.0},
+                                       {'project': 'shop', 'env': 'production', 'cpu_seconds': 2.0},
+                                       {'project': 'shop', 'env': 'staging', 'cpu_seconds': 0.25}]
+    assert data['cpu']['other_seconds'] == 2.75 and data['cpu']['total_busy_seconds'] == 6.0
+    assert [(r['project'], r['env']) for r in data['traffic']['projects']] == [
+        ('blog', 'production'), ('shop', 'production'), ('shop', 'staging')]
     assert (data['traffic']['other_requests'], data['traffic']['other_bytes_out']) == (5, 50)
 
 
@@ -92,8 +98,9 @@ def test_usage_is_a_box_wide_default_observe_read():
 def test_hidden_projects_fold_into_other_so_shares_still_sum_to_the_box():
     data = filled_history().report('24h')
     shown = only_projects(data, {'shop'}.__contains__)
-    assert [r['project'] for r in shown['cpu']['projects']] == ['shop']
-    assert shown['cpu']['other_seconds'] == 4.0                     # 2.5 platform + 1.0 blog + 0.5 gone
+    # Whoever may see shop sees its staging copy too.
+    assert [(r['project'], r['env']) for r in shown['cpu']['projects']] == [('shop', 'production'), ('shop', 'staging')]
+    assert shown['cpu']['other_seconds'] == 3.75                    # 2.25 platform + 1.0 blog + 0.5 gone
     assert shown['traffic']['other_requests'] == 3 + 0 + 2
     assert validate(USAGE, shown) == []
 

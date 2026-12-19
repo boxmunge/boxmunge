@@ -10,6 +10,7 @@ from boxmunge.api.actions.traffic import SHIELD, TRAFFIC
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import validate
 from boxmunge.api.security_views import shield_view
+from boxmunge.domain_index import PRODUCTION, STAGING
 from boxmunge.host_metrics.sampler import SamplerFailed
 from boxmunge.traffic_shield import NO_CROWDSEC, NOT_ENABLED, NOT_MAPPED, PENDING, Missing, crowdsec
 from boxmunge.traffic_shield.caddy_metrics import HostCounters, Scrape
@@ -49,7 +50,21 @@ def test_live_sources_map_projects_by_manifest_hosts(paths):
     paths.project_manifest("tiny").write_text(MINIMAL_MANIFEST.replace(
         "  - tiny.example.com\n", "  - tiny.example.com\n  - www.tiny.example.com\n"))
     assert LiveSources(paths, warn=lambda *a: None).projects() == {
-        "tiny": ["tiny.example.com", "www.tiny.example.com"]}     # newapp: no manifest yet
+        ("tiny", PRODUCTION): ["tiny.example.com", "www.tiny.example.com"]}     # newapp: no manifest yet
+
+
+def test_live_sources_map_a_running_staging_site_to_its_projects_staging(paths):
+    from boxmunge.staged_release import release_dir, slot_dir
+    (paths.state / "projects.txt").write_text("tiny\n")
+    paths.project_dir("tiny").mkdir(parents=True)
+    paths.project_manifest("tiny").write_text(MINIMAL_MANIFEST)
+    staged = release_dir(slot_dir(paths, "tiny"))
+    staged.mkdir(parents=True)
+    (staged / "manifest.yml").write_text(MINIMAL_MANIFEST.replace("  - tiny.example.com\n", "  - Beta.Tiny.example.com.\n"))
+    paths.caddy_sites.mkdir(parents=True, exist_ok=True)
+    paths.project_staging_caddy_site("tiny").write_text("staging site\n")
+    assert LiveSources(paths, warn=lambda *a: None).projects() == {
+        ("tiny", PRODUCTION): ["tiny.example.com"], ("tiny", STAGING): ["staging.beta.tiny.example.com"]}
 
 
 class Sources:
@@ -57,7 +72,8 @@ class Sources:
         self.count = 0
         self.scrape_result = None
         self.shield_reads = 0
-        self.mapping = {"shop": ["shop.example.com", "www.shop.example.com"], "blog": ["blog.example.com"]}
+        self.mapping = {("shop", PRODUCTION): ["shop.example.com", "www.shop.example.com"],
+                        ("shop", STAGING): ["staging.shop.example.com"], ("blog", PRODUCTION): ["blog.example.com"]}
 
     def scrape(self):
         if self.scrape_result is not None:
@@ -68,6 +84,7 @@ class Sources:
             "shop.example.com": HostCounters(c, [c - 2, 0, 1, 1], 1000 * c, [c] * 11),
             "www.shop.example.com": HostCounters(1, [1, 0, 0, 0], 10, [1] * 11),
             "ui.example.com": HostCounters(c, [c, 0, 0, 0], 50, [c] * 11),
+            "staging.shop.example.com": HostCounters(2 * c, [2 * c, 0, 0, 0], 5, [2 * c] * 11),
         })
 
     def projects(self):
@@ -98,9 +115,13 @@ def test_traffic_groups_hosts_by_project_and_matches_its_schema():
     assert fifteen["window"] == "15m" and fifteen["box"]["covered_s"] == 30
     shop = next(row for row in fifteen["projects"] if row["project"] == "shop")
     assert shop["requests"] == 21 and shop["status"] == {"2xx": 21, "3xx": 0, "4xx": 0, "5xx": 0}
-    assert fifteen["box"]["requests"] == 42                         # the UI host counts box-wide only
-    assert set(w._history.window(900, 1797600000.0 + clock[0])[0]) == {"shop.example.com", "_other"}
-    assert next(row for row in fifteen["projects"] if row["project"] == "blog")["requests"] == 0
+    # Its staging site counts apart, never folded into production or the box's other.
+    assert shop["staging"]["requests"] == 42 and shop["staging"]["covered_s"] == 30
+    assert fifteen["box"]["requests"] == 84                         # the UI host counts box-wide only
+    assert set(w._history.window(900, 1797600000.0 + clock[0])[0]) == {
+        "shop.example.com", "staging.shop.example.com", "_other"}
+    blog = next(row for row in fifteen["projects"] if row["project"] == "blog")
+    assert blog["requests"] == 0 and blog["staging"] is None
     assert len(fifteen["series"]) == 3 and data["unavailable"] == []
 
 
@@ -113,7 +134,7 @@ def test_a_host_outside_every_project_is_warned_about_not_dropped():
         w.tick()
         clock[0] += 10.0
     assert warned == ["traffic host ui.example.com"] * 2        # DailyWarnings keeps it to one a day
-    assert w.traffic()["windows"][0]["box"]["requests"] == 28
+    assert w.traffic()["windows"][0]["box"]["requests"] == 56
 
 
 def test_before_two_scrapes_traffic_is_pending_and_null():

@@ -11,7 +11,7 @@
   }
   function project(body, data, ctx) {
     const health = W.state(data.health?.status || data.lifecycle || "unknown");
-    // A status screen's projection has no deploy or staging fields; show only what was sent.
+    // A status screen's projection has no deploy fields and only staging.active (no ref); show only what was sent.
     const rows = [["Health", health.label]];
     if (data.deploy) rows.push(["Release", data.deploy.current_ref || "None", !!data.deploy.current_ref],
       ["Deployed", data.deploy.deployed_at ? BM.when(data.deploy.deployed_at) : "Not yet"]);

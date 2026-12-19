@@ -289,6 +289,10 @@ assert.equal(H.usage('paused', 0).show, false); assert.equal(H.usage('quarantine
 assert.equal(H.usage('ok', 0).show, false); assert.equal(H.usage('ok', 2).show, true); assert.equal(H.usage('ok', 2).tip, '');
 const pausedRunning = H.usage('paused', 1);
 assert.equal(pausedRunning.show, true); assert.equal(pausedRunning.tip, 'Paused, but 1 container is still running.');
+// Staging up: its own line; with production down the row says so, never "No containers are running".
+const onlyStaging = H.usage('ok', 0, 1);
+assert.equal(onlyStaging.show, false); assert.equal(onlyStaging.staging, true); assert.equal(onlyStaging.tip, 'Staging is running; production is not.');
+assert.equal(H.usage('ok', 2, 1).tip, 'Staging is running too.'); assert.equal(H.usage('ok', 2).staging, false);
 
 // Shared rate unit
 assert.deepEqual({...H.rateUnit(198905)}, {d: 1000, u: 'KB/s'});

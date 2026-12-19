@@ -335,13 +335,21 @@
   }
 
   /* Whether a project's live figures mean anything. One rule for Box and the project page: nothing
-     running means a dash and a flat line; containers running in a stopped state are worth saying. */
+     running means a dash and a flat line; containers running in a stopped state are worth saying.
+     `row` may carry `staging: {containers}`: `live` is production's, `staging` whether staging runs,
+     `still` that production's containers run in a stopped state. */
   const STOPPED = new Set(["paused", "awaiting_deploy", "quarantined", "pre_registered", "critical_stopped"]);
   function running(status, row) {
-    const label = state(status).label, n = row ? row.containers || 0 : null;
+    const label = state(status).label, n = row ? row.containers || 0 : null, staging = (row?.staging?.containers || 0) > 0;
+    const prod = prodRunning(status, label, n);
+    if (!staging) return {...prod, staging: false};
+    if (!prod.live) return {live: false, staging: true, tip: STOPPED.has(status) ? `${label}: staging is running; production is not.` : "Staging is running; production is not."};
+    return {...prod, staging: true, tip: prod.tip ? `${prod.tip} Staging is running too.` : "Staging is running too."};
+  }
+  function prodRunning(status, label, n) {
     if (n === null) return STOPPED.has(status) ? {live: false, tip: `${label}: nothing is running.`} : {live: true, tip: ""};
     if (!n) return {live: false, tip: STOPPED.has(status) ? `${label}: nothing is running.` : "No containers are running."};
-    if (STOPPED.has(status)) return {live: true, tip: `${label}, but ${n === 1 ? "1 container is" : `${n} containers are`} still running.`};
+    if (STOPPED.has(status)) return {live: true, still: true, tip: `${label}, but ${n === 1 ? "1 container is" : `${n} containers are`} still running.`};
     return {live: true, tip: ""};
   }
 
