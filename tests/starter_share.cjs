@@ -166,7 +166,7 @@ const sm = S.memory({used: 5 * GB, total: 8 * GB, colors, users: [{name: 'blog',
 same(sm.items.map(i => [i.key, i.label]), [['p:blog', 'blog'], ['s:blog', 'blog · staging'], ['p:shop', 'shop'], ['system', 'System'], ['free', 'Free']]);
 assert.equal(sm.items[1].color, S.stagingColor(colors.get('blog'))); assert.equal(sm.items[1].name, 'blog');
 assert.equal(sm.items.find(i => i.key === 'system').value, 0.3 * GB);   // used minus production and staging
-same(sm.notes.map(n => n.text), ['Not measured: wiki · staging', 'Stopped: wiki']);
+same(sm.notes.map(n => n.text), ['Not measured: wiki · staging', 'Production stopped: wiki']);   // its staging runs, so say which part stopped
 assert.equal(sm.lookup.get('s:wiki').label, 'wiki · staging'); assert.match(sm.items[1].tip, /^Staging: /);
 // Grouping keeps a project's rows together: whole projects take slices while they fit in 5; Other holds 2 rows or more.
 const rowsOf = (name, prod, stg) => [{name, value: prod}, ...(stg == null ? [] : [{name, env: 'staging', value: stg}])];

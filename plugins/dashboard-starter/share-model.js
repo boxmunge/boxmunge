@@ -131,6 +131,8 @@
   /* ---------- one ring ---------- */
   const BASIS = {mem: "of memory", web: "of requests", cpu: "of CPU use"};
   const ZERO = {mem: ["Stopped", "stopped"], web: ["No requests", "no requests"], cpu: ["Idle", "idle"]};
+  // A project whose staging has a row: its zero is production's, said so ("Production stopped: blog").
+  const ZERO_PROD = {mem: "Production stopped", web: "No production requests", cpu: "Production idle"};
   const LABEL = {mem: "Memory", web: "Traffic", cpu: "CPU"};
   /** Ring items, lookup and notes from user projects, System (with its parts) and Free.
       users: [{name, env?, value, reason?}] (env "staging": the project's staging; value null: not measured);
@@ -171,7 +173,11 @@
     const notes = [], names = list => list.map(rowLabel).join(", ");
     if (g.unmeasured.length) notes.push({icon: "warn", tone: "warn", text: `Not measured: ${names(g.unmeasured)}`,
       tip: g.unmeasured.map(p => `${rowLabel(p)}: ${p.reason || "No reading yet."}`).join(" ") + (chart === "web" ? "" : " Its share is counted in System until it is.")});
-    if (g.zero.length) notes.push({icon: "info", text: `${ZERO[chart][0]}: ${names(g.zero)}`, tip: `${ZERO[chart][0]}: ${names(g.zero)}.`});
+    const withStaging = new Set(users.filter(staged).map(p => p.name));
+    const prodZero = g.zero.filter(p => !staged(p) && withStaging.has(p.name)), zero = g.zero.filter(p => !prodZero.includes(p));
+    if (zero.length) notes.push({icon: "info", text: `${ZERO[chart][0]}: ${names(zero)}`, tip: `${ZERO[chart][0]}: ${names(zero)}.`});
+    if (prodZero.length) notes.push({icon: "info", text: `${ZERO_PROD[chart]}: ${names(prodZero)}`,
+      tip: `${ZERO_PROD[chart]}: ${names(prodZero)}. ${prodZero.length === 1 ? "Its" : "Their"} staging is shown on its own.`});
     if (!users.length) notes.push({icon: "info", text: "No projects yet."});
     return {items, lookup, notes, total, largest: items.find(i => i.kind === "project") || null, unmeasured: g.unmeasured.length};
   }

@@ -27,7 +27,9 @@ const errNeed = W0.needs(snapWith([{name: 'audit-log', status: 'error', detail: 
 assert.equal(errNeed.title, 'Audit log is failing'); assert.equal(errNeed.why, 'The audit log cannot be written.'); assert.ok(errNeed.check);
 const warnV = verdictOf(snapWith([{name: 'backups', status: 'warn', detail: 'dashboard: no backup yet'}]));
 assert.equal(warnV.text, '1 thing needs attention'); assert.equal(warnV.tone, 'warn');
-assert.equal(W0.needs(snapWith([{name: 'backups', status: 'warn', detail: 'x'}]))[0].title, 'Backups needs attention');
+assert.equal(W0.needs(snapWith([{name: 'backups', status: 'warn', detail: 'x'}]))[0].title, 'Backups need attention');
+assert.equal(W0.needs(snapWith([{name: 'certs', status: 'fail', detail: 'x'}]))[0].title, 'Certificates are failing');
+assert.equal(W0.needs(snapWith([{name: 'disk', status: 'warn', detail: 'x'}]))[0].title, 'Disk space needs attention');
 // Skipped checks are fine everywhere: verdict, chip and grid agree.
 assert.equal(verdictOf(snapWith([{name: 'gate', status: 'skip', detail: 'UI is not set up'}])).text, 'All fine');
 assert.equal(H.checks({checks: [{name: 'gate', status: 'skip'}, {name: 'docker', status: 'ok'}]}).text, '2 of 2');
