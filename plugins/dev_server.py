@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import re
+import select
 import socket
 import stat
 import sys
@@ -48,9 +49,9 @@ JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 # READ_LANE, controls have CONTROL_LANE, and screens have their own WALL_LANE
 # and backlog, so they never queue behind owner reads.
 HOST_REQUESTS = 4
-READ_LANE = 1
+READ_LANE = 2
 WALL_LANE = 1
-CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE
+CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE  # 1: approvals and actions are rare, one at a time
 WALL_BACKLOG = 4
 READ_BACKLOG = 6  # reads running or waiting for the read lane
 MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
@@ -326,8 +327,20 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
             os.close(directory)
         self._send(200, body, content_type)
 
+    def _client_gone(self):
+        """True once the browser closed this connection; nothing is waiting for the answer."""
+        try:
+            if not select.select([self.connection], [], [], 0)[0]:
+                return False  # nothing to read: still open, waiting for our answer
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
     def _request_api(self, method, target, params=None, *, lane, **kwargs):
         with self.server.budget.lane(lane):
+            if method == "GET" and self._client_gone():
+                # Free the lane and backlog slot for the next load instead of reading for nobody.
+                raise Busy("The browser closed this request before it reached apid.")
             result = relay_api(self.server.api_socket, method, target, params,
                                production=getattr(self.server, "production", False), **kwargs)
             status, document = result

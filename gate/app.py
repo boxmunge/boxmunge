@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from gate.client import APID_TIMEOUT, AppearanceUnreadable
+from gate.client import APID_TIMEOUT, ApidRefused, AppearanceUnreadable
 from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, WALL_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
                            cookie, proof, read_cookie)
 
@@ -345,6 +345,8 @@ class Gate:
             result = self.check("session.check", host, session)
             if result["plugin"] != self.hosts.get(host):
                 raise ValueError("Plugin host changed. Sign in again.")
+        except ApidRefused as exc:
+            return 503, {}, str(exc)[:300].encode()
         except OSError:
             return 503, {}, b"The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH."
         except UpstreamBusy:

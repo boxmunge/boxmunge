@@ -186,7 +186,7 @@
       grid.setAttribute("aria-busy", "false");
       failures = pollFailed ? failures + 1 : 0;
       if (!stopped && failures >= 5) stop(false, true);
-      if (!stopped) poll = setTimeout(refresh, Math.max(0, Math.min(240000, 15000 * 2 ** failures) - (Date.now() - started)));
+      if (!stopped) poll = setTimeout(refresh, Math.max(0, Math.min(240000, 15000 * 2 ** failures * (0.9 + 0.2 * Math.random())) - (Date.now() - started)));
     }
   }
   refresh();
