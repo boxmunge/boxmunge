@@ -109,9 +109,9 @@ class ScreenRoutes:
             self._screen_response((503, [], str(exc).encode()))
 
     def _wall_theme(self):
-        if self.path in {f'/wall/theme/{name}.css' for name in ('graphite', 'fathom', 'sodium', 'phosphor')}:
-            return None
         theme_module = _serving_module('wall_theme')
+        if self.path in {f'/wall/theme/{name}.css' for name in theme_module.builtin_themes()}:
+            return None
         def appearance():
             status, document = self._request_api('GET', '/v1/appearance', lane='wall')
             data = document.get('data') if status == 200 and document.get('ok') is True else None
@@ -121,13 +121,13 @@ class ScreenRoutes:
                 raise ValueError('Cannot read the active status screen theme from apid.')
             return {key: data[key] for key in ('theme', 'mode') if key in data}
         cache = getattr(self.server.budget, 'wall_cache', None)
-        data = cache.get(('appearance',), appearance) if cache is not None else appearance()
+        data = cache.get(('appearance', 'theme'), appearance) if cache is not None else appearance()
         name = data.get('theme') if isinstance(data, dict) else None
         if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]{1,31}', name):
             raise ValueError('Cannot read the active status screen theme from apid.')
         return theme_module.ThemeSource(name, self._wall_theme_bytes,
-            cache=getattr(self.server.budget, 'theme_cache', None),
-            compiled=getattr(self.server.budget, 'theme_compiled', None))
+            cache=self.server.budget.theme_cache,
+            compiled=self.server.budget.theme_compiled)
 
     def _wall_theme_bytes(self, target):
         adapter = import_module(type(self).__module__)

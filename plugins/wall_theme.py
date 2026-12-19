@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded active-theme assets with canonical, same-origin status screen names."""
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -12,6 +15,13 @@ from .theme_relay import ASSET, MAX_ASSET, TYPES
 URL = re.compile(r'url\(\s*(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\'|([^\s\'"()]*))\s*\)', re.I)
 COMMENTS = re.compile(r'/\*.*?\*/', re.S)
 IMPORT = re.compile(r'@import\b[^;{}]*(?:;|$)', re.I)
+
+
+@lru_cache(maxsize=1)
+def builtin_themes():
+    """The shipped theme names, from the gate's single themes.json."""
+    path = Path(__file__).resolve().parents[1] / 'gate' / 'static' / 'themes.json'
+    return frozenset(json.loads(path.read_text())['themes'])
 
 
 def rewrite_css(css, replace):
@@ -43,12 +53,6 @@ class ThemeSource:
 
     cache: Cache = field(default_factory=lambda: Cache(ttl=60, limit=16))
     compiled: Cache = field(default_factory=lambda: Cache(ttl=60, limit=16))
-
-    def __post_init__(self):
-        if self.cache is None:
-            self.cache = Cache(ttl=60, limit=16)
-        if self.compiled is None:
-            self.compiled = Cache(ttl=60, limit=16)
 
     def _read(self, asset):
         path = f'/api/themes/{self.name}/{asset}'
@@ -116,7 +120,7 @@ class ThemeSource:
     def asset(self, path):
         if not re.fullmatch(r'[a-z][a-z0-9-]{1,31}', self.name):
             raise ValueError('Invalid selected theme name.')
-        if self.name in {'graphite', 'fathom', 'sodium', 'phosphor'}:
+        if self.name in builtin_themes():
             raise KeyError(path)
         if path.endswith('.css') and path != f'/wall/theme/{self.name}.css':
             raise KeyError(path)

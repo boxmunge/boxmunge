@@ -19,7 +19,7 @@ class Element {
 }
 const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
 function spec(id, type, source, extra = {}) { return {id, type, title: id, at: {x: 0, y: 0, w: 4, h: 1}, source, ...extra}; }
-async function scenario({theme = 'graphite', days = 6, endAt = null, expired = false, fail = false, hangAt = null, terminal = 401, html = false, badGrid = false, badPanel = false} = {}) {
+async function scenario({theme = 'graphite', days = 6, endAt = null, expired = false, fail = false, hangAt = null, terminal = 401, html = false, badGrid = false, badPanel = false, refuse = 422} = {}) {
   const nodes = new Map(), timers = new Map(), calls = [], errors = [];
   const get = id => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); };
   const panels = [spec('value', 'stat', {app: 'shop', data: 'summary'}, {show: 'totals.orders', format: 'number'}),
@@ -51,7 +51,7 @@ async function scenario({theme = 'graphite', days = 6, endAt = null, expired = f
       const layout = {document: {id: 'office', title: 'Office', grid: {columns: badGrid ? '12); color:red' : 12, density: 'regular'}, panels}};
       const value = path.endsWith('/layout') ? {layout, appearance: {theme, mode: 'dark'}, expires: new Date(Date.now() + days * 86400000).toISOString()} : data[path.split('/').pop()];
       const envelope = expired ? {ok: false, error: {code: 'wall_expired'}} : path.endsWith('/denied') ? {ok: false, error: {code: 'forbidden', message: 'Not shown on a status screen; sensitive reads need a passkey each time.'}} : {ok: true, data: value};
-      return {status: path.endsWith('/denied') ? 422 : 200, ok: true, headers: {get: () => 'application/json'}, text: async () => JSON.stringify(envelope)};
+      return {status: path.endsWith('/denied') ? refuse : 200, ok: true, headers: {get: () => 'application/json'}, text: async () => JSON.stringify(envelope)};
     }};
   c.window = c; vm.createContext(c);
   for (const name of ['layout.js', ...['stat', 'chart', 'sparkline', 'heading', 'health-strip', 'status-grid', 'table', 'timeline', 'feed'].map(n => 'panels/' + n + '.js'), 'wall.js']) {
@@ -80,6 +80,15 @@ async function scenario({theme = 'graphite', days = 6, endAt = null, expired = f
     const s = await scenario(options); assert.equal(s.timers.size, 0); assert.match(s.get('wall-state').textContent, /This status screen (was turned off by the owner|has expired)/);
     assert.equal(s.get('wall-grid').children.length, 0);
     assert.ok(!s.calls.includes('/api/wall/panel/table'), 'ended responses cancel queued reads');
+  }
+  for (const refuse of [422, 403]) {
+    const refused = await scenario({refuse});
+    for (let poll = 0; poll < 7; poll++) {
+      const [id, timer] = [...refused.timers.entries()].find(([, t]) => t.ms > 10000); refused.timers.delete(id); await timer.fn(); await tick();
+    }
+    assert.ok(refused.timers.size > 0, 'a refused panel never ends the screen');
+    assert.match(refused.get('wall-grid').textContent, /passkey each time/); assert.match(refused.get('wall-grid').textContent, /42/);
+    assert.ok([...refused.timers.values()].every(t => t.ms <= 15000), 'refused panels do not slow polling');
   }
   const malformed = await scenario({badPanel: true});
   assert.match(malformed.get('wall-grid').textContent, /invalid.*position/i);

@@ -44,11 +44,13 @@ PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 # The host service admits HOST_REQUESTS ordinary requests per plugin at once
 # (app_worker.PEER_CONNECTIONS); an event stream uses one until it is
-# authorized. Owner reads and stream opens share READ_LANE; screens have a
-# separate two-request lane and backlog, so they never queue behind owner reads.
+# authorized. Lanes sum to HOST_REQUESTS: owner reads and stream opens share
+# READ_LANE, controls have CONTROL_LANE, and screens have their own WALL_LANE
+# and backlog, so they never queue behind owner reads.
 HOST_REQUESTS = 4
-READ_LANE = 2
-CONTROL_LANE = HOST_REQUESTS - READ_LANE
+READ_LANE = 1
+WALL_LANE = 1
+CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE
 WALL_BACKLOG = 4
 READ_BACKLOG = 6  # reads running or waiting for the read lane
 MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
@@ -73,10 +75,10 @@ class Budget:
     def __init__(self) -> None:
         self.lanes = {"read": threading.BoundedSemaphore(READ_LANE),
                       "control": threading.BoundedSemaphore(CONTROL_LANE),
-                      "wall": threading.BoundedSemaphore(2)}
+                      "wall": threading.BoundedSemaphore(WALL_LANE)}
         self.backlog = threading.BoundedSemaphore(READ_BACKLOG)
         self.wall_backlog = threading.BoundedSemaphore(WALL_BACKLOG)
-        self.wall_cache, self.theme_cache = Cache(), Cache(ttl=60, limit=16)
+        self.wall_cache, self.theme_cache = Cache(followers=WALL_BACKLOG), Cache(ttl=60, limit=16)
         self.theme_compiled = Cache(ttl=60, limit=16)
         self.streams = threading.BoundedSemaphore(MAX_STREAMS)
 
@@ -86,8 +88,10 @@ class Budget:
         if backlog is not None and not backlog.acquire(blocking=False):
             limit = READ_BACKLOG if name == "read" else WALL_BACKLOG
             subject = "The dashboard" if name == "read" else "Status screens"
+            advice = ("Close extra dashboard tabs if this persists." if name == "read"
+                      else "It will try again shortly.")
             raise Busy(f"{subject} already has {limit} reads waiting for apid; "
-                       "it reads again on its next update. Close extra dashboard tabs if this persists.")
+                       f"it reads again on its next update. {advice}")
         try:
             if not self.lanes[name].acquire(timeout=LANE_WAIT):
                 raise UpstreamError(f"apid stayed busy for {LANE_WAIT:g}s with this dashboard's earlier "

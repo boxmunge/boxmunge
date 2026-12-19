@@ -47,7 +47,7 @@
   const actions = node("div", undefined, "bm-btnrow");
   const create = button(S.new, "screens-new", () => showForm("create"));
   const endAll = button(S.endAll, "screens-end-all", () => end("all", S.endAll)); endAll.hidden = true;
-  const refresh = button("Refresh status screens", "screens-refresh", () => loadScreens());
+  const refresh = button(S.refresh, "screens-refresh", () => loadScreens());
   actions.append(create, endAll, refresh);
   const list = node("div", undefined, "bm-screens-list", "screens-list"); list.setAttribute("aria-labelledby", "screens-title");
   const form = node("form", undefined, "bm-screens-form", "screen-form"); form.hidden = true;
@@ -127,7 +127,7 @@
     const ownerRows = sessions.filter(record => record.kind !== "wall");
     if (!ownerRows.length) owners.append(node("p", S.noOwners));
     for (const record of ownerRows) owners.append(metadata(record, false));
-    if (support === "denied") list.append(node("p", "Root switched status screens off"));
+    if (support === "denied") list.append(node("p", S.rootOff));
     if (!loaded) { list.append(node("p", "Open or refresh this view to list status screens.")); return; }
     if (!screens.length) list.append(node("p", S.empty));
     for (const record of screens) {

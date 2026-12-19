@@ -63,11 +63,9 @@ def test_list_route_relays_fresh_gate_proof_without_approval(production):
 def test_screen_lane_cannot_consume_owner_backlog():
     budget = dev_server.Budget()
     with budget.lane('wall'):
-        with budget.lane('wall'):
-            assert all(budget.backlog.acquire(False) for _ in range(dev_server.READ_BACKLOG))
-            assert budget.lanes['read'].acquire(False)
-            assert budget.lanes['read'].acquire(False)
-            assert not budget.lanes['wall'].acquire(False)
+        assert all(budget.backlog.acquire(False) for _ in range(dev_server.READ_BACKLOG))
+        assert budget.lanes['read'].acquire(False)
+        assert not budget.lanes['wall'].acquire(False)
 
 
 def test_identical_panels_coalesce_and_cache_only_safe_successes(reader):

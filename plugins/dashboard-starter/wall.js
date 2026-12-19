@@ -7,6 +7,7 @@
   let stopped = false, poll = null, themeLink = null, activeTheme = null, lastUpdate = null, failures = 0, pollFailed = false;
   const controllers = new Set();
   const ended = "This status screen was turned off by the owner.";
+  const fixed = message => Object.assign(new Error(message), {retry: false});
   function stop(expired = false, lost = false) {
     stopped = true; clearTimeout(poll); poll = null;
     for (const controller of controllers) controller.abort();
@@ -22,12 +23,16 @@
     try {
       const response = await fetch(path, {cache: "no-store", redirect: "error", signal: controller.signal});
       // The gate owns cookie handling and returns HTML for ended screens.
-      if ([401, 403, 410].includes(response.status)) {
+      if ([401, 410].includes(response.status)) {
         stop(response.status === 410); throw new Error(ended);
       }
       let value;
       try { value = JSON.parse(await response.text()); }
-      catch { throw new Error("Cannot update this status screen. The box returned an unreadable response."); }
+      catch {
+        // Only the gate answers 403 with a non-JSON body, and it means the screen has ended.
+        if (response.status === 403) { stop(); throw new Error(ended); }
+        throw new Error("Cannot update this status screen. The box returned an unreadable response.");
+      }
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Cannot update this status screen. The box returned an unreadable response.");
       const code = value.error?.code || "";
       if (["wall_ended", "wall_expired", "screen_ended", "screen_expired"].includes(code)) {
@@ -35,6 +40,7 @@
       }
       if (!response.ok || value.ok === false) {
         const error = new Error(value.error?.message || "Cannot update this status screen.");
+        // A JSON 403 (screen_refused) is shown on its panel and never ends the screen.
         error.retry = response.status >= 500; throw error;
       }
       return value.data;
@@ -42,7 +48,7 @@
   }
   function theme(appearance) {
     const name = appearance?.theme || "graphite";
-    if (!/^[a-z][a-z0-9-]{1,31}$/.test(name)) throw new Error("This status screen has an invalid theme selection.");
+    if (!/^[a-z][a-z0-9-]{1,31}$/.test(name)) throw fixed("This status screen has an invalid theme selection.");
     root.dataset.mode = ["dark", "light", "auto"].includes(appearance?.mode) ? appearance.mode : "dark";
     if (activeTheme === name) return;
     activeTheme = name; themeLink?.remove(); themeLink = null;
@@ -63,7 +69,7 @@
   }
   function expiry(value) {
     const date = new Date(value), remaining = date.valueOf() - Date.now();
-    if (!value || !Number.isFinite(remaining)) throw new Error("This status screen did not receive its expiry date.");
+    if (!value || !Number.isFinite(remaining)) throw fixed("This status screen did not receive its expiry date.");
     $("wall-expiry").hidden = remaining > 7 * 86400000;
     $("wall-expiry").textContent = `This status screen stops on ${date.toLocaleDateString(undefined, {year: "numeric", month: "long", day: "numeric"})}. Extend it from the dashboard.`;
   }
@@ -81,7 +87,7 @@
     return {data: ["chart", "sparkline"].includes(panel.type) ? selected : selected[0], panel: {...panel, show: undefined}};
   }
   function shell(spec) {
-    if (!/^[a-z][a-z0-9_-]{0,62}$/.test(spec.id)) throw new Error("This status screen has an invalid panel identifier.");
+    if (!/^[a-z][a-z0-9_-]{0,62}$/.test(spec.id)) throw fixed("This status screen has an invalid panel identifier.");
     const at = spec.at;
     const valid = at && [at.x, at.y, at.w, at.h].every(Number.isSafeInteger) && at.x >= 0 && at.y >= 0 && at.y <= 255 &&
       at.w >= 1 && at.h >= 1 && at.h <= 64 && at.x + at.w <= Number(grid.dataset.columns);
@@ -97,11 +103,11 @@
   async function render(spec, slot, previous) {
     const {article, body, fresh} = slot;
     try {
-      if (!slot.valid) throw new Error("This panel has an invalid layout position. Ask the owner to repair the layout.");
+      if (!slot.valid) throw fixed("This panel has an invalid layout position. Ask the owner to repair the layout.");
       if (spec.type === "action") {
         body.append(BM.protectedText("p", `${spec.title} · ${spec.risk || "Approval required"}`));
       } else {
-        if (!allowed.has(spec.type)) throw new Error("This panel type is not shown on a status screen.");
+        if (!allowed.has(spec.type)) throw fixed("This panel type is not shown on a status screen.");
         const value = await read("/api/wall/panel/" + spec.id);
         if (stopped) return;
         const adapted = Array.isArray(value.rows) ? appValue(value, spec) : {data: value, panel: spec};
@@ -146,11 +152,11 @@
       if (stopped) return;
       theme(value.appearance); expiry(value.expires);
       const record = value.layout;
-      if (!record || record.error || !record.document) throw new Error(record?.error || "This status screen's layout was removed. Choose a layout from the dashboard.");
+      if (!record || record.error || !record.document) throw fixed(record?.error || "This status screen's layout was removed. Choose a layout from the dashboard.");
       const doc = record.document;
       $("wall-title").textContent = doc.title; document.title = `${doc.title} · Status screen`;
       if (!Number.isSafeInteger(doc.grid?.columns) || doc.grid.columns < 1 || doc.grid.columns > 12)
-        throw new Error("This status screen has an invalid layout grid. Ask the owner to repair the layout.");
+        throw fixed("This status screen has an invalid layout grid. Ask the owner to repair the layout.");
       grid.dataset.columns = String(doc.grid.columns);
       grid.style.gridTemplateColumns = `repeat(${doc.grid.columns}, minmax(0, 1fr))`;
       grid.dataset.density = doc.grid.density;
@@ -169,7 +175,7 @@
         $("wall-freshness").textContent = "Updated just now";
       }
     } catch (error) {
-      pollFailed = true;
+      if (error.retry !== false) pollFailed = true;
       if (!stopped) {
         $("wall-state").hidden = false; $("wall-state").textContent = error.message;
         const age = lastUpdate ? Math.max(0, Math.floor((Date.now() - lastUpdate) / 1000)) : null;

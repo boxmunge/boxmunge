@@ -40,5 +40,7 @@ BM.screenStrings = Object.freeze({
   copyFailed: "Copy is unavailable. Select the pairing text and copy it with your keyboard before closing this result.",
   copiedLink: "Pairing link copied.",
   copiedCode: "Pairing code copied.",
+  refresh: "Refresh status screens",
+  rootOff: "Root switched status screens off",
   unknownDate: "Not available",
 });

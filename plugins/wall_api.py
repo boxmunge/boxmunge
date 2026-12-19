@@ -81,6 +81,10 @@ def _layout(reader, identity, project):
     return record, 200
 
 
+SCREEN_PANEL_TYPES = frozenset({'stat', 'sparkline', 'heading', 'health-strip', 'table', 'timeline',
+                                'status-grid', 'chart', 'feed', 'action'})
+
+
 def _display(record):
     if record['document'] is None:
         return record
@@ -88,6 +92,8 @@ def _display(record):
     visible = {key: document[key] for key in ('format', 'id', 'title', 'scope', 'grid') if key in document}
     visible['panels'] = []
     for panel in document['panels']:
+        if panel['type'] not in SCREEN_PANEL_TYPES:
+            continue  # owner-only panel types are not part of a status screen
         value = {key: panel[key] for key in ('id', 'type', 'title', 'at')}
         if panel['type'] == 'action':
             value['risk'] = 'Approval required'
@@ -107,7 +113,7 @@ def _appearance(reader):
             raise Refused(503, _UNAVAILABLE)
         return value
     cache = getattr(reader, 'cache', None)
-    return cache.get(('appearance',), projected) if cache is not None else projected()
+    return cache.get(('appearance', 'layout'), projected) if cache is not None else projected()
 
 
 def _panel_data(reader, name, params):

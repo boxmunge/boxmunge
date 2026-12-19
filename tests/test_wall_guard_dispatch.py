@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from plugins.wall_cache import Cache
 from plugins import wall_guard
 from tests.test_wall_guard import forbidden, make_handler
 
@@ -162,7 +163,7 @@ def test_active_custom_theme_uses_bounded_read_lane_bytes(monkeypatch, serving):
     def lane(name):
         observed.append(name)
         yield
-    h.server.budget = SimpleNamespace(lane=lane)
+    h.server.budget = SimpleNamespace(lane=lane, theme_cache=Cache(ttl=60, limit=16), theme_compiled=Cache(ttl=60, limit=16))
     h.server.api_socket = 'unused'
     class Response(io.BytesIO):
         status = 200
@@ -186,7 +187,7 @@ def test_bad_theme_transport_returns_a_closed_service_error(monkeypatch):
     from contextlib import nullcontext
     from plugins import dev_server
     h = make_handler('/wall/theme/custom.css')
-    h.server.budget = SimpleNamespace(lane=lambda name: nullcontext())
+    h.server.budget = dev_server.Budget()
     h.server.api_socket = 'unused'
     h._request_api = lambda *args, **kwargs: (200, {'ok': True, 'data': {'theme': 'custom', 'mode': 'dark'}})
     closed = []

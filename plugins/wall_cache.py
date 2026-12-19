@@ -8,8 +8,10 @@ import time
 
 
 class Cache:
-    def __init__(self, ttl=10, limit=256):
+    def __init__(self, ttl=10, limit=256, followers=None):
+        """followers caps readers waiting on another reader's computation (None: no cap)."""
         self.ttl, self.limit, self.clock = ttl, limit, time.monotonic
+        self.max_followers, self.followers = followers, 0
         self.values, self.pending = OrderedDict(), {}
         self.lock = threading.Lock()
 
@@ -29,8 +31,16 @@ class Cache:
                 if len(self.pending) >= self.limit:
                     raise ValueError('Status screen reads are busy. Retry on the next update.')
                 future = self.pending[key] = Future()
+            else:
+                if self.max_followers is not None and self.followers >= self.max_followers:
+                    raise ValueError('Status screen reads are busy. Retry on the next update.')
+                self.followers += 1
         if not leader:
-            return deepcopy(future.result(timeout=20))
+            try:
+                return deepcopy(future.result(timeout=20))
+            finally:
+                with self.lock:
+                    self.followers -= 1
         try:
             value = compute()
             with self.lock:

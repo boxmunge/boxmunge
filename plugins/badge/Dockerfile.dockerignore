@@ -10,6 +10,7 @@
 !plugins/layout_store.py
 !plugins/theme_relay.py
 !plugins/local_session.py
+!plugins/wall_cache.py
 !plugins/wall_api.py
 !plugins/wall_assets.py
 !plugins/wall_guard.py
@@ -17,6 +18,8 @@
 !plugins/wall_views.py
 !gate
 !gate/wall_paths.py
+!gate/static
+!gate/static/themes.json
 !plugins/badge
 !plugins/badge/*
 plugins/**/__pycache__
