@@ -8,7 +8,10 @@ from unittest.mock import patch
 import pytest
 
 from boxmunge.paths import BoxPaths
-from boxmunge.upgrade_shim import SHIM_VERB, check_command, guide_command, sudo_refusal
+from boxmunge.release_version import ReleaseVersionError
+from boxmunge.upgrade_shim import (
+    SHIM_VERB, check_command, clear_blocklist_command, guide_command, sudo_refusal,
+)
 from boxmunge.upgrade_target import (
     TargetError, installed_release, is_newer, resolve_target,
 )
@@ -167,6 +170,18 @@ def test_shim_argv_for_check_and_guide() -> None:
     paths = BoxPaths()
     assert check_command(paths, "0.12.0") == ["sudo", "-n", SHIM, "check", "0.12.0"]
     assert guide_command(paths, "0.12.0") == ["sudo", "-n", SHIM, "guide", "0.12.0"]
+
+
+def test_clear_blocklist_argv_names_the_shim_verb() -> None:
+    assert clear_blocklist_command(BoxPaths(), "0.12.0") == [
+        "sudo", "-n", SHIM, "clear-blocklist", "0.12.0"]
+    assert clear_blocklist_command(BoxPaths(), "0.13.0-rc.1")[-1] == "0.13.0-rc.1"
+
+
+@pytest.mark.parametrize("bad", ["", "0.12", "0.12.0 extra", "0.12.0' or '1", "v0.12.0", "-n"])
+def test_clear_blocklist_refuses_a_non_release_before_sudo(bad: str) -> None:
+    with pytest.raises(ReleaseVersionError):
+        clear_blocklist_command(BoxPaths(), bad)
 
 
 @pytest.mark.parametrize("stderr", [

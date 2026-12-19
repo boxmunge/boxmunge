@@ -1,0 +1,12 @@
+{
+  "id": "0.13.6-docker-patch-deploy-shell",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "docker-patch --status and --now run from the deploy shell",
+  "change": "docker-patch --status now works from the deploy shell: it shows root's docker-patching health result with its age (root's health record, written every 5 minutes). docker-patch --now works from the deploy shell without sudo, through one fixed sudo rule (bin/boxmunge-docker-patch now) that accepts no other word. Root's helper starts the patch as the system unit boxmunge-docker-patch-now, so closing the SSH session does not stop it part-way, waits for it, prints the patch state and exits with the run's status. As in the nightly window, every container restarts. The scheduled run (no flag) stays the timer's. The health warning for pending Docker patches and the patch alerts now name docker-patch --now from the deploy shell.",
+  "verify": "From the deploy shell, run docker-patch --status. Downgrade: the older release's sudo rule has no boxmunge-docker-patch entry and its deploy shell refuses docker-patch, so --status and --now need sudo boxmunge-server docker-patch again.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

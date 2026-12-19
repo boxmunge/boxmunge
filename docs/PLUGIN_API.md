@@ -1587,10 +1587,10 @@ responses and assets cannot supply its theme. The gate and starter ship their
 own local CSS, fonts and fixed icons, generated from the same built-in tokens.
 The appearance read preserves a custom ID even if its installed files later
 become unreadable. A missing or broken selected custom theme makes health ERR
-and doctor FAIL, naming `sudo boxmunge-server ui theme list` and a repair. The
+and doctor FAIL, naming `ui theme list` (deploy shell) and a repair. The
 gate uses graphite and logs the failure once; login, enrolment and approvals
 remain available. The starter uses graphite and shows a persistent status
-banner naming the selected ID and the same command. The stored selection is
+banner naming the selected ID and a command that shows the reason. The stored selection is
 retained for inspection. See [THEMES.md](plugins/THEMES.md) for tokens and the fixed markup.
 Unreadable appearance state fails the read with `failed` and
 `details: {"reason":"appearance_unreadable"}`. Doctor fails and health warns,

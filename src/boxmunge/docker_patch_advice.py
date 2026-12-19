@@ -25,7 +25,7 @@ def _mode(paths: BoxPaths) -> tuple[str, str]:
 
 
 _STATUS = "`health` (its docker-patching row)"
-_NOW = "sudo boxmunge-server docker-patch --now"
+_NOW = "docker-patch --now (deploy shell)"
 
 
 def next_step(paths: BoxPaths, kind: str) -> str:

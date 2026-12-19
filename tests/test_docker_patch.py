@@ -374,12 +374,18 @@ def test_the_window_crossing_midnight_counts_as_one_night() -> None:
 
 
 def test_the_run_is_root_only(paths: BoxPaths, monkeypatch, capsys) -> None:
+    """As deploy, the scheduled run is refused and --now never runs the patch
+    in-process: it goes only to root's helper (tests/test_shell_desudo_routes.py)."""
     from boxmunge.commands import docker_patch_cmd
     monkeypatch.setattr(docker_patch_cmd.os, "geteuid", lambda: 1000)
     monkeypatch.setattr(docker_patch_cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setattr(docker_patch, "run_now", lambda *a: pytest.fail("ran in-process"))
+    with pytest.raises(SystemExit) as exc:
+        docker_patch_cmd.cmd_docker_patch([])
+    assert exc.value.code == 1 and "timer's" in capsys.readouterr().err
     with pytest.raises(SystemExit) as exc:
         docker_patch_cmd.cmd_docker_patch(["--now"])
-    assert exc.value.code == 1 and "run it as root" in capsys.readouterr().err
+    assert exc.value.code == 1 and "no Docker patch helper yet" in capsys.readouterr().err
 
 
 def test_the_service_unit_and_cli_name_agree() -> None:

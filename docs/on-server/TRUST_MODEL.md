@@ -48,7 +48,7 @@ The `deploy` user can operate on any project — this is by design, not a gap. T
 - deploy accepts no client environment beyond `LANG`, `LC_*`, `COLORTERM` and `NO_COLOR`, and `~/.ssh/environment` and `~/.ssh/rc` are ignored. A variable such as `BASH_ENV` could otherwise run code before the shell does.
 - Every deploy session runs the restricted shell (`ForceCommand /opt/boxmunge/bin/boxmunge-shell`), a subsystem request included. sshd uses the first `Subsystem sftp` it reads, so a drop-in such as a hardened image's `Subsystem sftp internal-sftp` would otherwise serve deploy SFTP inside sshd, where the shell never runs.
 
-Every install, and every upgrade whose installer changed, rewrites the file. It then checks with `sshd -t` and `sshd -T` that sshd gives deploy and supervisor these settings. If sshd does not, the install puts the previous file back, leaves the running sshd alone and fails, naming what to change. An upgrade then stops before switching releases and blocklists that version: fix the setting, then `sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist <version>`. `health` reports the file as missing or changed (`sshd-hardening`). Run as root, it also asks sshd (`sshd -T`) for the settings deploy actually gets and reports a later setting that widens what deploy accepts, or a missing forced command (`sshd-deploy-env`); `doctor` checks the forced command the same way.
+Every install, and every upgrade whose installer changed, rewrites the file. It then checks with `sshd -t` and `sshd -T` that sshd gives deploy and supervisor these settings. If sshd does not, the install puts the previous file back, leaves the running sshd alone and fails, naming what to change. An upgrade then stops before switching releases and blocklists that version: fix the setting, then run `upgrade --clear-blocklist <version>` from the deploy shell (on a box still on a release before 0.13.6: `sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist <version>`). `health` reports the file as missing or changed (`sshd-hardening`). Run as root, it also asks sshd (`sshd -T`) for the settings deploy actually gets and reports a later setting that widens what deploy accepts, or a missing forced command (`sshd-deploy-env`); `doctor` checks the forced command the same way.
 
 A second factor through keyboard-interactive (`AuthenticationMethods publickey,keyboard-interactive`, a TOTP PAM module for example) cannot be kept. With keyboard-interactive off, `sshd -t` refuses that configuration, so the install fails as above without locking anyone out. To keep two factors, use a FIDO2 security key (`ssh-keygen -t ed25519-sk`), which sshd treats as a public key. Then remove the `AuthenticationMethods` line and re-run the installer.
 
@@ -364,11 +364,17 @@ On a host with no deploy user the hook is not run and the deploy fails, saying s
 
 ### What deploy may ask root to do
 
-`/etc/sudoers.d/boxmunge-deploy` grants deploy exactly five shim invocations and
-the backup signer's two (see "The backup signer" below):
+`/etc/sudoers.d/boxmunge-deploy` grants deploy exactly six shim invocations, the
+backup signer's two (see "The backup signer" below), and fixed entries for root's
+narrow helpers, each a wrapper that accepts only its own words and checks them
+before root's command checks them again: the consent snapshot (`publish` or
+`remove` and one project), app keys (`ensure` and one project), `boxmunge-ui`
+(`enable` and one auth host, `theme install` and one absolute package path,
+which root reads only as files the caller owns, or `theme remove` and one theme
+id) and `boxmunge-docker-patch` (exactly `now`):
 
 ```text
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *, /opt/boxmunge/bin/boxmunge-consent-snapshot publish *, /opt/boxmunge/bin/boxmunge-consent-snapshot remove *, /opt/boxmunge/bin/boxmunge-app-keys ensure *, /opt/boxmunge/bin/boxmunge-ui enable *, /opt/boxmunge/bin/boxmunge-ui theme install *, /opt/boxmunge/bin/boxmunge-ui theme remove *, /opt/boxmunge/bin/boxmunge-docker-patch now
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 ```
@@ -462,8 +468,19 @@ not group- or other-writable; `health` (`platform-files`) warns if that, or this
   `SHA256SUMS` verifies it (at most 1 MiB). It runs no release code, takes no
   lock and changes nothing.
 
+- `clear-blocklist <version>` forgets that an upgrade to `version` failed, so a
+  retry is allowed (`upgrade --clear-blocklist <version>` in the deploy shell).
+  It takes exactly one version, which must be `X.Y.Z` (the verb refuses extra
+  words, which sudo's `*` would pass). It adds no trust: deploy can already
+  write `upgrade-state/blocklist.json`, and the retry that follows is verified,
+  probed and rolled back like any other upgrade; only root's own record of the
+  failure (`upgrade-root/blocklist-record.json`) goes with the entry. The
+  `force-target` override stays root-only. Auto-update needs none of this when
+  a newer release is published: it takes the newest release as its candidate, so
+  the blocklisted one is superseded.
+
 Everything else is root-only: `run` (the auto-update timer), `check-probation`
-(the health timer), `clear-blocklist`, `install-sudoers`, `install-docs`, the
+(the health timer), `install-sudoers`, `install-docs`, the
 `userns-*` commands, `_check-run` (the part of `check` that holds the upgrade
 lock), and `force-target <version>`, the operator override that skips the
 blocklist and the downgrade floor. sudo matches the whole argument string, so

@@ -692,10 +692,11 @@ before `panels/sparkline.js` when reusing the modules in a custom frontend.
 
 ### Themes and custom-theme installation
 
-Custom themes share fixed markup, icons and JavaScript. Install a package over
-SSH with `sudo boxmunge-server ui theme install <dir>`, inspect it with
-`sudo boxmunge-server ui theme list`, and remove an unselected theme with
-`sudo boxmunge-server ui theme remove <id>`. The package envelope is
+Custom themes share fixed markup, icons and JavaScript. From the deploy shell,
+install a package with `ui theme install - --yes < theme.tar` (or
+`ui theme install <dir>` for a directory already on the box), inspect it with
+`ui theme list`, and remove an unselected theme with `ui theme remove <id>`.
+The package envelope is
 `boxmunge.theme/1`; its `tokens` field follows the dark/light model of
 `boxmunge.theme-tokens/1`. See [THEMES.md](THEMES.md) for the complete package,
 validation, confirmation and output contract.

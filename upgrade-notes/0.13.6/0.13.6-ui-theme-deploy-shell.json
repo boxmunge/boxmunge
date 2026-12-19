@@ -1,0 +1,12 @@
+{
+  "id": "0.13.6-ui-theme-deploy-shell",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "ui theme install and remove run from the deploy shell",
+  "change": "ui theme install and ui theme remove now work from the deploy shell without sudo, through two fixed sudo rules (bin/boxmunge-ui theme install * and bin/boxmunge-ui theme remove *) whose wrapper accepts exactly one absolute package path or one theme id. The deploy shell cannot place a directory on the box, so ui theme install - --yes reads a tar of the package from stdin (at most 8 MiB, regular files and directories only), unpacked and validated as deploy. The existing validation, warning and --yes confirmation are unchanged. When root installs on behalf of another account through sudo, it reads only package files and directories that account owns, and refuses anything else naming the owning uid. ui theme list already worked from the deploy shell; its permission hint and the health, selection and relay remedies now name ui theme list over SSH instead of a sudo command.",
+  "verify": "From the deploy shell, run ui theme list; to check install, pipe a reviewed package: tar -cf - -C my-theme . | ssh deploy@BOX ui theme install - --yes. Downgrade: the older release's wrapper accepts only ui enable, so its deploy shell cannot install or remove themes and those need sudo boxmunge-server ui theme install or remove again; installed themes are unchanged.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

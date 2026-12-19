@@ -205,10 +205,14 @@ def test_store_modes_and_nested_files(tmp_path, paths):
 def test_nonroot_mutations_refused(tmp_path, paths, monkeypatch):
     root, _ = package(tmp_path)
     monkeypatch.setattr(theme_store, "OWNER", os.geteuid() + 1)
-    with pytest.raises(PermissionError):
-        run_theme(["install", str(root), "--yes"], paths)
-    with pytest.raises(PermissionError):
-        run_theme(["remove", "custom-theme"], paths)
+    # The command routes a non-root caller through root's helper
+    # (test_ui_theme_deploy); the store itself refuses direct mutation.
+    from boxmunge.theme_package import validate_package
+    with pytest.raises(PermissionError, match="ui theme install over SSH"):
+        theme_store.install(paths, validate_package(root))
+    with pytest.raises(PermissionError, match="ui theme remove over SSH"):
+        theme_store.remove(paths, "custom-theme", None)
+    assert not (paths.root / "ui").exists()
 
 
 def test_replace_refuses_existing_theme_symlink(tmp_path, paths):
@@ -427,7 +431,7 @@ def test_list_permission_denial_explains_deploy_access(paths, monkeypatch, capsy
     assert exc.value.code == 1
     detail = capsys.readouterr().err
     assert 'deploy' in detail.lower() and 'root' in detail.lower()
-    assert 'sudo boxmunge-server ui theme list' in detail
+    assert 'ui theme install' in detail and 'sudo' not in detail
     assert 'Errno' not in detail
 
 

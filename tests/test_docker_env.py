@@ -39,7 +39,8 @@ _SPAWN_MODULES = set(_SPAWNERS) | {"asyncio.subprocess"}
 # the other. "?" is a program the scan cannot read from the source.
 NOT_DOCKER = {
     ("app_keys_client.py", "ensure", "?"): "fixed app-key wrapper, directly or via sudo -n with a scrubbed environment; its remap checks construct their own Docker environment",
-    ("ui_enable.py", "enable_as_deploy", "sudo"): "deploy's ui enable: sudo -n of root's fixed boxmunge-ui wrapper with a fixed environment; root's enable builds its own Docker environment",
+    ("ui_enable.py", "run_helper", "sudo"): "deploy's ui enable and ui theme install/remove: sudo -n of root's fixed boxmunge-ui wrapper with a fixed environment; root's enable builds its own Docker environment",
+    ("commands/docker_patch_cmd.py", "_now_as_deploy", "sudo"): "deploy's docker-patch --now: sudo -n of root's fixed boxmunge-docker-patch wrapper with a fixed environment; the patch runs as a root system unit",
     ("consent_snapshot_client.py", "update", "?"): "root consent snapshot wrapper, directly or via sudo -n with a fixed environment; only publishes/removes root metadata, never invokes Docker",
     ("plugin_backend.py", "_gate_user", "groupadd"): "creates the gate host group at its mapped uid; no Docker or compose invocation",
     ("plugin_backend.py", "_gate_user", "useradd"): "creates the gate host identity without a home or login shell; no Docker or compose invocation",

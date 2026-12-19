@@ -23,17 +23,18 @@ shim="$BOXMUNGE_ROOT/bin/boxmunge-upgrade"
 # The exact paths and argument patterns of every entry, named by an alias that
 # carries its own env_reset, !setenv and secure_path.
 signer="$BOXMUNGE_ROOT/bin/boxmunge-backup-sign"
-shim_entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
+shim_entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *, $shim clear-blocklist *"
 consent="$BOXMUNGE_ROOT/bin/boxmunge-consent-snapshot"
 appkeys="$BOXMUNGE_ROOT/bin/boxmunge-app-keys"
 ui="$BOXMUNGE_ROOT/bin/boxmunge-ui"
-entries="$shim_entries, $signer check, $signer sign *, $consent publish *, $consent remove *, $appkeys ensure *, $ui enable *"
+patch="$BOXMUNGE_ROOT/bin/boxmunge-docker-patch"
+entries="$shim_entries, $signer check, $signer sign *, $consent publish *, $consent remove *, $appkeys ensure *, $ui enable *, $ui theme install *, $ui theme remove *, $patch now"
 defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
 expected_rule="Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $entries
 $defaults
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"
 rules="$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")"
-[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide the signer's check and sign, consent publish and remove, app-keys ensure and ui enable" \
+[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide, clear-blocklist, the signer's check and sign, consent publish and remove, app-keys ensure, ui enable, ui theme install and remove, and docker-patch now" \
     || fail "unexpected sudoers rule: $rules"
 # Every NOPASSWD command is the alias the Defaults line covers, nothing else.
 nopasswd="$(grep 'NOPASSWD:' "$BOXMUNGE_SUDOERS_FILE" | sed 's/.*NOPASSWD:[[:space:]]*//')"
@@ -43,7 +44,7 @@ nopasswd="$(grep 'NOPASSWD:' "$BOXMUNGE_SUDOERS_FILE" | sed 's/.*NOPASSWD:[[:spa
 cosign_dir="$(sed -n 's/^COSIGN_BIN="\(.*\)\/cosign"$/\1/p' "$REPO_DIR/bootstrap/cosign.sh")"
 [[ -n "$cosign_dir" && ":$(sed 's/.*secure_path="\(.*\)"$/\1/' <<<"$defaults"):" == *":$cosign_dir:"* ]] \
     && pass "secure_path keeps $cosign_dir, where cosign is" || fail "secure_path lacks cosign's directory '$cosign_dir'"
-for forbidden in "upgrade run" "check-probation" "clear-blocklist" "force-target" "install-sudoers" "_check-run"; do
+for forbidden in "upgrade run" "check-probation" "force-target" "install-sudoers" "_check-run"; do
     grep -v "^#" "$BOXMUNGE_SUDOERS_FILE" | grep -q -- "$forbidden" && fail "sudoers mentions $forbidden" \
         || pass "sudoers does not grant $forbidden"
 done

@@ -74,7 +74,9 @@ def test_a_recorded_skip_is_logged_alerted_and_shown_by_health(box, sent):
     assert len(sent) == 1 and sent[0]["priority"] == 1
     assert sent[0]["title"] == "Security release 0.3.6 is blocklisted on this box"
     assert "an upgrade to it failed on this box (health_probation)" in sent[0]["body"]
-    assert "boxmunge-upgrade clear-blocklist 0.3.6" in sent[0]["body"]
+    assert "moves on by itself when a newer release is published" in sent[0]["body"]
+    assert "`upgrade --clear-blocklist 0.3.6`, then `upgrade`, from the deploy shell" in sent[0]["body"]
+    assert "sudo" not in sent[0]["body"]
     warned = [e for e in _log(box) if e.get("level") == "warn" and "0.3.6" in e["msg"]]
     assert warned and warned[0]["detail"]["recorded"] is True
     check = check_platform_updates(box)

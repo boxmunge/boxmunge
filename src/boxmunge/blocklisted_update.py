@@ -2,7 +2,8 @@
 """Releases auto-update skips because this box's blocklist lists them.
 
 A version an upgrade failed with is blocklisted, so auto-update does not try
-it again; the operator clears it once the cause is fixed. But the blocklist,
+it again. A newer release supersedes it by itself; to retry it sooner, deploy
+clears it (`upgrade --clear-blocklist`) once the cause is fixed. But the blocklist,
 upgrade-state/blocklist.json, is deploy-writable, and a release skipped for
 it is a security or break-fix release the box goes without. So a skip is
 never silent:
@@ -36,7 +37,6 @@ from boxmunge.upgrade_state import (
 
 COMPONENT = "auto-update"
 REMIND_AFTER = timedelta(hours=24)
-CLEAR = "sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist"
 
 
 class BlocklistedStateError(ValueError):
@@ -52,8 +52,10 @@ def skip_text(version: str, cls: str, recorded: dict[str, Any] | None) -> str:
         why = ("upgrade-state/blocklist.json lists it, but no failed upgrade on this box "
                "recorded blocklisting it (an entry from an older release's upgrade has no "
                "record either)")
-    return (f"{CLASS_WORD[cls]} release {version} is not being installed: {why}. To install "
-            f"it, clear it as supervisor ({CLEAR} {version}) once whatever blocked it is fixed")
+    return (f"{CLASS_WORD[cls]} release {version} is not being installed: {why}. Auto-update "
+            f"moves on by itself when a newer release is published (it checks every 4 hours). "
+            f"To retry {version} now, once the cause is fixed, run `upgrade --clear-blocklist "
+            f"{version}`, then `upgrade`, from the deploy shell")
 
 
 def record_blocklisted(paths: BoxPaths, result: dict[str, Any],

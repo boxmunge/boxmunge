@@ -3237,8 +3237,8 @@ the previous release just before it starts (180-second budget), once right after
 the new release (60 seconds), then on every health-timer fire for the 6-hour probation that
 follows (`boxmunge-upgrade check-probation`, 180 seconds). An error in a check that did not fail
 before the upgrade rolls the platform back to the previous release and blocklists the new one, so
-auto-update does not retry it (`sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist <version>`
-forgets it). An error that was already there before the upgrade is logged but does not roll back
+auto-update does not retry it (a newer release supersedes it by itself; to retry it now, run
+`upgrade --clear-blocklist <version>` from the deploy shell, then `upgrade`). An error that was already there before the upgrade is logged but does not roll back
 (rolling back would not fix it); if `health` gave no report before the upgrade, every error
 counts. Warnings keep the release. The output must be a valid report: a `health` that crashes
 before it (a module that cannot be imported, say), prints something else, or exits with a code
@@ -4233,7 +4233,11 @@ successful run for 3 nights, naming what keeps deferring it (root's check; the d
 `health` shows it from root's health record).
 
 `health`'s `docker-patching` row shows the setting, what is pending and the last run, with no
-sudo (`sudo boxmunge-server docker-patch --status` shows the same in full); `sudo boxmunge-server docker-patch --now` patches at once, whatever the setting and the time.
+sudo; so does `docker-patch --status` from the deploy shell (root's result, with its age; as
+root it shows the same in full). `docker-patch --now` from the deploy shell patches at once,
+whatever the setting and the time: it runs root's fixed `boxmunge-docker-patch now` helper,
+which starts the run as the system unit `boxmunge-docker-patch-now` (closing the SSH session
+does not stop it), waits for it and prints the state. Every container restarts, as in the window.
 
 **Holding Docker for manual patching.** If you really must, set this in `boxmunge.yml` as the
 supervisor user:
@@ -4443,10 +4447,11 @@ as `supervisor`:
 
 ```bash
 sudo /opt/boxmunge/bin/boxmunge-upgrade force-target 0.11.1   # override the blocklist and forward-only check
-sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist 0.11.1  # forget a failed version
 ```
 
-Neither is available from the deploy shell or MCP. The target release's own upgrade
+`force-target` is not available from the deploy shell or MCP. A failed version is forgotten from the
+deploy shell with `upgrade --clear-blocklist 0.11.1`, which allows a retry (the retry is still verified,
+probed and rolled back). The target release's own upgrade
 floor still applies to `force-target`; upgrade to the bridge it names first.
 `force-target` cannot go below the first
 release after 0.10.1: older bundles have no hash-pinned `requirements-mcp.txt`, which every
@@ -4456,7 +4461,9 @@ While auto-update skips a security or break-fix release because this box's block
 nothing installs it, so the skip is never silent: each run logs a warning, an alert goes out
 (again at most once a day per version), and the `platform-updates` health check warns. Each
 says whether an upgrade on this box blocklisted that version (root keeps its own record of each
-version it blocklists, in `upgrade-root/`) or not, and gives the `clear-blocklist` command.
+version it blocklists, in `upgrade-root/`) or not. Each also says that auto-update moves on by itself
+when a newer release is published, and that to retry the version now you run
+`upgrade --clear-blocklist <version>`, then `upgrade`, from the deploy shell.
 
 `upgrade` (and `--target`, `--repair-deps`) runs apart from the session that started it: its
 output is relayed as it comes, a caller that stops reading its output no longer holds the

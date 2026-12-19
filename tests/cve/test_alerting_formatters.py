@@ -184,8 +184,9 @@ def test_quarantine_alert_names_skip_cooldown_and_clear_time() -> None:
         "project, so they wait for the operator either way):\n"
         "- cache: sha256:cccccccccccc, cleared its cooldown at 2026-12-04T00:10:00Z\n"
         "- db: sha256:bbbbbbbbbbbb, in cooldown until 2026-12-04T00:10:00Z\n"
-        "To start them now (operator, as the supervisor account): sudo boxmunge-server "
-        "supply-chain skip-cooldown demo --reason '...', then boxmunge security resume demo "
+        "Starting them before their cooldown clears sets the cooldown aside, a deliberate "
+        "override kept for the supervisor account: sudo boxmunge-server supply-chain "
+        "skip-cooldown demo --reason '...', then boxmunge security resume demo "
         "(it rescans, and lifts the quarantine only if the new images clear it).")
     assert alert.body.count("skip-cooldown") == 1
 
