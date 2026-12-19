@@ -254,6 +254,15 @@ def source_plugins(paths: BoxPaths) -> dict[str, Any]:
         raise ProjectScanError(f"Cannot read source plugin registrations: {exc}") from exc
 
 
+def _registry_plugin(paths: BoxPaths, plugin: str) -> bool:
+    from boxmunge.plugin_store import installed
+    try:
+        entry = installed(paths).get(plugin)
+    except (OSError, ValueError) as exc:
+        raise ProjectScanError(f"Cannot read plugin registrations: {exc}") from exc
+    return entry is not None and (entry.release or {}).get("kind", "registry") == "registry"
+
+
 def plugin_inventory(paths: BoxPaths, plugin: str, *,
                      image_id: str | None = None) -> ImageInventory:
     """The selected built image and the ledger's pinned build inputs.
@@ -265,6 +274,14 @@ def plugin_inventory(paths: BoxPaths, plugin: str, *,
     from boxmunge.supply_chain.ledger import read_ledger
     from boxmunge.supply_chain.refs import DIGEST_RE
     entry = source_plugins(paths).get(plugin)
+    if entry is None and image_id is not None and _registry_plugin(paths, plugin):
+        # A signed registry release has no build inputs on this box: the
+        # candidate image is everything that will run.
+        if not DIGEST_RE.fullmatch(image_id):
+            raise ProjectScanError(f"Plugin {plugin!r} needs a local sha256 image ID")
+        inventory = ImageInventory(BASIS_STARTUP_IMAGES, None)
+        inventory.targets.append(ScanTarget("ui", image_id))
+        return inventory
     if entry is None:
         raise ProjectScanError(f"Plugin {plugin!r} has no source registration")
     selected = image_id if image_id is not None else entry.release["image_id"]

@@ -97,7 +97,7 @@ def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> ProjectSca
                        if f.disposition == Disposition.QUARANTINE})
     if blocking:
         raise ProjectScanError(f"Plugin {plugin}: image {image_id} is still quarantinable "
-                               f"({', '.join(blocking)}); ship a fixed source release")
+                               f"({', '.join(blocking)}); ship a fixed release")
     if not scan.complete:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan; refusing image change: "
                                    + "; ".join([*scan.incomplete_reasons(), *scan.warnings]))

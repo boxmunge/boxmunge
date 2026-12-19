@@ -33,7 +33,7 @@ ALLOWED_COMMANDS: set[str] = {
     # Project lifecycle
     "add-git-project", "stage", "promote", "unstage",
     "prod-deploy", "rollback", "project-delete", "diff",
-    "plugin-deploy", "plugin-rollback", "plugin-status", "plugin-layouts",
+    "plugin-deploy", "plugin-rollback", "plugin-status", "plugin-layouts", "plugin-update",
     "project-add", "project-list",
     "pause", "resume", "recover",
     # Data: `data adopt` names an anonymous volume; `data chown` gives a
@@ -205,7 +205,8 @@ This is a restricted shell. Available commands:
   status              Dashboard of all projects
   plugin-deploy <name>   Redeploy a source plugin through the root runner
   plugin-layouts <name>  Fetch edited source-plugin layouts (tar; --id for JSON)
-  plugin-rollback <name> Restore the previous source image
+  plugin-rollback <name> Restore the previous plugin image
+  plugin-update <name> --version X  Update a signed registry plugin
   plugin-status <name>   Show the last plugin request result
   prod-deploy <project>  Deploy to production (skip staging)
   stage <project>     Stage for verification

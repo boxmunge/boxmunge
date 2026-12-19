@@ -5188,6 +5188,10 @@ names no tag, so anything that signer ever signed verifies under any `--version`
 does not stop an older release retagged as a newer one. Prefer a release-tag pattern.
 Any other pattern is refused before anything changes, with the accepted forms. See
 `docs/plugins/PUBLISHING.md`.
+Updates of an installed registry plugin need no sudo: the deploy shell runs
+`plugin-update NAME --version X.Y.Z` through the plugin request runner described
+under "Source plugin redeploy runner" below. Sudo stays for the first install and
+for any trust change (a new publisher, image repository, host or role).
 The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
 the image. The image then runs by digest with its own API socket directory and persistent `/data` volume mounted.
 
@@ -5398,6 +5402,25 @@ refused. Run `plugin remove NAME`, then install from source. Data is not carried
 over: retained `/data` is bound to the old publisher and blocks source
 installation until explicitly removed after inspection. Use `plugin remove NAME
 --purge` only when deleting that data is intended.
+
+The same root runner updates signed registry plugins. After root's first
+install, the deploy shell runs `plugin-update NAME --version X.Y.Z`. The request
+carries only the plugin name and a strictly validated version; a request that
+also names an image, publisher, host or role is refused. Root takes the image
+repository and the publisher issuer, subject and repository from the recorded
+registration, binds the pin to exactly that version's tag and verifies the
+signature there, as install does. A version the pin's tag pattern does not
+accept is refused, including a release candidate when the pin has no `-rc`
+group. A release whose manifest names another plugin or role is refused; the
+UI host, consent, data volume and UID are kept. The image is scanned before it
+starts with the gate below, and the previous image is retained, so
+`plugin-rollback NAME` works for registry plugins too. Refusals say what to do;
+a trust change prints the `sudo boxmunge-server plugin install` command that
+accepts it after review. A refused image is removed again unless the
+registration still pins it, and the runner removes registry images that are
+neither current nor previous after each swap. Registry update scans gate the
+start only: fleet scans and their `plugin-scan` health row still cover source
+plugins only.
 
 Root first installs a source plugin with `sudo boxmunge-server plugin install
 --source SOURCE`. The deploy shell can then run `plugin-deploy NAME [--ref REF |

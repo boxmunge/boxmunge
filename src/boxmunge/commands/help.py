@@ -83,6 +83,7 @@ Project operations:
   ui                      Enroll, list and remove passkeys; configure the gate
   plugin-deploy NAME [--ref REF | --bundle FILE]
   plugin-rollback NAME
+  plugin-update NAME --version X.Y.Z
   plugin-status NAME
   plugin                  List plugins; install and manage them as supervisor
   console                 Open the boxmunge TUI
