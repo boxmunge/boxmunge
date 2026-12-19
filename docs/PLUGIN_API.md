@@ -1156,9 +1156,11 @@ deduplication is not permission to reuse a read approval. Custom browser
 adapters must carry `approval_id` on each security GET and forward approvals for
 sensitive action reads. The starter's `/api/security?project=…` route cannot
 carry a sensitive-read approval and is refused on installed apid. Its
-`/api/approval` route also refuses security/supply-chain read action names, so
-the starter cannot prepare these read approvals. A custom adapter must add
-bounded routes for this flow. Until then, read them over SSH: `boxmunge security PROJECT` for CVE findings, and the `supply-chain` views for supply-chain state, in the deploy shell or as root.
+`/api/approval` route admits `security.summary` only with exactly
+`params: {"view":"sessions"}`, for the general owner sessions view. Other security
+and supply-chain read approvals still need a custom bounded adapter. Read
+those over SSH: `boxmunge security PROJECT` for CVE findings, and the
+`supply-chain` views for supply-chain state, in the deploy shell or as root.
 
 The four security endpoints require the root security flag and a passkey per
 use. The two log views accept `limit` (1–200, default 50) and opaque `cursor`;
@@ -1190,6 +1192,29 @@ plugin loses that project permission.
   id for one status screen, or `"all"` for all on the caller's host. This leaves
   owner sessions and status screen support enabled.
 
+The starter browser adapter requests these approvals with `POST /api/approval`,
+`{"action":"walls.create|walls.extend|walls.end","params":{...},"return_to":"/…"}`
+(`return_to` is optional). It forwards to `POST /v1/approvals`; the gate shows
+apid's canonical plan and obtains the passkey approval. Approval state events
+and reconnect catch-up use the existing flow.
+
+After approval, the browser sends `{"params":{...},"approval_id":"<id>"}` to
+one of these fixed endpoints:
+
+| Browser POST | Upstream POST | Inline result in `data` |
+| --- | --- | --- |
+| `/api/status-screens/create` | `/v1/actions/walls.create` | `{id, url}` |
+| `/api/status-screens/extend` | `/v1/actions/walls.extend` | `{}` |
+| `/api/status-screens/end` | `/v1/actions/walls.end` | `{}` |
+
+The adapter validates the action's public fields and forwards
+`{"params":{...},"approval":{"approval_id":"<id>"}}` with the current
+gate session proof. It returns the upstream response envelope unchanged.
+End always invokes `walls.end`; `/api/session-end` remains for owner sessions.
+These inline results are never jobs. The starter's
+`bmExecuteStatusScreen(action, params, approvalId)` helper returns the `data`
+object unchanged; the status screen UI calls it after the gate approval.
+
 A UI-role dashboard lists its own status screens with `walls.list`, a low-risk
 read that needs a fresh login `session_proof` and no passkey. Like the actions
 above it does not need the root security flag; a plugin without the UI role is
@@ -1204,6 +1229,12 @@ successful listing is not audited; a refused or failed one is. It returns:
             "last_seen": 1765003200}],
  "support": "on"}
 ```
+
+The starter exposes this read as `POST /api/status-screens` with an empty
+JSON object. Its bounded adapter adds `params: {}` and the gate's fresh session
+proof, with no approval. The Status screens list refreshes when opened, after
+each create, extend or end, and on manual refresh. The separate “View sessions
+with passkey” control retains the general sessions security view.
 
 Only live screens bound to the caller's own registration host are listed,
 oldest first; other plugins' screens never appear. Ended, expired, idle and
@@ -1235,6 +1266,21 @@ header. The gate accepts exactly the four apid `wall.check` fields
 or missing or extra fields. Never infer the expiry from cookies. The starter
 serving step will use this expiry from seven days before it to render
 “This status screen stops on <date>. Extend it from the dashboard.”
+
+The starter's `/api/wall/layout` display document omits each panel's `source`,
+including project and app names. It retains display fields (id, type, title,
+position and rendering options); the server resolves sources from the bound
+layout. The screen adapts projected app rows directly, without source metadata.
+It validates grid and panel numbers before setting CSS and explains broken panels.
+HTTP 401, 403 and 410 stop polling. Unreadable responses show a plain message;
+transient failures back off, then stop after five failed polls with a reload prompt.
+
+Screen reads have their own two-request lane and four-request backlog, separate
+from owner reads. Successful wall-safe panel projections are coalesced and reused
+for ten seconds per layout, project, panel and layout revision. Raw reads and
+errors are never cached. Compiled custom themes are shared for sixty seconds,
+keyed by theme and upstream ETags. Built-in themes have no generated stylesheet;
+`/wall/theme/<builtin>.css` returns 404.
 
 apid cannot tell screen traffic apart from the plugin's other traffic: it sees the
 plugin's own identity and grant. So a plugin's status-screen safety depends on its

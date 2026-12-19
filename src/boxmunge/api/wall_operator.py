@@ -40,11 +40,11 @@ def create(paths, walls, params):
     grant = PluginGrants(paths, owner=root_state.OWNER).get(params['plugin'])
     if (grant.release or {}).get('role') != 'ui':
         raise VerificationError('Status screens require a UI-role plugin.')
-    values(params['layout'], params.get('project'), params['label'], params.get('days', 30))
+    label = values(params['layout'], params.get('project'), params['label'], params.get('days', 30))
     keys = PasskeyStore(paths).listing_for_gate()
     if not any(key['credential_id'] == params['credential'] for key in keys):
         raise VerificationError('Choose an active passkey id from ui passkeys list for this status screen.')
     plugin_wall.enable_for_create(paths, grant.name)
     record = walls._create(params['credential'], grant.host, params['layout'], params.get('project'),
-                               params['label'], params.get('days', 30), plugin=grant.name)
+                               label, params.get('days', 30), plugin=grant.name)
     return {'id': record['id'], 'url': 'https://'+grant.host+'/__boxmunge/wall?'+urlencode({'code': record['code']})}

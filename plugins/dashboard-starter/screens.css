@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.bm .bm-screens{display:flex;flex-direction:column;gap:var(--bm-s4);color:var(--bm-text);min-width:0}
+.bm .bm-screens :is(p,h3,h4,dl){margin:0}
+.bm .bm-screens :is(input,select){max-width:100%;min-width:0}
+.bm .bm-screens :is(button,input,select){min-height:44px}
+.bm .bm-screens :is(button,input,select):focus-visible{outline:2px solid var(--bm-text);outline-offset:3px}
+.bm .bm-screens :is(.bm-small,dt){color:var(--bm-text)}
+.bm .bm-screens-list{display:grid;gap:var(--bm-s4);min-width:0}
+.bm .bm-screens-row{display:flex;flex-direction:column;gap:var(--bm-s3);padding:var(--bm-s4);background:var(--bm-surface-solid);border:var(--bm-bw) solid var(--bm-surface-border);border-radius:var(--bm-r-md);min-width:0;overflow-wrap:anywhere}
+.bm .bm-screens-meta{display:grid;grid-template-columns:minmax(5rem,auto) minmax(0,1fr);gap:var(--bm-s2) var(--bm-s4);color:var(--bm-text)}
+.bm .bm-screens-meta dt{font-weight:600}
+.bm .bm-screens-meta dd{margin:0;overflow-wrap:anywhere}
+.bm .bm-screens-owners{display:grid;gap:var(--bm-s3)}
+.bm .bm-screens-form,.bm .bm-screens-pairing{display:flex;flex-direction:column;align-items:stretch;gap:var(--bm-s4);padding:var(--bm-s4);min-width:0;border:var(--bm-bw) solid var(--bm-text);border-radius:var(--bm-r-md);background:var(--bm-surface-solid);color:var(--bm-text);overflow-wrap:anywhere}
+.bm .bm-screens .bm-btnrow{flex-wrap:wrap;min-width:0}
+.bm .bm-screens button{white-space:normal;overflow-wrap:anywhere}
+.bm .bm-screens button[data-state]:not(:disabled){color:var(--bm-text);background:var(--bm-surface-solid);opacity:1;filter:none}
+.bm #screens-error{background:var(--bm-surface-solid);color:var(--bm-text);border-color:var(--bm-danger)}
+.bm .bm-screens .bm-field{min-width:0}
+.bm #sessions-view .bm-panel__head{flex-wrap:wrap;gap:var(--bm-s3)}
+.bm #sessions-view [hidden]{display:none}
+@media(max-width:480px){.bm .bm-screens-meta{grid-template-columns:minmax(0,1fr)}.bm .bm-screens-meta dd{margin-block-end:var(--bm-s2)}.bm .bm-screens .bm-btnrow>*{flex:1 1 100%}.bm #sessions-open{min-height:44px}}
+@media(forced-colors:active){.bm .bm-screens :is(button,input,select):focus-visible{outline:2px solid CanvasText}}
+@media(prefers-reduced-motion:reduce){.bm .bm-screens button,.bm .bm-screens button::after{animation:none;transition:none}}
