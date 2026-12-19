@@ -2,8 +2,10 @@
 """Two readings in, one sample out: rates over the interval between them.
 
 A reading is {"t": monotonic seconds, "cpu", "memory", "network", "disk_io",
-"disk_space": tuple or Missing, "projects": {project: {container id:
-counters}} or Missing}. A rate needs the counter in both readings and never
+"disk_space": tuple or Missing, "projects": {environment: {project:
+{container id: counters}}} or Missing}. Each project row is its production
+part, with its staging part nested under "staging": null while no staging
+container runs, else the same fields. A rate needs the counter in both readings and never
 goes negative: a counter that went backwards (a device removed, a container
 restarted) is null for that sample with the reason, not a zero. A project
 with no running containers is null throughout, with reason NOT_RUNNING.
@@ -14,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from boxmunge.domain_index import PRODUCTION, STAGING
 from boxmunge.host_metrics import (
     BACKWARDS as _BACKWARDS, CPU_COUNT, NO_CPU_TIME, NO_PREVIOUS as _NO_PREVIOUS, NOT_RUNNING,
     STARTED as _STARTED, Missing,
@@ -71,15 +74,16 @@ def _box(prev: dict[str, Any], cur: dict[str, Any], dt: float) -> tuple[dict[str
     return box, [{"metric": name, "reason": text[0]} for name, text in reasons.items() if text]
 
 
-def _part(value: Any, index: int) -> Any:
+def _nth(value: Any, index: int) -> Any:
     return value if value is None or isinstance(value, Missing) else value[index]
 
 
-def _project(name: str, before: dict[str, Any] | None, after: dict[str, Any], dt: float,
-             cpus: int | None) -> dict[str, Any]:
-    """*before* is None when the previous reading could not map projects."""
+def _part(before: dict[str, Any] | None, after: dict[str, Any], dt: float,
+          cpus: int | None) -> dict[str, Any]:
+    """One environment's figures. *before* is None when the previous reading
+    could not map projects."""
     if not after:
-        return {"project": name, "containers": 0, "cpu_pct": None, "mem_bytes": None,
+        return {"containers": 0, "cpu_pct": None, "mem_bytes": None,
                 **dict.fromkeys(_RATES), "unavailable": NOT_RUNNING}
     reasons: list[str] = []
     started = before is None or any(cid not in before for cid in after)
@@ -113,14 +117,24 @@ def _project(name: str, before: dict[str, Any] | None, after: dict[str, Any], dt
         reasons.append(CPU_COUNT)
     cpu = None if cpu_usec is None or cpus is None else round(cpu_usec / (cpus * 10_000), 1)
     return {
-        "project": name, "containers": len(after), "cpu_pct": cpu,
+        "containers": len(after), "cpu_pct": cpu,
         "mem_bytes": total([c["mem_bytes"] for c in after.values()]),
-        "net_rx_bytes_per_s": rate(lambda c: _part(c["net"], 0)),
-        "net_tx_bytes_per_s": rate(lambda c: _part(c["net"], 1)),
-        "disk_read_bytes_per_s": rate(lambda c: _part(c["io"], 0)),
-        "disk_write_bytes_per_s": rate(lambda c: _part(c["io"], 1)),
+        "net_rx_bytes_per_s": rate(lambda c: _nth(c["net"], 0)),
+        "net_tx_bytes_per_s": rate(lambda c: _nth(c["net"], 1)),
+        "disk_read_bytes_per_s": rate(lambda c: _nth(c["io"], 0)),
+        "disk_write_bytes_per_s": rate(lambda c: _nth(c["io"], 1)),
         "unavailable": "; ".join(dict.fromkeys(reasons)) or None,
     }
+
+
+def _project(name: str, earlier: dict[str, Any] | None, now: dict[str, Any], dt: float,
+             cpus: int | None) -> dict[str, Any]:
+    """*name*'s row: production, and staging nested (None while not running)."""
+    def before(env: str) -> dict[str, Any] | None:
+        return None if earlier is None else earlier[env].get(name, {})
+    staging = now[STAGING].get(name)
+    return {"project": name, **_part(before(PRODUCTION), now[PRODUCTION][name], dt, cpus),
+            "staging": _part(before(STAGING), staging, dt, cpus) if staging else None}
 
 
 def build_sample(prev: dict[str, Any], cur: dict[str, Any], seq: int, at: str) -> dict[str, Any]:
@@ -136,7 +150,6 @@ def build_sample(prev: dict[str, Any], cur: dict[str, Any], seq: int, at: str) -
     else:
         cpus = None if isinstance(cur["cpu"], Missing) else cur["cpu"][2]
         earlier = None if isinstance(prev["projects"], Missing) else prev["projects"]
-        projects = [_project(name, None if earlier is None else earlier.get(name, {}),
-                             counters, dt, cpus)
-                    for name, counters in sorted(cur["projects"].items())]
+        now = cur["projects"]
+        projects = [_project(name, earlier, now, dt, cpus) for name in sorted(now[PRODUCTION])]
     return {"seq": seq, "at": at, "box": box, "projects": projects, "unavailable": unavailable}

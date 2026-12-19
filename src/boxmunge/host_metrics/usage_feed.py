@@ -25,12 +25,13 @@ from boxmunge.host_metrics import DailyWarnings, Missing
 from boxmunge.host_metrics.usage_history import UsageHistory
 from boxmunge.host_metrics.usage_store import FLUSH_EVERY, UsageStore, UsageUnreadable, Version
 
-CpuStep = tuple[float, int, dict[str, int], int]   # seconds, box busy usec, project usec, CPUs
+Unit = tuple[str, str]                              # (project, environment)
+CpuStep = tuple[float, int, dict[Unit, int], int]   # seconds, box busy usec, usec per unit, CPUs
 
 
 def cpu_step(prev: dict[str, Any], cur: dict[str, Any]) -> CpuStep | None:
-    """The CPU time the box and each project used between two readings, or
-    None when any counter in the step cannot be trusted."""
+    """The CPU time the box and each project's environment used between two
+    readings, or None when any counter in the step cannot be trusted."""
     dt = cur["t"] - prev["t"]
     before, after = prev["cpu"], cur["cpu"]
     if dt <= 0 or isinstance(before, Missing) or isinstance(after, Missing):
@@ -41,31 +42,32 @@ def cpu_step(prev: dict[str, Any], cur: dict[str, Any]) -> CpuStep | None:
     earlier, now = prev["projects"], cur["projects"]
     if isinstance(earlier, Missing) or isinstance(now, Missing):
         return None
-    projects: dict[str, int] = {}
-    for name, containers in now.items():
-        if not containers:
-            continue
-        then = earlier.get(name, {})
-        usec = 0
-        for cid, counters in containers.items():
-            if cid not in then:
-                return None                                   # started in this step
-            a, b = then[cid]["cpu_usec"], counters["cpu_usec"]
-            if isinstance(a, Missing) or isinstance(b, Missing) or b < a:
-                return None
-            usec += b - a
-        projects[name] = usec
+    projects: dict[Unit, int] = {}
+    for env, units in now.items():
+        for name, containers in units.items():
+            if not containers:
+                continue
+            then = earlier[env].get(name, {})
+            usec = 0
+            for cid, counters in containers.items():
+                if cid not in then:
+                    return None                               # started in this step
+                a, b = then[cid]["cpu_usec"], counters["cpu_usec"]
+                if isinstance(a, Missing) or isinstance(b, Missing) or b < a:
+                    return None
+                usec += b - a
+            projects[(name, env)] = usec
     cpus = after[2]
     # Jiffies give the busy share; the step's wall time gives the seconds.
     return dt, round(busy / total * cpus * dt * 1e6), projects, cpus
 
 
-def traffic_step(steps: dict[str, tuple[int, ...]], mapped: dict[str, list[str]]
-                 ) -> tuple[dict[str, tuple[int, int]], tuple[int, int]]:
-    """(requests, bytes out) per project and for every other host."""
+def traffic_step(steps: dict[str, tuple[int, ...]], mapped: dict[Unit, list[str]]
+                 ) -> tuple[dict[Unit, tuple[int, int]], tuple[int, int]]:
+    """(requests, bytes out) per (project, environment) and for every other host."""
     from boxmunge.traffic_shield.traffic import BYTES_OUT, REQUESTS
-    owner = {host: project for project, hosts in mapped.items() for host in hosts}
-    projects: dict[str, tuple[int, int]] = {}
+    owner = {host: unit for unit, hosts in mapped.items() for host in hosts}
+    projects: dict[Unit, tuple[int, int]] = {}
     other = (0, 0)
     for host, step in steps.items():
         sent = (step[REQUESTS], step[BYTES_OUT])
@@ -137,7 +139,7 @@ class UsageRecorder:
             self.history.record_cpu(*step)  # type: ignore[union-attr]
         self._flush_if_due()
 
-    def on_traffic(self, dt: float, steps: dict[str, tuple[int, ...]], mapped: dict[str, list[str]]) -> None:
+    def on_traffic(self, dt: float, steps: dict[str, tuple[int, ...]], mapped: dict[Unit, list[str]]) -> None:
         """The watcher's listener: one Caddy step and the host map it was taken with."""
         projects, other = traffic_step(steps, mapped)
         self.history.record_traffic(dt, projects, other)  # type: ignore[union-attr]

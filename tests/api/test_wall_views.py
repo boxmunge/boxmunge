@@ -28,9 +28,12 @@ def test_job_projection_drops_nested_and_unlisted_fields():
 def test_project_and_backups_closed_projections():
     result = wall_views.project('project.get', {'project': 'shop', 'lifecycle': 'running', 'health': {'status': 'ok', 'last_check': 'date', 'message': 'secret'},
         'deploy': {'deployed_at': 'date', 'ref': 'secret'}, 'paused': {'paused_at': 'time', 'reason': 'secret'},
-        'quarantine': {'reason': 'secret'}, 'backup_available': True, 'git_manifest': 'secret', 'failure_reason': 'secret'})
+        'quarantine': {'reason': 'secret'}, 'backup_available': True, 'git_manifest': 'secret', 'failure_reason': 'secret',
+        'staging': {'active': True, 'id': 'secret', 'ref': 'secret', 'state': 'ready'}})
     assert result == {'project': 'shop', 'lifecycle': 'running', 'health': {'status': 'ok', 'last_check': 'date'},
-                      'deploy': {'deployed_at': 'date'}, 'paused': {'paused_at': 'time'}, 'quarantine': True, 'backup_available': True}
+                      'deploy': {'deployed_at': 'date'}, 'paused': {'paused_at': 'time'}, 'quarantine': True, 'backup_available': True,
+                      'staging': {'active': True}}
+    assert wall_views.project('project.get', {'project': 'shop'})['staging'] == {'active': False}
     assert wall_views.project('backups.list', {'project': 'shop', 'snapshots': [{'name': 'secret', 'kind': 'data', 'taken_at': 'date', 'size': 1, 'status': 'signed'}]}) == {
         'snapshots': [{'kind': 'data', 'taken_at': 'date', 'size': 1, 'status': 'signed'}]}
 

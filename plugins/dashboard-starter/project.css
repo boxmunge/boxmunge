@@ -102,3 +102,11 @@
 @media (max-width:380px){
   .phead .acts .bar{flex-wrap:wrap;justify-content:flex-start}
 }
+
+/* Live: the staging line under production's, quieter and shorter. */
+.stg-live{border-top:var(--bm-bw) solid var(--bm-surface-border)}
+.stg-live .stg-h{padding:var(--bm-s2) var(--bm-s4) 0;font-size:var(--bm-size-1);color:var(--bm-text-3);text-transform:var(--bm-label-case)}
+.stg-live .cell-h .val{font-size:var(--bm-size-3)}
+.stg-live .cell canvas{height:40px}
+/* A live meta wrapped for its tooltip keeps the icon-to-text gap the bare meta has. */
+.sec-h [data-part="livemeta"] > span{display:inline-flex;align-items:center;gap:var(--bm-s2)}

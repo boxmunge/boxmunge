@@ -120,6 +120,8 @@ def project(name, data, *, show=()):
             if field in data:
                 result[field] = pick(data[field], fields) if isinstance(data[field], dict) else None
         result['quarantine'] = data.get('quarantine') is not None
+        # Whether something is staged, never its release ref or id.
+        result['staging'] = {'active': isinstance(data.get('staging'), dict) and data['staging'].get('active') is True}
         return result
     if name == 'backups.list':
         return {'snapshots': [pick(row, ('kind', 'taken_at', 'size', 'status')) for row in data['snapshots'][:MAX_ROWS]]}

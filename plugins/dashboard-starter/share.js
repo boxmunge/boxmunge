@@ -260,7 +260,7 @@
       if (sticky && active === key) { sticky = false; setActive(null); } else { sticky = true; setActive(key); }
       return;
     }
-    if (key.startsWith("p:")) BM.router.go(key.slice(2));
+    if (key.startsWith("p:") || key.startsWith("s:")) BM.router.go(key.slice(2));   // a project, or its staging
     else if (key.startsWith("other:")) {
       toggle(ch, key, true);
       ch.legend.querySelector(`.sh-row[data-key="${CSS.escape(key)}"]`)?.focus();

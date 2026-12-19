@@ -118,9 +118,9 @@ assert.equal(m12.lookup.get('p:p09').slice, 'other:mem'); assert.match(m12.looku
 
 // Usage: traffic counts requests; system projects and unmatched requests are System; absent projects have no requests.
 const doc = {window: '24h', since: '2026-12-19T09:00:00Z', covered_s: 10800,
-  cpu: {projects: [{project: 'blog', cpu_seconds: 2160}, {project: 'shop', cpu_seconds: 1080}, {project: 'dashboard', cpu_seconds: 540}],
+  cpu: {projects: [{project: 'blog', env: 'production', cpu_seconds: 2160}, {project: 'shop', env: 'production', cpu_seconds: 1080}, {project: 'dashboard', env: 'production', cpu_seconds: 540}],
     other_seconds: 1080, total_busy_seconds: 4860, cpus: 4, covered_s: 10800},
-  traffic: {projects: [{project: 'blog', requests: 3000, bytes_out: 5e8}, {project: 'shop', requests: 1000, bytes_out: 1e8}, {project: 'dashboard', requests: 50, bytes_out: 1e6}],
+  traffic: {projects: [{project: 'blog', env: 'production', requests: 3000, bytes_out: 5e8}, {project: 'shop', env: 'production', requests: 1000, bytes_out: 1e8}, {project: 'dashboard', env: 'production', requests: 50, bytes_out: 1e6}],
     other_requests: 950, other_bytes_out: 2e6, covered_s: 10800}};
 const base = {doc, window: '24h', users: ['blog', 'shop', 'wiki'], systemNames: new Set(['dashboard']), colors, now, detail: true};
 const web = S.usage('web', base);
@@ -157,5 +157,32 @@ same(qw.items, []); same(qw.notes.map(n => n.text), ['No requests: blog, shop, w
 const full = {...doc, since: '2026-11-01T00:00:00Z', cpu: {...doc.cpu, covered_s: 86400}, traffic: {...doc.traffic, covered_s: 86400}};
 assert.equal(S.usage('web', {...base, doc: full}).meta[0].text, 'Last 24 h');
 assert.equal(S.usage('web', {...base, doc: full}).rest.l3, 'in 24 h');
+
+// Staging: its own row and slice right after its project's, a lighter mix of the project's colour, never in System.
+const stagingColor = S.stagingColor('var(--bm-series-2)');
+assert.equal(stagingColor, 'color-mix(in oklab, var(--bm-series-2) 70%, var(--bm-surface-solid))');
+const sm = S.memory({used: 5 * GB, total: 8 * GB, colors, users: [{name: 'blog', value: 2 * GB}, {name: 'blog', env: 'staging', value: 0.5 * GB},
+  {name: 'shop', value: 2.2 * GB}, {name: 'wiki', value: 0}, {name: 'wiki', env: 'staging', value: null, reason: 'Starting.'}], sys: []});
+same(sm.items.map(i => [i.key, i.label]), [['p:blog', 'blog'], ['s:blog', 'blog · staging'], ['p:shop', 'shop'], ['system', 'System'], ['free', 'Free']]);
+assert.equal(sm.items[1].color, S.stagingColor(colors.get('blog'))); assert.equal(sm.items[1].name, 'blog');
+assert.equal(sm.items.find(i => i.key === 'system').value, 0.3 * GB);   // used minus production and staging
+same(sm.notes.map(n => n.text), ['Not measured: wiki · staging', 'Production stopped: wiki']);   // its staging runs, so say which part stopped
+assert.equal(sm.lookup.get('s:wiki').label, 'wiki · staging'); assert.match(sm.items[1].tip, /^Staging: /);
+// Grouping keeps a project's rows together: whole projects take slices while they fit in 5; Other holds 2 rows or more.
+const rowsOf = (name, prod, stg) => [{name, value: prod}, ...(stg == null ? [] : [{name, env: 'staging', value: stg}])];
+const g7 = S.group([...rowsOf('a', 50, 40), ...rowsOf('b', 60), ...rowsOf('c', 30, 5), ...rowsOf('d', 20), ...rowsOf('e', 10)]);
+same(g7.own.map(r => [r.name, r.env || 'production']), [['a', 'production'], ['a', 'staging'], ['b', 'production'], ['c', 'production'], ['c', 'staging']]);
+same(g7.other.map(r => r.name), ['d', 'e']);
+const tight = S.group([...rowsOf('a', 9), ...rowsOf('b', 8), ...rowsOf('c', 7), ...rowsOf('d', 6), ...rowsOf('e', 3, 2.5), ...rowsOf('f', 1)]);
+same(tight.own.map(r => r.name), ['a', 'b', 'c', 'd']); same(tight.other.map(r => r.name + (r.env ? '·s' : '')), ['e', 'e·s', 'f']);
+for (const gr of [g7, tight]) assert.ok(gr.other.length === 0 || gr.other.length >= 2);
+assert.equal(S.group([...rowsOf('a', 9, 1), ...rowsOf('b', 8, 1), ...rowsOf('c', 7)]).other.length, 0);   // 5 rows: all own
+// Usage: a user project's staging rows are its own; a system project's are part of System.
+const sdoc = {...doc, traffic: {...doc.traffic, projects: [...doc.traffic.projects, {project: 'blog', env: 'staging', requests: 500, bytes_out: 2e6},
+  {project: 'dashboard', env: 'staging', requests: 50, bytes_out: 1e6}].sort((a, b) => a.project.localeCompare(b.project) || a.env.localeCompare(b.env))}};
+const sw = S.usage('web', {...base, doc: sdoc});
+same(sw.items.map(i => [i.key, i.value]), [['p:blog', 3000], ['s:blog', 500], ['p:shop', 1000], ['system', 1050]]);
+assert.equal(sw.items[1].extra, '2.0 MB'); assert.match(sw.items[1].tip, /^Staging: 500 requests/);
+same(sw.items.find(i => i.key === 'system').children.map(c => [c.label, c.value]), [['dashboard', 100], ['No site matched', 950]]);
 
 console.log('starter_share ok');

@@ -55,16 +55,33 @@
     }
     return out;
   }
+  /** A project's staging colour: its own hue, mixed toward the surface (lighter on light themes, quieter on dark).
+      70 % keeps it at least 0.127 OKLab from its project and 2.5:1 (light) / 3.5:1 (dark) against the surface. */
+  const stagingColor = color => `color-mix(in oklab, ${color} 70%, var(--bm-surface-solid))`;
+
+  /* ---------- rows: a project's production and, while it runs, its staging ---------- */
+  const STAGING = "staging";
+  const staged = i => i.env === STAGING;
+  const rowKey = i => `${staged(i) ? "s" : "p"}:${i.name}`;
+  const rowLabel = i => staged(i) ? `${i.name} · staging` : i.name;
+  const byRow = (a, b) => cmp(a.name, b.name) || staged(a) - staged(b);
 
   /* ---------- grouping and percentages ---------- */
-  /** Split projects ({name, value}: null unmeasured, 0 nothing, > 0 measured) into own slices and Other.
-      Up to 6 measured projects get a slice each; from 7, the top 5 do and the rest (2 or more) are Other. */
+  /** Split rows ({name, env?, value}: null unmeasured, 0 nothing, > 0 measured) into own slices and Other. A project's
+      production and staging rows stay together, ordered by the project's total. Up to 6 measured rows get a slice
+      each; from 7, whole projects take slices while they fit in 5 and the rest (2 rows or more) are Other. */
   function group(items) {
-    const measured = items.filter(i => i.value > 0).sort((a, b) => b.value - a.value || cmp(a.name, b.name));
-    const many = measured.length > 6;
-    return {own: many ? measured.slice(0, 5) : measured, other: many ? measured.slice(5) : [],
-      zero: items.filter(i => i.value === 0).sort((a, b) => cmp(a.name, b.name)),
-      unmeasured: items.filter(i => i.value == null).sort((a, b) => cmp(a.name, b.name))};
+    const projects = new Map();
+    for (const i of items.filter(i => i.value > 0)) (projects.get(i.name) || projects.set(i.name, []).get(i.name)).push(i);
+    const units = [...projects].map(([name, rows]) => ({name, rows: rows.sort(byRow), total: rows.reduce((a, r) => a + r.value, 0)}))
+      .sort((a, b) => b.total - a.total || cmp(a.name, b.name));
+    let own = units.flatMap(u => u.rows), other = [];
+    if (own.length > 6) {
+      let n = 0;
+      while (n < units.length && units.slice(0, n + 1).reduce((a, u) => a + u.rows.length, 0) <= 5) n++;
+      own = units.slice(0, n).flatMap(u => u.rows); other = units.slice(n).flatMap(u => u.rows);
+    }
+    return {own, other, zero: items.filter(i => i.value === 0).sort(byRow), unmeasured: items.filter(i => i.value == null).sort(byRow)};
   }
   /** Whole percentages by largest remainder: they always sum to 100 (or are all 0 when nothing has a value). */
   function percents(values) {
@@ -114,15 +131,22 @@
   /* ---------- one ring ---------- */
   const BASIS = {mem: "of memory", web: "of requests", cpu: "of CPU use"};
   const ZERO = {mem: ["Stopped", "stopped"], web: ["No requests", "no requests"], cpu: ["Idle", "idle"]};
+  // A project whose staging has a row: its zero is production's, said so ("Production stopped: blog").
+  const ZERO_PROD = {mem: "Production stopped", web: "No production requests", cpu: "Production idle"};
   const LABEL = {mem: "Memory", web: "Traffic", cpu: "CPU"};
   /** Ring items, lookup and notes from user projects, System (with its parts) and Free.
-      users: [{name, value, reason?}] (value null: not measured); sys: {value, parts: [{name, value}], rest, tip};
-      tipOf(name, value, pct): a project row's tip; fmt(value): its readout ({n, u}). */
+      users: [{name, env?, value, reason?}] (env "staging": the project's staging; value null: not measured);
+      sys: {value, parts: [{name, value}], rest, tip}; tipOf(row, value, pct): a project row's tip; fmt(value): its readout ({n, u}). */
   function ring(chart, {users, sys, free = null, colors, tipOf, detail, fmt = FMT[chart]}) {
     const g = group(users);
-    const items = g.own.map(p => ({key: `p:${p.name}`, kind: "project", name: p.name, label: p.name, value: p.value, color: colors.get(p.name) || tierColor(2, 0)}));
+    const projectItem = p => {
+      const color = colors.get(p.name) || tierColor(2, 0);
+      return {key: rowKey(p), kind: "project", name: p.name, env: staged(p) ? STAGING : "production", label: rowLabel(p), value: p.value,
+        color: staged(p) ? stagingColor(color) : color};
+    };
+    const items = g.own.map(projectItem);
     if (g.other.length) items.push({key: `other:${chart}`, kind: "other", label: `${g.other.length} others`, value: g.other.reduce((a, p) => a + p.value, 0),
-      children: g.other.map(p => ({key: `p:${p.name}`, kind: "project", name: p.name, label: p.name, value: p.value, color: colors.get(p.name) || tierColor(2, 0)}))});
+      children: g.other.map(projectItem)});
     if (sys.value > 0) {
       const parts = detail ? sys.parts.filter(p => p.value > 0).sort((a, b) => b.value - a.value || cmp(a.name, b.name))
         .map(p => ({key: `sys:${p.name}`, kind: "sys", name: p.name, label: p.name, value: p.value})) : [];
@@ -135,29 +159,34 @@
     const lookup = new Map();
     items.forEach((it, i) => {
       it.pct = pcts[i]; it.pctText = pctText(pcts[i], it.value); it.v = fmt(it.value);
-      if (it.kind === "project") it.tip = tipOf(it.name, it.value, it.pctText);
-      if (it.kind === "other") it.tip = `${it.children.length} smaller projects. Open to list them.`;
+      if (it.kind === "project") it.tip = tipOf(it, it.value, it.pctText);
+      if (it.kind === "other") it.tip = `${it.children.length} smaller ${it.children.some(staged) ? "rows" : "projects"}. Open to list them.`;
       lookup.set(it.key, {slice: it.key, label: it.label, v: it.v, pct: it.pctText, basis: true});
       for (const c of it.children || []) {
         c.pctText = shareText(c.value, total); c.v = fmt(c.value);
-        if (c.kind === "project") c.tip = tipOf(c.name, c.value, c.pctText);
+        if (c.kind === "project") c.tip = tipOf(c, c.value, c.pctText);
         lookup.set(c.key, {slice: it.key, label: c.label, v: c.v, pct: `in ${it.kind === "system" ? "System" : "Other"} · ${c.pctText}`});
       }
     });
-    for (const p of g.zero) lookup.set(`p:${p.name}`, {slice: null, label: p.name, v: {n: "–", u: ""}, pct: ZERO[chart][1]});
-    for (const p of g.unmeasured) lookup.set(`p:${p.name}`, {slice: null, label: p.name, v: {n: "–", u: ""}, pct: "not measured"});
-    const notes = [];
-    if (g.unmeasured.length) notes.push({icon: "warn", tone: "warn", text: `Not measured: ${g.unmeasured.map(p => p.name).join(", ")}`,
-      tip: g.unmeasured.map(p => `${p.name}: ${p.reason || "No reading yet."}`).join(" ") + (chart === "web" ? "" : " Its share is counted in System until it is.")});
-    if (g.zero.length) notes.push({icon: "info", text: `${ZERO[chart][0]}: ${g.zero.map(p => p.name).join(", ")}`, tip: `${ZERO[chart][0]}: ${g.zero.map(p => p.name).join(", ")}.`});
+    for (const p of g.zero) lookup.set(rowKey(p), {slice: null, label: rowLabel(p), v: {n: "–", u: ""}, pct: ZERO[chart][1]});
+    for (const p of g.unmeasured) lookup.set(rowKey(p), {slice: null, label: rowLabel(p), v: {n: "–", u: ""}, pct: "not measured"});
+    const notes = [], names = list => list.map(rowLabel).join(", ");
+    if (g.unmeasured.length) notes.push({icon: "warn", tone: "warn", text: `Not measured: ${names(g.unmeasured)}`,
+      tip: g.unmeasured.map(p => `${rowLabel(p)}: ${p.reason || "No reading yet."}`).join(" ") + (chart === "web" ? "" : " Its share is counted in System until it is.")});
+    const withStaging = new Set(users.filter(staged).map(p => p.name));
+    const prodZero = g.zero.filter(p => !staged(p) && withStaging.has(p.name)), zero = g.zero.filter(p => !prodZero.includes(p));
+    if (zero.length) notes.push({icon: "info", text: `${ZERO[chart][0]}: ${names(zero)}`, tip: `${ZERO[chart][0]}: ${names(zero)}.`});
+    if (prodZero.length) notes.push({icon: "info", text: `${ZERO_PROD[chart]}: ${names(prodZero)}`,
+      tip: `${ZERO_PROD[chart]}: ${names(prodZero)}. ${prodZero.length === 1 ? "Its" : "Their"} staging is shown on its own.`});
     if (!users.length) notes.push({icon: "info", text: "No projects yet."});
     return {items, lookup, notes, total, largest: items.find(i => i.kind === "project") || null, unmeasured: g.unmeasured.length};
   }
 
   /* ---------- the three charts ---------- */
   const problem = (chart, text, meta) => ({chart, state: "off", problem: text, meta});
-  /** Memory now. used/total: the box (bytes, latest sample); users: [{name, value, reason}] (value null: running but
-      not measured, 0: stopped); sys: [{name, value}] system and plugin projects; failed: why live metrics stopped. */
+  /** Memory now. used/total: the box (bytes, latest sample); users: [{name, env?, value, reason}] (value null: running but
+      not measured, 0: stopped; env "staging": a project's running staging); sys: [{name, value}] system and plugin
+      projects; failed: why live metrics stopped. */
   function memory({users, sys = [], used, total, colors, failed = "", asOf = null, paused = false, detail = false}) {
     const meta = [];
     if (paused) meta.push({text: "Paused", icon: "pause", tip: "Live charts are paused. Press Live in the top bar to carry on."});
@@ -171,7 +200,7 @@
       problem: "These figures don't add up: the box reported more memory in use than it has. Reload, and report it if this repeats."};
     const base = Math.max(used, measured), system = Math.max(0, used - measured), free = Math.max(0, total - base);
     const ours = sys.reduce((a, p) => a + (p.value > 0 ? p.value : 0), 0);
-    const tipOf = (name, v, pct) => `${BM.fmt.bytes(v)} now, ${pct} of ${BM.fmt.bytes(total)}.`;
+    const tipOf = (row, v, pct) => `${staged(row) ? "Staging: " : ""}${BM.fmt.bytes(v)} now, ${pct} of ${BM.fmt.bytes(total)}.`;
     const m = ring("mem", {users, colors, tipOf, detail, free,
       sys: {value: system, parts: sys, rest: Math.max(0, system - ours), restLabel: "Linux and the rest",
         tip: `boxmunge's own services and plugins, plus Linux itself. ${BM.fmt.bytes(Math.min(ours, system))} of it is boxmunge and plugins.`}});
@@ -180,11 +209,12 @@
       tip: `Projects: ${BM.fmt.bytes(measured)}. Used by the box: ${BM.fmt.bytes(used)}. Each project's figure includes its active file cache; the box's used figure does not.`});
     return {chart: "mem", state: "ok", stale: !!asOf, ...m, meta, basis: BASIS.mem,
       rest: {l1: "Used", v: FMT.mem(used), l3: `of ${BM.fmt.bytes(total)}`},
-      summary: `${BM.fmt.bytes(used)} of ${BM.fmt.bytes(total)} used.${m.largest ? ` Largest: ${m.largest.name}, ${BM.fmt.bytes(m.largest.value)}.` : ""} ${BM.fmt.bytes(free)} free.`};
+      summary: `${BM.fmt.bytes(used)} of ${BM.fmt.bytes(total)} used.${m.largest ? ` Largest: ${m.largest.label}, ${BM.fmt.bytes(m.largest.value)}.` : ""} ${BM.fmt.bytes(free)} free.`};
   }
 
   /** Traffic ("web") or CPU over a window from a usage.get document. users: user project names; systemNames:
-      system and plugin projects (their rows join System); offText: why the source cannot count, if known. */
+      system and plugin projects (their rows join System); offText: why the source cannot count, if known.
+      A user project's staging row (env "staging") is a row of its own, beside the project's. */
   function usage(chart, {doc, window, users, systemNames, colors, now = Date.now(), error = "", stale = null, offText = "", detail = false}) {
     const meta = [];
     if (error && !doc) return problem(chart, error, [{text: `Last ${PERIOD[window]}`}]);
@@ -196,28 +226,34 @@
     if (cov.state === "collecting") return offText ? problem(chart, offText, meta)
       : {chart, state: "collecting", meta, note: "Waiting for the first reading.", summary: `${LABEL[chart]}: waiting for the first reading.`};
     const value = web ? r => r.requests : r => r.cpu_seconds;
-    const rows = new Map(sec.projects.map(r => [r.project, r]));
-    const userSet = new Set(users);
-    const parts = [...rows.values()].filter(r => !userSet.has(r.project)).map(r => ({name: r.project, value: value(r), bytes: r.bytes_out}));
+    const keyOf = r => rowKey({name: r.project, env: r.env}), rows = new Map(sec.projects.map(r => [keyOf(r), r]));
+    const userSet = new Set(users), sysRows = new Map();
+    for (const r of sec.projects) if (!userSet.has(r.project)) {   // a system project's environments are one part of System
+      const was = sysRows.get(r.project) || {name: r.project, value: 0, bytes: 0};
+      sysRows.set(r.project, {...was, value: was.value + value(r), bytes: was.bytes + (r.bytes_out || 0)});
+    }
+    const parts = [...sysRows.values()];
     const known = parts.filter(p => systemNames.has(p.name));
     const rest = web ? sec.other_requests : sec.other_seconds;
     const sysValue = rest + parts.reduce((a, p) => a + p.value, 0);
     const covered = sec.covered_s, cpus = sec.cpus;
-    const list = users.map(name => ({name, value: rows.has(name) ? value(rows.get(name)) : 0}));
+    const list = users.map(name => ({name, value: rows.has(`p:${name}`) ? value(rows.get(`p:${name}`)) : 0}));
+    for (const name of users) if (rows.has(`s:${name}`)) list.push({name, env: STAGING, value: value(rows.get(`s:${name}`))});
+    const env = row => staged(row) ? "Staging: " : "";
     const tipOf = web
-      ? (name, v, pct) => `${BM.fmt.num(v)} requests in ${cov.sub.slice(3)}, ${pct} of all. ${BM.fmt.bytes(rows.get(name)?.bytes_out ?? 0)} sent.`
-      : (name, v, pct) => `${plain(FMT.cpu(v / covered))} on average over ${cov.sub.slice(3)}: ${pct} of the CPU used${cpus ? `, ${shareText(v / covered, cpus)} of the box` : ""}.`;
+      ? (row, v, pct) => `${env(row)}${BM.fmt.num(v)} requests in ${cov.sub.slice(3)}, ${pct} of all. ${BM.fmt.bytes(rows.get(rowKey(row))?.bytes_out ?? 0)} sent.`
+      : (row, v, pct) => `${env(row)}${plain(FMT.cpu(v / covered))} on average over ${cov.sub.slice(3)}: ${pct} of the CPU used${cpus ? `, ${shareText(v / covered, cpus)} of the box` : ""}.`;
     const sysTip = web
       ? `Requests to this dashboard and plugins, plus requests that matched no site (usually scanners): ${BM.fmt.num(sec.other_requests)}.`
       : `boxmunge's own services and plugins, plus Linux itself. ${plain(FMT.cpu(known.reduce((a, p) => a + p.value, 0) / covered))} of it is boxmunge and plugins.`;
     const m = ring(chart, {users: list, colors, tipOf, detail, fmt: web ? FMT.web : v => FMT.cpu(v / covered),
       sys: {value: sysValue, parts, rest, restLabel: web ? "No site matched" : "Linux and the rest", tip: sysTip}});
     if (web) {
-      for (const it of m.items) if (it.kind === "project") it.extra = BM.fmt.bytes(rows.get(it.name)?.bytes_out ?? 0);
+      for (const it of m.items) if (it.kind === "project") it.extra = BM.fmt.bytes(rows.get(it.key)?.bytes_out ?? 0);
       if (!m.total) m.notes.push({icon: "info", text: `No requests in the last ${PERIOD[window]}.`});
       return {chart, state: "ok", stale: !!stale, ...m, meta, basis: BASIS.web,
         rest: {l1: "Requests", v: FMT.web(m.total), l3: cov.sub},
-        summary: `${compact(m.total)} requests ${cov.sub}.${m.largest ? ` Largest: ${m.largest.name}, ${m.largest.pctText}.` : ""}`};
+        summary: `${compact(m.total)} requests ${cov.sub}.${m.largest ? ` Largest: ${m.largest.label}, ${m.largest.pctText}.` : ""}`};
     }
     if (!m.total) m.notes.push({icon: "info", text: "The box was idle."});
     const busy = sec.total_busy_seconds / covered;
@@ -225,8 +261,8 @@
     return {chart, state: "ok", stale: !!stale, ...m, meta, basis: BASIS.cpu,
       rest: cpus ? {l1: "Busy", v: {n: pct > 0 && pct < 1 ? "<1" : String(Math.round(pct)), u: "%"}, l3: `of ${cpus} vCPU`}
         : {l1: "Busy", v: FMT.cpu(busy), l3: cov.sub},
-      summary: `CPU ${cpus ? `${Math.round(pct)}% busy` : `${plain(FMT.cpu(busy))} busy`} on average over ${PERIOD_LONG[window]}.${m.largest ? ` Largest: ${m.largest.name}, ${m.largest.pctText} of use.` : ""}`};
+      summary: `CPU ${cpus ? `${Math.round(pct)}% busy` : `${plain(FMT.cpu(busy))} busy`} on average over ${PERIOD_LONG[window]}.${m.largest ? ` Largest: ${m.largest.label}, ${m.largest.pctText} of use.` : ""}`};
   }
-  BM.shareModel = {R, C, GAP, MIN, geometry, fnv1a, assignColors, group, percents, pctText, coverage, compact, memory, usage,
+  BM.shareModel = {R, C, GAP, MIN, geometry, fnv1a, assignColors, stagingColor, group, percents, pctText, coverage, compact, memory, usage,
     PERIOD, WINDOWS};
 })();

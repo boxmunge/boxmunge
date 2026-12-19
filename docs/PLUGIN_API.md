@@ -847,7 +847,7 @@ answer holds fewer samples so it stays within the host API's response size.
 | `seq` | Increases by one per sample. It starts at the host service's start time in Unix seconds, so a cursor from before a restart is always lower. A gap means you missed samples: read them with `after`. |
 | `at` | When the sample was taken (UTC). |
 | `box` | `cpu_pct` (0-100, the whole box), `mem_used_bytes`, `mem_total_bytes`, `net_rx_bytes_per_s`, `net_tx_bytes_per_s` (physical interfaces), `disk_read_bytes_per_s`, `disk_write_bytes_per_s` (physical disks), `disk_used_bytes`, `disk_total_bytes` (the root filesystem) |
-| `projects` | One row per registered project: `project`, `containers` (running), `cpu_pct` (share of the whole box, comparable with `box.cpu_pct`), `mem_bytes` (as `docker stats`), `net_rx_bytes_per_s`, `net_tx_bytes_per_s`, `disk_read_bytes_per_s`, `disk_write_bytes_per_s`, `unavailable` |
+| `projects` | One row per registered project: `project`, `containers` (running), `cpu_pct` (share of the whole box, comparable with `box.cpu_pct`), `mem_bytes` (as `docker stats`), `net_rx_bytes_per_s`, `net_tx_bytes_per_s`, `disk_read_bytes_per_s`, `disk_write_bytes_per_s`, `unavailable`: its production containers. `staging`: `null` while no container of its staging copy runs, else the same fields (`containers` to `unavailable`) for those containers |
 | `unavailable` | `{metric, reason}` for each box metric (`cpu`, `memory`, `network`, `disk_io`, `disk_space`) or `projects` that could not be read |
 
 A value the box cannot measure is `null` with a reason, never `0`. Reasons are
@@ -860,7 +860,10 @@ once a day per source, never to plugins. A missing or malformed kernel file
 nulls that metric; a project row's problems null only the fields they touch.
 Rates are `null` for one sample after a container starts or restarts or a
 counter goes backwards. A project with nothing running has `containers: 0` and
-`null` values with reason `no running containers`. When Docker cannot say which
+`null` values with reason `no running containers`; its staging copy may still
+run, under `staging`. A staging copy belongs to its project (compose project
+`<name>-staging`), never a row of its own, unless a project is registered under
+that very name. When Docker cannot say which
 containers belong to which project, `projects` is empty and `unavailable` names
 `projects`. If the sampler itself fails, `metrics.get` answers `failed` for
 30 seconds and then starts a fresh run, with an empty history. Each failure in
@@ -875,7 +878,7 @@ compare `seq` with the last one you drew and fill any gap with `metrics.get`
 change applies within one interval. If metrics fail on an open stream, it sends
 one `metrics-error` message (`code`, `message`) and no more metrics on that
 connection; fleet snapshots continue. Sizes: about 0.3 KB per sample for the box
-plus about 0.25 KB per project row. Pass `project` to keep one project's row.
+plus about 0.25 KB per project row (twice that while its staging copy runs). Pass `project` to keep one project's row.
 Any other query on an event stream is refused with `invalid_params`.
 
 ### Web traffic and shield
@@ -896,11 +899,15 @@ usage it starts at the first read and runs until 24 hours after the last one.
 `covered_s` says how many of its seconds the history holds. A request counts
 under its project when its host is one of the project's manifest `hosts`. Other
 hosts (the UI, an override's extra names, requests for a host the box does not
-serve) count only in `box`.
+serve) count only in `box`. While a project's staging site is up, requests to
+its `staging.<host>` names count under that project's `staging`, never its
+production figures.
 
 The result has `step_s` (10), `since`, `windows` and `unavailable`. Each window
 has `window` (`15m` or `24h`), `seconds`, `box`, `projects` (one row per
-project with hosts) and `series`:
+project with hosts: its production hosts' figures, and `staging`, `null` unless
+its staging site is up, else the same summary fields for the staging hosts) and
+`series` (production hosts only):
 
 | Field | Meaning |
 |---|---|
@@ -993,18 +1000,19 @@ has run a full window, `covered_s` is less than the window.
 | `window` | The window asked for |
 | `since` | When this history began: the upgrade, or a fresh start after the file could not be used (the reason is in the operational log, the old file kept beside it as `usage-history.json.corrupt-<time>`) |
 | `covered_s` | The larger of the two sections' `covered_s` |
-| `cpu.projects` | `{project, cpu_seconds}`: CPU seconds the project's containers used (one CPU busy for one second is 1) |
+| `cpu.projects` | `{project, env, cpu_seconds}`: CPU seconds the project's containers used (one CPU busy for one second is 1); `env` is `production`, or `staging` for its staging copy. One row per project environment with figures, by project then `env` |
 | `cpu.other_seconds` | Box busy CPU time no listed project used: the platform, the kernel, the hypervisor's steal, and any project not listed |
 | `cpu.total_busy_seconds` | The box's busy CPU time; the projects plus `other_seconds` |
 | `cpu.cpus` | The box's CPU count; `null` before the first reading |
 | `cpu.covered_s` | Seconds of the window the CPU history covers. A 2-second step is left out whole when any counter in it cannot be trusted (unreadable, went backwards, or a container started in it), and while the worker was not running |
-| `traffic.projects` | `{project, requests, bytes_out}` for requests to the project's manifest `hosts` |
+| `traffic.projects` | `{project, env, requests, bytes_out}` for requests to the project's manifest `hosts` (`production`) or, while its staging site is up, its `staging.<host>` names (`staging`) |
 | `traffic.other_requests`, `traffic.other_bytes_out` | Every other host's traffic (the UI, hosts no manifest lists) and any project not listed |
 | `traffic.covered_s` | Seconds of the window the traffic history covers; steps taken while Caddy or the host map could not be read are left out |
 
 Only registered projects are listed; a deleted project's figures count in
 `other` until they age out. A plugin sees only the projects it may read; the
-rest count in `other` too, so the sections still add up to the box. The
+rest count in `other` too, so the sections still add up to the box. A
+project's staging rows go with it: a plugin that may read a project sees both. The
 preview adapters relay `/api/usage?window=24h` (`7d`, `30d`).
 
 ## Risk and the gate trust boundary

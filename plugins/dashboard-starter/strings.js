@@ -57,6 +57,10 @@
     backups: "Backups", "offsite-backup": "Off-site backup", disk: "Disk space", memory: "Memory", certs: "Certificates",
   };
   const check = name => CHECKS[name] || humanise(name);
+  // Labels that name many things take a plural verb: "Backups need attention", "Projects are failing".
+  const PLURAL = new Set(["Containers", "File permissions", "Project containers", "Projects", "Recent errors", "Security updates",
+    "Scheduled tasks", "Alerts", "Backups", "Certificates"]);
+  const verb = (label, one, many) => PLURAL.has(label) ? many : one;
   /** One reading of a box check's status for every view: "ok" (passing or skipped), "danger" (failing) or
       "warn". It fails closed: any status not known to be fine (missing, unknown, a new word) needs attention. */
   const CHECK_TONE = {ok: "ok", skip: "ok", error: "danger", fail: "danger", failed: "danger", critical: "danger"};
@@ -327,7 +331,7 @@
       }
       const detail = checkDetail(c.name, c.detail);
       out.push({project: null, check: c.name, tone, icon: tone === "danger" ? "fail" : "warn",
-        title: tone === "danger" ? `${check(c.name)} is failing` : `${check(c.name)} needs attention`,
+        title: tone === "danger" ? `${check(c.name)} ${verb(check(c.name), "is", "are")} failing` : `${check(c.name)} ${verb(check(c.name), "needs", "need")} attention`,
         why: detail || NEEDS_LOOK, tip: "Box checks run on their own; this clears once the check passes."});
     }
     const rank = {danger: 0, warn: 1};
@@ -335,13 +339,21 @@
   }
 
   /* Whether a project's live figures mean anything. One rule for Box and the project page: nothing
-     running means a dash and a flat line; containers running in a stopped state are worth saying. */
+     running means a dash and a flat line; containers running in a stopped state are worth saying.
+     `row` may carry `staging: {containers}`: `live` is production's, `staging` whether staging runs,
+     `still` that production's containers run in a stopped state. */
   const STOPPED = new Set(["paused", "awaiting_deploy", "quarantined", "pre_registered", "critical_stopped"]);
   function running(status, row) {
-    const label = state(status).label, n = row ? row.containers || 0 : null;
+    const label = state(status).label, n = row ? row.containers || 0 : null, staging = (row?.staging?.containers || 0) > 0;
+    const prod = prodRunning(status, label, n);
+    if (!staging) return {...prod, staging: false};
+    if (!prod.live) return {live: false, staging: true, tip: STOPPED.has(status) ? `${label}: staging is running; production is not.` : "Staging is running; production is not."};
+    return {...prod, staging: true, tip: prod.tip ? `${prod.tip} Staging is running too.` : "Staging is running too."};
+  }
+  function prodRunning(status, label, n) {
     if (n === null) return STOPPED.has(status) ? {live: false, tip: `${label}: nothing is running.`} : {live: true, tip: ""};
     if (!n) return {live: false, tip: STOPPED.has(status) ? `${label}: nothing is running.` : "No containers are running."};
-    if (STOPPED.has(status)) return {live: true, tip: `${label}, but ${n === 1 ? "1 container is" : `${n} containers are`} still running.`};
+    if (STOPPED.has(status)) return {live: true, still: true, tip: `${label}, but ${n === 1 ? "1 container is" : `${n} containers are`} still running.`};
     return {live: true, tip: ""};
   }
 

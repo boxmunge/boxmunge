@@ -31,9 +31,12 @@ SHIELD_LINGER = 900.0
 HOSTS_EVERY = 60.0
 
 
+Unit = tuple[str, str]   # (project, environment)
+
+
 class Sources(Protocol):
     def scrape(self) -> Scrape | Missing: ...
-    def projects(self) -> dict[str, list[str]] | Missing: ...
+    def projects(self) -> dict[Unit, list[str]] | Missing: ...
     def shield(self, now: float) -> dict[str, Any]: ...
 
 
@@ -49,7 +52,7 @@ class Watcher:
         self._stop, self._wake = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._history = TrafficHistory()
-        self._projects: dict[str, list[str]] | Missing = Missing(PENDING)
+        self._projects: dict[Unit, list[str]] | Missing = Missing(PENDING)
         self._projects_at = float("-inf")
         self._shield: dict[str, Any] | None = None
         self._shield_at = float("-inf")
@@ -57,7 +60,7 @@ class Watcher:
         self._failed_at: float | None = None
         self._failure: str | None = None
         self._kept = False
-        self._listener: Callable[[float, dict[str, Any], dict[str, list[str]]], None] | None = None
+        self._listener: Callable[[float, dict[str, Any], dict[Unit, list[str]]], None] | None = None
         self.threads_started = 0
 
     def traffic(self) -> dict[str, Any]:
@@ -71,9 +74,9 @@ class Watcher:
             readings = self._shield
         return report.shield_detail(readings) if detail else report.shield(readings)
 
-    def keep_running(self, listener: Callable[[float, dict[str, Any], dict[str, list[str]]], None]) -> None:
+    def keep_running(self, listener: Callable[[float, dict[str, Any], dict[Unit, list[str]]], None]) -> None:
         """Watch for the process's life, read or not, handing *listener*
-        (seconds, per-host step, project -> hosts) every step taken while
+        (seconds, per-host step, (project, environment) -> hosts) every step taken while
         the project map is known, on the watcher thread."""
         with self._lock:
             self._kept, self._listener = True, listener
@@ -210,27 +213,27 @@ class LiveSources:
         self._stale = isinstance(result, Missing)
         return self._checked("caddy metrics", result)
 
-    def projects(self) -> dict[str, list[str]] | Missing:
-        from boxmunge.manifest import ManifestError, load_manifest
+    def projects(self) -> dict[Unit, list[str]] | Missing:
+        """Each registered project's hosts per environment, as domain_index
+        knows them: the manifest's, and `staging.<host>` while its staging
+        site is up. A project whose hosts cannot all be read keeps the known
+        ones; the rest count box-wide only."""
+        from boxmunge.domain_index import normalise, project_domains
         from boxmunge.project_registry import ProjectRegistryError, load_registered_projects
         from boxmunge.traffic_shield import NOT_MAPPED
         try:
             names = sorted(load_registered_projects(self._paths))
         except ProjectRegistryError as e:
             return self._checked("projects", Missing(NOT_MAPPED, str(e)))
-        mapped: dict[str, list[str]] = {}
+        mapped: dict[Unit, list[str]] = {}
         for name in names:
-            manifest = self._paths.project_manifest(name)
-            if not manifest.exists():
+            if not self._paths.project_manifest(name).exists():
                 continue
-            try:
-                hosts = load_manifest(manifest).get("hosts") or []
-            except ManifestError as e:
-                self._warn(f"project {name}", f"hosts unknown: {e}")
-                continue
-            hosts = [h.lower().rstrip(".") for h in hosts if isinstance(h, str)]
-            if hosts:
-                mapped[name] = hosts
+            entry = project_domains(self._paths, name)
+            if entry.problem is not None:
+                self._warn(f"project {name}", f"hosts unknown: {entry.problem}")
+            for domain in entry.domains:
+                mapped.setdefault((name, domain.environment), []).append(normalise(domain.name))
         return mapped
 
     def shield(self, now: float) -> dict[str, Any]:

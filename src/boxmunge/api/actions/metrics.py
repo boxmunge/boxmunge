@@ -10,16 +10,17 @@ from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
-from boxmunge.api.schema import INTEGER, NULLABLE_INTEGER, NULLABLE_STRING, STRING, arr, enum, obj
+from boxmunge.api.schema import INTEGER, NULLABLE_INTEGER, NULLABLE_STRING, STRING, arr, enum, nullable, obj
 from boxmunge.api.timefmt import NULLABLE_TIMESTAMP, TIMESTAMP
 from boxmunge.host_metrics.samples import BOX_METRICS
 from boxmunge.host_metrics.sampler import INTERVAL, WINDOW, SamplerFailed
 
 MAX_SAMPLES = round(WINDOW / INTERVAL)
 DEFAULT_LIMIT = 150
-# Project rows per answer, whatever limit asks for: at the worst row size
-# (~400 bytes: a 63-character name, every reason) about 4 MiB, half the
-# host API's 8 MiB response cap. Older samples are left out to fit.
+# Project rows per answer, whatever limit asks for, a running staging copy
+# counting as a row of its own: at the worst row size (~400 bytes: a
+# 63-character name, every reason) about 4 MiB, half the host API's 8 MiB
+# response cap. Older samples are left out to fit.
 MAX_PROJECT_ROWS = 10_000
 NULLABLE_NUMBER: dict[str, Any] = {"type": ["number", "null"]}
 
@@ -29,12 +30,15 @@ BOX_SAMPLE = obj({
     "disk_read_bytes_per_s": NULLABLE_INTEGER, "disk_write_bytes_per_s": NULLABLE_INTEGER,
     "disk_used_bytes": NULLABLE_INTEGER, "disk_total_bytes": NULLABLE_INTEGER,
 })
-PROJECT_SAMPLE = obj({
-    "project": STRING, "containers": INTEGER, "cpu_pct": NULLABLE_NUMBER, "mem_bytes": NULLABLE_INTEGER,
+PART_FIELDS = {
+    "containers": INTEGER, "cpu_pct": NULLABLE_NUMBER, "mem_bytes": NULLABLE_INTEGER,
     "net_rx_bytes_per_s": NULLABLE_INTEGER, "net_tx_bytes_per_s": NULLABLE_INTEGER,
     "disk_read_bytes_per_s": NULLABLE_INTEGER, "disk_write_bytes_per_s": NULLABLE_INTEGER,
     "unavailable": NULLABLE_STRING,
-})
+}
+# A project's production figures, and its staging copy's nested (null while
+# no staging container runs): one project, never two rows.
+PROJECT_SAMPLE = obj({"project": STRING, **PART_FIELDS, "staging": nullable(obj(PART_FIELDS))})
 SAMPLE = obj({
     "seq": INTEGER, "at": TIMESTAMP, "box": BOX_SAMPLE, "projects": arr(PROJECT_SAMPLE),
     "unavailable": arr(obj({"metric": enum(*BOX_METRICS, "projects"), "reason": STRING})),
@@ -59,7 +63,7 @@ def _metrics_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     samples = data["samples"]
     if project is not None:
         samples = [{**s, "projects": [r for r in s["projects"] if r["project"] == project]} for s in samples]
-    rows = len(samples[-1]["projects"]) if samples else 0
+    rows = sum(1 + (r["staging"] is not None) for r in samples[-1]["projects"]) if samples else 0
     if rows:
         samples = samples[-max(1, MAX_PROJECT_ROWS // rows):]
     return {**data, "samples": samples}
@@ -68,8 +72,9 @@ def _metrics_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 ACTIONS = (
     Action(
         name="metrics.get", tier=Tier.OBSERVE,
-        summary="Live CPU, memory, network and disk samples, box-wide and per project, "
-                "from one shared sampler (2 s interval, 15 min of history).",
+        summary="Live CPU, memory, network and disk samples, box-wide and per project "
+                "(its staging copy nested under staging), from one shared sampler "
+                "(2 s interval, 15 min of history).",
         params=obj({
             "project": PROJECT_PARAM,
             "after": {"type": "integer", "minimum": 0,
