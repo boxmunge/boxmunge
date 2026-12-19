@@ -18,6 +18,7 @@ ASSETS = {
     "/home.js": ("home.js", "text/javascript; charset=utf-8"),
     "/appdata.js": ("appdata.js", "text/javascript; charset=utf-8"),
     "/project.js": ("project.js", "text/javascript; charset=utf-8"),
+    "/alerts.js": ("alerts.js", "text/javascript; charset=utf-8"),
     "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
     "/main.js": ("main.js", "text/javascript; charset=utf-8"),
     "/customise.js": ("customise.js", "text/javascript; charset=utf-8"),

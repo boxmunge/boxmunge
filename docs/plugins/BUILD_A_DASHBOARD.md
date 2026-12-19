@@ -111,7 +111,8 @@ download or revert layouts; see the
 | GET `/api/session` | POST `/v1/session` | Current session, with the gate proof forwarded by the backend |
 | GET `/api/security/{sessions,passkeys,signins,audit,shield}` | `/v1/security/…` | Without `approval_id`, runs on the sign-in session; with one, GET carrying that approval. Only `signins` and `audit` accept `limit` and `cursor`; needs the root security flag |
 | POST `/api/settings`, `/api/settings/test-alerts` | `settings.get`, `settings.test_alerts` | Empty body; run on the sign-in session |
-| POST `/api/settings/{set-offsite,clear-offsite,set-alerts,clear-alerts}` | `settings.*` | Closed `params` and a fresh `approval_id`; passkey approved |
+| POST `/api/settings/test-alert-channel` | `settings.test_alert_channel` | `{name}` of one alert channel; run on the sign-in session |
+| POST `/api/settings/{set-offsite,clear-offsite,set-alerts,clear-alerts,set-alert-channel,clear-alert-channel}` | `settings.*` | Closed `params` and a fresh `approval_id`; passkey approved |
 | POST `/api/status-screens[/{create,extend,end}]` | `walls.list`, `walls.*` | List, then closed `params` and a fresh `approval_id` for changes |
 | POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires the root security flag and a passkey |
 

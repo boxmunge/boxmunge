@@ -37,11 +37,6 @@
     const keep = o.lifecycle_external ? "The bucket handles retention." : o.max_age ? `Keeps ${o.max_age}.` : "";
     return {text: `${where} · ${last}`, tone: o.last_success ? "ok" : "stale", tip: [o.path ? `Path ${o.path}.` : "", keep].filter(Boolean).join(" ")};
   }
-  /** One line for alerts. */
-  function alertsLine(a) {
-    if (!a?.configured) return {text: "Off", tone: "warn", tip: "Nobody is told when something breaks."};
-    return {text: `Pushover · ${a.user_key || "set"}`, tone: "ok", tip: "Alerts go to this Pushover user."};
-  }
   /* Project consent levels (the plugin API guide, "Project consent"), lowest first, and what each adds. */
   const LEVELS = [["observe", "View app data", "See the app's own data and counts."],
     ["operate", "Run app actions", "Also run the app's declared actions. No deploys."],
@@ -142,6 +137,7 @@
 
   /* ---------- box settings (settings.get on open; writes need a passkey) ---------- */
   let boxSettings = null, boxError = null, boxLoading = null, editing = null;
+  let chan = {type: "ntfy", edit: null};   // the alert channel form: its type, and the channel it changes (null: a new one)
   function loadBox() {
     if (boxError?.refused) return Promise.resolve();
     boxLoading ||= BM.http.post("/api/settings", {})
@@ -156,7 +152,8 @@
     if (typeof BM.actions?.run !== "function") throw new Error("Actions are not loaded. Reload the page.");
     // run() never rejects; a refusal or cancel shows as its result line next to the button.
     // Saving off-site storage checks it from the box first (up to about 10 s): say so while it runs.
-    const runText = action === "settings.set_offsite" ? "Checking your backup storage…" : undefined;
+    const runText = action === "settings.set_offsite" ? "Checking your backup storage…"
+      : action === "settings.set_alerts" || action === "settings.set_alert_channel" ? "Sending a test alert…" : undefined;
     const outcome = await BM.actions.run({action, inline: endpoint, params, label, passkey: true, runText}, button);
     if (outcome.ok) { editing = null; await loadBox(); }
     return outcome.ok;
@@ -191,11 +188,9 @@
   }
   function alertsMarkup() {
     if (editing === "alerts") return alertsForm();
+    if (editing === "channel") return BM.alerts.formMarkup(chan.type, chan.edit, !!boxSettings?.alerts?.configured);
     if (!boxSettings) return boxError ? unavailable() : `<span class="skel" aria-hidden="true"></span>`;
-    const a = boxSettings.alerts;
-    return `<div class="line">${status(alertsLine(a))}<span class="grow"></span>` +
-      (a?.configured ? `<button class="btn sm ghost" type="button" data-test-alerts${tip("Send a test alert with the saved keys.")}>Test</button>` : "") +
-      pkBtn(a?.configured ? "Change" : "Set up", "data-edit=\"alerts\"", "edit") + (a?.configured ? pkBtn("Remove", "data-clear=\"alerts\"", "", "ghost") : "") + "</div>";
+    return BM.alerts.listMarkup(boxSettings);
   }
   function unavailable() {
     const refused = boxError?.refused;
@@ -268,7 +263,8 @@
     if (!shown) return;
     for (const id of GROUPS[which] || [which]) {
       const host = modal.querySelector(`#s-${id} .stack`); if (!host) continue;
-      if (editing && host.querySelector("form") && GROUPS.box.includes(id) && editing === (id === "backups" ? "offsite" : "alerts")) continue;
+      const edits = id === "backups" ? editing === "offsite" : id === "alerts" && (editing === "alerts" || editing === "channel");
+      if (edits && host.querySelector("form")) continue;
       BM.ui.patch(host, PARTS[id]());
     }
     modal.querySelector("#s-claim").hidden = !claimLine(BM.store.snap.health);
@@ -305,7 +301,7 @@
   }
   function close() {
     if (!shown) return;
-    shown = false; modal.hidden = true; editing = null; form = {}; open.clear(); pendingFocus = null;
+    shown = false; modal.hidden = true; editing = null; form = {}; chan = {type: "ntfy", edit: null}; open.clear(); pendingFocus = null;
     modal.innerHTML = ""; modal._bmHtml = null;
     saveAppearance();
   }
@@ -348,23 +344,49 @@
       catch (err) { BM.ui.toast(BM.words.say(err.message), "warn", "warn"); }
       return;
     }
-    if ("testAlerts" in d) {
-      t.classList.add("busy"); t.disabled = true; BM.ui.toast("Sending a test alert…", "refresh");
-      try { await BM.http.post("/api/settings/test-alerts", {}); BM.ui.toast("Test alert sent"); }
+    if ("testAlerts" in d || d.testChan) { await testAlert(t, d.testChan || null); return; }
+    if ("addChan" in d) { editing = "channel"; chan = {type: "ntfy", edit: null}; openChannelForm(); return; }
+    if (d.chanType) {
+      if (d.chanType === "pushover") { editing = "alerts"; paint("alerts"); return; }
+      chan = {...chan, type: d.chanType}; captureAndRepaint(); return;
+    }
+    if (d.editChan) {
+      const c = (boxSettings?.channels || []).find(x => x.name === d.editChan); if (!c) return;
+      editing = "channel"; chan = {type: c.type, edit: c}; openChannelForm(); return;
+    }
+    if (d.clearChan) {
+      try { if (await write("settings.clear_alert_channel", "/api/settings/clear-alert-channel", {name: d.clearChan}, `Remove ${d.clearChan}`, t)) BM.ui.toast(`${d.clearChan} removed`); }
       catch (err) { BM.ui.toast(BM.words.say(err.message), "warn", "warn"); }
-      finally { t.classList.remove("busy"); t.disabled = false; }
       return;
     }
     if ("resetLayout" in d) { BM.customise.reset(); return; }
     if ("refreshAccess" in d) { BM.emit("grants-changed"); BM.store.loadSession(); BM.ui.toast("Checking access", "refresh"); return; }
     if ("signout" in d) signOut(t);
   }
+  function openChannelForm() { paint("alerts"); modal.querySelector("[data-form=channel] input:not([readonly]):not([type=checkbox])")?.focus(); }
+  /** A test alert to one channel (name) or to all; the result shows as a toast and in each channel's state. */
+  async function testAlert(button, name) {
+    button.classList.add("busy"); button.disabled = true; BM.ui.toast("Sending a test alert…", "refresh");
+    try {
+      if (name) { await BM.http.post("/api/settings/test-alert-channel", {name}); BM.ui.toast(`Test alert sent to ${name}`); }
+      else {
+        const r = await BM.http.post("/api/settings/test-alerts", {}), rows = r?.channels || [];
+        const missed = rows.filter(c => !c.delivered).map(c => c.name);
+        if (missed.length) BM.ui.toast(`Test alert missed ${missed.join(", ")}`, "warn", "warn"); else BM.ui.toast("Test alert sent to every channel");
+      }
+    } catch (err) { BM.ui.toast(BM.words.say(err.message), "warn", "warn"); }
+    finally { button.classList.remove("busy"); button.disabled = false; loadBox(); }
+  }
   /** Re-render the open form (S3 adds fields) without losing what was typed; secrets are typed again. */
   function captureAndRepaint() {
     const f = modal.querySelector("form[data-form]"); if (!f) return;
     const typed = Object.fromEntries(new FormData(f));
     const host = f.parentElement; BM.ui.patch(host, PARTS[editing === "offsite" ? "backups" : "alerts"]());
-    for (const [k, v] of Object.entries(typed)) { const input = host.querySelector(`input[name="${k}"]:not([type=password]):not([type=checkbox])`); if (input) input.value = v; }
+    for (const [k, v] of Object.entries(typed)) {
+      const input = host.querySelector(`input[name="${k}"]:not([type=password]):not([type=checkbox]):not([readonly])`);
+      // A name still at the old type's default follows the new type.
+      if (input) input.value = k === "name" && v in BM.alerts.TYPES ? chan.type : v;
+    }
   }
   function onChange(e) {
     const t = e.target;
@@ -376,6 +398,16 @@
     const f = e.target.closest("form[data-form]"); if (!f) return;
     e.preventDefault();
     const button = f.querySelector("[type=submit]"), v = formValues(f), offsite = f.dataset.form === "offsite";
+    if (f.dataset.form === "channel") {
+      v.allow_private = f.elements.allow_private?.checked || false;
+      try {
+        const params = BM.alerts.logic.channelParams(f.dataset.type, v);
+        if (await write("settings.set_alert_channel", "/api/settings/set-alert-channel", params, `Save ${params.name}`, button)) {
+          chan = {type: "ntfy", edit: null}; BM.ui.toast(`${params.name} saved`);
+        }
+      } catch (err) { BM.ui.toast(BM.words.say(err.message), "warn", "warn"); }
+      return;
+    }
     try {
       const params = offsite ? offsiteParams(v) : {user_key: v.user_key.trim(), app_token: v.app_token.trim()};
       if (await write(offsite ? "settings.set_offsite" : "settings.set_alerts", offsite ? "/api/settings/set-offsite" : "/api/settings/set-alerts", params, offsite ? "Save off-site backup" : "Save alert keys", button)) {
@@ -396,5 +428,5 @@
   }
 
   BM.settings = {init, open: openModal, close, applyAppearance, prefs,
-    logic: {resolveMode, themeList, offsiteLine, alertsLine, access, pluginName, grantLine, claimLine, offsiteParams}};
+    logic: {resolveMode, themeList, offsiteLine, access, pluginName, grantLine, claimLine, offsiteParams}};
 })();

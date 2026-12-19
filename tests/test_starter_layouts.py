@@ -205,7 +205,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_actions_sheets.cjs', 'starter_charts.cjs', 'starter_editor.cjs', 'starter_editor_r4.cjs', 'starter_editor_r5.cjs', 'starter_home.cjs', 'starter_layouts.cjs', 'starter_project.cjs', 'starter_read_error_text.cjs', 'starter_reads.cjs', 'starter_render_wait.cjs', 'starter_screens.cjs', 'starter_settings_shell.cjs', 'starter_store.cjs', 'starter_wall.cjs', 'starter_wall_poll.cjs'])
+@pytest.mark.parametrize('script', ['starter_actions_sheets.cjs', 'starter_alerts.cjs', 'starter_charts.cjs', 'starter_editor.cjs', 'starter_editor_r4.cjs', 'starter_editor_r5.cjs', 'starter_home.cjs', 'starter_layouts.cjs', 'starter_project.cjs', 'starter_read_error_text.cjs', 'starter_reads.cjs', 'starter_render_wait.cjs', 'starter_screens.cjs', 'starter_settings_shell.cjs', 'starter_store.cjs', 'starter_wall.cjs', 'starter_wall_poll.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -368,7 +368,7 @@ def test_owner_page_loads_its_own_token_only_styles():
         assert not re.search(r'#[0-9a-fA-F]{3,8}\b', re.sub(r'#000[0-9a-fA-F]?\b', '', css)), name
         assert not re.search(r'\brgba?\(|\bhsla?\(|@import', css), name
     for name in ('core.js', 'store.js', 'strings.js', 'charts.js', 'actions.js', 'sheets.js', 'shell.js', 'home.js',
-                 'appdata.js', 'project.js', 'settings.js', 'customise.js', 'main.js'):
+                 'appdata.js', 'project.js', 'alerts.js', 'settings.js', 'customise.js', 'main.js'):
         assert dev_server.ASSETS['/' + name] == (name, 'text/javascript; charset=utf-8')
         assert '/' + name in html
     assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css), 'the gate takes theme tokens only'
