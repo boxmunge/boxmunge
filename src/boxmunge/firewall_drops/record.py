@@ -2,19 +2,23 @@
 """Root's record of firewall drops, and the shield's view of it.
 
 Root's tick (check-all) calls `tick` every five minutes: it reads nft's
-counters (firewall_drops.nft), folds them into the record and writes it,
-root:root 0600, at state/firewall-drops.json (paths.firewall_drops). The
-API worker's shield watcher calls `view`; the worker runs as root, so root is
-the only reader and deploy, which can write state/, cannot even read it.
+counters (firewall_drops.nft) and UFW's default deny, the filter tables'
+INPUT and FORWARD policy counters (firewall_drops.policy), folds them into
+the record and writes it, root:root 0600, at state/firewall-drops.json
+(paths.firewall_drops). The API worker's shield watcher calls `view`; the
+worker runs as root, so root is the only reader and deploy, which can write
+state/, cannot even read it.
 
 The record keeps each counted rule's last counters (`rules`) and up to 24 h
 of points, each with the packets and bytes dropped per source since the
 previous reading and over how many seconds. nftables counters only grow
 until their rule is replaced: a reboot, `ufw reload` and a bouncer restart
-all reload the rules with fresh counters. So a rule's drops since the last
-reading are its counter minus the last one, or its whole counter when the
-rule is new (its key, which carries nft's handle, is not in the record) or
-its counter went down: a reset is counted from zero, never as a negative.
+all reload the rules with fresh counters. A policy counter, keyed
+`<family>/filter/<chain>/policy`, is one more rule. So a rule's drops since
+the last reading are its counter minus the last one, or its whole counter
+when the rule is new (its key, which carries nft's handle, is not in the
+record) or its counter went down: a reset is counted from zero, never as a
+negative.
 The record also holds the kernel's boot id: when it differs from the last
 reading's, the machine rebooted and every rule is new, so the baselines are
 discarded and the first reading after a boot counts nothing (a counter that
@@ -35,7 +39,7 @@ from typing import Any
 
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.firewall_drops import (
-    FUTURE, NO_BOUNCER_TABLES, NO_UFW, NOT_RECORDED, SOURCES, STALE, UNTRUSTED, nft,
+    FUTURE, NO_BOUNCER_TABLES, NO_UFW, NOT_RECORDED, SOURCES, STALE, UNTRUSTED, nft, policy,
 )
 from boxmunge.paths import BoxPaths
 from boxmunge.root_health import FUTURE_SLACK, STALE_AFTER, RecordUnusable, read_trusted
@@ -71,24 +75,48 @@ def read_boot_id() -> str:
 
 def tick(paths: BoxPaths, *, now: datetime | None = None,
          read: Callable[[], dict[str, nft.Counters]] = nft.read,
+         read_policy: Callable[[], dict[str, tuple[int, int]]] | None = None,
          boot_id: str | None = None) -> None:
-    """Read nft's counters, fold them into the record and write it. Raises
-    RecordProblem, after writing, when nft could not be read or the old
-    record could not be used (a fresh one is started)."""
+    """Read nft's counters and UFW's default deny (policy), fold them into
+    the record and write it. Raises RecordProblem, after writing, when nft
+    or the policy counters could not be read or the old record could not be
+    used (a fresh one is started)."""
     now = now or datetime.now(timezone.utc)
     boot_id = read_boot_id() if boot_id is None else boot_id
-    problem = None
+    problems = []
     try:
         previous = load(paths, now)
     except RecordUnusable as e:
-        previous, problem = None, f"the previous record could not be used, so it starts anew: {e}"
+        previous = None
+        problems.append(f"the previous record could not be used, so it starts anew: {e}")
+    readings: dict[str, nft.Counters] | nft.NftError
     try:
-        readings: dict[str, nft.Counters] | nft.NftError = read()
+        found = read()
     except nft.NftError as e:
-        readings, problem = e, f"nft could not be read ({e.reason}): {e}"
+        readings = e
+        problems.append(f"nft could not be read ({e.reason}): {e}")
+    else:
+        readings, policy_problem = with_policy(found, read_policy or policy.read)
+        problems += [policy_problem] if policy_problem else []
     write(paths, fold(previous, readings, now, boot_id))
-    if problem:
-        raise RecordProblem(problem)
+    if problems:
+        raise RecordProblem("; ".join(problems))
+
+
+def with_policy(readings: dict[str, nft.Counters],
+                read_policy: Callable[[], dict[str, tuple[int, int]]]) -> tuple[dict[str, nft.Counters], str | None]:
+    """`readings` with UFW's default deny added to its rules, and the problem
+    when the policy counters could not be read: then UFW's source is
+    unavailable for that reason (its rules alone would undercount)."""
+    ufw = readings["ufw"]
+    if ufw.missing is not None:
+        return readings, None
+    try:
+        counted = read_policy()
+    except nft.NftError as e:
+        return ({**readings, "ufw": nft.Counters({}, e.reason)},
+                f"the policy counters could not be read ({e.reason}): {e}")
+    return {**readings, "ufw": nft.Counters({**ufw.rules, **counted})}, None
 
 
 def fold(previous: dict[str, Any] | None, readings: dict[str, nft.Counters] | nft.NftError,
