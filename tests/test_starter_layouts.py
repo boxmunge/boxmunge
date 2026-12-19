@@ -205,7 +205,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_wall.cjs', 'starter_wall_poll.cjs', 'starter_screen_transport.cjs', 'starter_screens.cjs', 'starter_read_error_text.cjs', 'starter_editor_r5.cjs', 'starter_recovery_r5.cjs', 'starter_editor_r4.cjs', 'starter_recovery.cjs', 'starter_render_wait.cjs', 'starter_navigation.cjs', 'starter_actions.cjs', 'starter_approval_wait.cjs', 'starter_session.cjs', 'starter_ux.cjs', 'starter_themes.cjs', 'starter_editor.cjs', 'starter_layouts.cjs', 'starter_charts.cjs', 'starter_appearance.cjs', 'starter_events.cjs', 'starter_reads.cjs', 'starter_streams.cjs', 'starter_backup.cjs', 'starter_access_card.cjs', 'starter_dedupe_platform.cjs', 'starter_no_observe.cjs'])
+@pytest.mark.parametrize('script', ['starter_actions_sheets.cjs', 'starter_charts.cjs', 'starter_editor.cjs', 'starter_editor_r4.cjs', 'starter_editor_r5.cjs', 'starter_home.cjs', 'starter_layouts.cjs', 'starter_project.cjs', 'starter_read_error_text.cjs', 'starter_reads.cjs', 'starter_render_wait.cjs', 'starter_screens.cjs', 'starter_settings_shell.cjs', 'starter_store.cjs', 'starter_wall.cjs', 'starter_wall_poll.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -313,16 +313,21 @@ def test_component_css_has_no_token_blocks_or_reference_sheet_classes():
     assert 'prefers-reduced-transparency' in css and 'prefers-reduced-motion' in css
     html = (ASSETS / 'index.html').read_text()
     assert 'class="bm"' in html and 'data-theme="graphite" data-mode="dark"' in html
-    assert 'id="confirm-plan" data-protected' in html
+    # The gate's plan page is the one confirmation: the owner page has no confirm dialog of its own.
+    assert '<dialog' not in html and 'Confirm action' not in html
 
 
 def test_editor_assets_and_accessible_responsive_controls():
+    # The editor loads lazily in customise mode: index.html loads customise.js, which loads the rest.
     html = (ASSETS / 'index.html').read_text()
-    for name in ('editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'editor.css'):
+    assert dev_server.ASSETS['/customise.js'] == ('customise.js', 'text/javascript; charset=utf-8')
+    assert '/customise.js' in html
+    loader = (ASSETS / 'customise.js').read_text()
+    for name in ('style.css', 'layout.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'editor.css'):
         assert dev_server.ASSETS['/' + name][0] == name
         assert (ASSETS / name).is_file()
-        assert '/' + name in html
-    assert html.index('/editor.js') < html.index('/app.js')
+        assert f'"/{name}"' in loader
+    assert loader.index('"/layout.js"') < loader.index('"/editor.js"')
     css = (ASSETS / 'editor.css').read_text()
     assert 'dialog:not([open])' in css
     assert '@container bm (width < 720px)' in css
@@ -343,22 +348,29 @@ def test_editor_tools_and_scroll_cues_use_readable_theme_tokens():
     assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css)
 
 
-def test_closed_confirmation_dialog_stays_hidden_despite_component_display():
+def test_closed_dialog_stays_hidden_despite_component_display():
     import re
+    # style.css still styles dialogs for the lazily loaded editor; a closed one must not show.
     css = (ASSETS / 'style.css').read_text()
-    html = (ASSETS / 'index.html').read_text()
-    dialog = re.search(r'<dialog\b[^>]*id="confirm-action"[^>]*>', html).group()
-    assert not re.search(r'\bopen\b', dialog)
-    # Author display:flex overrides the browser's default closed-dialog rule.
     assert re.search(r'\.bm-dialog:not\(\[open\]\)\s*\{\s*display:\s*none\s*[;}]', css)
 
 
-def test_starter_css_is_served_and_uses_theme_tokens_only():
+def test_owner_page_loads_its_own_token_only_styles():
+    import re
     html = (ASSETS / 'index.html').read_text()
-    assert dev_server.ASSETS['/starter.css'] == ('starter.css', 'text/css; charset=utf-8')
-    assert html.index('/style.css') < html.index('/starter.css')
-    css = (ASSETS / 'starter.css').read_text()
-    assert '.bm-dialog:not([open]){display:none}' in css
+    # The owner page loads app.css and the screen sheets; style.css and starter.css serve walls and the editor.
+    assert '/style.css' not in html and '/starter.css' not in html
+    for name in ('app.css', 'home.css', 'project.css', 'settings.css', 'sheets.css', 'screens.css'):
+        assert dev_server.ASSETS['/' + name] == (name, 'text/css; charset=utf-8')
+        assert '/' + name in html
+        css = (ASSETS / name).read_text()
+        # Colours come from tokens; only the scrim's and a knob shadow's black are literal.
+        assert not re.search(r'#[0-9a-fA-F]{3,8}\b', re.sub(r'#000[0-9a-fA-F]?\b', '', css)), name
+        assert not re.search(r'\brgba?\(|\bhsla?\(|@import', css), name
+    for name in ('core.js', 'store.js', 'strings.js', 'charts.js', 'actions.js', 'sheets.js', 'shell.js', 'home.js',
+                 'appdata.js', 'project.js', 'settings.js', 'customise.js', 'main.js'):
+        assert dev_server.ASSETS['/' + name] == (name, 'text/javascript; charset=utf-8')
+        assert '/' + name in html
     assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css), 'the gate takes theme tokens only'
 
 
@@ -420,13 +432,11 @@ def test_status_screen_assets_tokens_and_narrow_keyboard_controls():
         assert '/' + name in html
     css = (ASSETS / 'screens.css').read_text()
     assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|url\(|@import', css)
-    assert ':focus-visible{outline:2px solid var(--bm-text)' in css
-    assert ':is(button,input,select){min-height:44px}' in css
-    assert '@media(max-width:480px)' in css
-    assert '.bm #sessions-view [hidden]{display:none}' in css
-    assert 'grid-template-columns:minmax(0,1fr)' in css
-    assert 'overflow-wrap:anywhere' in css
-    assert 'animation:none;transition:none' in css
+    # Controls come from app.css (.btn/.ibtn, 40 px targets under 640 px); the list only lays them out.
+    assert re.search(r'@media \(max-width:640px\)\{.*?\.scr-acts \.ibtn\{width:var\(--bm-ctl-h\);height:var\(--bm-ctl-h\)', css, re.S)
+    assert re.search(r'\.scr-l\{[^}]*overflow-wrap:anywhere', css)
+    assert re.search(r'\.scr-link code\{[^}]*overflow-wrap:anywhere', css)
+    assert re.search(r'\.scr-sub\{[^}]*flex-wrap:wrap', css)
 
 
 @pytest.mark.parametrize('theme', ['graphite', 'fathom', 'sodium', 'phosphor'])
@@ -443,9 +453,11 @@ def test_status_screen_text_controls_errors_and_focus_have_aa_contrast(theme, mo
                     for name in ('code-bg', 'raised') for surface in surfaces(tokens)]
     assert min(contrast(text, surface) for surface in backgrounds) >= 4.5
     css = (ASSETS / 'screens.css').read_text()
-    assert re.search(r'#screens-error\{[^}]*background:var\(--bm-surface-solid\);color:var\(--bm-text\)', css)
-    assert re.search(r'button\[data-state\]:not\(:disabled\)\{[^}]*color:var\(--bm-text\)', css)
-    assert 'opacity:1;filter:none' in css
+    # The one-time pairing link sits on code-bg in the theme's text colour (both checked above);
+    # the list is token-only so every theme keeps that contrast.
+    assert re.search(r'\.scr-link code\{[^}]*background:var\(--bm-code-bg\)', css)
+    assert '.scr-err{' in css
+    assert not re.search(r'#[0-9a-fA-F]{3,6}\b|rgba?\(', css)
     assert min(contrast(text, surface) for surface in surfaces(tokens)) >= 3
 
 

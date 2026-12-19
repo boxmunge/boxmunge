@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Job sheet, jobs list, action sheet (ask), the jobline and inline action results. Tokens only. */
+
+/* ---------- jobline: one line on the project screen while something you started runs ---------- */
+.jobline{display:flex;align-items:center;gap:var(--bm-s3);padding:8px var(--bm-s4);border-radius:var(--bm-r-lg);background:var(--bm-surface);
+  border:var(--bm-bw) solid var(--bm-surface-border);font-size:var(--bm-size-3);min-width:0}
+.jobline .jl-mk{color:var(--c,var(--bm-accent));flex:none}
+.jobline .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jobline .num{font-size:var(--bm-size-2);color:var(--bm-text-3);font-variant-numeric:tabular-nums}
+
+/* ---------- inline result after an action button ---------- */
+.aresult{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;font-size:var(--bm-size-2);color:var(--bm-text-2);flex-wrap:wrap}
+.aresult>.ic{color:var(--c);flex:none}
+.aresult .t{overflow-wrap:anywhere}
+.aresult .lnk{color:var(--bm-accent);text-decoration:none}
+.aresult .lnk:hover{text-decoration:underline}
+.aresult details.tech{flex-basis:100%}
+.aresult details.tech>summary{padding:0}
+.aresult .d{display:block;overflow-wrap:anywhere;color:var(--bm-text-3)}
+.btn.waiting{border-color:color-mix(in srgb,var(--bm-risk-passkey) 55%,transparent);color:var(--bm-text)}
+.btn.waiting::before{color:var(--bm-risk-passkey)}
+
+/* ---------- job sheet ---------- */
+.sheet .mb{overflow:auto}
+.jhead{display:flex;align-items:center;gap:var(--bm-s3);margin-bottom:var(--bm-s4);min-width:0}
+.jhead .glyph{width:34px;height:34px;border-radius:var(--bm-r-md);display:grid;place-items:center;flex:none;
+  background:color-mix(in srgb,var(--c) 16%,transparent);color:var(--c)}
+.jhead .glyph .ic{width:18px;height:18px}
+.jhead .jt{min-width:0}
+.jhead b{display:block;font-size:var(--bm-size-4);overflow-wrap:anywhere}
+.jhead .jt>span{font-size:var(--bm-size-2);color:var(--bm-text-3);font-variant-numeric:tabular-nums}
+.prog{height:4px;border-radius:2px;background:color-mix(in srgb,var(--bm-text) 10%,transparent);overflow:hidden;margin-bottom:var(--bm-s4)}
+.prog i{display:block;width:0;height:100%;background:var(--bm-accent);border-radius:2px;transition:width var(--bm-dur-standard) linear}
+.prog.run i{background:linear-gradient(90deg,var(--bm-accent) 70%,color-mix(in srgb,var(--bm-accent) 45%,transparent));background-size:200% 100%;animation:prog 1.6s linear infinite}
+@keyframes prog{from{background-position:100% 0}to{background-position:-100% 0}}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.steps li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:var(--bm-s3);align-items:center;padding:7px 0;color:var(--bm-text-3)}
+.steps li .mk{width:16px;height:16px;border-radius:50%;border:1.5px solid currentColor;display:grid;place-items:center;opacity:.6}
+.steps li .mk .ic{width:11px;height:11px}
+.steps li.done{color:var(--bm-text-2)}
+.steps li.done .mk{border:0;background:var(--bm-ok);color:var(--bm-on-accent);opacity:1}
+.steps li.failed{color:var(--bm-text)}
+.steps li.failed .mk{border:0;background:var(--bm-danger);color:var(--bm-on-accent);opacity:1}
+.steps li.now{color:var(--bm-text);font-weight:var(--bm-w-medium)}
+.steps li.now .mk{border:0;opacity:1;color:var(--bm-accent)}
+.steps li.now.pkstep .mk{color:var(--bm-risk-passkey)}
+.steps li .tm{font-size:var(--bm-size-2);color:var(--bm-text-3);font-weight:var(--bm-w-regular)}
+.steps li .hint{display:block;font-size:var(--bm-size-2);font-weight:var(--bm-w-regular);color:var(--bm-risk-passkey)}
+.result{margin-top:var(--bm-s4);padding:var(--bm-s3) var(--bm-s4);border-radius:var(--bm-r-md);display:flex;gap:var(--bm-s3);align-items:flex-start;
+  background:color-mix(in srgb,var(--c) 12%,transparent)}
+.result>.ic{color:var(--c);width:18px;height:18px;flex:none;margin-top:1px}
+.result b{display:block;overflow-wrap:anywhere}
+.result .sub{display:block;font-size:var(--bm-size-2);color:var(--bm-text-2)}
+.sheet details.tech{margin-top:var(--bm-s2)}
+.sheet details.tech .d{margin:0;font-size:var(--bm-size-2);color:var(--bm-text-3);overflow-wrap:anywhere}
+.sheet .kv{margin-top:var(--bm-s4)}
+.sheet-f .grow{flex:1}
+.sheet-f[hidden]{display:none}
+.sheet .skel{margin:var(--bm-s3) 0}
+
+/* ---------- jobs list ---------- */
+.jlist{margin:0 calc(-1 * var(--bm-s5))}
+.jlist .act{text-decoration:none;color:var(--bm-text);padding-inline:var(--bm-s5)}
+.jlist .act>.spin{margin-top:3px;color:var(--bm-accent)}
+
+/* ---------- action sheet (ask) ---------- */
+.ask{display:flex;flex-direction:column;gap:var(--bm-s4)}
+.ask-help{margin:0;color:var(--bm-text-2);font-size:var(--bm-size-3)}
+.askf label{font-size:var(--bm-size-2);color:var(--bm-text-2);font-weight:var(--bm-w-medium)}
+.askf .opt{font-weight:var(--bm-w-regular);color:var(--bm-text-3)}
+.askf .hint{font-size:var(--bm-size-2);color:var(--bm-text-3)}
+.askf.bool{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px var(--bm-s3)}
+.askf.bool .hint,.askf.bool .err{grid-column:1 / -1}
+.err{margin:0;font-size:var(--bm-size-2);color:var(--bm-danger)}
+.err:empty{display:none}
+.input[aria-invalid="true"]{border-color:var(--bm-danger)}
+.input.num{font-variant-numeric:tabular-nums}
+.choices{display:flex;flex-direction:column;border:var(--bm-bw) solid var(--bm-surface-border);border-radius:var(--bm-r-md);overflow:hidden}
+.choice{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--bm-s3);align-items:center;padding:9px var(--bm-s3);cursor:pointer;min-height:var(--bm-ctl-h)}
+.choice+.choice{border-top:var(--bm-bw) solid var(--bm-surface-border)}
+.choice:hover{background:color-mix(in srgb,var(--bm-text) 4%,transparent)}
+.choice:has(input:checked){background:color-mix(in srgb,var(--bm-accent) 12%,transparent)}
+.choice input{margin:0;accent-color:var(--bm-accent)}
+.choice .cl{min-width:0}
+.choice b{display:block;font-weight:var(--bm-w-medium);overflow-wrap:anywhere}
+.choice .sub{display:block;font-size:var(--bm-size-2);color:var(--bm-text-3);overflow-wrap:anywhere}
+
+@media (max-width:640px){
+  .jobline{padding:8px var(--bm-s3)}
+  .jlist{margin:0 -16px}
+  .jlist .act{padding-inline:16px}
+}
