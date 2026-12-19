@@ -32,8 +32,8 @@ expect 1 "Invalid version" "a non-semver word is refused"
     || fail "blocklist changed by a refusal: $(cat "$(BL)")"
 
 run_shim clear-blocklist 1.7.0
-expect 0 "Version 1.7.0 is not blocklisted on this box; nothing changed." "a version not listed is said so"
-[[ "$(cat "$(BL)")" == "$before" ]] && pass "clearing an unlisted version changes nothing" \
+expect 0 "Version 1.7.0 is not blocklisted on this box; its failure counts were reset." "a version not listed is said so"
+[[ "$(cat "$(BL)")" == "$before" ]] && pass "clearing an unlisted version leaves the blocklist alone" \
     || fail "blocklist changed: $(cat "$(BL)")"
 
 run_shim clear-blocklist 1.5.0
