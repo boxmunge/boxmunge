@@ -89,6 +89,9 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  const nested=out('table',[{name:'a',config:{port:8080,tls:true,hosts:['x','y']},tags:['p','q','r'],state:'failing',when:null}]);
  assert.doesNotMatch(nested.textContent,/[{}[\]"]/);assert.match(nested.textContent,/Port: 8080, Tls: Yes, Hosts: 2 items/);assert.match(nested.textContent,/3 items/);assert.match(nested.textContent,/Not responding/);
  assert.equal(nested.all().filter(n=>n.tagName==='PRE'||n.tagName==='DETAILS').length,0);
+ // More than 15 rows sit in their own scroll box (sticky header in style.css); 15 or fewer do not.
+ const rowsOf=n=>Array.from({length:n},(_,i)=>({name:'r'+i}));
+ assert.equal(out('table',rowsOf(15)).querySelector('.bm-tablewrap--tall'),null);assert.ok(out('table',rowsOf(16)).querySelector('.bm-tablewrap--tall'));
  const proj=out('table',{project:'shop',lifecycle:'deployed',health:{status:'failing',failure_reason:'Port 80 refused'},deploy:{current_ref:'v1.2',deployed_at:'2026-01-01T00:00:00Z'},staging:{active:false},quarantine:null},{source:{box:'project.get',project:'shop'}});
  assert.doesNotMatch(proj.textContent,/[{}"]|lifecycle|Lifecycle/);assert.match(proj.textContent,/Not responding/);assert.match(proj.textContent,/Port 80 refused/);assert.equal(proj.all().filter(n=>n.tagName==='PRE').length,0);
  const feed=out('feed',null,{},{events:[{project:'shop',stream_event:'app.shop.changed',payload:{orders:3,nested:{a:1}}},{project:'shop',payload:{message:'Order 7 paid'}}]});

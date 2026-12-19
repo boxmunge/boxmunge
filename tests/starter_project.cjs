@@ -24,12 +24,11 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
 {
   const rows = [{order_id: '#1', customer: 'Ada', items: 3, total_gbp: 64, lines: [{a: 1}, {a: 2}, {a: 3}], meta: {x: 1, y: 2}, c7: 1, c8: 2, c9: 'dropped'}];
   const html = appdata.render(rows);
-  assert.match(html, /<table class="tbl">/);
+  assert.match(html, /<table class="tbl wide">/, 'app tables keep their columns and scroll sideways on a phone');
   assert.match(html, /<th>Order id<\/th>/); assert.match(html, /<th class="r">Total gbp<\/th>/);
   assert.equal((html.match(/<th[ >]/g) || []).length, 8, 'max 8 columns');
   assert.doesNotMatch(html, /dropped|C9/);
   assert.match(text(html), /3 items/); assert.match(text(html), /2 values/);
-  assert.match(html, /data-l="Customer"/); assert.doesNotMatch(html, /<td data-l="Order id"/, 'first column carries no stacked label');
   noJson(html);
 }
 /* object: scalar tiles, nested row lists as sub-tables, other nested as key/value summaries; next_cursor hidden */
@@ -38,7 +37,7 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   assert.match(html, /class="stats"/);
   assert.match(text(html), /Count 12/); assert.match(text(html), /Fixture Yes/);
   assert.match(html, /class="when"/, 'timestamps are relative with the absolute time on hover');
-  assert.match(html, /<div class="subh">Recent/); assert.match(html, /<table class="tbl">/);
+  assert.match(html, /<div class="subh">Recent/); assert.match(html, /<table class="tbl wide">/);
   assert.match(html, /<ul class="vlist">/);
   assert.match(text(html), /Config 1 value/); assert.match(text(html), /Empty Nothing/);
   assert.doesNotMatch(html, /abc|Next cursor/);
@@ -59,6 +58,58 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   const html = appdata.render({[evil]: evil, rows: [{[evil]: evil}], list: [evil]}) + appdata.render([{[evil]: evil}]) + appdata.render(evil, evil);
   assert.doesNotMatch(html, /<img/); assert.doesNotMatch(html, /onerror=alert\(1\)>"/);
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
+}
+/* column-aware cells, with values a real app sent: epoch times, ids, hostnames, counts, long text */
+{
+  process.env.TZ = 'UTC';
+  const td = (html, cls) => (html.match(new RegExp(`<td class="${cls}">(.*?)</td>`, 'g')) || []).map(text);
+  const quakes = Array.from({length: 289}, (_, i) => ({GroupId: 1364 + i, N: 1364, Ts: 1797616459599}));
+  const html = appdata.render({quakes});
+  assert.match(text(html), /Quakes 289 rows/, 'the row count stays visible');
+  assert.match(html, /<div class="tbl-x tall">/, 'more than 15 rows sit in their own scroll box');
+  assert.match(text(html), /Showing 200 of 289/);
+  assert.equal(td(html, 'idc')[0], '1364', 'ids get no grouping');
+  assert.match(html, /<td class="idc"><span class="id">1364<\/span>/, 'ids are mono and truncate');
+  assert.equal(td(html, 'r nw')[0], '1,364', 'counts keep grouping');
+  assert.match(td(html, 'nw')[0], /^18 Dec( 2026)? 17:54$/, 'epoch ms shows as a local date and time');
+  assert.match(html, /data-tip="2026-12-18T17:54:19.599Z"/, 'the full ISO time is on hover');
+  assert.doesNotMatch(text(html), /1,797,616,459,599|1797616459599/);
+  assert.equal(appdata.stamp(1797616459599, Date.UTC(2026, 0, 1)), '18 Dec 17:54');
+  assert.equal(appdata.stamp(1803831858000, Date.UTC(2026, 0, 1)), '28 Feb 2027 16:24', 'another year names the year');
+
+  const certs = [
+    {Env: 'prod', Host: 'uat.studio.g.dog', Commit: '641cd3e2b4580565', CertExpiryTs: 1803831858000, LastTs: 1797616459, Count: 1364,
+      LastError: 'unreachable: dial tcp 194.164.17.99:443: connect: connection refused'},
+    {Env: 'uat', Host: 'studio.g.dog', Commit: '2b45805', CertExpiryTs: 0, LastTs: null, Count: 2, LastError: ''},
+  ];
+  const kinds = Object.fromEntries(Object.keys(certs[0]).map(k => [k, appdata.kindOf(k, certs.map(r => r[k]))]));
+  assert.deepEqual(plain(kinds), {Env: 'token', Host: 'token', Commit: 'id', CertExpiryTs: 'time', LastTs: 'time', Count: 'num', LastError: 'text'});
+  const t = appdata.render(certs);
+  assert.doesNotMatch(t, /class="tbl-x tall"/, 'short tables are not boxed');
+  assert.match(t, /<td class="nw">prod<\/td><td class="nw">uat\.studio\.g\.dog<\/td>/, 'short words and hostnames never wrap mid-word');
+  assert.match(t, /<td class="idc"><span class="id">641cd3e2b4580565<\/span><\/td>/, 'hex values are ids');
+  assert.match(t, /data-tip="2027-02-28T16:24:18.000Z">28 Feb 2027 16:24</, 'epoch ms');
+  assert.match(t, /data-tip="2026-12-18T17:54:19.000Z"/, 'epoch seconds');
+  assert.equal((t.match(/<td class="nw">–<\/td>/g) || []).length, 2, 'a zero or missing time shows a dash');
+  assert.match(t, /<td class="txt"><span class="clamp" data-tip="unreachable: dial tcp 194\.164\.17\.99:443: connect: connection refused">/, 'long text clamps with the full text on hover');
+  assert.equal(appdata.cellHtml('time', 0), '–'); assert.equal(appdata.cellHtml('time', null), '–');
+  noJson(t);
+
+  // Keys decide only with values to match: out-of-range "times" and lookalike keys stay numbers with grouping.
+  assert.equal(appdata.kindOf('Time', [1500]), 'num'); assert.equal(appdata.kindOf('Format', [1797616459]), 'num');
+  assert.equal(appdata.kindOf('paid', [1234]), 'num'); assert.equal(appdata.kindOf('user_id', [1234]), 'id');
+  assert.equal(appdata.kindOf('updated_at', ['2026-12-18T22:02:37Z']), 'token');
+  assert.equal(appdata.kindOf('ref', ['1b4e28ba-2fa1-11d2-883f-0016d3cca427']), 'id');
+  const long = 'sha256:' + 'ab12'.repeat(16);
+  assert.match(appdata.cellHtml('id', long), new RegExp(`data-tip="${long}"`), 'a long id has its full value on hover');
+  // Tiles and key/values use the same rules.
+  const o = appdata.render({LastTs: 1797616459599, GroupId: 1364, Total: 1364, detail: {a: 1}, CertExpiryTs: 0});
+  assert.match(text(o), /LastTs 18 Dec( 2026)? 17:54/); assert.match(text(o), /GroupId 1364/); assert.match(text(o), /Total 1,364/);
+  assert.match(text(o), /CertExpiryTs –/);
+
+  // The scroll box starts above 15 rows.
+  const n = k => appdata.render(Array.from({length: k}, (_, i) => ({N: i})));
+  assert.doesNotMatch(n(15), /tall/); assert.match(n(16), /class="tbl-x tall"/);
 }
 /* paging merges rows */
 {

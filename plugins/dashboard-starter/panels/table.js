@@ -64,6 +64,6 @@
       }
       tbody.append(tr);
     }
-    table.append(tbody); const wrap = ctx.node("div", undefined, "bm-tablewrap"); wrap.append(table); body.append(wrap);
+    table.append(tbody); const wrap = ctx.node("div", undefined, rows.length > 15 ? "bm-tablewrap bm-tablewrap--tall" : "bm-tablewrap"); wrap.append(table); body.append(wrap);
   }});
 })();

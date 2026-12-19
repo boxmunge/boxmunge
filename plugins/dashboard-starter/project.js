@@ -100,9 +100,9 @@
           <div class="cell"><div class="cell-h"><span class="lbl" data-part="memlbl">Memory</span><span class="val" data-read="mem"></span></div><canvas data-group="proj" aria-label="Memory, last 15 minutes"></canvas></div>
         </div><div class="strip-f" data-group="proj"><span>15 min ago</span><span class="t">now</span></div></div>
       </section>
+      <section class="sec" aria-label="App" data-part="app"></section>
       <div class="pgrid">
         <div class="col">
-          <section class="sec" aria-label="App" data-part="app"></section>
           <section class="sec" aria-label="Releases"><div class="sec-h"><h2>Releases</h2></div><div data-part="rel"></div></section>
         </div>
         <div class="col">
