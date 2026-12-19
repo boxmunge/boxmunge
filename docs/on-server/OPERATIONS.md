@@ -3651,7 +3651,10 @@ on a 429, and any failure reads only "Pushover request failed".
 **Health records.** Each channel's last attempt is kept in `state/alert-channels/<name>.json`,
 written by root. `health` and the dashboard trust it only as root wrote it (owned by root, not
 writable by group or other, not dated in the future); otherwise the row says it is not trusted
-and to remove the file. An alert sent as deploy keeps its own `<name>.deploy.json`, read only
+and to remove the file. A
+channel with no record from root, in a boxmunge.yml unchanged for a day, warns too (removing the
+file cannot hide a failing channel); a test alert from the dashboard, or `test-alert` run as root,
+writes one. An alert sent as deploy keeps its own `<name>.deploy.json`, read only
 for a 429's backoff; every backoff, whoever wrote it, is capped at an hour from now.
 
 **Webhook payload.** A POST of `application/json`:

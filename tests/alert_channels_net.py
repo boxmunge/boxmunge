@@ -77,6 +77,8 @@ class Net:
     def install(self, monkeypatch) -> "Net":
         monkeypatch.setattr(socket, "getaddrinfo", self.getaddrinfo)
         monkeypatch.setattr(socket, "create_connection", self.create_connection)
+        # The watchdog duplicates the real socket's descriptor; a fake has none.
+        monkeypatch.setattr("boxmunge.alert_channels.http._duplicate", lambda sock: sock)
         monkeypatch.setattr(ssl.SSLContext, "wrap_socket",
                             lambda ctx, sock, *a, **k: self.wrap_socket(sock, *a, **k))
         return self

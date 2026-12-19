@@ -78,10 +78,9 @@ def check_alerts(paths: BoxPaths) -> HealthCheck:
 def check_channel(paths: BoxPaths, channel: alert_channels.Channel) -> HealthCheck:
     """A usable channel's row: its last attempt."""
     name = ROW_PREFIX + channel.name
-    try:
-        last = status.read(paths, channel.name)
-    except status.StatusError as e:
-        return HealthCheck(name, "warn", f"{channel.type}: {e}; the next alert replaces it")
+    last, problem = status.last_attempt(paths, channel.name)
+    if problem is not None:
+        return HealthCheck(name, "warn", f"{channel.type}: {problem}")
     if last is None:
         return HealthCheck(name, "ok", f"{channel.type}: no alert sent yet (`test-alert` "
                            f"confirms delivery)")

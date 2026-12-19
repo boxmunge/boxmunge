@@ -34,6 +34,8 @@ from boxmunge.paths import BoxPaths
 TRUSTED_UID = 0   # tests point it at their own uid
 BACKOFF_MAX = timedelta(hours=1)
 FUTURE_SLACK = timedelta(minutes=1)
+# How long a configured channel may go without root's record before health warns.
+UNRECORDED_GRACE = timedelta(days=1)
 _READ_LIMIT = 16 * 1024
 
 
@@ -121,6 +123,36 @@ def read(paths: BoxPaths, name: str, now: datetime | None = None) -> Status | No
     """Root's last attempt for the channel, or None when it has none. Raises
     StatusError when the record is there but cannot be used or trusted."""
     return _load(path(paths, name), now or _now(), trusted=True)
+
+
+def last_attempt(paths: BoxPaths, name: str,
+                 now: datetime | None = None) -> tuple[Status | None, str | None]:
+    """(root's record, None), or (None, why there is none to show and the
+    fix), for health and settings.get. A record that cannot be read or
+    trusted, or none at all for a channel in a config older than
+    UNRECORDED_GRACE, is a problem: removing the file must never make a
+    failing channel look fine. (A channel added within the grace, or never
+    sent to since boxmunge.yml last changed, shows (None, None).)"""
+    now = now or _now()
+    try:
+        found = read(paths, name, now)
+    except StatusError as e:
+        return None, f"status unreadable: {e}"
+    if found is None and _config_older_than(paths, now - UNRECORDED_GRACE):
+        return None, (f"root has no record of any alert to this channel ({path(paths, name)} "
+                      f"is missing): root never sent it one, or the record was removed. Send a "
+                      f"test alert from the dashboard, or run test-alert as root")
+    return found, None
+
+
+def _config_older_than(paths: BoxPaths, when: datetime) -> bool:
+    """Whether boxmunge.yml (root's; deploy cannot touch it) last changed
+    before `when`. Unreadable counts as old: the row then warns."""
+    try:
+        changed = datetime.fromtimestamp(os.stat(paths.config_file).st_mtime, timezone.utc)
+    except OSError:
+        return True
+    return changed < when
 
 
 def backoff_until(paths: BoxPaths, name: str, now: datetime) -> tuple[datetime | None, list[str]]:

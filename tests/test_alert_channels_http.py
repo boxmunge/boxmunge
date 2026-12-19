@@ -205,3 +205,67 @@ def test_429_is_rate_limited_with_retry_after(net, header, seconds):
     with pytest.raises(RateLimited) as e:
         post_accepted(URL, b"{}", {}, allow_private=False)
     assert e.value.retry_after == seconds and "429" in e.value.reason
+
+
+def test_the_deadline_stops_a_dripping_tls_handshake(monkeypatch):
+    """A real server that accepts, then drips a TLS record one byte at a
+    time: each read gets a byte before its own timeout, so only the
+    watchdog (on a duplicate of the socket the TLS wrap detached) ends it."""
+    import threading
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    stop = threading.Event()
+
+    def drip():
+        conn, _ = server.accept()
+        with conn:
+            give_up = time.monotonic() + 6
+            try:
+                conn.sendall(b"\x16\x03\x03\x40\x00")   # a handshake record of 16 KiB
+                while not stop.is_set() and time.monotonic() < give_up:
+                    conn.sendall(b"\x02")
+                    time.sleep(0.1)
+            except OSError:
+                return
+    threading.Thread(target=drip, daemon=True).start()
+    monkeypatch.setattr(http, "url_problem", lambda *_a, **_k: None)
+    monkeypatch.setattr(http, "address_problem", lambda *_a, **_k: None)
+    started = time.monotonic()
+    try:
+        with pytest.raises(DeliveryError) as e:
+            post(f"https://127.0.0.1:{port}/x", b"{}", {}, allow_private=False, timeout=1.0)
+    finally:
+        stop.set()
+        server.close()
+    assert time.monotonic() - started < 3
+    assert "within 1 s" in e.value.reason
+
+
+def test_a_resolver_error_of_any_kind_names_only_its_class(net, monkeypatch):
+    def odd(*_a, **_k):
+        raise RuntimeError("resolver said PathSecret42")
+    monkeypatch.setattr(socket, "getaddrinfo", odd)
+    with pytest.raises(DeliveryError) as e:
+        post(URL, b"{}", {}, allow_private=False)
+    assert e.value.reason == "https://hooks.example.com: cannot resolve the host (RuntimeError)"
+
+
+def test_hung_lookups_hold_at_most_the_resolver_slots(net, monkeypatch):
+    import threading
+    release = threading.Event()
+    started = []
+
+    def hung(*_a, **_k):
+        started.append(1)
+        release.wait(5)
+        return []
+    monkeypatch.setattr(socket, "getaddrinfo", hung)
+    try:
+        for _ in range(http.RESOLVER_THREADS + 2):
+            with pytest.raises(DeliveryError):
+                post(URL, b"{}", {}, allow_private=False, timeout=0.1)
+        assert len(started) == http.RESOLVER_THREADS
+    finally:
+        release.set()

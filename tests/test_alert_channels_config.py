@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+from boxmunge import alert_channels
 from boxmunge.alert_channels import send
 from boxmunge.commands.health_cmd import _checks
 from boxmunge.config import ConfigError, load_config
@@ -188,3 +189,46 @@ def test_every_channel_secret_is_a_scrubbed_value(paths):
     for secret in ("tOpIcSeCrEt_123", "tk_ntfysecret999", BOT, "0123456789abcdef" * 4):
         assert secret in found
     assert "tOpIcSeCrEt_123" not in scrub("topic: tOpIcSeCrEt_123", frozenset())
+
+
+def _age_config(paths, days):
+    import os
+    import time
+    old = time.time() - days * 86400
+    os.utime(paths.config_file, (old, old))
+
+
+@pytest.mark.parametrize("damage", ["removed", "untrusted", "future"])
+def test_a_missing_or_doubtful_record_warns_never_ok(paths, monkeypatch, damage):
+    """Deleting (or forging) a channel's record must not make a failing
+    channel look fine: health warns and settings.get says why."""
+    from datetime import datetime, timedelta, timezone
+
+    from boxmunge.alert_channels import status
+    from boxmunge.api.settings_view import channel_view
+    _write(paths, FULL)
+    _age_config(paths, 2)
+    now = datetime.now(timezone.utc)
+    status.record(paths, "tg", at=now, ok=False, reason="HTTP 403")
+    if damage == "removed":
+        status.path(paths, "tg").unlink()
+    elif damage == "untrusted":
+        monkeypatch.setattr(status, "TRUSTED_UID", -1)
+    else:
+        status.record(paths, "tg", at=now + timedelta(hours=3), ok=True, reason=None)
+    rows = {name: check() for name, check in channel_checks(paths)}
+    row = rows["alert-channel:tg"]
+    assert row.status == "warn", row
+    assert ("is missing" if damage == "removed" else "status unreadable") in row.detail
+    tg = next(c for c in alert_channels.channels(load_config(paths))[0] if c.name == "tg")
+    view = channel_view(paths, tg)
+    assert view["last"] is None and view["last_problem"]
+
+
+def test_a_new_channel_without_a_record_is_ok_for_a_day(paths):
+    _write(paths, FULL)
+    rows = {name: check() for name, check in channel_checks(paths)}
+    assert rows["alert-channel:tg"].status == "ok"
+    _age_config(paths, 2)
+    rows = {name: check() for name, check in channel_checks(paths)}
+    assert rows["alert-channel:tg"].status == "warn"

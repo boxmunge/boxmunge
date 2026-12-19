@@ -11,8 +11,10 @@ a 3xx is a failed delivery. The request body is at most 16 KiB and at most
 
 One deadline covers the whole POST: DNS (asked in a helper thread that is
 not waited for past it), connect, TLS, the headers and the body. A
-watchdog shuts the socket down when it passes, so a server that drips its
-handshake or headers cannot hold a channel, or the alert, any longer.
+watchdog shuts the socket down when it passes (through a duplicate
+descriptor: the TLS wrap detaches the original socket object), so a server
+that drips its handshake or headers cannot hold a channel, or the alert,
+any longer.
 `within(seconds)` tightens it for the sends in its block (the setup
 helper's test send must finish inside the lane's budget).
 
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import os
 import socket
 import ssl
 import threading
@@ -95,9 +98,19 @@ def _resolve(host: str, port: int) -> list[Address]:
     return found
 
 
+# Lookups in flight at once. A lookup given up on keeps its thread until the
+# resolver answers, so a hung resolver must not pile threads up without end.
+RESOLVER_THREADS = 4
+_resolvers = threading.BoundedSemaphore(RESOLVER_THREADS)
+
+
 def _resolve_by(host: str, port: int, deadline: float, label: str) -> list[Address]:
     """_resolve, given up on at `deadline` (getaddrinfo cannot be
-    interrupted; its thread is left to finish on its own)."""
+    interrupted; its thread is left to finish on its own, holding one of
+    RESOLVER_THREADS slots until it does)."""
+    if not _resolvers.acquire(timeout=max(0.0, deadline - time.monotonic())):
+        raise DeliveryError(f"{label}: the host name could not be looked up in time "
+                            f"({RESOLVER_THREADS} earlier lookups still have no answer)")
     box: dict[str, object] = {}
 
     def run() -> None:
@@ -105,22 +118,31 @@ def _resolve_by(host: str, port: int, deadline: float, label: str) -> list[Addre
             box["found"] = _resolve(host, port)
         except BaseException as e:  # noqa: BLE001 -- handed to the waiting thread
             box["error"] = e
+        finally:
+            _resolvers.release()
     worker = threading.Thread(target=run, name="alert-dns", daemon=True)
     worker.start()
     worker.join(max(0.0, deadline - time.monotonic()))
     if worker.is_alive():
         raise DeliveryError(f"{label}: the host name did not resolve in time")
     error = box.get("error")
-    if isinstance(error, (OSError, UnicodeError)):
-        raise DeliveryError(f"{label}: cannot resolve the host ({type(error).__name__})")
     if error is not None:
-        raise error  # type: ignore[misc]
+        raise DeliveryError(f"{label}: cannot resolve the host ({type(error).__name__})")
     return box["found"]  # type: ignore[return-value]
+
+
+def _duplicate(sock: socket.socket) -> socket.socket:
+    """A second socket object on a duplicate of sock's descriptor."""
+    return socket.socket(fileno=os.dup(sock.fileno()))
 
 
 class _Watchdog:
     """Shuts the connection's socket down at the deadline, whatever step
-    the POST is blocked in."""
+    the POST is blocked in. It holds a duplicate descriptor of the socket:
+    for https, wrapping the socket in TLS detaches the original object, so
+    a shutdown through it would reach nothing. shutdown() acts on the
+    socket itself, so the duplicate stops the TLS socket's handshake and
+    reads as well."""
 
     def __init__(self, deadline: float) -> None:
         self.fired = False
@@ -130,8 +152,9 @@ class _Watchdog:
         self._timer.daemon = True
 
     def watch(self, sock: socket.socket) -> None:
+        dup = _duplicate(sock)
         with self._lock:
-            self._sock = sock
+            self._sock = dup
             if self.fired:
                 self._shut()
 
@@ -153,6 +176,10 @@ class _Watchdog:
 
     def __exit__(self, *_exc: object) -> None:
         self._timer.cancel()
+        with self._lock:
+            if self._sock is not None:
+                self._sock.close()
+                self._sock = None
 
 
 def _connection(https: bool, host: str, port: int, pinned: Address, deadline: float,

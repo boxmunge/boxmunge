@@ -322,7 +322,7 @@ def _configure(paths):
 
 def test_get_lists_channels_masked_with_their_last_attempt(ui, box, monkeypatch):
     at = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
-    monkeypatch.setattr("boxmunge.alert_channels.status.read", lambda _p, name: (
+    monkeypatch.setattr("boxmunge.alert_channels.status.read", lambda _p, name, _now=None: (
         Status(at, False, "HTTP 429 from discord.com", at) if name == "ops" else None))
     _configure(box)
     data = ui[0].invoke("settings.get", {}, shared.PLUGIN, session_proof=proof(ui)).data
@@ -349,7 +349,7 @@ def test_get_lists_channels_masked_with_their_last_attempt(ui, box, monkeypatch)
 def test_an_unreadable_record_degrades_only_its_channel(ui, box, monkeypatch):
     from boxmunge.alert_channels.status import StatusError
 
-    def read(_p, name):
+    def read(_p, name, _now=None):
         if name == "tg":
             raise StatusError("/x/tg.json is unreadable (it is not a status record): remove "
                               "/x/tg.json; the next alert writes a new one")
@@ -402,7 +402,7 @@ def delivered(monkeypatch):
         return [Outcome(c.name, c.type, *outcomes.get(c.name, (True, None))) for c in targets]
     monkeypatch.setattr("boxmunge.api.settings_view._deliver", deliver)
     monkeypatch.setattr("boxmunge.api.settings_view._test", lambda host: host)
-    monkeypatch.setattr("boxmunge.alert_channels.status.read", lambda _p, _n: None)
+    monkeypatch.setattr("boxmunge.alert_channels.status.read", lambda _p, _n, _now=None: None)
     return SimpleNamespace(calls=calls, outcomes=outcomes)
 
 

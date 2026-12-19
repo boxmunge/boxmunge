@@ -140,13 +140,10 @@ def masked(name: str, value: Any) -> str | None:
 def _last(paths, name: str) -> tuple[dict[str, Any] | None, str | None]:
     """(the channel's last attempt, None), or (None, why it cannot be shown
     and the fix): one unusable record never hides the other channels."""
-    from boxmunge.alert_channels.status import StatusError, read
-    try:
-        status = read(paths, name)
-    except StatusError as e:
-        return None, f"status unreadable: {e}"
+    from boxmunge.alert_channels.status import last_attempt
+    status, problem = last_attempt(paths, name)
     if status is None:
-        return None, None
+        return None, problem
     return ({"at": format_utc(status.at), "ok": status.ok, "reason": status.reason,
              "retry_after": format_utc(status.retry_after) if status.retry_after else None},
             None)
