@@ -4,15 +4,15 @@
   const $ = id => document.getElementById(id), root = $("wall"), grid = $("wall-grid");
   const allowed = new Set(["stat", "sparkline", "heading", "health-strip", "table", "timeline", "status-grid", "chart", "feed"]);
   const builtin = new Set(["graphite", "fathom", "sodium", "phosphor"]);
-  let stopped = false, poll = null, themeLink = null, activeTheme = null, lastUpdate = null;
+  let stopped = false, poll = null, themeLink = null, activeTheme = null, lastUpdate = null, failures = 0, pollFailed = false;
   const controllers = new Set();
   const ended = "This status screen was turned off by the owner.";
-  function stop(expired = false) {
+  function stop(expired = false, lost = false) {
     stopped = true; clearTimeout(poll); poll = null;
     for (const controller of controllers) controller.abort();
     grid.replaceChildren(); grid.setAttribute("aria-busy", "false");
     $("wall-state").hidden = false;
-    $("wall-state").textContent = expired ? "This status screen has expired. Ask the owner to create a new one from the dashboard." : ended;
+    $("wall-state").textContent = lost ? "This status screen lost contact with the box. Reload to try again." : expired ? "This status screen has expired. Ask the owner to create a new one from the dashboard." : ended;
     $("wall-freshness").textContent = ""; $("wall-expiry").hidden = true;
   }
   async function read(path) {
@@ -22,15 +22,21 @@
     try {
       const response = await fetch(path, {cache: "no-store", redirect: "error", signal: controller.signal});
       // The gate owns cookie handling and returns HTML for ended screens.
-      if (response.status === 401 || response.status === 410) {
+      if ([401, 403, 410].includes(response.status)) {
         stop(response.status === 410); throw new Error(ended);
       }
-      const value = JSON.parse(await response.text());
+      let value;
+      try { value = JSON.parse(await response.text()); }
+      catch { throw new Error("Cannot update this status screen. The box returned an unreadable response."); }
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Cannot update this status screen. The box returned an unreadable response.");
       const code = value.error?.code || "";
       if (["wall_ended", "wall_expired", "screen_ended", "screen_expired"].includes(code)) {
         stop(code.endsWith("expired")); throw new Error(ended);
       }
-      if (!response.ok || value.ok === false) throw new Error(value.error?.message || "Cannot update this status screen.");
+      if (!response.ok || value.ok === false) {
+        const error = new Error(value.error?.message || "Cannot update this status screen.");
+        error.retry = response.status >= 500; throw error;
+      }
       return value.data;
     } finally { clearTimeout(deadline); controllers.delete(controller); }
   }
@@ -76,26 +82,29 @@
   }
   function shell(spec) {
     if (!/^[a-z][a-z0-9_-]{0,62}$/.test(spec.id)) throw new Error("This status screen has an invalid panel identifier.");
+    const at = spec.at;
+    const valid = at && [at.x, at.y, at.w, at.h].every(Number.isSafeInteger) && at.x >= 0 && at.y >= 0 && at.y <= 255 &&
+      at.w >= 1 && at.h >= 1 && at.h <= 64 && at.x + at.w <= Number(grid.dataset.columns);
     const article = BM.node("article", undefined, "bm-panel"), head = BM.node("div", undefined, "bm-panel__head");
     article.dataset.panelId = spec.id;
-    article.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
-    article.style.gridRow = `${spec.at.y + 1} / span ${spec.at.h}`;
+    if (valid) article.style.gridColumn = `${spec.at.x + 1} / span ${spec.at.w}`;
+    if (valid) article.style.gridRow = `${spec.at.y + 1} / span ${spec.at.h}`;
     head.append(BM.node("h2", spec.title, "bm-panel__title"));
     const fresh = BM.node("p", "", "bm-panel__freshness"); head.append(fresh);
     const body = BM.node("div", undefined, "bm-panel__body");
-    article.append(head, body); return {article, body, fresh};
+    article.append(head, body); return {article, body, fresh, valid};
   }
   async function render(spec, slot, previous) {
     const {article, body, fresh} = slot;
     try {
+      if (!slot.valid) throw new Error("This panel has an invalid layout position. Ask the owner to repair the layout.");
       if (spec.type === "action") {
         body.append(BM.protectedText("p", `${spec.title} · ${spec.risk || "Approval required"}`));
       } else {
         if (!allowed.has(spec.type)) throw new Error("This panel type is not shown on a status screen.");
         const value = await read("/api/wall/panel/" + spec.id);
         if (stopped) return;
-        const adapted = spec.source?.app ? appValue(value, spec) : {data: value, panel: spec};
-        if (spec.type === "table" && spec.source?.box === "project.get") adapted.panel = {...spec, source: {}};
+        const adapted = Array.isArray(value.rows) ? appValue(value, spec) : {data: value, panel: spec};
         const node = (tag, text, cls) => BM.node(tag === "button" ? "span" : tag, text, cls);
         const protectedText = (tag, text, cls) => BM.protectedText(tag === "button" ? "span" : tag, text, cls);
         await BM.types.get(spec.type).render(body, adapted.data, adapted.panel, {node, protectedText, current: () => !stopped,
@@ -114,6 +123,7 @@
       article.dataset.updatedAt = String(Date.now()); fresh.textContent = "Updated just now";
     } catch (error) {
       if (stopped) return;
+      if (error.retry !== false) pollFailed = true;
       const old = previous.get(spec.id);
       if (old && old.dataset.binding === article.dataset.binding && old.dataset.updatedAt) {
         const oldBody = old.querySelector(".bm-panel__body");
@@ -129,7 +139,7 @@
   }
   async function refresh() {
     if (stopped) return;
-    const started = Date.now();
+    const started = Date.now(); pollFailed = false;
     grid.setAttribute("aria-busy", "true");
     try {
       const value = await read("/api/wall/layout");
@@ -139,10 +149,13 @@
       if (!record || record.error || !record.document) throw new Error(record?.error || "This status screen's layout was removed. Choose a layout from the dashboard.");
       const doc = record.document;
       $("wall-title").textContent = doc.title; document.title = `${doc.title} · Status screen`;
+      if (!Number.isSafeInteger(doc.grid?.columns) || doc.grid.columns < 1 || doc.grid.columns > 12)
+        throw new Error("This status screen has an invalid layout grid. Ask the owner to repair the layout.");
+      grid.dataset.columns = String(doc.grid.columns);
       grid.style.gridTemplateColumns = `repeat(${doc.grid.columns}, minmax(0, 1fr))`;
       grid.dataset.density = doc.grid.density;
       const previous = new Map(Array.from(grid.childNodes).map(panel => [panel.dataset.panelId, panel]));
-      const work = [...doc.panels].sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x).map(spec => {
+      const work = [...doc.panels].sort((a, b) => a.at?.y - b.at?.y || a.at?.x - b.at?.x).map(spec => {
         const slot = shell(spec); slot.article.dataset.binding = JSON.stringify(spec); return {spec, slot};
       });
       grid.replaceChildren(...work.map(item => item.slot.article));
@@ -151,11 +164,12 @@
       let index = 0;
       const worker = async () => { while (!stopped && index < work.length) { const {spec, slot} = work[index++]; await render(spec, slot, previous); } };
       await Promise.all([worker(), worker()]);
-      if (!stopped) {
+      if (!stopped && !pollFailed) {
         lastUpdate = Date.now(); $("wall-state").hidden = true;
         $("wall-freshness").textContent = "Updated just now";
       }
     } catch (error) {
+      pollFailed = true;
       if (!stopped) {
         $("wall-state").hidden = false; $("wall-state").textContent = error.message;
         const age = lastUpdate ? Math.max(0, Math.floor((Date.now() - lastUpdate) / 1000)) : null;
@@ -164,7 +178,9 @@
       }
     } finally {
       grid.setAttribute("aria-busy", "false");
-      if (!stopped) poll = setTimeout(refresh, Math.max(0, 15000 - (Date.now() - started)));
+      failures = pollFailed ? failures + 1 : 0;
+      if (!stopped && failures >= 5) stop(false, true);
+      if (!stopped) poll = setTimeout(refresh, Math.max(0, Math.min(240000, 15000 * 2 ** failures) - (Date.now() - started)));
     }
   }
   refresh();

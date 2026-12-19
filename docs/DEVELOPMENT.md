@@ -1142,3 +1142,13 @@ source transfer include the module and the same-origin pairing script.
 `/__boxmunge/wall/footer` renders the shared owner-sign-in link; the starter
 footer must include it (or use `WALL_LEAVE_PATH` from the table). After an
 ended response, stop polling so the screen does not keep requesting sign-in.
+
+The starter separates screen reads from the owner's read backlog: `Budget` has
+an independent two-request `wall` lane with four running/waiting requests. Its
+per-server caches coalesce successful wall-safe projections for ten seconds,
+keyed by layout/project/panel and layout revision; source validation and local
+layout loading happen before cache lookup. Neither raw reads nor errors enter
+the cache. Custom-theme compilation is shared for sixty seconds by theme and
+upstream ETags; active appearance uses the ten-second projected cache. Both
+starter images ship `wall_cache.py`. `/api/wall/layout` omits panel `source`;
+rendering uses the projected result shape rather than project/app names.

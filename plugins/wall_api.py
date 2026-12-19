@@ -92,7 +92,7 @@ def _display(record):
         if panel['type'] == 'action':
             value['risk'] = 'Approval required'
         else:
-            for key in ('source', 'show', 'format', 'kind', 'y'):
+            for key in ('show', 'format', 'kind', 'y'):
                 if key in panel:
                     value[key] = panel[key]
         visible['panels'].append(value)
@@ -100,11 +100,14 @@ def _display(record):
 
 
 def _appearance(reader):
-    value = wall_views.project('appearance.get', _read(reader, 'GET', '/v1/appearance'))
-    if (not isinstance(value.get('theme'), str) or not re.fullmatch(r'[a-z][a-z0-9-]{1,31}', value['theme'])
-            or value.get('mode') not in ('dark', 'light', 'auto')):
-        raise Refused(503, _UNAVAILABLE)
-    return value
+    def projected():
+        value = wall_views.project('appearance.get', _read(reader, 'GET', '/v1/appearance'))
+        if (not isinstance(value.get('theme'), str) or not re.fullmatch(r'[a-z][a-z0-9-]{1,31}', value['theme'])
+                or value.get('mode') not in ('dark', 'light', 'auto')):
+            raise Refused(503, _UNAVAILABLE)
+        return value
+    cache = getattr(reader, 'cache', None)
+    return cache.get(('appearance',), projected) if cache is not None else projected()
 
 
 def _panel_data(reader, name, params):
@@ -148,7 +151,11 @@ def serve(path: str, query: str, headers: Mapping[str, str], reader: Callable) -
             raise Refused(404, 'This panel is not part of this status screen layout.') from None
         except ValueError as exc:
             raise Refused(403, str(exc)) from None
-        data = wall_views.project(name, _panel_data(reader, name, params), show=show)
+        cache = getattr(reader, 'cache', None)
+        def projected():
+            return wall_views.project(name, _panel_data(reader, name, params), show=show)
+        key = (identity, project, match[1], record['revision'])
+        data = cache.get(key, projected) if cache is not None else projected()
         return _response(200, data)
     except Refused as exc:
         return _response(exc.status, message=exc.message)

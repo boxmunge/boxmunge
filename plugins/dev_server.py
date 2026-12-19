@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import urlencode, parse_qs, urlsplit
 if __package__:
     from plugins.server_assets import ASSETS
+    from plugins.wall_cache import Cache
     from plugins.wall_guard import ScreenRoutes, screen_request
     from plugins.http_refusal import drain_request
     from plugins.routes import POST_ROUTES, post_route, query, parse, route_api
@@ -30,6 +31,7 @@ if __package__:
     from plugins.theme_relay import theme_route
 else:
     from server_assets import ASSETS
+    from wall_cache import Cache
     from wall_guard import ScreenRoutes, screen_request
     from http_refusal import drain_request
     from routes import POST_ROUTES, post_route, query, parse, route_api
@@ -42,16 +44,17 @@ PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 # The host service admits HOST_REQUESTS ordinary requests per plugin at once
 # (app_worker.PEER_CONNECTIONS); an event stream uses one until it is
-# authorized. Panel reads and stream opens share READ_LANE of them, so the rest
-# stay free for approvals and actions however many panels a dashboard renders.
+# authorized. Owner reads and stream opens share READ_LANE; screens have a
+# separate two-request lane and backlog, so they never queue behind owner reads.
 HOST_REQUESTS = 4
 READ_LANE = 2
 CONTROL_LANE = HOST_REQUESTS - READ_LANE
+WALL_BACKLOG = 4
 READ_BACKLOG = 6  # reads running or waiting for the read lane
 MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
 LANE_WAIT = 15.0
 # Browser connections: queued reads and open streams cannot take the last six.
-ACCEPT_SLOTS = READ_BACKLOG + MAX_STREAMS + 6
+ACCEPT_SLOTS = READ_BACKLOG + WALL_BACKLOG + MAX_STREAMS + 6
 ACCEPT_WAIT = 2.0
 
 
@@ -69,14 +72,21 @@ class Budget:
 
     def __init__(self) -> None:
         self.lanes = {"read": threading.BoundedSemaphore(READ_LANE),
-                      "control": threading.BoundedSemaphore(CONTROL_LANE)}
+                      "control": threading.BoundedSemaphore(CONTROL_LANE),
+                      "wall": threading.BoundedSemaphore(2)}
         self.backlog = threading.BoundedSemaphore(READ_BACKLOG)
+        self.wall_backlog = threading.BoundedSemaphore(WALL_BACKLOG)
+        self.wall_cache, self.theme_cache = Cache(), Cache(ttl=60, limit=16)
+        self.theme_compiled = Cache(ttl=60, limit=16)
         self.streams = threading.BoundedSemaphore(MAX_STREAMS)
 
     @contextmanager
     def lane(self, name: str):
-        if name == "read" and not self.backlog.acquire(blocking=False):
-            raise Busy(f"The dashboard already has {READ_BACKLOG} reads waiting for apid; "
+        backlog = self.backlog if name == "read" else self.wall_backlog if name == "wall" else None
+        if backlog is not None and not backlog.acquire(blocking=False):
+            limit = READ_BACKLOG if name == "read" else WALL_BACKLOG
+            subject = "The dashboard" if name == "read" else "Status screens"
+            raise Busy(f"{subject} already has {limit} reads waiting for apid; "
                        "it reads again on its next update. Close extra dashboard tabs if this persists.")
         try:
             if not self.lanes[name].acquire(timeout=LANE_WAIT):
@@ -87,8 +97,8 @@ class Budget:
             finally:
                 self.lanes[name].release()
         finally:
-            if name == "read":
-                self.backlog.release()
+            if backlog is not None:
+                backlog.release()
 
     @contextmanager
     def stream(self):

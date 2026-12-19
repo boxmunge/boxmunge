@@ -1157,7 +1157,7 @@ adapters must carry `approval_id` on each security GET and forward approvals for
 sensitive action reads. The starter's `/api/security?project=…` route cannot
 carry a sensitive-read approval and is refused on installed apid. Its
 `/api/approval` route admits `security.summary` only with exactly
-`params: {"view":"sessions"}`, for the status screen listing. Other security
+`params: {"view":"sessions"}`, for the general owner sessions view. Other security
 and supply-chain read approvals still need a custom bounded adapter. Read
 those over SSH: `boxmunge security PROJECT` for CVE findings, and the
 `supply-chain` views for supply-chain state, in the deploy shell or as root.
@@ -1230,6 +1230,12 @@ successful listing is not audited; a refused or failed one is. It returns:
  "support": "on"}
 ```
 
+The starter exposes this read as `POST /api/status-screens` with an empty
+JSON object. Its bounded adapter adds `params: {}` and the gate's fresh session
+proof, with no approval. The Status screens list refreshes when opened, after
+each create, extend or end, and on manual refresh. The separate “View sessions
+with passkey” control retains the general sessions security view.
+
 Only live screens bound to the caller's own registration host are listed,
 oldest first; other plugins' screens never appear. Ended, expired, idle and
 passkey-removed screens are dropped rather than listed as ended. `id` is the
@@ -1260,6 +1266,21 @@ header. The gate accepts exactly the four apid `wall.check` fields
 or missing or extra fields. Never infer the expiry from cookies. The starter
 serving step will use this expiry from seven days before it to render
 “This status screen stops on <date>. Extend it from the dashboard.”
+
+The starter's `/api/wall/layout` display document omits each panel's `source`,
+including project and app names. It retains display fields (id, type, title,
+position and rendering options); the server resolves sources from the bound
+layout. The screen adapts projected app rows directly, without source metadata.
+It validates grid and panel numbers before setting CSS and explains broken panels.
+HTTP 401, 403 and 410 stop polling. Unreadable responses show a plain message;
+transient failures back off, then stop after five failed polls with a reload prompt.
+
+Screen reads have their own two-request lane and four-request backlog, separate
+from owner reads. Successful wall-safe panel projections are coalesced and reused
+for ten seconds per layout, project, panel and layout revision. Raw reads and
+errors are never cached. Compiled custom themes are shared for sixty seconds,
+keyed by theme and upstream ETags. Built-in themes have no generated stylesheet;
+`/wall/theme/<builtin>.css` returns 404.
 
 apid cannot tell screen traffic apart from the plugin's other traffic: it sees the
 plugin's own identity and grant. So a plugin's status-screen safety depends on its

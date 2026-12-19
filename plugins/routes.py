@@ -12,7 +12,8 @@ PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstag
             "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"}
 SCREEN_ACTIONS = {"/api/status-screens/" + operation: "walls." + operation
                   for operation in ("create", "extend", "end")}
-POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end", "/api/appearance"} | SCREEN_ACTIONS.keys()
+WALLS_LIST_TARGET = "/v1/actions/walls.list"
+POST_ROUTES = {"/api/status-screens", "/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end", "/api/appearance"} | SCREEN_ACTIONS.keys()
 
 
 def screen_params(action, params):
@@ -25,7 +26,7 @@ def screen_params(action, params):
         layout, label = params["layout"], params["label"]
         if not isinstance(layout, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,62}", layout):
             raise ValueError("Choose a valid layout for this status screen.")
-        if (not isinstance(label, str) or not 1 <= len(label) <= 40
+        if (not isinstance(label, str) or not 1 <= len(label) <= 40 or not label.strip()
                 or any(not c.isprintable() or unicodedata.category(c).startswith("C") for c in label)):
             raise ValueError("A status screen label needs 1–40 printable characters without control or bidi characters.")
         if "project" in params and (not isinstance(params["project"], str) or not PROJECT.fullmatch(params["project"])):
@@ -73,6 +74,10 @@ def parse(raw):
 def post_route(path, body, *, fixture):
     if not isinstance(body, dict):
         raise ValueError("Send a JSON object.")
+    if path == "/api/status-screens":
+        if body:
+            raise ValueError("Status screen listing takes an empty object and no approval.")
+        return WALLS_LIST_TARGET, {"params": {}}
     if path == "/api/appearance":
         if set(body) != {"theme", "mode"} or any(not isinstance(value, str) for value in body.values()):
             raise ValueError("Send the box theme and mode only.")

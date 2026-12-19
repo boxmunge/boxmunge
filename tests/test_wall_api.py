@@ -73,7 +73,7 @@ def test_layout_includes_only_bound_display_fields_expiry_and_appearance(reader)
     assert value['appearance'] == {'theme': 'phosphor', 'mode': 'dark'}
     record = value['layout']
     assert record['id'] == 'office' and record['revision'].startswith('sha256:')
-    assert record['document']['panels'][0]['source'] == {'app': '@scope', 'data': 'summary'}
+    assert 'source' not in record['document']['panels'][0]
     assert not any(word in json.dumps(value) for word in ['secret', 'params', 'hidden-layout', '"ext"'])
     assert reader.calls == [('GET', '/v1/appearance', None)]
 

@@ -3,7 +3,8 @@
 (() => {
   const $ = id => document.getElementById(id), S = BM.screenStrings;
   const host = $("sessions-view"), entry = $("sessions-open");
-  let layouts = [], projects = [], sessions = [], loaded = false, busy = false;
+  let layouts = [], projects = [], sessions = [], walls = [], support = "unset", loaded = false, ownersLoaded = false, busy = false;
+  let listRequest = null;
   let operation = null, selected = null, pairingTimer = null, lifecycle = 0;
   function node(tag, text, className, id) {
     const element = document.createElement(tag);
@@ -36,7 +37,7 @@
     const result = await BM.api("/api/security/sessions?" + new URLSearchParams({approval_id: approvalId}));
     if (!current()) return;
     if (!Array.isArray(result.sessions)) throw new Error("The sessions response is invalid. View sessions with a fresh passkey approval.");
-    sessions = result.sessions; loaded = true; renderList(); readNote.textContent = S.locked;
+    sessions = result.sessions; ownersLoaded = true; renderList(); readNote.textContent = S.locked;
   }, S.loaded));
   const status = node("p", "", "bm-small", "screens-status"); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
   const error = node("p", "", "bm-banner", "screens-error"); error.dataset.tone = "error"; error.setAttribute("role", "alert"); error.hidden = true;
@@ -46,7 +47,8 @@
   const actions = node("div", undefined, "bm-btnrow");
   const create = button(S.new, "screens-new", () => showForm("create"));
   const endAll = button(S.endAll, "screens-end-all", () => end("all", S.endAll)); endAll.hidden = true;
-  actions.append(create, endAll);
+  const refresh = button("Refresh status screens", "screens-refresh", () => loadScreens());
+  actions.append(create, endAll, refresh);
   const list = node("div", undefined, "bm-screens-list", "screens-list"); list.setAttribute("aria-labelledby", "screens-title");
   const form = node("form", undefined, "bm-screens-form", "screen-form"); form.hidden = true;
   const pairing = node("section", undefined, "bm-screens-pairing", "screen-pairing"); pairing.hidden = true;
@@ -62,8 +64,8 @@
   host.replaceChildren(head, content); host.hidden = true;
   host.setAttribute("aria-labelledby", heading.id);
   entry.setAttribute("aria-controls", host.id); entry.setAttribute("aria-expanded", "false");
-  function open() { host.hidden = false; entry.setAttribute("aria-expanded", "true"); heading.focus(); host.scrollIntoView?.({block: "start"}); }
-  entry.addEventListener("click", open);
+  function open(load = true) { if (load) loadScreens(); host.hidden = false; entry.setAttribute("aria-expanded", "true"); heading.focus(); host.scrollIntoView?.({block: "start"}); }
+  entry.addEventListener("click", () => open());
   function fail(text) { error.textContent = text; error.hidden = false; }
   function clearPairing() {
     clearTimeout(pairingTimer); pairingTimer = null;
@@ -87,7 +89,7 @@
   }
   async function run(action, params, description, source, inline, success) {
     if (busy) { fail(S.busy); return; }
-    open(); clearPairing(); error.hidden = true; setBusy(true);
+    open(false); clearPairing(); error.hidden = true; setBusy(true);
     const turn = lifecycle;
     const current = () => turn === lifecycle;
     const accepted = await window.bmStartAction({action, params, risk: "high", description, button: source, success,
@@ -112,20 +114,21 @@
     const details = node("dl", undefined, "bm-screens-meta");
     for (const [label, value] of [
       ...(screen ? [["Layout", record.layout], ["Project", record.project || "Box"]] : []),
-      ["Host", record.host], ["Created", date(record.created)], ["Expires", date(record.expires)], ["Last seen", date(record.seen ?? record.last_used)]]) {
+      ["Host", record.host || location.host], ["Created", date(record.created)], ["Expires", date(record.expires)], ["Last seen", date(record.last_seen ?? record.seen ?? record.last_used)]]) {
       details.append(node("dt", label), node("dd", value ?? S.unknownDate));
     }
     return details;
   }
   function renderList() {
-    const screens = sessions.filter(record => record.kind === "wall");
-    list.replaceChildren(); owners.replaceChildren(); owners.hidden = !loaded;
+    const screens = walls;
+    list.replaceChildren(); owners.replaceChildren(); owners.hidden = !ownersLoaded;
     endAll.hidden = !loaded || screens.length === 0;
-    if (!loaded) { list.append(node("p", "View sessions with passkey to list status screens.")); return; }
     owners.append(node("h3", S.ownerTitle, "bm-h4"));
     const ownerRows = sessions.filter(record => record.kind !== "wall");
     if (!ownerRows.length) owners.append(node("p", S.noOwners));
     for (const record of ownerRows) owners.append(metadata(record, false));
+    if (support === "denied") list.append(node("p", "Root switched status screens off"));
+    if (!loaded) { list.append(node("p", "Open or refresh this view to list status screens.")); return; }
     if (!screens.length) list.append(node("p", S.empty));
     for (const record of screens) {
       const row = node("article", undefined, "bm-screens-row");
@@ -138,6 +141,30 @@
       buttons.append(extend, remove); row.append(buttons); list.append(row);
     }
   }
+  async function loadScreens(afterChange = false) {
+    if (listRequest) {
+      const turn = lifecycle; await listRequest;
+      if (!afterChange || turn !== lifecycle) return;
+    }
+    const turn = lifecycle; error.hidden = true;
+    const request = (async () => {
+      try {
+        const response = await fetch("/api/status-screens", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}", cache: "no-store"});
+        const result = await BM.body(response);
+        if (turn !== lifecycle) return;
+        if (!response.ok || !result.ok) throw new Error(result.error?.message || "Cannot list status screens. Refresh to try again.");
+        const value = result.data;
+        if (!Array.isArray(value?.walls) || !["on", "denied", "unset"].includes(value.support)) throw new Error("The status screen list is invalid. Refresh to try again.");
+        walls = value.walls; support = value.support; loaded = true; renderList();
+      } catch (value) { if (turn === lifecycle) fail(value.message); }
+    })();
+    listRequest = request;
+    try { await request; } finally { if (listRequest === request) listRequest = null; }
+  }
+  function confirmation(mode, values) {
+    const record = mode === "extend" ? selected : values;
+    return `${mode === "create" ? S.new : S.extend}\nLabel: ${record.label}\nLayout: ${record.layout}\nLifetime: ${values.days} days\nProject: ${record.project || "Box"}`;
+  }
   function daysField() {
     const item = field(S.lifetime, "select", "screen-days");
     for (const days of [7, 30, 90]) { const option = node("option", `${days} days`); option.value = String(days); item.input.append(option); }
@@ -149,12 +176,12 @@
   }
   function showForm(mode, record = null) {
     if (busy) return;
-    open(); clearPairing(); error.hidden = true; operation = mode; selected = record;
+    open(false); clearPairing(); error.hidden = true; operation = mode; selected = record;
     form.replaceChildren(); form.hidden = false;
     const title = node("h4", mode === "create" ? S.new : `${S.extend}: ${record.label}`, "bm-h4", "screen-form-title"); title.tabIndex = -1;
     form.setAttribute("aria-labelledby", title.id); form.append(title);
     if (mode === "create") {
-      const label = field(S.label, "input", "screen-label"); label.input.type = "text"; label.input.required = true; label.input.maxLength = 80;
+      const label = field(S.label, "input", "screen-label"); label.input.type = "text"; label.input.required = true; label.input.maxLength = 40;
       const layout = field(S.layout, "select", "screen-layout");
       for (const record of layouts) {
         const option = node("option", record.document ? `${record.document.title} (${record.id})` : `${record.id} (unreadable)`);
@@ -180,7 +207,7 @@
     const days = Number($("screen-days").value);
     if (![7, 30, 90].includes(days)) throw new Error(S.daysError);
     if (operation === "extend") return {id: selected.id, days};
-    const label = $("screen-label").value;
+    const label = $("screen-label").value.trim();
     if (!label || Array.from(label).length > 40 || /[\p{C}\p{Z}]/u.test(label.replaceAll(" ", ""))) throw new Error(S.labelError);
     const layout = layouts.find(record => record.id === $("screen-layout").value && record.document && !record.error);
     if (!layout) throw new Error(S.layoutError);
@@ -196,11 +223,18 @@
     event.preventDefault(); if (busy || !operation) return;
     try {
       const values = params(), mode = operation;
-      await run("walls." + mode, values, mode === "create" ? S.new : `${S.extend}: ${selected.label}`, $("screen-submit"), async (approvalId, current) => {
+      await run("walls." + mode, values, confirmation(mode, values), $("screen-submit"), async (approvalId, current) => {
         const result = await window.bmExecuteStatusScreen("walls." + mode, values, approvalId);
-        if (!current()) return;
+        if (!current()) {
+          if (mode === "create" && !host.hidden) {
+            showPairing(result);
+            fail(`This session changed after creating status screen "${values.label}". Copy its pairing link now, or sign in and end that screen by name.`);
+          }
+          return;
+        }
         form.hidden = true; operation = null; selected = null; readNote.textContent = S.stale;
         if (mode === "create") showPairing(result); else create.focus();
+        await loadScreens(true);
       }, mode === "create" ? S.created : S.extended);
     } catch (value) { fail(value.message); }
   });
@@ -208,15 +242,15 @@
     return run("walls.end", {id}, description, source, async (approvalId, current) => {
       await window.bmExecuteStatusScreen("walls.end", {id}, approvalId);
       if (!current()) return;
-      sessions = sessions.filter(record => record.kind !== "wall" || (id !== "all" && record.id !== id) || (id === "all" && record.host !== location.host));
-      renderList(); form.hidden = true; operation = null; selected = null; readNote.textContent = S.stale; create.focus();
+      walls = walls.filter(record => id !== "all" && record.id !== id);
+      renderList(); form.hidden = true; operation = null; selected = null; create.focus(); await loadScreens(true);
     }, id === "all" ? S.endedAll : S.ended);
   }
   BM.screens = {context(value) { layouts = value.layouts; projects = value.projects; }, open};
-  function forget() { ++lifecycle; clearPairing(); setBusy(false); }
-  window.addEventListener("pagehide", forget);
+  function forget() { ++lifecycle; listRequest = null; clearPairing(); setBusy(false); }
+  window.addEventListener("pagehide", () => { forget(); host.hidden = true; });
   window.addEventListener("boxmunge-session-expired", () => {
-    forget(); sessions = []; loaded = false; renderList(); form.hidden = true; operation = null; selected = null;
+    forget(); sessions = []; walls = []; loaded = ownersLoaded = false; renderList(); form.hidden = true; operation = null; selected = null;
     status.textContent = ""; readNote.textContent = S.locked; fail(S.sessionExpired);
   });
   renderList();

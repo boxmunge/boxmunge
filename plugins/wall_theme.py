@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded active-theme assets with canonical, same-origin status screen names."""
+import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 from urllib.parse import urlsplit
 
+from .wall_cache import Cache
 from .theme_relay import ASSET, MAX_ASSET, TYPES
 
 URL = re.compile(r'url\(\s*(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\'|([^\s\'"()]*))\s*\)', re.I)
@@ -30,27 +32,45 @@ def rewrite_css(css, replace):
 class ThemeSource:
     """The selected theme and a bounded read-lane reader.
 
-    read('/v1/themes/<name>/<asset>') returns (bytes, exact Content-Type).
+    read('/v1/themes/<name>/<asset>') returns bytes, exact Content-Type,
+    and optionally the upstream ETag. Missing ETags use a content digest.
     Compiled fonts.css and checked theme.css declare the active theme's assets;
     the upstream theme store verifies every declared asset against its index.
     No client path is passed to the reader.
     """
     name: str
-    read: Callable[[str], tuple[bytes, str]]
+    read: Callable[[str], tuple[bytes, str] | tuple[bytes, str, str]]
+
+    cache: Cache = field(default_factory=lambda: Cache(ttl=60, limit=16))
+    compiled: Cache = field(default_factory=lambda: Cache(ttl=60, limit=16))
+
+    def __post_init__(self):
+        if self.cache is None:
+            self.cache = Cache(ttl=60, limit=16)
+        if self.compiled is None:
+            self.compiled = Cache(ttl=60, limit=16)
 
     def _read(self, asset):
         path = f'/api/themes/{self.name}/{asset}'
         if not ASSET.fullmatch(path):
             raise ValueError('Unknown active theme asset.')
-        data, content_type = self.read('/v1' + path.removeprefix('/api'))
+        result = self.read('/v1' + path.removeprefix('/api'))
+        data, content_type = result[:2]
         if not isinstance(data, bytes) or len(data) > MAX_ASSET:
             raise ValueError('Theme asset exceeds 1 MiB.')
         if content_type != TYPES[asset.rsplit('.', 1)[1]]:
             raise ValueError('Theme asset has an unexpected content type.')
-        return data, content_type
+        return data, content_type, result[2] if len(result) > 2 and result[2] else hashlib.sha256(data).hexdigest()
 
     def _compiled(self):
-        css = {name: self._read(name)[0].decode('utf-8') for name in ('tokens.css', 'fonts.css', 'theme.css')}
+        def load():
+            assets = [self._read(name) for name in ('tokens.css', 'fonts.css', 'theme.css')]
+            key = (self.name, *(asset[2] for asset in assets))
+            return self.compiled.get(key, lambda: self._compile(assets))
+        return self.cache.get(self.name, load)
+
+    def _compile(self, assets):
+        css = {name: asset[0].decode('utf-8') for name, asset in zip(('tokens.css', 'fonts.css', 'theme.css'), assets)}
         aliases = {}
         fonts, textures = [], []
 
@@ -96,9 +116,13 @@ class ThemeSource:
     def asset(self, path):
         if not re.fullmatch(r'[a-z][a-z0-9-]{1,31}', self.name):
             raise ValueError('Invalid selected theme name.')
+        if self.name in {'graphite', 'fathom', 'sodium', 'phosphor'}:
+            raise KeyError(path)
+        if path.endswith('.css') and path != f'/wall/theme/{self.name}.css':
+            raise KeyError(path)
         css, aliases = self._compiled()
         if path == f'/wall/theme/{self.name}.css':
             return css, 'text/css'
         if path not in aliases:
             raise KeyError(path)
-        return self._read(aliases[path])
+        return self._read(aliases[path])[:2]

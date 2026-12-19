@@ -42,12 +42,13 @@ class WallReader:
     def __init__(self, handler):
         self.handler = handler
         self.assets = handler.server.assets
+        self.cache = getattr(handler.server.budget, 'wall_cache', None)
         self.overrides = getattr(handler.server, 'layout_overrides',
             Path('/data/layouts') if getattr(handler.server, 'production', False)
             else self.assets / '.local-layouts')
 
     def __call__(self, method, target, params=None):
-        return self.handler._request_api(method, target, params, lane='read')
+        return self.handler._request_api(method, target, params, lane='wall')
 
 
 class ScreenRoutes:
@@ -108,18 +109,30 @@ class ScreenRoutes:
             self._screen_response((503, [], str(exc).encode()))
 
     def _wall_theme(self):
+        if self.path in {f'/wall/theme/{name}.css' for name in ('graphite', 'fathom', 'sodium', 'phosphor')}:
+            return None
         theme_module = _serving_module('wall_theme')
-        status, document = self._request_api('GET', '/v1/appearance', lane='read')
-        data = document.get('data') if document.get('ok') is True else None
+        def appearance():
+            status, document = self._request_api('GET', '/v1/appearance', lane='wall')
+            data = document.get('data') if status == 200 and document.get('ok') is True else None
+            if (not isinstance(data, dict) or not isinstance(data.get('theme'), str)
+                    or not re.fullmatch(r'[a-z][a-z0-9-]{1,31}', data['theme'])
+                    or data.get('mode') not in ('dark', 'light', 'auto')):
+                raise ValueError('Cannot read the active status screen theme from apid.')
+            return {key: data[key] for key in ('theme', 'mode') if key in data}
+        cache = getattr(self.server.budget, 'wall_cache', None)
+        data = cache.get(('appearance',), appearance) if cache is not None else appearance()
         name = data.get('theme') if isinstance(data, dict) else None
-        if status != 200 or not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]{1,31}', name):
+        if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]{1,31}', name):
             raise ValueError('Cannot read the active status screen theme from apid.')
-        return theme_module.ThemeSource(name, self._wall_theme_bytes)
+        return theme_module.ThemeSource(name, self._wall_theme_bytes,
+            cache=getattr(self.server.budget, 'theme_cache', None),
+            compiled=getattr(self.server.budget, 'theme_compiled', None))
 
     def _wall_theme_bytes(self, target):
         adapter = import_module(type(self).__module__)
         from plugins.theme_relay import MAX_ASSET
-        with self.server.budget.lane('read'):
+        with self.server.budget.lane('wall'):
             connection = adapter.UnixConnection(self.server.api_socket)
             try:
                 connection.request('GET', target)
@@ -127,7 +140,7 @@ class ScreenRoutes:
                 raw = response.read(MAX_ASSET + 1)
                 if response.status != 200 or len(raw) > MAX_ASSET:
                     raise ValueError('Cannot read a bounded status screen theme asset from apid.')
-                return raw, response.getheader('Content-Type', '')
+                return raw, response.getheader('Content-Type', ''), response.getheader('ETag', '')
             except http.client.HTTPException as exc:
                 raise ValueError('Cannot read the status screen theme from apid.') from exc
             finally:

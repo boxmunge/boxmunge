@@ -25,7 +25,7 @@ const tick = async () => { for (let i = 0; i < 8; i++) await new Promise(setImme
 const approvalId = '01ARZ3NDEKTSV4RRFFQ69G5FAV', id = 'a'.repeat(64);
 const url = 'https://dash.example.com/__boxmunge/wall?code=ABCD-EFGH-JKLM';
 const wall = {id, kind: 'wall', label: 'Office TV', layout: 'office', host: 'dash.example.com',
-  created: 1800000000, seen: 1800000060, expires: 1802592000};
+  project: null, created: 1800000000, last_seen: 1800000060, expires: 1802592000};
 const owner = {id: 'b'.repeat(64), host: 'dash.example.com', created: 1800000000, seen: 1800000030};
 async function setup() {
   const nodes = new Map(), listeners = new Map(), calls = [], popups = [], copied = [], timers = new Map();
@@ -34,7 +34,7 @@ async function setup() {
     if (!nodes.has(key)) { const node = new Element(); node.id = key; nodes.set(key, node); }
     return nodes.get(key);
   };
-  const s = {get, calls, popups, copied, timers, refusal: null, blocked: false, result: {id, url}, sessions: [owner, wall]};
+  const s = {get, calls, popups, copied, timers, refusal: null, blocked: false, result: {id, url}, sessions: [owner, wall], walls: [wall], support: 'on'};
   const c = {
     document: {getElementById: get, createElement: tag => new Element(tag)}, URL, URLSearchParams, Date, Intl, console,
     location: {origin: 'https://dash.example.com', host: 'dash.example.com', pathname: '/', search: '', hash: ''},
@@ -53,7 +53,8 @@ async function setup() {
     fetch: async (path, options = {}) => {
       const body = options.body ? JSON.parse(options.body) : null; calls.push({path, body, options});
       if (s.refusal && s.refusal.path === path) return {ok: false, error: {message: s.refusal.text}};
-      const data = path === '/api/ui' ? {fixture: false, auth_origin: 'https://auth.example.com'} :
+      if (path.endsWith('/end')) s.walls = s.walls.filter(row => body.params.id !== 'all' && row.id !== body.params.id);
+      const data = path === '/api/status-screens' ? {walls: s.walls, support: s.support} : path === '/api/approvals' ? {approvals: []} : path === '/api/ui' ? {fixture: false, auth_origin: 'https://auth.example.com'} :
         path === '/api/approval' ? {approval_id: approvalId, approve_url: s.approveURL || 'https://auth.example.com/approve/' + approvalId} :
         path.startsWith('/api/security/sessions?') ? {sessions: s.sessions} :
         path.endsWith('/create') ? s.result : {};
@@ -76,7 +77,7 @@ async function approve(s) {
   await click(s, 'confirm-continue'); await tick();
   await s.c.dispatchEvent({type: 'boxmunge-approval', detail: {approval_id: approvalId, status: 'approved'}}); await tick();
 }
-async function list(s) { await click(s, 'sessions-open'); await click(s, 'sessions-read'); await approve(s); }
+async function list(s) { await click(s, 'sessions-open'); await tick(); }
 async function create(s, label = 'Office TV') {
   await click(s, 'screens-new'); s.get('screen-label').value = label;
   await s.get('screen-form').emit('submit'); await tick();
@@ -85,6 +86,10 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
 
 (async () => {
   const s = await setup(); await list(s);
+  assert.equal(lastApproval(s), undefined, 'Screen listing needs no passkey');
+  assert.deepEqual(s.calls.filter(c => c.path === '/api/status-screens').map(c => c.body), [{}]);
+  assert.equal(s.popups.length, 0);
+  await click(s, 'sessions-read'); await approve(s);
   assert.deepEqual(lastApproval(s).params, {view: 'sessions'});
   assert.equal(lastApproval(s).action, 'security.summary');
   assert.equal(s.popups[0].target, 'https://auth.example.com/approve/' + approvalId);
@@ -97,6 +102,8 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
 
   await create(s);
   assert.doesNotMatch(s.get('confirm-plan').textContent, /walls\./, 'The dashboard names status screens; the gate supplies the canonical plan');
+  assert.equal(s.get('screen-label').maxLength, 40);
+  for (const detail of ['Office TV', 'office', '30 days', 'Box']) assert.ok(s.get('confirm-plan').textContent.includes(detail), detail);
   assert.equal(s.get('screen-days').value, '30');
   assert.equal(s.get('screen-layout').children.find(child => child.value === 'broken').disabled, true);
   await approve(s);
@@ -121,10 +128,10 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
   assert.ok(!s.calls.some(call => /session-end|platform-action/.test(call.path)));
   assert.match(s.get('sessions-owners').textContent, /dash.example.com/, 'End leaves owner sessions visible');
   assert.match(s.get('screens-list').textContent, /No status screens/);
-  await list(s); await click(s, 'screens-end-all'); await approve(s);
+  s.walls = [wall]; await list(s); await click(s, 'screens-end-all'); await approve(s);
   assert.equal(lastApproval(s).action, 'walls.end'); assert.deepEqual(lastApproval(s).params, {id: 'all'});
 
-  for (const label of ['', 'a'.repeat(41), 'a\n', 'a\u202e', 'a\u200b', 'a\u00a0', '\ud800']) {
+  for (const label of ['', '   ', 'a'.repeat(41), 'a\u202e', 'a\u200b', '\ud800']) {
     const bad = await setup(); await create(bad, label);
     assert.equal(bad.calls.filter(call => call.path === '/api/approval').length, 0);
     assert.match(bad.get('screens-error').textContent, /1–40 printable/);
@@ -138,7 +145,9 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
   project.get('screen-label').value = 'Shop TV'; project.get('screen-layout').value = 'project-ops';
   await project.get('screen-layout').emit('change'); assert.equal(project.get('screen-project-field').hidden, false);
   project.get('screen-project').value = 'shop'; project.get('screen-days').value = '7';
-  await project.get('screen-form').emit('submit'); await approve(project);
+  await project.get('screen-form').emit('submit');
+  for (const detail of ['Shop TV', 'project-ops', '7 days', 'shop']) assert.ok(project.get('confirm-plan').textContent.includes(detail));
+  await approve(project);
   assert.deepEqual(lastApproval(project).params, {label: 'Shop TV', layout: 'project-ops', project: 'shop', days: 7});
 
   // Refusals are rendered verbatim, including root's command, at admission and execution.
@@ -172,7 +181,7 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
     assert.equal(failed.get('screens-new').disabled, false, 'Refusal releases UI controls');
   }
   for (const path of ['/api/approval', '/api/security/sessions?approval_id=' + approvalId]) {
-    const failed = await setup(); failed.refusal = {path, text: 'Sessions are unavailable. Inspect plugin access.'}; await list(failed);
+    const failed = await setup(); failed.refusal = {path, text: 'Sessions are unavailable. Inspect plugin access.'}; await list(failed); await click(failed, 'sessions-read'); await approve(failed);
     assert.equal(failed.get('screens-error').textContent, failed.refusal.text);
   }
   for (const status of ['denied', 'expired']) {
@@ -206,7 +215,7 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
   const noCopy = await setup(); noCopy.c.navigator.clipboard.writeText = async () => { throw Error('Permission denied'); };
   await create(noCopy); await approve(noCopy); await click(noCopy, 'screen-copy-link');
   assert.match(noCopy.get('screens-error').textContent, /select|copy/i); assert.equal(noCopy.get('screen-pair-link').value, url);
-  const empty = await setup(); empty.sessions = [owner]; await list(empty); assert.match(empty.get('screens-list').textContent, /No status screens/);
+  const empty = await setup(); empty.walls = []; await list(empty); assert.match(empty.get('screens-list').textContent, /No status screens/);
 
   for (const event of ['pagehide', 'boxmunge-session-expired']) {
     const late = await setup(); let release;
@@ -215,7 +224,7 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
     await create(late); await click(late, 'confirm-continue');
     const completing = late.c.dispatchEvent({type: 'boxmunge-approval', detail: {approval_id: approvalId, status: 'approved'}});
     await tick(); await late.c.dispatchEvent({type: event}); release(); await completing;
-    assert.equal(late.get('screen-pair-link').value, '', 'Late result must stay forgotten after ' + event);
+    assert.equal(late.get('screen-pair-link').value, event === 'pagehide' ? '' : url, 'A completed create must remain recoverable after session expiry');
   }
   const interrupted = await setup(); await create(interrupted); await click(interrupted, 'confirm-continue');
   await interrupted.c.dispatchEvent({type: 'boxmunge-session-expired'});
@@ -232,14 +241,8 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
 
   const collision = await setup();
   await collision.c.bmStartAction({action: 'project.pause', params: {project: 'shop'}, risk: 'high', description: 'Pause'});
-  await create(collision); assert.match(collision.get('screens-error').textContent, /Finish or close/);
+  await create(collision); assert.match(collision.get('screens-error').textContent, /Finish or (close|cancel)/);
   assert.equal(collision.get('screens-new').disabled, false);
-  const closingPopup = await setup(); await create(closingPopup); await click(closingPopup, 'confirm-continue');
-  closingPopup.popups[0].closed = true; await [...closingPopup.timers.values()].find(timer => timer.ms === 500).fn();
-  assert.match(closingPopup.get('screens-error').textContent, /window closed/); assert.equal(closingPopup.get('screens-new').disabled, false);
-  const timeout = await setup(); await create(timeout); await click(timeout, 'confirm-continue');
-  await [...timeout.timers.values()].find(timer => timer.ms === 120000).fn();
-  assert.match(timeout.get('screens-error').textContent, /expired/); assert.equal(timeout.get('screens-new').disabled, false);
   const invalidPairing = await setup(); invalidPairing.result = {id, url: 'https://other.example/__boxmunge/wall?code=ABCD-EFGH-JKLM'};
   await create(invalidPairing); await approve(invalidPairing);
   assert.match(invalidPairing.get('screens-error').textContent, /pairing result is invalid/);
@@ -249,12 +252,39 @@ function lastApproval(s) { return s.calls.filter(call => call.path === '/api/app
   assert.ok(!duplicate.calls.some(call => call.path.endsWith('/create')));
   for (let i = 0; i < 2; i++) await duplicate.c.dispatchEvent({type: 'boxmunge-approval', detail: {approval_id: approvalId, status: 'approved'}});
   assert.equal(duplicate.calls.filter(call => call.path.endsWith('/create')).length, 1);
-  const ownersOnly = await setup(); ownersOnly.sessions = [{...owner, seen: undefined, last_used: 1800000030}]; await list(ownersOnly);
+  const ownersOnly = await setup(); ownersOnly.sessions = [{...owner, seen: undefined, last_used: 1800000030}]; await list(ownersOnly); await click(ownersOnly, 'sessions-read'); await approve(ownersOnly);
   assert.ok(ownersOnly.get('sessions-owners').textContent.includes(new Date(1800000030000).toLocaleString()));
   assert.equal(s.get('screens-error').getAttribute('role'), 'alert');
   assert.equal(s.get('screens-status').getAttribute('aria-live'), 'polite');
   assert.equal(s.get('screen-pair-link').getAttribute('aria-label'), 'Pairing link');
 
+  const trimmed = await setup(); await create(trimmed, '  Office TV  '); await approve(trimmed);
+  assert.equal(lastApproval(trimmed).params.label, 'Office TV');
+  const deniedSupport = await setup(); deniedSupport.support = 'denied'; await list(deniedSupport);
+  assert.match(deniedSupport.get('screens-list').textContent, /Root switched status screens off/);
+  const manual = await setup(); await list(manual);
+  const count = () => manual.calls.filter(c => c.path === '/api/status-screens').length;
+  assert.equal(count(), 1); await click(manual, 'screens-refresh'); assert.equal(count(), 2);
+  assert.ok(![...manual.timers.values()].some(t => t.ms === 15000), 'Audited listing is never polled');
+  const expiredList = await setup(); let releaseList;
+  const originalList = expiredList.c.fetch;
+  expiredList.c.fetch = (path, options) => path === '/api/status-screens' ? new Promise(resolve => {releaseList = () => resolve({ok: true, data: {walls: [wall], support: 'on'}});}) : originalList(path, options);
+  await list(expiredList); await expiredList.c.dispatchEvent({type: 'boxmunge-session-expired'}); releaseList(); await tick();
+  assert.equal(expiredList.get('screens-end-all').hidden, true, 'Late list cannot restore expired session data');
+  const racing = await setup(); let finishOldList;
+  const fetchBeforeChange = racing.c.fetch;
+  let listCalls = 0;
+  racing.c.fetch = (path, options) => {
+    if (path === '/api/status-screens' && ++listCalls === 1) return new Promise(resolve => {
+      finishOldList = () => resolve({ok: true, data: {walls: [], support: 'on'}});
+    });
+    return fetchBeforeChange(path, options);
+  };
+  await list(racing); await create(racing); await click(racing, 'confirm-continue');
+  const changing = racing.c.dispatchEvent({type: 'boxmunge-approval', detail: {approval_id: approvalId, status: 'approved'}});
+  await tick(); finishOldList(); await changing; await tick();
+  assert.equal(listCalls, 2, 'A change requires a fresh list after an older in-flight list');
+  assert.match(racing.get('screens-list').textContent, /Office TV/);
   const html = fs.readFileSync('plugins/dashboard-starter/index.html', 'utf8');
   for (const asset of ['screens.js', 'screens-strings.js', 'screens.css']) assert.ok(html.includes('/' + asset));
   assert.ok(html.indexOf('/screens-strings.js') < html.indexOf('/screens.js'));

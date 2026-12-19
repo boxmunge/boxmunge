@@ -32,7 +32,7 @@ def test_real_dispatch_uses_bound_api_and_read_lane(tmp_path, production, method
     h._request_api = read
     getattr(h, 'do_' + method)()
     assert h.statuses == [200]
-    assert lanes == ['read']
+    assert lanes == ['wall']
     if method == 'HEAD':
         assert h.wfile.getvalue() == b''
     else:

@@ -22,7 +22,7 @@ OPERATIONS = [
 INVALID = [
     ('create', {}), ('create', {'layout': 'office', 'label': ''}),
     *[('create', {'layout': 'office', 'label': label}) for label in
-      ('x' * 41, 'Office\nTV', 'Office\u202eTV', 'Office\u200bTV', '\ud800')],
+      ('   ', 'x' * 41, 'Office\nTV', 'Office\u202eTV', 'Office\u200bTV', '\ud800')],
     *[('create', {'layout': layout, 'label': 'TV'}) for layout in
       ('../office', 'Office', 'a' * 64, '', 1)],
     *[('create', {'layout': 'office', 'label': 'TV', 'project': project}) for project in
@@ -149,10 +149,10 @@ def test_real_screen_modules_use_the_shared_dispatch_and_reader(production, path
     if path.endswith('/layout'):
         assert body['data']['layout']['id'] == 'overview'
         assert body['data']['expires'] == h.headers['X-Boxmunge-Wall-Expires']
-        assert calls == [('GET', '/v1/appearance', None, 'read')]
+        assert calls == [('GET', '/v1/appearance', None, 'wall')]
     else:
         assert body['data'] == {'checks': []}
-        assert calls == [('POST', '/v1/actions/health.get', {}, 'read')]
+        assert calls == [('POST', '/v1/actions/health.get', {}, 'wall')]
 
 
 @pytest.mark.parametrize('production', [False, True])

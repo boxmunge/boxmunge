@@ -145,7 +145,7 @@ def test_api_reader_uses_read_lane_and_supplies_layout_locations(serving):
     h.do_GET()
     reader = calls[-1][-1]
     assert reader('POST', '/v1/actions/health.get', {}) == (200, {'ok': True})
-    assert observed == [(('POST', '/v1/actions/health.get', {}), {'lane': 'read'})]
+    assert observed == [(('POST', '/v1/actions/health.get', {}), {'lane': 'wall'})]
     assert reader.assets == h.server.assets
     assert reader.overrides == h.server.assets / '.local-layouts'
 
@@ -177,8 +177,8 @@ def test_active_custom_theme_uses_bounded_read_lane_bytes(monkeypatch, serving):
     h.do_GET()
     theme = calls[0][-1]
     assert theme.name == 'custom'
-    assert theme.read('/v1/themes/custom/theme.css') == (b'.bm{}', 'text/css')
-    assert observed == ['read', ('GET', '/v1/themes/custom/theme.css'), 'closed']
+    assert theme.read('/v1/themes/custom/theme.css') == (b'.bm{}', 'text/css', 'text/css')
+    assert observed == ['wall', ('GET', '/v1/themes/custom/theme.css'), 'closed']
 
 
 def test_bad_theme_transport_returns_a_closed_service_error(monkeypatch):
@@ -188,7 +188,7 @@ def test_bad_theme_transport_returns_a_closed_service_error(monkeypatch):
     h = make_handler('/wall/theme/custom.css')
     h.server.budget = SimpleNamespace(lane=lambda name: nullcontext())
     h.server.api_socket = 'unused'
-    h._request_api = lambda *args, **kwargs: (200, {'ok': True, 'data': {'theme': 'custom'}})
+    h._request_api = lambda *args, **kwargs: (200, {'ok': True, 'data': {'theme': 'custom', 'mode': 'dark'}})
     closed = []
     class Connection:
         def __init__(self, path): pass

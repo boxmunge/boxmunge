@@ -74,6 +74,7 @@ def make_handler(path, method='GET', *, production=True, screen=True):
     adapter.host, adapter.origin = 'dashboard.example', 'https://dashboard.example'
     adapter.production, adapter.fixture_controls = production, not production
     adapter.assets = ROOT / 'plugins' / 'dashboard-starter'
+    adapter.budget = dev_server.Budget()
     h = object.__new__(dev_server.Handler)
     h.server, h.path, h.command = adapter, path, method
     h.headers = Message()
