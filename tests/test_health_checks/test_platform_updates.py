@@ -53,7 +53,7 @@ def test_warns_naming_major_version(box):
     _write(box, _blocked("1.0.1", cls="breakfix", reason={"major": 1}))
     check = check_platform_updates(box)
     assert check.status == "warn"
-    assert "Break-fix release 1.0.1" in check.detail
+    assert "Release 1.0.1" in check.detail and "Break-fix" not in check.detail
     assert "major version 1" in check.detail
 
 

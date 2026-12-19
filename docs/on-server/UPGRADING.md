@@ -127,7 +127,7 @@ over anything older than 0.11.0, so a 0.9 or 0.10 box goes to 0.11.6 first.
 | 0.11.0 or later | this page is not for you: see "Upgrading the Platform" in OPERATIONS.md |
 
 Once you are on 0.11.6, upgrade to 0.11.12 (`sudo /opt/boxmunge/bin/boxmunge-upgrade target
-0.11.12`, or let auto-update install it: it is a break-fix release). From 0.12 on, a release
+0.11.12`, or let auto-update install it: it is a non-breaking release). From 0.12 on, a release
 installs only over 0.11.12 or later. Then `upgrade` takes you the rest of the way.
 
 For the later upgrade from 0.12 to 0.13, see
@@ -520,7 +520,7 @@ Once every project has been deployed and probation is over, take a fresh backup 
 ### Keep going
 
 You are now on 0.11. `upgrade` installs the newest release when you choose to, and
-auto-update installs security and break-fix releases by itself.
+auto-update installs security and non-breaking releases by itself.
 
 **A project the upgrade `LEFT AS IS` because of a staged release must be resolved on 0.11.6
 before the box goes any further.** From 0.11.7 on there is no `legacy-stage` command, and the

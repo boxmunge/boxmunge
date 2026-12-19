@@ -1,7 +1,7 @@
 """boxmunge version-check service.
 
 Serves:
-1. GET  /v1/check?v=X                    — security/breakfix/update offers (and any blocked
+1. GET  /v1/check?v=X                    — security/non-breaking/update offers (and any blocked
                                             auto-update) for the given version
 2. POST /v1/report-failure               — record an upgrade failure
 3. GET  /v1/failures?version=X           — query failure summary for a version

@@ -3262,7 +3262,7 @@ unless `health` also ran past its budget before the upgrade.
 | `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is; or a userns migration acknowledged no off-site backup and `backup_remote` remains unset (standing warning) | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | nothing to run for a setting not applied yet: the daily log-retention run (04:30) applies it; for a source it cannot bound, fix what the detail names and that run applies it. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-holds` | a preservation hold is open (the detail names each id, box or project, and its age; never its reason), one has gone 90 days since it was started or last renewed (`NOT RENEWED IN 90 DAYS`; root's health timer also sends a Pushover alert, priority 0, at most once a day per hold), or the holds record cannot be read, so the log retention run prunes nothing (alerted the same way). Warning only; run as deploy, the check is skipped (the record is root's) | renew the hold if it is still needed (`sudo boxmunge-server hold renew <id>`) or end it (`sudo boxmunge-server hold end <id>`); for an unreadable record, the detail names the problem. See [Preservation holds](#preservation-holds) |
-| `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
+| `platform-updates` | a security or non-breaking release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
 | `platform-files` | something root runs is no longer root's alone: `/opt/boxmunge` itself, `bin/` or anything under it, or anything in the venv slots `env-a` and `env-b` (walked without following links) is owned by another user or writable by group or other; `env-active` is not root's link to `env-a` or `env-b`; or deploy's sudo rule, `/etc/sudoers.d/boxmunge-deploy`, is missing, a link, not root's mode 0440, or lacks its `Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path=...` line (warning, never an error, so it cannot roll an upgrade back; deploy's own `health` skips it, since only root can read the sudo rule) | boxmunge never makes these writable to anyone but root, so first find out what did. Then the supervisor user puts it back as the detail says: `sudo chown -R root:root <path>` and `sudo chmod -R go-w <path>` (for a single file, without `-R`), `sudo chmod 0440` for the sudo rule, or `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` to rewrite the rule |
@@ -4320,7 +4320,7 @@ upgrade stash was taken after migration.
 An upgrade to 0.12 or later starts from 0.11.12 or later: a release refuses to be installed
 over anything older, the upgrade stops at its pre-flight with the box unchanged, and it names
 the way through, `sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.11.12`. On 0.11.0 to 0.11.11,
-run that, then upgrade (auto-update installs 0.11.12 by itself, as a break-fix release). On
+run that, then upgrade (auto-update installs 0.11.12 by itself, as a non-breaking release). On
 0.11.11 itself, ask with `upgrade-check --version X.Y.Z` first: `upgrade --target X.Y.Z` is refused
 there too, but 0.11.11's own upgrader prints a missing-file error for the prerequisite scripts and
 suggests `force-target`, which skips the checks; ignore that. 0.11.12 starts a six-hour probation
@@ -4335,17 +4335,18 @@ Apply platform updates:
 upgrade
 ```
 
-`upgrade` installs the newest release of any class. Every release has a
-class, and the auto-update timer (every 4 hours) decides by class what to
-install without you:
+`upgrade` installs the newest release of any class. Every release answers one
+question, will it mess up your sites unless you step in, and the auto-update
+timer (every 4 hours) decides by that what to install without you:
 
 | Class | Applied automatically? |
 |---|---|
-| `security` | Always. |
-| `breakfix` (an important fix that prevents issues; you shouldn't fall behind on it) | Yes, unless `auto_update.breakfix` is `false` in `boxmunge.yml`. |
-| `feature` | Never. Run `upgrade` when ready. |
+| non-breaking (`breakfix` in release data and titles) | Yes, unless `auto_update.breakfix` is `false` in `boxmunge.yml`. Features and fixes alike. |
+| breaking (`[breaking]`) | Never. Read its notes, then run `upgrade`. |
+| security | Promptly, unless it is also breaking. |
 
-Every release is also marked breaking or not. A breaking release changes an
+Releases up to 0.13.0 could also be class `feature`, which was never applied
+automatically. A breaking release changes an
 operator workflow, or could make an existing project, manifest, compose file,
 command line or upload method fail; it always bumps the minor version, and
 its release notes say what to change. Automatic updates may cross minor
@@ -4353,7 +4354,7 @@ lines, but never a breaking release: a 0.10.3 box takes security release
 0.11.2 automatically only if neither 0.11.0, 0.11.1 nor 0.11.2 is breaking.
 They never cross a major version.
 
-When a security or break-fix release exists that auto-update cannot install
+When a security or non-breaking release exists that auto-update cannot install
 for that reason, the box does not fall behind quietly:
 
 - auto-update logs it as a warning on every run (`log --component auto-update`)
@@ -4376,15 +4377,16 @@ The blocked-update alert also says: "Ask your agent to run `upgrade-howto`, then
 `upgrade-check --version X`, for what each project needs."
 
 When the newest release is one auto-update will not install and it is not a
-blocked security or break-fix release (a feature or breaking release such as
-0.12.0), auto-update says so once per version with one low-priority alert
+blocked security or non-breaking release (a historical feature release such
+as 0.12.0, or a non-breaking release on a box with `auto_update.breakfix:
+false`), auto-update says so once per version with one low-priority alert
 (never a priority-1): "0.12.0 is available and needs a manual upgrade: ask your
 agent to run `upgrade-howto`". An alert Pushover did not accept is retried on
 the next run. `health` keeps `platform-updates` as it was and appends the same
 sentence to the detail until the release is installed. The state lives in
 `/opt/boxmunge/state/platform-manual-update.json`.
 
-To take security releases only, set this in
+To take security releases only (no automatic non-breaking releases), set this in
 `/opt/boxmunge/config/boxmunge.yml`:
 
 ```yaml
@@ -4403,7 +4405,7 @@ entry names the class that was applied (`log --component auto-update`).
 Releases are discovered through the version-check service at boxmunge.dev.
 Its answer also names any release its circuit breaker holds (withdrawn as
 broken). A held release is never installed automatically, and auto-update
-logs the hold. A plain `upgrade` never installs one either, a held feature
+logs the hold. A plain `upgrade` never installs one either, a held breaking
 release included: it takes the newest release that is not held, or refuses,
 naming `upgrade --target <version>`, which still installs it deliberately.
 
@@ -4457,7 +4459,7 @@ floor still applies to `force-target`; upgrade to the bridge it names first.
 release after 0.10.1: older bundles have no hash-pinned `requirements-mcp.txt`, which every
 install needs. It refuses them before downloading anything, without blocklisting.
 
-While auto-update skips a security or break-fix release because this box's blocklist lists it,
+While auto-update skips a security or non-breaking release because this box's blocklist lists it,
 nothing installs it, so the skip is never silent: each run logs a warning, an alert goes out
 (again at most once a day per version), and the `platform-updates` health check warns. Each
 says whether an upgrade on this box blocklisted that version (root keeps its own record of each
@@ -4727,8 +4729,8 @@ newest: both need `--version`. The release's files come from GitHub, as an upgra
 From 0.11.8 on, an upgrade that crosses a breaking release (as the target's signed notes
 say, not the version-check service) runs the same prerequisites and readiness check before
 it changes anything, and refuses unless they pass. Nothing is changed, the release is not
-blocklisted, and the alert names `upgrade-check --version X.Y.Z`. Security and break-fix
-releases are never breaking, so they install without it. The operator's override skips the
+blocklisted, and the alert names `upgrade-check --version X.Y.Z`. An upgrade that crosses no
+breaking release, as every automatic one is, installs without it. The operator's override skips the
 check: `sudo /opt/boxmunge/bin/boxmunge-upgrade force-target X.Y.Z`.
 
 From the upgrade to 0.11.9 on, once the new release is installed its readiness check runs
@@ -4797,7 +4799,7 @@ version_check:
 
 The box then makes no update checks, neither to the service nor to GitHub instead,
 and sends no failure reports. The cost: it discovers no releases, so no security or
-break-fix release is installed automatically. Auto-update still runs (it keeps
+non-breaking release is installed automatically. Auto-update still runs (it keeps
 checking that OS security updates arrive) and logs that it skipped discovery;
 `health` reports `platform-updates` as `WARN` and `doctor` warns under "Update
 discovery", both saying that updates are not being discovered. A plain `upgrade`

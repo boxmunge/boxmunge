@@ -673,8 +673,8 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    fixed by the pins that moved (`pip-audit --require-hashes --disable-pip -r FILE` on the old and
    new locks): they belong in the release notes, and may make it a `security` release.
 2. A maintainer bumps `version` in `pyproject.toml`, records the release, its class and whether it
-   is breaking in `services/version-check/releases.json` (`"class": "feature"`, `"breakfix"` or
-   `"security"`; `"breaking": true` or `false`), and tags `vX.Y.Z`. A unit test fails if the
+   is breaking in `services/version-check/releases.json` (`"class": "breakfix"` or `"security"`;
+   `"breaking": true` or `false`; see "Release classes" below), and tags `vX.Y.Z`. A unit test fails if the
    `pyproject.toml` version is not listed. The version-check service refuses to start if any entry
    lacks either field, and the release workflow refuses a breaking release whose version is not
    `X.Y.0`, or one without upgrade notes (see "Upgrade notes" below). To smoke a
@@ -722,16 +722,26 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    swaps, and watches a probation window. A release that fails probation is rolled back and
    blocklisted.
 
-Security releases apply automatically. Break-fix releases (important fixes that prevent issues;
-you shouldn't fall behind on them) apply automatically unless the box sets
-`auto_update.breakfix: false` in `boxmunge.yml`. Feature releases wait for the operator to run
-`upgrade`. The `breakfix` class is about prevention, not urgency: use it for a non-security fix that
-keeps boxes from running into trouble later and that every box should take. A fix for a
-vulnerability is always `security`.
+### Release classes
+
+Owners see one question answered: will this release mess up my sites unless I step in? So a
+release is one of three kinds:
+
+| Owners see | Installs | Wire (`releases.json`, GitHub markers) |
+|---|---|---|
+| non-breaking | automatically, unless the box sets `auto_update.breakfix: false` | `"class": "breakfix", "breaking": false`; `[breakfix]` |
+| breaking | never automatically; the owner runs `upgrade` | `"breaking": true` on a `breakfix` (or `security`) release; `[breaking]` |
+| security | promptly (unless it is also breaking) | `"class": "security"`; `[security]` |
+
+A non-breaking release may add features or fix things: what matters is that it needs nothing
+from the owner. A fix for a vulnerability is always `security`. The wire values never change:
+the upgrade shims of older boxes refuse a class name they do not know. `"class": "feature"` is
+historical (releases up to 0.13.0, never applied automatically) and still parses, but
+`release-lint.py` refuses it for a new release, and for any `releases.json` entry after 0.13.0.
 
 Set `"breaking": true` on any release that changes an operator workflow, or could make an existing
 project, manifest, compose file, command line or upload method fail. A breaking release bumps the
-minor version (`X.Y.0`). Automatic security and break-fix updates cross minor lines, but never a
+minor version (`X.Y.0`). Automatic security and non-breaking updates cross minor lines, but never a
 breaking release and never a major version: a box behind a breaking release is told to upgrade by
 hand instead. So mark honestly. A breaking release marked `false` would be installed on boxes
 unattended, and a fix marked `breaking` stops reaching older lines automatically.
@@ -763,7 +773,7 @@ release.
 1. Prepare as for the release (step 1 above, and `upgrade-notes/X.Y.Z/`), but do not list
    `X.Y.Z` in `releases.json`: that is what boxes are offered, and `X.Y.Z` enters it only with
    the release itself. Name it instead in `pending-release.json` at the repository root,
-   `{"version": "X.Y.Z", "class": "feature|breakfix|security", "breaking": true|false}`. The
+   `{"version": "X.Y.Z", "class": "breakfix|security", "breaking": true|false}`. The
    version-check image never ships that file (it is outside the service's build context), so no
    redeploy can offer a release that only has candidates. Set `pyproject.toml`'s `version` to
    the PEP 440 form of the candidate, `X.Y.ZrcN` (`0.12.0rc1` for `v0.12.0-rc.1`):
@@ -986,8 +996,8 @@ and 4. Nothing on the web resets the passkey.
 ## Holding a broken release
 
 The version-check circuit breaker withholds a broken release from every box that can reach
-the service: a security or break-fix release is withdrawn from automatic updates, and any
-release, a feature release included, is refused by a manual `upgrade` (which installs the
+the service: a security or non-breaking release is withdrawn from automatic updates, and any
+release, a breaking release included, is refused by a manual `upgrade` (which installs the
 newest unheld release instead, or names `upgrade --target X.Y.Z` to install the held one
 deliberately). Trip it, then mark the hold on GitHub, so that boxes which
 cannot reach the service (and fall back to the GitHub releases list) hold it too:

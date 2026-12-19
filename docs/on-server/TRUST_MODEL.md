@@ -403,7 +403,7 @@ not group- or other-writable; `health` (`platform-files`) warns if that, or this
     otherwise (a network error, another HTTP error) is retried, never
     blocklisted.
   - **Class does not matter, only crossing:** an upgrade that crosses no
-    breaking release installs ungated, as every security and break-fix update
+    breaking release installs ungated, as every security and non-breaking update
     within a minor line does. One that crosses a breaking release is gated
     whatever its class.
   - **What the gate runs:**
@@ -679,7 +679,7 @@ boxmunge hardens the VPS as part of installation:
   that fails. The operator alone can hold them (`host_patching.docker: manual` with
   `accept_unpatched_docker: true`); `health` (`docker-patching`) then warns while an update is
   pending (OPERATIONS.md, "Docker patching")
-- **Automatic security and break-fix updates** — every 4 hours boxmunge checks for its own releases and applies security releases, plus break-fix releases unless `auto_update.breakfix` is `false`
+- **Automatic security and non-breaking updates** — every 4 hours boxmunge checks for its own releases and applies security releases, plus non-breaking releases unless `auto_update.breakfix` is `false`
 
 ## Per-Project Container Hardening
 
@@ -747,23 +747,26 @@ failures, and emits Pushover notifications. That form is what the systemd
 health timer drives. Use `--read-only` for an introspection-only run that
 prints the same report with no side effects.
 
-## Security and Break-fix Releases
+## Security, Non-breaking and Breaking Releases
 
-Every release has a class recorded in the version-check service's
-`releases.json`: `security`, `breakfix` (an important fix that prevents issues; you shouldn't fall behind on it), or
-`feature`. Security releases are applied automatically within 12 hours.
-Break-fix releases are applied the same way unless the box sets
-`auto_update.breakfix: false` in `boxmunge.yml`. Feature releases are never
-applied automatically. Each release is also marked `breaking` or not.
+Every release is non-breaking, breaking or security, recorded in the
+version-check service's `releases.json` (on the wire a non-breaking release
+is class `breakfix` with `breaking: false`, a breaking one has
+`breaking: true`, and a security one is class `security`; releases up to
+0.13.0 could also be class `feature`, never applied automatically). Security
+releases are applied automatically within 12 hours. Non-breaking releases,
+whether they add features or fix things, are applied the same way unless the
+box sets `auto_update.breakfix: false` in `boxmunge.yml`. Breaking releases
+are never applied automatically.
 Automatic updates may move a box to a newer minor line, but only when no
 release between the box's version and the candidate (the candidate
 included) is breaking, and never into a new major version. A box that
-cannot reach a security or break-fix release for that reason alerts its
+cannot reach a security or non-breaking release for that reason alerts its
 operator and reports a `platform-updates` health warning instead. The
 version-check circuit breaker can hold a broken release fleet-wide. Only
 the maintainer trips it: the failure reports boxes send are unauthenticated,
 so they never hold a release, and only alert the maintainer. A box
-honours a hold whenever the service answers: a held release (a feature
+honours a hold whenever the service answers: a held release (a breaking
 release too) is never installed, automatically or by a plain `upgrade`;
 only `upgrade --target` installs it, deliberately. GitHub is consulted only when the service
 cannot be reached at all; an error answer from the service (a 429, a 5xx, a
