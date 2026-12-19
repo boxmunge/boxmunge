@@ -15,17 +15,22 @@ class LiveHost:
         from boxmunge.commands.health_cmd import collect_health
         return collect_health(self._paths).to_dict()
 
-    def health_pass(self, tier: str, *, log=lambda name: True) -> list[dict[str, Any]]:
-        """One tier of the health checks (health_cmd.FAST_CHECKS or the rest)."""
+    def health_pass(self, tier: str, *, log=lambda name: True,
+                    skip_root: bool) -> list[dict[str, Any]]:
+        """One tier of the health checks (health_cmd.FAST_CHECKS or the rest);
+        with `skip_root`, none of the root-only checks (root_health.ROOT_CHECKS)."""
         from boxmunge.commands.health_cmd import run_tier
         return [{"name": c.name, "status": c.status, "detail": c.detail}
-                for c in run_tier(self._paths, tier, log=log)]
+                for c in run_tier(self._paths, tier, log=log, skip_root=skip_root)]
 
-    def health_assemble(self, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """*checks* in report order with root's record merged in (as
-        collect_health); root's entries carry `root_at`, its record time."""
+    def health_assemble(self, checks: list[dict[str, Any]], *,
+                        merge_root: bool) -> list[dict[str, Any]]:
+        """*checks* in report order; with `merge_root`, root's record merged
+        in whatever this process's uid. Root's entries carry `root_at`, its
+        record time."""
         from boxmunge.commands.health_cmd import HealthCheck, assemble
-        merged = assemble(self._paths, [HealthCheck(c["name"], c["status"], c["detail"]) for c in checks])
+        merged = assemble(self._paths, [HealthCheck(c["name"], c["status"], c["detail"]) for c in checks],
+                          merge_root=merge_root)
         return [{"name": c.name, "status": c.status, "detail": c.detail,
                  "root_at": None if at is None else at.isoformat()} for c, at in merged]
 
