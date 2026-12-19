@@ -201,6 +201,19 @@ class TestNightlyReconcile:
         assert "plugins.yml pins" in warning and digest(2) in warning
         assert stale["op"] == []
 
+    def test_the_disagreement_warning_comes_once_a_day(self, paths, dashboard, stale):
+        _plugin(paths, "dashboard", f"{REPO}@{digest(2)}")
+        update_project(paths, _target(paths, "dashboard"), dry_run=False)
+        update_project(paths, _target(paths, "dashboard"), dry_run=False)
+        assert len(stale["warn"]) == 1
+
+    def test_the_ledger_error_says_bases_are_recorded_again_too(self, paths, dashboard, monkeypatch):
+        import boxmunge.supply_chain.plugin_release as pr
+        from boxmunge.state import StateError
+        monkeypatch.setattr(pr, "update_ledger", lambda *a, **k: (_ for _ in ()).throw(StateError("bad")))
+        with pytest.raises(pr.PluginLedgerError, match="recorded bases"):
+            pr.record_plugin_release(paths, "dashboard", "ui", f"{REPO}@{digest(3)}")
+
     def test_a_linked_compose_file_is_refused_with_a_warning(self, paths, dashboard, stale,
                                                             tmp_path):
         compose = paths.project_dir("dashboard") / "compose.yml"

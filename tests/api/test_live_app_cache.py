@@ -215,6 +215,21 @@ def test_the_backoff_raises_a_fresh_error_with_the_app_context(box):
         ErrorCode.APP_REJECTED, "listener refused", "shop", "stats")
 
 
+def test_the_backoff_keeps_the_error_details_as_its_own_copy(box):
+    from boxmunge.api.result import AppError
+    for original in (ActionError(ErrorCode.UNAVAILABLE, "app down", {"retry_in": 5}),
+                     AppError(ErrorCode.APP_REJECTED, "shop", "stats", "refused")):
+        original.details = original.details or {"why": ["x"]}
+        box.clock.now += app_cache.ERROR_BACKOFF
+        box.relay.fail = original
+        with pytest.raises(ActionError):
+            read(box, params={**PARAMS, "arguments": original.message})
+        with pytest.raises(ActionError) as again:
+            read(box, params={**PARAMS, "arguments": original.message})
+        assert again.value.details == original.details and again.value.details is not original.details
+        assert again.value.to_dict() == original.to_dict()
+
+
 def test_two_plugins_with_the_same_arguments_never_share_an_entry(box):
     args = {**PARAMS, "arguments": '{"a":1}', "cursor": "c"}
     assert json.loads(read(box, "plugin:a", params=args)["json"])["who"] == "plugin:a"

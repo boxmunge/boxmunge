@@ -105,4 +105,17 @@ assert.equal(pausedRunning.show, true); assert.equal(pausedRunning.tip, 'Paused,
 // Shared rate unit
 assert.deepEqual({...H.rateUnit(198905)}, {d: 1000, u: 'KB/s'});
 assert.deepEqual({...H.rateUnit(3.5e6)}, {d: 1e6, u: 'MB/s'});
+// Firewall line
+const src = (p24, pm, iv, cov = 86400) => ({packets_24h: p24, per_min: pm, interval_s: iv, covered_s: cov});
+const fwl = H.firewall({firewall: {ufw: src(1200, 2.5, 300), crowdsec: src(34, 0.2, 300), unavailable: []}});
+assert.equal(fwl.state, 'ok'); assert.equal(fwl.text, 'Firewall drops: 1.2k in 24 h \u00b7 2.7/min now');
+assert.match(fwl.tip, /UFW 1,?200 in 24 h/); assert.match(fwl.tip, /default deny/); assert.match(fwl.tip, /banned addresses/); assert.match(fwl.tip, /not counted/);
+assert.match(H.firewall({firewall: {ufw: src(5, 1, 600), crowdsec: src(0, 0, 600), unavailable: []}}).text, /in the last 10 min$/);
+assert.match(H.firewall({firewall: {ufw: src(5, 1, 300, 3000), crowdsec: src(0, 0, 300), unavailable: []}}).tip, /less than a day/);
+const half = H.firewall({firewall: {ufw: src(7, 0.1, 300), crowdsec: src(null, null, null, 0), unavailable: [{source: 'crowdsec', reason: 'CrowdSec firewall tables not loaded'}]}});
+assert.equal(half.state, 'ok'); assert.match(half.tip, /CrowdSec: CrowdSec's firewall rules are not loaded\./);
+const none = H.firewall({firewall: {ufw: src(null, null, null, 0), crowdsec: src(null, null, null, 0), unavailable: [{source: 'ufw', reason: 'UFW not active'}, {source: 'crowdsec', reason: 'firewall record stale'}]}});
+assert.equal(none.state, 'off'); assert.equal(none.text, 'Firewall drops: \u2013'); assert.match(none.tip, /UFW: UFW is not active\. CrowdSec: The counts have not been refreshed/);
+assert.equal(H.firewall({}), null);
+
 console.log('Starter home: verdict, checks, traffic, shield and activity summaries hold, including unavailable answers');

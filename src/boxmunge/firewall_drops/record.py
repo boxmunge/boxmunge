@@ -3,8 +3,9 @@
 
 Root's tick (check-all) calls `tick` every five minutes: it reads nft's
 counters (firewall_drops.nft), folds them into the record and writes it,
-root:deploy 0640, at state/firewall-drops.json (paths.firewall_drops). The
-API worker's shield watcher calls `view`.
+root:root 0600, at state/firewall-drops.json (paths.firewall_drops). The
+API worker's shield watcher calls `view`; the worker runs as root, so root is
+the only reader and deploy, which can write state/, cannot even read it.
 
 The record keeps each counted rule's last counters (`rules`) and up to 24 h
 of points, each with the packets and bytes dropped per source since the
@@ -14,6 +15,10 @@ all reload the rules with fresh counters. So a rule's drops since the last
 reading are its counter minus the last one, or its whole counter when the
 rule is new (its key, which carries nft's handle, is not in the record) or
 its counter went down: a reset is counted from zero, never as a negative.
+The record also holds the kernel's boot id: when it differs from the last
+reading's, the machine rebooted and every rule is new, so the baselines are
+discarded and the first reading after a boot counts nothing (a counter that
+had already passed its old value by then would otherwise be undercounted).
 
 Trust is root_health's: the reader takes only a regular, singly linked file
 owned by root that group and other cannot write (deploy can write state/, so
@@ -41,6 +46,7 @@ WINDOW = timedelta(hours=24)
 MAX_POINTS = 600      # 24 h of five-minute ticks is 288; manual check-all runs add a few
 MAX_RULES = 4096      # per source; UFW's chains hold tens
 READ_LIMIT = 1 << 20
+BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
 _SOURCE_REASONS = frozenset({NO_UFW, NO_BOUNCER_TABLES, UNREADABLE, TOO_LARGE, UNEXPECTED})
 
 
@@ -58,12 +64,19 @@ class FutureDated(RecordUnusable):
 
 # --- root's tick -------------------------------------------------------------
 
+def read_boot_id() -> str:
+    with open(BOOT_ID_PATH, encoding="ascii") as f:
+        return f.read().strip()
+
+
 def tick(paths: BoxPaths, *, now: datetime | None = None,
-         read: Callable[[], dict[str, nft.Counters]] = nft.read) -> None:
+         read: Callable[[], dict[str, nft.Counters]] = nft.read,
+         boot_id: str | None = None) -> None:
     """Read nft's counters, fold them into the record and write it. Raises
     RecordProblem, after writing, when nft could not be read or the old
     record could not be used (a fresh one is started)."""
     now = now or datetime.now(timezone.utc)
+    boot_id = read_boot_id() if boot_id is None else boot_id
     problem = None
     try:
         previous = load(paths, now)
@@ -73,16 +86,19 @@ def tick(paths: BoxPaths, *, now: datetime | None = None,
         readings: dict[str, nft.Counters] | nft.NftError = read()
     except nft.NftError as e:
         readings, problem = e, f"nft could not be read ({e.reason}): {e}"
-    write(paths, fold(previous, readings, now))
+    write(paths, fold(previous, readings, now, boot_id))
     if problem:
         raise RecordProblem(problem)
 
 
 def fold(previous: dict[str, Any] | None, readings: dict[str, nft.Counters] | nft.NftError,
-         now: datetime) -> dict[str, Any]:
+         now: datetime, boot_id: str) -> dict[str, Any]:
     """The next record: `previous` (a checked record, or None) with this
     tick's readings. A failed read keeps the last counters, so the next good
-    one counts across the gap."""
+    one counts across the gap, unless the machine rebooted since (another
+    boot id): then every baseline is discarded."""
+    if previous and previous["boot_id"] != boot_id:
+        previous = {**previous, "rules": {}}
     rules = dict(previous["rules"]) if previous else {}
     points = list(previous["points"]) if previous else []
     if isinstance(readings, nft.NftError):
@@ -107,8 +123,8 @@ def fold(previous: dict[str, Any] | None, readings: dict[str, nft.Counters] | nf
         points.append(point)
     cutoff = now - WINDOW
     points = [p for p in points if datetime.fromisoformat(p["at"]) > cutoff][-MAX_POINTS:]
-    return {"version": VERSION, "written_at": now.isoformat(), "status": status,
-            "rules": rules, "points": points}
+    return {"version": VERSION, "written_at": now.isoformat(), "boot_id": boot_id,
+            "status": status, "rules": rules, "points": points}
 
 
 def _delta(last: dict[str, Any], current: dict[str, tuple[int, int]], now: datetime) -> list[int]:
@@ -125,9 +141,8 @@ def _delta(last: dict[str, Any], current: dict[str, tuple[int, int]], now: datet
 
 
 def write(paths: BoxPaths, doc: dict[str, Any]) -> None:
-    group = os.lstat(paths.state).st_gid   # state/ is deploy's; atomic_write refuses a link
     atomic_write_bytes(paths.firewall_drops, (json.dumps(doc, separators=(",", ":")) + "\n").encode(),
-                       mode=0o640, owner=(os.geteuid(), group))
+                       mode=0o600, owner=(os.geteuid(), os.getegid()))
 
 
 # --- reading ---------------------------------------------------------------
@@ -165,11 +180,13 @@ def _count(value: Any) -> bool:
 
 def _checked(doc: Any) -> dict[str, Any]:
     """`doc` when it is a record of this version; ValueError otherwise."""
-    if not isinstance(doc, dict) or set(doc) != {"version", "written_at", "status", "rules", "points"}:
+    if not isinstance(doc, dict) or set(doc) != {"version", "written_at", "boot_id", "status", "rules", "points"}:
         raise ValueError("not a firewall drop record")
     if doc["version"] != VERSION:
         raise ValueError(f"version {doc['version']!r}, not {VERSION}")
-    _stamp(doc["written_at"])
+    written = _stamp(doc["written_at"])
+    if not isinstance(doc["boot_id"], str) or not doc["boot_id"]:
+        raise ValueError("boot_id is not text")
     status, rules, points = doc["status"], doc["rules"], doc["points"]
     if not isinstance(status, dict) or set(status) != set(SOURCES) or not all(
             v is None or v in _SOURCE_REASONS for v in status.values()):
@@ -185,10 +202,14 @@ def _checked(doc: Any) -> dict[str, Any]:
             raise ValueError("a rule's counters are not [packets, bytes]")
     if not isinstance(points, list) or len(points) > MAX_POINTS:
         raise ValueError("points is not a list of at most MAX_POINTS")
+    last = None
     for point in points:
         if not isinstance(point, dict) or not set(point) <= {"at", *SOURCES}:
             raise ValueError("a point is not {at, sources}")
-        _stamp(point["at"])
+        at = _stamp(point["at"])
+        if at > written or (last is not None and at < last):
+            raise ValueError("points are not in time order up to written_at")
+        last = at
         for source in SOURCES:
             value = point.get(source)
             if value is not None and not (isinstance(value, list) and len(value) == 3

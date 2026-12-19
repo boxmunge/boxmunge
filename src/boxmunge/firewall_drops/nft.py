@@ -7,10 +7,11 @@ A rule counts when it has an anonymous counter and its verdict is drop or
 reject (native, or an xtables DROP/REJECT target from iptables-nft):
 
 - `ufw`: rules in UFW's chains (`ufw-*`, `ufw6-*`) of the `ip filter` and
-  `ip6 filter` tables (UFW on Debian 13 is iptables-nft). Packets dropped by
-  a chain's default policy (UFW's default deny) carry no counter in nftables
-  and are not counted: these are the invalid packets and the deny, limit and
-  not-local rules.
+  `ip6 filter` tables (UFW on Debian 13 is iptables-nft): the invalid
+  packets, the deny, limit and not-local rules, and UFW's default deny,
+  which UFW reaches through its `ufw-skip-to-policy-*` rules. Only a drop by
+  a base chain's own policy, outside UFW's chains, carries no counter and is
+  not counted.
 - `crowdsec`: the input and forward rules of the `ip crowdsec` and `ip6
   crowdsec6` tables (bootstrap/crowdsec-firewall.sh), which drop CrowdSec's
   bans. The bouncer itself is set-only and has no rule of its own.
