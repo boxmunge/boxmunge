@@ -18,8 +18,12 @@ SETTINGS_READS = {"/api/settings": "settings.get", "/api/settings/test-alerts": 
 SETTINGS_WRITES = {"/api/settings/" + op.replace("_", "-"): "settings." + op
                    for op in ("set_offsite", "clear_offsite", "set_alerts", "clear_alerts")}
 # Controls that wait on the outside world (an off-site storage probe, a test
-# alert): the adapter runs them one at a time off the control lane.
-SLOW_CONTROLS = frozenset({"/api/settings/set-offsite", "/api/settings/test-alerts"})
+# alert): the adapter runs them one at a time on a read slot, off the control
+# lane. A list so later settings routes (alert channels) can join it. Worst
+# case while one runs: owner reads share the other read slot; live-state reads
+# answer in milliseconds, a cold app-data read in ~0.6 s, so the 6-read
+# backlog clears in ~4 s, well inside the 15 s lane wait.
+SLOW_CONTROLS = ["/api/settings/set-offsite", "/api/settings/test-alerts"]
 SETTINGS_FIELDS = {
     "settings.set_offsite": ({"backend", "bucket", "path", "key_id", "key"},
                              {"max_age", "lifecycle_external", "region", "provider", "endpoint"}),

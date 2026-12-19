@@ -771,8 +771,7 @@ carry a content-hash ID only when no app-event subscription is attached. With
 app events, only app frames advance the opaque app resume ID; fleet snapshots
 and approval changes do not overwrite it.
 A snapshot is sent when the [live state](#live-state) changes (within a second or two of a
-job or project change) and is re-checked every 10 seconds; it also carries `version`, the
-live state's change counter. Every connection begins with a snapshot from the live state, so a
+job or project change) and is re-checked every 10 seconds. Every connection begins with a snapshot from the live state, so a
 reconnect costs the box nothing; this stream is not a historical event journal,
 and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed: ages
 (`collected_at`, `checked_at`) changing alone send nothing. While the box's first health pass
@@ -788,7 +787,7 @@ state are reloaded when their files change (checked every one to two seconds) an
 seconds. Health runs in tiers: quick state checks every 5 seconds, Docker, network and
 log checks every 60 seconds and shortly after a job or project change, and root-only results
 come from root's five-minute health record, with its age in their detail. Each answer carries
-`collected_at` (when it was last confirmed) and `stale`: null when current, otherwise the
+`collected_at` (when it was last confirmed against the files it watches) and `stale`: null when current, otherwise the
 reason it may be out of date (a refresh that failed, or none for a while). Old data is never
 presented as current. Permissions apply per caller on every read, exactly as for a live read.
 `health.get` with `fresh: true` runs every check now and updates the shared copy.

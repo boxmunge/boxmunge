@@ -190,12 +190,51 @@ def test_concurrent_misses_share_one_call(box):
     assert len({value["json"] for value in results}) == 1
 
 
-def test_miss_error_propagates_and_is_not_cached(box):
+def test_miss_error_backs_off_briefly_and_is_not_kept(box):
     box.relay.fail = ActionError(ErrorCode.UNAVAILABLE, "app down")
     with pytest.raises(ActionError, match="app down"):
         read(box)
     box.relay.fail = None
+    with pytest.raises(ActionError, match="app down"):  # the broken app is not asked again at once
+        read(box)
+    assert len(box.relay.calls) == 1
+    box.clock.now += app_cache.ERROR_BACKOFF
     assert json.loads(read(box)["json"])["n"] == 2
+
+
+def test_two_plugins_with_the_same_arguments_never_share_an_entry(box):
+    args = {**PARAMS, "arguments": '{"a":1}', "cursor": "c"}
+    assert json.loads(read(box, "plugin:a", params=args)["json"])["who"] == "plugin:a"
+    assert json.loads(read(box, "plugin:b", params=args)["json"])["who"] == "plugin:b"
+    assert len(box.relay.calls) == 2
+
+
+def test_a_refresh_failure_names_only_the_error_type(box):
+    read(box)
+    box.relay.fail = RuntimeError("/srv/secret/path exploded")
+    box.clock.now += 11
+    read(box)
+    wait_for(lambda: all(entry.error is not None and not entry.refreshing for entry in box.cache.entries.values()))
+    assert read(box)["stale"] == "Refresh failed unexpectedly (RuntimeError)."
+
+
+def test_a_follower_stops_waiting_for_a_stuck_fetch(box, monkeypatch):
+    monkeypatch.setattr(app_cache, "FLIGHT_WAIT", 0.05)
+    box.relay.gate = threading.Event()
+    leader = threading.Thread(target=lambda: read(box))
+    leader.start()
+    wait_for(lambda: len(box.cache.flights) == 1)
+    with pytest.raises(ActionError, match="slow to answer"):
+        read(box)
+    box.relay.gate.set()
+    leader.join(2)
+
+
+def test_the_byte_budget_evicts_the_oldest(box, monkeypatch):
+    monkeypatch.setattr(app_cache, "MAX_BYTES", 60)
+    for index in range(4):
+        read(box, params={**PARAMS, "cursor": str(index)})
+    assert box.cache.bytes <= 60 and len(box.cache.entries) < 4
 
 
 def test_refresh_failure_serves_stale_reason_then_error_past_max_stale(box):

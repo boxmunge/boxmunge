@@ -13,8 +13,8 @@ from boxmunge.paths import BoxPaths
 
 LIVE_FIELDS: dict[str, Any] = {
     "collected_at": {**NULLABLE_TIMESTAMP,
-                     "description": "When apid's live state last confirmed this answer; "
-                                    "present only when it came from there."},
+                     "description": "When apid's live state last confirmed this answer against "
+                                    "the files it watches; present only when it came from there."},
     "stale": {**NULLABLE_STRING,
               "description": "Null when current; otherwise why this answer may be out of date."},
 }

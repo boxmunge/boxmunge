@@ -12,9 +12,14 @@ token that never matches, so the section reloads rather than goes stale.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from boxmunge.paths import BoxPaths
+
+_PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+# jobs.list returns at most this many, box-wide or for one project.
+JOBS_KEPT = 200
 
 
 class _Unreadable:
@@ -40,11 +45,24 @@ def jobs_token(paths: BoxPaths) -> tuple[Any, ...]:
 
 
 def status_token(paths: BoxPaths) -> tuple[Any, ...]:
+    """Every directory status rows are read from: box state, and per project
+    its directory (manifest, markers), .releases (install transaction) and
+    the staged slot."""
     supply = paths.supply_chain_dir
-    return tuple(_mtime(path) for path in (
+    box = tuple(_mtime(path) for path in (
         paths.projects, paths.health_state, paths.deploy_state, paths.state / "autofix",
         paths.state / "projects.txt", paths.config_file, supply, supply / "ledger",
         supply / "decisions", supply / "inflight"))
+    try:
+        names = sorted(entry.name for entry in os.scandir(paths.projects)
+                       if _PROJECT.fullmatch(entry.name))
+    except FileNotFoundError:
+        names = []
+    except OSError:
+        return (*box, _Unreadable())
+    projects = tuple((name, _mtime(paths.projects / name), _mtime(paths.projects / name / ".releases"),
+                      _mtime(paths.projects / name / ".releases" / "staged")) for name in names)
+    return (*box, projects)
 
 
 def load_status(paths: BoxPaths) -> dict[str, Any]:
@@ -60,4 +78,17 @@ def load_jobs(paths: BoxPaths, host: Any, result_schemas: Any) -> dict[str, Any]
     from boxmunge.api.worker_identity import PROC
     listing = JobStore(paths, result_schemas=result_schemas,
                        proc=getattr(host, "job_proc", PROC)).recent(limit=None)
-    return {"jobs": [wire_job(job) for job in listing.jobs], "unreadable": listing.unreadable}
+    return {"jobs": [wire_job(job) for job in newest(listing.jobs)], "unreadable": listing.unreadable}
+
+
+def newest(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The jobs any jobs.list answer can show (newest first): the newest
+    JOBS_KEPT box-wide plus the newest JOBS_KEPT of each project."""
+    per_project: dict[Any, int] = {}
+    kept = []
+    for index, job in enumerate(jobs):
+        seen = per_project.get(job["project"], 0)
+        per_project[job["project"]] = seen + 1
+        if index < JOBS_KEPT or seen < JOBS_KEPT:
+            kept.append(job)
+    return kept

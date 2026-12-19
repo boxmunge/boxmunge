@@ -161,7 +161,7 @@ def test_read_retries_once_but_actions_approvals_sessions_and_controls_do_not(mo
 
 def test_a_slow_settings_probe_never_holds_the_control_lane():
     from plugins import routes
-    assert routes.SLOW_CONTROLS <= routes.POST_ROUTES
+    assert set(routes.SLOW_CONTROLS) <= routes.POST_ROUTES
     assert (dev.READ_LANE, dev.CONTROL_LANE, dev.WALL_LANE) == (2, 1, 1)
     budget = dev.Budget()
     with budget.lane("probe"):

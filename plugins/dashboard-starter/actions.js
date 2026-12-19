@@ -341,7 +341,7 @@
       this.timer = 0;
       for (const entry of running()) {
         // While live, the box pushes a job's changes in its snapshot within a second: no need to ask.
-        if (BM.store.live === "live" && BM.store.snap.version != null && (BM.store.snap.jobs?.jobs || []).some(j => j.id === entry.job.id)) continue;
+        if (BM.store.live === "live" && BM.store.snap.jobs?.collected_at && (BM.store.snap.jobs.jobs || []).some(j => j.id === entry.job.id)) continue;
         try { update(entry, await BM.http.get(BM.http.q("/api/job", {id: entry.job.id}))); }
         catch (e) {
           // Signed out or refused: polling again cannot help. Say so on the job and stop following it.

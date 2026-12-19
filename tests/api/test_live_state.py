@@ -236,3 +236,61 @@ def test_handlers_compute_live_without_a_collector_and_read_it_with_one(paths, m
     finally:
         live_state.disable(paths)
     assert live_state.get(paths) is None
+
+
+def test_a_read_that_restarts_the_idle_collector_gets_current_data(paths, loaders):
+    paths.jobs_queue.mkdir(parents=True, exist_ok=True)
+    state = LiveState(paths, FakeHost(), None, linger=0.05, tick=0.01, log=lambda m: None)
+    try:
+        state.read("status")
+        deadline = time.monotonic() + 3
+        while state.running and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not state.running
+        loaders["status"] = {"projects": [{"project": "new"}]}
+        paths.projects.mkdir(parents=True, exist_ok=True)
+        (paths.projects / "new").mkdir()             # the status token moves
+        answer = state.read("status")
+        assert answer["projects"] == [{"project": "new"}] and answer["stale"] is None
+    finally:
+        state.stop()
+
+
+def test_a_stuck_slow_pass_reads_as_stale_and_does_not_pile_up(state):
+    import threading
+    gate = threading.Event()
+    original = state.host.health_pass
+
+    def stuck(tier, *, log):
+        if tier == "slow" and state.host.passes["slow"] >= 1:
+            gate.wait(5)
+        return original(tier, log=log)
+    state.host.health_pass = stuck
+    step(state)
+    state.clock.now += collector.SLOW_EVERY
+    state.step()                                    # the second slow pass hangs
+    state.clock.now += collector.SLOW_DEADLINE + 1
+    state.step()
+    assert "stuck" in state.read("health")["stale"]
+    assert state.logged and state._slow is not None
+    gate.set()
+    settle(state)
+    state.clock.now += 1
+    state.step()
+    assert state.read("health")["stale"] is None
+
+
+def test_fresh_health_stops_waiting_for_another_full_run(state, monkeypatch):
+    step(state)
+    monkeypatch.setattr(collector, "FRESH_WAIT", 0.05)
+    state._fresh_lock.acquire()
+    try:
+        assert "still going" in state.fresh_health()["stale"]
+    finally:
+        state._fresh_lock.release()
+
+
+def test_the_jobs_section_keeps_what_any_jobs_list_answer_can_show(monkeypatch):
+    monkeypatch.setattr(sources, "JOBS_KEPT", 2)
+    jobs = [{"id": str(i), "project": "shop" if i < 4 else "wiki"} for i in range(6)]
+    assert [j["id"] for j in sources.newest(jobs)] == ["0", "1", "4", "5"]

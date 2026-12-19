@@ -85,7 +85,7 @@
   /* ---------- the box snapshot from the live stream ---------- */
   // The box pushes a snapshot only when something changed, from its shared live state: every
   // view reads these sections here and never asks the box again for them.
-  const snap = {status: null, health: null, jobs: null, at: 0, version: null, stale: []};
+  const snap = {status: null, health: null, jobs: null, at: 0, stale: []};
   const SECTIONS = ["status", "health", "jobs"];
   /** Sections the box says may be out of date, with its reason: [{section, reason}]. */
   const staleOf = d => SECTIONS.filter(k => d?.[k]?.stale).map(k => ({section: k, reason: String(d[k].stale)}));
@@ -93,7 +93,7 @@
     // Health still on its first pass: keep what we had (null on a cold start) until it arrives.
     const healthPending = (d.pending || []).includes("health");
     snap.status = d.status; snap.jobs = d.jobs; snap.health = healthPending ? snap.health : d.health;
-    snap.version = d.version ?? null; snap.stale = staleOf(d); snap.at = Date.now();
+    snap.stale = staleOf(d); snap.at = Date.now();
   }
   let ui = null, uiPromise = null;
   function loadUi() { uiPromise ||= get("/api/ui").then(d => (ui = d)); return uiPromise; }

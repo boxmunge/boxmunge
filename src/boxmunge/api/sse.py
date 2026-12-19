@@ -126,10 +126,8 @@ class EventStream:
             result = []
             if self.fingerprint != identity:
                 self.fingerprint = identity
-                if self.live is not None:
-                    data["version"] = self.seen
-                    if health is None:
-                        data["pending"] = ["health"]
+                if health is None:
+                    data["pending"] = ["health"]
                 result.append(frame("snapshot", data, identity if self.app_events is None else None))
             return result
         job = self.read("job.get", {"id": self.job_id})

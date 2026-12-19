@@ -39,7 +39,14 @@ EVENT_DELAY = 2.0
 EVENT_GAP = 20.0
 LINGER = 120.0
 FIRST_WAIT = 30.0
+# A read that restarted the idle collector waits this long for a pass, so
+# it gets current data rather than the last run's, flagged stale.
+RESTART_WAIT = 2.0
 FRESH_REUSE = 10.0
+FRESH_WAIT = 30.0
+# A slow pass running longer than this is abandoned: health reads as stale
+# with the reason, and no new slow pass starts until it returns.
+SLOW_DEADLINE = 180.0
 # A section not confirmed for this long reads as stale, even if the thread died.
 STALE_AFTER = {"jobs": 3 * TICK + 5, "status": 3 * STATUS_EVERY + 5}
 HEALTH_STALE_AFTER = {"fast": 3 * FAST_EVERY + 5, "slow": 3 * SLOW_EVERY + 5}
@@ -83,7 +90,9 @@ class LiveState:
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
         self._slow: threading.Thread | None = None
+        self._slow_overdue = False
         self._last_demand = float("-inf")
+        self._run_started = float("-inf")   # a restarted run re-checks everything at once
         self._subscribers = 0
         self._slow_due = 0.0
         self._last_slow = float("-inf")
@@ -99,11 +108,14 @@ class LiveState:
     def read(self, name: str, *, wait: float = FIRST_WAIT) -> dict[str, Any]:
         """The section's value (a fresh copy) with `collected_at` and `stale`.
         A section never collected waits up to *wait* for the first pass."""
-        self._demand()
+        restarted = self._demand()
         section = self._sections[name]
         with self._cond:
             self._cond.wait_for(lambda: section.raw is not None or section.error is not None
                                 or self._stopping.is_set(), wait)
+            if restarted is not None and section.raw is not None:
+                self._cond.wait_for(lambda: self._confirmed_since(name, restarted)
+                                    or self._stopping.is_set(), RESTART_WAIT)
             raw, error, wall = section.raw, section.error, section.confirmed_wall
         if raw is None:
             raise Unavailable(error or f"The box's {name} is still being collected; retry in a moment.")
@@ -111,6 +123,12 @@ class LiveState:
         value["collected_at"] = wall
         value["stale"] = self._stale(name)
         return value
+
+    def _confirmed_since(self, name: str, moment: float) -> bool:
+        if name == "health":
+            return (self._health.ran_at["fast"] or float("-inf")) >= moment
+        confirmed = self._sections[name].confirmed
+        return confirmed is not None and confirmed >= moment
 
     def ready(self, name: str) -> bool:
         return self._sections[name].raw is not None
@@ -130,17 +148,26 @@ class LiveState:
     def fresh_health(self) -> dict[str, Any]:
         """A full live health run now (shared by concurrent callers, reused
         when one finished under FRESH_REUSE seconds ago), stored as current."""
-        with self._fresh_lock:
+        if not self._fresh_lock.acquire(timeout=FRESH_WAIT):
+            answer = self.read("health")
+            answer["stale"] = answer["stale"] or "A full health run is still going; this is the last collected answer."
+            return answer
+        try:
             if self._clock() - self._fresh_at >= FRESH_REUSE:
                 for tier in ("fast", "slow"):
                     self._run_tier(tier)
                 self._fresh_at = self._clock()
+        finally:
+            self._fresh_lock.release()
         return self.read("health")
 
     def _stale(self, name: str) -> str | None:
         section, now = self._sections[name], self._clock()
         if section.error is not None:
             return f"Not refreshed: {section.error}"
+        if name == "health" and self._slow_overdue:
+            return (f"The slow health checks have not finished in {int(SLOW_DEADLINE)} s; one of "
+                    "them is stuck. Run `health` over SSH to see which.")
         if name == "health":
             return stale_reason(self._health.ran_at, HEALTH_STALE_AFTER, now, _seconds)
         if section.confirmed is not None and now - section.confirmed > STALE_AFTER[name]:
@@ -149,13 +176,18 @@ class LiveState:
 
     # --- the thread ------------------------------------------------------
 
-    def _demand(self) -> None:
+    def _demand(self) -> float | None:
+        """Note the demand; start the thread if it is not running and return
+        when it started (None when it was already running)."""
         with self._cond:
             self._last_demand = self._clock()
             if self._thread is None and not self._stopping.is_set():
                 self._thread = threading.Thread(target=self._run, name="live-state", daemon=True)
                 self.threads_started += 1
+                self._run_started = self._last_demand
                 self._thread.start()
+                return self._last_demand
+            return None
 
     def _idle(self) -> bool:
         return self._subscribers == 0 and self._clock() - self._last_demand > self._linger
@@ -174,13 +206,17 @@ class LiveState:
     def step(self) -> None:
         """One tick: reload what changed, run what is due (tests call this)."""
         now = self._clock()
+        jobs = self._sections["jobs"]
+        jobs_moved = jobs.loaded is not None and sources.jobs_token(self.paths) != jobs.token
         changed = self._refresh("jobs", sources.jobs_token(self.paths), now)
-        if self._due_token("status", now):
-            changed |= self._refresh("status", sources.status_token(self.paths), now)
+        if jobs_moved or self._due_token("status", now):
+            # A finished job may have changed any project file: re-read status now.
+            changed |= self._refresh("status", sources.status_token(self.paths), now, force=jobs_moved)
+        self._watch_slow(now)
         if changed and self._health.ready and not self._slow_due and now - self._last_slow >= EVENT_GAP:
             self._slow_due = now + EVENT_DELAY
         fast_at = self._health.ran_at["fast"]
-        if fast_at is None or now - fast_at >= FAST_EVERY:
+        if fast_at is None or now - fast_at >= FAST_EVERY or fast_at < self._run_started:
             self._run_tier("fast")
         slow_at = self._health.ran_at["slow"]
         if slow_at is None or now - slow_at >= SLOW_EVERY or 0 < self._slow_due <= now:
@@ -188,13 +224,15 @@ class LiveState:
 
     def _due_token(self, name: str, now: float) -> bool:
         section = self._sections[name]
-        return section.confirmed is None or now - section.confirmed >= STATUS_EVERY or section.error is not None
+        return (section.confirmed is None or now - section.confirmed >= STATUS_EVERY
+                or section.confirmed < self._run_started or section.error is not None)
 
-    def _refresh(self, name: str, token: Any, now: float) -> bool:
-        """Reload *name* when its token changed or SAFETY passed; True when
-        its content changed (not on the first load)."""
+    def _refresh(self, name: str, token: Any, now: float, *, force: bool = False) -> bool:
+        """Reload *name* when forced, its token changed or SAFETY passed;
+        True when its content changed (not on the first load)."""
         section = self._sections[name]
-        if section.loaded is not None and token == section.token and now - section.loaded < SAFETY:
+        if (not force and section.loaded is not None and token == section.token
+                and now - section.loaded < SAFETY):
             self._confirm(section, now)
             return False
         try:
@@ -244,6 +282,17 @@ class LiveState:
         except Exception as e:  # noqa: BLE001 - shown to readers as stale, and logged
             self._failed("health", section, f"{type(e).__name__}: {e}")
 
+    def _watch_slow(self, now: float) -> None:
+        """A slow pass past SLOW_DEADLINE (a hung check): health reads stale
+        with the reason until it returns; no second pass piles up behind it."""
+        if self._slow is None or self._slow_overdue or now - self._last_slow <= SLOW_DEADLINE:
+            return
+        self._log(f"live state: the slow health checks have run over {int(SLOW_DEADLINE)} s")
+        with self._cond:
+            self._slow_overdue = True
+            self.version += 1
+            self._cond.notify_all()
+
     def _start_slow(self) -> None:
         with self._cond:
             if self._slow is not None or self._stopping.is_set():
@@ -257,7 +306,7 @@ class LiveState:
             self._run_tier("slow")
         finally:
             with self._cond:
-                self._slow = None
+                self._slow, self._slow_overdue = None, False
 
     def stop(self) -> None:
         """Stop for good (server shutdown, tests): readers stop waiting."""
