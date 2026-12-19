@@ -14,6 +14,32 @@ SOURCE_PARAMS = {
     'job.get': {'id'}, 'project.get': {'project'}, 'backups.list': {'project'},
     'app.data': {'project', 'name', 'arguments'}, 'appearance.get': set(), 'themes.list': set(),
 }
+# A status screen names what a check protects, never the product behind it. Every health check
+# is classified here (a guard test enforces it); anything unlisted shows as GENERIC_CHECK.
+GENERIC_CHECK = 'Platform check'
+CHECK_LABELS = {label: tuple(names.split()) for label, names in {
+    'Firewall': 'ufw crowdsec-firewall crowdsec-bouncer',
+    'Intrusion blocking': 'crowdsec crowdsec-online crowdsec-sshd',
+    'Login protection': 'fail2ban',
+    'File integrity': 'aide',
+    'SSH settings': 'sshd-hardening sshd-deploy-env',
+    'Audit log': 'audit-log auditd operational-log recent-errors',
+    'Certificates': 'certificates',
+    'Backups': 'backup-freshness backup-signing offsite-retention retention-bounds retention-holds age-key',
+    'Containers': 'docker docker-userns docker-patching system-container project-containers build-userns '
+                  'security-profiles container-updates',
+    'Web server': 'caddy cdn-trust reserved-hosts',
+    'Dashboard': 'gate ui-walls ui-sites dashboard-version dashboard-claim appearance plugin-runner plugin-scan '
+                 'plugin-storage plugin-access app-admin',
+    'Projects': 'lifecycle config-drift registry overlay-regen',
+    'Vulnerability scanning': 'cve-scan kev-watch cve-hardening autofix-queue',
+    'Updates': 'platform-updates upgrade-probation upgrade-slot auto-updates',
+    'Host settings': 'permissions host-config platform-files service-users build-account sysctl swap',
+    'Background jobs': 'jobs-runner timers alerts',
+    'Self-test': 'self-test',
+}.items()}
+LABEL_OF = {name: label for label, names in CHECK_LABELS.items() for name in names}
+STATUS_RANK = {'error': 0, 'warn': 1, 'ok': 2, 'skip': 3}
 JOB_FIELDS = ('id', 'action', 'project', 'state', 'created_at', 'started_at', 'finished_at')
 
 
@@ -35,6 +61,17 @@ def job(data):
     return result
 
 
+def screen_checks(rows):
+    """One row per generic label, carrying the worst status of the checks that share it."""
+    merged = {}
+    for row in rows:
+        label = LABEL_OF.get(row.get('name'), GENERIC_CHECK)
+        status = row.get('status')
+        if label not in merged or STATUS_RANK.get(status, -1) < STATUS_RANK.get(merged[label].get('status'), -1):
+            merged[label] = pick({'name': label, 'status': status}, ('name', 'status'))
+    return list(merged.values())
+
+
 def project(name, data, *, show=()):
     if name not in SAFE_SOURCES:
         raise ValueError('This source is not shown on a status screen; sensitive reads need a passkey each time.')
@@ -54,7 +91,7 @@ def project(name, data, *, show=()):
     if name == 'status.get':
         return {'projects': [pick(row, ('project', 'status', 'last_check', 'deployed_at')) for row in data['projects'][:MAX_ROWS]]}
     if name == 'health.get':
-        return {**pick(data, ('healthy', 'exit_code')), 'checks': [pick(row, ('name', 'status')) for row in data['checks'][:MAX_ROWS]]}
+        return {**pick(data, ('healthy', 'exit_code')), 'checks': screen_checks(data['checks'])[:MAX_ROWS]}
     if name == 'app.data':
         value = json.loads(data['json'])
         fields = ([show] if show else []) if isinstance(show, str) else list(show)
