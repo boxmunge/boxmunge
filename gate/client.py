@@ -9,6 +9,10 @@ import socket
 APID_TIMEOUT = 5.0
 
 
+class ApidRefused(OSError):
+    """Apid answered with its own message (for example during a reinstall); show it as is."""
+
+
 class AppearanceUnreadable(OSError):
     """Apid explicitly reports unreadable cosmetic state, not an RPC failure."""
 
@@ -64,6 +68,8 @@ class Apid:
                     raise AppearanceUnreadable(message)
                 if error.get("code") in ("approval_invalid", "forbidden", "invalid_params"):
                     raise ValueError(message)
+                if error.get("code") == "unavailable":
+                    raise ApidRefused(message)  # apid's own text, for example during a reinstall
                 raise OSError(message)
             if 'data' not in doc:
                 raise OSError("Apid response is missing its data. Inspect its service log over SSH.")

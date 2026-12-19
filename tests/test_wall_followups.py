@@ -79,7 +79,7 @@ def test_identical_panels_coalesce_and_cache_only_safe_successes(reader):
             assert release.wait(3)
             return original(self, *args)
     reader.__class__ = SlowReader
-    waiting = dev_server.WALL_BACKLOG + 1  # one leader plus as many followers as the cap admits
+    waiting = dev_server.WALL_FOLLOWERS + 1  # one leader plus as many followers as the cap admits
     with ThreadPoolExecutor(max_workers=waiting) as pool:
         futures = [pool.submit(wall_api.serve, '/api/wall/panel/cpu', '', HEADERS, reader) for _ in range(waiting)]
         assert entered.wait(3)
@@ -120,7 +120,7 @@ def test_owner_read_succeeds_while_screen_lane_and_queue_are_full(monkeypatch, p
         def acquire(self, **kwargs):
             with lock:
                 attempts.append(1)
-                if len(attempts) == 4:
+                if len(attempts) == dev_server.WALL_BACKLOG:
                     full.set()
             return semaphore.acquire(**kwargs)
         def release(self):
@@ -131,8 +131,8 @@ def test_owner_read_succeeds_while_screen_lane_and_queue_are_full(monkeypatch, p
             assert release.wait(3)
     h.server.api_socket = 'unused'
     monkeypatch.setattr(dev_server, 'relay_api', lambda *args, **kw: (200, {'ok': True, 'data': {'projects': []}}))
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(screen) for _ in range(4)]
+    with ThreadPoolExecutor(max_workers=dev_server.WALL_BACKLOG) as pool:
+        futures = [pool.submit(screen) for _ in range(dev_server.WALL_BACKLOG)]
         try:
             assert full.wait(3)
             with pytest.raises(dev_server.Busy):

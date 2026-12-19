@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import re
+import select
 import socket
 import stat
 import sys
@@ -57,13 +58,16 @@ JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 HOST_REQUESTS = 4
 READ_LANE = 2
 WALL_LANE = 1
-CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE
-WALL_BACKLOG = 4
+CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE  # 1: approvals and actions are rare, one at a time
+WALL_BACKLOG = 12  # distinct screen reads running or waiting: a normal layout from a few screens queues
+WALL_FOLLOWERS = 24  # identical reads that share one in-flight read
+APP_BACKLOG = 2  # app reads running or waiting; they never count against READ_BACKLOG
+APP_READS = 1  # app admin reads (catalog, data) are slow: only this many hold a read lane, so fast reads never wait on them
 READ_BACKLOG = 6  # reads running or waiting for the read lane
 MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
 LANE_WAIT = 15.0
 # Browser connections: queued reads and open streams cannot take the last six.
-ACCEPT_SLOTS = READ_BACKLOG + WALL_BACKLOG + MAX_STREAMS + 6
+ACCEPT_SLOTS = READ_BACKLOG + APP_BACKLOG + WALL_BACKLOG + WALL_FOLLOWERS + MAX_STREAMS + 6
 ACCEPT_WAIT = 2.0
 
 
@@ -84,39 +88,57 @@ class Budget:
                       "control": threading.BoundedSemaphore(CONTROL_LANE),
                       "wall": threading.BoundedSemaphore(WALL_LANE)}
         self.backlog = threading.BoundedSemaphore(READ_BACKLOG)
+        self.app_reads = threading.BoundedSemaphore(APP_READS)
+        self.app_backlog = threading.BoundedSemaphore(APP_BACKLOG)
         self.wall_backlog = threading.BoundedSemaphore(WALL_BACKLOG)
-        self.wall_cache, self.theme_cache = Cache(followers=WALL_BACKLOG), Cache(ttl=60, limit=16)
+        self.wall_cache, self.theme_cache = Cache(followers=WALL_FOLLOWERS), Cache(ttl=60, limit=16)
         self.theme_compiled = Cache(ttl=60, limit=16)
         self.streams = threading.BoundedSemaphore(MAX_STREAMS)
         self.probe = threading.BoundedSemaphore(1)
 
     @contextmanager
     def lane(self, name: str):
+        """"app" is a slow app admin read: it has its own small backlog, waits for the
+        single app-read slot, and then takes a read lane, so it can never keep every
+        read lane or every read backlog token from the fast reads."""
         if name == "probe":
             if not self.probe.acquire(blocking=False):
                 raise Busy("A storage or alert check is already running; try again when it finishes.")
             try:
-                with self.lane("read"):
+                with self.lane("slow-read"):
                     yield
             finally:
                 self.probe.release()
             return
-        backlog = self.backlog if name == "read" else self.wall_backlog if name == "wall" else None
+        # "slow-read" is a probe: like an app read it holds the single slow slot, so at most
+        # one slow request occupies a read lane at once.
+        kind = "read" if name in ("app", "slow-read") else name
+        backlog = {"read": self.backlog, "slow-read": self.backlog, "app": self.app_backlog, "wall": self.wall_backlog}.get(name)
         if backlog is not None and not backlog.acquire(blocking=False):
-            limit = READ_BACKLOG if name == "read" else WALL_BACKLOG
-            subject = "The dashboard" if name == "read" else "Status screens"
-            advice = ("Close extra dashboard tabs if this persists." if name == "read"
-                      else "It will try again shortly.")
-            raise Busy(f"{subject} already has {limit} reads waiting for apid; "
+            limit = {"read": READ_BACKLOG, "slow-read": READ_BACKLOG, "app": APP_BACKLOG, "wall": WALL_BACKLOG}[name]
+            subject = "Status screens" if name == "wall" else "The dashboard"
+            advice = "It will try again shortly." if name == "wall" else "Close extra dashboard tabs if this persists."
+            raise Busy(f"{subject} already has {limit} {'app ' if name == 'app' else ''}reads waiting for apid; "
                        f"it reads again on its next update. {advice}")
+        deadline = time.monotonic() + LANE_WAIT  # one wait budget for every semaphore below
+        busy = UpstreamError(f"apid stayed busy for {LANE_WAIT:g}s with this dashboard's earlier "
+                             "requests. Retry; inspect slow app admin endpoints if this persists.")
+        def take(semaphore):
+            if not semaphore.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                raise busy
         try:
-            if not self.lanes[name].acquire(timeout=LANE_WAIT):
-                raise UpstreamError(f"apid stayed busy for {LANE_WAIT:g}s with this dashboard's earlier "
-                                    "requests. Retry; inspect slow app admin endpoints if this persists.")
+            held_app = name in ("app", "slow-read")
+            if held_app:
+                take(self.app_reads)
             try:
-                yield
+                take(self.lanes[kind])
+                try:
+                    yield
+                finally:
+                    self.lanes[kind].release()
             finally:
-                self.lanes[name].release()
+                if held_app:
+                    self.app_reads.release()
         finally:
             if backlog is not None:
                 backlog.release()
@@ -343,17 +365,40 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
             os.close(directory)
         self._send(200, body, content_type)
 
+    def _client_gone(self):
+        """True once the browser closed this connection; nothing is waiting for the answer."""
+        connection = getattr(self, "connection", None)
+        if connection is None:
+            return False  # no socket to inspect (a handler built without one)
+        try:
+            if not select.select([connection], [], [], 0)[0]:
+                return False  # nothing to read: still open, waiting for our answer
+            return connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
+    def _drop_if_gone(self, droppable):
+        if droppable and self._client_gone():
+            # Free the lane and backlog slot for the next load instead of reading for nobody.
+            raise Busy("The browser closed this request before it reached apid.")
+
     def _request_api(self, method, target, params=None, *, lane, **kwargs):
+        # Reads are idempotent, so a closed browser connection makes them safe to drop:
+        # GET reads and the POST /v1/actions/<read> relays of the read and app lanes.
+        droppable = lane in ("read", "app") and (method == "GET" or target.startswith("/v1/actions/"))
+        self._drop_if_gone(droppable)  # before queueing
         with self.server.budget.lane(lane):
+            self._drop_if_gone(droppable)  # after the lane wait
             result = relay_api(self.server.api_socket, method, target, params,
                                production=getattr(self.server, "production", False), **kwargs)
             status, document = result
             error = document.get("error")
             path = urlsplit(target).path
-            if (lane == "read" and method == "GET" and status == 503
+            if (lane in ("read", "app") and method == "GET" and status == 503
                     and path != "/v1/approvals" and not path.startswith(("/v1/approvals/", "/v1/actions/"))
                     and isinstance(error, dict) and error.get("code") == "unavailable"):
                 time.sleep(0.05)
+                self._drop_if_gone(droppable)  # before the retry
                 result = relay_api(self.server.api_socket, method, target, params,
                                    production=getattr(self.server, "production", False), **kwargs)
             return result
@@ -438,7 +483,7 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
                     optional = {key: params[key] for key in ("arguments", "cursor") if key in params}
                     if optional:
                         suffix += "?" + urlencode(optional)
-                    status, document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix, lane="read")
+                    status, document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix, lane="app")
                 self._json(status, document)
                 return
             if self.path in ASSETS:
