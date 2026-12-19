@@ -105,15 +105,17 @@ class Budget:
             if not self.probe.acquire(blocking=False):
                 raise Busy("A storage or alert check is already running; try again when it finishes.")
             try:
-                with self.lane("read"):
+                with self.lane("slow-read"):
                     yield
             finally:
                 self.probe.release()
             return
-        kind = "read" if name == "app" else name
-        backlog = {"read": self.backlog, "app": self.app_backlog, "wall": self.wall_backlog}.get(name)
+        # "slow-read" is a probe: like an app read it holds the single slow slot, so at most
+        # one slow request occupies a read lane at once.
+        kind = "read" if name in ("app", "slow-read") else name
+        backlog = {"read": self.backlog, "slow-read": self.backlog, "app": self.app_backlog, "wall": self.wall_backlog}.get(name)
         if backlog is not None and not backlog.acquire(blocking=False):
-            limit = {"read": READ_BACKLOG, "app": APP_BACKLOG, "wall": WALL_BACKLOG}[name]
+            limit = {"read": READ_BACKLOG, "slow-read": READ_BACKLOG, "app": APP_BACKLOG, "wall": WALL_BACKLOG}[name]
             subject = "Status screens" if name == "wall" else "The dashboard"
             advice = "It will try again shortly." if name == "wall" else "Close extra dashboard tabs if this persists."
             raise Busy(f"{subject} already has {limit} {'app ' if name == 'app' else ''}reads waiting for apid; "
@@ -125,7 +127,7 @@ class Budget:
             if not semaphore.acquire(timeout=max(0.0, deadline - time.monotonic())):
                 raise busy
         try:
-            held_app = name == "app"
+            held_app = name in ("app", "slow-read")
             if held_app:
                 take(self.app_reads)
             try:

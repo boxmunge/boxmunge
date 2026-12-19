@@ -264,3 +264,18 @@ def test_closed_while_waiting_for_the_lane_drops_the_read(monkeypatch):
 def test_accept_slots_keep_a_reserve_beyond_the_read_lanes_and_streams():
     reserve = dev_server.ACCEPT_SLOTS - (dev_server.WALL_BACKLOG + dev_server.WALL_FOLLOWERS)
     assert reserve >= dev_server.READ_BACKLOG + dev_server.APP_BACKLOG + dev_server.MAX_STREAMS + 6
+
+
+def test_probe_and_app_read_never_hold_both_read_lanes(monkeypatch):
+    budget = make_handler('/api/status', screen=False).server.budget
+    with budget.lane('probe'):
+        waiting = threading.Thread(target=lambda: _try_app(budget), daemon=True)
+        waiting.start()
+        with budget.lane('read'):  # a fast read still gets a lane while the app read waits
+            assert not budget.app_reads.acquire(False)  # the probe holds the one slow slot
+    waiting.join(20)
+
+
+def _try_app(budget):
+    with budget.lane('app'):
+        pass
