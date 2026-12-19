@@ -231,3 +231,45 @@ def test_catalog_shows_which_sensitive_reads_are_available(system, paths, enable
     assert 'security.project' not in entries
     if enabled:
         assert entries['project.logs']['project_tiers'] == {'myapp': 'observe'}
+
+
+def test_refused_view_admissions_are_audited(system, paths):
+    invoker, _, _, session, _ = system
+    app = ApiApp(invoker, shared.PLUGIN, mode='installed')
+    assert view(app, '/v1/security/audit', {'session_proof': proof(session)})[0] == 403
+    RootFlags.set_security(paths, 'dashboard', True)
+    used = proof(session)
+    assert view(app, '/v1/security/sessions', {'session_proof': used})[0] == 200
+    assert view(app, '/v1/security/sessions', {'session_proof': used})[0] == 401
+    assert view(app, '/v1/security/sessions', {})[0] == 401
+    refused = [record for record in audit(paths, 'security.summary') if record['outcome'] == 'refused']
+    assert [record['code'] for record in refused] == ['forbidden', 'approval_invalid', 'approval_required']
+    assert used not in paths.audit_log.read_text()
+
+
+def test_unexpected_view_failure_records_only_the_exception_type(system, paths, monkeypatch):
+    invoker, _, _, session, _ = system
+    RootFlags.set_security(paths, 'dashboard', True)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError('secret log text')
+    monkeypatch.setattr('boxmunge.api.security_views.log_page', boom)
+    app = ApiApp(invoker, shared.PLUGIN, mode='installed')
+    assert view(app, '/v1/security/audit', {'session_proof': proof(session)})[0] == 500
+    failed = audit(paths, 'security.summary')[-1]
+    assert failed['outcome'] == 'failed' and failed['message'] == 'internal error: RuntimeError'
+    assert 'secret log text' not in paths.audit_log.read_text()
+
+
+def test_unexpected_read_failure_records_only_the_exception_type(system, paths):
+    invoker, _, _, session, _ = system
+    enable(paths, 'project.logs')
+
+    def boom(params, ctx):
+        raise RuntimeError('container said: password=hunter2')
+    action = invoker._registry.get('project.logs')
+    invoker._registry._actions['project.logs'] = replace(action, handler=boom)
+    with pytest.raises(RuntimeError):
+        invoker.invoke('project.logs', READS['project.logs'], shared.PLUGIN, session_proof=proof(session))
+    assert audit(paths, 'project.logs')[-1]['message'] == 'internal error: RuntimeError'
+    assert 'hunter2' not in paths.audit_log.read_text()

@@ -1265,7 +1265,9 @@ session: no second passkey per read and no timer. The reads are `project.logs`
 and `security.project` (each needs its root sensitive-read entry for that plugin
 and project), and `security.summary`, `supply_chain.summary`,
 `supply_chain.project` and the `/v1/security/*` views (each needs the root
-security flag). Nothing else is unlocked: every change, `sessions.end`, status
+security flag, and include the sessions and passkeys listings). In plain terms:
+a plugin granted these reads can read them whenever a browser signed in to it
+with a passkey is using it. Nothing else is unlocked: every change, `sessions.end`, status
 screen and settings changes, and passkey or session management still need their
 own fresh passkey approval.
 
@@ -1290,6 +1292,10 @@ flag or sensitive-read change applies to the next read, because each read checks
 the live grant. apid audits each read twice, as `accepted` and then as the
 outcome. The record carries the action, its parameters and `_ui_session` (the
 session id hash); for a view the action is `security.summary` with `params.view`.
+A refused read (missing, stale or replayed proof, or a refused grant or flag) is
+audited as `refused` with its code and message, rate-limited per plugin like
+other refusals. A failed read records the error code; an unexpected error
+records only its exception type, never its text.
 
 The per-read passkey approval path still works. Request an approval for the
 exact action and parameters (for a view, `security.summary` with

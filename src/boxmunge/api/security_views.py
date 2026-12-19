@@ -99,6 +99,18 @@ def route(app, method, target, body):
         except (ValueError, UnicodeError, VerificationError) as exc:
             raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
     else:
+        result = _security_view(app, auth, grant, method, parsed, body)
+    if auth.grants.authorize(app._principal, {}) != grant:
+        raise ActionError(ErrorCode.FORBIDDEN, "Plugin permission changed. Reconnect and retry.")
+    from boxmunge.api.server import ok_body
+    return 200, ok_body(result)
+
+
+def _security_view(app, auth, grant, method, parsed, body):
+    """Admit, audit and read one view. Refused admissions are audited like invoke's refusals;
+    an admitted read writes accepted, then its outcome (exception type only, never its text)."""
+    invoker, principal = app._invoker, app._principal
+    try:
         enforce(auth.paths, grant, "security.summary", {})
         if method not in ("GET", "POST"):
             raise ActionError(ErrorCode.FORBIDDEN, "Security views are read-only. Session endings need sessions.end approval; passkeys remain SSH-only.")
@@ -115,25 +127,25 @@ def route(app, method, target, body):
         view = parsed.path.removeprefix("/v1/security/")
         if view not in SECURITY_VIEWS or (query and view in {"sessions", "passkeys", "shield"}):
             raise ActionError(ErrorCode.NOT_FOUND, NOT_FOUND)
-        evidence = _admit(auth, app._principal, grant, method, view, approval_id, body)
-        audited = {"view": view, **evidence}
-        app._invoker._accepted(app._principal, "security.summary", audited)
-        try:
-            result = _view(app, auth, parsed.path, query, limit)
-        except ActionError as exc:
-            app._invoker._outcome(app._principal, "security.summary", audited, "failed", exc.code.value, exc.message)
-            raise
-        except Exception as exc:
-            app._invoker._outcome(app._principal, "security.summary", audited, "failed", ErrorCode.FAILED.value,
-                                  f"internal error: {type(exc).__name__}: {exc}")
-            raise
-        app._invoker._outcome(app._principal, "security.summary", audited, "succeeded")
-    if not own:
+        evidence = _admit(auth, principal, grant, method, view, approval_id, body)
+    except ActionError as exc:
+        invoker._refusal(principal, "security.summary", exc)
+        raise
+    audited = {"view": view, **evidence}
+    invoker._accepted(principal, "security.summary", audited)
+    try:
+        result = _view(app, auth, parsed.path, query, limit)
+        # The flag is re-read after the read: a revocation withholds the result.
         enforce(auth.paths, grant, "security.summary", {})
-    if auth.grants.authorize(app._principal, {}) != grant:
-        raise ActionError(ErrorCode.FORBIDDEN, "Plugin permission changed. Reconnect and retry.")
-    from boxmunge.api.server import ok_body
-    return 200, ok_body(result)
+    except ActionError as exc:
+        invoker._outcome(principal, "security.summary", audited, "failed", exc.code.value, exc.message)
+        raise
+    except Exception as exc:
+        invoker._outcome(principal, "security.summary", audited, "failed", ErrorCode.FAILED.value,
+                         f"internal error: {type(exc).__name__}")
+        raise
+    invoker._outcome(principal, "security.summary", audited, "succeeded")
+    return result
 
 
 def _admit(auth, principal, grant, method, view, approval_id, body):
