@@ -47,7 +47,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("system_container
 _ALPINE = re.search(r"^FROM (\S+)$", (Path(__file__).resolve().parents[2] / "system" / "Dockerfile")
                     .read_text(), re.M).group(1)
 _HOST_TOOLS = {"age", "age-keygen", "rclone"}
-_FILTER_FLAGS = {"--include"}  # their values are rclone patterns, not paths
+_FILTER_FLAGS = {"--include", "--filter"}  # their values are rclone patterns, not paths
 
 
 def _host_path(paths: BoxPaths, container_path: str) -> Path:
