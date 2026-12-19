@@ -165,6 +165,10 @@ class DockerPluginBackend:
             registry = read_registry(paths)
             self._check_project(name, registered=name in registry.names)
             self._publish_project(name, manifest, model, runtime, registry)
+        # The caller holds the project lock. container-update judges the
+        # plugin by its ledger, so the ledger moves with compose.yml.
+        from boxmunge.supply_chain.plugin_release import record_plugin_release
+        record_plugin_release(paths, name, "ui", image)
 
     def _publish_project(self, name, manifest, model, runtime, registry):
         paths = self.paths

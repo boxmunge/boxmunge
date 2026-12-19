@@ -37,8 +37,9 @@ and keeps it.
   (`<project>-<service>`, from before the platform named its builds),
   which no registry serves.
 - Build services and autofix-patched images run platform names
-  (`boxmunge.invalid/...`), which no registry serves: they are not
-  registry containers, and their bases are the release path's to record.
+  (`boxmunge.invalid/...`), and a source-built plugin runs a bare local
+  image ID: no registry serves either, so they are not registry
+  containers. Build bases are the release path's to record.
 
 An entry grandfathering wrote (`how=grandfather`) is refreshed when the
 service runs another image since (a rollback to a release whose nightly
@@ -64,7 +65,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from boxmunge import docker_containers
-from boxmunge.compose_images import is_platform_image
+from boxmunge.compose_images import is_local_image_id, is_platform_image
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, LockWaitTimeout
 from boxmunge.paths import InvalidProjectName
@@ -303,7 +304,7 @@ def _running(target: str) -> tuple[dict[str, _Running], dict[str, str]]:
     skipped: dict[str, str] = {}
     for service, containers in sorted(by_service.items()):
         created = {c.created_from for c in containers}
-        if any(is_platform_image(ref) for ref in created):
+        if any(is_platform_image(ref) or is_local_image_id(ref) for ref in created):
             continue
         if len(created) != 1 or len({c.image_id for c in containers}) != 1:
             skipped[service] = REPLICAS

@@ -1181,7 +1181,11 @@ cooldown. For each target it:
    the target like a running one's.
 2. asks the registry which digest each service's tag names now (`docker buildx imagetools
    inspect`, with root's registry credentials; nothing is pulled). A service whose compose.yml
-   names a digest itself is not asked: only a deploy moves it. When the registry cannot be
+   names a digest itself is not asked: only a deploy moves it. A plugin is a project whose
+   compose.yml the plugin lifecycle writes: a registry plugin names its pinned digest, which
+   each install, `ui enable` and dashboard update records as approved as it writes the file, so
+   a plugin the platform moved to a new release is not drift; a source-built plugin runs a local
+   image ID that no registry serves, so it is neither asked nor pulled. When the registry cannot be
    reached, is rate-limited or answers anything but a digest, that target fails with
    `probe_failed: <the registry's error>`: nothing is pulled, recorded or recreated, the other
    targets carry on, and `last_status` in `state/container-updates/<target>.json` says `failed`.

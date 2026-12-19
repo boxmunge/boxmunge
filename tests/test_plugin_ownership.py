@@ -63,6 +63,20 @@ def test_provision_records_identity_and_rejects_a_replacement_directory(backend,
     assert sentinel.read_text() == "ordinary project"
 
 
+def test_provision_moves_the_ledger_approval_with_compose(backend, paths):
+    """container-update judges a plugin by its ledger: each (re)install at a
+    new pinned digest approves that digest as it writes compose.yml."""
+    from boxmunge.supply_chain.ledger import read_ledger
+    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    approved = read_ledger(paths, "dashboard").services["ui"].approved
+    assert (approved.digest, approved.how) == ("sha256:" + "a" * 64, "compose")
+    moved = entry()
+    moved["release"]["image"] = "registry.example.com/plugin@sha256:" + "b" * 64
+    backend.provision("dashboard", moved, {"plugin": {"name": "dashboard"}})
+    approved = read_ledger(paths, "dashboard").services["ui"].approved
+    assert (approved.digest, approved.how) == ("sha256:" + "b" * 64, "compose")
+
+
 def test_runtime_directory_alone_does_not_claim_an_ordinary_project(backend, paths):
     add_project("dashboard", paths)
     paths.project_dir("dashboard").mkdir()
