@@ -22,6 +22,7 @@ from boxmunge.commands.promote_cmd import promote_locked
 from boxmunge.commands.rollback import rollback_locked
 from boxmunge.commands.stage_cmd import stage_locked
 from boxmunge.commands.unstage_cmd import unstage_locked
+from boxmunge.deploy_meta import attributed
 from boxmunge.dns_preflight import dns_pending
 from boxmunge.staged_release import load_slot
 
@@ -77,7 +78,8 @@ def _stage(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 
 def _promote(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    with dns_pending(params.get("dns_pending", False)), regression_allowed(ctx.paths, params):
+    with (attributed(ctx.principal.id), dns_pending(params.get("dns_pending", False)),
+          regression_allowed(ctx.paths, params)):
         run_core("promote", lambda: promote_locked(
             params["project"], ctx.paths, dry_run=False,
             pull=not params.get("no_pull", False),
@@ -92,7 +94,7 @@ def _unstage(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 def _deploy(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     project = params["project"]
-    with (_images(ctx), dns_pending(params.get("dns_pending", False)),
+    with (attributed(ctx.principal.id), _images(ctx), dns_pending(params.get("dns_pending", False)),
           prod_deploy_acceptance(ctx.paths, project, params.get("accept_stale_kev", False)),
           regression_allowed(ctx.paths, params)):
         run_core("prod-deploy", lambda: deploy_locked(
@@ -103,7 +105,7 @@ def _deploy(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 
 def _rollback(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    with regression_allowed(ctx.paths, params):
+    with attributed(ctx.principal.id), regression_allowed(ctx.paths, params):
         expected = {}
         if ctx.plan and "digests" in ctx.plan["targets"]:
             from boxmunge.commands.rollback import RollbackTarget

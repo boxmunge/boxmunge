@@ -22,11 +22,21 @@
     const m = /(\d{4})-(\d\d)-(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(String(ref || ""));
     return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN;
   }
-  /** Change text and short commit, when the platform records them (any of the usual field names). */
+  /** Who asked, in owner words; null when the platform did not attribute the release. */
+  function byWords(by) {
+    const m = /^(operator|agent|plugin|timer|assistant|gate):?(.*)$/.exec(by || "");
+    if (!m) return by || null;
+    const name = m[2].replace(/^mcp\((.*)\)$/, "$1");
+    if (m[1] === "timer") return /update/.test(name) ? "automatic (update)" : "automatic";
+    return {operator: "the owner", agent: name === "mcp-serve" ? "an agent" : `agent ${name}`, plugin: `plugin ${name}`, assistant: "the assistant", gate: "the gate"}[m[1]];
+  }
+  /** Change text, short commit and how the release went, from the release's own record (`meta`) or any of the usual field names. */
   function notes(h) {
-    const change = [h.change, h.message, h.summary, h.title].find(v => typeof v === "string" && v.trim());
-    const commit = [h.commit, h.git_sha, h.sha, h.git_commit].find(v => typeof v === "string" && v.trim());
-    return {change: change ? change.trim().split("\n")[0] : null, commit: commit ? commit.trim().slice(0, 7) : null};
+    const m = h.meta || {};
+    const change = [m.change, h.change, h.message, h.summary, h.title].find(v => typeof v === "string" && v.trim());
+    const commit = [m.commit, h.commit, h.git_sha, h.sha, h.git_commit].find(v => typeof v === "string" && v.trim());
+    return {change: change ? change.trim().split("\n")[0] : null, commit: commit ? commit.trim().slice(0, 7) : null,
+      by: byWords(m.by), via: m.via || null, failed: m.outcome === "failed", took: Number.isFinite(m.duration_s) ? m.duration_s : null};
   }
   /** A public host for the site link, from any host-like field; null when there is none. */
   function siteHost(...srcs) {
@@ -37,6 +47,8 @@
     }
     return null;
   }
+  /** A release ref for display: a full git SHA shortens to 7 characters, anything else shows as recorded. */
+  const refLabel = ref => /^[0-9a-f]{40}$/i.test(ref) ? ref.slice(0, 7) : String(ref);
   /** Releases newest first: staged, live, then older ones. Only the previous release can be rolled back to. */
   function releaseRows(p) {
     const rows = [], dep = p?.deploy || {}, stg = p?.staging;
@@ -207,12 +219,16 @@
         : x.state === "staged" ? ` <span class="tag c-info"${tip(x.ready ? "Built and tested on the staging address, not live yet." : "Still starting on the staging address.")}>Staged</span>` : "";
       const act = x.state === "staged" ? actBtn("project.promote", r.name, {cls: "btn sm primary", text: true, label: "Make live", why: x.ready ? "" : "Wait until the staged release is ready."})
         : x.rollback ? actBtn("project.rollback", r.name, {cls: "btn ibtn sm ghost", label: "Roll back to this", help: "Go back to this release. The current one is kept."}) : "";
-      // The release ID lives in the tooltip; a click copies it.
-      const at = `<button class="ref" type="button" data-copy="${esc(x.ref)}"${tip(`Release ${x.ref}. Click to copy.`, Number.isFinite(x.at) ? abs(x.at) : "")}>${esc(Number.isFinite(x.at) ? ago(x.at) : "–")}</button>`;
+      const known = Number.isFinite(x.at);
+      const when = known ? `<span class="rel-when">${esc(abs(x.at))}</span> <span class="t3">${esc(ago(x.at))}</span>` : "–";
+      const failed = x.failed ? ` <span class="tag c-warn"${tip("It started but did not pass its checks.")}>Failed checks</span>` : "";
+      const how = [x.via === "rollback" ? "Rolled back" : x.via === "promote" ? "Promoted" : "", x.by ? `by ${x.by}` : "", x.took != null ? (x.took < 60 ? `${x.took} s` : `${Math.round(x.took / 60)} min`) : ""].filter(Boolean).join(" · ");
+      const sub = how ? `<div class="rel-sub t3">${esc(how)}</div>` : "";
+      const id = `<button class="ref mono t2" type="button" data-copy="${esc(x.ref)}"${tip(`Release ${x.ref}. Click to copy.`)}>${esc(refLabel(x.ref))}</button>`;
       const cols = (hasChange ? `<td data-l="">${esc(x.change || "")}</td>` : "") + (hasCommit ? `<td data-l="">${x.commit ? `<span class="mono t2">${esc(x.commit)}</span>` : ""}</td>` : "");
-      return `<tr class="${x.state === "live" ? "live-row" : ""}"${act ? ` data-row-act` : ""}><td>${at}${tag}</td>${cols}<td class="act-c">${act}</td></tr>`;
+      return `<tr class="${x.state === "live" ? "live-row" : ""}"${act ? ` data-row-act` : ""}><td>${when}${tag}${failed}${sub}</td><td>${id}</td>${cols}<td class="act-c">${act}</td></tr>`;
     }).join("");
-    const head = `<th>Released</th>${hasChange ? "<th>Change</th>" : ""}${hasCommit ? "<th>Commit</th>" : ""}<th></th>`;
+    const head = `<th>Released</th><th>Release</th>${hasChange ? "<th>Change</th>" : ""}${hasCommit ? "<th>Commit</th>" : ""}<th></th>`;
     patch(r.part("rel"), `<div class="panel"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`);
   }
   function drawBackups(r) {
@@ -415,6 +431,6 @@
     hide() { current = null; closeMenu(); },
     renderLogs,
     /* pure helpers, for tests */
-    refTime, releaseRows, backupRows, backupHealth, jobsFor, vulnSummary, siteHost, stopped,
+    refTime, refLabel, byWords, releaseRows, backupRows, backupHealth, jobsFor, vulnSummary, siteHost, stopped,
   };
 })();
