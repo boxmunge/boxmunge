@@ -176,3 +176,20 @@ def test_autofix_names_the_way_fixes_reach_the_plugin(paths, registry_plugin, mo
     monkeypatch.setattr(urgent, 'log_warning', lambda c, msg, p, **kw: warned.append(msg))
     urgent.queue_urgent(paths, 'dashboard', downtime=False, now=datetime.now(timezone.utc), keys=(), existing=None)
     assert expected in warned[0]
+
+
+def test_fleet_clears_breaker_hold_for_plugin_once_and_keeps_projects(paths, registry_plugin, monkeypatch):
+    from types import SimpleNamespace
+    from boxmunge.commands import security_actions as actions
+    from boxmunge.cve.breaker import alert_pending, read_held, write_held
+    paths.state.mkdir(parents=True, exist_ok=True)
+    write_held(paths, {'dashboard': frozenset({'CVE-1'}), 'shop': frozenset({'CVE-2'})}, alert_pending=True)
+    logged = []
+    monkeypatch.setattr('boxmunge.log.log_operation', lambda c, msg, p, **kw: logged.append(msg))
+    monkeypatch.setattr(actions, 'apply_new_quarantines',
+                        lambda paths, scans: SimpleNamespace(errors={}, held=read_held(paths)))
+    for _ in range(2):
+        actions._enforce_fleet(paths, actions.FleetRun())
+    assert read_held(paths) == {'shop': frozenset({'CVE-2'})} and alert_pending(paths)
+    assert logged == ['cleared a stale circuit-breaker hold for plugin dashboard; '
+                      'plugins are alerted, not quarantined']
