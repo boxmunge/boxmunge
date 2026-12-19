@@ -53,8 +53,9 @@ def _metrics_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
         data = ctx.host.metrics(after=params.get("after"), limit=params.get("limit", DEFAULT_LIMIT))
     except SamplerFailed as e:
         # The detail is in the operational log; plugins get no host paths.
-        raise ActionError(ErrorCode.FAILED, "The metrics sampler stopped; it restarts within "
-                                            "30 seconds. Inspect the operational log if this repeats.") from e
+        raise ActionError(ErrorCode.FAILED, "The metrics sampler stopped; it restarts on its own, "
+                                            "after 30 seconds at first and up to 10 minutes if it "
+                                            "keeps failing. Inspect the operational log.") from e
     samples = data["samples"]
     if project is not None:
         samples = [{**s, "projects": [r for r in s["projects"] if r["project"] == project]} for s in samples]

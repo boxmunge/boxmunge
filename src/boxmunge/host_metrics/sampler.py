@@ -11,14 +11,17 @@ when) but keeps counting `seq`, so an `after` cursor stays valid. `seq`
 starts at the process's epoch (Unix seconds at start): samples come at most
 one per second, so a cursor from an earlier process is always below it. A
 reading that fails outright (a bug, not a missing source) is logged, stops
-the thread and is raised to every reader as SamplerFailed for RESTART_BACKOFF
-seconds; the next read after that starts a fresh run (a kept-running
-sampler starts it itself once the backoff ends).
+the run and is raised to every reader as SamplerFailed for a backoff:
+RESTART_BACKOFF seconds, doubling with each failure in a row up to
+MAX_BACKOFF, back to RESTART_BACKOFF after a good reading. A kept-running
+sampler then starts a fresh run itself; otherwise the next read does.
 """
 from __future__ import annotations
 
+import sys
 import threading
 import time
+import traceback
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -30,6 +33,7 @@ INTERVAL = 2.0
 WINDOW = 900.0
 LINGER = 900.0
 RESTART_BACKOFF = 30.0
+MAX_BACKOFF = 600.0
 
 
 class SamplerFailed(Exception):
@@ -44,8 +48,12 @@ class Sampler:
     def __init__(self, read: Callable[[], dict[str, Any]], *, interval: float = INTERVAL,
                  window: float = WINDOW, linger: float = LINGER,
                  clock: Callable[[], float] = time.monotonic, wall: Callable[[], str] = _utc_now,
-                 on_failure: Callable[[str], None] | None = None, epoch: int | None = None,
-                 backoff: float = RESTART_BACKOFF) -> None:
+                 on_failure: Callable[[str, float | None], None] | None = None,
+                 epoch: int | None = None, backoff: float = RESTART_BACKOFF,
+                 max_backoff: float = MAX_BACKOFF) -> None:
+        """*on_failure* (message, retry_in) hears of each failed reading:
+        retry_in is the seconds until a kept-running sampler retries, or None
+        when the run ended and the next read restarts it."""
         self._read, self._clock, self._wall, self._on_failure = read, clock, wall, on_failure
         self.interval, self.window, self._linger = interval, window, linger
         self._samples: deque[dict[str, Any]] = deque(maxlen=round(window / interval))
@@ -55,7 +63,9 @@ class Sampler:
         self._last_demand = float("-inf")
         self._prev: dict[str, Any] | None = None
         self._seq = int(time.time()) if epoch is None else epoch
-        self._backoff = backoff
+        self._backoff, self._max_backoff = backoff, max_backoff
+        self._failures = 0
+        self._retry_in = backoff
         self._failed_at: float | None = None
         self._since: str | None = None
         self._cpus: int | None = None
@@ -85,7 +95,7 @@ class Sampler:
         with self._lock:
             now = self._clock()
             if self._failed_at is not None:
-                if now - self._failed_at < self._backoff:
+                if now - self._failed_at < self._retry_in:
                     raise SamplerFailed(self._failure)
                 self._failed_at = self._failure = None
             self._last_demand = now
@@ -112,6 +122,7 @@ class Sampler:
                     continue
                 return
             with self._lock:
+                self._failures = 0
                 if not self._kept and self._clock() - self._last_demand > self._linger:
                     self._thread = None
                     return
@@ -124,14 +135,22 @@ class Sampler:
         """Record a failed reading. A kept-running sampler waits out the
         backoff and carries on with a fresh run (True); otherwise the thread
         ends (False) and the first read after the backoff starts a new one."""
-        if self._on_failure is not None:
-            self._on_failure(message)
         with self._lock:
-            self._failure, self._failed_at = message, self._clock()
-            if not self._kept:
+            self._failures += 1
+            delay = min(self._backoff * 2 ** (self._failures - 1), self._max_backoff)
+            self._failure, self._failed_at, self._retry_in = message, self._clock(), delay
+            kept = self._kept
+            if not kept:
                 self._thread = None
-                return False
-        if self._stop.wait(self._backoff):
+        try:
+            if self._on_failure is not None:
+                self._on_failure(message, delay if kept else None)
+        except Exception:  # noqa: BLE001 - a broken reporter must not end a kept sampler's thread
+            print(f"metrics sampler: reporting a failure failed ({message}):", file=sys.stderr)
+            traceback.print_exc()
+        if not kept:
+            return False
+        if self._stop.wait(delay):
             with self._lock:
                 self._thread = None
             return False

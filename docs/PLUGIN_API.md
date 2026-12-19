@@ -862,7 +862,8 @@ counter goes backwards. A project with nothing running has `containers: 0` and
 `null` values with reason `no running containers`. When Docker cannot say which
 containers belong to which project, `projects` is empty and `unavailable` names
 `projects`. If the sampler itself fails, `metrics.get` answers `failed` for
-30 seconds and then starts a fresh run, with an empty history.
+30 seconds and then starts a fresh run, with an empty history. Each failure in
+a row doubles that wait, up to 10 minutes; a good reading resets it.
 
 Charts: read history once with `metrics.get`, then open
 `GET /v1/events?metrics=1`. That is the fleet stream with one extra `metrics`
