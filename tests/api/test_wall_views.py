@@ -180,7 +180,7 @@ def test_wrong_alert_settings_and_other_update_warnings_still_warn_on_screens():
     checks = wall_views.project('health.get', {'checks': rows})['checks']
     assert {'name': 'Alerts', 'status': 'warn', 'reason': 'Alerts cannot be sent yet.'} in checks
     assert {'name': 'Updates', 'status': 'warn', 'reason': G} in checks
-    assert {'name': wall_views.GENERIC_CHECK, 'status': 'error', 'reason': G} in checks
+    assert {'name': 'Backups', 'status': 'error', 'reason': G} in checks
     # A status screen's viewer may have no dashboard, so the generic reason points nowhere.
     assert G == 'Needs attention.'
 
