@@ -50,7 +50,8 @@ JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 # authorized. Lanes sum to HOST_REQUESTS: owner reads and stream opens share
 # READ_LANE, controls have CONTROL_LANE, and screens have their own WALL_LANE
 # and backlog, so they never queue behind owner reads.
-# Slow controls (SLOW_CONTROLS: a storage probe of up to ~10 s, a test alert)
+# Slow controls (SLOW_CONTROLS: a storage probe of up to ~10 s, a test alert,
+# saving alert keys, which sends one)
 # run one at a time on a read slot, never on the control lane: an approval
 # never waits behind one. Status, health and jobs reads answer from apid's
 # live state in milliseconds, so the other read slot keeps up meanwhile.
