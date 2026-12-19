@@ -1,0 +1,17 @@
+{
+ "id": "0.13.5-live-metrics-traffic",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Live box metrics, web traffic and defences on the dashboard; Caddy's metrics are on",
+ "change": "The dashboard shows live CPU, memory, disk and network use for the box and each project, web traffic per site (requests, errors, response times), and the box's defences: CrowdSec bans and alerts, failed passkey sign-ins and firewall drop counts. A figure that cannot be read shows as unavailable with the reason, never as zero. To count web traffic, the upgrade switches on Caddy's built-in metrics: it adds two marked blocks to the Caddyfile and serves the metrics on a socket inside Caddy's config volume, with no port, so nothing on the web or in your projects can reach them. If Caddy refuses the change, the Caddyfile is put back as it was and the upgrade finishes without traffic figures, saying why. A downgrade still starts Caddy. Firewall drop counts come from root's health check every 5 minutes, and count rule drops only: UFW's default-policy drops have no counter.",
+ "verify": "Leave the two boxmunge-managed blocks in the Caddyfile as they are. If the upgrade said Caddy's traffic metrics were not turned on, fix the reason it gave, then run sudo boxmunge-server _caddy-metrics-apply.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#548",
+  "#549",
+  "#560",
+  "#566"
+ ]
+}

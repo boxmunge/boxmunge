@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-container-update-plugins",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Nightly container updates skip plugins built on the box and stop false drift warnings",
+ "change": "The nightly container update no longer asks a registry about plugins built on this box, which no registry serves; they used to fail with probe_failed. A plugin installed from a registry now records the image it was approved to run whenever it is installed, updated with the platform or set up again by ui enable, so the dashboard updating itself after an upgrade is no longer reported as digest drift. A box that already shows that warning is repaired by the next nightly run: it brings the plugin's record to the image root pinned for it and logs \"plugin ledger refreshed to its pinned digest\". A plugin that really runs some other image still warns.",
+ "verify": "After the next nightly run, no plugin shows digest drift or probe_failed. If the run warns that plugins.yml and the plugin's compose.yml pin different images, run sudo boxmunge-server plugin heal.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#563"
+ ]
+}

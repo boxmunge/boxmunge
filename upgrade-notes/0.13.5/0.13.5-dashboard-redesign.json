@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-dashboard-redesign",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "The dashboard is redesigned: live Box and Project screens, Settings in one place",
+ "change": "The dashboard that ui enable installs is rebuilt. The Box screen shows every project, the box's health and its live load at a glance, and updates itself without a reload. Each project has its own screen with its status, health, app data, logs and actions. Appearance, off-site backup, alerts, status screens, layout and access are in Settings, behind the Settings button in the top bar. When something fails, the dashboard says in plain words what went wrong and what to do next. Status screens get the new look too. The upgrade updates the dashboard for you, as it has since 0.13.4; its address, sign-in host, passkeys, access settings and data stay as they are. A dashboard you built yourself or installed from another publisher is not changed.",
+ "verify": "After the upgrade, open the dashboard and reload the page once. health's dashboard-version row says it runs this release's version, or why not yet and when it tries again.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#555"
+ ]
+}
