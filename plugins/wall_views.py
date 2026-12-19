@@ -35,10 +35,17 @@ CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'Vulnerability scanning': 'cve-scan kev-watch cve-hardening autofix-queue',
     'Updates': 'platform-updates upgrade-probation upgrade-slot auto-updates',
     'Host settings': 'permissions host-config platform-files service-users build-account sysctl swap',
-    'Background jobs': 'jobs-runner timers alerts',
+    'Background jobs': 'jobs-runner timers',
+    'Alerts': 'alerts',
     'Self-test': 'self-test',
 }.items()}
 LABEL_OF = {name: label for label, names in CHECK_LABELS.items() for name in names}
+# What a status screen says about a check that is not fine: fixed words keyed by check name, never the
+# check's own detail (that can hold paths, hosts and commands). Anything unlisted gets GENERIC_REASON.
+CHECK_REASONS = {
+    'alerts': 'Alerts cannot be sent yet.',
+}
+GENERIC_REASON = 'The owner dashboard has the details.'
 STATUS_RANK = {'error': 0, 'warn': 1, 'ok': 2, 'skip': 3}
 FAILURE_WORDS = frozenset(('fail', 'failed', 'critical'))
 JOB_FIELDS = ('id', 'action', 'project', 'state', 'created_at', 'started_at', 'finished_at')
@@ -79,6 +86,9 @@ def screen_checks(rows):
             status = 'warn'
         if label not in merged or STATUS_RANK[status] < STATUS_RANK[merged[label]['status']]:
             merged[label] = {'name': label, 'status': status}
+            if STATUS_RANK[status] < STATUS_RANK['ok']:
+                reason = CHECK_REASONS.get(name) if isinstance(name, str) else None
+                merged[label]['reason'] = reason or GENERIC_REASON
     return list(merged.values())
 
 

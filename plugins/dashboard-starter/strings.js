@@ -119,8 +119,9 @@
   }
 
   /* Server text: keep the plain sentence, drop SSH commands, code, paths and JSON. Two sentences at most. */
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g;
   function say(text, fallback = "Something went wrong.") {
-    let t = String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g, " ");
+    let t = String(text ?? "").replace(CONTROL, " ");
     t = t.replace(/`[^`]*`/g, "").replace(/\{[^{}]*\}/g, "").replace(/(?<!\w)\/(?:[\w.-]+\/)+[\w.-]*/g, "");
     const sentences = t.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean)
       .filter(s => !/\bsudo\b|\bssh\b|boxmunge-server|over SSH|deploy shell|\brun\s*[.:]?$/i.test(s));
@@ -165,13 +166,45 @@
       .map(m => [m[1], m[2].replace(/\([^)]*\)/g, "").split(",").map(x => x.trim()).filter(Boolean)]);
   }
   const lifecycleNames = detail => lifecycleParts(detail).flatMap(([, names]) => names);
+  /* Owner sentences for check details written for the CLI: [check, pattern on the detail, sentence].
+     A detail that matches no pattern (a passing one, a new wording) falls through to plainClauses. */
+  const OWNER_CHECKS = [
+    ["alerts", /not configured|missing/i, () => "Alerts aren't set up yet: set them up in Settings."],
+    ["alerts", /corrected/i, () => "Alerts can't be sent because a setting is wrong: check them in Settings."],
+    ["platform-updates", /pre-release (\S+?),/, m => `This box runs the test version ${m[1]}, so it gets no automatic updates, security fixes included, until it moves to a final release.`],
+    ["crowdsec", /not active/i, () => "The shield is not running, so nothing detects attacks."],
+    ["crowdsec", /restarted it/i, () => "The shield is running, but it failed and was restarted recently."],
+    ["crowdsec-online", /failed \(/i, () => "The shield is not running, so nothing detects attacks until it starts again."],
+  ];
+  /* Where CLI detail turns into instructions: commands, code, paths, config keys, privileged steps. */
+  const COMMAND = /`|\{|\bsudo\b|\bssh\b|over SSH|boxmunge-server|deploy shell|as supervisor|supervisor user|journalctl|systemctl|(?<!\w)\/(?:[\w.-]+\/)+|\b[a-z]+\.[a-z]+_[a-z_]+\b|\s--[a-z]/i;
+  /** The whole clauses before the first instruction. A clause that leads into one with "X: `cmd`" or
+      "X (`cmd`…" keeps X; any other clause holding one ends the text there, so no sentence is left with
+      its command cut out. */
+  function plainClauses(text) {
+    const kept = [];
+    for (const clause of text.split(/;\s+|(?<=[.!?])\s+/)) {
+      const m = COMMAND.exec(clause);
+      if (!m) { kept.push(clause); continue; }
+      const head = clause.slice(0, m.index), paren = head.lastIndexOf(" (");
+      const cut = Math.max(head.lastIndexOf(": "), paren > head.lastIndexOf(")") ? paren : -1);
+      if (cut > 0) kept.push(head.slice(0, cut));
+      break;
+    }
+    let out = kept.map(c => c.trim().replace(/[.;:,]+$/, "")).filter(Boolean).slice(0, 2);
+    if (out.join(". ").length > 240) out = out.slice(0, 1);
+    const t = out.join(". ").replace(/\s+/g, " ").trim();
+    return t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : "";
+  }
+  /** One or two whole, plain sentences for a box check's detail; "" when nothing plain is left. */
   function checkDetail(name, detail) {
-    const text = String(detail ?? "");
+    const text = String(detail ?? "").replace(CONTROL, " ");
+    for (const [check, re, words] of OWNER_CHECKS) { const m = check === name && re.exec(text); if (m) return words(m); }
     if (name === "lifecycle") {
       const parts = lifecycleParts(text).map(([key, names]) => names.length ? `${names.join(", ")} ${state(key).label.toLowerCase()}` : "").filter(Boolean);
       if (parts.length) return parts.join("; ") + ".";
     }
-    return say(text.replace(STATE_WORD, k => state(k).label.toLowerCase()).replace(/\(\s*\d+ blocked[^)]*\)/g, ""), "");
+    return plainClauses(text.replace(STATE_WORD, k => state(k).label.toLowerCase()).replace(/\s*\(\s*\d+ blocked[^)]*\)/g, ""));
   }
 
   /* What needs the owner, per project, from the snapshot. Most urgent first. */

@@ -6,6 +6,8 @@ import pytest
 
 from plugins import wall_views
 
+G = wall_views.GENERIC_REASON
+
 
 @pytest.mark.parametrize('name', ['project.logs', 'security.project', 'security.summary', 'app.catalog', 'app.action', 'project.pause'])
 def test_sensitive_and_action_sources_refused(name):
@@ -40,7 +42,7 @@ def test_status_and_health_expose_no_freeform_detail():
     assert result['projects'][0]['status'] == 'running'
     assert result['projects'][0]['project'] == 'shop'
     health = wall_views.project('health.get', {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'ufw', 'status': 'error', 'detail': 'secret'}]})
-    assert health == {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'Firewall', 'status': 'error'}]}
+    assert health == {'healthy': False, 'exit_code': 1, 'checks': [{'name': 'Firewall', 'status': 'error', 'reason': G}]}
     assert 'detail' not in health['checks'][0]
 
 
@@ -125,31 +127,42 @@ def test_shared_labels_merge_to_the_worst_status():
     rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-firewall', 'status': 'error'}, {'name': 'crowdsec-bouncer', 'status': 'warn'},
             {'name': 'aide', 'status': 'skip'}, {'name': 'x', 'status': 'ok'}, {'name': 'y', 'status': 'warn'}]
     result = wall_views.project('health.get', {'healthy': False, 'exit_code': 1, 'checks': rows})['checks']
-    assert result == [{'name': 'Firewall', 'status': 'error'}, {'name': 'File integrity', 'status': 'skip'},
-                      {'name': 'Platform check', 'status': 'warn'}]
+    assert result == [{'name': 'Firewall', 'status': 'error', 'reason': G}, {'name': 'File integrity', 'status': 'skip'},
+                      {'name': 'Platform check', 'status': 'warn', 'reason': G}]
 
 
 def test_health_labels_are_merged_before_the_cap_so_a_late_failure_still_shows():
     rows = [{'name': 'docker', 'status': 'ok'}] * 60 + [{'name': 'ufw', 'status': 'error'}]
     result = wall_views.project('health.get', {'checks': rows})['checks']
-    assert {'name': 'Firewall', 'status': 'error'} in result and len(result) <= 50
+    assert {'name': 'Firewall', 'status': 'error', 'reason': G} in result and len(result) <= 50
 
 
 def test_unknown_or_missing_status_needs_attention_when_merging():
     # Same rule as the dashboard's checkTone: never passing, warn unless it is a failure word.
     rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-bouncer'}, {'name': 'crowdsec-firewall', 'status': 'weird'}]
-    assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'warn'}]
+    assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'warn', 'reason': G}]
 
 
 def test_failure_words_and_a_real_error_are_never_masked_by_an_unknown_status():
     rows = [{'name': 'ufw', 'status': 'weird'}, {'name': 'crowdsec-bouncer', 'status': 'error'}, {'name': 'crowdsec-firewall'}]
-    assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error'}]
+    assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error', 'reason': G}]
     for word in ('fail', 'failed', 'critical'):
         rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-bouncer', 'status': word}]
-        assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error'}]
+        assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error', 'reason': G}]
 
 
 def test_non_string_status_or_name_warns_instead_of_breaking_the_view():
     rows = [{'name': 'ufw', 'status': ['ok']}, {'name': ['odd'], 'status': {'x': 1}}]
     checks = wall_views.project('health.get', {'checks': rows})['checks']
-    assert checks == [{'name': 'Firewall', 'status': 'warn'}, {'name': wall_views.GENERIC_CHECK, 'status': 'warn'}]
+    assert checks == [{'name': 'Firewall', 'status': 'warn', 'reason': G}, {'name': wall_views.GENERIC_CHECK, 'status': 'warn', 'reason': G}]
+
+
+def test_unconfigured_alerts_show_as_alerts_with_a_short_reason_never_the_detail():
+    # VM gate: "Pushover not configured" showed as "Background jobs: Warning / No detail given."
+    detail = ('Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box '
+              'can alert you. Set user_key and app_token under `pushover:` in /opt/boxmunge/config/boxmunge.yml')
+    rows = [{'name': 'jobs-runner', 'status': 'ok'}, {'name': 'alerts', 'status': 'warn', 'detail': detail}]
+    checks = wall_views.project('health.get', {'checks': rows})['checks']
+    assert checks == [{'name': 'Background jobs', 'status': 'ok'},
+                      {'name': 'Alerts', 'status': 'warn', 'reason': 'Alerts cannot be sent yet.'}]
+    assert 'pushover' not in json.dumps(checks).lower()

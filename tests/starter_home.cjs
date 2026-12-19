@@ -78,7 +78,7 @@ assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)},
   {jobs: [{project: 'live', action: 'project.backup', state: 'succeeded', finished_at: at(30e3)}]}).label, 'Unknown');      // a backup changes no state
 assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(7 * 60e3)}).label, 'Unknown');   // a reading that never comes still shows
 assert.equal(ps({project: 'live', status: 'ok', deployed_at: at(5e3)}).label, 'Running');
-assert.equal(W0.checkDetail('x', 'checking the disk'), 'checking the disk');
+assert.equal(W0.checkDetail('x', 'checking the disk'), 'Checking the disk.');
 
 // Box checks
 assert.equal(H.checks(null), null);
@@ -158,6 +158,32 @@ assert.match(needs[2].tip, /Check the database is running/); assert.doesNotMatch
 assert.equal(W.checkDetail('lifecycle', 'quarantined: billing (CVE-2026-32003); paused: blog'), 'billing offline; blog paused.');
 assert.doesNotMatch(W.checkDetail('project-containers', 'All 2 checked project(s) have running containers (2 blocked — see `lifecycle`)'), /blocked|lifecycle|`/);
 assert.doesNotMatch(H.checks({checks: [{name: 'lifecycle', status: 'warn', detail: 'quarantined: billing (CVE-1); paused: blog'}]}).tip, /quarantined|paused:/);
+
+// VM gate: needs rows read as whole owner sentences, never CLI detail with its commands cut out.
+const PRERELEASE = 'this box runs the pre-release 0.13.5-rc.4, so it gets no automatic updates (security fixes included) until it moves to the final: '
+  + '`upgrade --target 0.13.5` once 0.13.5 is out (or a later candidate by name); to go back, `sudo /opt/boxmunge/bin/boxmunge-upgrade force-target <release>` as supervisor';
+const CROWDSEC = 'CrowdSec not active (last result: exit-code), so nothing detects attacks; `sudo journalctl -u crowdsec` says why';
+const ALERTS = 'Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box can alert you: health failures, '
+  + 'CVE quarantines, failed container updates, blocked security releases and failing OS updates go unreported. Set user_key and app_token '
+  + 'under `pushover:` in /opt/boxmunge/config/boxmunge.yml, then run `test-alert`';
+const gate = W.needs(snapWith([{name: 'platform-updates', status: 'warn', detail: PRERELEASE}, {name: 'crowdsec', status: 'warn', detail: CROWDSEC},
+  {name: 'alerts', status: 'warn', detail: ALERTS}]));
+assert.deepEqual(Array.from(gate, n => n.why), [
+  'This box runs the test version 0.13.5-rc.4, so it gets no automatic updates, security fixes included, until it moves to a final release.',
+  'The shield is not running, so nothing detects attacks.',
+  "Alerts aren't set up yet: set them up in Settings."]);
+for (const n of gate) {
+  assert.doesNotMatch(n.why, /pushover|user_key|app_token|supervisor|says why|once 0\.13\.5 is out|`|sudo/i, n.why);
+  assert.match(n.why, /^[A-Z].*[.!?]$/, n.why);
+}
+// Any other check keeps only its whole clauses before the first command, and never says "No detail given".
+assert.equal(W.checkDetail('x', PRERELEASE), 'This box runs the pre-release 0.13.5-rc.4, so it gets no automatic updates (security fixes included) until it moves to the final.');
+assert.equal(W.checkDetail('x', CROWDSEC), 'CrowdSec not active (last result: exit-code), so nothing detects attacks.');
+assert.equal(W.checkDetail('x', ALERTS), 'Pushover is not configured.');
+assert.equal(W.checkDetail('x', 'Run sudo boxmunge-server fix.'), '');
+assert.equal(W.checkDetail('alerts', 'Pushover configured (`test-alert` confirms delivery)'), 'Pushover configured.');
+assert.equal(W.checkDetail('alerts', 'no alert can be sent until this is corrected: pushover: not a mapping'), "Alerts can't be sent because a setting is wrong: check them in Settings.");
+assert.equal(W.checkDetail('x', 'The cert is fine. It renews in 20 days. Nothing to do.'), 'The cert is fine. It renews in 20 days.');
 
 // Stopped projects: dash and flat line unless containers still run
 assert.equal(H.usage('paused', 0).show, false); assert.equal(H.usage('quarantined', null).show, false);

@@ -68,6 +68,8 @@ window.BM = Object.assign(window.BM || {}, (() => {
     /** Server text in plain words. Text that is all command, path or code becomes `fallback` (empty by default):
         a passing check's detail must never turn into failure words. Callers showing a fault pass their own. */
     say: (text, fallback = "") => window.BM?.words?.say ? window.BM.words.say(text, fallback) : String(text ?? "") || fallback,
+    /** A box check's detail as whole owner sentences (strings.js); without them, the text as given. */
+    checkDetail: (name, detail) => window.BM?.words?.checkDetail ? window.BM.words.checkDetail(name, detail) : String(detail ?? ""),
     job(job) {
       if (window.BM?.words?.jobTitle) return window.BM.words.jobTitle(job);
       const verb = String(job.action || "job").split(".").pop();
