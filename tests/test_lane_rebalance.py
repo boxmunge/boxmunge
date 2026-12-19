@@ -87,6 +87,17 @@ def test_gate_passes_apids_unavailable_message_for_screens_and_owners():
     assert status == 503 and body.startswith(b'The gate cannot reach apid.')
 
 
+def test_gate_keeps_the_screen_cookie_while_the_dashboard_is_off():
+    from gate.client import ApidRefused
+    from gate.security import wall_cookie
+    off = 'The dashboard is switched off. The owner can switch it on again with `ui enable`.'
+    screen = wall_cookie(b'g' * 32, 'ui.example.com', 's' * 43).split(';', 1)[0]
+    status, headers, body = gate_with(ApidRefused(off)).handle('GET', '/forward-auth', forward_headers(screen), b'')
+    assert (status, body) == (503, off.encode())
+    assert not any(key.lower() == 'set-cookie' for key in headers)
+    assert b'turned off by the owner' not in body
+
+
 def test_screen_check_is_reused_briefly_then_asks_apid_again(monkeypatch):
     import gate.app as gate_app
     from gate.app import Gate

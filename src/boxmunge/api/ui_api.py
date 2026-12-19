@@ -60,6 +60,9 @@ class UiService:
         if name in CLAIM_GATED:
             from boxmunge import ui_claim
             if ui_claim.is_off(self.auth.paths):
+                if name.startswith("wall."):
+                    # Retryable, and the gate keeps the screen's pairing for `ui enable`.
+                    raise ActionError(ErrorCode.UNAVAILABLE, ui_claim.screen_refusal(self.auth.paths))
                 raise VerificationError(ui_claim.refusal(self.auth.paths))
         identifier = params.get("id")
         if name == "login.complete":

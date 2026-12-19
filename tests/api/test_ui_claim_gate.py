@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from boxmunge import ui_claim
+from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.ui_api import UiService
 from boxmunge.api.webauthn import VerificationError, decode
 from tests.api import test_plugin_authorization as shared
@@ -42,8 +43,15 @@ def test_a_status_screen_session_is_not_a_claim(screens, paths):
     assert ui_claim.read(paths)["state"] == ui_claim.OPEN
     # Once off, the screen is refused too.
     ui_claim.expire(paths, now=datetime.now(timezone.utc) + ui_claim.WINDOW)
-    with pytest.raises(VerificationError, match="switched off"):
+    with pytest.raises(ActionError, match="switched off") as refused:
         service.call("wall.check", {"host": "ui.example.com", "session": secret})
+    assert refused.value.code == ErrorCode.UNAVAILABLE
+    assert "turned off by the owner" not in str(refused.value)
+    with pytest.raises(ActionError):
+        service.call("wall.exchange", {"host": "ui.example.com", "code": code})
+    # The pairing survives: after a re-enable the same session is admitted again.
+    ui_claim.open_window(paths)
+    service.call("wall.check", {"host": "ui.example.com", "session": secret})
 
 
 def test_off_refuses_sign_in_and_reads_the_record_after_a_restart(system, paths):
