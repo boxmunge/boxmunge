@@ -21,7 +21,7 @@ def _canonical_params(name, params, paths, grant, walls):
     support = plugin_wall.require(paths, grant.name)
     if name == 'walls.create':
         layout, project, label, days = params['layout'], params.get('project'), params['label'], params.get('days', 30)
-        values(layout, project, label, days)
+        label = values(layout, project, label, days)
         walls._require_capacity()
         result = {'layout': layout, 'project': project, 'label': label, 'days': days,
                   'host': grant.host, 'plugin': grant.name, 'turn_on': support is None}

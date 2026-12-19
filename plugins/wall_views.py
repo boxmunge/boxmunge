@@ -6,6 +6,14 @@ import re
 
 SAFE_SOURCES = frozenset({'status.get', 'health.get', 'jobs.list', 'job.get', 'project.get',
                           'backups.list', 'app.data', 'appearance.get', 'themes.list'})
+SAFE_PANEL_TYPES = frozenset({'stat', 'sparkline', 'heading', 'health-strip', 'table',
+                              'timeline', 'status-grid', 'chart', 'feed'})
+MAX_ROWS = 50
+SOURCE_PARAMS = {
+    'status.get': {'project'}, 'health.get': set(), 'jobs.list': {'project', 'limit'},
+    'job.get': {'id'}, 'project.get': {'project'}, 'backups.list': {'project'},
+    'app.data': {'project', 'name', 'arguments'}, 'appearance.get': set(), 'themes.list': set(),
+}
 JOB_FIELDS = ('id', 'action', 'project', 'state', 'created_at', 'started_at', 'finished_at')
 
 
@@ -33,7 +41,7 @@ def project(name, data, *, show=()):
     if name == 'job.get':
         return job(data)
     if name == 'jobs.list':
-        return {'jobs': [job(row) for row in data['jobs']]}
+        return {'jobs': [job(row) for row in data['jobs'][:MAX_ROWS]]}
     if name == 'project.get':
         result = pick(data, ('project', 'lifecycle', 'backup_available'))
         for field, fields in (('health', ('status', 'last_check')), ('deploy', ('deployed_at',)), ('paused', ('paused_at',))):
@@ -42,17 +50,17 @@ def project(name, data, *, show=()):
         result['quarantine'] = data.get('quarantine') is not None
         return result
     if name == 'backups.list':
-        return {'snapshots': [pick(row, ('kind', 'taken_at', 'size', 'status')) for row in data['snapshots']]}
+        return {'snapshots': [pick(row, ('kind', 'taken_at', 'size', 'status')) for row in data['snapshots'][:MAX_ROWS]]}
     if name == 'status.get':
-        return {'projects': [pick(row, ('status', 'last_check', 'deployed_at')) for row in data['projects']]}
+        return {'projects': [pick(row, ('status', 'last_check', 'deployed_at')) for row in data['projects'][:MAX_ROWS]]}
     if name == 'health.get':
-        return {**pick(data, ('healthy', 'exit_code')), 'checks': [pick(row, ('status',)) for row in data['checks']]}
+        return {**pick(data, ('healthy', 'exit_code')), 'checks': [pick(row, ('status',)) for row in data['checks'][:MAX_ROWS]]}
     if name == 'app.data':
         value = json.loads(data['json'])
         fields = ([show] if show else []) if isinstance(show, str) else list(show)
         if any(not isinstance(key, str) or not re.fullmatch(r'[a-zA-Z0-9_.-]{1,128}', key) for key in fields):
             raise ValueError('Choose explicit fields from the status screen panel.')
-        rows = value[:50] if isinstance(value, list) else [value]
+        rows = value[:MAX_ROWS] if isinstance(value, list) else [value]
         output, omitted = [], 0
         for row in rows:
             selected = {}
@@ -69,8 +77,8 @@ def project(name, data, *, show=()):
                 'notice': f'{omitted} fields not shown on a status screen' if omitted else ''}
     if name == 'appearance.get':
         return pick(data, ('theme', 'mode'))
-    # Theme catalogue data is cosmetic, but construct a fresh JSON value.
-    return json.loads(json.dumps(data))
+    return {'themes': [pick(row, ('id', 'name', 'version', 'licence', 'builtin'))
+                       for row in data['themes'][:MAX_ROWS]]}
 
 
 def panel(layout, identity, bound_project, *, query=''):
@@ -81,6 +89,8 @@ def panel(layout, identity, bound_project, *, query=''):
     if len(candidates) != 1:
         raise KeyError(identity)
     value = candidates[0]
+    if value.get('type') not in SAFE_PANEL_TYPES:
+        raise ValueError('This panel type is not shown on a status screen.')
     source = value.get('source', {})
     if 'box' in source:
         name = source['box']
@@ -96,8 +106,15 @@ def panel(layout, identity, bound_project, *, query=''):
         raise ValueError('Action panels show a label and risk only on a status screen.')
     if name not in SAFE_SOURCES:
         raise ValueError('This source is not shown on a status screen; sensitive reads need a passkey each time.')
+    if params.keys() - SOURCE_PARAMS[name]:
+        raise ValueError('These read parameters are not shown on a status screen.')
     if params.get('project') == '@scope':
         if bound_project is None:
             raise ValueError('This status screen needs a bound project.')
         params['project'] = bound_project
+    if name == 'jobs.list':
+        limit = params.get('limit', MAX_ROWS)
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError('Choose a valid row limit for this status screen.')
+        params['limit'] = min(limit, MAX_ROWS)
     return name, params, value.get('show', '')

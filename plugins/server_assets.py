@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Fixed owner dashboard assets shared by the installed and preview adapters."""
+
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/editor-strings.js": ("editor-strings.js", "text/javascript; charset=utf-8"),
+    "/editor-grid.js": ("editor-grid.js", "text/javascript; charset=utf-8"),
+    "/editor-form.js": ("editor-form.js", "text/javascript; charset=utf-8"),
+    "/editor.js": ("editor.js", "text/javascript; charset=utf-8"),
+    "/editor.css": ("editor.css", "text/css; charset=utf-8"),
+    "/screens.js": ("screens.js", "text/javascript; charset=utf-8"),
+    "/screens-strings.js": ("screens-strings.js", "text/javascript; charset=utf-8"),
+    "/screens.css": ("screens.css", "text/css; charset=utf-8"),
+    "/session.js": ("session.js", "text/javascript; charset=utf-8"),
+    "/ux.js": ("ux.js", "text/javascript; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
+    "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/starter.css": ("starter.css", "text/css; charset=utf-8"),
+    "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
+    "/fonts.css": ("fonts.css", "text/css; charset=utf-8"),
+    "/themes.json": ("themes.json", "application/json"),
+    "/layout.schema.json": ("layout.schema.json", "application/json"),
+    "/layout.js": ("layout.js", "text/javascript; charset=utf-8"),
+    "/panels/chart.js": ("panels/chart.js", "text/javascript; charset=utf-8"),
+    "/panels/sparkline.js": ("panels/sparkline.js", "text/javascript; charset=utf-8"),
+    "/appearance-strings.js": ("appearance-strings.js", "text/javascript; charset=utf-8"),
+    "/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
+}
