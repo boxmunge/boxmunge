@@ -1,26 +1,32 @@
 """Release catalogue: load and validate releases.json, and decide what a caller is offered.
 
-Every release has a class:
+Owners see three kinds of release: non-breaking (installs automatically,
+whether it adds features or fixes things), breaking (never installs
+automatically) and security (installs promptly). On the wire, which old
+boxes' upgrade shims parse strictly, each release has a class:
 
-- ``feature``  — never auto-applied; the operator upgrades when ready.
-- ``breakfix`` — an important fix that prevents issues (you shouldn't fall behind on it);
+- ``breakfix`` — a non-breaking release when ``breaking`` is false;
   auto-applied by boxes that allow it (``auto_update.breakfix`` in boxmunge.yml, default on).
-- ``security`` — always auto-applied. A security release is also a break-fix.
+- ``security`` — always auto-applied. A security release is also a breakfix.
+- ``feature``  — historical only (0.13.0 and earlier): never auto-applied.
+  New releases may not use it (scripts/release-lint.py refuses it).
 
 Every release also says whether it is ``breaking``: it changed an operator
 workflow, or could make an existing project, manifest, compose file, command
-line or upload method fail. Auto-update never installs across a breaking
-release or into a new major version; the operator does that with ``upgrade``.
+line or upload method fail. A breaking release is ``breakfix`` (or
+``security``) with ``breaking: true``. Auto-update never installs across a
+breaking release or into a new major version; the operator does that with
+``upgrade``.
 
 ``/v1/check`` offers three candidates, each newer than the caller:
 
 - ``security`` — newest reachable security release (the field deployed boxes read);
-- ``breakfix`` — newest reachable breakfix-or-security release;
+- ``breakfix`` — newest reachable non-breaking (breakfix) or security release;
 - ``latest``   — newest release of any class on any line.
 
 A release is reachable from the caller when it has the caller's major
 version and no release in (caller, release] is breaking. It may be on a
-newer minor line. ``blocked`` names the newest security or break-fix release
+newer minor line. ``blocked`` names the newest security or breakfix release
 that is not reachable, and why, so the box can alert its operator.
 
 This module is pure (no Flask, no database) so the release lint
@@ -32,6 +38,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
+# Wire values: fixed, since old boxes' shims refuse any other class name.
 RELEASE_CLASSES = ("feature", "breakfix", "security")
 BREAKFIX_CLASSES = frozenset({"breakfix", "security"})
 ENTRY_KEYS = frozenset({"version", "class", "breaking", "url"})
@@ -202,7 +209,7 @@ def apply_holds(
     unheld security candidate stands in for it. A box that accepts
     break-fixes must never be offered less than a security-only box.
 
-    A held ``latest`` (of any class: a tripped feature release too) stays in
+    A held ``latest`` (of any class: a tripped breaking release too) stays in
     the answer but is listed in ``held``; the box then installs the newest
     unheld offer instead, or refuses and names ``upgrade --target``.
 

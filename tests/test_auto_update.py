@@ -90,9 +90,9 @@ class TestDispatch:
     def test_upgrade_logs_the_class(self, mock_discover, mock_exec, box, capsys) -> None:
         mock_discover.return_value = _upgrade("breakfix")
         run_auto_update(box)
-        assert "Applying breakfix release 0.3.6" in capsys.readouterr().out
+        assert "Applying non-breaking release 0.3.6" in capsys.readouterr().out
         entry = [e for e in _log_entries(box) if e.get("component") == "auto-update"][-1]
-        assert entry["msg"] == "Applying breakfix release 0.3.6"
+        assert entry["msg"] == "Applying non-breaking release 0.3.6"
         assert entry["detail"]["class"] == "breakfix"
         assert entry["detail"]["policy"] == "breakfix"
 

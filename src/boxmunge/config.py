@@ -31,8 +31,8 @@ DEFAULTS: dict[str, Any] = {
         "enabled": True,
         "strategy": "leave_broken",
     },
-    # Platform auto-update. Security releases always apply; break-fix
-    # releases (important fixes that prevent issues) apply unless disabled here.
+    # Platform auto-update. Security releases always apply; non-breaking
+    # releases (wire class breakfix) apply unless disabled here.
     "auto_update": {"breakfix": True},
     # The opt-out from everything the box sends the version-check service:
     # with enabled: false the box neither checks for releases (nor asks
@@ -172,7 +172,8 @@ def _validate_boolean_block(config: dict[str, Any], name: str, key: str, example
 
 
 def auto_update_breakfix_enabled(config: dict[str, Any]) -> bool:
-    """True if this box auto-applies break-fix releases (validated by load_config)."""
+    """True if this box auto-applies non-breaking releases (wire class
+    ``breakfix``; validated by load_config)."""
     return config["auto_update"]["breakfix"]
 
 

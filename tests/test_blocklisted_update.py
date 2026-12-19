@@ -87,7 +87,7 @@ def test_an_entry_no_upgrade_recorded_is_said_to_be_one(box, sent):
     box.blocklist.write_text(json.dumps({"0.3.6": {"reason": "x"}}))
     record_blocklisted(box, _skipped("0.3.6", "breakfix"), now=NOW)
     assert len(sent) == 1
-    assert "Break-fix release 0.3.6 is not being installed" in sent[0]["body"]
+    assert "Non-breaking release 0.3.6 is not being installed" in sent[0]["body"]
     assert "no failed upgrade on this box recorded blocklisting it" in sent[0]["body"]
 
 

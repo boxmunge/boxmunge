@@ -5,7 +5,7 @@ A version an upgrade failed with is blocklisted, so auto-update does not try
 it again. A newer release supersedes it by itself; to retry it sooner, deploy
 clears it (`upgrade --clear-blocklist`) once the cause is fixed. But the blocklist,
 upgrade-state/blocklist.json, is deploy-writable, and a release skipped for
-it is a security or break-fix release the box goes without. So a skip is
+it is a security or non-breaking release the box goes without. So a skip is
 never silent:
 
 - each one is logged as a warning, saying whether an upgrade on this box

@@ -25,23 +25,19 @@ def _notes_args(files: dict) -> tuple[str, ...]:
 
 class TestCheck:
     @pytest.mark.parametrize("cls,marker", [
-        ("security", "[security]"), ("breakfix", "[breakfix]"), ("feature", None),
+        ("security", "[security]"), ("breakfix", "[breakfix]"),
     ])
     def test_listed_version_yields_class_title_and_notes(self, tmp_path, cls, marker):
         files = write_tree(tmp_path, "0.11.1", [("0.11.1", cls), ("0.11.0", "feature")])
         plan = lint.plan_release("v0.11.1", files["releases"], files["pyproject"],
                               files["pending"])
         assert plan.release_class == cls
-        if marker:
-            assert plan.title == f"v0.11.1 {marker}"
-            assert plan.notes.startswith(marker)
-        else:
-            assert plan.title == "v0.11.1"
-            assert "[security]" not in plan.notes and "[breakfix]" not in plan.notes
+        assert plan.title == f"v0.11.1 {marker}"
+        assert plan.notes.startswith(marker)
 
     def test_generated_notes_classify_as_listed(self, tmp_path):
         """The marker we generate is read back by boxes as the listed class."""
-        for cls in ("security", "breakfix", "feature"):
+        for cls in ("security", "breakfix"):
             files = write_tree(tmp_path, "0.11.1", [("0.11.1", cls)])
             plan = lint.plan_release("v0.11.1", files["releases"], files["pyproject"],
                               files["pending"])
@@ -49,10 +45,11 @@ class TestCheck:
             assert github_release_class(release) == cls
             assert lint.classify_release(plan.title, plan.notes) == cls
 
-    def test_breakfix_preamble_says_prevention_not_urgency(self):
+    def test_breakfix_preamble_says_non_breaking(self):
         text = lint.PREAMBLE["breakfix"]
-        assert "prevents issues" in text and "fall behind" in text
-        assert "critical" not in text.lower() and "cannot wait" not in text.lower()
+        assert "Non-breaking release" in text and "installs automatically" in text
+        assert "fall behind" in text
+        assert "break-fix" not in text.lower() and "critical" not in text.lower()
 
     def test_unlisted_version_fails(self, tmp_path):
         files = write_tree(tmp_path, "0.11.2", [("0.11.1", "feature")])
@@ -108,12 +105,15 @@ class TestBreaking:
         assert plan.title == "v0.12.0 [security] [breaking]"
         assert "[security]" in plan.notes and "[breaking]" in plan.notes
 
-    def test_breaking_feature_release_title(self, tmp_path):
-        files = write_tree(tmp_path, "0.12.0", [("0.12.0", "feature", True)])
+    def test_breaking_release_title_and_notes(self, tmp_path):
+        """A breaking release is breakfix on the wire; its notes say breaking only."""
+        files = write_tree(tmp_path, "0.12.0", [("0.12.0", "breakfix", True)])
         plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"],
                               files["pending"])
-        assert plan.title == "v0.12.0 [breaking]"
-        assert lint.classify_release(plan.title, plan.notes) == "feature"
+        assert plan.title == "v0.12.0 [breakfix] [breaking]"
+        assert plan.notes == lint.BREAKING_PREAMBLE + "\n"
+        assert lint.classify_release(plan.title, plan.notes) == "breakfix"
+        assert lint.is_breaking(plan.title, plan.notes)
 
     def test_non_breaking_release_carries_no_breaking_marker(self, tmp_path):
         files = write_tree(tmp_path, "0.12.1", [("0.12.1", "security", False)])
@@ -145,7 +145,7 @@ class TestBreaking:
             lint.plan_release("v0.12.0", files["releases"], files["pyproject"],
                               files["pending"])
 
-    @pytest.mark.parametrize("cls", ["security", "breakfix", "feature"])
+    @pytest.mark.parametrize("cls", ["security", "breakfix"])
     @pytest.mark.parametrize("breaking", [True, False])
     def test_generated_text_reads_back_as_listed(self, tmp_path, cls, breaking):
         files = write_tree(tmp_path, "0.12.0", [("0.12.0", cls, breaking)])
@@ -300,12 +300,12 @@ class TestCli:
 
     def test_verify_reads_gh_release_view_json(self, tmp_path):
         view = tmp_path / "release.json"
-        view.write_text(json.dumps({"name": "v0.11.1", "body": "* [breakfix] x",
+        view.write_text(json.dumps({"name": "v0.11.1", "body": "* [security] x",
                                     "tagName": "v0.11.1", "isDraft": True}))
-        proc = _run("verify", "--release-json", str(view), "--class", "feature",
+        proc = _run("verify", "--release-json", str(view), "--class", "breakfix",
                     "--breaking", "false", "--prerelease", "false")
         assert proc.returncode == 1
-        assert "breakfix" in proc.stderr
+        assert "security" in proc.stderr
 
     def test_verify_passes(self, tmp_path):
         view = tmp_path / "release.json"
@@ -317,7 +317,7 @@ class TestCli:
         assert proc.returncode == 0, proc.stderr
 
     def test_check_writes_breaking_output(self, tmp_path):
-        files = write_tree(tmp_path, "0.12.0", [("0.12.0", "feature", True)])
+        files = write_tree(tmp_path, "0.12.0", [("0.12.0", "breakfix", True)])
         out = tmp_path / "gh_output"
         proc = _run("check", "--tag", "v0.12.0", "--releases", str(files["releases"]),
                     "--pending", str(files["pending"]),
@@ -325,13 +325,13 @@ class TestCli:
                     "--github-output", str(out), "--notes-out", str(tmp_path / "n"))
         assert proc.returncode == 0, proc.stderr
         assert "breaking=true" in out.read_text()
-        assert "title=v0.12.0 [breaking]" in out.read_text()
+        assert "title=v0.12.0 [breakfix] [breaking]" in out.read_text()
 
     def test_verify_checks_breaking(self, tmp_path):
         view = tmp_path / "release.json"
-        view.write_text(json.dumps({"name": "v0.12.0", "body": "Feature release.",
+        view.write_text(json.dumps({"name": "v0.12.0 [breakfix]", "body": "Non-breaking.",
                                     "isPrerelease": False}))
-        proc = _run("verify", "--release-json", str(view), "--class", "feature",
+        proc = _run("verify", "--release-json", str(view), "--class", "breakfix",
                     "--breaking", "true", "--prerelease", "false")
         assert proc.returncode == 1
         assert "breaking" in proc.stderr

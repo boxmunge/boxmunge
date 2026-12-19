@@ -5,16 +5,16 @@ Single source of truth for "what version should we upgrade to?". The mode
 says which release classes qualify:
 
 - ``security`` — newest reachable security release (auto-update, break-fixes off);
-- ``breakfix`` — newest reachable break-fix or security release (auto-update default);
+- ``breakfix`` — newest reachable non-breaking or security release (auto-update default);
 - ``latest``   — newest release of any class on any line (manual upgrade).
 
 A release is reachable when it has the box's major version and no release
 between the box and it (it included) is breaking; it may be on a newer
 minor line (see boxmunge.release_selection). Every result also carries
-``blocked``: the newest security or break-fix release auto-update may not
+``blocked``: the newest security or non-breaking release auto-update may not
 install, and why, or None; and ``manual``: the offered newest release when
-auto-update will not install it and it is not ``blocked`` (a feature or
-breaking release that needs a manual upgrade), or None.
+auto-update will not install it and it is not ``blocked`` (a breaking or
+historical feature release that needs a manual upgrade), or None.
 
 The version-check endpoint is asked first. Its answer also carries the
 releases its circuit breaker holds (``held``): a held release is never

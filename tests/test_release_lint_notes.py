@@ -14,7 +14,7 @@ from boxmunge import upgrade_floor
 from boxmunge.upgrade_notes import ReleaseInfo, parse_notes
 from tests.release_lint_helpers import REPO, SCRIPT, lint, write_notes, write_tree
 
-RELEASES = [("0.11.0", "feature", True), ("0.11.8", "breakfix"), ("0.12.0", "feature", True)]
+RELEASES = [("0.11.0", "feature", True), ("0.11.8", "breakfix"), ("0.12.0", "breakfix", True)]
 ENTRY = {"id": "0.12.0-python-floor", "scope": "box", "when": "before", "kind": "required",
          "title": "Python 3.13", "change": "Upgrade the host to Debian 13.",
          "verify": "python3 --version prints 3.13", "files": [], "superseded_by": None,
@@ -85,7 +85,7 @@ class TestUpgradeNotesSubcommand:
     def test_upgrade_notes_subcommand_writes_compiled_doc(self, tmp_path):
         # The repository's floor module, as the workflow runs it, so the
         # release is one above any floor the repository will set.
-        files = write_tree(tmp_path, "99.0.0", [("99.0.0", "feature", True)])
+        files = write_tree(tmp_path, "99.0.0", [("99.0.0", "breakfix", True)])
         write_notes(files["notes"], "99.0.0", {"version": "99.0.0", "no_project_action": False,
                                                "entries": [dict(ENTRY, id="99.0.0-x")]})
         out = tmp_path / "dist" / "upgrade-notes.json"
@@ -99,7 +99,7 @@ class TestUpgradeNotesSubcommand:
                                                upgrade_floor.BRIDGE_RELEASE)
         assert notes.release == "99.0.0" and notes.no_action == ()
         assert [e.id for e in notes.entries] == ["99.0.0-x"]
-        assert notes.releases == {"99.0.0": ReleaseInfo("feature", True)}
+        assert notes.releases == {"99.0.0": ReleaseInfo("breakfix", True)}
 
     @pytest.mark.parametrize("tag", ["0.12.0", "v0.12", "v0.12.0rc1", "v0.12.0-rc.0",
                                      "v0.12.0-beta.1", "v0.12.0-rc.1+x"])
