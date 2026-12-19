@@ -86,7 +86,7 @@ def test_paused_quarantined_staged_and_pre_registered(fixture_paths) -> None:
     assert wiki["health"]["consecutive_failures"] == 3
     newapp = _call(fixture_paths, "project.get", {"project": "newapp"})
     assert newapp["lifecycle"] == "pre_registered"
-    assert newapp["deploy"] == {"current_ref": None, "deployed_at": None, "history": []}
+    assert newapp["deploy"] == {"current_ref": None, "deployed_at": None, "meta": None, "history": []}
 
 
 def test_an_open_install(fixture_paths) -> None:
@@ -204,7 +204,7 @@ def test_a_registered_project_with_no_directory_yet_is_registered(fixture_paths)
     registry.write_text(registry.read_text() + "fresh\n")
     fresh = _call(fixture_paths, "project.get", {"project": "fresh"})
     assert fresh["lifecycle"] == "registered"
-    assert fresh["deploy"] == {"current_ref": None, "deployed_at": None, "history": []}
+    assert fresh["deploy"] == {"current_ref": None, "deployed_at": None, "meta": None, "history": []}
     assert fresh["paused"] is None and fresh["quarantine"] is None
 
 
@@ -225,3 +225,21 @@ def test_project_view_includes_patch_records(fixture_paths) -> None:
     assert shop["autofixing"]["cves"] == ["CVE-2026-4"]
     blog = _call(fixture_paths, "project.get", {"project": "blog"})
     assert blog["patches"] == [] and blog["autofixing"] is None
+
+
+def test_project_get_shows_release_meta_and_null_for_old_records(fixture_paths) -> None:
+    from boxmunge.state import read_state, write_state
+    path = fixture_paths.project_deploy_state("shop")
+    state = read_state(path)
+    meta = {"by": "agent:mcp(claude)", "via": "deploy", "outcome": "failed", "duration_s": 9,
+            "change": "Fix VAT", "commit": "b" * 40}
+    state["meta"] = meta
+    state["history"][0]["meta"] = {**meta, "outcome": "deployed", "secret": "dropped"}
+    write_state(path, state)
+    deploy = _call(fixture_paths, "project.get", {"project": "shop"})["deploy"]
+    assert deploy["meta"] == meta
+    assert deploy["history"][0]["meta"] == {**meta, "outcome": "deployed"}
+    del state["meta"], state["history"][0]["meta"]
+    write_state(path, state)
+    old = _call(fixture_paths, "project.get", {"project": "shop"})["deploy"]
+    assert old["meta"] is None and old["history"][0]["meta"] is None
