@@ -27,8 +27,15 @@ class AppEventHub:
         self.epoch, self.sequence = secrets.token_hex(8), 0
         self.lock = threading.RLock()
         self.providers, self.closed, self.buffered = {}, False, 0
+        # Per project, bumped on every published event: apid's app data
+        # cache treats a bump as "the app changed" (live_state.app_cache).
+        self.generations = {}
         self.loop, self.executor, self.io_thread = None, None, None
         self.loop_lock = threading.Lock()
+
+    def generation(self, project):
+        with self.lock:
+            return self.generations.get(project, 0)
 
     def identifier(self, sequence):
         return f"app1.{self.epoch}.{sequence}"
@@ -182,6 +189,7 @@ class Provider:
 
     def publish(self, name, value, *, control=False):
         # Called while holding the hub lock, including by drop flushing.
+        self.hub.generations[self.project] = self.hub.generations.get(self.project, 0) + 1
         sequence, now = self.hub.sequence + 1, self.hub.clock()
         raw = frame(f"app.{self.project}.{name}", value, self.hub.identifier(sequence))
         self.trim(now, reserve=1)
