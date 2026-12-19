@@ -148,8 +148,23 @@ def serve_one(paths: BoxPaths, conn: socket.socket,
     try:
         conn.settimeout(READ_TIMEOUT)
         conn.sendall(json.dumps(reply).encode())
+        conn.shutdown(socket.SHUT_WR)
+        _drain(conn)
     except OSError:
         pass   # the worker gave up waiting; what ran is in the oplog
+
+
+def _drain(conn: socket.socket) -> None:
+    """Read and drop what the peer still sends (a request refused unread),
+    up to MAX_MESSAGE and READ_TIMEOUT: closing with unread data makes
+    Linux reset the connection, and the peer would lose the reply."""
+    deadline, size = time.monotonic() + READ_TIMEOUT, 0
+    while size <= MAX_MESSAGE and (left := deadline - time.monotonic()) > 0:
+        conn.settimeout(left)
+        chunk = conn.recv(65536)
+        if not chunk:
+            return
+        size += len(chunk)
 
 
 def serve(paths: BoxPaths, listener: socket.socket, *, idle: float = IDLE,

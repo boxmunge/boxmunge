@@ -348,8 +348,8 @@ linux_only = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"),
 def test_the_real_peer_check(monkeypatch, lines, root, admitted):
     import os
     from boxmunge.setup_lane import peer
-    if root:
-        monkeypatch.setattr(peer, "ROOT_UID", os.getuid())
+    # The peer is this process: "root" is whatever uid runs the tests (CI may be root).
+    monkeypatch.setattr(peer, "ROOT_UID", os.getuid() if root else os.getuid() + 1)
     read: list[int] = []
 
     def cgroup(pid):
