@@ -376,7 +376,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/plans.py` | `file_hash` | release/lifecycle/slot, manifest/Compose and supply-chain inputs for admission state tokens | `projects/`, `state/` |
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
-| `ui_claim.py` | `read_published` | root's published copy of the dashboard claim window for deploy's health, refused unless root's and not group or world writable (the authoritative record is read through `api/root_state.py`) | `config/ui-claim.json` |
+| `ui_claim.py` | `_published_bytes` | root's published copy of the dashboard claim window for deploy's health, refused unless root's and not group or world writable (the authoritative record is read through `api/root_state.py`) | `config/ui-claim.json` |
 | `commands/app_keys_ensure.py` | `ensure` | bounded registered-project input; links, FIFO, oversize and missing registry refused before key access | `state/projects.txt` |
 | `app_keys_fs.py` | `open_file` | regular single-link files beneath pinned no-follow app-key directories; tested in test_app_keys_ensure.py | `config/app-keys/`, `state/app-public-keys/` |
 | `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |

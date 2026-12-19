@@ -257,6 +257,35 @@ def test_the_record_survives_a_restart(paths):
     assert json.loads(record_file(paths).read_text()) == written == ui_claim.read(paths)
 
 
+def test_a_failing_report_still_publishes_off(paths, monkeypatch):
+    ui_claim.open_window(paths, now=T0)
+    def broken(*a, **kw):
+        raise OSError("audit log unavailable")
+    monkeypatch.setattr(ui_claim, "_report_off", broken)
+    with pytest.raises(OSError):
+        ui_claim.expire(paths, now=T0 + timedelta(hours=25))
+    assert ui_claim.read_published(paths)["state"] == ui_claim.OFF
+
+
+def test_publish_compares_bytes_and_refuses_a_wrong_mode(paths):
+    ui_claim.open_window(paths, now=T0)
+    copy = paths.config / "ui-claim.json"
+    copy.write_text("not json")   # damaged, never parsed: replaced
+    ui_claim.publish(paths)
+    assert ui_claim.read_published(paths) == ui_claim.read(paths)
+    copy.chmod(0o666)
+    with pytest.raises(StateError, match="not group or world writable"):
+        ui_claim.publish(paths)
+
+
+def test_a_tld_may_be_63_characters_but_not_end_in_a_hyphen():
+    from boxmunge import ui_config
+    assert ui_config.validate_host("auth." + "a" * 63)
+    for bad in ("auth." + "a" * 64, "auth.example-", "auth-.example.com"):
+        with pytest.raises(ValueError):
+            ui_config.validate_host(bad)
+
+
 def test_deploy_health_reads_roots_published_copy(paths, monkeypatch):
     ui_claim.open_window(paths, now=T0)
     def denied(*a, **kw):

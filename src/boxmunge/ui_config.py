@@ -14,7 +14,7 @@ from boxmunge.fileutil import atomic_write_bytes, exclusive_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.state import StateError
 
-HOST = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,60}[a-z0-9]")
+HOST = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])")
 
 
 def configured(paths):

@@ -96,8 +96,9 @@ def read(paths):
     return None if text is None else _parse(text.encode(), file)
 
 
-def read_published(paths):
-    """Root's 0644 copy for deploy, or None. Raises StateError."""
+def _published_bytes(paths):
+    """The copy's raw bytes, or None; refuses one that is not root's or is
+    group or world writable. Raises StateError."""
     file = published_path(paths)
     try:
         fd = open_regular_nofollow(file, os.O_RDONLY)
@@ -110,7 +111,13 @@ def read_published(paths):
         if st.st_uid != _owner()[0] or stat.S_IMODE(st.st_mode) & 0o022:
             raise StateError(f"{file} must be root's and not group or world writable. "
                              "Inspect it as supervisor.")
-        return _parse(stream.read(4097), file)
+        return stream.read(4097)
+
+
+def read_published(paths):
+    """Root's 0644 copy for deploy, or None. Raises StateError."""
+    data = _published_bytes(paths)
+    return None if data is None else _parse(data, published_path(paths))
 
 
 def read_for_health(paths):
@@ -137,14 +144,22 @@ def _lock(paths):
 
 
 def publish(paths):
-    """Root: mirror the authoritative record into deploy's 0644 copy."""
-    doc = read(paths)
-    if doc is None:
-        unlink_nofollow(published_path(paths), missing_ok=True)
-        return
-    if read_published(paths) != doc:
-        atomic_write_bytes(published_path(paths), _encode(doc).encode(), mode=0o644,
-                           owner=_owner(), refuse_link=True)
+    """Root: mirror the authoritative record's bytes into deploy's 0644 copy,
+    under the record's lock. The copy is compared as bytes, never parsed, so
+    a damaged copy is replaced; one with a wrong owner or mode is refused.
+    Call it without holding ui-claim.lock."""
+    if read(paths) is None and _published_bytes(paths) is None:
+        return   # nothing to mirror; never create ui-state just to look
+    with _lock(paths):
+        doc = read(paths)
+        old = _published_bytes(paths)
+        if doc is None:
+            if old is not None:
+                unlink_nofollow(published_path(paths), missing_ok=True)
+            return
+        new = _encode(doc).encode()
+        if old != new:
+            atomic_write_bytes(published_path(paths), new, mode=0o644, owner=_owner(), refuse_link=True)
 
 
 def open_window(paths, *, now=None):
@@ -186,13 +201,16 @@ def expire(paths, *, now=None):
     if doc is not None and doc["state"] == OPEN and now >= parse_stamp(doc["deadline"]):
         with _lock(paths):
             doc = read(paths)
-            if doc["state"] == OPEN and now >= parse_stamp(doc["deadline"]):
+            if doc is not None and doc["state"] == OPEN and now >= parse_stamp(doc["deadline"]):
                 doc = {**doc, "state": OFF, "changed": _stamp(now), "pending": list(NOTICES)}
                 _write(paths, doc)
                 switched = True
-    if doc is not None and doc["pending"]:
-        _report_off(paths, doc)
-    publish(paths)
+    try:
+        if doc is not None and doc["pending"]:
+            _report_off(paths, doc)
+    finally:
+        # Deploy's copy follows the state change even when a report fails.
+        publish(paths)
     return switched
 
 
