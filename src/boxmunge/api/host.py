@@ -71,3 +71,17 @@ class LiveHost:
     def shield(self, *, detail: bool = False) -> dict[str, Any]:
         from boxmunge.traffic_shield.watcher import live_watcher
         return live_watcher(self._paths).shield(detail=detail)
+
+    def usage(self, window: str) -> dict[str, Any]:
+        from boxmunge.host_metrics.usage_feed import live_usage
+        return live_usage(self._paths).report(window)
+
+    def keep_usage(self) -> None:
+        from boxmunge.host_metrics.live import live_sampler
+        from boxmunge.host_metrics.usage_feed import keep_recording, live_usage
+        from boxmunge.traffic_shield.watcher import live_watcher
+        keep_recording(live_usage(self._paths), live_sampler(self._paths), live_watcher(self._paths))
+
+    def flush_usage(self) -> None:
+        from boxmunge.host_metrics.usage_feed import live_usage
+        live_usage(self._paths).flush()

@@ -20,6 +20,8 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp
 from boxmunge.host_metrics import live
 from boxmunge.host_metrics.sampler import Sampler
+from boxmunge.traffic_shield import watcher as traffic_watcher
+from boxmunge.traffic_shield.fixture import FixtureSources as FixtureTraffic
 from tests.api.fakes import StubHost
 from tests.api.test_sse import messages, open_stream
 from tests.api.unix_http import serving
@@ -120,9 +122,17 @@ def fast_metrics(monkeypatch):
             samplers[paths.root] = Sampler(live.FixtureSources(paths).read, interval=0.03, window=3.0)
         return samplers[paths.root]
     monkeypatch.setattr(live, "fixture_sampler", fast)
+    watchers = {}
+    def watcher(paths):   # dev apid keeps a usage recorder, so the traffic watcher too
+        if paths.root not in watchers:
+            watchers[paths.root] = traffic_watcher.Watcher(FixtureTraffic(paths))
+        return watchers[paths.root]
+    monkeypatch.setattr(traffic_watcher, "fixture_watcher", watcher)
     yield samplers
     for sampler in samplers.values():
         sampler.stop()
+    for w in watchers.values():
+        w.stop()
 
 
 def test_the_fleet_stream_sends_metrics_only_when_asked(fixture_paths, sock_path, fast_metrics):

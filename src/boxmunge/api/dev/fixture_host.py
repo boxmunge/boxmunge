@@ -33,6 +33,24 @@ class FixtureHost:
         from boxmunge.traffic_shield.watcher import fixture_watcher
         return fixture_watcher(self._paths).shield(detail=detail)
 
+    def usage(self, window: str) -> dict[str, Any]:
+        """The fixture box's own usage history. A dev apid is the fixture's
+        only process, so it is the recorder even before keep_usage."""
+        from boxmunge.host_metrics.usage_feed import fixture_usage
+        recorder = fixture_usage(self._paths)
+        recorder.start()
+        return recorder.report(window)
+
+    def keep_usage(self) -> None:
+        from boxmunge.host_metrics.live import fixture_sampler
+        from boxmunge.host_metrics.usage_feed import fixture_usage, keep_recording
+        from boxmunge.traffic_shield.watcher import fixture_watcher
+        keep_recording(fixture_usage(self._paths), fixture_sampler(self._paths), fixture_watcher(self._paths))
+
+    def flush_usage(self) -> None:
+        from boxmunge.host_metrics.usage_feed import fixture_usage
+        fixture_usage(self._paths).flush()
+
     def health_report(self) -> dict[str, Any]:
         return json.loads((self._dev / "health.json").read_text())
 

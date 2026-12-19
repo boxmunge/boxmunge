@@ -143,6 +143,9 @@ class BoxPaths:
         # Root's record of firewall drop counters, root:root 0600, for the
         # API worker's shield (firewall_drops.record); deploy cannot read it.
         self.firewall_drops = self.state / "firewall-drops.json"
+        # The API worker's per-project CPU and traffic history, root:root
+        # 0600 (host_metrics.usage_store).
+        self.usage_history = self.state / "usage-history.json"
         self.deploy_state = self.state / "deploy"
         # Decrypted snapshots during a restore: outside every project (no
         # container mounts it), on the snapshots' disk rather than a tmpfs.

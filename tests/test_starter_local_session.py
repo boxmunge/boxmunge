@@ -69,6 +69,17 @@ def test_traffic_and_shield_read_routes():
             route_api(path)
 
 
+def test_usage_read_route_needs_one_known_window():
+    import pytest
+    from plugins.routes import route_api
+    for window in ('24h', '7d', '30d'):
+        assert route_api(f'/api/usage?window={window}') == ('usage.get', {'window': window})
+    for path in ['/api/usage', '/api/usage?window=1h', '/api/usage?window=', '/api/usage?window=24h&window=7d',
+                 '/api/usage?window=24h&project=shop', '/api/usage?window=24H']:
+        with pytest.raises(ValueError):
+            route_api(path)
+
+
 def test_metrics_read_route_takes_numeric_cursors_only():
     from plugins.routes import route_api
     assert route_api('/api/metrics') == ('metrics.get', {})

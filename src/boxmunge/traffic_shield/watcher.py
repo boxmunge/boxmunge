@@ -8,7 +8,9 @@ once). Caddy keeps no history, so the thread lingers LINGER (24 h) after the
 last read to keep the 24 h window whole; then it stops and the next read
 starts afresh (`since` says when). An unexpected error (a bug, not a missing
 source) is logged, stops the thread and is raised to readers as SamplerFailed
-for RESTART_BACKOFF seconds, as for host_metrics.
+for RESTART_BACKOFF seconds, as for host_metrics. keep_running (the API
+worker, for the usage history) keeps it watching for the process's life,
+handing each step to a listener, and restarts it afresh after the backoff.
 """
 from __future__ import annotations
 
@@ -54,6 +56,8 @@ class Watcher:
         self._last_read = self._last_shield_read = float("-inf")
         self._failed_at: float | None = None
         self._failure: str | None = None
+        self._kept = False
+        self._listener: Callable[[float, dict[str, Any], dict[str, list[str]]], None] | None = None
         self.threads_started = 0
 
     def traffic(self) -> dict[str, Any]:
@@ -67,6 +71,15 @@ class Watcher:
             readings = self._shield
         return report.shield_detail(readings) if detail else report.shield(readings)
 
+    def keep_running(self, listener: Callable[[float, dict[str, Any], dict[str, list[str]]], None]) -> None:
+        """Watch for the process's life, read or not, handing *listener*
+        (seconds, per-host step, project -> hosts) every step taken while
+        the project map is known, on the watcher thread."""
+        with self._lock:
+            self._kept, self._listener = True, listener
+            if self._failed_at is None:
+                self._start_locked()
+
     def _demand(self, *, shield: bool = False) -> None:
         with self._lock:
             now = self._clock()
@@ -79,12 +92,18 @@ class Watcher:
                 if now - self._last_shield_read > SHIELD_LINGER:
                     self._wake.set()   # newly watched: read the shield now, not in a minute
                 self._last_shield_read = now
-            if self._thread is None and not self._stop.is_set():
-                self._history = TrafficHistory()
-                self._shield, self._shield_at = None, float("-inf")
-                self._thread = threading.Thread(target=self._run, name="traffic-watcher", daemon=True)
-                self.threads_started += 1
-                self._thread.start()
+            self._start_locked()
+
+    def _start_locked(self) -> None:
+        if self._thread is None and not self._stop.is_set():
+            self._fresh_locked()
+            self._thread = threading.Thread(target=self._run, name="traffic-watcher", daemon=True)
+            self.threads_started += 1
+            self._thread.start()
+
+    def _fresh_locked(self) -> None:
+        self._history = TrafficHistory()
+        self._shield, self._shield_at = None, float("-inf")
 
     def _run(self) -> None:
         while True:
@@ -94,16 +113,27 @@ class Watcher:
             except Exception as e:  # noqa: BLE001 - reported to the next reader, not swallowed
                 message = f"{type(e).__name__}: {e}"
                 with self._lock:
-                    self._failure, self._thread = message, None
+                    self._failure = message
                     self._failed_at = self._clock()
+                    kept = self._kept
+                    if not kept:
+                        self._thread = None
                 if self._on_failure is not None:
                     try:
                         self._on_failure(message)
                     except Exception:  # noqa: BLE001 - readers still get the failure itself
                         pass
+                if kept and not self._stop.wait(self._backoff):
+                    with self._lock:
+                        self._failed_at = self._failure = None
+                        self._fresh_locked()
+                    continue
+                if kept:
+                    with self._lock:
+                        self._thread = None
                 return
             with self._lock:
-                if self._clock() - self._last_read > self._linger:
+                if not self._kept and self._clock() - self._last_read > self._linger:
                     self._thread = None
                     return
             self._wake.wait(max(0.0, self.step - (self._clock() - started)))
@@ -127,8 +157,11 @@ class Watcher:
             mapped = self._projects
             known = None if isinstance(mapped, Missing) else {h for hosts in mapped.values() for h in hosts}
             folded = self._history.add(scrape, now, at, known=known)
+            step, listener = self._history.last_step, self._listener
             watched = now - self._last_shield_read <= SHIELD_LINGER
             due = watched and (self._shield is None or now - self._shield_at >= SHIELD_EVERY)
+        if listener is not None and step is not None and not isinstance(mapped, Missing):
+            listener(step[0], step[1], mapped)
         if self._warn is not None:
             for host in sorted(folded):
                 self._warn(f"traffic host {host}", "counted box-wide only: no project's manifest "
