@@ -86,7 +86,12 @@ html.bm body{margin:0;min-height:100vh;background-image:var(--bm-bg-image);backg
 .btn.sm{height:24px;padding:0 8px;font-size:var(--bm-size-2)}
 .ibtn{width:var(--bm-ctl-h);padding:0}
 .ibtn.sm{width:24px;padding:0}
-.btn[disabled],.btn[aria-disabled="true"]{opacity:.45;cursor:default}
+.btn[disabled],.btn[aria-disabled="true"]{opacity:.6;cursor:help;background:none;color:var(--bm-text-3);
+  outline:1px dashed color-mix(in srgb,var(--bm-text-3) 70%,transparent);outline-offset:-4px}
+.btn[aria-disabled="true"]:active{transform:none}
+.menu button[aria-disabled="true"]{opacity:.6;cursor:help}
+/* An unavailable passkey action: the passkey dot becomes a hollow ring. */
+.pk[aria-disabled="true"]::after,.pk[disabled]::after{background:none;box-shadow:inset 0 0 0 1px var(--bm-risk-passkey)}
 .btn[disabled]:active{transform:none}
 /* The passkey mark: a small dot in the passkey colour (text alternative in the tooltip and label). */
 .pk::after{content:"";position:absolute;top:4px;right:4px;width:5px;height:5px;border-radius:50%;background:var(--bm-risk-passkey)}
@@ -214,7 +219,10 @@ details.tech[open]>summary::before{content:"▾ ";}
   .strip .cell:nth-child(n+3){border-top:var(--bm-bw) solid var(--bm-surface-border)}
 }
 @media (max-width:640px){
-  .bm{--bm-ctl-h:40px}
+  .bm{--bm-ctl-h:44px}
+  .btn.sm,.ibtn.sm{min-height:44px;height:auto}
+  .ibtn.sm{width:44px}
+  .sec-h .meta a,.sec-h .meta button{min-height:44px;display:inline-flex;align-items:center}
   .wrap{padding:var(--bm-s4) 16px var(--bm-s7)}
   .top{padding:0 12px 0 16px}
   .top .crumbs{display:none}
@@ -279,6 +287,7 @@ details.tech[open]>summary::before{content:"▾ ";}
 .ic[data-i="prompt"]{-webkit-mask-image:url("icons/prompt.svg");mask-image:url("icons/prompt.svg")}
 .ic[data-i="quar"]{-webkit-mask-image:url("icons/quar.svg");mask-image:url("icons/quar.svg")}
 .ic[data-i="refresh"]{-webkit-mask-image:url("icons/refresh.svg");mask-image:url("icons/refresh.svg")}
+.ic[data-i="restore"]{-webkit-mask-image:url("icons/restore.svg");mask-image:url("icons/restore.svg")}
 .ic[data-i="resize"]{-webkit-mask-image:url("icons/resize.svg");mask-image:url("icons/resize.svg")}
 .ic[data-i="revert"]{-webkit-mask-image:url("icons/revert.svg");mask-image:url("icons/revert.svg")}
 .ic[data-i="shield"]{-webkit-mask-image:url("icons/shield.svg");mask-image:url("icons/shield.svg")}

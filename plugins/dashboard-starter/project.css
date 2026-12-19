@@ -47,13 +47,22 @@
 .appacts:empty{display:none}
 
 /* releases: refs copy on click */
-.bm .ref{border:0;background:none;padding:0;cursor:copy;color:var(--bm-text-2);text-align:left;font-family:var(--bm-font-mono);font-size:.95em}
+.bm .ref{border:0;background:none;padding:0;cursor:copy;color:inherit;text-align:left}
+.ref:hover{text-decoration:underline dotted;text-underline-offset:3px}
 .tbl td.nw{white-space:nowrap}
-.ref:hover{color:var(--bm-text)}
 
 /* the More menu's passkey mark */
 .menu .dot{width:6px;height:6px;margin-left:auto}
-.menu button[aria-disabled="true"]{opacity:.45;cursor:default}
+.menu button:has(.mi-why){height:auto;padding-block:5px;align-items:flex-start}
+.menu .mi-l{display:flex;flex-direction:column;min-width:0}
+.menu .mi-why{font-size:var(--bm-size-1);color:var(--bm-text-3)}
+
+/* the visible "view only" cue and Access links */
+.allow{font-size:var(--bm-size-2);color:var(--bm-accent);white-space:nowrap;padding:0 2px}
+.allow:hover{text-decoration:underline;text-underline-offset:3px}
+.alert .fix{display:inline-flex;align-items:center;gap:var(--bm-s3);flex-wrap:wrap}
+.phead .meta a.site{display:inline-flex;align-items:center;gap:5px;color:var(--bm-text-2);overflow-wrap:anywhere}
+.phead .meta a.site:hover{color:var(--bm-text);text-decoration:underline;text-underline-offset:3px}
 
 /* logs sheet body */
 .logbar{display:flex;align-items:center;gap:var(--bm-s2);margin-bottom:var(--bm-s3)}
@@ -67,14 +76,16 @@
   .pgrid{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:640px){
+  .tbl tr[data-row-act]{cursor:pointer}
+  .phead .acts .allow{flex-basis:100%;text-align:right}
   .phead .acts{margin-left:0;width:100%}
-  .phead .acts .bar{justify-content:space-between;width:100%;flex-wrap:nowrap}
+  .phead .acts .bar{justify-content:space-between;width:100%;flex-wrap:wrap}
   .stat+.stat{border-left:0}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .stats .stat:nth-child(even){border-left:var(--bm-bw) solid var(--bm-surface-border)}
   .stats .stat:nth-child(n+3){border-top:var(--bm-bw) solid var(--bm-surface-border)}
   .alert{grid-template-columns:auto minmax(0,1fr)}
-  .alert>.btn{grid-column:1/-1;justify-self:start}
+  .alert>.btn,.alert>.fix{grid-column:1/-1;justify-self:start}
 }
 @media (max-width:380px){
   .phead .acts .bar{flex-wrap:wrap;justify-content:flex-start}

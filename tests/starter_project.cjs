@@ -99,6 +99,13 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   assert.equal(rows[0].ready, true); assert.equal(rows[0].at, Date.UTC(2026, 11, 19, 0, 2, 37));
   assert.equal(rows[2].ref, 'shop-2026-12-15T220237'); assert.equal(rows[2].rollback, true);
   assert.equal(rows[3].rollback, false, 'only the previous release can be rolled back to');
+  const withNotes = project.releaseRows({deploy: {current_ref: 'r2', deployed_at: '2026-12-18T00:00:00Z', message: 'Gift cards\nmore', git_sha: 'abcdef0123456789',
+    history: [{ref: 'r1', deployed_at: '2026-12-17T00:00:00Z', change: 'Fix VAT', commit: '91d6f47aa'}]}});
+  assert.equal(withNotes[0].change, 'Gift cards'); assert.equal(withNotes[0].commit, 'abcdef0'); assert.equal(withNotes[1].change, 'Fix VAT'); assert.equal(withNotes[1].commit, '91d6f47');
+  assert.equal(rows[1].change, null); assert.equal(rows[1].commit, null);
+  assert.equal(project.siteHost({hostname: null}, {domains: ['https://shop.example.com/x']}), 'shop.example.com');
+  assert.equal(project.siteHost({hostname: 'not a host'}, {}), null); assert.equal(project.siteHost(null, undefined), null);
+  assert.equal(project.siteHost({domain: 'javascript:alert(1)'}), null);
   assert.deepEqual(project.releaseRows({deploy: {}, staging: {active: false, ref: null}}).length, 0);
   assert.deepEqual(project.releaseRows(null).length, 0);
   assert.ok(Number.isNaN(project.refTime('main')));
@@ -110,7 +117,7 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
     {name: 'b', kind: 'predeploy', taken_at: '2026-12-18T22:02:37Z', size: 2.5e8, status: 'unsigned'},
     {name: 'c', kind: 'weird_kind', taken_at: '2026-12-16T23:02:37Z', size: null, status: 'bad'}]});
   assert.deepEqual(plain(rows.map(r => r.name)), ['b', 'a', 'c']);
-  assert.equal(rows[0].kind, 'Before deploy'); assert.equal(rows[0].size, '250 MB'); assert.equal(rows[0].status.label, 'Unsigned');
+  assert.equal(rows[0].kind, 'Before deploy'); assert.equal(rows[0].size, '250 MB'); assert.equal(rows[0].status, null, 'unsigned shows nothing'); assert.equal(rows[0].unsigned, true); assert.equal(rows[0].restorable, false); assert.equal(rows[1].restorable, true); assert.equal(rows[2].restorable, false);
   assert.equal(rows[1].status.label, 'Verified'); assert.equal(rows[2].kind, 'Weird kind'); assert.equal(rows[2].size, null); assert.equal(rows[2].status.tone, 'danger');
   const failedAfter = [{project: 'shop', action: 'project.backup', state: 'failed', created_at: '2026-12-18T23:00:00Z', finished_at: '2026-12-18T23:01:00Z'}];
   assert.equal(project.backupHealth(rows, failedAfter, 'shop').failing, true);

@@ -52,14 +52,27 @@ assert.equal(S.offsiteParams({...base, backend: 's3', endpoint: ''}).region, 'r'
 assert.throws(() => S.offsiteParams({...base, backend: 's3', region: ' '}), /Region/);
 assert.throws(() => S.offsiteParams({...base, key: ''}), /Secret key/);
 
-// access chips: View from project.get, Act from manage on project changes or app actions; Fix unless manage
-const actions = [{name: 'project.get'}, {name: 'project.deploy'}, {name: 'app.action'}];
-const tiers = {shop: {'project.get': 'observe', 'app.action': 'operate'}, wiki: {'project.get': 'observe', 'project.deploy': 'manage'}, billing: {}};
+// access in words: the level this dashboard has, and only the consent levels it still lacks
+const actions = [{name: 'project.get'}, {name: 'project.deploy'}, {name: 'app.action'}, {name: 'app.catalog'}];
+const tiers = {shop: {'project.get': 'observe', 'app.catalog': 'observe', 'app.action': 'operate'}, wiki: {'project.get': 'observe', 'project.deploy': 'manage'},
+  blog: {'project.get': 'observe', 'app.catalog': 'observe'}, newapp: {'project.get': 'observe'}, billing: {}};
 const tierOf = (n, p) => tiers[p][n] || null;
 const can = (n, p) => { const t = tierOf(n, p); return !!t && (n === 'app.action' ? ['operate', 'manage'].includes(t) : n.startsWith('project.') && n !== 'project.get' ? t === 'manage' : true); };
-assert.deepEqual(plain(S.access(actions, tierOf, can, 'shop')), {view: true, act: true, manage: false, app: true, fix: true});
-assert.deepEqual(plain(S.access(actions, tierOf, can, 'wiki')), {view: true, act: true, manage: true, app: false, fix: false});
-assert.deepEqual(plain(S.access(actions, tierOf, can, 'billing')), {view: false, act: false, manage: false, app: false, fix: true});
+const acc = p => { const a = plain(S.access(actions, tierOf, can, p)); return [a.level, a.words, a.offer, a.levels.map(l => l.id).join(',')]; };
+assert.deepEqual(acc('wiki'), ['manage', 'Can view and act', null, '']);
+assert.deepEqual(acc('shop'), ['operate', 'Can view and run app actions', 'Allow actions', 'manage']);
+assert.deepEqual(acc('blog'), ['observe', 'Can view', 'Allow actions', 'operate,manage']);
+assert.deepEqual(acc('newapp'), ['status', 'Can view status', 'Allow viewing', 'observe,operate,manage']);
+assert.deepEqual(acc('billing'), ['none', 'No access', 'Allow viewing', 'observe,operate,manage']);
+assert.ok(S.access(actions, tierOf, can, 'shop').levels.every(l => l.label && l.help));
+assert.equal(S.pluginName('plugin:dashboard'), 'dashboard');
+assert.equal(S.pluginName('operator:ssh'), null);
+assert.equal(S.pluginName(undefined), null);
+assert.equal(S.grantLine('dashboard', 'operate'), 'plugins: {allow: {dashboard: operate}}');
+assert.equal(H.boxNameOf('dashboard.vps-01.example.com'), 'vps-01.example.com');
+assert.equal(H.boxNameOf('ops.example.com'), 'ops.example.com');
+assert.equal(H.boxNameOf('127.0.0.1'), '127.0.0.1');
+assert.equal(H.boxNameOf(''), '');
 
 // claim window
 assert.equal(S.claimLine({checks: [{name: 'dashboard-claim', status: 'ok'}]}), null);

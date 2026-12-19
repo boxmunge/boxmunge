@@ -796,7 +796,7 @@
         "elev-1": "none",
         "elev-2": "none",
         "elev-3": "none",
-        "bg-image": "repeating-linear-gradient(to bottom, #a8cfa31f 0 44px, #00000000 44px 88px), linear-gradient(var(--bm-bg-stop-1), var(--bm-bg-stop-2))",
+        "bg-image": "repeating-linear-gradient(to bottom, #00000000 0 2px, #1d3a240a 2px 3px), linear-gradient(var(--bm-bg-stop-1), var(--bm-bg-stop-2))",
         "glow-a": "0.0"
       }
     }

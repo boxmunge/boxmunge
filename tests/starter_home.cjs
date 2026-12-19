@@ -61,9 +61,46 @@ assert.equal(H.shield({checked_at: 'x', bans: {}, unavailable: [{source: 'bans',
 // Activity lines
 const failed = H.jobLine({action: 'project.backup', project: 'wiki', state: 'failed', error: {message: 'Backup command exited 1: pg_dump: connection refused'}, created_at: 'a'});
 assert.equal(failed.title, 'Backup of wiki failed'); assert.equal(failed.tone, 'danger'); assert.equal(failed.icon, 'fail');
-assert.match(failed.sub, /connection refused/);
+assert.equal(failed.sub, 'The database refused the connection'); assert.equal(failed.subTip, 'Check the database is running, then retry.');
 const ok = H.jobLine({action: 'project.deploy', project: 'shop', state: 'succeeded', result: {release: 'r1'}, finished_at: 'f', created_at: 'c'});
 assert.equal(ok.sub, ''); assert.equal(ok.at, 'f'); assert.equal(ok.tone, 'ok');
+
+// Failure classifier: one plain "what" and "next"; raw text only in raw
+const W = context.BM.words, fail = (m, a) => ({...W.failure(m, a)});
+for (const [msg, what] of [
+  ['FATAL: password authentication failed for user "app"', 'The database refused the login'],
+  ['curl: (7) Failed to connect: Connection refused', 'A service refused the connection'],
+  ['tar: write error: No space left on device', 'The disk is full'],
+  ['context deadline exceeded', 'It took too long and was stopped'],
+  ['dial tcp: lookup db on 127.0.0.11:53: no such host', 'A name could not be looked up'],
+  ['open /data/x: permission denied', 'The box was not allowed to touch a file'],
+  ['container exited with code 137 (OOMKilled)', 'It ran out of memory'],
+  ['Error response from daemon: pull access denied for foo', 'The image could not be fetched'],
+  ['container is unhealthy after 60 s', 'The app failed its health check'],
+]) assert.equal(fail(msg).what, what, msg);
+const unknown = fail('Backup command exited 1: weird', 'project.backup');
+assert.deepEqual([unknown.what, unknown.next, unknown.raw], ['Backup failed', 'Open Details for the full message.', 'Backup command exited 1: weird']);
+assert.equal(fail('', 'app.action').what, 'App action failed');
+assert.equal(fail(null, 'project.deploy').what, 'Deploy failed');
+assert.equal(fail('pg_dump: connection refused').short, 'Database refused');
+
+// Needs rows: cause + next step, relative time
+const now = Date.now(), iso = ms => new Date(now - ms).toISOString();
+const needs = W.needs({status: {projects: [{project: 'billing', status: 'quarantined', quarantine: {cve_id: 'CVE-1'}}, {project: 'wiki', status: 'failing', last_check: iso(60e3)}]},
+  jobs: {jobs: [{action: 'project.backup', project: 'wiki', state: 'failed', finished_at: iso(8 * 3600e3), error: {message: 'pg_dump: connection refused'}}]}, health: {checks: []}});
+assert.deepEqual(Array.from(needs, n => n.why), ['Known-exploited flaw · deploy a fixed release', 'Health check fails · see logs', 'Database refused · 8 h ago']);
+assert.match(needs[2].tip, /Check the database is running/); assert.doesNotMatch(JSON.stringify(needs), /pg_dump/);
+
+// Check details through the state glossary
+assert.equal(W.checkDetail('lifecycle', 'quarantined: billing (CVE-2026-32003); paused: blog'), 'billing offline; blog paused.');
+assert.doesNotMatch(W.checkDetail('project-containers', 'All 2 checked project(s) have running containers (2 blocked — see `lifecycle`)'), /blocked|lifecycle|`/);
+assert.doesNotMatch(H.checks({checks: [{name: 'lifecycle', status: 'warn', detail: 'quarantined: billing (CVE-1); paused: blog'}]}).tip, /quarantined|paused:/);
+
+// Stopped projects: dash and flat line unless containers still run
+assert.equal(H.usage('paused', 0).show, false); assert.equal(H.usage('quarantined', null).show, false);
+assert.equal(H.usage('ok', 0).show, false); assert.equal(H.usage('ok', 2).show, true); assert.equal(H.usage('ok', 2).tip, '');
+const pausedRunning = H.usage('paused', 1);
+assert.equal(pausedRunning.show, true); assert.equal(pausedRunning.tip, 'Paused, but 1 container is still running.');
 
 // Shared rate unit
 assert.deepEqual({...H.rateUnit(198905)}, {d: 1000, u: 'KB/s'});

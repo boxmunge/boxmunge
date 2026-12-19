@@ -29,7 +29,6 @@
   const CANCELLED = "Cancelled. Nothing ran.";
   const BLOCKED = "Your browser blocked the passkey window. Allow pop-ups for this page, then try again.";
   const BUSY = "Finish or cancel the open passkey step first.";
-  const UNDO = {"project.pause": "project.resume", "project.resume": "project.pause"};
 
   /* ================= plain functions (tests load these through BM.actions._pure) ================= */
 
@@ -137,44 +136,82 @@
     return steps.length ? (done + now) / steps.length : 0;
   }
 
-  /* ================= button state and the inline result line ================= */
+  /* ================= button state: busy, waiting, then the result on the button itself ================= */
   const {esc, ic} = BM.ui;
+  const DONE_MS = 3000, FAIL_MS = 10000, LONG_MS = 3000;
+  /** Remember the resting button once; its width is held so a result never shifts the group. */
+  function hold(button) {
+    if (button._bmRest) return;
+    button._bmRest = {html: button.innerHTML, tip: button.getAttribute("data-tip"), aria: button.getAttribute("aria-label"), disabled: button.disabled};
+    if (button.offsetWidth) button.style.minWidth = `${button.offsetWidth}px`;
+  }
+  function restore(button) {
+    const rest = button?._bmRest; if (!rest) return;
+    clearTimeout(button._bmFlash); button._bmFlash = 0;
+    if (button._bmOpen) { button.removeEventListener("click", button._bmOpen, true); button._bmOpen = null; }
+    button.innerHTML = rest.html; button.disabled = rest.disabled; button._bmRest = null; button.style.minWidth = "";
+    button.classList.remove("busy", "waiting", "res-ok", "res-fail"); button.removeAttribute("aria-busy");
+    for (const [k, v] of [["data-tip", rest.tip], ["aria-label", rest.aria]]) v == null ? button.removeAttribute(k) : button.setAttribute(k, v);
+    BM.ui.refreshTip?.(button);
+  }
   function setButton(button, mode, text) {
     if (!button) return;
-    if (!button._bmRest) button._bmRest = {html: button.innerHTML, tip: button.getAttribute("data-tip"), aria: button.getAttribute("aria-label"), disabled: button.disabled};
-    const rest = button._bmRest, icon = button.classList.contains("ibtn");
-    if (mode === "rest") {
-      button.innerHTML = rest.html; button.disabled = rest.disabled; button._bmRest = null;
-      button.classList.remove("busy", "waiting"); button.removeAttribute("aria-busy");
-      for (const [k, v] of [["data-tip", rest.tip], ["aria-label", rest.aria]]) v == null ? button.removeAttribute(k) : button.setAttribute(k, v);
-      return;
-    }
+    restore(button);
+    if (mode === "rest") return;
+    hold(button);
     button.classList.add("busy"); button.setAttribute("aria-busy", "true");
     if (mode === "wait") {
       button.classList.add("waiting"); button.disabled = false;
-      if (!icon) button.textContent = "Waiting for passkey…";
+      if (!button.classList.contains("ibtn")) button.textContent = "Waiting for passkey…";
       button.setAttribute("data-tip", "Approve in the passkey window. Click to cancel.");
       button.setAttribute("aria-label", "Waiting for passkey. Activate to cancel.");
     } else {
-      button.classList.remove("waiting"); button.disabled = true;
-      if (!icon) button.textContent = text; else button.setAttribute("aria-label", text);
-      button.setAttribute("data-tip", text);
+      // Keep the label (the spinner replaces the icon) so the group does not move; the words go in the tooltip.
+      button.disabled = true;
+      button.setAttribute("data-tip", text); button.setAttribute("aria-label", text);
     }
     BM.ui.refreshTip?.(button);
   }
-  function clearResult(button) { button?._bmResult?.remove(); if (button) button._bmResult = null; }
-  /** A one-line result right after the button: what happened, plus Details (job sheet or technical text) or Undo. */
-  function resultLine(button, tone, icon, text, {detail, job, undo} = {}) {
-    if (!button?.parentNode) return;
-    let el = button._bmResult;
-    if (!el || !el.isConnected) { el = document.createElement("span"); el.setAttribute("role", "status"); button.after(el); button._bmResult = el; }
-    el.className = `aresult c-${tone}`;
-    el.innerHTML = ic(icon, "sm") + `<span class="t">${esc(text)}</span>`
-      + (undo ? `<button class="btn sm ghost" type="button" data-undo${BM.ui.tip(undo.tip)}>Undo</button>` : "")
-      + (job ? `<a class="lnk" href="${esc(BM.router.href(BM.router.route.project, "job", job.id))}">Details</a>`
-        : detail ? `<details class="tech"><summary>Details</summary><span class="d">${esc(detail)}</span></details>` : "");
-    if (undo) el.querySelector("[data-undo]").addEventListener("click", () => run(undo.spec, button));
+  /** Success on the button: a tick and "Done" for 3 s, then the button comes back. */
+  function flashDone(button, text) {
+    if (!button?.isConnected) return;
+    restore(button); hold(button);
+    button.classList.add("res-ok");
+    button.innerHTML = button.classList.contains("ibtn") ? ic("check") : `${ic("check")}<span>${esc(text)}</span>`;
+    button.setAttribute("data-tip", text); button.setAttribute("aria-label", text);
+    button._bmFlash = setTimeout(() => restore(button), DONE_MS);
   }
+  /** Failure on the button: "Failed · Details". A click opens the job sheet (or the error) instead of running again. */
+  function flashFail(button, fail, job) {
+    if (!button?.isConnected) return;
+    restore(button); hold(button);
+    button.classList.add("res-fail");
+    button.innerHTML = button.classList.contains("ibtn") ? ic("fail") : `${ic("fail")}<span>Failed</span><span class="dl">Details</span>`;
+    const words = [fail.what, fail.next].filter(Boolean).join(" ");
+    button.setAttribute("data-tip", words); button.setAttribute("aria-label", `Failed. ${words} Activate for details.`);
+    button._bmOpen = ev => { ev.stopImmediatePropagation(); ev.preventDefault(); restore(button); details(fail, job); };
+    button.addEventListener("click", button._bmOpen, true);
+    button._bmFlash = setTimeout(() => restore(button), FAIL_MS);
+  }
+  function details(fail, job) {
+    if (job) { BM.router.go(BM.router.route.project, "job", job.id); return; }
+    BM.sheets.show({title: "Failed", body: `<div class="result c-danger">${ic("fail")}<span><b>${esc(fail.what)}</b><span class="sub">${esc(fail.next || "")}</span></span></div>`
+      + (fail.raw ? `<details class="tech"><summary>Details</summary><p class="d">${esc(fail.raw)}</p></details>` : "")});
+  }
+  /** Failure words: strings.js's classifier when present, else the plain sentence and a generic next step. */
+  const NEXT = {
+    worker_lost: "Check what it changed before you start it again.",
+    expired: "It never started. Start it again if you still need it.",
+    stale_approval: "The project changed after you approved. Start it again.",
+  };
+  function failure(message, action, code) {
+    const raw = String(message || "");
+    const f = BM.words.failure?.(raw, action);
+    if (f) return {what: f.what, next: NEXT[code] || f.next, raw: f.raw ?? raw};
+    return {what: BM.words.say(raw, "It failed."), next: NEXT[code] || "Check the project, then try again.", raw};
+  }
+  /** Notices for things that ran nothing (blocked, busy, cancelled, timed out): one line, no layout change. */
+  const notice = text => BM.ui.toast(text, "warn", "warn");
 
   /* ================= approvals ================= */
   let pending = null;          // {spec, button, popup, resolve, startedAt, id, timer}
@@ -186,18 +223,19 @@
     check(spec);
     if (pending) {
       if (button && pending.button === button) { cancel(); return Promise.resolve({ok: false, reason: "cancelled", message: CANCELLED}); }
-      resultLine(button, "warn", "warn", BUSY);
+      notice(BUSY);
       return Promise.resolve({ok: false, reason: "busy", message: BUSY});
     }
     if (button?.getAttribute("aria-busy") === "true") return Promise.resolve({ok: false, reason: "busy", message: "Already running."});
-    clearResult(button);
+    restore(button);
     if (!spec.passkey) { setButton(button, "busy", runText(spec)); return execute(spec, null, button, null); }
     // Open the window now, inside the click; it learns its address once the approval exists.
     const popup = window.open("about:blank", "_blank", "popup,width=560,height=720");
-    if (!popup) { resultLine(button, "warn", "warn", BLOCKED); return Promise.resolve({ok: false, reason: "blocked", message: BLOCKED}); }
+    if (!popup) { notice(BLOCKED); return Promise.resolve({ok: false, reason: "blocked", message: BLOCKED}); }
     return new Promise(resolve => {
-      pending = {spec, button, popup, resolve, startedAt: Date.now(), id: null, timer: 0};
-      setButton(button, "wait"); emitPending(); requestApproval(pending);
+      const p = pending = {spec, button, popup, resolve, startedAt: Date.now(), id: null, timer: 0};
+      setButton(button, "wait"); emitPending(); requestApproval(p);
+      setTimeout(() => { if (pending === p) emitPending(); }, LONG_MS + 100);   // now long enough for the jobline
     });
   }
   async function requestApproval(p) {
@@ -214,20 +252,21 @@
       if (pending !== p) return;
       try { p.popup.close(); } catch { /* already gone */ }
       const t = errorText(e);
-      end(p, "danger", "fail", {ok: false, reason: "failed", message: t.text}, t.detail);
+      end(p, {ok: false, reason: "failed", message: t.text}, failure(e?.message, p.spec.action, e?.code));
     }
   }
-  function end(p, tone, icon, outcome, detail) {
+  function end(p, outcome, fail) {
     clearTimeout(p.timer); pending = null;
     handoff = {startedAt: p.startedAt, jobId: null, done: true, message: outcome.message};
-    setButton(p.button, "rest"); resultLine(p.button, tone, icon, outcome.message, {detail});
+    setButton(p.button, "rest");
+    if (fail) flashFail(p.button, fail, null); else notice(outcome.message);
     emitPending(); p.resolve(outcome);
   }
   function settleApproval(p, state) {
     if (pending !== p || !p.id) return;
     const step = approvalStep(p.id, state);
     if (step.next === "wait") return;
-    if (step.next === "end") { end(p, "warn", "warn", {ok: false, reason: "denied", message: step.message}); return; }
+    if (step.next === "end") { end(p, {ok: false, reason: "denied", message: step.message}); return; }
     const h = handoff = {startedAt: p.startedAt, jobId: null, done: false, message: ""};
     clearTimeout(p.timer); pending = null; emitPending();
     setButton(p.button, "busy", runText(p.spec));
@@ -257,7 +296,7 @@
     if (!pending) return false;
     const p = pending;
     try { p.popup.close(); } catch { /* severed by COOP */ }
-    end(p, "stale", "x", {ok: false, reason: "cancelled", message: CANCELLED});
+    end(p, {ok: false, reason: "cancelled", message: CANCELLED});
     return true;
   }
   BM.on("approval", state => { if (pending) settleApproval(pending, state); });
@@ -277,11 +316,11 @@
     try { data = await BM.http.post(path, body); }
     catch (e) {
       const t = errorText(e);
-      setButton(button, "rest"); resultLine(button, "danger", "fail", t.text, {detail: t.detail});
+      flashFail(button, failure(e?.message, spec.action, e?.code), null);
       return {ok: false, reason: "failed", message: t.text};
     }
     if (spec.inline || !isJob(data)) {
-      setButton(button, "rest"); resultLine(button, "ok", "check", doneText(spec));
+      flashDone(button, doneText(spec));
       invalidate(spec); return {ok: true, data, job: null};
     }
     return new Promise(resolve => {
@@ -290,7 +329,8 @@
       jobs.set(data.id, entry);
       if (handoff && waitedFrom && handoff.startedAt === waitedFrom) handoff.jobId = data.id;
       BM.emit("job", {job: data, entry});
-      if (finished(data)) settle(entry); else { poll.schedule(); tick(); }
+      if (finished(data)) settle(entry);
+      else { poll.schedule(); tick(); setTimeout(() => { if (!entry.endedAt) BM.emit("job", {job: entry.job, entry}); }, LONG_MS + 100); }
     });
   }
   const running = () => [...jobs.values()].filter(e => !e.endedAt && !e.lost);
@@ -326,15 +366,13 @@
   function settle(entry) {
     const job = entry.job, ok = job.state === "succeeded", spec = entry.spec;
     entry.endedAt = Date.now();
-    const message = ok ? doneText(spec) : BM.words.say(job.error?.message, "It failed. Open the details.");
-    const opposite = ok && UNDO[spec.action];
-    const undo = opposite && {spec: {action: opposite, project: spec.project, label: verb({action: opposite}).label,
-      passkey: verb({action: opposite}).passkey}, tip: verb({action: opposite}).help};
-    setButton(entry.button, "rest");
-    resultLine(entry.button, ok ? "ok" : "danger", ok ? "check" : "fail", message, {job, undo});
+    const fail = !ok && failure(job.error?.message, job.action, job.error?.code);
+    const message = ok ? doneText(spec) : fail.what;
+    if (ok) flashDone(entry.button, message); else flashFail(entry.button, fail, job);
     invalidate(spec);
+    // One report: no toast while the project (or this job) is on screen; the button and Activity say it.
     const r = BM.router.route;
-    if (!(r.overlay === "job" && r.arg === job.id)) BM.ui.toast(BM.words.jobTitle(job), ok ? "check" : "fail", ok ? "" : "danger");
+    if (!(r.overlay === "job" && r.arg === job.id) && r.project !== job.project) BM.ui.toast(BM.words.jobTitle(job), ok ? "check" : "fail", ok ? "" : "danger");
     BM.emit("job", {job, entry});
     entry.resolve(ok ? {ok: true, job, data: job.result ?? null} : {ok: false, reason: "failed", message, job});
   }
@@ -371,6 +409,7 @@
   function jobline(project) {
     const l = latest(project); if (!l) return "";
     const p = BM.router.route.project;
+    if (!long(l.pending || l.entry)) return "";
     if (l.pending) {
       const s = l.pending.spec;
       return `<div class="jobline c-passkey" role="status"><span class="spin jl-mk"></span><span class="grow"><b>${esc(BM.words.jobTitle(draftJob(s)))}</b> <span class="t3">Waiting for passkey</span></span>`
@@ -378,17 +417,19 @@
     }
     const e = l.entry, job = e.job, done = finished(job);
     const now = e.steps.find(s => s.status === "now");
-    const sub = e.lost ? e.lost : done ? (job.state === "succeeded" ? doneText(e.spec) : BM.words.say(job.error?.message, "Failed")) : now?.label || "";
+    const sub = e.lost ? e.lost : done ? (job.state === "succeeded" ? doneText(e.spec) : failure(job.error?.message, job.action, job.error?.code).what) : now?.label || "";
     const mark = done ? ic(job.state === "succeeded" ? "check" : "fail", "jl-mk") : `<span class="spin jl-mk"></span>`;
     return `<div class="jobline c-${done ? BM.words.JOB_TONE[job.state] : "accent"}" role="status">${mark}<span class="grow"><b>${esc(BM.words.jobTitle(job))}</b> <span class="t3">${esc(sub)}</span></span>`
       + `${elapsed(e.startedAt, e.endedAt)}<a class="btn sm ghost" href="${esc(BM.router.href(p, "job", job.id))}">Details</a></div>`;
   }
   if (typeof document !== "undefined") document.addEventListener("click", ev => { if (ev.target.closest?.("[data-bm-cancel]")) cancel(); });
 
+  /** Only jobs (and passkey waits) running longer than ~3 s earn a jobline or the top pill. */
+  const long = x => !!x && ((x.endedAt || Date.now()) - x.startedAt) > LONG_MS;
   const busy = project => (pending?.spec.project === project) || running().some(e => e.job.project === project);
 
   BM.actions = {
-    run, cancel, jobs, jobline, plan, progress, busy, latest, elapsed, fieldsFromSchema, draftJob,
+    run, cancel, jobs, jobline, plan, progress, busy, latest, elapsed, fieldsFromSchema, draftJob, failure, long,
     get handoff() { return handoff; },
     get pending() { return pending && {spec: pending.spec, startedAt: pending.startedAt}; },
     _pure: {approveUrl, approvalStep, catchUp, appArguments, approvalParams, request, check, finished, errorText, plan, progress},

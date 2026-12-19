@@ -7,7 +7,6 @@
   const {esc, ic, tip, when} = BM.ui;
   const BUILTIN = [["graphite", "Graphite"], ["fathom", "Fathom"], ["sodium", "Sodium"], ["phosphor", "Phosphor"]];
   const THEME_ID = /^[a-z][a-z0-9-]{1,31}$/;
-  const FIX_LINE = "plugins: {allow: {dashboard: manage}}";
   const READS = new Set(["project.get", "project.logs", "project.health"]);
 
   /* ---------- browser preferences (this browser only) ---------- */
@@ -43,13 +42,27 @@
     if (!a?.configured) return {text: "Off", tone: "warn", tip: "Nobody is told when something breaks."};
     return {text: `Pushover · ${a.user_key || "set"}`, tone: "ok", tip: "Alerts go to this Pushover user."};
   }
-  /** View/Act for a project from the catalog: tier(name, project) and can(name, project) as in BM.store. */
+  /* Project consent levels (the plugin API guide, "Project consent"), lowest first, and what each adds. */
+  const LEVELS = [["observe", "View app data", "See the app's own data and counts."],
+    ["operate", "Run app actions", "Also run the app's declared actions. No deploys."],
+    ["manage", "Deploy, back up, pause", "Also deploy, roll back, back up, pause and restore."]];
+  const WORDS = {manage: ["Can view and act", "ok", "Sees everything and can act. Changes ask for your passkey."],
+    operate: ["Can view and run app actions", "ok", "Cannot deploy, back up or pause this project."],
+    observe: ["Can view", "stale", "Sees status and app data. Cannot act."],
+    status: ["Can view status", "stale", "Sees status and charts, not app data. Cannot act."],
+    none: ["No access", "warn", "This dashboard cannot see this project."]};
+  /** What this dashboard may do on a project, in words, and the consent levels it could still be given. */
   function access(actions, tierOf, can, project) {
-    const view = !!tierOf("project.get", project);
-    const manage = actions.some(a => a.name.startsWith("project.") && !READS.has(a.name) && can(a.name, project));
-    const app = can("app.action", project);
-    return {view, act: manage || app, manage, app, fix: !manage};
+    const level = actions.some(a => a.name.startsWith("project.") && !READS.has(a.name) && can(a.name, project)) ? "manage"
+      : can("app.action", project) ? "operate" : tierOf("app.catalog", project) ? "observe" : tierOf("project.get", project) ? "status" : "none";
+    const rank = {none: -1, status: -1, observe: 0, operate: 1, manage: 2}[level];
+    const [words, tone, hint] = WORDS[level];
+    return {level, words, tone, tip: hint, offer: rank < 0 ? "Allow viewing" : rank < 2 ? "Allow actions" : null,
+      levels: LEVELS.slice(rank + 1).map(([id, label, help]) => ({id, label, help}))};
   }
+  /** The registered plugin name from the catalog principal ("plugin:<name>"), or null. */
+  const pluginName = principal => /^plugin:([a-z0-9][a-z0-9_-]{0,62})$/.exec(String(principal || ""))?.[1] || null;
+  const grantLine = (plugin, level) => `plugins: {allow: {${plugin}: ${level}}}`;
   /** "Switches off at …" from the dashboard-claim check, or null when it is not counting down. */
   function claimLine(health) {
     const c = (health?.checks || []).find(x => x.name === "dashboard-claim");
@@ -115,13 +128,15 @@
     if (look.status === "rejected") throw look.reason;
   }
   mq?.addEventListener?.("change", applyMode);
+  async function revertLook() { box = saved; applyMode(); await setTheme(box.theme); BM.emit("theme"); }
   async function saveAppearance() {
     if (box.theme === saved.theme && box.mode === saved.mode) return;
+    if (!canSave()) { await revertLook(); return; }          // the modal said "Preview only"
     const next = {...box};
     try { await BM.http.post("/api/appearance", next); saved = next; BM.ui.toast("Appearance saved"); }
     catch (e) {
-      BM.ui.toast(`Appearance not saved. ${BM.words.say(e.message, "")}`, "warn", "warn");
-      box = saved; applyMode(); await setTheme(box.theme); BM.emit("theme");   // show what everyone sees
+      BM.ui.toast(e.refused ? "Only the box's main dashboard can change the look for everyone." : `Appearance not saved. ${BM.words.say(e.message, "")}`, "warn", "warn");
+      await revertLook();   // show what everyone sees
     }
   }
 
@@ -135,6 +150,8 @@
     return boxLoading;
   }
   BM.on("grants-changed", () => { boxError = null; });
+  /** A refused settings read means this is not the box's main (UI-role) dashboard: it cannot save box-wide settings. */
+  const canSave = () => !boxError?.refused;
   async function write(action, endpoint, params, label, button) {
     if (typeof BM.actions?.run !== "function") throw new Error("Actions are not loaded. Reload the page.");
     // run() never rejects; a refusal or cancel shows as its result line next to the button.
@@ -156,12 +173,12 @@
     const swatches = themes.map(t => `<button class="sw" type="button" aria-pressed="${box.theme === t.id}" data-theme-pick="${esc(t.id)}"${t.error ? " disabled" : ""}${tip(t.error ? "This theme has a problem and cannot load." : "")}>
       <span class="bm swi" data-theme="${esc(t.id)}" data-mode="${m}"><span class="pv"><i></i><i></i><svg viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path d="M0 16 L12 13 L24 15 L36 8 L48 11 L60 6 L72 9 L84 4 L100 7"/></svg></span><span class="nm">${esc(t.name)}</span></span></button>`).join("");
     return `<div class="swatches">${swatches}</div>` +
-      line("Mode", seg("mode", [["light", "", "sun", "Light"], ["dark", "", "moon", "Dark"], ["auto", "", "auto", "Match device"]], box.mode) + `<span class="t3 note">Applies to everyone</span>`, "Theme and mode are saved for everyone who opens this dashboard.") +
-      line("This browser", seg("browser", [["box", "Box", "", "Use the box mode"], ["light", "", "sun", "Always light here"], ["dark", "", "moon", "Always dark here"]], p.mode), "Overrides the mode in this browser only.") +
+      line("Mode", seg("mode", [["light", "", "sun", "Light"], ["dark", "", "moon", "Dark"], ["auto", "", "auto", "Match device"]], box.mode) + `<span class="t3 note"${tip(canSave() ? "" : "Only the box's main dashboard saves the look for everyone. This preview ends when Settings closes.")}>${canSave() ? "Applies to everyone" : "Preview only"}</span>`, "Theme and mode are saved for everyone who opens this dashboard.") +
+      line("This browser", seg("browser", [["box", "Box default", "", "Use the mode set for everyone"], ["light", "", "sun", "Always light here"], ["dark", "", "moon", "Always dark here"]], p.mode), "Overrides the mode in this browser only.") +
       line("Transparency", `<input type="checkbox" class="toggle" data-pref="glass" aria-label="Transparency"${p.glass ? " checked" : ""}>`, "Frosted panels. Off is faster on older phones. This browser only.");
   }
   function projectsMarkup() {
-    return line("System", `<input type="checkbox" class="toggle" data-pref="system" aria-label="Show system and plugin projects"${prefs().system ? " checked" : ""}>`, "Show boxmunge's own services and plugins in the project list. This browser only.");
+    return line("System projects", `<input type="checkbox" class="toggle" data-pref="system" aria-label="Show system and plugin projects"${prefs().system ? " checked" : ""}>`, "Show boxmunge's own services and plugins in the project list. This browser only.");
   }
   function backupsMarkup() {
     if (editing === "offsite") return offsiteForm();
@@ -180,8 +197,9 @@
   }
   function unavailable() {
     const refused = boxError?.refused;
-    return `<div class="line"><span class="st c-stale"${tip(refused ? "This dashboard is not allowed to read box settings." : BM.words.say(boxError?.message))}>${refused ? "Off-site backups and alerts are not available here" : "Could not read"}</span>` +
-      (refused ? "" : `<span class="grow"></span><button class="btn sm ghost" type="button" data-reload-box>${ic("refresh", "sm")}Retry</button>`) + "</div>";
+    if (refused) return "";   // the rows hide: only the box's main dashboard manages these
+    return `<div class="line"><span class="st c-warn">${esc(BM.words.say(boxError?.message, "Could not read these settings."))}</span>` +
+      `<span class="grow"></span><button class="btn sm ghost" type="button" data-reload-box>${ic("refresh", "sm")}Retry</button></div>`;
   }
   const field = (name, label, value = "", attrs = "") => `<label class="field"><span>${esc(label)}</span><input class="input" name="${name}" value="${esc(value)}" autocomplete="off" spellcheck="false" ${attrs}></label>`;
   // Secrets are write-only: the form never shows, keeps or re-fills one.
@@ -204,26 +222,31 @@
   let form = {};
   function claimMarkup() { const c = claimLine(BM.store.snap.health); return c ? `<div class="line"><span class="st c-warn">${esc(c)}</span></div>` : ""; }
   function screensMarkup() {
-    return `<div class="line"><span class="t2 grow">Show status on a TV or tablet.</span><a class="btn sm" href="${esc(BM.router.href(BM.router.route.project, "screens"))}">${ic("tiles", "sm")}Screens</a></div><div id="s-screens-mount"></div>`;
+    // The screens list renders its count and New in one header; without it, say what the row is for.
+    return typeof BM.screens?.mount === "function" ? `<div id="s-screens-mount"></div>` : `<span class="t2">Show status on a TV or tablet.</span>`;
   }
   function layoutMarkup() {
     return `<div class="line"><a class="btn sm" href="${esc(BM.router.href(BM.router.route.project, "customise"))}"${tip("Rearrange and resize panels. Desktop only.")}>${ic("edit", "sm")}Customise</a>` +
       (typeof BM.customise?.reset === "function" ? `<button class="btn sm ghost" type="button" data-reset-layout${tip("Back to the default layout")}>Reset</button>` : "") + "</div>";
   }
-  const open = new Set();   // projects whose Fix line is showing
+  const open = new Set();   // projects whose Allow lines are showing
+  function grantReveal(project, a, plugin) {
+    if (!plugin) return `<div class="fix"><span class="st c-warn">This dashboard's plugin name is unknown. Reload the page.</span></div>`;
+    return `<div class="fix"><p class="t2">Add one line to <b>${esc(project)}</b>'s <span class="mono"${tip("The project manifest in its repository or bundle: manifest.yml unless you registered another path. Merge into an existing plugins block.")}>manifest.yml</span>, then deploy ${esc(project)}.</p>` +
+      a.levels.map(l => `<div class="lvl"><span class="lvl-h"><b>${esc(l.label)}</b><span class="t3">${esc(l.help)}</span></span>` +
+        `<div class="cmd"><code>${esc(grantLine(plugin, l.id))}</code><button class="btn ghost ibtn sm" type="button" data-copy="${esc(grantLine(plugin, l.id))}" aria-label="Copy"${tip("Copy")}>${ic("copy", "sm")}</button></div></div>`).join("") +
+      `<p class="t3">After the deploy, use Refresh access below.</p></div>`;
+  }
   function accessMarkup() {
     const cat = BM.store.catalog;
     if (!cat) return `<span class="skel" aria-hidden="true"></span>`;
-    const rows = BM.store.projects(prefs().system);
+    const rows = BM.store.projects(prefs().system), plugin = pluginName(cat.principal);
     if (!rows.length) return `<span class="t3">No projects yet.</span>`;
     return rows.map(r => {
-      const a = access(cat.actions || [], BM.store.tier, BM.store.can, r.project);
-      const chips = !a.view && !a.act ? `<span class="chip c-warn"${tip("This dashboard cannot see this project.")}>No access</span>`
-        : (a.view ? `<span class="chip"${tip("See status, charts and app data.")}>${ic("info")}View</span>` : "") +
-          (a.act ? `<span class="chip"${tip(a.manage ? "Deploy, back up, pause and run app actions. Changes ask for your passkey." : "Runs app actions only.")}>${ic("bolt")}${a.manage ? "Act" : "App"}</span>` : "");
-      const fix = a.fix ? `<button class="btn sm" type="button" data-fix="${esc(r.project)}" aria-expanded="${open.has(r.project)}"${tip("Show the line that lets this dashboard act on " + r.project)}>Fix</button>` : "<span></span>";
-      return `<div class="grant"><span class="nm">${esc(r.project)}</span><span class="chips">${chips}</span>${fix}</div>` +
-        (a.fix && open.has(r.project) ? `<div class="cmd"><code${tip(`Add to ${r.project}'s manifest, deploy, then refresh access below.`)}>${esc(FIX_LINE)}</code><button class="btn ghost ibtn sm" type="button" data-copy aria-label="Copy"${tip("Copy")}>${ic("copy", "sm")}</button></div>` : "");
+      const a = access(cat.actions || [], BM.store.tier, BM.store.can, r.project), shown = !!a.offer && open.has(r.project);
+      const offer = a.offer ? `<button class="btn sm ghost" type="button" data-allow="${esc(r.project)}" aria-expanded="${shown}">${esc(a.offer)}${ic(shown ? "chev" : "chevr", "sm")}</button>` : "<span></span>";
+      return `<div class="grant" data-grant="${esc(r.project)}"><span class="nm">${esc(r.project)}</span><span class="st c-${a.tone}"${tip(a.tip)}>${esc(a.words)}</span>${offer}</div>` +
+        (shown ? grantReveal(r.project, a, plugin) : "");
     }).join("");
   }
   function accountMarkup() {
@@ -238,7 +261,7 @@
   /* ---------- the modal ---------- */
   let modal = null, shown = false;
   const PARTS = {look: lookMarkup, projects: projectsMarkup, backups: backupsMarkup, alerts: alertsMarkup, claim: claimMarkup, layout: layoutMarkup, access: accessMarkup, account: accountMarkup};
-  const GROUPS = {box: ["backups", "alerts"], all: Object.keys(PARTS)};
+  const GROUPS = {box: ["backups", "alerts", "look"], all: Object.keys(PARTS)};   // look: "Preview only" follows the settings read
   function paint(which = "all") {
     if (!shown) return;
     for (const id of GROUPS[which] || [which]) {
@@ -247,25 +270,40 @@
       BM.ui.patch(host, PARTS[id]());
     }
     modal.querySelector("#s-claim").hidden = !claimLine(BM.store.snap.health);
-    modal.querySelector("#s-alerts").hidden = !!boxError?.refused;   // one "not available" line is enough
+    modal.querySelector("#s-backups").hidden = modal.querySelector("#s-alerts").hidden = !!boxError?.refused;
   }
   function render() {
-    modal.innerHTML = `<div class="mh"><h2 id="settings-h">Settings</h2><button class="btn ghost ibtn" type="button" data-close aria-label="Close"${tip("Close")}>${ic("x")}</button></div>
-      <div class="mb">${row("look", "Appearance", "")}${row("projects", "Projects", "")}${row("backups", "Off-site", "")}${row("alerts", "Alerts", "")}${row("claim", "Dashboard", "")}${row("screens", "Screens", screensMarkup())}${row("layout", "Layout", "")}${row("access", "Access", "")}${row("account", "Account", "")}</div>`;
+    const name = BM.shell?.boxName?.() || "";
+    modal.innerHTML = `<div class="mh"><h2 id="settings-h">Settings${name ? `<small class="host">${esc(name)}</small>` : ""}</h2><button class="btn ghost ibtn" type="button" data-close aria-label="Close"${tip("Close")}>${ic("x")}</button></div>
+      <div class="mb">${row("look", "Appearance", "")}${row("projects", "Projects", "")}${row("backups", "Off-site", "")}${row("alerts", "Alerts", "")}${row("claim", "Dashboard", "")}${row("screens", "Screens", screensMarkup())}${row("layout", "Layout", "")}${row("access", "Access", "")}</div>
+      <div class="mf" id="s-account"><div class="stack"></div></div>`;
     paint();
     const mount = modal.querySelector("#s-screens-mount");
     if (typeof BM.screens?.mount === "function") BM.screens.mount(mount);
   }
-  function openModal(which = "settings") {
+  /** which: settings|screens; arg "access" with a project opens at that project's Access row, its Allow lines showing. */
+  let pendingFocus = null;
+  function openModal(which = "settings", arg = null, project = null) {
+    const focusRow = arg === "access" && project;
+    if (focusRow) open.add(project);
     if (!shown) {
       shown = true; modal.hidden = false; render(); loadBox(); BM.store.loadSession();
       modal.querySelector("[data-close]").focus({preventScroll: true, focusVisible: false});
-    }
+    } else if (focusRow) paint("access");
     if (which === "screens") modal.querySelector("#s-screens").scrollIntoView({block: "start"});
+    if (focusRow) { pendingFocus = project; focusGrant(); }
+  }
+  /** Scroll to and flash the project's Access row; waits for the catalog when it has not arrived yet. */
+  function focusGrant() {
+    const el = pendingFocus && modal.querySelector(`[data-grant="${CSS.escape(pendingFocus)}"]`);
+    if (!el) return;
+    pendingFocus = null;
+    el.scrollIntoView({block: "center"});
+    el.classList.remove("hl"); void el.offsetWidth; el.classList.add("hl");
   }
   function close() {
     if (!shown) return;
-    shown = false; modal.hidden = true; editing = null; form = {}; open.clear();
+    shown = false; modal.hidden = true; editing = null; form = {}; open.clear(); pendingFocus = null;
     modal.innerHTML = ""; modal._bmHtml = null;
     saveAppearance();
   }
@@ -297,8 +335,8 @@
     if (d.set === "mode") { box = {...box, mode: d.val}; applyMode(); paint("look"); return; }
     if (d.set === "browser") { store("mode", d.val); applyMode(); paint("look"); return; }
     if (d.set === "backend") { form.backend = d.val; captureAndRepaint(); return; }
-    if (d.fix) { open.has(d.fix) ? open.delete(d.fix) : open.add(d.fix); paint("access"); return; }
-    if ("copy" in d) { BM.ui.copy(FIX_LINE); return; }
+    if (d.allow) { open.has(d.allow) ? open.delete(d.allow) : open.add(d.allow); paint("access"); return; }
+    if (d.copy) { BM.ui.copy(d.copy); return; }
     if (d.edit) { editing = d.edit; form = {}; paint("box"); modal.querySelector(`[data-form=${d.edit}] input:not([type=checkbox])`)?.focus(); return; }
     if ("cancel" in d) { editing = null; form = {}; paint("box"); return; }
     if ("reloadBox" in d) { boxError = null; loadBox(); return; }
@@ -349,12 +387,12 @@
     modal.addEventListener("click", onClick);
     modal.addEventListener("change", onChange);
     modal.addEventListener("submit", onSubmit);
-    BM.on("catalog", () => paint("access"));
+    BM.on("catalog", () => { paint("access"); if (shown) focusGrant(); });
     BM.on("session", () => paint("account"));
-    BM.on("snapshot", () => { paint("claim"); paint("access"); });
+    BM.on("snapshot", () => { paint("claim"); paint("access"); if (shown) focusGrant(); });
     BM.on("theme", () => { if (shown) paint("look"); });
   }
 
   BM.settings = {init, open: openModal, close, applyAppearance, prefs,
-    logic: {resolveMode, themeList, offsiteLine, alertsLine, access, claimLine, offsiteParams}};
+    logic: {resolveMode, themeList, offsiteLine, alertsLine, access, pluginName, grantLine, claimLine, offsiteParams}};
 })();

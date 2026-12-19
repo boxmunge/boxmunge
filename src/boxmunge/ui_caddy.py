@@ -27,7 +27,7 @@ GATE_ASSET_PATHS = (
     "/icon-grip.svg /icon-heading.svg /icon-held.svg /icon-info.svg /icon-key.svg "
     "/icon-laptop.svg /icon-list.svg /icon-lock.svg /icon-moon.svg /icon-more.svg "
     "/icon-ok.svg /icon-pause.svg /icon-phone.svg /icon-plus.svg /icon-prompt.svg "
-    "/icon-quar.svg /icon-refresh.svg /icon-resize.svg /icon-revert.svg /icon-shield.svg "
+    "/icon-quar.svg /icon-refresh.svg /icon-resize.svg /icon-restore.svg /icon-revert.svg /icon-shield.svg "
     "/icon-signout.svg /icon-sliders.svg /icon-sort.svg /icon-stale.svg /icon-stat.svg "
     "/icon-sun.svg /icon-table.svg /icon-tiles.svg /icon-timeline.svg /icon-unknown.svg "
     "/icon-unplug.svg /icon-up.svg /icon-upgrade.svg /icon-warn.svg /icon-x.svg "

@@ -24,7 +24,9 @@
     // BM.actions.jobs maps id -> {job, ...}; plain job lists work too.
     if (tracked) for (const e of typeof tracked.values === "function" && !Array.isArray(tracked) ? tracked.values() : tracked) rows.push(e?.job || e);
     const byId = new Map();
-    for (const j of rows) if (j && (j.state === "running" || j.state === "queued")) byId.set(j.id ?? byId.size, j);
+    // Short jobs report on their own button; the pill is for jobs running longer than 3 s.
+    const long = j => { const t = Date.parse(j.started_at || j.created_at || ""); return !Number.isFinite(t) || Date.now() - t > 3000; };
+    for (const j of rows) if (j && (j.state === "running" || j.state === "queued") && long(j)) byId.set(j.id ?? byId.size, j);
     return [...byId.values()].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
   }
   /** The pill: spinner + title for one job, a count for several. */
@@ -51,6 +53,17 @@
           (n ? `<span class="k c-${n.tone}">${ic(n.icon, "sm")}</span>` : "") + `</a>`;
       }).join("");
   }
+  /** The box's name from a host: a leading dashboard-style label is dropped
+      ("dashboard.vps-01.example.com" -> "vps-01.example.com"); any other host and IPs stay as they are. */
+  function boxNameOf(host) {
+    const h = String(host || "").toLowerCase();
+    if (!h || /^[\d.]+$|:/.test(h)) return h;
+    const labels = h.split(".");
+    return labels.length >= 3 && UI_LABEL.test(labels[0]) ? labels.slice(1).join(".") : h;
+  }
+  const UI_LABEL = /^(dashboard|dash|ui|admin|boxmunge|status)$/;
+  // No adapter route carries the box hostname (platform.info is not relayed): the session's host, else this page's.
+  const boxName = () => boxNameOf(BM.store.session?.host || location.hostname);
   function crumbsMarkup(project) {
     return project ? `<a class="home-link" href="#/">Box</a><span class="home-link t3" aria-hidden="true">/</span><b>${esc(project)}</b>` : "<b>Box</b>";
   }
@@ -64,7 +77,7 @@
     BM.ui.patch(el.nav, railMarkup(BM.store.projects(showSystem()), BM.store.snap.status ? BM.words.needs(BM.store.snap) : [], route.project));
   }
   function host() {
-    const h = BM.store.ui?.host || BM.store.session?.host || "";
+    const h = boxName();
     if (el.host.textContent !== h) el.host.textContent = h;
     const s = BM.store.session;
     el.who.textContent = expired ? "Signed out" : s?.preview ? "Preview" : s?.test_mode ? "Test mode" : s ? "Signed in" : "Not signed in";
@@ -124,5 +137,5 @@
   }
   function markExpired() { expired = true; host(); banner(); }
 
-  BM.shell = {init, update, expired: markExpired, logic: {liveView, activeJobs, pillView, needByProject, railMarkup, crumbsMarkup}};
+  BM.shell = {init, update, expired: markExpired, boxName, logic: {boxNameOf, liveView, activeJobs, pillView, needByProject, railMarkup, crumbsMarkup}};
 })();

@@ -615,7 +615,7 @@
   --bm-light-series-5: #9f271b;
   --bm-light-series-6: #455d4d;
   --bm-light-code-bg: #ebe8da;
-  --bm-light-bg-image: repeating-linear-gradient(to bottom, #a8cfa31f 0 44px, #00000000 44px 88px), linear-gradient(var(--bm-bg-stop-1), var(--bm-bg-stop-2));
+  --bm-light-bg-image: repeating-linear-gradient(to bottom, #00000000 0 2px, #1d3a240a 2px 3px), linear-gradient(var(--bm-bg-stop-1), var(--bm-bg-stop-2));
   --bm-light-noise: 0.06;
   --bm-light-noise-blend: multiply;
   --bm-light-overlay: none;

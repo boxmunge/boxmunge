@@ -90,6 +90,15 @@ window.BM = window.BM || {};
   function refreshTip(el) { if (tipFor === el) showTip(el); }
   function initTips() {
     tipEl = document.createElement("div"); tipEl.className = "tip"; tipEl.setAttribute("role", "tooltip"); document.body.append(tipEl);
+    // A tap or click on an unavailable control explains itself: it shows its tip instead of doing nothing.
+    let held = 0;
+    document.addEventListener("click", e => {
+      const el = e.target.closest?.('[aria-disabled="true"]');
+      if (!el) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      clearTimeout(tipTimer); clearTimeout(held);
+      if (el.matches("[data-tip],[data-tip-title]")) { showTip(el); held = setTimeout(hideTip, 3500); }
+    }, true);
     document.addEventListener("pointerover", e => {
       if (e.pointerType === "touch") return;
       const el = e.target.closest?.("[data-tip],[data-tip-title]");

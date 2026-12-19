@@ -40,7 +40,6 @@ a.prow:last-child{border-bottom-left-radius:inherit;border-bottom-right-radius:i
 .prow .name b{display:block;font-weight:var(--bm-w-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prow .name .ago{display:block;font-size:var(--bm-size-2);color:var(--bm-text-3);min-height:1.2em}
 .prow .chev{color:var(--bm-text-3)}
-.prow.dim .spark{opacity:.45}
 
 /* activity */
 .sec-h a.see{display:inline-flex;align-items:center;gap:2px}

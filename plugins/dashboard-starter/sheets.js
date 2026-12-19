@@ -21,17 +21,13 @@
     "project.promote": "Staged release is live", "project.unstage": "Staged release discarded", "project.rescan": "Scan finished",
     "project.stage": "Release staged",
   };
-  const NEXT = {
-    worker_lost: "Check what it changed before you start it again.",
-    expired: "It never started. Start it again if you still need it.",
-    stale_approval: "The project changed after you approved. Start it again.",
-  };
+  const SHORT_MS = 2000;        // durations under this are noise and are not shown
   function by(principal, passkey) {
     const p = String(principal || "");
     const who = p.startsWith("operator") ? "Command line" : p.startsWith("plugin:") ? "Dashboard" : /system|timer|schedule/.test(p) ? "Schedule" : p ? BM.fmt.humanise(p.split(":").pop()) : "Unknown";
     return passkey ? `${who}, passkey` : who;
   }
-  const secs = ms => ms == null ? "" : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : BM.fmt.duration(ms);
+  const secs = ms => ms == null || ms < SHORT_MS ? "" : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : BM.fmt.duration(ms);
 
   /* ================= frame, focus and closing ================= */
   function frame(title, closeTip) {
@@ -41,21 +37,58 @@
   }
   const setTitle = t => { const h = $("#sheet-h", el); if (h.textContent !== t) h.textContent = t; };
   const body = () => $(".mb", el), foot = () => $(".sheet-f", el);
+  /** The element the current state lives in: the sheet, or the ask popover on desktop. */
+  const root = () => cur?.root || el;
   function enter(state) {
     const back = cur ? cur.back : document.activeElement;
     if (cur?.resolve) cur.resolve(null);
+    if (cur?.root === pop && state.root !== pop) hidePop();
     cur = {...state, back};
+    if (state.root === pop) return;
     el.hidden = false;
     if (!state.routed) $("#scrim").hidden = false;
   }
-  function focusIn(target) { (target || $("[data-close]", el))?.focus({preventScroll: true, focusVisible: false}); }
+  function focusIn(target) { (target || $("[data-close]", root()))?.focus({preventScroll: true, focusVisible: false}); }
   function close() {
     if (!cur) return;
     const c = cur; cur = null;
-    el.hidden = true; el.innerHTML = ""; el.removeAttribute("data-kind");
-    if (!c.routed && !BM.router.route.overlay) $("#scrim").hidden = true;
+    if (c.root === pop) hidePop();
+    else {
+      el.hidden = true; el.innerHTML = ""; el.removeAttribute("data-kind");
+      if (!c.routed && !BM.router.route.overlay) $("#scrim").hidden = true;
+    }
     if (c.resolve) c.resolve(null);
-    if (c.back?.isConnected) c.back.focus({preventScroll: true});
+    if (c.back?.isConnected) c.back.focus({preventScroll: true, focusVisible: false});
+  }
+
+  /* ---------- the ask popover (desktop, a short form anchored to its button) ---------- */
+  let pop = null, lastPress = null;
+  function popEl() {
+    if (pop) return pop;
+    pop = document.createElement("div");
+    pop.className = "popask"; pop.hidden = true;
+    pop.setAttribute("role", "dialog"); pop.setAttribute("aria-labelledby", "pop-h");
+    pop.addEventListener("click", onClick);
+    pop.addEventListener("submit", e => e.preventDefault());
+    document.body.append(pop);
+    return pop;
+  }
+  function placePop() {
+    const a = cur?.anchor; if (!pop || pop.hidden || !a?.isConnected) return;
+    const r = a.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w));
+    const top = r.bottom + 6 + h <= innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - h - 6);
+    pop.style.left = `${left}px`; pop.style.top = `${top}px`;
+  }
+  function hidePop() {
+    pop.hidden = true; pop.innerHTML = "";
+    removeEventListener("scroll", placePop, true); removeEventListener("resize", placePop);
+  }
+  /** The button the owner just pressed: ask() anchors to it when the caller passes no anchor. */
+  function pressed() {
+    if (lastPress && performance.now() - lastPress.at < 3000 && lastPress.btn?.isConnected) return lastPress.btn;
+    const a = document.activeElement;
+    return a?.tagName === "BUTTON" ? a : null;
   }
   /** Close from inside the sheet: routed kinds leave the route, unrouted ones just close. */
   const dismiss = () => cur?.routed ? BM.router.closeOverlay() : close();
@@ -123,16 +156,18 @@
         + `<span class="tm num">${esc(secs(st.ms))}</span></li>`;
     }).join("");
     let result = "";
-    if (job && state === "succeeded") result = `<div class="result c-ok">${ic("ok")}<span><b>${esc(W.action(action).done || "Done")}</b><span class="sub">${esc(RESULT[action] || "")}</span></span></div>`;
+    if (job && state === "succeeded") result = `<div class="result c-ok">${ic("ok")}<span><b>${esc(W.action(action).done || "Done")}</b>${RESULT[action] ? `<span class="sub">${esc(RESULT[action])}</span>` : ""}</span></div>`;
     else if (job && state === "failed") {
-      const raw = job.error?.message || "";
-      result = `<div class="result c-danger">${ic("fail")}<span><b>${esc(W.say(raw, "It failed."))}</b><span class="sub">${esc(NEXT[job.error?.code] || "Check the project, then try again.")}</span></span></div>`
-        + (raw ? `<details class="tech"><summary>Details</summary><p class="d">${esc(raw)}</p></details>` : "");
+      const f = A.failure(job.error?.message, job.action, job.error?.code);
+      result = `<div class="result c-danger">${ic("fail")}<span><b>${esc(f.what)}</b><span class="sub">${esc(f.next)}</span></span></div>`
+        + (f.raw ? `<details class="tech"><summary>Details</summary><p class="d">${esc(f.raw)}</p></details>` : "");
     } else if (x.lost) result = `<div class="result c-warn">${ic("warn")}<span><b>Stopped following this job</b><span class="sub">${esc(x.lost)}</span></span></div>`;
     const startedAt = job ? job.created_at : x.startedAt;
+    const quick = done && to && to - from < SHORT_MS;
+    const timing = !done ? `${A.elapsed(from, null)} elapsed` : quick ? `Finished ${BM.ui.when(job.finished_at || to)}` : `Took ${A.elapsed(from, to)}`;
     const markup = `<div class="jhead c-${tone}"><span class="glyph">${ic(W.action(action).icon || "bolt")}</span>`
-      + `<span class="jt"><b>${esc(title)}</b><span>${done ? "Took " : ""}${A.elapsed(from, to)}${done ? "" : " elapsed"}</span></span></div>`
-      + `<div class="prog${!done && job ? " run" : ""}" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(A.progress(steps, job) * 100)}"><i></i></div>`
+      + `<span class="jt"><b>${esc(title)}</b><span>${timing}</span></span></div>`
+      + `<div class="prog${!done && job ? " run" : ""}${state === "failed" ? " bad" : ""}" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(A.progress(steps, job) * 100)}"><i></i></div>`
       + `<ol class="steps">${stepsHtml}</ol>${result}`
       + `<dl class="kv"><dt>Project</dt><dd>${esc((job ? job.project : spec.project) || "Box")}</dd>`
       + `<dt>Started</dt><dd${tip(BM.fmt.ago(startedAt))}>${esc(BM.fmt.abs(startedAt))}</dd>`
@@ -142,10 +177,12 @@
     jobFoot(job ? (done ? "done" : "running") : "pending");
   }
   function jobFoot(mode) {
+    // Desktop closes with ×; the footer Hide/Done buttons are for phones (class "ph").
     const all = `<a class="btn ghost" href="${esc(BM.router.href(BM.router.route.project, "jobs"))}">All jobs</a><span class="grow"></span>`;
-    patch(foot(), mode === "pending" ? `${all}<button class="btn" type="button" data-bm-cancel${tip("Stop waiting. Nothing runs.")}>Cancel</button><button class="btn primary" type="button" data-close>Hide</button>`
-      : mode === "running" ? `${all}<button class="btn" type="button" data-close${tip("The job keeps running.")}>Hide</button>`
-        : `${all}<button class="btn primary" type="button" data-close>Done</button>`);
+    foot().classList.remove("ph-only");
+    patch(foot(), mode === "pending" ? `${all}<button class="btn" type="button" data-bm-cancel${tip("Stop waiting. Nothing runs.")}>Cancel</button><button class="btn primary ph" type="button" data-close>Hide</button>`
+      : mode === "running" ? `${all}<button class="btn ph" type="button" data-close${tip("The job keeps running.")}>Hide</button>`
+        : `${all}<button class="btn primary ph" type="button" data-close>Done</button>`);
   }
   function renderJobs() {
     const W = BM.words, seen = new Set(), rows = [];
@@ -156,12 +193,14 @@
     if (!rows.length) markup = BM.store.snap.jobs ? `<p class="empty">No jobs yet. Backups, deploys and app actions show up here.</p>` : `<span class="skel"></span><span class="skel"></span>`;
     else markup = `<div class="rows jlist">${rows.slice(0, 40).map(j => {
       const run = j.state === "running" || j.state === "queued";
-      const sub = j.state === "failed" ? W.say(j.error?.message, "Failed") : run ? (j.state === "queued" ? "Waiting to start" : "Running")
-        : j.finished_at && j.started_at ? `Took ${BM.fmt.duration(BM.fmt.time(j.finished_at) - BM.fmt.time(j.started_at))}` : "";
+      const took = j.finished_at && j.started_at ? BM.fmt.time(j.finished_at) - BM.fmt.time(j.started_at) : NaN;
+      const sub = j.state === "failed" ? BM.actions.failure(j.error?.message, j.action, j.error?.code).what
+        : run ? (j.state === "queued" ? "Waiting to start" : "Running") : took >= SHORT_MS ? `Took ${BM.fmt.duration(took)}` : "";
       return `<a class="act c-${W.JOB_TONE[j.state] || "stale"}" href="${esc(BM.router.href(BM.router.route.project, "job", j.id))}">`
-        + `${run ? `<span class="spin"></span>` : ic(W.JOB_ICON[j.state] || "stale")}<span>${esc(W.jobTitle(j))}<span class="sub">${esc(sub)}</span></span>${BM.ui.when(j.created_at)}</a>`;
+        + `${run ? `<span class="spin"></span>` : ic(W.JOB_ICON[j.state] || "stale")}<span>${esc(W.jobTitle(j))}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</span>${BM.ui.when(j.created_at)}</a>`;
     }).join("")}</div>`;
     patch(body(), markup);
+    foot().classList.add("ph-only");
     patch(foot(), `<button class="btn primary" type="button" data-close>Done</button>`);
   }
 
@@ -179,7 +218,8 @@
 
   function fieldHtml(f, i) {
     const id = `ask-${i}`, label = esc(f.label || BM.fmt.humanise(f.name));
-    const req = f.required ? " required" : "", v = f.value;
+    // Pre-fill: the schema default, else a number's minimum.
+    const req = f.required ? " required" : "", v = f.value ?? ((f.type === "integer" || f.type === "number") ? f.min : undefined);
     let input;
     if (f.type === "boolean") input = `<input id="${id}" type="checkbox" class="toggle"${v ? " checked" : ""}>`;
     else if (f.type === "enum") input = `<select id="${id}" class="input"${req}>${f.required ? "" : `<option value="">Not set</option>`}`
@@ -202,12 +242,12 @@
   /** Read and check the form. Returns {values} or {errors: [[index, text]]}. */
   function collect() {
     if (cur.choices) {
-      const r = el.querySelector("input[name=ask-choice]:checked");
+      const r = root().querySelector("input[name=ask-choice]:checked");
       return r ? {values: cur.choices[Number(r.value)].value} : {errors: [[-1, "Choose one."]]};
     }
     const values = {}, errors = [];
     cur.fields.forEach((f, i) => {
-      const input = $(`#ask-${i}`, el);
+      const input = $(`#ask-${i}`, root());
       if (f.type === "boolean") { values[f.name] = input.checked; return; }
       const raw = input.value.trim();
       if (raw === "") { if (f.required) errors.push([i, "Required."]); return; }
@@ -224,33 +264,49 @@
     });
     return errors.length ? {errors} : {values};
   }
-  function ask({title, help, fields, choices, confirmLabel = "Continue", passkey = false}) {
+  /** ask({title, help?, fields? | choices?, confirmLabel, passkey?, anchor?}). On desktop a form of at most two
+      fields opens as a popover under its button (anchor, else the button just pressed); otherwise the sheet. */
+  function ask({title, help, fields, choices, confirmLabel = "Continue", passkey = false, anchor}) {
     if (!fields?.length && !choices?.length) throw new Error("BM.sheets.ask needs fields or choices.");
+    const target = anchor || pressed();
+    const popover = !choices?.length && fields.length <= 2 && !!target?.isConnected && innerWidth > 640 && el.hidden;
     return new Promise(resolve => {
-      enter({kind: "ask", routed: false, resolve, fields, choices: choices?.length ? choices : null});
-      el.dataset.kind = "ask";
-      frame(title, "Cancel");
-      body().innerHTML = `<form class="ask" novalidate>${help ? `<p class="ask-help">${esc(help)}</p>` : ""}`
+      const r = popover ? popEl() : el;
+      enter({kind: "ask", routed: false, resolve, fields, choices: choices?.length ? choices : null, root: r, anchor: target});
+      const form = `<form class="ask" novalidate>${help ? `<p class="ask-help">${esc(help)}</p>` : ""}`
         + (cur.choices ? `<div class="choices" role="radiogroup" aria-labelledby="sheet-h">${choices.map(choiceHtml).join("")}</div>` : fields.map(fieldHtml).join(""))
         + `<p class="err" data-err-all aria-live="polite"></p></form>`;
-      foot().innerHTML = `<button class="btn" type="button" data-close>Cancel</button>`
-        + `<button class="btn primary${passkey ? " pk" : ""}" type="button" data-confirm${passkey ? tip("Asks for your passkey.") : ""}>${esc(confirmLabel)}</button>`;
-      focusIn(el.querySelector(".ask input:not([type=radio]), .ask select, .ask input:checked") || $("[data-confirm]", el));
+      const buttons = `<button class="btn${popover ? " sm" : ""}" type="button" data-close>Cancel</button>`
+        + `<button class="btn primary${popover ? " sm" : ""}${passkey ? " pk" : ""}" type="button" data-confirm${passkey ? tip("Asks for your passkey.") : ""}>${esc(confirmLabel)}</button>`;
+      if (popover) {
+        r.innerHTML = `<b class="pop-h" id="pop-h">${esc(title)}</b>${form}<div class="pop-f">${buttons}</div>`;
+        r.hidden = false; placePop();
+        addEventListener("scroll", placePop, true); addEventListener("resize", placePop);
+      } else {
+        el.dataset.kind = "ask";
+        frame(title, "Cancel");
+        body().innerHTML = form;
+        foot().innerHTML = buttons;
+      }
+      focusIn(r.querySelector(".ask input:not([type=radio]), .ask select, .ask input:checked") || $("[data-confirm]", r));
+      r.querySelector(".ask input[type=number], .ask input[type=text]")?.select?.();
     });
   }
   /** Confirm: resolve inside this click so the caller's run() can open the passkey window. */
   function confirm() {
     if (!cur?.resolve) return;
-    for (const e of el.querySelectorAll(".err")) e.textContent = "";
-    for (const e of el.querySelectorAll("[aria-invalid]")) e.removeAttribute("aria-invalid");
+    const r0 = root();
+    for (const e of r0.querySelectorAll(".err")) e.textContent = "";
+    for (const e of r0.querySelectorAll("[aria-invalid]")) e.removeAttribute("aria-invalid");
     const r = collect();
     if (r.errors) {
       for (const [i, text] of r.errors) {
-        if (i < 0) { $("[data-err-all]", el).textContent = text; continue; }
-        const input = $(`#ask-${i}`, el); input.setAttribute("aria-invalid", "true");
+        if (i < 0) { $("[data-err-all]", r0).textContent = text; continue; }
+        const input = $(`#ask-${i}`, r0); input.setAttribute("aria-invalid", "true");
         input.closest(".askf").querySelector(".err").textContent = text;
       }
-      $("[aria-invalid]", el)?.focus();
+      $("[aria-invalid]", r0)?.focus();
+      placePop();
       return;
     }
     const resolve = cur.resolve; cur.resolve = null;
@@ -265,11 +321,11 @@
     // Following a job link inside the sheet keeps it open (the route changes it); nothing to do here.
   }
   function onKey(e) {
-    if (!cur || el.hidden) return;
-    if (e.key === "Escape" && !cur.routed) { e.preventDefault(); close(); return; }
+    if (!cur || root().hidden) return;
+    if (e.key === "Escape" && !cur.routed) { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key === "Enter" && cur.kind === "ask" && e.target.closest?.(".ask") && e.target.tagName !== "SELECT") { e.preventDefault(); confirm(); return; }
-    if (e.key === "Tab") {        // keep focus inside the sheet
-      const items = [...el.querySelectorAll("button:not([disabled]),a[href],input:not([disabled]),select,summary,[tabindex]:not([tabindex='-1'])")].filter(n => n.offsetParent !== null);
+    if (e.key === "Tab") {        // keep focus inside the sheet or popover
+      const items = [...root().querySelectorAll("button:not([disabled]),a[href],input:not([disabled]),select,summary,[tabindex]:not([tabindex='-1'])")].filter(n => n.offsetParent !== null);
       if (!items.length) return;
       const first = items[0], last = items[items.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -281,6 +337,11 @@
     el.addEventListener("click", onClick);
     document.addEventListener("keydown", onKey);
     el.addEventListener("submit", e => e.preventDefault());
+    // Remember the pressed button (Safari does not focus buttons on click); a press outside the popover dismisses it.
+    document.addEventListener("pointerdown", e => {
+      lastPress = {btn: e.target.closest?.("button"), at: performance.now()};
+      if (cur?.root === pop && pop && !pop.contains(e.target)) close();
+    }, true);
     const refresh = () => { if (cur && !el.hidden) render(); };
     BM.on("job", refresh);
     BM.on("snapshot", refresh);

@@ -23,7 +23,7 @@
     const ok = list.length - bad.length;
     const tone = bad.some(c => c.status === "fail" || c.status === "error") ? "danger" : bad.length ? "warn" : "ok";
     const tipText = bad.length
-      ? bad.map(c => `${BM.words.check(c.name)}: ${say(c.detail, c.status === "warn" ? "Needs a look." : "Not fine.")}`).join(" ")
+      ? bad.map(c => `${BM.words.check(c.name)}: ${BM.words.checkDetail(c.name, c.detail) || (c.status === "warn" ? "Needs a look." : "Not fine.")}`).join(" ")
       : "Every box check passes.";
     return {text: `${ok} of ${list.length}`, ok, total: list.length, tone, tip: tipText};
   }
@@ -82,12 +82,21 @@
   }
   /** One Activity row's words from a job. */
   function jobLine(job) {
-    let sub = "";
-    if (job.state === "failed") sub = say(job.error?.message, "It did not finish.");
+    let sub = "", subTip = "";
+    if (job.state === "failed") { const f = BM.words.failure(job.error?.message, job.action); sub = f.what; subTip = f.next; }
     else if (job.state === "succeeded" && job.result && typeof job.result === "object") sub = job.result.summary || job.result.message ? say(job.result.summary || job.result.message, "") : "";
     else if (job.state === "succeeded" && typeof job.result === "string") sub = say(job.result, "");
-    return {title: BM.words.jobTitle(job), sub, tone: BM.words.JOB_TONE[job.state] || "stale", icon: BM.words.JOB_ICON[job.state] || "stale",
+    return {title: BM.words.jobTitle(job), sub, subTip, tone: BM.words.JOB_TONE[job.state] || "stale", icon: BM.words.JOB_ICON[job.state] || "stale",
       at: job.finished_at || job.started_at || job.created_at};
+  }
+  /** Whether a project's usage figures mean anything: stopped projects show a dash and a flat line,
+      unless containers still run (a paused app's maintenance page), which is worth saying. */
+  const STOPPED = new Set(["paused", "awaiting_deploy", "quarantined", "pre_registered", "critical_stopped"]);
+  function usage(status, containers) {
+    const label = BM.words.state(status).label, n = containers || 0;
+    if (!n) return {show: false, tip: STOPPED.has(status) ? `${label}: nothing is running.` : "No containers are running."};
+    if (STOPPED.has(status)) return {show: true, tip: `${label}, but ${n === 1 ? "1 container is" : `${n} containers are`} still running.`};
+    return {show: true, tip: ""};
   }
   /** Byte readouts: "4.7 GB" as a number and a small unit. Rates share one unit across values. */
   function sized(text) { const i = text.lastIndexOf(" "); return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<small>${esc(text.slice(i + 1))}</small>`; }
@@ -116,7 +125,9 @@
   const net = {traffic: null, trafficErr: null, shield: null, shieldErr: null};
   const rows = new Map();                        // project -> row element (keyed, canvases kept)
   const showSystem = () => !!BM.settings?.prefs?.().system;
-  const DIM = new Set(["paused", "awaiting_deploy", "quarantined", "pre_registered", "critical_stopped"]);
+  const FLAT = new Array(M.N).fill(0);
+  const DASH_EM = "—";
+  const usageOf = name => usage(BM.store.project(name)?.status, M.projects.get(name)?.containers);
 
   function cell(key, label, series, format, colors, opts) {
     return {key, label, series, format, colors, opts};
@@ -140,7 +151,7 @@
       <header class="verdict" id="h-verdict"></header>
       <section class="panel needs rows" id="h-needs" aria-label="Needs you" hidden></section>
       <section class="sec" aria-label="Box resources">
-        <div class="sec-h"><h2>Box</h2><span class="meta"${tip("Hover a chart to read any moment.")}>${ic("chart", "sm")}Last 15 min</span></div>
+        <div class="sec-h"><h2>Box</h2><span class="meta" id="h-mx-meta" hidden${tip("Hover a chart to read any moment.")}>${ic("chart", "sm")}Last 15 min</span></div>
         <div class="panel">
           <div class="problem" id="h-mx-off" hidden>${ic("stale")}<span class="grow"></span></div>
           <div id="h-mx">
@@ -167,7 +178,7 @@
         </div>
       </div>`;
     S = {verdict: el.querySelector("#h-verdict"), needs: el.querySelector("#h-needs"), mxOff: el.querySelector("#h-mx-off"),
-      mx: el.querySelector("#h-mx"), projects: el.querySelector("#h-projects"), pcount: el.querySelector("#h-pcount"),
+      mx: el.querySelector("#h-mx"), mxMeta: el.querySelector("#h-mx-meta"), projects: el.querySelector("#h-projects"), pcount: el.querySelector("#h-pcount"),
       activity: el.querySelector("#h-activity"), traffic: el.querySelector("#h-traffic")};
     for (const c of CELLS) {
       BM.charts.mount(el.querySelector(`canvas[data-c="${c.key}"]`), {kind: "strip", group: "box", series: c.series, color: c.colors, ...c.opts});
@@ -208,6 +219,9 @@
     const off = M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && !hasData ? "The box could not measure its resources just now." : "";
     S.mxOff.hidden = !off; S.mx.hidden = !!off;
     if (off) BM.ui.patch(S.mxOff.querySelector(".grow"), esc(off));
+    let samples = 0; for (const v of M.box.cpu) if (v != null && ++samples >= 10) break;
+    S.mxMeta.hidden = samples < 10 || !!off;     // "Last 15 min" over a single dot would mislead
+    rowTips();
     for (const lbl of el.querySelectorAll(".cell-h .lbl")) {
       const t = cellTip(lbl.dataset.k);
       if (lbl.getAttribute("data-tip") !== t) lbl.setAttribute("data-tip", t);
@@ -221,13 +235,14 @@
     a.innerHTML = `<span class="dot"></span><span class="name"><b>${esc(name)}</b><span class="ago"></span></span><span class="state"></span>
       <span class="spark cpu"><canvas aria-hidden="true"></canvas><span class="v"></span></span>
       <span class="spark mem"><canvas aria-hidden="true"></canvas><span class="v"></span></span><span class="chev">${ic("chevr", "sm")}</span>`;
-    const ser = key => () => M.projects.get(name)?.[key];
-    const dim = () => DIM.has(BM.store.project(name)?.status);
+    const ser = key => () => usageOf(name).show ? M.projects.get(name)?.[key] : FLAT;
+    const dim = () => !usageOf(name).show;
+    const shown = f => values => usageOf(name).show ? f(values) : DASH_EM;
     const [cc, mc] = a.querySelectorAll("canvas"), [cv, mv] = a.querySelectorAll(".v");
     BM.charts.mount(cc, {kind: "spark", win: 150, series: [ser("cpu")], color: ["series-1"], floor: 5, dim});
     BM.charts.mount(mc, {kind: "spark", win: 150, series: [ser("mem")], color: ["series-2"], range: true, dim});
-    BM.charts.readout(cv, {series: [ser("cpu")], format: fPct});
-    BM.charts.readout(mv, {series: [ser("mem")], format: fBytes});
+    BM.charts.readout(cv, {series: [ser("cpu")], format: shown(fPct)});
+    BM.charts.readout(mv, {series: [ser("mem")], format: shown(fBytes)});
     return a;
   }
   function renderProjects() {
@@ -241,16 +256,26 @@
       let row = rows.get(r.project);
       if (!row) { row = makeRow(r.project); rows.set(r.project, row); }
       const s = BM.words.state(r.status);
-      row.classList.toggle("dim", DIM.has(r.status));
       row.firstElementChild.className = `dot c-${s.tone}`;
       BM.ui.patch(row.querySelector(".ago"), r.deployed_at ? BM.ui.when(r.deployed_at, "") : "");
       BM.ui.patch(row.querySelector(".state"), `<span class="st c-${s.tone}"${tip(s.tip)}>${esc(s.label)}</span>`);
       S.projects.append(row);                    // keeps order; moving a node keeps its canvases
     }
+    rowTips();
     if (!list.length) BM.ui.patch(S.pcount, "0");
     let empty = S.projects.querySelector(".empty");
     if (!list.length && !empty) S.projects.insertAdjacentHTML("beforeend", `<div class="empty">No projects yet.</div>`);
     else if (list.length && empty) empty.remove();
+  }
+  /** The usage tooltip on each row's figures (a paused app with running containers says so). */
+  function rowTips() {
+    for (const [name, row] of rows) {
+      const t = usageOf(name).tip;
+      for (const sp of row.querySelectorAll(".spark")) {
+        if ((sp.getAttribute("data-tip") || "") === t) continue;
+        if (t) sp.setAttribute("data-tip", t); else sp.removeAttribute("data-tip");
+      }
+    }
   }
   function renderActivity() {
     const jobs = BM.store.snap.jobs?.jobs;
@@ -258,7 +283,7 @@
     const latest = jobs.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 5);
     BM.ui.patch(S.activity, latest.length ? latest.map(j => {
       const l = jobLine(j);
-      return `<a class="act c-${l.tone}" href="${BM.router.href(j.project, "job", j.id)}">${ic(l.icon)}<span>${esc(l.title)}${l.sub ? `<span class="sub">${esc(l.sub)}</span>` : ""}</span>${BM.ui.when(l.at)}</a>`;
+      return `<a class="act c-${l.tone}" href="${BM.router.href(j.project, "job", j.id)}">${ic(l.icon)}<span>${esc(l.title)}${l.sub ? `<span class="sub"${tip(l.subTip)}>${esc(l.sub)}</span>` : ""}</span>${BM.ui.when(l.at)}</a>`;
     }).join("") : `<div class="empty">Nothing has run yet.</div>`);
   }
   function waitLine(text, icon = "stale") { return `<div class="tline">${ic(icon, "sm")}<span>${esc(text)}</span></div>`; }
@@ -317,5 +342,5 @@
   }
   function hide() { visible = false; clearInterval(refreshTimer); clearTimeout(pendingTimer); }
 
-  BM.home = {init, show, hide, verdict, checks, traffic, shield, jobLine, rateUnit};
+  BM.home = {init, show, hide, verdict, checks, traffic, shield, jobLine, usage, rateUnit};
 })();

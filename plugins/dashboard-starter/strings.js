@@ -101,6 +101,47 @@
     return t || fallback;
   }
 
+  /* Failures: one plain "what" and one "next" from raw error text. The raw text is kept for Details only. */
+  const DB = /\b(pg_dump|pg_restore|postgres\w*|psql|mysql\w*|mariadb|database|redis|mongo\w*)\b|password authentication failed|access denied for user/i;
+  const FAILURES = [
+    [/out of memory|oom-?kill|OOMKilled|cannot allocate memory|ENOMEM|exit(?:ed)?(?: with)?(?: code| status)? 137\b/i, () => ["Ran out of memory", "It ran out of memory", "Free some memory or raise the limit, then retry."]],
+    [/no space left|disk (?:is )?full|ENOSPC|quota exceeded/i, () => ["Disk full", "The disk is full", "Free some space on the box, then retry."]],
+    [/password authentication failed|authentication failed|access denied for user|login failed|invalid (?:credentials|password)|unauthori[sz]ed|\b401\b/i,
+      db => db ? ["Database refused the login", "The database refused the login", "Check the project's database password, then retry."]
+        : ["Login refused", "The login was refused", "Check the project's credentials, then retry."]],
+    [/connection refused|ECONNREFUSED|could not connect|connection reset|ECONNRESET/i,
+      db => db ? ["Database refused", "The database refused the connection", "Check the database is running, then retry."]
+        : ["Connection refused", "A service refused the connection", "Check the service is running, then retry."]],
+    [/name resolution|could not resolve|no such host|getaddrinfo|ENOTFOUND|NXDOMAIN|unknown host/i, () => ["Name lookup failed", "A name could not be looked up", "Check the address and the box's network, then retry."]],
+    [/timed? ?out|timeout|deadline exceeded|took too long/i, () => ["Timed out", "It took too long and was stopped", "Retry. If it keeps happening, open the logs."]],
+    [/pull access denied|manifest unknown|failed to pull|image not found|error pulling|toomanyrequests|registry/i, () => ["Image fetch failed", "The image could not be fetched", "Check the image name and registry access, then retry."]],
+    [/health ?check|unhealthy/i, () => ["Health check fails", "The app failed its health check", "Open the logs to see why it did not start."]],
+    [/permission denied|EACCES|operation not permitted|EPERM|read-only file system/i, () => ["Permission denied", "The box was not allowed to touch a file", "Run the box checks; file permissions may need fixing."]],
+  ];
+  /** failure(message, action) -> {what, next, short, raw}. `what` and `next` are one plain sentence each
+      (no full stop on `what`); `short` is 1-3 words for tight rows; `raw` is the untouched text for Details. */
+  function failure(message, actionName) {
+    const raw = String(message ?? "");
+    for (const [re, words] of FAILURES) if (re.test(raw)) { const [short, what, next] = words(DB.test(raw)); return {what, next, short, raw}; }
+    const a = ACTIONS[actionName], noun = actionName === "app.action" ? "App action" : a ? (a.noun || a.label) : "It";
+    return {what: `${noun} failed`, next: "Open Details for the full message.", short: `${noun} failed`, raw};
+  }
+
+  /** A box check's detail in owner words: platform states become their labels ("quarantined: billing" -> "billing offline"). */
+  const STATE_WORD = new RegExp(`\\b(${Object.keys(STATES).filter(k => k !== "ok" && k !== "error").join("|")})\\b`, "g");
+  function checkDetail(name, detail) {
+    const text = String(detail ?? "");
+    if (name === "lifecycle" && /^\s*[a-z_]+:/.test(text)) {
+      const parts = text.split(";").map(part => {
+        const m = /^\s*([a-z_]+):\s*(.*)$/.exec(part); if (!m) return "";
+        const names = m[2].replace(/\([^)]*\)/g, "").split(",").map(x => x.trim()).filter(Boolean);
+        return names.length ? `${names.join(", ")} ${state(m[1]).label.toLowerCase()}` : "";
+      }).filter(Boolean);
+      if (parts.length) return parts.join("; ") + ".";
+    }
+    return say(text.replace(STATE_WORD, k => state(k).label.toLowerCase()).replace(/\(\s*\d+ blocked[^)]*\)/g, ""), "");
+  }
+
   /* What needs the owner, per project, from the snapshot. Most urgent first. */
   function needs(snap) {
     const out = [];
@@ -112,14 +153,17 @@
     for (const r of rows) {
       const p = r.project;
       if (r.status === "quarantined") out.push({project: p, tone: "danger", icon: "quar", title: `${p} is offline`,
-        why: `Known-exploited flaw ${r.quarantine?.cve_id || ""}`.trim(), tip: say(r.quarantine?.explanation, "A known-exploited flaw is in its images. Deploy a fixed release and it comes back on its own."), act: "project.deploy"});
+        why: "Known-exploited flaw · deploy a fixed release", tip: [r.quarantine?.cve_id, say(r.quarantine?.explanation, "A known-exploited flaw is in its images. Deploy a fixed release and it comes back on its own.")].filter(Boolean).join(": "), act: "project.deploy"});
       else if (r.status === "failing" || r.status === "critical_stopped") out.push({project: p, tone: "danger", icon: "fail", title: `${p} is not responding`,
-        why: r.last_check ? `Checked ${BM.fmt.ago(r.last_check)}` : "Health checks failing", tip: "Its health checks fail. Open it to see recent activity and logs."});
+        why: "Health check fails · see logs", tip: `Its health checks fail${r.last_check ? ` (checked ${BM.fmt.ago(r.last_check)})` : ""}. Open it to see recent activity and logs.`});
       else if (r.status === "error") out.push({project: p, tone: "warn", icon: "warn", title: `${p} cannot be read`, why: say(r.error, "boxmunge could not read its state"), tip: ""});
       else if (r.status === "pause_incomplete") out.push({project: p, tone: "warn", icon: "pause", title: `${p} did not finish pausing`, why: "Pause again or resume it", tip: ""});
       const backup = failedBackups.get(p);
-      if (backup?.state === "failed") out.push({project: p, tone: "warn", icon: "warn", title: `${p} backups failing`,
-        why: `Since ${BM.fmt.abs(backup.finished_at || backup.created_at)}`, tip: say(backup.error?.message, "The last backup failed."), act: "project.backup"});
+      if (backup?.state === "failed") {
+        const f = failure(backup.error?.message, "project.backup"), at = backup.finished_at || backup.created_at;
+        out.push({project: p, tone: "warn", icon: "warn", title: `${p} backups failing`,
+          why: at ? `${f.short} · ${BM.fmt.ago(at)}` : f.short, tip: `${f.what}. ${f.next}`, act: "project.backup"});
+      }
     }
     for (const c of snap.health?.checks || []) {
       if (c.name === "dashboard-claim" && c.status === "warn") {
@@ -133,5 +177,5 @@
     return out.sort((a, b) => (rank[a.tone] ?? 2) - (rank[b.tone] ?? 2));
   }
 
-  BM.words = {state, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, needs, humanise};
+  BM.words = {state, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkDetail, needs, humanise};
 })();

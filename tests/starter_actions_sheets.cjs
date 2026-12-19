@@ -7,14 +7,14 @@ const vm = require('node:vm'), fs = require('node:fs'), assert = require('node:a
 const DIR = 'plugins/dashboard-starter/';
 const ID = n => '01ARZ3NDEKTSV4RRFFQ69G5F' + String.fromCharCode(65 + n) + 'A';
 
-function harness({ui = {fixture: false, auth_origin: 'https://auth.example.com'}, blockPopup = false} = {}) {
+function harness({ui = {fixture: false, auth_origin: 'https://auth.example.com'}, blockPopup = false, hash = '#/p/shop'} = {}) {
   let now = 0, timerId = 0;
   const timers = new Map(), calls = [], opened = [], replies = {};
   const popup = {replaced: null, closed: false, location: {replace(u) { popup.replaced = u; }}, close() { popup.closed = true; }};
   let approvalCount = 0;
   const ctx = {
     console, URL, URLSearchParams, JSON, Promise,
-    location: {origin: 'https://box.example.com', pathname: '/', search: '', hash: '#/p/shop'},
+    location: {origin: 'https://box.example.com', pathname: '/', search: '', hash},
     setTimeout: (fn, ms) => { timers.set(++timerId, {fn, at: now + ms}); return timerId; },
     clearTimeout: id => timers.delete(id),
     setInterval: (fn, ms) => { timers.set(++timerId, {fn, at: now + ms, every: ms}); return timerId; },
@@ -252,10 +252,38 @@ const JOB = '01BX5ZZKBKACTAV9WEVGEMMVRZ';
     await h.flush(); await h.advance(1500);
     const o = await outcome;
     assert.equal(o.ok, false); assert.equal(o.reason, 'failed');
-    assert.doesNotMatch(o.message, /sudo|SSH|\{/); assert.match(o.message, /connection refused/);
+    assert.doesNotMatch(o.message, /sudo|SSH|\{/); assert.match(o.message, /refused the connection|connection refused/);
+    // Failure words: strings.js's classifier when present (what + next, raw kept), else say() and a generic next step.
+    const f = h.A.failure('Backup command exited 1: pg_dump: connection refused', 'project.backup', 'failed');
+    assert.ok(f.what && f.next); assert.match(f.raw, /pg_dump/); assert.doesNotMatch(f.what, /pg_dump/);
+    assert.equal(h.A.failure('boom', 'project.deploy', 'stale_approval').next, 'The project changed after you approved. Start it again.');
+    const words = h.BM.words.failure; h.BM.words.failure = undefined;
+    assert.deepEqual({...h.A.failure('It broke. Run `sudo x`.', 'project.deploy')}, {what: 'It broke.', next: 'Check the project, then try again.', raw: 'It broke. Run `sudo x`.'});
+    h.BM.words.failure = words;
     const n = h.sent('/api/job').length; await h.advance(6000);
     assert.equal(h.sent('/api/job').length, n, 'a failed job stops polling');
-    assert.ok(h.toasts?.length, 'a finish toast when the sheet is closed');
+    assert.ok(!h.toasts?.length, 'no toast while the project is on screen: one report');
+  }
+  {
+    // Elsewhere (the Box screen), a finished job does toast.
+    const h = harness({hash: '#/'});
+    h.replies['/api/platform-action'] = () => job(JOB, 'succeeded', {action: 'project.backup'});
+    await h.A.run({action: 'project.backup', project: 'shop', passkey: false}, null);
+    assert.equal(h.toasts?.length, 1, 'a finish toast when the project is not on screen');
+    // Short jobs earn no jobline.
+    assert.equal(h.A.jobline('shop'), '', 'a job that ended within 3 s gets no jobline');
+  }
+  {
+    const h = harness();
+    h.replies['/api/platform-action'] = () => job(JOB, 'running', {action: 'project.backup'});
+    h.replies['/api/job'] = () => job(JOB, 'running', {action: 'project.backup'});
+    let events = 0; h.BM.on('job', () => events++);
+    h.A.run({action: 'project.backup', project: 'shop', passkey: false}, null);
+    await h.flush();
+    assert.equal(h.A.jobline('shop'), '', 'no jobline in the first 3 s');
+    const before = events; await h.advance(3200);
+    assert.ok(events > before, 'a job event at the 3 s mark so screens add the jobline');
+    assert.match(h.A.jobline('shop'), /Backing up shop/);
   }
   {
     // Signed out while following: stop polling rather than hammer the box.

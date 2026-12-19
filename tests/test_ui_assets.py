@@ -72,7 +72,7 @@ def test_svg_compiler_strips_provenance_and_keeps_fixed_drawing_structure():
     assert b"metadata" not in compiled and b"c2pa" not in compiled
     assert ET.fromstring(compiled)[0].attrib == {"d": "M1 1h4"}
     drawings = sorted((ROOT / "ui-assets/icons").glob("*.svg"))
-    assert len(drawings) == 52
+    assert len(drawings) == 53
     for source in drawings:
         data = source.read_bytes()
         assert data == assets.stripped_svg(data)

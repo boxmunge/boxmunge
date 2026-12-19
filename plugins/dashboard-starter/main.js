@@ -21,7 +21,7 @@
   function showOverlay(route) {
     const o = route.overlay;
     $("#scrim").hidden = !o || o === "customise";
-    if (o === "settings" || o === "screens") BM.settings.open(o); else BM.settings.close();
+    if (o === "settings" || o === "screens") BM.settings.open(o, route.arg, route.project); else BM.settings.close();
     if (o === "job" || o === "jobs" || o === "logs") BM.sheets.open(o, route.arg, route.project); else BM.sheets.close();
     if (o === "customise") BM.customise?.enter(); else BM.customise?.exit?.();
     document.body.style.overflow = o && o !== "customise" ? "hidden" : "";

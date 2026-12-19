@@ -22,13 +22,28 @@
     const m = /(\d{4})-(\d\d)-(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(String(ref || ""));
     return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN;
   }
+  /** Change text and short commit, when the platform records them (any of the usual field names). */
+  function notes(h) {
+    const change = [h.change, h.message, h.summary, h.title].find(v => typeof v === "string" && v.trim());
+    const commit = [h.commit, h.git_sha, h.sha, h.git_commit].find(v => typeof v === "string" && v.trim());
+    return {change: change ? change.trim().split("\n")[0] : null, commit: commit ? commit.trim().slice(0, 7) : null};
+  }
+  /** A public host for the site link, from any host-like field; null when there is none. */
+  function siteHost(...srcs) {
+    for (const o of srcs) for (const k of ["domain", "hostname", "public_address", "host", "domains", "hosts"]) {
+      const v = Array.isArray(o?.[k]) ? o[k][0] : o?.[k];
+      const h = typeof v === "string" ? v.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "") : "";
+      if (/^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?$/i.test(h)) return h;
+    }
+    return null;
+  }
   /** Releases newest first: staged, live, then older ones. Only the previous release can be rolled back to. */
   function releaseRows(p) {
     const rows = [], dep = p?.deploy || {}, stg = p?.staging;
     if (stg?.active && stg.ref) rows.push({ref: stg.ref, at: refTime(stg.ref), state: "staged", ready: stg.state === "ready"});
-    if (dep.current_ref) rows.push({ref: dep.current_ref, at: time(dep.deployed_at), state: "live"});
+    if (dep.current_ref) rows.push({ref: dep.current_ref, at: time(dep.deployed_at), state: "live", ...notes(dep)});
     const old = (dep.history || []).filter(h => h?.ref && h.ref !== dep.current_ref)
-      .map(h => ({ref: h.ref, at: time(h.deployed_at), state: "old"}))
+      .map(h => ({ref: h.ref, at: time(h.deployed_at), state: "old", ...notes(h)}))
       .sort((a, b) => (b.at || 0) - (a.at || 0));
     old.forEach((r, i) => { r.rollback = i === 0; });
     return rows.concat(old);
@@ -37,7 +52,8 @@
   function backupRows(list) {
     return (list?.snapshots || []).filter(s => s?.name).map(s => ({
       name: s.name, at: time(s.taken_at), kind: BM.words.backupKind(s.kind), size: s.size == null ? null : bytes(s.size),
-      status: BM.words.backupStatus(s.status),
+      status: s.status === "unsigned" ? null : BM.words.backupStatus(s.status), unsigned: s.status === "unsigned",
+      restorable: s.status === "signed" || s.status === "adopted",
     })).sort((a, b) => (b.at || 0) - (a.at || 0));
   }
   /** "Failing" when the newest backup job for the project failed after the newest snapshot. */
@@ -105,13 +121,21 @@
     return r;
   }
   function metricsOf(name) { return BM.store.metrics.projects.get(name); }
-  function running(name) { const m = metricsOf(name); return !!m && m.containers !== 0 && !m.unavailable; }
+  /* States whose containers are stopped (same rule as the Box list); "—" and a flat line, never a dim figure. */
+  const STOPPED = new Set(["paused", "awaiting_deploy", "quarantined", "pre_registered", "critical_stopped"]);
+  let FLAT = null;
+  function stopped(name) {
+    const m = metricsOf(name);
+    return STOPPED.has(BM.store.project(name)?.status) || (!!m && (m.containers === 0 || !!m.unavailable));
+  }
   function mountCharts(r) {
-    const [cpu, mem] = r.root.querySelectorAll("canvas"), m = () => metricsOf(r.name), dim = () => !running(r.name);
-    BM.charts.mount(cpu, {kind: "strip", group: "proj", series: [() => m()?.cpu], color: ["series-1"], floor: 5, dim});
-    BM.charts.mount(mem, {kind: "strip", group: "proj", series: [() => m()?.mem], color: ["series-2"], floor: 64e6, dim,
+    const [cpu, mem] = r.root.querySelectorAll("canvas"), m = () => metricsOf(r.name);
+    FLAT ||= new Array(BM.store.metrics.N).fill(0);
+    const pick = k => () => stopped(r.name) ? FLAT : m()?.[k];
+    BM.charts.mount(cpu, {kind: "strip", group: "proj", series: [pick("cpu")], color: ["series-1"], floor: 5, dim: () => stopped(r.name)});
+    BM.charts.mount(mem, {kind: "strip", group: "proj", series: [pick("mem")], color: ["series-2"], floor: 64e6, dim: () => stopped(r.name),
       limit: () => m()?.memLimit ?? null});
-    const unit = (v, f) => { if (v == null) return `–`; const [n, u] = f(v).split(" "); return `${esc(n)}<small>${esc(u ?? "")}</small>`; };
+    const unit = (v, f) => { if (v == null || stopped(r.name)) return `—`; const [n, u] = f(v).split(" "); return `${esc(n)}<small>${esc(u ?? "")}</small>`; };
     BM.charts.readout(r.root.querySelector('[data-read="cpu"]'), {group: "proj", series: [() => m()?.cpu], format: ([v]) => unit(v, x => pct(x).replace("%", " %"))});
     BM.charts.readout(r.root.querySelector('[data-read="mem"]'), {group: "proj", series: [() => m()?.mem], format: ([v]) => unit(v, x => bytes(x))});
   }
@@ -125,30 +149,35 @@
   function drawHead(r) {
     const s = stateOf(r), p = r.proj, row = BM.store.project(r.name);
     const ref = p?.deploy?.current_ref, rt = refTime(ref), dep = p?.deploy?.deployed_at || row?.deployed_at;
-    const addr = p?.public_address || p?.hostname || row?.public_address || null;
+    const addr = siteHost(p, row);
     const meta = [
       ref ? `<span${tip(`Release ${ref}`, "Live release")}>${ic("box", "sm")}${esc(Number.isFinite(rt) ? abs(rt) : "Live release")}</span>` : "",
       dep ? `<span${tip(abs(dep), "Deployed")}>${ic("upgrade", "sm")}${esc(ago(dep))}</span>` : (s.key === "pre_registered" ? `<span>${ic("upgrade", "sm")}Never deployed</span>` : ""),
-      addr ? `<span${tip("Public address")}>${ic("unplug", "sm")}${esc(addr)}</span>` : "",
+      addr ? `<a class="site" href="https://${esc(addr)}" target="_blank" rel="noopener noreferrer"${tip("Open the site in a new tab")}>${ic("unplug", "sm")}${esc(addr)}</a>` : "",
     ].join("");
     patch(r.part("id"), `<h1>${esc(r.name)} <span class="st c-${s.tone}"${tip(s.tip)}>${esc(s.label)}</span></h1><div class="meta">${meta}</div>`);
     if (busy(r.name)) return;                       // keep a running button node (BM.actions owns it)
     const hasHistory = !!p?.deploy?.history?.length, nBk = r.backups?.snapshots?.length;
-    const pauseBtn = paused(s.key) ? actBtn("project.resume", r.name) : actBtn("project.pause", r.name);
+    const pauseAct = paused(s.key) ? "project.resume" : "project.pause", pauseBtn = actBtn(pauseAct, r.name);
+    const viewOnly = ["project.deploy", "project.rollback", "project.backup", "project.restore", pauseAct].some(n => !BM.store.can(n, r.name));
     patch(r.part("bar"), [
       `<div class="seg">${actBtn("project.deploy", r.name)}${actBtn("project.rollback", r.name, {why: p && !hasHistory ? "No earlier release to go back to." : ""})}</div>`,
-      `<div class="seg">${actBtn("project.backup", r.name, {why: p?.backup_available === false ? "Backups are off for this project." : ""})}${actBtn("project.restore", r.name, {why: r.backups && !nBk ? "No backups yet." : ""})}</div>`,
+      `<div class="seg">${actBtn("project.backup", r.name, {why: p?.backup_available === false ? "Backups are off for this project." : ""})}${actBtn("project.restore", r.name, {icon: "restore", why: r.backups && !nBk ? "No backups yet." : r.backups && !backupRows(r.backups).some(b => b.restorable) ? "No verified backups. Unsigned ones restore only from the server." : ""})}</div>`,
       `<div class="seg">${pauseBtn}</div>`,
       `<div class="seg"><a class="btn ibtn" href="${esc(BM.router.href(r.name, "logs"))}" aria-label="Logs"${tip("Recent output from the app's containers.", "Logs")}>${ic("list")}</a>`
         + `<button class="btn ibtn" type="button" data-menu="more" aria-label="More" aria-haspopup="menu"${tip("Check for vulnerabilities, staged release", "More")}>${ic("more")}</button></div>`,
+      viewOnly && BM.store.catalog ? allowLink(r.name, "View only · Allow actions ›") : "",
     ].join(""));
   }
+  /** The one visible cue for grant-disabled actions: opens Settings at this project's Access row. */
+  const allowLink = (name, text) => `<a class="allow" href="${esc(BM.router.href(name, "settings", "access"))}"${tip("This dashboard can view this project but not act on it.")}>${esc(text)}</a>`;
   function drawWhy(r) {
     if (busy(r.name) && r.part("why").querySelector(".busy")) return;
     const needs = BM.words.needs(BM.store.snap).filter(x => x.project === r.name).slice(0, 2);
     patch(r.part("why"), needs.map(n => {
-      const fix = n.act === "project.deploy" ? actBtn(n.act, r.name, {cls: "btn sm", text: true})
+      let fix = n.act === "project.deploy" ? actBtn(n.act, r.name, {cls: "btn sm", text: true, label: "Deploy fix", help: "Deploy a fixed release. The project comes back on its own once it is clean."})
         : n.act === "project.backup" ? actBtn(n.act, r.name, {cls: "btn sm", text: true, label: "Retry backup", icon: "refresh"}) : "";
+      if (fix && !BM.store.can(n.act, r.name) && BM.store.catalog) fix = `<span class="fix">${fix}${allowLink(r.name, "Allow actions ›")}</span>`;
       return `<div class="alert c-${esc(n.tone)}" role="status">${ic(n.icon)}<span${tip(n.tip)}><b>${esc(n.title)}</b><span class="why">${esc(n.why)}</span></span>${fix}</div>`;
     }).join(""));
   }
@@ -156,7 +185,7 @@
     const m = metricsOf(r.name), failed = BM.store.metrics.failed;
     const meta = failed ? `<span${tip(BM.words.say(failed))}>${ic("warn", "sm")}Charts stopped</span>`
       : !m ? `${ic("chart", "sm")}Waiting for data`
-      : !running(r.name) ? `<span${tip("No containers are running for this project, so there is nothing to measure.")}>${ic("pause", "sm")}Not running</span>`
+      : stopped(r.name) ? `<span${tip("No containers are running for this project, so there is nothing to measure.")}>${ic("pause", "sm")}Not running</span>`
       : `${ic("chart", "sm")}Last 15 min`;
     patch(r.part("livemeta"), meta);
     const lim = m?.memLimit;
@@ -167,37 +196,41 @@
   function drawReleases(r) {
     if (busy(r.name) && r.part("rel").querySelector(".busy")) return;
     if (!r.proj) {
-      patch(r.part("rel"), r.projErr ? (r.projErr.refused ? `<div class="panel empty"${tip(NO_ACCESS)}>No access</div>` : problem(errText(r.projErr))) : `<div class="panel"><span class="skel"></span></div>`);
+      patch(r.part("rel"), r.projErr ? (r.projErr.refused ? `<div class="panel empty">No access ${allowLink(r.name, "Allow ›")}</div>` : problem(errText(r.projErr))) : `<div class="panel"><span class="skel"></span></div>`);
       return;
     }
     const rows = releaseRows(r.proj);
     if (!rows.length) { patch(r.part("rel"), `<div class="panel empty">Not deployed yet</div>`); return; }
+    const hasChange = rows.some(x => x.change), hasCommit = rows.some(x => x.commit);
     const body = rows.map(x => {
       const tag = x.state === "live" ? ` <span class="tag c-ok"${tip("Serving traffic now")}>Live</span>`
         : x.state === "staged" ? ` <span class="tag c-info"${tip(x.ready ? "Built and tested on the staging address, not live yet." : "Still starting on the staging address.")}>Staged</span>` : "";
-      const act = x.state === "staged" ? actBtn("project.promote", r.name, {cls: "btn sm primary", text: true, why: x.ready ? "" : "Wait until the staged release is ready."})
+      const act = x.state === "staged" ? actBtn("project.promote", r.name, {cls: "btn sm primary", text: true, label: "Make live", why: x.ready ? "" : "Wait until the staged release is ready."})
         : x.rollback ? actBtn("project.rollback", r.name, {cls: "btn ibtn sm ghost", label: "Roll back to this", help: "Go back to this release. The current one is kept."}) : "";
-      const at = Number.isFinite(x.at) ? when(x.at) : `<span class="t3">–</span>`;
-      return `<tr class="${x.state === "live" ? "live-row" : ""}"><td>${at}${tag}</td><td data-l=""><button class="ref mono" type="button" data-copy="${esc(x.ref)}"${tip("Copy")}>${esc(x.ref)}</button></td><td class="act-c">${act}</td></tr>`;
+      // The release ID lives in the tooltip; a click copies it.
+      const at = `<button class="ref" type="button" data-copy="${esc(x.ref)}"${tip(`Release ${x.ref}. Click to copy.`, Number.isFinite(x.at) ? abs(x.at) : "")}>${esc(Number.isFinite(x.at) ? ago(x.at) : "–")}</button>`;
+      const cols = (hasChange ? `<td data-l="">${esc(x.change || "")}</td>` : "") + (hasCommit ? `<td data-l="">${x.commit ? `<span class="mono t2">${esc(x.commit)}</span>` : ""}</td>` : "");
+      return `<tr class="${x.state === "live" ? "live-row" : ""}"${act ? ` data-row-act` : ""}><td>${at}${tag}</td>${cols}<td class="act-c">${act}</td></tr>`;
     }).join("");
-    patch(r.part("rel"), `<div class="panel"><table class="tbl"><thead><tr><th>Released</th><th>Release</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`);
+    const head = `<th>Released</th>${hasChange ? "<th>Change</th>" : ""}${hasCommit ? "<th>Commit</th>" : ""}<th></th>`;
+    patch(r.part("rel"), `<div class="panel"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`);
   }
   function drawBackups(r) {
     const rows = backupRows(r.backups), h = backupHealth(rows, BM.store.snap.jobs?.jobs, r.name);
-    patch(r.part("bkmeta"), h.failing ? `<span class="c-warn st"${tip(BM.words.say(h.job.error?.message, "The last backup failed."), "Failing")}>Failing</span>`
+    patch(r.part("bkmeta"), h.failing ? `<span class="c-warn st"${tip(BM.words.failure?.(h.job.error?.message, h.job.action)?.what || BM.words.say(h.job.error?.message, "The last backup failed."), "Failing")}>Failing</span>`
       : Number.isFinite(h.latest) ? `<span${tip(`Latest backup ${abs(h.latest)}`)}>${ic("check", "sm")}${esc(ago(h.latest))}</span>` : "");
     if (busy(r.name) && r.part("bk").querySelector(".busy")) return;
     if (!BM.store.catalog) { patch(r.part("bk"), `<div class="panel"><span class="skel"></span></div>`); return; }
-    if (!BM.store.can("backups.list", r.name) || r.bkErr?.refused) { patch(r.part("bk"), `<div class="panel empty"${tip(NO_ACCESS)}>No access</div>`); return; }
+    if (!BM.store.can("backups.list", r.name) || r.bkErr?.refused) { patch(r.part("bk"), `<div class="panel empty">No access ${allowLink(r.name, "Allow ›")}</div>`); return; }
     if (!r.backups) { patch(r.part("bk"), r.bkErr ? problem(errText(r.bkErr)) : `<div class="panel"><span class="skel"></span></div>`); return; }
     if (!rows.length) { patch(r.part("bk"), `<div class="panel empty">No backups yet</div>`); return; }
-    const body = rows.slice(0, 8).map(b => `<tr><td class="nw">${when(b.at)}</td><td data-l="">${esc(b.kind)} <span class="tag c-${b.status.tone}"${tip(b.status.tip)}>${esc(b.status.label)}</span></td>`
+    const body = rows.slice(0, 8).map(b => `<tr data-row-act><td class="nw">${when(b.at)}</td><td data-l="">${esc(b.kind)}${b.status ? ` <span class="tag c-${b.status.tone}"${tip(b.status.tip)}>${esc(b.status.label)}</span>` : ""}</td>`
       + `<td class="r nw" data-l="">${esc(b.size ?? "–")}</td>`
-      + `<td class="act-c">${actBtn("project.restore", r.name, {cls: "btn ibtn sm ghost", label: "Restore this", help: "Restore this backup. A backup of now is taken first.", attrs: ` data-snapshot="${esc(b.name)}"`})}</td></tr>`).join("");
+      + `<td class="act-c">${actBtn("project.restore", r.name, {cls: "btn ibtn sm ghost", label: "Restore this", icon: "restore", help: "Restore this backup. A backup of now is taken first.", why: b.restorable ? "" : b.unsigned ? "Not signed by this box, so it restores only from the server." : "Its signature does not check out, so it restores only from the server.", attrs: ` data-snapshot="${esc(b.name)}"`})}</td></tr>`).join("");
     patch(r.part("bk"), `<div class="panel"><table class="tbl"><tbody>${body}</tbody></table></div>`);
   }
   function jobSub(j) {
-    if (j.state === "failed") return BM.words.say(j.error?.message, "It failed.");
+    if (j.state === "failed") return BM.words.failure?.(j.error?.message, j.action)?.what || BM.words.say(j.error?.message, "It failed.");
     if (j.state === "running") return "Running";
     if (j.state === "queued") return "Waiting to start";
     return "";
@@ -254,7 +287,8 @@
     const jobs = [load(r, "proj", paths.project(r.name), {force}).then(() => { drawHead(r); drawReleases(r); })];
     if (BM.store.can("backups.list", r.name)) jobs.push(load(r, "backups", paths.backups(r.name), {force}).then(() => { drawBackups(r); drawHead(r); }));
     else r.backups = null;
-    if (secShared(r.name)) jobs.push(load(r, "sec", paths.security(r.name), {force, maxAge: 60000}).then(() => drawVuln(r)));
+    // Sensitive read: never forced, at most once a minute per project, and only while its page is shown.
+    if (secShared(r.name)) jobs.push(load(r, "sec", paths.security(r.name), {maxAge: 60000}).then(() => drawVuln(r)));
     if (app) jobs.push(r.app.refresh({force}));
     await Promise.all(jobs);
   }
@@ -269,16 +303,21 @@
   async function restore(r, button, snapshot) {
     if (button.getAttribute("aria-disabled") === "true") return;
     if (!snapshot) {
-      const rows = backupRows(r.backups);
-      if (!rows.length || !BM.sheets?.ask) return;
+      // Only verified backups can be restored from the dashboard (unsigned ones need the server).
+      const list = backupRows(r.backups).filter(b => b.restorable).slice(0, 20);
+      if (!list.length || !BM.sheets?.ask) return;
       snapshot = await BM.sheets.ask({title: `Restore ${r.name}`, help: "A backup of now is taken first.", confirmLabel: "Restore", passkey: true,
-        choices: rows.slice(0, 20).map(b => ({value: b.name, label: `${b.kind}, ${ago(b.at)}`, detail: [abs(b.at), b.size].filter(Boolean).join(" · "), tone: b.status.tone}))});
+        choices: list.map(b => ({value: b.name, label: `${b.kind}, ${ago(b.at)}`, detail: [abs(b.at), b.size].filter(Boolean).join(", "), tone: b.status?.tone}))});
       if (!snapshot) return;
     }
     runPlatform(r, "project.restore", button, {snapshot});
   }
+  const phone = () => matchMedia("(max-width:640px)").matches;
   function onClick(r, e) {
-    const b = e.target.closest("button,a"); if (!b || !r.root.contains(b)) return;
+    let b = e.target.closest("button,a");
+    // On a phone the whole backup or release row is the target: forward to the row's action button.
+    if (!b && phone()) { const tr = e.target.closest("tr[data-row-act]"); b = tr?.querySelector(".act-c [data-act]"); if (b) return b.click(); }
+    if (!b || !r.root.contains(b)) return;
     if (b.dataset.copy) { BM.ui.copy(b.dataset.copy); return; }
     if (b.dataset.menu === "more") { e.stopPropagation(); toggleMenu(r, b); return; }
     const act = b.dataset.act; if (!act) return;
@@ -289,14 +328,16 @@
   function toggleMenu(r, anchor) {
     if (menu) { closeMenu(); return; }
     const staged = !!r.proj?.staging?.active;
-    const items = [
-      actBtn("project.rescan", r.name, {cls: "mi", text: true}),
-      actBtn("project.promote", r.name, {cls: "mi", text: true, label: "Make staged release live", why: staged ? "" : "Nothing is staged."}),
-      actBtn("project.unstage", r.name, {cls: "mi", text: true, label: "Discard staged release", why: staged ? "" : "Nothing is staged."}),
-    ];
+    // Staged-release items only exist while something is staged; a disabled item says why on its own line.
+    const item = (name, label) => {
+      const a = actSpec(name, r.name), why = a.allowed ? "" : "View only. Allow actions in Settings → Access.";
+      return `<button type="button" role="menuitem" data-act="${esc(name)}"${why ? ` aria-disabled="true"` : ""}${tip([a.help, a.passkey ? PK_NOTE : ""].filter(Boolean).join(" "))}>`
+        + `${ic(a.icon)}<span class="mi-l">${esc(label || a.label)}${why ? `<small class="mi-why">${esc(why)}</small>` : ""}</span>`
+        + `${a.passkey ? `<span class="dot c-passkey" aria-hidden="true"></span>` : ""}</button>`;
+    };
+    const items = [item("project.rescan")].concat(staged ? [item("project.promote", "Make staged release live"), item("project.unstage", "Discard staged release")] : []);
     menu = document.createElement("div"); menu.className = "menu"; menu.setAttribute("role", "menu");
     menu.innerHTML = items.join("");
-    for (const m of menu.querySelectorAll("button")) { m.setAttribute("role", "menuitem"); m.classList.remove("pk"); if (m.matches('[data-act]') && actSpec(m.dataset.act, r.name).passkey) m.insertAdjacentHTML("beforeend", `<span class="dot c-passkey" aria-hidden="true"></span>`); }
     document.body.append(menu);
     const a = anchor.getBoundingClientRect(), w = menu.offsetWidth;
     menu.style.left = Math.max(8, Math.min(innerWidth - w - 8, a.right - w)) + "px";
@@ -374,6 +415,6 @@
     hide() { current = null; closeMenu(); },
     renderLogs,
     /* pure helpers, for tests */
-    refTime, releaseRows, backupRows, backupHealth, jobsFor, vulnSummary,
+    refTime, releaseRows, backupRows, backupHealth, jobsFor, vulnSummary, siteHost, stopped,
   };
 })();

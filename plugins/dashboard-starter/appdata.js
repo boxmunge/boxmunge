@@ -159,13 +159,15 @@
       if (!el.firstElementChild) el.innerHTML = `<div class="sec-h"><h2>App</h2><span class="meta"><span class="bar appacts"></span></span></div><div class="appbody"></div>`;
       let body;
       if (!BM.store.catalog) body = `<div class="panel"><span class="skel"></span></div>`;
-      else if (!BM.store.can("app.catalog", project) || catErr?.refused) body = `<div class="panel empty"${tip(NO_ACCESS)}>No access to app data</div>`;
+      else if (!BM.store.can("app.catalog", project) || catErr?.refused) body = `<div class="panel empty">No access to app data <a class="allow" href="${esc(BM.router.href(project, "settings", "access"))}"${tip("Let this dashboard read the app's data.")}>Allow ›</a></div>`;
       else if (catErr && !catalog) body = `<div class="panel problem c-warn">${ic("warn")}<span class="grow">${esc(sayErr(catErr))}</span></div>`;
       else if (!catalog) body = `<div class="panel"><span class="skel"></span></div>`;
       else if (!catalog.data?.length) body = acts.length ? "" : `<div class="panel empty"${tip("Apps can share counts, tables and buttons here by declaring them in their manifest.")}>No app data</div>`;
       else body = `<div class="panel appdata">${catalog.data.map(d => itemHtml(d, catalog.data.length > 1)).join("")}</div>`;
       // Keep a running action's button node: BM.actions owns its busy state and the result line after it.
-      if (!BM.actions?.busy?.(project)) patch(el.querySelector(".appacts"), acts.map(actionButton).join(""));
+      const allow = acts.length && !BM.store.can("app.action", project)
+        ? `<a class="allow" href="${esc(BM.router.href(project, "settings", "access"))}"${tip("This dashboard can view the app but not run its actions.")}>View only · Allow ›</a>` : "";
+      if (!BM.actions?.busy?.(project)) patch(el.querySelector(".appacts"), acts.map(actionButton).join("") + allow);
       patch(el.querySelector(".appbody"), body);
     }
     async function readItem(d, {force = false} = {}) {

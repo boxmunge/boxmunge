@@ -43,8 +43,8 @@
       </div></div>`;
   }
   function markup() {
-    const off = support === "denied";
-    const head = `<div class="scr-h"><span class="t2">${walls ? S.count(walls.length) : ""}</span>
+    const off = support === "denied", unavailable = failure === S.unavailable;
+    const head = unavailable ? "" : `<div class="scr-h"><span class="t2">${walls ? S.count(walls.length) : ""}</span>
       <button class="btn sm pk" data-act="new" aria-label="${S.newTitle}"${off || !walls ? " disabled" : ""}${tip(S.newTip, S.newTitle)}>${ic("plus", "sm")}${S.new}</button></div>`;
     const pair = pairing ? `<div class="scr-pair" role="status">
       <div class="scr-pair-h">${ic("check", "sm")}<b>${S.pairTitle}</b>
@@ -52,7 +52,7 @@
       <div class="scr-link"><code class="mono">${esc(pairing)}</code>
         <button class="btn ibtn sm" data-act="copy" aria-label="${S.copy}"${tip(S.copy)}>${ic("copy", "sm")}</button></div>
       <p class="t2">${S.pairNote}</p></div>` : "";
-    const error = failure ? `<p class="scr-err c-danger">${ic("warn", "sm")}<span>${esc(failure)}</span></p>` : "";
+    const error = unavailable ? `<p class="empty">${esc(failure)}</p>` : failure ? `<p class="scr-err c-danger">${ic("warn", "sm")}<span>${esc(failure)}</span></p>` : "";
     const list = walls === null ? (failure ? "" : `<p class="empty">${S.loading}</p>`) : off ? `<p class="empty">${S.off}</p>`
       : walls.length ? `<div class="rows scr-list">${walls.map(row).join("")}</div>` : `<p class="empty">${S.empty}</p>`;
     return `<div class="scr">${head}${pair}${error}${list}</div>`;
