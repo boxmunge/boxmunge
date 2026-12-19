@@ -320,7 +320,9 @@ at admission and execution; source redeploys cannot expand it. `ui enable`
 (from the deploy shell, no sudo) installs the signed starter without an access
 question and lets it view every project, including later ones and their app
 data (only logs and security findings need separate grants). If nobody signs in
-with a passkey within 24 hours, the dashboard switches itself off. Root access controls
+with a passkey on any dashboard within 24 hours, sign-in switches off for every
+dashboard plugin on the box (see
+[How dashboards share the box](CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box)). Root access controls
 are described in [operations](../on-server/OPERATIONS.md#plugin-access-in-0131).
 
 Enroll a real passkey with `ui enroll` over SSH and open the printed enrollment

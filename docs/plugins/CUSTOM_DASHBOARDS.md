@@ -5,6 +5,79 @@ starter with the layout editor, chart panels and installed theme packages in
 0.13.1. This guide covers both paths. The [plugin API](../PLUGIN_API.md)
 remains the authority for installed behaviour.
 
+## How dashboards share the box
+
+A box has one sign-in gate. It has one sign-in host (the auth host) and one
+set of passkeys. Every dashboard plugin (manifest `role: ui`) sits behind that
+gate, each on its own host. The built-in dashboard is just the first one.
+
+| | Built-in dashboard | Custom dashboard plugin | Shared by all |
+|---|---|---|---|
+| Set up by | `ui enable HOST` | `plugin install`, with `--auth-host HOST` the first time | The gate: `ui setup --auth-host HOST`, or either command above |
+| Host, data volume, permissions | Its own | Its own | Never shared |
+| Project access | View access to every project, granted at enable | From its project manifest, from root, or both | Capped by box policy |
+| Updates | With each platform upgrade | Through your own deploy or install | |
+| Sign-in | A passkey tap on its host | A passkey tap on its host | The same passkeys work everywhere |
+| Box settings, status screens, appearance | Yes | Yes, any `role: ui` plugin | |
+| 24-hour claim window | Counts | Counts | One window for the whole box |
+
+**Choosing a route.** `ui enable HOST` sets up the gate and installs the
+built-in dashboard. It opens the claim window and, the first time (or with
+`--all-projects`), gives the built-in dashboard view access to every project.
+A box that only runs a custom dashboard doesn't need that. Use
+`ui setup --auth-host HOST`, or install your plugin with `--auth-host HOST`.
+Either sets up the gate only. No built-in dashboard, no claim window.
+
+**Several at once.** A custom plugin doesn't need the built-in dashboard. You
+can run several together, up to 128 plugins of any kind. Each has its own host,
+data volume and permissions. The built-in dashboard and your plugins never
+touch each other's data or permissions.
+
+**Signing in.** Sign-in is per host. The same passkeys work on every
+dashboard, but signing in on one doesn't sign you in to another. Each
+dashboard needs one passkey tap.
+
+**Access for a custom plugin.** A plugin starts with no access to your
+projects. It gets access from either or both of these:
+
+- the project manifest, `plugins: allow: {<plugin>: observe|operate|manage}`,
+  which takes effect when you deploy the project;
+- root's `plugin access add <plugin> --project P|* --level L`.
+
+The highest level wins, capped by box policy. A manifest `"*"` wildcard gives
+observe only. An allow entry can exist before the plugin is installed. It
+takes effect on install. Installing or removing a plugin needs root.
+
+**What any `role: ui` plugin can do.** Change box settings (each change needs
+a passkey), show status screens (root can switch them off for a plugin with
+`plugin wall NAME on|off`) and set appearance. These are not reserved for the
+built-in dashboard.
+
+**What only the built-in dashboard has.** View access to every project,
+granted automatically at enable. Self-updating on platform upgrade. The claim
+window.
+
+**The 24-hour claim window.** It works at the gate, not at one dashboard. If
+nobody signs in with a passkey on any of the box's dashboards within 24 hours
+of `ui enable`, sign-in is switched off for all dashboard plugins on the box,
+custom ones too, and their sessions end. Settings, passkeys, layouts and
+grants are kept. A sign-in on any dashboard claims the box. `ui enable`
+switches sign-in back on. Paired status screens wait, showing a temporary 503,
+and carry on after re-enable; they are not unpaired. Boxes set up with
+`ui setup` or `--auth-host` alone, and boxes enabled before 0.13.5, are never
+switched off.
+
+**What is kept.** A reinstall or update keeps data, host, permissions and
+identity. Remove ends sessions and drops root-granted access, but keeps the
+data volume unless you give `--purge`. Access from a project manifest comes
+back on reinstall under the same name. `ui teardown` removes the gate, so
+remove plugins first.
+
+**Status screens** show health by function, not by product: firewall,
+intrusion blocking, login protection, file integrity and so on. Checks of the
+same function merge at the worst status. Project names are shown. Check
+details never are.
+
 ## 1. Which path to take
 
 | Path | Choose it when | What you own |

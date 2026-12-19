@@ -56,6 +56,7 @@ Default platform reads need no project consent: `status.get`, `health.get`,
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
+Box settings, status screens and appearance are open to any plugin with role `ui`, not only the starter; view access to every project, self-update on platform upgrade and the claim window belong to the starter alone. See [How dashboards share the box](plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box).
 
 In an ordinary schema-3 project manifest, merge this block:
 
@@ -652,7 +653,8 @@ fixed `boxmunge-ui enable *` sudo rule), over supervisor SSH, or through
 boxmunge-cli's supervisor transport. A first enable (or `--all-projects`) writes
 root's `"*"` observe entry for the dashboard (origin `ui enable`) so it views
 every project, including later ones, app data included; a first enable also
-opens a 24-hour claim window that one passkey sign-in closes; see
+opens a 24-hour claim window that one passkey sign-in on any dashboard closes
+(the window covers every dashboard plugin on the box, not only the starter); see
 OPERATIONS.md, "Enable the optional UI". It checks DNS and any existing auth host
 before changing state, then probes anonymous registry access. A release installs
 `ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version
@@ -673,7 +675,9 @@ separately from a connection failure;
 either refusal changes nothing. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify.
 
-`ui setup --auth-host HOST` is the underlying host-key setup command. `ui enroll` creates a
+`ui setup --auth-host HOST` is the underlying host-key setup command; it (or `plugin install --auth-host`) sets up the gate
+without the starter and opens no claim window, for a box that only runs a custom dashboard.
+See [How dashboards share the box](plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box). `ui enroll` creates a
 short-lived enrollment link over SSH. `ui passkeys list` and `ui passkeys remove`
 are the operator's recovery tools. The gate exposes narrow enrollment, login and
 approval pages. It never gets passkey-store write access or a signing key.
