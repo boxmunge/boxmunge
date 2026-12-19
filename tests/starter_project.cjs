@@ -199,6 +199,7 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   assert.equal(recorded[0].change, 'Fix VAT'); assert.equal(recorded[0].commit, 'ccccccc'); assert.equal(recorded[0].via, 'deploy');
   assert.equal(recorded[1].by, null); assert.equal(recorded[1].failed, false); assert.equal(recorded[1].took, null, 'an old record renders without details');
   assert.equal(project.byWords('operator:ssh'), 'the owner'); assert.equal(project.byWords('plugin:webui'), 'plugin webui'); assert.equal(project.byWords(null), null);
+  assert.equal(project.byWords('timer:boxmunge-container-update'), 'automatic (update)'); assert.equal(project.byWords('agent:mcp(mcp-serve)'), 'an agent');
   assert.equal(project.refLabel('a'.repeat(40)), 'aaaaaaa'); assert.equal(project.refLabel('shop-2026-12-18T220237'), 'shop-2026-12-18T220237');
 }
 /* backup rows and health */

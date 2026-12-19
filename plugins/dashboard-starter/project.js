@@ -27,7 +27,8 @@
     const m = /^(operator|agent|plugin|timer|assistant|gate):?(.*)$/.exec(by || "");
     if (!m) return by || null;
     const name = m[2].replace(/^mcp\((.*)\)$/, "$1");
-    return {operator: "the owner", agent: `agent ${name}`, plugin: `plugin ${name}`, timer: "a timer", assistant: "the assistant", gate: "the gate"}[m[1]];
+    if (m[1] === "timer") return /update/.test(name) ? "automatic (update)" : "automatic";
+    return {operator: "the owner", agent: name === "mcp-serve" ? "an agent" : `agent ${name}`, plugin: `plugin ${name}`, assistant: "the assistant", gate: "the gate"}[m[1]];
   }
   /** Change text, short commit and how the release went, from the release's own record (`meta`) or any of the usual field names. */
   function notes(h) {

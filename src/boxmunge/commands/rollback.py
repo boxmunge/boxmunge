@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from boxmunge.consent_snapshot_client import update as update_consent_snapshot
+from boxmunge.deploy_meta import owner
 from boxmunge.commands.deploy_steps import record_deploy_state
 from boxmunge.commands.deploy_window import (
     WINDOW_ERRORS, candidate_tree_writes, installed_writes, refuse_before_install, refusal,
@@ -625,5 +626,5 @@ def cmd_rollback(args: list[str]) -> None:
     yes = parsed.has("--yes")
 
     paths = BoxPaths()
-    with regression_override(paths, project, override_reason("rollback", parsed)):
+    with owner(), regression_override(paths, project, override_reason("rollback", parsed)):
         sys.exit(run_rollback(project, paths, yes=yes))

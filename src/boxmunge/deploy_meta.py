@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from boxmunge.api.principal import Principal, Tier
+from boxmunge.fs_walk import running_as_root
 from boxmunge.git_slot import GitRefError, commit_subject, is_full_sha
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
@@ -39,6 +41,21 @@ def attributed(principal_id: str) -> Iterator[None]:
         yield
     finally:
         _BY.reset(token)
+
+
+def owner() -> AbstractContextManager[None]:
+    """The owner at the deploy shell or CLI: the operator route job_cmd uses."""
+    return attributed(Principal.operator("supervisor" if running_as_root() else "ssh").id)
+
+
+def agent(client: str = "mcp-serve") -> AbstractContextManager[None]:
+    """An agent over MCP, named as action_call names it."""
+    return attributed(Principal.agent(client).id)
+
+
+def automatic(unit: str) -> AbstractContextManager[None]:
+    """A systemd timer's run (the principal kind that names a unit)."""
+    return attributed(Principal.timer(unit, Tier.OPERATE).id)
 
 
 def build(paths: BoxPaths, project: str, ref: str, component: str, rc: int,

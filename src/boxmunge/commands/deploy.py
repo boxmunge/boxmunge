@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from boxmunge.deploy_meta import build as release_meta
+from boxmunge.deploy_meta import build as release_meta, owner
 from boxmunge.consent_snapshot_client import update as update_consent_snapshot
 from boxmunge.admin_startup import warn_unstable_admin
 from boxmunge.plugin_name_reuse import print_project_name_reuse_notices
@@ -534,7 +534,7 @@ def cmd_deploy(args: list[str]) -> None:
         from boxmunge.commands import install_abandon
         sys.exit(install_abandon.run_abandon(project, BoxPaths()))
     paths, reason = BoxPaths(), guard.override_reason("prod-deploy", parsed)
-    with (dns_pending(parsed.has(DNS_PENDING)),
+    with (owner(), dns_pending(parsed.has(DNS_PENDING)),
           prod_deploy_acceptance(paths, project, parsed.has(ACCEPT_FLAG)),
           guard.regression_override(paths, project, reason)):
         sys.exit(run_deploy(project, paths, ref=parsed.get("--ref"),

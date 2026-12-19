@@ -86,3 +86,32 @@ def test_view_matches_the_schema(meta) -> None:
 
 def test_view_of_an_old_record_is_null() -> None:
     assert deploy_meta.view(None) is None
+
+
+def test_attribution_helpers_use_the_principal_ids() -> None:
+    def who():
+        return deploy_meta._BY.get()
+    with deploy_meta.agent():
+        assert who() == "agent:mcp(mcp-serve)"
+    with deploy_meta.automatic("boxmunge-container-update"):
+        assert who() == "timer:boxmunge-container-update"
+    with patch("boxmunge.deploy_meta.running_as_root", return_value=False), deploy_meta.owner():
+        assert who() == "operator:ssh"
+    with patch("boxmunge.deploy_meta.running_as_root", return_value=True), deploy_meta.owner():
+        assert who() == "operator:supervisor"
+    assert who() is None
+
+
+def test_cli_and_tui_deploys_are_attributed_to_the_owner(paths: BoxPaths) -> None:
+    from boxmunge.tui import actions
+    seen = []
+    with patch("boxmunge.commands.deploy.run_deploy", lambda *a, **k: seen.append(deploy_meta._BY.get()) or 0):
+        actions._handlers("shop", paths)["deploy"]()
+    assert seen and seen[0].startswith("operator:")
+
+
+def test_mcp_deploy_is_attributed_to_the_agent() -> None:
+    from boxmunge import mcp_tools
+    seen = []
+    mcp_tools._as_agent(lambda: seen.append(deploy_meta._BY.get()) or 0)
+    assert seen == ["agent:mcp(mcp-serve)"]
