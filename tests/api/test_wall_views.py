@@ -133,3 +133,8 @@ def test_health_labels_are_merged_before_the_cap_so_a_late_failure_still_shows()
     rows = [{'name': 'docker', 'status': 'ok'}] * 60 + [{'name': 'ufw', 'status': 'error'}]
     result = wall_views.project('health.get', {'checks': rows})['checks']
     assert {'name': 'Firewall', 'status': 'error'} in result and len(result) <= 50
+
+
+def test_unknown_or_missing_status_counts_as_error_when_merging():
+    rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-bouncer'}, {'name': 'crowdsec-firewall', 'status': 'weird'}]
+    assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error'}]

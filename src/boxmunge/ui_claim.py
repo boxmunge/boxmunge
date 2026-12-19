@@ -269,9 +269,9 @@ def open_text(doc):
             "with a passkey before then. After one passkey sign-in it stays on.")
 
 
-def screen_refusal(paths):
-    return ("The dashboard is switched off. The owner can switch it on again with "
-            f"`{_enable_command(paths)}`.")
+def screen_refusal():
+    """Served to unauthenticated screens through the gate: it must not name the auth host."""
+    return "The dashboard is switched off. The owner can switch it on again with `ui enable`."
 
 
 def refusal(paths):

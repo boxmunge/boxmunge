@@ -47,6 +47,8 @@ def test_a_status_screen_session_is_not_a_claim(screens, paths):
         service.call("wall.check", {"host": "ui.example.com", "session": secret})
     assert refused.value.code == ErrorCode.UNAVAILABLE
     assert "turned off by the owner" not in str(refused.value)
+    assert str(refused.value) == "The dashboard is switched off. The owner can switch it on again with `ui enable`."
+    assert "ui.example.com" not in str(refused.value) and "--host" not in str(refused.value)
     with pytest.raises(ActionError):
         service.call("wall.exchange", {"host": "ui.example.com", "code": code})
     # The pairing survives: after a re-enable the same session is admitted again.

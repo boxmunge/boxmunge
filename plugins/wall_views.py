@@ -67,8 +67,10 @@ def screen_checks(rows):
     for row in rows:
         label = LABEL_OF.get(row.get('name'), GENERIC_CHECK)
         status = row.get('status')
-        if label not in merged or STATUS_RANK.get(status, -1) < STATUS_RANK.get(merged[label].get('status'), -1):
-            merged[label] = pick({'name': label, 'status': status}, ('name', 'status'))
+        if status not in STATUS_RANK:
+            status = 'error'   # an unknown or missing status must not mask a real error
+        if label not in merged or STATUS_RANK[status] < STATUS_RANK[merged[label]['status']]:
+            merged[label] = {'name': label, 'status': status}
     return list(merged.values())
 
 
