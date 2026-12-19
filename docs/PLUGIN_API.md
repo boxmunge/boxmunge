@@ -366,7 +366,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `themes.asset` | `id`, `asset` | Base64 `content`, fixed `content_type`, `sha256`; the GET route returns the decoded bytes |
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins |
-| `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
+| `health.get` | `fresh`? | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`, and from the [live state](#live-state) `tier` fast, slow or root and `checked_at`); `fresh: true` runs every check now instead (seconds, not milliseconds) |
 | `metrics.get` | `project`?, `after`? (seq), `limit`? (1-450, default 150) | Live CPU, memory, network and disk `samples`, box-wide and per project, oldest first; see [Live box metrics](#live-box-metrics) |
 | `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
 | `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
@@ -770,8 +770,34 @@ worker died before writing its last state event. Corrupt sequence gaps/duplicate
 carry a content-hash ID only when no app-event subscription is attached. With
 app events, only app frames advance the opaque app resume ID; fleet snapshots
 and approval changes do not overwrite it.
-Snapshots are checked every five seconds. Every connection begins with a fresh snapshot; this stream is not a historical event journal,
-and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed.
+A snapshot is sent when the [live state](#live-state) changes (within a second or two of a
+job or project change) and is re-checked every 10 seconds; it also carries `version`, the
+live state's change counter. Every connection begins with a snapshot from the live state, so a
+reconnect costs the box nothing; this stream is not a historical event journal,
+and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed: ages
+(`collected_at`, `checked_at`) changing alone send nothing. While the box's first health pass
+is still running, a new stream's snapshot has `health: null` and `pending: ["health"]`, and
+the full snapshot follows.
+
+### Live state
+
+The serving daemon keeps one shared copy of `status.get`, `health.get` and `jobs.list`,
+whatever the number of dashboards, tabs and status screens. It runs only while something
+reads it or a fleet stream is open, and stops two minutes after the last. Jobs and project
+state are reloaded when their files change (checked every one to two seconds) and every 30
+seconds. Health runs in tiers: quick state checks every 5 seconds, Docker, network and
+log checks every 60 seconds and shortly after a job or project change, and root-only results
+come from root's five-minute health record, with its age in their detail. Each answer carries
+`collected_at` (when it was last confirmed) and `stale`: null when current, otherwise the
+reason it may be out of date (a refresh that failed, or none for a while). Old data is never
+presented as current. Permissions apply per caller on every read, exactly as for a live read.
+`health.get` with `fresh: true` runs every check now and updates the shared copy.
+
+`app.data` answers from a short-lived cache per plugin, project, endpoint, arguments and
+cursor: up to 10 seconds old, then served with `stale: "refreshing"` while one background
+read runs, or with the refresh's error as `stale`. `fetched_at` says when the app answered.
+A finished job or deploy on the box, or an app event from the project, makes the next read go
+to the app, so a read after an action always sees its effect.
 
 Both streams check authorization on every read, emit a heartbeat comment every
 10 seconds, provide `retry: 2000` and a `reconnect` rotation message before
@@ -947,7 +973,7 @@ action has a description, trusted `risk` and `params_schema` as JSON text.
 A project whose manifest has no `admin` block returns empty `data` and `actions`
 lists; naming one of its endpoints in `app.data` or `app.action` is `app_not_declared` (404).
 `app.data` takes `project`, `name`, optional `arguments` as a JSON object string,
-and an optional `cursor`. Its `json` result is a JSON string: parse it once to get the app's bounded data. Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
+and an optional `cursor`. Its `json` result is a JSON string: parse it once to get the app's bounded data. On a serving daemon it also has `fetched_at` and `stale` (see [Live state](#live-state)). Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
 
 `app.action` takes `project`, `name` and `arguments` as a JSON string. It is a
 plugin-only job. Arguments must match the manifest's closed object schema.
