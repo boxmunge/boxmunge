@@ -42,7 +42,7 @@ def test_production_start_refused_while_an_install_is_open(paths, project) -> No
     _txn(paths)
     sent: list[str] = []
     with patch("boxmunge.compose_guard.compose_up") as up, \
-            patch("boxmunge.notify.send_notification",
+            patch("boxmunge.alert_channels.pushover.send_notification",
                   lambda u, t, title, body, priority=0: sent.append(body) or True), \
             pytest.raises(ComposeRefused, match="shop-v2"):
         compose_up_checked(paths, P, component="upgrade", compose_files=FILES)
@@ -69,7 +69,7 @@ def test_alerted_once_per_transaction(paths, project) -> None:
     _txn(paths)
     sent: list[str] = []
     with patch("boxmunge.compose_guard.compose_up"), \
-            patch("boxmunge.notify.send_notification",
+            patch("boxmunge.alert_channels.pushover.send_notification",
                   lambda u, t, title, body, priority=0: sent.append(title) or True):
         for _ in range(3):
             with pytest.raises(ComposeRefused):

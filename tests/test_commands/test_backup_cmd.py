@@ -376,7 +376,7 @@ class TestNotifyPersistentLocks:
             f"hostname: box.example\n{pushover}")
 
     @patch("boxmunge.commands.backup_cmd.log_operation")
-    @patch("boxmunge.notify.send_notification", return_value=True)
+    @patch("boxmunge.alert_channels.pushover.send_notification", return_value=True)
     def test_pushover_sent_logs_operation(
         self, mock_send: MagicMock, mock_log_op: MagicMock, paths: BoxPaths,
     ) -> None:
@@ -389,7 +389,7 @@ class TestNotifyPersistentLocks:
         assert len(sent_logs) == 1
 
     @patch("boxmunge.commands.backup_cmd.log_operation")
-    @patch("boxmunge.notify.send_notification")
+    @patch("boxmunge.alert_channels.pushover.send_notification")
     def test_pushover_unconfigured_logs_warning(
         self, mock_send: MagicMock, mock_log_op: MagicMock, paths: BoxPaths,
     ) -> None:
@@ -398,7 +398,7 @@ class TestNotifyPersistentLocks:
         _notify_persistent_locks(paths, ["alpha", "beta"])
         mock_send.assert_not_called()
         log = paths.log_file.read_text()
-        assert "Alert not sent (backup-all SKIPPED (locked)): Pushover is not configured" in log
+        assert "Alert not sent (backup-all SKIPPED (locked)): no alert channel is configured" in log
         assert not [c for c in mock_log_op.call_args_list if "Pushover sent" in c.args[1]]
 
 class TestListSnapshots:

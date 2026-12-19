@@ -276,7 +276,7 @@ def _start(paths: BoxPaths, merged: dict, **kw) -> tuple:
     sent: list[tuple[str, str]] = []
     with patch("boxmunge.compose_guard.compose_up") as up, \
             patch("boxmunge.compose_resolve.resolve_deployed_config", return_value=merged), \
-            patch("boxmunge.notify.send_notification",
+            patch("boxmunge.alert_channels.pushover.send_notification",
                   lambda u, t, title, body, priority=0: sent.append((title, body)) or True):
         try:
             compose_up_checked(paths, "shop", component="deploy",

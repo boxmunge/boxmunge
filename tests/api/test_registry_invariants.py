@@ -29,9 +29,10 @@ THEME_READS = {"themes.list", "themes.asset"}
 # UI-role box settings: passkey-per-use writes run by the setup helper, and a
 # session-proof read and test send.
 SETTINGS_WRITES = {"settings.set_offsite", "settings.clear_offsite", "settings.set_alerts",
-                   "settings.clear_alerts"}
+                   "settings.clear_alerts", "settings.set_alert_channel",
+                   "settings.clear_alert_channel"}
 SETTINGS_READS = {"settings.get"}
-SETTINGS_SESSION = {"settings.test_alerts"}
+SETTINGS_SESSION = {"settings.test_alerts", "settings.test_alert_channel"}
 
 PHASE_A_ACTIONS = {
     "appearance.get", "platform.info", "status.get", "projects.list", "health.get", "metrics.get",

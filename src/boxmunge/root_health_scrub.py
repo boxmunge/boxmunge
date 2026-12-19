@@ -32,7 +32,7 @@ MAX_DETAIL = 600
 # shapes below still apply to it.
 MIN_VALUE = 6
 
-_CRED_NAME = (r"(?:token|secret|passw(?:or)?d|passphrase|credentials?|"
+_CRED_NAME = (r"(?:token|secret|topic|passw(?:or)?d|passphrase|credentials?|"
               r"key(?:_?id)?)")
 _SHAPES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"AGE-SECRET-KEY-[0-9A-Za-z]+"), REDACTED),

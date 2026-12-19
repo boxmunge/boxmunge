@@ -403,7 +403,7 @@ def test_send_alerts_no_pushover_config_logs_warning_returns_zero(
     sent = send_alerts((alert,), paths)
     assert sent == 0
     err = capsys.readouterr().err
-    assert "cve-alert" in err and "Alert not sent (t): Pushover is not configured" in err
+    assert "cve-alert" in err and "Alert not sent (t): no alert channel is configured" in err
 
 
 def test_send_alerts_calls_send_notification_per_alert(
@@ -415,7 +415,7 @@ def test_send_alerts_calls_send_notification_per_alert(
     def fake_send(user, token, title, message, priority=0):
         calls.append((user, token, title, message, priority))
         return True
-    monkeypatch.setattr("boxmunge.notify.send_notification", fake_send)
+    monkeypatch.setattr("boxmunge.alert_channels.pushover.send_notification", fake_send)
     alerts = (
         Alert(kind="quarantine", title="t1", body="b1", priority=1),
         Alert(kind="still_running", title="t2", body="b2", priority=1),
@@ -434,7 +434,7 @@ def test_send_alerts_continues_on_failure(monkeypatch, tmp_path, capsys) -> None
     seq = iter([True, False, True])
     def fake_send(*args, **kwargs):
         return next(seq)
-    monkeypatch.setattr("boxmunge.notify.send_notification", fake_send)
+    monkeypatch.setattr("boxmunge.alert_channels.pushover.send_notification", fake_send)
     alerts = (
         Alert(kind="quarantine", title="t1", body="b1", priority=1),
         Alert(kind="quarantine", title="t2", body="b2", priority=1),
@@ -443,7 +443,7 @@ def test_send_alerts_continues_on_failure(monkeypatch, tmp_path, capsys) -> None
     sent = send_alerts(alerts, paths)
     assert sent == 2
     err = capsys.readouterr().err
-    assert "cve-alert" in err and "Alert not sent (t2): Pushover request failed" in err
+    assert "cve-alert" in err and "Alert not sent (t2) to pushover (pushover):" in err and "Pushover request failed" in err
 
 
 # ---------- emit_scan_alerts ----------
@@ -456,7 +456,7 @@ def test_emit_scan_alerts_integration(monkeypatch, tmp_path) -> None:
     def fake_send(user, token, title, message, priority=0):
         sent_titles.append(title)
         return True
-    monkeypatch.setattr("boxmunge.notify.send_notification", fake_send)
+    monkeypatch.setattr("boxmunge.alert_channels.pushover.send_notification", fake_send)
 
     fd = _disp("CVE-2026-9999", base=Severity.CRITICAL,
                effective=Severity.CRITICAL,

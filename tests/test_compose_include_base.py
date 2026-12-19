@@ -288,7 +288,7 @@ def shop(paths: BoxPaths, monkeypatch) -> Path:
         "compose.yml": _services(web={"image": "nginx:1.27"}),
     })
     monkeypatch.setattr("boxmunge.compose_guard.compose_up", lambda *a, **kw: None)
-    monkeypatch.setattr("boxmunge.notify.send_notification", lambda *a, **kw: True)
+    monkeypatch.setattr("boxmunge.alert_channels.pushover.send_notification", lambda *a, **kw: True)
     return project_dir
 
 

@@ -32,7 +32,7 @@ def _errors(paths: BoxPaths) -> list[str]:
 
 def _tick(paths: BoxPaths, result: int, message: str, send) -> dict:
     from boxmunge.commands.health_state import update_health_state
-    with patch("boxmunge.notify.send_notification", send), \
+    with patch("boxmunge.alert_channels.pushover.send_notification", send), \
          patch("boxmunge.commands.health_state.compose_down"):
         update_health_state(NAME, result, message, paths)
     return read_state(paths.project_health_state(NAME))
@@ -74,7 +74,7 @@ class TestCriticalAlert:
         down = MagicMock()
         fail, ok = MagicMock(return_value=False), MagicMock(return_value=True)
         from boxmunge.commands.health_state import update_health_state
-        with patch("boxmunge.notify.send_notification", fail), \
+        with patch("boxmunge.alert_channels.pushover.send_notification", fail), \
              patch("boxmunge.commands.health_state.compose_down", down):
             update_health_state(NAME, 2, "db unreachable", box)
         state = read_state(box.project_health_state(NAME))
@@ -97,7 +97,7 @@ class TestCriticalAlert:
             "failure_reason": "db unreachable", "alerted": False,
         })
         ok = MagicMock(return_value=True)
-        with patch("boxmunge.notify.send_notification", ok):
+        with patch("boxmunge.alert_channels.pushover.send_notification", ok):
             record_still_stopped(NAME, box)
         assert ok.call_count == 1
         assert read_state(box.project_health_state(NAME))["alerted"] is True
@@ -124,7 +124,7 @@ class TestConfig:
         box.config_file.unlink()
         down, send = MagicMock(), MagicMock(return_value=True)
         from boxmunge.commands.health_state import update_health_state
-        with patch("boxmunge.notify.send_notification", send), \
+        with patch("boxmunge.alert_channels.pushover.send_notification", send), \
              patch("boxmunge.commands.health_state.compose_down", down):
             update_health_state(NAME, 2, "db unreachable", box)
         state = read_state(box.project_health_state(NAME))
@@ -141,11 +141,11 @@ class TestNotify:
         assert notify(paths, "t", "b", component="health") is False
         entries = _log_entries(paths)
         assert entries and entries[-1]["level"] == "warn"
-        assert "not configured" in entries[-1]["msg"]
+        assert "no alert channel is configured" in entries[-1]["msg"]
 
     def test_send_failure_is_an_error_and_false(self, box):
         from boxmunge.notify import notify
-        with patch("boxmunge.notify.send_notification", return_value=False):
+        with patch("boxmunge.alert_channels.pushover.send_notification", return_value=False):
             assert notify(box, "t", "b", component="health") is False
         assert any("Pushover request failed" in m for m in _errors(box))
 

@@ -126,6 +126,10 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),
     "cdn_trust.py:write_in_place": (1, _ROOT_CONF),
+    "alert_channels/status.py:record": (1, "state/.mkdir(exist_ok=True): state/ sits in "
+        "/opt/boxmunge, which only root writes, so deploy cannot plant a link at that name; "
+        "on a box it already exists and nothing is made (bare test roots only). The record "
+        "itself is written by atomic_write_bytes, which refuses a linked directory"),
     "ui_sites.py:_ensure_import": (1, _ROOT_CONF),  # the Caddyfile, in place
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
