@@ -96,6 +96,7 @@ async function scenario({theme = 'graphite', days = 6, endAt = null, expired = f
   assert.match((await scenario({badGrid: true})).get('wall-state').textContent, /invalid.*grid/i);
   for (const options of [{html: true}, {fail: path => path.endsWith('/value')}]) {
     const failing = await scenario(options);
+    if (options.html) assert.match(failing.get("wall-state").textContent + failing.get("wall-grid").textContent, /restarting/);
     assert.doesNotMatch(failing.get('wall-state').textContent, /Unexpected token|private HTML/);
     let delay = 0;
     for (let attempt = 1; attempt < 5; attempt++) {

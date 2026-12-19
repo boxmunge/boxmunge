@@ -31,6 +31,8 @@
       catch {
         // Only the gate answers 403 with a non-JSON body, and it means the screen has ended.
         if (response.status === 403) { stop(); throw new Error(ended); }
+        // An empty 502/503/504 comes from the proxy while the dashboard restarts; polling retries.
+        if ([502, 503, 504].includes(response.status)) throw new Error("The dashboard is restarting. This status screen retries shortly.");
         throw new Error("Cannot update this status screen. The box returned an unreadable response.");
       }
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Cannot update this status screen. The box returned an unreadable response.");
