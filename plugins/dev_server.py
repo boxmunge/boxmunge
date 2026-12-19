@@ -53,6 +53,7 @@ READ_LANE = 2
 WALL_LANE = 1
 CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE  # 1: approvals and actions are rare, one at a time
 WALL_BACKLOG = 4
+APP_READS = 1  # app admin reads (catalog, data) are slow: at most this many hold read lanes at once
 READ_BACKLOG = 6  # reads running or waiting for the read lane
 MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
 LANE_WAIT = 15.0
@@ -78,6 +79,7 @@ class Budget:
                       "control": threading.BoundedSemaphore(CONTROL_LANE),
                       "wall": threading.BoundedSemaphore(WALL_LANE)}
         self.backlog = threading.BoundedSemaphore(READ_BACKLOG)
+        self.app_reads = threading.BoundedSemaphore(APP_READS)
         self.wall_backlog = threading.BoundedSemaphore(WALL_BACKLOG)
         self.wall_cache, self.theme_cache = Cache(followers=WALL_BACKLOG), Cache(ttl=60, limit=16)
         self.theme_compiled = Cache(ttl=60, limit=16)
@@ -85,22 +87,33 @@ class Budget:
 
     @contextmanager
     def lane(self, name: str):
-        backlog = self.backlog if name == "read" else self.wall_backlog if name == "wall" else None
+        """"app" is a read that also needs the single app-read slot, so a slow app
+        admin endpoint can never keep every read lane from the fast reads."""
+        kind = "read" if name == "app" else name
+        backlog = self.backlog if kind == "read" else self.wall_backlog if kind == "wall" else None
         if backlog is not None and not backlog.acquire(blocking=False):
-            limit = READ_BACKLOG if name == "read" else WALL_BACKLOG
-            subject = "The dashboard" if name == "read" else "Status screens"
-            advice = ("Close extra dashboard tabs if this persists." if name == "read"
+            limit = READ_BACKLOG if kind == "read" else WALL_BACKLOG
+            subject = "The dashboard" if kind == "read" else "Status screens"
+            advice = ("Close extra dashboard tabs if this persists." if kind == "read"
                       else "It will try again shortly.")
             raise Busy(f"{subject} already has {limit} reads waiting for apid; "
                        f"it reads again on its next update. {advice}")
+        busy = UpstreamError(f"apid stayed busy for {LANE_WAIT:g}s with this dashboard's earlier "
+                             "requests. Retry; inspect slow app admin endpoints if this persists.")
         try:
-            if not self.lanes[name].acquire(timeout=LANE_WAIT):
-                raise UpstreamError(f"apid stayed busy for {LANE_WAIT:g}s with this dashboard's earlier "
-                                    "requests. Retry; inspect slow app admin endpoints if this persists.")
+            held_app = name == "app"
+            if held_app and not self.app_reads.acquire(timeout=LANE_WAIT):
+                raise busy
             try:
-                yield
+                if not self.lanes[kind].acquire(timeout=LANE_WAIT):
+                    raise busy
+                try:
+                    yield
+                finally:
+                    self.lanes[kind].release()
             finally:
-                self.lanes[name].release()
+                if held_app:
+                    self.app_reads.release()
         finally:
             if backlog is not None:
                 backlog.release()
@@ -346,7 +359,7 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
             status, document = result
             error = document.get("error")
             path = urlsplit(target).path
-            if (lane == "read" and method == "GET" and status == 503
+            if (lane in ("read", "app") and method == "GET" and status == 503
                     and path != "/v1/approvals" and not path.startswith(("/v1/approvals/", "/v1/actions/"))
                     and isinstance(error, dict) and error.get("code") == "unavailable"):
                 time.sleep(0.05)
@@ -431,7 +444,7 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
                     optional = {key: params[key] for key in ("arguments", "cursor") if key in params}
                     if optional:
                         suffix += "?" + urlencode(optional)
-                    status, document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix, lane="read")
+                    status, document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix, lane="app")
                 self._json(status, document)
                 return
             if self.path in ASSETS:

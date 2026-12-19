@@ -112,3 +112,16 @@ def test_screen_check_is_reused_briefly_then_asks_apid_again(monkeypatch):
     clock[0] += gate_app.SCREEN_CHECK_TTL + 0.1
     assert request() == 401 and calls == ['wall.check', 'wall.check']  # revocation lands after at most the window
     assert request() == 401 and len(calls) == 3  # failures are never reused
+
+
+def test_slow_app_reads_never_hold_every_read_lane():
+    budget = dev_server.Budget()
+    with budget.lane('app'):
+        # a second app read waits for the app slot without taking the second read lane...
+        assert not budget.app_reads.acquire(False)
+        # ...so a fast owner read still has a lane immediately
+        with budget.lane('read'):
+            pass
+    assert budget.app_reads.acquire(False) and budget.lanes['read'].acquire(False)
+    budget.app_reads.release(); budget.lanes['read'].release()
+    assert all(budget.backlog.acquire(False) for _ in range(dev_server.READ_BACKLOG))
