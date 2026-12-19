@@ -14,8 +14,11 @@ from boxmunge.plugin_root_flags import RootFlags
 from boxmunge.project_registry import load_registered_projects, read_only_registry
 from boxmunge.project_inventory import _records_a_deploy
 
-SECURITY_SCOPE = ('The security flag covers all /v1/security/* views, supply_chain.summary and '
-                  'supply_chain.project, and ending other sessions. Every use needs a passkey.')
+SECURITY_SCOPE = ('The security flag covers all /v1/security/* views (sessions, passkeys, sign-ins, '
+                  'audit log, shield), security.summary, supply_chain.summary and supply_chain.project, '
+                  'and ending other sessions. The plugin can read these views whenever a browser signed in '
+                  'to it with a passkey is using it; no second passkey per read. Ending a session needs a '
+                  'fresh passkey every time.')
 
 
 def notice_names(notice, plugin):
@@ -148,7 +151,9 @@ def run(args, paths):
         if read not in {'logs', 'security'}:
             usage_error('plugin', 'Sensitive --read must be logs or security.')
         op = {'logs': 'project.logs', 'security': 'security.project'}[read]
-        consequence = f'{"Allow" if action == "add" else "Revoke"} {plugin} sensitive {read} reads for {project}. Every use needs a passkey.'
+        consequence = (f'Allow {plugin} sensitive {read} reads for {project}. The plugin can read them whenever a '
+                       'browser signed in to it with a passkey is using it; no second passkey per read.'
+                       if action == 'add' else f'Revoke {plugin} sensitive {read} reads for {project}.')
         mutate = RootFlags.grant_sensitive if action == 'add' else RootFlags.revoke_sensitive
         change = lambda: mutate(paths, project, plugin, op)
     elif sub == 'security':

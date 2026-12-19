@@ -1,0 +1,343 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Box (home) screen: verdict, needs-you, box live strip, projects, activity, traffic and shield.
+   Renders from the store at once and patches one section at a time; canvases are mounted once.
+   The summary functions at the top are pure (no DOM) so tests/starter_home.cjs can load them. */
+"use strict";
+(() => {
+  const {esc, ic, tip} = BM.ui;
+  const {say} = BM.words;
+
+  /* ---------- pure summaries ---------- */
+  /** The headline from the needs list: text, tone and glyph. */
+  function verdict(needs) {
+    const n = needs.length;
+    if (!n) return {text: "All fine", tone: "ok", icon: "ok"};
+    const tone = needs.some(x => x.tone === "danger") ? "danger" : "warn";
+    return {text: n === 1 ? "1 thing needs you" : `${n} things need you`, tone, icon: "warn"};
+  }
+  /** Box checks: "12 of 13", with the checks that are not fine named in plain words. */
+  function checks(health) {
+    const list = health?.checks || [];
+    if (!list.length) return null;
+    const bad = list.filter(c => c.status !== "ok");
+    const ok = list.length - bad.length;
+    const tone = bad.some(c => c.status === "fail" || c.status === "error") ? "danger" : bad.length ? "warn" : "ok";
+    const tipText = bad.length
+      ? bad.map(c => `${BM.words.check(c.name)}: ${BM.words.checkDetail(c.name, c.detail) || (c.status === "warn" ? "Needs a look." : "Not fine.")}`).join(" ")
+      : "Every box check passes.";
+    return {text: `${ok} of ${list.length}`, ok, total: list.length, tone, tip: tipText};
+  }
+  const TRAFFIC_REASONS = {
+    "Caddy metrics not enabled": "Traffic counting is not switched on yet.",
+    "first reading pending": "First reading in a few seconds.",
+  };
+  const SHIELD_REASONS = {
+    "CrowdSec not installed": "The shield is not installed.",
+    "first reading pending": "First reading in a few seconds.",
+  };
+  const refusedText = e => e?.status === 403 ? "This dashboard cannot read this yet. Settings, Access shows why." : say(e?.message, "Could not be read.");
+  const tenth = v => v < 10 ? v.toFixed(1) : String(Math.round(v));
+  const compact = n => n < 1000 ? String(n) : n < 1e6 ? tenth(n / 1000) + "k" : tenth(n / 1e6) + "M";
+  /** Web traffic over the last 15 min from a traffic.get document (or the error that read raised). */
+  function traffic(doc, error) {
+    if (error) return {state: "off", text: refusedText(error)};
+    if (!doc) return {state: "loading"};
+    const caddy = (doc.unavailable || []).find(u => u.source === "caddy");
+    const w = (doc.windows || []).find(x => x.window === "15m");
+    const box = w?.box;
+    if (!box || !box.covered_s) {
+      const reason = caddy?.reason;
+      const pending = !reason || reason === "first reading pending";
+      return {state: pending ? "pending" : "off", text: TRAFFIC_REASONS[reason] || (pending ? TRAFFIC_REASONS["first reading pending"] : "The web server's counts could not be read.")};
+    }
+    const requests = box.requests || 0, errors = box.status?.["5xx"] || 0;
+    const share = requests ? errors / requests * 100 : 0;
+    return {
+      state: "ok", requests, rps: box.rps, errors, share, p95: box.p95_ms, coveredMin: Math.round(box.covered_s / 60),
+      requestsText: compact(requests),
+      shareText: requests ? (share > 0 && share < 0.1 ? "<0.1%" : `${share < 10 ? share.toFixed(1) : Math.round(share)}%`) : "–",
+      shareTone: share >= 10 ? "danger" : share >= 2 ? "warn" : "",
+      p95Text: box.p95_ms == null ? "–" : box.p95_ms >= 1000 ? `${(box.p95_ms / 1000).toFixed(1)} s` : `${Math.round(box.p95_ms)} ms`,
+      stale: caddy ? TRAFFIC_REASONS[caddy.reason] || "Latest counts could not be read." : "",
+    };
+  }
+  /** Shield over the last day from a shield.get document (or the error that read raised). */
+  function shield(doc, error) {
+    if (error) return {state: "off", text: refusedText(error)};
+    if (!doc) return {state: "loading"};
+    const un = new Map((doc.unavailable || []).map(u => [u.source, u.reason]));
+    const bans = doc.bans || {};
+    const reason = un.get("bans") ?? un.get("alerts");
+    if (!doc.checked_at || (bans.active == null && bans.alerts_24h == null)) {
+      const pending = !doc.checked_at || reason === "first reading pending";
+      return {state: pending ? "pending" : "off", text: SHIELD_REASONS[reason] || (pending ? SHIELD_REASONS["first reading pending"] : "The shield could not be read.")};
+    }
+    const kinds = (doc.scenarios_24h || []).slice(0, 3).map(s => ({label: s.label || BM.fmt.humanise(s.scenario), alerts: s.alerts || 0}));
+    return {
+      state: "ok", active: bans.active, attacks: bans.alerts_24h, capped: !!bans.capped, kinds,
+      passkeyFails: doc.passkey_failures?.count_24h ?? null,
+      banText: bans.active == null ? "–" : bans.active === 1 ? "1 ban" : `${bans.active} bans`,
+      attackText: bans.alerts_24h == null ? "–" : `${bans.capped ? "2000+" : bans.alerts_24h}`,
+    };
+  }
+  /** One Activity row's words from a job. */
+  function jobLine(job) {
+    let sub = "", subTip = "";
+    if (job.state === "failed") { const f = BM.words.failure(job.error?.message, job.action); sub = f.what; subTip = f.next; }
+    else if (job.state === "succeeded" && job.result && typeof job.result === "object") sub = job.result.summary || job.result.message ? say(job.result.summary || job.result.message, "") : "";
+    else if (job.state === "succeeded" && typeof job.result === "string") sub = say(job.result, "");
+    return {title: BM.words.jobTitle(job), sub, subTip, tone: BM.words.JOB_TONE[job.state] || "stale", icon: BM.words.JOB_ICON[job.state] || "stale",
+      at: job.finished_at || job.started_at || job.created_at};
+  }
+  /** Whether a project's usage figures mean anything: stopped projects show a dash and a flat line,
+      unless containers still run (a paused app's maintenance page), which is worth saying. */
+  function usage(status, containers) {
+    const r = BM.words.running(status, {containers});
+    return {show: r.live, tip: r.tip};
+  }
+  /** Byte readouts: "4.7 GB" as a number and a small unit. Rates share one unit across values. */
+  function sized(text) { const i = text.lastIndexOf(" "); return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<small>${esc(text.slice(i + 1))}</small>`; }
+  function rateUnit(max) {
+    const U = ["B/s", "KB/s", "MB/s", "GB/s"]; let i = 0, d = 1;
+    while (max >= 1000 * d && i < U.length - 1) { d *= 1000; i++; }
+    return {d, u: U[i]};
+  }
+  const short = tenth;
+
+  /* ---------- formats for chart readouts ---------- */
+  const DASH = "–";
+  const fPct = ([v]) => v == null ? DASH : `${Math.round(v)}<small>%</small>`;
+  const fBytes = ([v]) => v == null ? DASH : sized(BM.fmt.bytes(v));
+  const fRate = ([v]) => { if (v == null) return DASH; const s = rateUnit(v); return `${short(v / s.d)}<small>${s.u}</small>`; };
+  const fNet = ([a, b]) => {
+    if (a == null && b == null) return DASH;
+    const s = rateUnit(Math.max(a || 0, b || 0));
+    return `<span class="k s3"></span>${a == null ? DASH : short(a / s.d)}<span class="k s4"></span>${b == null ? DASH : short(b / s.d)}<small>${s.u}</small>`;
+  };
+
+  /* ---------- view state ---------- */
+  const M = BM.store.metrics;
+  const diskSum = new Array(M.N).fill(null);     // read + write, kept in place so its identity holds
+  let el = null, S = {}, visible = false, dirty = true, refreshTimer = 0, pendingTimer = 0;
+  const net = {traffic: null, trafficErr: null, shield: null, shieldErr: null};
+  const rows = new Map();                        // project -> row element (keyed, canvases kept)
+  const showSystem = () => !!BM.settings?.prefs?.().system;
+  const FLAT = new Array(M.N).fill(0);
+  const DASH_EM = "—";
+  const usageOf = name => usage(BM.store.project(name)?.status, M.projects.get(name)?.containers);
+
+  function cell(key, label, series, format, colors, opts) {
+    return {key, label, series, format, colors, opts};
+  }
+  const CELLS = [
+    cell("cpu", "CPU", [M.box.cpu], fPct, ["series-1"], {max: () => 100}),
+    cell("mem", "Memory", [M.box.mem], fBytes, ["series-2"], {max: () => M.box.memTotal || Math.max(...M.box.mem.map(v => v || 0), 1)}),
+    cell("net", "Network", [M.box.netIn, M.box.netOut], fNet, ["series-3", "series-4"], {floor: 2000}),
+    cell("disk", "Disk", [diskSum], fRate, ["series-6"], {floor: 2000}),
+  ];
+  function cellTip(key) {
+    const b = M.box, gb = v => BM.fmt.bytes(v);
+    if (key === "cpu") return M.cpus ? `All ${M.cpus} cores. 100% means every core is busy.` : "100% means every core is busy.";
+    if (key === "mem") return b.memTotal ? `Used of ${gb(b.memTotal)}. Cache is excluded.` : "Used memory. Cache is excluded.";
+    if (key === "net") return "In and out, all projects.";
+    return b.diskTotal ? `Reads and writes. ${Math.round((b.diskUsed || 0) / b.diskTotal * 100)}% of ${gb(b.diskTotal)} used.` : "Reads and writes.";
+  }
+
+  function build() {
+    el.innerHTML = `
+      <header class="verdict" id="h-verdict"></header>
+      <section class="panel needs rows" id="h-needs" aria-label="Needs you" hidden></section>
+      <section class="sec" aria-label="Box resources">
+        <div class="sec-h"><h2>Box</h2><span class="meta" id="h-mx-meta" hidden${tip("Hover a chart to read any moment.")}>${ic("chart", "sm")}Last 15 min</span></div>
+        <div class="panel">
+          <div class="problem" id="h-mx-off" hidden>${ic("stale")}<span class="grow"></span></div>
+          <div id="h-mx">
+            <div class="strip">${CELLS.map(c => `<div class="cell"><div class="cell-h"><span class="lbl" data-k="${c.key}">${c.label}</span>
+              <span class="val" data-r="${c.key}"></span></div><canvas data-c="${c.key}" data-group="box" aria-label="${c.label}, last 15 minutes"></canvas></div>`).join("")}</div>
+            <div class="strip-f" data-group="box"><span>15 min ago</span><span class="t">now</span></div>
+          </div>
+        </div>
+      </section>
+      <div class="home-grid">
+        <section class="sec" aria-label="Projects">
+          <div class="sec-h"><h2>Projects</h2><span class="meta" id="h-pcount"></span></div>
+          <div class="panel rows" id="h-projects"><div class="prow head" aria-hidden="true"><span></span><span>Name</span><span>State</span><span>CPU</span><span>Memory</span><span></span></div></div>
+        </section>
+        <div class="home-side">
+          <section class="sec" aria-label="Activity">
+            <div class="sec-h"><h2>Activity</h2><a class="meta see" href="${BM.router.href(null, "jobs")}">See all${ic("chevr", "sm")}</a></div>
+            <div class="panel rows" id="h-activity"></div>
+          </section>
+          <section class="sec" aria-label="Traffic and shield">
+            <div class="sec-h"><h2>Traffic</h2><span class="meta"${tip("Requests to every site on this box.")}>Last 15 min</span></div>
+            <div class="panel" id="h-traffic"></div>
+          </section>
+        </div>
+      </div>`;
+    S = {verdict: el.querySelector("#h-verdict"), needs: el.querySelector("#h-needs"), mxOff: el.querySelector("#h-mx-off"),
+      mx: el.querySelector("#h-mx"), mxMeta: el.querySelector("#h-mx-meta"), projects: el.querySelector("#h-projects"), pcount: el.querySelector("#h-pcount"),
+      activity: el.querySelector("#h-activity"), traffic: el.querySelector("#h-traffic")};
+    for (const c of CELLS) {
+      BM.charts.mount(el.querySelector(`canvas[data-c="${c.key}"]`), {kind: "strip", group: "box", series: c.series, color: c.colors, ...c.opts});
+      BM.charts.readout(el.querySelector(`[data-r="${c.key}"]`), {group: "box", series: c.series, format: c.format});
+    }
+  }
+
+  /* ---------- sections ---------- */
+  function renderVerdict() {
+    const snap = BM.store.snap;
+    if (!snap.status) { BM.ui.patch(S.verdict, `<span class="skel skel-h"></span>`); return; }
+    const v = verdict(BM.words.needs(snap)), c = checks(snap.health), sh = shield(net.shield, net.shieldErr);
+    const facts = [];
+    if (c) facts.push(`<span class="chip c-${c.tone}"${tip(c.tip, "Box checks")}>${ic("shield")}${esc(c.text)}</span>`);
+    if (M.cpus) {
+      const b = M.box, parts = [`${M.cpus} CPUs`, b.memTotal && `${BM.fmt.bytes(b.memTotal)} memory`, b.diskTotal && `${BM.fmt.bytes(b.diskTotal)} disk`].filter(Boolean);
+      facts.push(`<span class="chip"${tip(parts.join(", ") + ".")}>${ic("cpu")}${M.cpus} vCPU</span>`);
+    }
+    if (sh.state === "ok" && sh.active != null)
+      facts.push(`<span class="chip"${tip(`Addresses the shield is blocking now. ${sh.attackText} attacks stopped in the last day.`, "Shield")}>${ic("lock")}${esc(sh.banText)}</span>`);
+    BM.ui.patch(S.verdict, `<span class="glyph c-${v.tone}">${ic(v.icon)}</span><h1>${esc(v.text)}</h1><div class="facts">${facts.join("")}</div>`);
+  }
+  function renderNeeds() {
+    const list = BM.store.snap.status ? BM.words.needs(BM.store.snap) : [];
+    S.needs.hidden = !list.length;
+    BM.ui.patch(S.needs, list.map(n => {
+      const href = n.claim ? BM.router.href(null, "settings") : BM.router.href(n.project);
+      return `<a class="need c-${n.tone}" href="${href}">${ic(n.icon, "lead")}<span class="txt"><b>${esc(n.title)}</b><span class="why"${tip(n.tip)}>${esc(n.why)}</span></span><span class="btn sm">Open</span></a>`;
+    }).join(""));
+  }
+  function renderMetrics() {
+    for (let i = 0; i < M.N; i++) {
+      const r = M.box.diskRead[i], w = M.box.diskWrite[i];
+      diskSum[i] = r == null && w == null ? null : (r || 0) + (w || 0);
+    }
+    if (!visible) return;
+    const hasData = M.box.cpu.some(v => v != null) || M.box.mem.some(v => v != null);
+    const off = M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && !hasData ? "The box could not measure its resources just now." : "";
+    S.mxOff.hidden = !off; S.mx.hidden = !!off;
+    if (off) BM.ui.patch(S.mxOff.querySelector(".grow"), esc(off));
+    let samples = 0; for (const v of M.box.cpu) if (v != null && ++samples >= 10) break;
+    S.mxMeta.hidden = samples < 10 || !!off;     // "Last 15 min" over a single dot would mislead
+    rowTips();
+    for (const lbl of el.querySelectorAll(".cell-h .lbl")) {
+      const t = cellTip(lbl.dataset.k);
+      if (lbl.getAttribute("data-tip") !== t) lbl.setAttribute("data-tip", t);
+    }
+    if (M.cpus && !S.verdict.querySelector('[data-i="cpu"]')) renderVerdict();
+  }
+
+  function makeRow(name) {
+    const a = document.createElement("a");
+    a.className = "prow"; a.href = BM.router.href(name);
+    a.innerHTML = `<span class="dot"></span><span class="name"><b>${esc(name)}</b><span class="ago"></span></span><span class="state"></span>
+      <span class="spark cpu"><canvas aria-hidden="true"></canvas><span class="v"></span></span>
+      <span class="spark mem"><canvas aria-hidden="true"></canvas><span class="v"></span></span><span class="chev">${ic("chevr", "sm")}</span>`;
+    const ser = key => () => usageOf(name).show ? M.projects.get(name)?.[key] : FLAT;
+    const dim = () => !usageOf(name).show;
+    const shown = f => values => usageOf(name).show ? f(values) : DASH_EM;
+    const [cc, mc] = a.querySelectorAll("canvas"), [cv, mv] = a.querySelectorAll(".v");
+    BM.charts.mount(cc, {kind: "spark", win: 150, series: [ser("cpu")], color: ["series-1"], floor: 5, dim});
+    BM.charts.mount(mc, {kind: "spark", win: 150, series: [ser("mem")], color: ["series-2"], range: true, dim});
+    BM.charts.readout(cv, {series: [ser("cpu")], format: shown(fPct)});
+    BM.charts.readout(mv, {series: [ser("mem")], format: shown(fBytes)});
+    return a;
+  }
+  function renderProjects() {
+    const list = BM.store.snap.status ? BM.store.projects(showSystem()) : null;
+    if (!list) { BM.ui.patch(S.pcount, ""); if (!rows.size && !S.projects.querySelector(".skel")) S.projects.insertAdjacentHTML("beforeend", `<span class="skel"></span><span class="skel skel-s"></span>`); return; }
+    for (const s of S.projects.querySelectorAll(".skel")) s.remove();
+    BM.ui.patch(S.pcount, String(list.length));
+    const keep = new Set(list.map(r => r.project));
+    for (const [name, row] of rows) if (!keep.has(name)) { row.remove(); rows.delete(name); }
+    for (const r of list) {
+      let row = rows.get(r.project);
+      if (!row) { row = makeRow(r.project); rows.set(r.project, row); }
+      const s = BM.words.state(r.status);
+      row.firstElementChild.className = `dot c-${s.tone}`;
+      BM.ui.patch(row.querySelector(".ago"), r.deployed_at ? BM.ui.when(r.deployed_at, "") : "");
+      BM.ui.patch(row.querySelector(".state"), `<span class="st c-${s.tone}"${tip(s.tip)}>${esc(s.label)}</span>`);
+      S.projects.append(row);                    // keeps order; moving a node keeps its canvases
+    }
+    rowTips();
+    if (!list.length) BM.ui.patch(S.pcount, "0");
+    let empty = S.projects.querySelector(".empty");
+    if (!list.length && !empty) S.projects.insertAdjacentHTML("beforeend", `<div class="empty">No projects yet.</div>`);
+    else if (list.length && empty) empty.remove();
+  }
+  /** The usage tooltip on each row's figures (a paused app with running containers says so). */
+  function rowTips() {
+    for (const [name, row] of rows) {
+      const t = usageOf(name).tip;
+      for (const sp of row.querySelectorAll(".spark")) {
+        if ((sp.getAttribute("data-tip") || "") === t) continue;
+        if (t) sp.setAttribute("data-tip", t); else sp.removeAttribute("data-tip");
+      }
+    }
+  }
+  function renderActivity() {
+    const jobs = BM.store.snap.jobs?.jobs;
+    if (!jobs) { BM.ui.patch(S.activity, BM.store.snap.status ? `<div class="empty">Nothing has run yet.</div>` : `<span class="skel"></span>`); return; }
+    const latest = jobs.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 5);
+    BM.ui.patch(S.activity, latest.length ? latest.map(j => {
+      const l = jobLine(j);
+      return `<a class="act c-${l.tone}" href="${BM.router.href(j.project, "job", j.id)}">${ic(l.icon)}<span>${esc(l.title)}${l.sub ? `<span class="sub"${tip(l.subTip)}>${esc(l.sub)}</span>` : ""}</span>${BM.ui.when(l.at)}</a>`;
+    }).join("") : `<div class="empty">Nothing has run yet.</div>`);
+  }
+  function waitLine(text, icon = "stale") { return `<div class="tline">${ic(icon, "sm")}<span>${esc(text)}</span></div>`; }
+  function renderTraffic() {
+    const t = traffic(net.traffic, net.trafficErr), s = shield(net.shield, net.shieldErr);
+    let web;
+    if (t.state === "loading") web = `<span class="skel"></span>`;
+    else if (t.state !== "ok") web = waitLine(t.text, t.state === "pending" ? "stale" : "info");
+    else web = `<div class="tstats">
+        <div class="tstat"${tip(`${BM.fmt.num(t.requests)} requests, about ${short(t.rps || 0)} a second.`)}><span class="l">Requests</span><span class="n">${esc(t.requestsText)}</span></div>
+        <div class="tstat${t.shareTone ? ` c-${t.shareTone}` : ""}"${tip(`${BM.fmt.num(t.errors)} requests ended in a server error.`)}><span class="l">Errors</span><span class="n">${esc(t.shareText)}</span></div>
+        <div class="tstat"${tip("95 of 100 requests were answered faster than this.")}><span class="l">Slowest 5%</span><span class="n">${esc(t.p95Text)}</span></div>
+      </div>${t.stale ? waitLine(t.stale, "info") : ""}`;
+    let sh;
+    if (s.state === "loading") sh = `<span class="skel"></span>`;
+    else if (s.state !== "ok") sh = waitLine(s.text, s.state === "pending" ? "stale" : "info");
+    else {
+      const max = Math.max(1, ...s.kinds.map(k => k.alerts));
+      sh = `<div class="kinds">${s.kinds.length ? s.kinds.map(k => `<div class="kind"><span class="kl">${esc(k.label)}</span><i class="kb" data-w="${Math.round(k.alerts / max * 100)}"></i><span class="kn">${esc(BM.fmt.num(k.alerts))}</span></div>`).join("") : `<div class="tline">${ic("check", "sm")}<span>No attacks in the last day.</span></div>`}</div>`;
+    }
+    const shMeta = s.state === "ok" ? `<span class="meta"${tip(`${s.attackText} attacks detected in the last day${s.capped ? " (counted from the newest 2000)" : ""}.${s.passkeyFails ? ` ${s.passkeyFails} failed passkey sign-ins.` : ""}`)}>${esc(s.banText)} now</span>` : "";
+    BM.ui.patch(S.traffic, `<div class="tweb">${web}</div><div class="subh">${ic("shield", "sm")}Shield${shMeta}</div><div class="tshield">${sh}</div>`);
+    for (const b of S.traffic.querySelectorAll(".kb[data-w]")) b.style.setProperty("--w", b.dataset.w + "%");   // CSP: no inline style attributes
+  }
+
+  /* ---------- traffic and shield reads: on show, then at most once a minute while visible ---------- */
+  async function fetchOne(path, key, force) {
+    try { net[key] = await BM.cache.read(path, {maxAge: 60000, force}); net[key + "Err"] = null; }
+    catch (e) { net[key + "Err"] = e; }
+  }
+  async function refreshNet(force = false) {
+    await Promise.all([fetchOne("/api/traffic", "traffic", force), fetchOne("/api/shield", "shield", force)]);
+    if (!visible) return;
+    renderTraffic(); renderVerdict();
+    // The watchers start on the first read and answer "first reading pending"; look once more shortly after.
+    const pending = traffic(net.traffic, net.trafficErr).state === "pending" || shield(net.shield, net.shieldErr).state === "pending";
+    clearTimeout(pendingTimer);
+    if (pending && !force) pendingTimer = setTimeout(() => visible && refreshNet(true), 12000);
+  }
+
+  function renderAll() { renderVerdict(); renderNeeds(); renderMetrics(); renderProjects(); renderActivity(); renderTraffic(); dirty = false; }
+
+  function init(root) {
+    el = root; build();
+    net.traffic = BM.cache.peek("/api/traffic") ?? null; net.shield = BM.cache.peek("/api/shield") ?? null;
+    BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderProjects(); renderActivity(); });
+    BM.on("metrics", renderMetrics);
+    BM.on("prefs", () => { if (visible) renderProjects(); else dirty = true; });
+  }
+  function show() {
+    visible = true;
+    if (dirty) renderAll(); else renderMetrics();
+    refreshNet();
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(() => { if (visible && !document.hidden) refreshNet(); }, 60000);
+  }
+  function hide() { visible = false; clearInterval(refreshTimer); clearTimeout(pendingTimer); }
+
+  BM.home = {init, show, hide, verdict, checks, traffic, shield, jobLine, usage, rateUnit};
+})();

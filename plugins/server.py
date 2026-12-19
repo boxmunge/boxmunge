@@ -11,6 +11,7 @@ from plugins.dev_server import ACCEPT_SLOTS, Budget, DevServer, Handler
 
 
 class PluginServer(DevServer):
+    # The shared Handler applies the screen boundary before all owner routes.
     server_bind = socketserver.TCPServer.server_bind  # no hostname/DNS lookup
 
     def __init__(self, assets, api_socket, host, address=("0.0.0.0", 8000)):

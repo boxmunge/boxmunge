@@ -291,9 +291,9 @@ def resolve(policy: BoxPolicy, box: BoxConsent, project_consent: ProjectConsent,
         if policy.security_view(need.op) is None:
             return _policy_refusal(need)
         if plugin in flags.security:
-            return Decision(True, "Root's security flag permits this operation; every use needs a passkey.", "")
+            return Decision(True, "Root's security flag permits this operation; reads run on the passkey sign-in session, ending a session needs a fresh passkey.", "")
         return Decision(False, f"{need.op} needs root's security flag for plugin {plugin}.",
-                        f"Ask root: `{SECURITY_COMMAND.format(plugin=plugin)}`. Every use needs a passkey.")
+                        f"Ask root: `{SECURITY_COMMAND.format(plugin=plugin)}`. Reads then run on the passkey sign-in session.")
     if need.kind == "platform_read":
         permitted = policy.platform_read(need.op)
     elif need.kind == "platform_action":

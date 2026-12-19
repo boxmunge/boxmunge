@@ -5,6 +5,13 @@ Job streams replay durable events by sequence; fleet streams send current
 snapshots, not a historical change journal. `/v1/events?metrics=1` also sends
 each new live metrics sample (metrics_feed). Fleet and job reads go through invoke on every refresh. Approval changes
 use kernel notifications; they never depend on snapshot refresh timers.
+
+With apid's live state (api/live_state) a fleet stream polls nothing: it
+re-reads the shared cache (through invoke, so admission and per-caller
+filtering still apply) when the collector's version moves, and every
+LIVE_RECHECK seconds so a section going stale is pushed. A reconnect's first
+frames come from the cache too. Until health's first pass ends, a new stream
+sends its snapshot with health null and `pending: ["health"]`, then the full one.
 """
 from __future__ import annotations
 
@@ -25,6 +32,10 @@ MAX_STREAMS = 4
 MAX_DURATION = 60.0
 POLL_INTERVAL = 1.0
 FLEET_POLL_INTERVAL = 5.0
+LIVE_RECHECK = 10.0
+LIVE_WAKE = 0.5
+# Ages are not changes: a stream pushes only when the content moved.
+_AGES = ("collected_at", "checked_at")
 HEARTBEAT_INTERVAL = 10.0
 WRITE_TIMEOUT = 2.0
 RETRY_MS = 2000
@@ -75,8 +86,11 @@ def parse_target(target: str) -> tuple[str | None, bool]:
 
 
 class EventStream:
-    def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None, approval_watch=None, app_events=None) -> None:
+    def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None, approval_watch=None, app_events=None, live=None) -> None:
         job_id, wants_metrics = parse_target(target)
+        self.live = live if job_id is None else None
+        self.subscription = self.live.subscribe() if self.live is not None else None
+        self.seen = self.live.version if self.live is not None else None
         self.read, self.job_id = read, job_id
         self.after = cursor(last_ids) if self.job_id else 0
         self.app_events = app_events
@@ -101,13 +115,19 @@ class EventStream:
         if self.job_id is None:
             if self.app_events is not None and not initial:
                 self.app_events.refresh()
-            data = {"status": self.read("status.get", {}), "health": self.read("health.get", {}),
+            if self.live is not None:
+                self.seen = self.live.version
+            health = (self.read("health.get", {}) if self.live is None or self.live.ready("health")
+                      else None)
+            data = {"status": self.read("status.get", {}), "health": health,
                     "jobs": self.read("jobs.list", {"limit": 12})}
-            identity = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"),
+            identity = hashlib.sha256(json.dumps(_without_ages(data), sort_keys=True, separators=(",", ":"),
                                                  allow_nan=False).encode()).hexdigest()
             result = []
             if self.fingerprint != identity:
                 self.fingerprint = identity
+                if health is None:
+                    data["pending"] = ["health"]
                 result.append(frame("snapshot", data, identity if self.app_events is None else None))
             return result
         job = self.read("job.get", {"id": self.job_id})
@@ -144,6 +164,9 @@ class EventStream:
         return result
 
     def close(self):
+        if getattr(self, "subscription", None) is not None:
+            self.subscription.close()
+            self.subscription = None
         if getattr(self, "app_events", None) is not None:
             self.app_events.close()
             self.app_events = None
@@ -156,7 +179,8 @@ class EventStream:
             yield f"retry: {RETRY_MS}\n: connected\n\n".encode()
             yield from self.initial
             start = heartbeat = time.monotonic()
-            interval = FLEET_POLL_INTERVAL if self.job_id is None else POLL_INTERVAL
+            interval = (POLL_INTERVAL if self.job_id is not None else
+                        FLEET_POLL_INTERVAL if self.live is None else LIVE_RECHECK)
             refresh = start + interval
             metrics_due = (start + self.metrics.interval if self.metrics is not None and not self.metrics.stopped
                            else float("inf"))
@@ -171,6 +195,10 @@ class EventStream:
                 if self.approval_watch is None:
                     if app_projects:
                         self.app_events.ready.wait(min(wait, 0.02))
+                    elif self.live is not None:
+                        self.live.changed(self.seen, min(wait, LIVE_WAKE))
+                        if stopping.is_set():
+                            return
                     elif stopping.wait(wait):
                         return
                     changed = False
@@ -185,7 +213,7 @@ class EventStream:
                     yield from self.app_events.poll()
                 if changed or now >= expiry:
                     yield from self._approval_events()
-                if now >= refresh:
+                if now >= refresh or self.live is not None and self.live.version != self.seen:
                     yield from self._poll()
                     refresh = now + interval
                 if now >= metrics_due:
@@ -196,3 +224,14 @@ class EventStream:
                     heartbeat = now
         finally:
             self.close()
+
+
+def _without_ages(data: dict[str, Any]) -> dict[str, Any]:
+    """*data* without age fields, so a re-check that found the same is no push."""
+    def strip(value):
+        if isinstance(value, dict):
+            return {k: strip(v) for k, v in value.items() if k not in _AGES}
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+    return strip(data)

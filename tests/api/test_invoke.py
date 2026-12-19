@@ -247,7 +247,7 @@ def test_bugs_propagate_after_the_outcome_is_recorded(paths) -> None:
         invoker.invoke("project.poke", {}, OPERATOR)
     outcome = read_audit(paths)[-1]
     assert outcome["outcome"] == "failed"
-    assert outcome["message"] == "internal error: RuntimeError: boom"
+    assert outcome["message"] == "internal error: RuntimeError"  # never the exception text
 
 
 def test_lost_outcome_record_is_logged_and_alerted(paths, monkeypatch) -> None:
