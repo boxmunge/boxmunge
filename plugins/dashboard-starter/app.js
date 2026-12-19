@@ -80,6 +80,7 @@
   }
   function picker() {
     const names = allowedProjects();
+    BM.screens?.context({layouts: records, projects: names});
     if (!names.some(project => project.project === selectedProject)) selectedProject = BM.ux?.select(names, storedProject(), includeInfrastructure) || names[0]?.project || null;
     $("project-picker").replaceChildren(...names.map(project => { const option = BM.protectedText("option", project.project); option.value = project.project; return option; }));
     $("project-picker").value = selectedProject || "";
@@ -254,6 +255,7 @@
     } finally { bootstrapping = false; }
   }
   function layoutPicker() {
+    BM.screens?.context({layouts: records, projects: allowedProjects()});
     const counts = new Map(); for (const record of records) { const title = record.document?.title; if (title) counts.set(title, (counts.get(title) || 0) + 1); }
     $("layout-picker").replaceChildren(...records.map(record => {
       const title = record.document?.title;

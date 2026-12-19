@@ -29,14 +29,17 @@ ENDED = 'This status screen has ended. Create a new one.'
 
 
 def values(layout, project, label, days):
+    """Validate screen parameters; return the label as it is stored (surrounding whitespace trimmed)."""
     if not isinstance(layout, str) or not re.fullmatch(IDENTIFIER, layout):
         raise VerificationError('Choose a valid layout for this status screen.')
     if project is not None:
         validate_project_name(project)
+    label = label.strip() if isinstance(label, str) else label
     if (not isinstance(label, str) or not 1 <= len(label) <= 40
             or any(not c.isprintable() or unicodedata.category(c).startswith('C') for c in label)):
         raise VerificationError('A status screen label needs 1–40 printable characters without control or bidi characters.')
     lifetime(days)
+    return label
 
 
 def lifetime(days):
@@ -141,7 +144,7 @@ class WallSessions:
         return doc
 
     def create(self, credential, host, layout, project, label, days=30, *, plugin):
-        values(layout, project, label, days)
+        label = values(layout, project, label, days)
         validate_host(host)
         with root_state.lock(self.lock):
             return self._create(credential, host, layout, project, label, days, plugin=plugin)

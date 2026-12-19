@@ -147,10 +147,29 @@ def test_other_host_cannot_extend_or_end(screens, paths):
     assert len(store(paths).listing()) == 1
 
 
-@pytest.mark.parametrize('label', ['', 'x'*41, 'bad\nlabel', 'bad\u202elabel', 'bad\x00label'])
+@pytest.mark.parametrize('label', ['', '   ', ' \t\n ', 'x'*41, ' '+'x'*41+' ', 5, None, ['Office'], 'bad\nlabel', 'bad\u202elabel', 'bad\x00label'])
 def test_bad_labels_refused(screens, label):
     with pytest.raises((ActionError, VerificationError)):
         approval(screens, params={**PARAMS, 'label': label})
+
+
+def test_label_trimmed_in_plan_and_storage(screens, paths):
+    invoker, auth, _, _, _ = screens
+    padded = {**PARAMS, 'label': '  Office TV \n'}
+    requested = auth.ceremonies.request_approval(shared.PLUGIN, 'walls.create', padded)
+    from boxmunge.api.plan_text import describe
+    payload = auth.ceremonies.pending(requested['approval_id'], 'approve')['payload']
+    assert payload['params']['label'] == 'Office TV'
+    assert "label 'Office TV'" in describe('walls.create', payload['params'], payload['plan'])
+    approved = approval(screens, params=padded)
+    invoker.invoke('walls.create', padded, shared.PLUGIN, approval=approved)
+    assert [row['label'] for row in store(paths).listing()] == ['Office TV']
+
+
+def test_label_at_limit_accepted(screens, paths):
+    params = {**PARAMS, 'label': 'x'*40}
+    screens[0].invoke('walls.create', params, shared.PLUGIN, approval=approval(screens, params=params))
+    assert store(paths).listing()[0]['label'] == 'x'*40
 
 
 def test_client_cannot_choose_host_or_support(screens):

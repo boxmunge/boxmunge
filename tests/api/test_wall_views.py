@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from boxmunge.api import wall_views
+from plugins import wall_views
 
 
 @pytest.mark.parametrize('name', ['project.logs', 'security.project', 'security.summary', 'app.catalog', 'app.action', 'project.pause'])
@@ -57,3 +57,46 @@ def test_panel_binding_refuses_client_query_and_unbound_panel():
         wall_views.panel(layout, 'cpu', 'shop', query='name=secret')
     with pytest.raises(KeyError):
         wall_views.panel(layout, 'other', 'shop', query='')
+
+
+@pytest.mark.parametrize('source,field', [
+    ('jobs.list', 'jobs'), ('status.get', 'projects'), ('health.get', 'checks'),
+    ('backups.list', 'snapshots'), ('themes.list', 'themes'),
+])
+def test_every_list_projection_has_bounded_rows(source, field):
+    assert len(wall_views.project(source, {field: [{}] * 60})[field]) == 50
+
+
+def test_theme_catalogue_is_closed_and_drops_error_paths():
+    data = {'themes': [{'id': 'custom', 'name': 'Custom', 'builtin': False,
+                        'version': '1', 'licence': 'MIT', 'error': '/secret/path',
+                        'future': {'secret': 'value'}}], 'cursor': 'secret'}
+    assert wall_views.project('themes.list', data) == {'themes': [
+        {'id': 'custom', 'name': 'Custom', 'builtin': False, 'version': '1', 'licence': 'MIT'}]}
+
+
+@pytest.mark.parametrize('value', [None, {'nested': 'secret'}, ['secret'], 'x' * 257, float('inf'), float('nan')])
+def test_app_data_drops_non_scalars_and_nonfinite_values(value):
+    result = wall_views.project('app.data', {'json': json.dumps({'chosen': value})}, show='chosen')
+    assert result['rows'] == [{}]
+    assert result['omitted_fields'] == 1
+
+
+@pytest.mark.parametrize('kind', ['app-panels', 'action', 'future-widget'])
+def test_panel_type_is_a_fixed_allowlist(kind):
+    with pytest.raises(ValueError, match='status screen'):
+        wall_views.panel({'panels': [{'id': 'cpu', 'type': kind, 'source': {'box': 'health.get'}}]}, 'cpu', None)
+
+
+@pytest.mark.parametrize('source', ['project.logs', 'security.project', 'app.action', 'project.pause', 'job.events'])
+def test_panel_refuses_sensitive_and_action_bindings(source):
+    with pytest.raises(ValueError, match='status screen'):
+        wall_views.panel({'panels': [{'id': 'cpu', 'type': 'stat', 'source': {'box': source}}]}, 'cpu', None)
+
+
+def test_panel_rejects_extra_read_params_and_bounds_jobs():
+    value = {'id': 'cpu', 'type': 'stat', 'source': {'box': 'jobs.list'}, 'params': {'limit': 200}}
+    assert wall_views.panel({'panels': [value]}, 'cpu', None)[1] == {'limit': 50}
+    value['params'] = {'cursor': 'secret'}
+    with pytest.raises(ValueError, match='status screen'):
+        wall_views.panel({'panels': [value]}, 'cpu', None)

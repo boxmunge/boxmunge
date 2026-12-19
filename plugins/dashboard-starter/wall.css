@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Shared panel styles are composed by wall_assets from the shipped components. */
+body.bm{margin:0;min-height:100vh;padding:var(--bm-s6);font-size:var(--bm-size-4);line-height:var(--bm-lh);color:var(--bm-text)}
+.wall-header,.wall-footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--bm-s4);padding-block:var(--bm-s5)}
+.wall-header p,.wall-footer{font-size:var(--bm-size-3);color:var(--bm-text-2)}
+#wall-grid{display:grid;gap:var(--bm-s5);grid-auto-rows:minmax(180px,auto)}
+#wall-grid .bm-panel__title,#wall-grid .bm-small,#wall-grid .bm-panel__src{font-size:var(--bm-size-3);color:var(--bm-text-2)}
+#wall-grid .bm-stat__value{font-size:calc(var(--bm-size-7)*1.25)}
+#wall-grid .bm-panel{background:var(--bm-surface-solid);color:var(--bm-text)}
+#wall-grid .bm-table th,#wall-grid .bm-table td{font-size:var(--bm-size-3);color:var(--bm-text)}
+#wall-grid .bm-check{cursor:default;color:var(--bm-text)}
+#wall-grid .bm-check__detail{display:none}
+#wall-grid .bm-tile__name,#wall-grid .bm-job__open{font:inherit;color:var(--bm-text)}
+#wall-grid .bm-tile__row,#wall-grid .bm-job__params{display:none}
+#wall-grid .bm-panel__freshness{font-size:var(--bm-size-3);color:var(--bm-text-2)}
+#wall-state{padding-block:var(--bm-s5);color:var(--bm-text)}
+#wall-state[hidden],.wall-footer [hidden]{display:none}
+@media(max-width:720px){body.bm{padding:var(--bm-s4)}#wall-grid{grid-template-columns:minmax(0,1fr)!important}#wall-grid>.bm-panel{grid-column:1!important;grid-row:auto!important}}
+@media(prefers-reduced-motion:reduce){body.bm,body.bm *,body.bm::after{animation:none!important;transition:none!important}}
+#wall-grid .bm-t3,#wall-grid .bm-chart__x,#wall-grid .bm-chart__y{color:var(--bm-text-2);font-size:var(--bm-size-3)}
