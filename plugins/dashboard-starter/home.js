@@ -16,8 +16,9 @@
     return stale ? {state: "stale", reason: stale.reason} : {state: "ok"};
   }
   /** The headline from the needs list and the checks' state: text, tone, glyph and tooltip.
-      "All fine" only when nothing needs the owner AND the box checks are in and current. */
-  function verdict(needs, checksNow = {state: "ok"}) {
+      "All fine" only when nothing needs the owner AND the box checks are in and current. Setup gaps
+      (BM.words.setup) are no need: they only add " · 2 to set up" to "All fine". */
+  function verdict(needs, checksNow = {state: "ok"}, toSetUp = 0) {
     const n = needs.length;
     if (n) {
       const danger = needs.some(x => x.tone === "danger");
@@ -26,6 +27,7 @@
     }
     if (checksNow.state === "pending") return {text: "Checking…", tone: "info", icon: "refresh", tip: "The box checks are running for the first time; this takes a few seconds."};
     if (checksNow.state === "stale") return {text: "Checks delayed", tone: "warn", icon: "stale", tip: say(checksNow.reason, "The box has not reported for a while.")};
+    if (toSetUp) return {text: `All fine · ${toSetUp} to set up`, tone: "ok", icon: "ok", tip: "Nothing is wrong. The list below has things worth setting up."};
     return {text: "All fine", tone: "ok", icon: "ok", tip: ""};
   }
   /** Box checks: "12 of 13", with the checks that are not fine named in plain words. */
@@ -33,12 +35,15 @@
     const list = health?.checks || [];
     if (!list.length) return null;
     const toneOf = c => BM.words.checkTone(c.status);
-    const bad = list.filter(c => toneOf(c) !== "ok");
+    // A setup gap is no failure: it counts as passing, so the chip never contradicts "All fine".
+    const bad = list.filter(c => toneOf(c) !== "ok" && !BM.words.isSetup(c));
+    const gaps = list.filter(BM.words.isSetup);
     const ok = list.length - bad.length;
     const tone = bad.some(c => toneOf(c) === "danger") ? "danger" : bad.length ? "warn" : "ok";
-    const tipText = bad.length
-      ? bad.map(c => `${BM.words.check(c.name)}: ${BM.words.checkDetail(c.name, c.detail) || (toneOf(c) === "warn" ? "Needs a look." : "Not fine.")}`).join(" ")
-      : "Every box check passes.";
+    const gapText = gaps.length ? ` To set up: ${gaps.map(c => BM.words.check(c.name)).join(", ")}.` : "";
+    const tipText = (bad.length
+      ? bad.map(c => `${BM.words.check(c.name)}: ${BM.words.checkDetail(c.name, c.detail) || BM.words.NEEDS_LOOK}`).join(" ")
+      : "Every box check passes.") + gapText;
     return {text: `${ok} of ${list.length}`, ok, total: list.length, tone, tip: tipText};
   }
   const TRAFFIC_REASONS = {
@@ -193,6 +198,7 @@
     el.innerHTML = `
       <header class="verdict" id="h-verdict"></header>
       <section class="panel needs rows" id="h-needs" aria-label="Needs you" hidden></section>
+      <section class="panel needs setup rows" id="h-setup" aria-label="To set up" hidden></section>
       <section class="sec" aria-label="Box resources">
         <div class="sec-h"><h2>Box</h2><span class="meta" id="h-mx-meta" hidden${tip("Hover a chart to read any moment.")}>${ic("chart", "sm")}Last 15 min</span></div>
         <div class="panel">
@@ -220,7 +226,7 @@
           </section>
         </div>
       </div>`;
-    S = {verdict: el.querySelector("#h-verdict"), needs: el.querySelector("#h-needs"), mxOff: el.querySelector("#h-mx-off"),
+    S = {verdict: el.querySelector("#h-verdict"), needs: el.querySelector("#h-needs"), setup: el.querySelector("#h-setup"), mxOff: el.querySelector("#h-mx-off"),
       mx: el.querySelector("#h-mx"), mxMeta: el.querySelector("#h-mx-meta"), projects: el.querySelector("#h-projects"), pcount: el.querySelector("#h-pcount"),
       activity: el.querySelector("#h-activity"), traffic: el.querySelector("#h-traffic")};
     for (const c of CELLS) {
@@ -234,7 +240,7 @@
     const snap = BM.store.snap;
     if (!snap.status) { BM.ui.patch(S.verdict, `<span class="skel skel-h"></span>`); return; }
     // The verdict, the needs list and the checks chip all read snap.health, the same section the checks grid shows.
-    const v = verdict(BM.words.needs(snap), checksState(snap)), c = checks(snap.health), sh = shield(net.shield, net.shieldErr);
+    const v = verdict(BM.words.needs(snap), checksState(snap), BM.words.setup(snap).length), c = checks(snap.health), sh = shield(net.shield, net.shieldErr);
     const facts = [];
     if (c) facts.push(`<span class="chip c-${c.tone}"${tip(c.tip, "Box checks")}>${ic("shield")}${esc(c.text)}</span>`);
     if (M.cpus) {
@@ -253,6 +259,14 @@
       if (n.check) return `<div class="need c-${n.tone}">${body}</div>`;     // a box check has no page of its own
       const href = n.claim ? BM.router.href(null, "settings") : BM.router.href(n.project);
       return `<a class="need c-${n.tone}" href="${href}">${body}<span class="btn sm">Open</span></a>`;
+    }).join(""));
+    // Setup gaps: quieter, and never counted by the verdict. Where Settings covers one, it opens that row.
+    const gaps = BM.store.snap.status ? BM.words.setup(BM.store.snap) : [];
+    S.setup.hidden = !gaps.length;
+    BM.ui.patch(S.setup, gaps.map(g => {
+      const body = `${ic("info", "lead")}<span class="txt"><b>${esc(g.title)}</b><span class="why">${esc(g.why)}</span></span>`;
+      if (!g.section) return `<div class="need c-info">${body}</div>`;
+      return `<a class="need c-info" href="${BM.router.href(null, "settings", g.section)}">${body}<span class="btn sm">Set up</span></a>`;
     }).join(""));
   }
   function renderMetrics() {
