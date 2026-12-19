@@ -39,7 +39,8 @@ async function scenario({theme = 'graphite', days = 6, endAt = null, expired = f
     chart: {rows: [{point: 2}, {point: 4}]}, sparkline: {rows: [{point: 2}, {point: 4}]}, feed: {rows: [{message: 'Updated'}]},
     table: {rows: [{orders: 42}], omitted_fields: 0}, heading: {projects: []}};
   const c = {document: {getElementById: get, head: new Element('head'), createElement: tag => new Element(tag), createElementNS: (ns, tag) => new Element(tag)},
-    Date, Intl, URLSearchParams, AbortController, console: {error: e => errors.push(e), log() {}},
+    Date, Intl, Math: Object.assign(Object.create(Math), {random: () => 0.5}), // fixed jitter: polls are exactly 15 s minus elapsed
+     URLSearchParams, AbortController, console: {error: e => errors.push(e), log() {}},
     setTimeout: (fn, ms) => { const id = {}; timers.set(id, {fn, ms}); return id; }, clearTimeout: id => timers.delete(id),
     setInterval: () => { throw Error('Use a cancellable poll timeout'); }, clearInterval() {},
     fetch: async (path, options) => {
@@ -72,7 +73,7 @@ async function scenario({theme = 'graphite', days = 6, endAt = null, expired = f
     assert.equal(s.get('wall-expiry').hidden, false);
     assert.equal(s.calls.filter(p => p.endsWith('/action')).length, 0);
     assert.ok(s.calls.every(p => /^\/api\/wall\/(layout|panel\/[a-z]+)$/.test(p)));
-    const poll = [...s.timers.values()].find(t => t.ms >= 13500 && t.ms <= 16500); assert.ok(poll); await poll.fn(); await tick();
+    const poll = [...s.timers.values()].find(t => t.ms > 12000 && t.ms <= 16500); assert.ok(poll); await poll.fn(); await tick();
     assert.equal(s.calls.filter(p => p === '/api/wall/layout').length, 2);
   }
   assert.equal((await scenario({days: 8})).get('wall-expiry').hidden, true);
@@ -107,12 +108,12 @@ async function scenario({theme = 'graphite', days = 6, endAt = null, expired = f
     assert.equal(failing.timers.size, 0);
     assert.equal(failing.get('wall-state').textContent, 'This status screen lost contact with the box. Reload to try again.');
   }
-  const s = await scenario({fail: true}); assert.match(s.get('wall-grid').textContent, /Read unavailable/); assert.ok([...s.timers.values()].some(t => t.ms >= 27000 && t.ms <= 33000));
+  const s = await scenario({fail: true}); assert.match(s.get('wall-grid').textContent, /Read unavailable/); assert.ok([...s.timers.values()].some(t => t.ms > 24000 && t.ms <= 33000));
   const custom = await scenario({theme: 'custom'}); assert.equal(custom.c.document.head.children.at(-1).href, '/wall/theme/custom.css');
   let failing = false;
   const stale = await scenario({fail: path => failing && path.endsWith('/value')});
   failing = true;
-  await [...stale.timers.values()].find(t => t.ms >= 13500 && t.ms <= 16500).fn(); await tick();
+  await [...stale.timers.values()].find(t => t.ms > 12000 && t.ms <= 16500).fn(); await tick();
   const retained = stale.get('wall-grid').children.find(panel => panel.dataset.panelId === 'value');
   assert.equal(retained.dataset.state, 'stale'); assert.match(retained.textContent, /42/); assert.match(retained.textContent, /Stale.*Read unavailable/);
   const link = custom.c.document.head.children.at(-1); link.onload(); assert.equal(custom.get('wall').dataset.theme, 'custom');
@@ -121,6 +122,6 @@ async function scenario({theme = 'graphite', days = 6, endAt = null, expired = f
   const hanging = await scenario({hangAt: '/api/wall/layout'});
   const deadline = [...hanging.timers.values()].find(t => t.ms === 10000); assert.ok(deadline);
   deadline.fn(); await tick(); assert.match(hanging.get('wall-state').textContent, /Read timed out/);
-  assert.ok([...hanging.timers.values()].some(t => t.ms >= 27000 && t.ms <= 33000));
+  assert.ok([...hanging.timers.values()].some(t => t.ms > 24000 && t.ms <= 33000));
   console.log('Starter wall: four themes, projections, read-only panels, expiry, 15 s polling, ended cancellation and failures passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

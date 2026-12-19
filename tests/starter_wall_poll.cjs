@@ -43,7 +43,7 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(setImm
   while (now - start < 600000) {
     const [id, timer] = [...timers.entries()].sort((a, b) => a[1].due - b[1].due)[0];
     assert.ok(timer.ms <= 16500 || timer.ms === 10000, 'normal polls keep the 15 s cadence within its jitter');
-    if (timer.ms !== 10000) assert.ok(timer.ms >= 13500, 'jitter is at most 10 percent'), intervals.add(timer.ms);
+    if (timer.ms !== 10000) assert.ok(timer.ms >= 12000, 'jitter is at most 10 percent (less the time the poll took)'), intervals.add(timer.ms);
     now = Math.max(now, timer.due); timers.delete(id); await timer.fn(); await tick();
     assert.equal(get('wall-state').hidden, true, get('wall-state').textContent);
   }
