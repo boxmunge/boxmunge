@@ -84,3 +84,31 @@ def test_gate_passes_apids_unavailable_message_for_screens_and_owners():
     status, _, body = gate_with(OSError('[Errno 111] Connection refused')).handle(
         'GET', '/forward-auth', forward_headers(screen), b'')
     assert status == 503 and body.startswith(b'The gate cannot reach apid.')
+
+
+def test_screen_check_is_reused_briefly_then_asks_apid_again(monkeypatch):
+    import gate.app as gate_app
+    from gate.app import Gate
+    from gate.security import wall_cookie
+    calls = []
+    ended = []
+    def apid(operation, params):
+        calls.append(operation)
+        if ended:
+            raise ValueError('ended')
+        return {'layout': 'office', 'project': None, 'plugin': 'dashboard', 'expires': '2030-06-17T12:34:56Z'}
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, b'g' * 32, 'a' * 64)
+    clock = [1000.0]
+    monkeypatch.setattr(gate_app.time, 'monotonic', lambda: clock[0])
+    cookie = wall_cookie(b'g' * 32, 'ui.example.com', 's' * 43).split(';', 1)[0]
+    def request():
+        values = forward_headers(cookie)
+        values.replace_header('X-Forwarded-Uri', '/wall/theme/fonts/f0.woff2')
+        return gate.handle('GET', '/forward-auth', values, b'')[0]
+    assert [request() for _ in range(6)] == [200] * 6
+    assert calls == ['wall.check']
+    ended.append(1)
+    assert request() == 200 and calls == ['wall.check']  # still inside the reuse window
+    clock[0] += gate_app.SCREEN_CHECK_TTL + 0.1
+    assert request() == 401 and calls == ['wall.check', 'wall.check']  # revocation lands after at most the window
+    assert request() == 401 and len(calls) == 3  # failures are never reused
