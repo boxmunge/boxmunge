@@ -35,12 +35,15 @@
     const list = health?.checks || [];
     if (!list.length) return null;
     const toneOf = c => BM.words.checkTone(c.status);
-    const bad = list.filter(c => toneOf(c) !== "ok");
+    // A setup gap is no failure: it counts as passing, so the chip never contradicts "All fine".
+    const bad = list.filter(c => toneOf(c) !== "ok" && !BM.words.isSetup(c));
+    const gaps = list.filter(BM.words.isSetup);
     const ok = list.length - bad.length;
     const tone = bad.some(c => toneOf(c) === "danger") ? "danger" : bad.length ? "warn" : "ok";
-    const tipText = bad.length
+    const gapText = gaps.length ? ` To set up: ${gaps.map(c => BM.words.check(c.name)).join(", ")}.` : "";
+    const tipText = (bad.length
       ? bad.map(c => `${BM.words.check(c.name)}: ${BM.words.checkDetail(c.name, c.detail) || BM.words.NEEDS_LOOK}`).join(" ")
-      : "Every box check passes.";
+      : "Every box check passes.") + gapText;
     return {text: `${ok} of ${list.length}`, ok, total: list.length, tone, tip: tipText};
   }
   const TRAFFIC_REASONS = {

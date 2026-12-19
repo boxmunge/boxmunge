@@ -268,6 +268,14 @@ for (const c of [{name: 'alerts', status: 'warn', detail: 'no alert can be sent 
   const s = snapWith([c]);
   assert.equal(W.setup(s).length, 0, c.detail); assert.equal(W.needs(s).length, 1, c.detail); assert.notEqual(fullVerdict(s).text.slice(0, 8), 'All fine');
 }
+// The checks chip agrees with "All fine": setup gaps count as passing, and the tip names them.
+const chip = H.checks(onlySetup.health);
+assert.equal(chip.text, '3 of 3'); assert.equal(chip.tone, 'ok');
+assert.equal(chip.tip, 'Every box check passes. To set up: Alerts, Platform updates.');
+const chipMixed = H.checks(mixed.health);
+assert.equal(chipMixed.text, '1 of 2'); assert.equal(chipMixed.tone, 'danger'); assert.match(chipMixed.tip, /^Disk space: .* To set up: Alerts\.$/);
+const chipWrong = H.checks({checks: [{name: 'alerts', status: 'warn', detail: 'no alert can be sent until this is corrected: x'}]});
+assert.equal(chipWrong.text, '0 of 1'); assert.equal(chipWrong.tone, 'warn');
 // Stale or pending checks never read as fine, setup gaps or not.
 assert.equal(fullVerdict({...onlySetup, stale: [{section: 'health', reason: 'Not refreshed.'}]}).text, 'Checks delayed');
 assert.equal(H.verdict([], {state: 'pending'}, 2).text, 'Checking…');
