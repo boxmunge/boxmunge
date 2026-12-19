@@ -101,7 +101,8 @@
     const fields = TYPES[type].fields.map(([key, label, kind, required, hint]) => {
       if (kind === "toggle") return `<label class="line chk"><input type="checkbox" class="toggle" name="${key}"${edit?.allow_private ? " checked" : ""}><span${tip(hint)}>${esc(label)}</span></label>`;
       if (kind === "secret") return input(key, label, "", `type="password" autocomplete="new-password"${required ? " required" : ' placeholder="Optional"'}`, hint + (edit ? " Type it again: saved secrets are never shown." : ""));
-      const value = edit && key === "server" ? edit.target || "" : edit && key === "chat_id" ? edit.target || "" : "";
+      // A change keeps the non-secret values whole (an ntfy server's port and path too).
+      const value = edit && (key === "server" || key === "chat_id") ? edit[key] || "" : "";
       return input(key, label, value, required ? "required" : 'placeholder="Optional"', hint);
     });
     const toggles = fields.filter(f => f.startsWith('<label class="line chk"')), boxes = fields.filter(f => !toggles.includes(f));

@@ -1562,7 +1562,9 @@ keys are set, then the entries of `alerts.channels`), and `broken`:
 ```
 
 `target` is the non-secret place the channel sends to (`scheme://host` of the server or webhook,
-the Telegram chat ID), or `null` for Pushover. `secrets` always has every secret field of
+the Telegram chat ID), or `null` for Pushover; it is for display. A change form fills in
+`server` (an ntfy channel's whole server URL, with its port and path) and `chat_id` (a
+Telegram channel's), each `null` for other types. `secrets` always has every secret field of
 every type (`user_key`, `app_token`, `topic`, `token`, `bot_token`, `webhook_url`,
 `hmac_secret`); each is `null` when the channel has none, or shows only its last four
 characters, as `"****abcd"` (`"**** (short; hidden)"` when short); `webhook_url` shows

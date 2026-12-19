@@ -68,9 +68,10 @@ assert.match(form, /data-chan-type="telegram"/); assert.doesNotMatch(form, /data
 assert.match(form, /name="topic" value=""[^>]*type="password"/);
 assert.match(form, /name="name" value="ntfy"/);
 assert.match(A.formMarkup('ntfy', null, false), /data-chan-type="pushover"/);
-form = A.formMarkup('ntfy', {...settings.channels[1], allow_private: true}, true);
+// a change keeps the server whole (port and path), not the list's short target
+form = A.formMarkup('ntfy', {...settings.channels[1], target: 'https://ntfy.example.com', server: 'https://ntfy.example.com:8443/ntfy', allow_private: true}, true);
 assert.doesNotMatch(form, /data-chan-type/); assert.match(form, /name="name" value="phone"[^>]*readonly/);
-assert.match(form, /name="server" value="https:\/\/ntfy.sh"/); assert.match(form, /name="allow_private" checked/);
+assert.match(form, /name="server" value="https:\/\/ntfy.example.com:8443\/ntfy"/); assert.match(form, /name="allow_private" checked/);
 assert.doesNotMatch(form, /9x2k/);
-assert.match(A.formMarkup('telegram', {name: 'tg', type: 'telegram', target: '-100123'}, true), /name="chat_id" value="-100123"/);
+assert.match(A.formMarkup('telegram', {name: 'tg', type: 'telegram', target: 'ignored', chat_id: '-100123'}, true), /name="chat_id" value="-100123"/);
 console.log('starter_alerts: ok');
