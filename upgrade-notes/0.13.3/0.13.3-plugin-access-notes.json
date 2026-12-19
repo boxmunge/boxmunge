@@ -4,7 +4,7 @@
   "when": "after",
   "kind": "fact",
   "title": "Plugin access messages follow current consent",
-  "change": "Health and plugin access show stop repeating 0.13.1 migration recommendations once the current root consent or sensitive-read flags satisfy them. Removing a grant makes its recommendation visible again. Remaining legacy operation limits are informational after the sensitive reads are restored. Project consent naming an uninstalled plugin is informational: it waits for that plugin. The message explains how to drop it by removing the plugin from the project's plugins.allow manifest block and redeploying. Stored grant, consent and migration records are unchanged.",
+  "change": "Health and the plugin access show command stop repeating 0.13.1 migration recommendations once the current root consent or sensitive-read flags satisfy them. Removing a grant makes its recommendation visible again. Remaining legacy operation limits are informational after the sensitive reads are restored. Project consent naming an uninstalled plugin is informational: it waits for that plugin. The message explains how to drop it by removing the plugin from the project's plugins.allow manifest block and redeploying. Stored grant, consent and migration records are unchanged.",
   "verify": "Run sudo boxmunge-server health and sudo boxmunge-server plugin access show. Completed migration recommendations should be absent; consent awaiting a plugin should explain how to drop it.",
   "files": [],
   "superseded_by": null,
