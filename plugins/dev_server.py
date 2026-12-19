@@ -347,10 +347,13 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
 
     def _client_gone(self):
         """True once the browser closed this connection; nothing is waiting for the answer."""
+        connection = getattr(self, "connection", None)
+        if connection is None:
+            return False  # no socket to inspect (a handler built without one)
         try:
-            if not select.select([self.connection], [], [], 0)[0]:
+            if not select.select([connection], [], [], 0)[0]:
                 return False  # nothing to read: still open, waiting for our answer
-            return self.connection.recv(1, socket.MSG_PEEK) == b""
+            return connection.recv(1, socket.MSG_PEEK) == b""
         except OSError:
             return True
 
