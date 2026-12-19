@@ -23,7 +23,7 @@
    "kind": "recommended",
    "title": "A box without swap gets /swapfile, unless boxmunge.yml says swap: {managed: false}",
    "change": "On a box with no swap, install and upgrade make a root-only /swapfile: half the memory, 1 to 4 GiB, at most a tenth of the root filesystem's free space, with vm.swappiness 10. Existing swap (the provider's, zram) is left alone. It needs ext4 or xfs and room for at least 512 MiB; otherwise the step is reported incomplete. To leave swap to yourself, set 'swap: {managed: false}' in boxmunge.yml before upgrading. With swap on, a service's limits.memory caps only its RAM: Docker lets it use as much swap again unless its compose.yml sets memswap_limit to the same value.",
-   "verify": "'swapon --show' lists swap (or boxmunge.yml says swap: {managed: false}), and 'sudo boxmunge-server health' shows swap ok or skip.",
+   "verify": "'swapon --show' lists swap (or boxmunge.yml says swap: {managed: false}), and 'boxmunge health' shows swap ok or skip.",
    "files": [],
    "superseded_by": null,
    "refs": [
@@ -37,7 +37,7 @@
    "kind": "fact",
    "title": "Install and upgrade check fail2ban, CrowdSec's firewall bouncer and CrowdSec's memory bound",
    "change": "Every install and upgrade now sets up and checks the host defences. fail2ban's sshd jail reads the systemd journal (jail.d/boxmunge-sshd.local) and must be running; a jail you turned off stays off. If CrowdSec's local API refuses the firewall bouncer's key, a new bouncer is registered, its key written root-only, and the old registration removed once it pulls; the bouncer must pull CrowdSec's decisions. CrowdSec's MemoryMax is 15% of the host's memory (256 MiB to 1 GiB) and the bouncer's 128M, both with no swap allowance. A step that does not take is named at the end of the upgrade. New health checks: fail2ban, crowdsec-bouncer and swap; crowdsec also warns when systemd has restarted it.",
-   "verify": "As the supervisor user: 'sudo fail2ban-client status sshd' lists 'Journal matches', 'sudo cscli bouncers list' shows a bouncer with a recent last pull, and 'sudo boxmunge-server health' shows fail2ban and crowdsec-bouncer ok.",
+   "verify": "'boxmunge health' shows fail2ban and crowdsec-bouncer ok (root checks the jail and the bouncer's registration every five minutes; health shows its answer).",
    "files": [],
    "superseded_by": null,
    "refs": [
@@ -51,7 +51,7 @@
    "kind": "fact",
    "title": "CrowdSec's bans also cover Caddy's ports, and its SSH scenarios read OpenSSH 10's logins",
    "change": "CrowdSec's bans are now dropped on the forward hook as well as input, so they apply to the ports Docker publishes (Caddy's 80 and 443). boxmunge's nftables tables crowdsec and crowdsec6 (/etc/crowdsec/bouncers/boxmunge-nftables.nft) hold the rules; the bouncer only fills their sets, set in a managed block of its .local file. OpenSSH 10 logs failed logins as sshd-session, which Debian 13's hub sshd parser ignored; parsers/s01-boxmunge/sshd-session.yaml hands them to it. The upgrade checks both. New health checks: crowdsec-firewall and crowdsec-sshd.",
-   "verify": "As the supervisor user: 'sudo nft list chains' shows crowdsec-input and crowdsec-forward (and the crowdsec6 pair), and 'sudo boxmunge-server health' shows crowdsec-firewall and crowdsec-sshd ok.",
+   "verify": "'boxmunge health' shows crowdsec-firewall (root reads nftables every five minutes; health shows its answer) and crowdsec-sshd ok.",
    "files": [],
    "superseded_by": null,
    "refs": []
@@ -103,7 +103,7 @@
    "kind": "fact",
    "title": "A project the upgrade could not regenerate is recorded until it is redeployed",
    "change": "A project still busy after the upgrade's wait is retried once at the end of the apply. One still busy then keeps the configs an older release wrote and is recorded as pending regeneration; the upgrade still succeeds, and its closing WARNING names each such project and its redeploy command. Until that redeploy, 'health' warns (the new overlay-regen check, which also warns for any project whose compose.boxmunge.yml predates the running release's overlay rules), and the nightly Docker patch waits rather than restart the daemon onto configs older than the running release's overlay rules ('docker-patch --now' goes ahead, with a warning). Generated overlays now begin with a comment naming the rules' generation and the release that wrote them.",
-   "verify": "'sudo boxmunge-server health' shows overlay-regen ok; for a project it names, run the redeploy it gives.",
+   "verify": "'boxmunge health' shows overlay-regen ok; for a project it names, run the redeploy it gives.",
    "files": [],
    "superseded_by": null,
    "refs": [

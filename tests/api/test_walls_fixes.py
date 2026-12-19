@@ -61,7 +61,7 @@ def test_nonroot_health_skips_even_when_private_store_cannot_be_read(paths, monk
     monkeypatch.setattr(ui_config, 'configured', lambda _: True)
     monkeypatch.setattr(os, 'geteuid', lambda: 1000)
     check = check_walls(paths)
-    assert check.status == 'skip' and 'sudo boxmunge-server health' in check.detail
+    assert check.status == 'skip' and "root's health timer checks it" in check.detail
     assert run_guarded('ui-walls', lambda: check_walls(paths), paths).status == 'skip'
 
 

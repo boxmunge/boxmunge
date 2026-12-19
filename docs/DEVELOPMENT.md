@@ -318,6 +318,8 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |
 | `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check, beneath the same descriptor | `state/` |
 | `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) and `upgrade-root/adopt-pending.json` (the snapshots an upgrade could not adopt yet, retried by root's `check-all`: `backup_adopt`); `upgrade-root/plugin-swap.json` and `upgrade-root/plugin-prune.json` hold the root plugin swap and its repeatable image cleanup; `upgrade-root/plugin-ready.json` holds a prepared image waiting for the upgrade lock; `upgrade-root/plugin-images.json` records built image IDs and exact content tags, and `upgrade-root/plugin-removed-<plugin>.json` permits removal to finish after ownership retirement | `upgrade-root/` |
+| `root_health_scrub.py` | `_read` | `config/secrets.env`, `config/rclone/rclone.conf` and `boxmunge.yml` (root's tick, for the values it scrubs from its record; a link, FIFO or parse error raises ScrubSourceError naming only the file, error type and line, so no record is written). Tested in test_root_health_scrub.py |
+| `root_health.py` | `read_record` | `state/root-health.json` (deploy's `health` and `doctor`; single-link regular file only, trusted only when owned by root and not group- or other-writable, 256 KiB cap). Tested in test_root_health.py |
 | `host_patching.py` | `reboot_time` | `/etc/apt/apt.conf.d/20auto-upgrades`, the OS reboot time a patch window must not hold | `/etc/` |
 | `host_patching_carry.py` | `carry_over_no_auto_updates` | `boxmunge.yml`, before the upgrade writes the held `host_patching` block of a box without automatic updates | `config/` |
 | `cve/breaker.py` | `read_held`, `alert_pending` | `cve-breaker.json` | `state/` |
@@ -378,6 +380,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/plans.py` | `file_hash` | release/lifecycle/slot, manifest/Compose and supply-chain inputs for admission state tokens | `projects/`, `state/` |
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
+| `ui_claim.py` | `_published_bytes` | root's published copy of the dashboard claim window for deploy's health, refused unless root's and not group or world writable (the authoritative record is read through `api/root_state.py`) | `config/ui-claim.json` |
 | `commands/app_keys_ensure.py` | `ensure` | bounded registered-project input; links, FIFO, oversize and missing registry refused before key access | `state/projects.txt` |
 | `app_keys_fs.py` | `open_file` | regular single-link files beneath pinned no-follow app-key directories; tested in test_app_keys_ensure.py | `config/app-keys/`, `state/app-public-keys/` |
 | `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
@@ -399,6 +402,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/app_worker.py` | `_active_plugin_uids` | checked registration and remap descriptors for the capacity UID cache; unchanged versions are not parsed again | `config/plugins.yml`, `config/boxmunge.yml` |
 | `api/appearance.py` | `theme_ids` | bundled, immutable theme id source, bounded and no-follow | `theme_tokens.json` |
 | `api/root_state.py` | `directory`, `read`, `version` | private state location and checked file descriptors; root owner and mode required | `config/ui-state/*` |
+| `traffic_shield/passkey_failures.py` | `_advance` | failed passkey sign-ins counted from one no-follow audit descriptor, tailed by inode and offset; 256 KiB lines, 32 MiB a pass | `logs/audit.jsonl` |
 | `api/security_views.py` | `log_page` | permission-gated bounded pages from one no-follow audit descriptor; tests refuse symlinks/FIFOs and changed cursors | `logs/audit.jsonl` |
 | `api/ui_keys.py` | `key_bytes` | root-owned admission public/private key and session proof secret, with owner/mode checks | `config/ui-*` |
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |

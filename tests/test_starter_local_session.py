@@ -58,6 +58,17 @@ def test_project_jobs_are_scoped_before_limiting():
             route_api(path)
 
 
+def test_traffic_and_shield_read_routes():
+    import pytest
+    from plugins.routes import route_api
+    assert route_api('/api/traffic') == ('traffic.get', {})
+    assert route_api('/api/traffic?project=shop') == ('traffic.get', {'project': 'shop'})
+    assert route_api('/api/shield') == ('shield.get', {})
+    for path in ['/api/shield?project=shop', '/api/traffic?limit=5', '/api/traffic?project=../x']:
+        with pytest.raises(ValueError):
+            route_api(path)
+
+
 def test_metrics_read_route_takes_numeric_cursors_only():
     from plugins.routes import route_api
     assert route_api('/api/metrics') == ('metrics.get', {})

@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-dashboard-box-settings",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "The dashboard can set off-site backup and Pushover alerts; a new root setup helper does the writes",
+ "change": "A UI-role dashboard can now show the off-site backup remote and the Pushover alert keys, redacted, and change them after a fresh passkey approval for each change. An off-site remote is checked live, and new Pushover keys must pass a test notification, before anything is saved. Keys are write-only: the dashboard sees a key ID or user key only by its last four characters, and a secret key or token only as set. The writes are made by a new root service, boxmunge-setupd, socket-activated from boxmunge-setupd.socket (/run/boxmunge-setup/setup.sock, root only). It serves a fixed set of setup operations to the apid worker and nothing else, and runs the same code as backup-remote set. The socket is enabled on every box, with or without the UI; backup-remote set and editing boxmunge.yml work as before.",
+ "verify": "systemctl is-enabled boxmunge-setupd.socket shows enabled, and the service stays inactive until the dashboard saves a setting. journalctl -u boxmunge-setupd shows each change. Downgrade: the older release removes the socket and service; settings saved from the dashboard stay in boxmunge.yml and rclone.conf.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#550"
+ ]
+}

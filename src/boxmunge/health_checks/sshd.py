@@ -54,7 +54,7 @@ def check_sshd_hardening(installed: Path = INSTALLED) -> HealthCheck:
 def check_sshd_deploy_env(run=subprocess.run) -> HealthCheck:
     if os.geteuid() != 0:
         return HealthCheck(ENV_NAME, "skip",
-                           "needs root to ask sshd (run `sudo boxmunge-server health`)")
+                           "needs root to ask sshd; root's health timer checks it")
     result = run([SSHD, "-T", "-C", "user=deploy,host=localhost,addr=127.0.0.1"],
                  capture_output=True, text=True, check=False, timeout=30)
     if result.returncode != 0:  # it could not tell: no sign of a widened setting

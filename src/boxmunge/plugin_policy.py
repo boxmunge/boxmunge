@@ -44,6 +44,7 @@ class Tier(str, Enum):
 DEFAULT_READS = frozenset({
     "status.get", "health.get", "jobs.list", "job.get", "project.get",
     "backups.list", "appearance.get", "themes.list", "themes.asset", "metrics.get",
+    "traffic.get", "shield.get",
 })
 # These reads need a separate root-held per-plugin/project flag, never consent.
 SENSITIVE_READS = frozenset({"project.logs", "security.project"})
@@ -77,10 +78,11 @@ BOX_WIDE_ACTIONS = frozenset({
     "health.get", "inbox.list", "job.events", "job.get", "jobs.list",
     "metrics.get", "oplog.query", "platform.info", "projects.list", "security.summary",
     "sessions.end", "settings.clear_alerts", "settings.clear_offsite", "settings.get",
-    "settings.set_alerts", "settings.set_offsite", "settings.test_alerts", "status.get", "supply_chain.accept_drift",
+    "settings.set_alerts", "settings.set_offsite", "settings.test_alerts", "shield.get",
+    "status.get", "supply_chain.accept_drift",
     "supply_chain.skip_cooldown", "supply_chain.summary",
     "supply_chain.trust_host", "supply_chain.untrust_host",
-    "themes.asset", "themes.list", "walls.create", "walls.extend", "walls.end",
+    "themes.asset", "themes.list", "traffic.get", "walls.create", "walls.extend", "walls.end",
     "walls.list",
 })
 

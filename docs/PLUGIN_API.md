@@ -51,7 +51,8 @@ above. The plugin cannot request access in its own schema-4 manifest.
 | `manage` | Operate plus permitted platform actions on that project. |
 
 Default platform reads need no project consent: `status.get`, `health.get`,
-`jobs.list`, `job.get`, `project.get`, `backups.list` and `metrics.get`. This list excludes app
+`jobs.list`, `job.get`, `project.get`, `backups.list`, `metrics.get`, `traffic.get` and
+`shield.get`. This list excludes app
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
@@ -93,8 +94,8 @@ absent policy uses the built-in ceiling. It can disable `app_data`,
 `app_action`, platform actions or reads, sensitive reads and security views. It
 cannot add new operations or change their ceremony. Invalid/unreadable policy or
 box-consent state denies plugin access and appears in health; a missing
-box-consent file is an error, never an allow-all default. `ui setup` creates it empty; root recreates a missing one
-with `sudo boxmunge-server plugin access init`.
+box-consent file is an error, never an allow-all default. `ui setup` creates it empty; `ui enable AUTH_HOST`
+from the deploy shell recreates a missing one.
 
 `project.backup`, `project.health` and `project.resume` require manage plus a
 live gate-session proof. `project.pause`, `project.rollback`, `project.restore`,
@@ -366,6 +367,8 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
 | `metrics.get` | `project`?, `after`? (seq), `limit`? (1-450, default 150) | Live CPU, memory, network and disk `samples`, box-wide and per project, oldest first; see [Live box metrics](#live-box-metrics) |
+| `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
+| `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
 | `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
@@ -643,8 +646,13 @@ first (a box back on 0.12 has no such commands: the supervisor removes each path
 refusal names with `sudo rm -r <path>`).
 Removal works on a box that is not remapped yet.
 
-The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
-boxmunge-cli's supervisor transport. It checks DNS and any existing auth host
+The first-run entry point is `ui enable AUTH_HOST`, from the deploy shell (root's
+fixed `boxmunge-ui enable *` sudo rule), over supervisor SSH, or through
+boxmunge-cli's supervisor transport. A first enable (or `--all-projects`) writes
+root's `"*"` observe entry for the dashboard (origin `ui enable`) so it views
+every project, including later ones, app data included; a first enable also
+opens a 24-hour claim window that one passkey sign-in closes; see
+OPERATIONS.md, "Enable the optional UI". It checks DNS and any existing auth host
 before changing state, then probes anonymous registry access. A release installs
 `ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version
 (including `X.Y.Z-rc.N`), verified by digest against the `release.yml` identity
@@ -832,6 +840,68 @@ one `metrics-error` message (`code`, `message`) and no more metrics on that
 connection; fleet snapshots continue. Sizes: about 0.3 KB per sample for the box
 plus about 0.25 KB per project row. Pass `project` to keep one project's row.
 Any other query on an event stream is refused with `invalid_params`.
+
+### Web traffic and shield
+
+`traffic.get` and `shield.get` are default reads at the observe level, like
+`metrics.get`: counts, scenario names and project names only. Addresses,
+countries and networks are never in them; they are in the security view
+`GET /v1/security/shield` (see [Opt-in security views](#opt-in-security-views)).
+One watcher per box serves every caller. Nothing is read per request.
+
+**Traffic** comes from Caddy's own per-host metrics, which boxmunge turns on and
+serves on a unix socket in Caddy's own config volume only (never a port). The watcher reads them every
+10 seconds. Caddy keeps no history, so the watcher keeps 15 minutes in 10-second
+steps and 24 hours in 1-minute steps. It starts at the first read and runs until
+24 hours after the last one. `since` says when this run began. Each window's
+`covered_s` says how many of its seconds the history holds. A request counts
+under its project when its host is one of the project's manifest `hosts`. Other
+hosts (the UI, an override's extra names, requests for a host the box does not
+serve) count only in `box`.
+
+The result has `step_s` (10), `since`, `windows` and `unavailable`. Each window
+has `window` (`15m` or `24h`), `seconds`, `box`, `projects` (one row per
+project with hosts) and `series`:
+
+| Field | Meaning |
+|---|---|
+| `requests`, `rps` | Requests finished in the window, and per second of `covered_s` |
+| `status` | `2xx`, `3xx`, `4xx`, `5xx` counts |
+| `bytes_out` | Response body bytes |
+| `p50_ms`, `p95_ms` | Latency estimated from Caddy's duration buckets (5 ms to 10 s); `null` with no requests |
+| `covered_s` | Seconds of the window the history covers; with `0`, every value above is `null` |
+| `series` | Points oldest first: 10-second points for `15m`, hourly points for `24h`. Each has `at`, `covered_s`, `box` and `projects`, each with `requests`, `5xx`, `bytes_out` |
+
+A Caddy config reload (every deploy) restarts Caddy's counters; the watcher
+notices and loses nothing but requests finished in the moment between a read and
+the reload. If Caddy cannot be read, `unavailable` holds `{source: "caddy",
+reason}`. The values already gathered stay, and the next good read covers the
+gap. Reasons: `Caddy metrics not enabled` (the Caddyfile's metrics settings
+are not in place yet; `sudo boxmunge-server _caddy-metrics-apply`),
+`source unreadable`, `source output too large`, `unexpected source format`,
+`first reading pending` (the first two readings take 10 seconds), and
+`{source: "projects"}` `hosts not mapped to projects`. Pass `project` to keep
+one project's rows.
+
+**Shield** reads CrowdSec every 60 seconds while a `shield.get` came in the last
+15 minutes. It runs `cscli decisions list -l 0` (every active local ban) and
+`cscli alerts list --since 24h -l 2000` (the newest 2000 of the last day's
+alerts). It also counts failed passkey sign-ins in
+the audit log over 24 hours. The result:
+
+| Field | Meaning |
+|---|---|
+| `checked_at` | When the sources were last read; `null` before the first read, which a first `shield.get` starts at once |
+| `bans` | `active` (bans in force), `new_24h` (bans issued), `alerts_24h` (attacks detected), `capped` (true when the day had 2000 alerts or more: the two 24 h counts are of the newest 2000) |
+| `scenarios_24h` | Up to 8 `{scenario, label, alerts}`, most alerts first; `label` is plain words, e.g. `crowdsecurity/ssh-bf` is "SSH password guessing". A scenario that is not `author/name` (a manual ban's free text) is `manual` ("Manual ban") or `other` ("Other") |
+| `passkey_failures` | `count_24h`, and `since`: the count is whole from then (later than 24 hours ago when the audit log was rotated or is longer than the watcher reads on start) |
+| `unavailable` | `{source, reason}` for `bans`, `alerts` or `passkeys`; that source's fields are `null` |
+
+Reasons: `CrowdSec not installed`, `source unreadable`, `source output too large`,
+`unexpected source format` and `first reading pending`. Firewall packet drops
+are not reported yet. If the watcher itself fails, both reads answer `failed`
+for 30 seconds and then start a fresh run. The preview adapters relay
+`/api/traffic` (`project`?) and `/api/shield`.
 
 ## Risk and the gate trust boundary
 
@@ -1195,10 +1265,11 @@ also permits ending sessions.
 | `GET /v1/security/passkeys` | Credential identifiers, labels, creation and last-use times; no public/private key material. |
 | `GET /v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
 | `GET /v1/security/audit` | The apid action log, already redacted at write time. |
+| `GET /v1/security/shield` | `checked_at`, `bans` (active bans: `value` (the address or range), `scope`, `scenario`, `label`, `until`, `origin`, `country`, `network`) and `alerts_24h` (newest first: `at`, `value`, `scenario`, `label`, `country`, `network`), at most 500 each and `null` with a reason in `unavailable` when CrowdSec cannot be read. No pagination. |
 
 For each `/v1/security/<view>` GET, request an approval through `POST
 /v1/approvals` with `action: "security.summary"`, `params: {"view":"sessions"}`
-(or `passkeys`, `signins`, `audit`) and a fresh session proof. After gate
+(or `passkeys`, `signins`, `audit`, `shield`) and a fresh session proof. After gate
 passkey approval, pass its ID as the GET query field `approval_id`. Only log
 views also accept `cursor` and `limit`. Each GET consumes its approval,
 including each subsequent page.
@@ -1214,7 +1285,7 @@ carry a sensitive-read approval and is refused on installed apid. Its
 the starter cannot prepare these read approvals. A custom adapter must add
 bounded routes for this flow. Until then, read them over SSH: `boxmunge security PROJECT` for CVE findings, and the `supply-chain` views for supply-chain state, in the deploy shell or as root.
 
-The four security endpoints require the root security flag and a passkey per
+The five security endpoints require the root security flag and a passkey per
 use. The two log views accept `limit` (1–200, default 50) and opaque `cursor`;
 they scan at most that many log records per page and stop scanning after 512
 KiB, so a filtered sign-in page can be empty. `next_cursor` is null at the
@@ -1224,7 +1295,7 @@ always marks the last complete line for later catch-up. A rotated/truncated log
 refuses its old cursor: restart without one. Incomplete appends are retried on
 the next request. A line over 256 KiB asks the operator to inspect it over SSH.
 The preview adapters expose `/api/session` and
-`/api/security/{sessions,passkeys,signins,audit}` at the plugin's own host.
+`/api/security/{sessions,passkeys,signins,audit,shield}` at the plugin's own host.
 
 Status screens use three inline, high-risk UI-role actions, each requiring a
 fresh, single-use passkey approval through the normal approval flow. They do

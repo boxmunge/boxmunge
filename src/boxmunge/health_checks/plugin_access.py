@@ -3,7 +3,7 @@
 import os
 
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.plugin_access import ACCESS_INIT_COMMAND, BoxConsent
+from boxmunge.plugin_access import BoxConsent
 from boxmunge.plugin_access_notices import current_notices, waiting_consent
 from boxmunge.plugin_consent_snapshot import SnapshotUnavailable, current_snapshot, read_snapshot, snapshot_projects
 from boxmunge.plugin_policy import AccessUnavailable, BoxPolicy
@@ -30,7 +30,8 @@ def check_plugin_access(paths):
         try:
             box = BoxConsent.load(paths)
         except AccessUnavailable as exc:
-            errors.append(f"{exc}; plugins have no access. Initialize absent consent with `{ACCESS_INIT_COMMAND}`.")
+            errors.append(f"{exc}; plugins have no access. An absent file is created by "
+                          "`ui enable AUTH_HOST` over SSH; a damaged one needs the supervisor.")
     with read_only_registry():
         projects = load_registered_projects(paths) - plugins
     flags = None

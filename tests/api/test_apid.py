@@ -289,6 +289,7 @@ API_FRONTENDS = frozenset({
     "ui_teardown.py",  # supervisor-only retirement of gate state and units
     "ui_config.py",  # operator-owned UI setup and audited key provisioning
     "ui_enable.py",  # supervisor-only lifecycle wrapper catches API errors; enrollment uses ui_cmd
+    "ui_claim.py",  # the claim window's root_state lock and its switch-off audit line
     "commands/ui_cmd.py",  # SSH-only passkey enrollment and recovery
     "commands/ui_walls.py",  # root-only screen administration through the local operator API
     "commands/plugin_cmd.py",  # root-only status screen support changes under the shared store lock

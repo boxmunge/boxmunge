@@ -961,8 +961,8 @@ health state; `--json` prints the result as JSON:
 check myapp
 ```
 
-The deploy shell's `health` skips the `platform-files` and `backup-signing` checks, which need root: it shows under
-`sudo boxmunge-server health`.
+The deploy shell's `health` shows the checks that need root, such as `platform-files` and
+`backup-signing`, from root's health record (see Health checks below); no sudo is needed.
 
 The `gate` check runs when UI setup has recorded `config/ui.json`. Without that
 record it skips, including during upgrade probation: the gate sources installed
@@ -1938,7 +1938,7 @@ and what had no room until the retry is done. Nothing here fails or rolls back t
 
 #### Health check: `backup-signing`
 
-`health` includes a `backup-signing` check. Nothing runs it on a schedule: root's `health` runs it during an upgrade's probation, and otherwise when someone runs `sudo boxmunge-server health`. It only ever reports `ok` or a warning: a signing problem never rolls back an
+`health` includes a `backup-signing` check. Root's health timer runs it every 5 minutes and records the result, which the deploy shell's `health` shows with its age; an upgrade's probation runs it too. It only ever reports `ok` or a warning: a signing problem never rolls back an
 upgrade that is on probation, and it needs no baseline from before the release that introduced
 it. As deploy (the deploy shell) it is skipped, with a pointer to run it as root. A backup that
 fails because the signer cannot sign already sends the usual `scheduled backup failed` alert;
@@ -3205,12 +3205,33 @@ health --json
 ```
 
 Exit codes: 0 = healthy, 1 = warnings, 2 = issues requiring attention. Run it after any change to
-the box and whenever an alert arrives. A check that cannot run (for example one that needs root,
-run from the deploy shell) reports `SKIP`, which does not affect the exit code. The MCP `health`
-tool runs the same checks.
+the box and whenever an alert arrives. A check that cannot run reports `SKIP`, which does not
+affect the exit code. The MCP `health` tool runs the same checks.
 
-Outside an upgrade nothing runs `health` on a schedule: the 5-minute health timer runs `check-all`
-(the per-project checks and alerts). A platform upgrade runs `health --json` as root: once with
+**No sudo needed: root's health record.** Some checks need root: they ask `sshd -T`, nftables,
+fail2ban or `cscli`, or read files only root may read (the signing key, the preservation holds,
+the Docker patch record). Every 5 minutes the health timer's `check-all`, which runs as root, runs
+those checks and writes what they found to `state/root-health.json` (root's, mode 0640, group
+deploy): each check's name, status and one-line detail, and the time. The deploy shell's `health`
+(and `doctor`) runs its own checks live and, for each root check it could not make, or that root
+found worse, shows root's result with its age, for example `(root's check, 3 min ago)`. Before
+writing, root scrubs every detail of secret-shaped text (private keys, tokens, JWTs, a URL's
+`user:password@`, `name = value` pairs under credential-like names) and of this box's secret
+values in plain, URL-encoded and shell-quoted form (host `secrets.env`, `rclone.conf`,
+credentials in `boxmunge.yml`), so the record never holds a secret; if one of those files cannot
+be read or parsed, no record is written. The deploy shell can delete or rename the file but
+cannot write one root's way, so `health` trusts only a file owned by root that group and other
+cannot write, with well-formed entries, dated no more than a minute ahead. One limit remains:
+deploy can rename the current file aside and back, so `health` may show root's results from up
+to 15 minutes ago; the age beside each result says how old they are. When the record is missing,
+untrusted or older than 15 minutes, `health` shows one warning, `root-health-record`, saying so (a record that
+old means the root health timer is not running, or its write fails; the operational log's
+`check-all` entries say which) and shows the root checks as `SKIP`, never old results.
+`sudo boxmunge-server health` still runs every check live as root.
+
+Outside an upgrade nothing else runs `health` on a schedule: the 5-minute health timer runs
+`check-all` (the per-project checks and alerts, and root's health record). A platform upgrade runs
+`health --json` as root: once with
 the previous release just before it starts (180-second budget), once right after it switches to
 the new release (60 seconds), then on every health-timer fire for the 6-hour probation that
 follows (`boxmunge-upgrade check-probation`, 180 seconds). An error in a check that did not fail
@@ -3238,8 +3259,8 @@ unless `health` also ran past its budget before the upgrade.
 | `container-updates` | the daily container update failed for a target (also when a service it updates has no container, so its running image is unknown, when the registry probe failed, or when a service runs a digest the box did not approve), or has not run for 48 hours | `log --component container-update`; the entry ends with the command's own error output. See [Container updates and the cooldown](#container-updates-and-the-cooldown) |
 | `backup-freshness` | a deployed project with a backup configured has no snapshot yet or none within 26 hours, its last scheduled backup failed, it has snapshots dated ahead of the clock (they stop pruning); with `backup_remote` set, no sync has copied its snapshots yet or one has waited over 26 hours for its copy, or the all-projects sync is failing; a backup record cannot be read, or `state/backup/` looks unwritable | the detail names the project and the cause; fix it, then `backup <project>` or `backup-sync`. See [When a backup fails or goes stale](#when-a-backup-fails-or-goes-stale) |
 | `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is; or a userns migration acknowledged no off-site backup and `backup_remote` remains unset (standing warning) | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
-| `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | the supervisor user runs `sudo boxmunge-server retention-apply` and reads what it prints. See [Retention settings](#retention-settings-in-boxmungeyml) |
-| `retention-holds` | a preservation hold is open (the detail names each id, box or project, and its age; never its reason), one has gone 90 days since it was started or last renewed (`NOT RENEWED IN 90 DAYS`; root's health timer also sends a Pushover alert, priority 0, at most once a day per hold), or the holds record cannot be read, so the log retention run prunes nothing (alerted the same way). Warning only; run as deploy, the check is skipped (the record is root's) | renew the hold if it is still needed (`sudo boxmunge-server hold renew <id>`) or end it (`sudo boxmunge-server hold end <id>`); for an unreadable record, `sudo boxmunge-server hold list` names the problem. See [Preservation holds](#preservation-holds) |
+| `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | nothing to run for a setting not applied yet: the daily log-retention run (04:30) applies it; for a source it cannot bound, fix what the detail names and that run applies it. See [Retention settings](#retention-settings-in-boxmungeyml) |
+| `retention-holds` | a preservation hold is open (the detail names each id, box or project, and its age; never its reason), one has gone 90 days since it was started or last renewed (`NOT RENEWED IN 90 DAYS`; root's health timer also sends a Pushover alert, priority 0, at most once a day per hold), or the holds record cannot be read, so the log retention run prunes nothing (alerted the same way). Warning only; run as deploy, the check is skipped (the record is root's) | renew the hold if it is still needed (`sudo boxmunge-server hold renew <id>`) or end it (`sudo boxmunge-server hold end <id>`); for an unreadable record, the detail names the problem. See [Preservation holds](#preservation-holds) |
 | `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
@@ -4118,11 +4139,12 @@ state. The retry sentences appear only when `host_patching.docker` is not `manua
 `boxmunge.yml` cannot be read, no push can be sent at all: the failure is only logged).
 A run cut short (a reboot) keeps its mark and starting versions through deferrals, and the next
 tick in the window finishes it or rolls it back. The record of the runs is root's, in
-`upgrade-root/docker-patch.json`; `health` (as root) warns when a patch has been pending with no
-successful run for 3 nights, naming what keeps deferring it.
+`upgrade-root/docker-patch.json`; `health` warns when a patch has been pending with no
+successful run for 3 nights, naming what keeps deferring it (root's check; the deploy shell's
+`health` shows it from root's health record).
 
-`sudo boxmunge-server docker-patch --status` shows the setting, what is pending and the last
-run; `sudo boxmunge-server docker-patch --now` patches at once, whatever the setting and the time.
+`health`'s `docker-patching` row shows the setting, what is pending and the last run, with no
+sudo (`sudo boxmunge-server docker-patch --status` shows the same in full); `sudo boxmunge-server docker-patch --now` patches at once, whatever the setting and the time.
 
 **Holding Docker for manual patching.** If you really must, set this in `boxmunge.yml` as the
 supervisor user:
@@ -4901,13 +4923,19 @@ in `boxmunge.yml`. For `hostname: box.example.com`, the starter host is
 `ui.box.example.com`, regardless of the auth host's parent domain. Enable checks
 both before changing anything and reports all DNS failures together, with the
 A/AAAA records to create. A DNS refusal leaves the box unchanged.
-To turn it on, use the supervisor account over SSH:
+To turn it on, run this from the deploy shell (no sudo):
 
 ```sh
-sudo boxmunge-server ui enable auth.example.com
+ssh deploy@box ui enable auth.example.com
 ```
 
-From the client, use the same existing supervisor SSH/sudo route:
+The deploy shell reaches root's enable through one fixed sudo rule,
+`/opt/boxmunge/bin/boxmunge-ui enable *`. Its wrapper accepts exactly `enable`,
+one lowercase hostname and optionally `--all-projects`, and refuses every other
+argument or flag; enable then validates the host again. The supervisor can still run
+`sudo boxmunge-server ui enable auth.example.com`.
+
+The older client route goes through the supervisor account over SSH and sudo:
 
 ```sh
 boxmunge ui enable auth.example.com --server box.example.com
@@ -4915,8 +4943,37 @@ boxmunge ui enable auth.example.com --server box.example.com
 
 The client defaults to SSH port 922 and account `supervisor`; use `--port` and
 `--user` for an existing account with passwordless sudo. The SSH host key must
-already be recorded, as it is after `server-setup`. This command does not grant
-the restricted deploy account any additional authority.
+already be recorded, as it is after `server-setup`.
+
+**The dashboard sees every project.** A first enable (no starter installed
+yet) gives the dashboard view (observe) access to every project, including
+projects added later, through root's existing `"*"` entry in
+`config/plugin-access.yml` (origin `ui enable`). View access includes each
+project's status, health and app data (the box policy's `app_data` default);
+only logs and security findings are sensitive reads that need separate grants.
+A later `ui enable` never puts back a `"*"` entry you removed and never replaces
+one you set; it prints the command instead. To add the view on purpose, for
+example on a box enabled before 0.13.5, run
+`ui enable AUTH_HOST --all-projects`.
+
+**24-hour claim window.** A first enable switches the dashboard on for 24 hours.
+Enable prints the time it switches off, and sends the same as a Pushover alert
+when Pushover is configured. One passkey sign-in to the dashboard before then
+claims it, and it stays on. A status-screen session, an enrollment or an approval
+does not count. If nobody signs in, root's five-minute health tick switches it
+off: the gate refuses sign-in, sessions, enrollment, approvals and status screens
+and says why, and an audit line (`ui.claim_expired`), an operational-log warning
+and a Pushover alert record it; each health tick retries whichever of these did
+not get through.
+Off is light: the gate and API services, the starter, settings, layouts,
+passkeys, grants and consent all stay. `ui enable AUTH_HOST` switches it on again
+with a new 24-hour window. While the window is open, and after a switch-off, the
+`dashboard-claim` health check says so in plain words. Boxes whose UI was
+enabled before 0.13.5 count as claimed. The window record is
+`config/ui-state/ui-claim.json` (root's; the gate's API service records the
+claim there). Root publishes a copy readable by deploy as `config/ui-claim.json`
+at enable and on each health tick, so deploy's health can lag a sign-in by up to
+five minutes. `ui teardown` removes both.
 
 `auth.example.com` is the passkey authentication host. The starter's separate UI
 host uses its manifest's existing default (`ui.<box-hostname>`); both need DNS
@@ -5115,7 +5172,7 @@ sudo boxmunge-server plugin access add ops-dashboard --project shop --level mana
 sudo boxmunge-server plugin access remove ops-dashboard --project shop
 ```
 
-`show` and `list` need no root. `ui setup` creates the empty consent file; `sudo boxmunge-server plugin access init` only recreates it if it is missing (health names it then). A project's own `plugins: allow:` block in its manifest grants per-project access at deploy with no root; use `add` for box-wide grants.
+`show` and `list` need no root. `ui setup` creates the empty consent file; rerunning `ui enable AUTH_HOST` from the deploy shell recreates it if it is missing (health names it then). A project's own `plugins: allow:` block in its manifest grants per-project access at deploy with no root; use `add` for box-wide grants.
 
 `add` sets that box entry's level; the three lines show alternatives, rather
 than levels you must add individually. Observe permits app reads; operate

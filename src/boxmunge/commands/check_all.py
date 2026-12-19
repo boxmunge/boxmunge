@@ -52,8 +52,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     any other error) is reported on stderr and in the log, and the loop
     carries on with the rest. A host config that cannot be loaded, and a
     pre-pass (docker-userns, backup alerts, certificates, and as root the
-    retry of backup adoptions an upgrade deferred) that fails, are
-    reported the same way.
+    retry of backup adoptions an upgrade deferred and the root health
+    record) that fails, are reported the same way.
 
     Returns the worst per-project status (0 ok, 1 warning, 2 critical),
     at least 1 if any project could not be checked, and 2 if docker-userns
@@ -129,8 +129,14 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
 
 def _finish_tick(paths, read_only, worst, soak_bad):
     if not read_only and running_as_root():
+        if not _write_root_health(paths):
+            worst = max(worst, 1)
         # After the projects: a slow image pull never delays their checks.
         _update_dashboard(paths)
+        # An unclaimed dashboard switches itself off at its deadline (ui_claim).
+        from boxmunge.ui_claim import expire
+        if not _pre_pass(paths, "the dashboard claim window", lambda: expire(paths))[0]:
+            worst = max(worst, 1)
         from boxmunge.userns.soak_ledger import finish_tick
         if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
             worst = max(worst, 1)
@@ -175,6 +181,17 @@ def _recent(stamp: object, now: datetime) -> bool:
         return now - datetime.fromisoformat(stamp) < timedelta(days=1)   # type: ignore[arg-type]
     except (TypeError, ValueError):
         return False
+
+
+def _write_root_health(paths: BoxPaths) -> bool:
+    """Root's health record (root_health): the checks only root can make,
+    for deploy's `health` and `doctor`. One that cannot be written fails the
+    tick, and deploy's `health` says its record is stale; it never holds
+    back the userns soak."""
+    from boxmunge.commands.health_cmd import collect_root_checks
+    from boxmunge.root_health import write_record
+    return _pre_pass(paths, "the root health record",
+                     lambda: write_record(paths, collect_root_checks(paths)))[0]
 
 
 def _update_dashboard(paths: BoxPaths) -> None:

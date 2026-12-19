@@ -53,8 +53,8 @@ def check_offsite_retention(paths: BoxPaths) -> HealthCheck:
             read_mirror(paths)
         except MirrorError as e:
             return HealthCheck(NAME, "warn", f"off-site expiry is stopped: {e}. Off-site "
-                                             f"expiry needs the daily log-retention job; "
-                                             f"run: sudo boxmunge-server retention-apply")
+                                             f"expiry is set by the daily log-retention run, "
+                                             f"which retries at 04:30")
         return HealthCheck(NAME, "ok", "the off-site archive has an expiry")
     if config["backup_remote_lifecycle"] is not None:
         return HealthCheck(NAME, "ok", "the off-site archive has an expiry")

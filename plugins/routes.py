@@ -106,9 +106,11 @@ ROUTES = {
     "/api/job": ("job.get", ("id",)),
     "/api/events": ("job.events", ("id",)),
     "/api/metrics": ("metrics.get", ()),
+    "/api/traffic": ("traffic.get", ()),
+    "/api/shield": ("shield.get", ()),
 }
 # Optional query fields per read, beyond its required ones.
-OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}}
+OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}, "traffic.get": {"project"}}
 COUNT = re.compile(r"0|[1-9][0-9]{0,15}")
 # Largest value per numeric query field: a seq cursor (JSON-safe) and a sample count.
 COUNT_MAX = {"after": 2**53 - 1, "limit": 450}

@@ -137,6 +137,9 @@ class BoxPaths:
         self.state = root / "state"
         self.plugin_requests = self.root / "spool" / "plugin-requests"
         self.health_state = self.state / "health"
+        # Root's record of the checks only root can make, root:deploy 0640,
+        # for deploy's health and doctor (root_health).
+        self.root_health = self.state / "root-health.json"
         self.deploy_state = self.state / "deploy"
         # Decrypted snapshots during a restore: outside every project (no
         # container mounts it), on the snapshots' disk rather than a tmpfs.

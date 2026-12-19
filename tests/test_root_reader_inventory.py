@@ -89,6 +89,7 @@ ELSEWHERE: dict[Site, str] = {
     ("health_checks/projects.py", "_drifted"): "test_remaining_raw_reads.py",
     ("project_yaml.py", "read_project_bytes"): "test_remaining_raw_reads.py",
     ("secrets.py", "_parse"): "test_remaining_raw_reads.py",
+    ("root_health_scrub.py", "_read"): "test_root_health_scrub.py (a linked secrets file raises, so no record is written)",
     ("tui/project_detail.py", "_caddy_text"): "test_remaining_raw_reads.py",
 }
 
@@ -171,6 +172,7 @@ RAW_READS: dict[str, int] = {
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "health_checks/host_defences.py": 1,  # /proc/swaps is kernel-owned: deploy cannot write it
     "health_checks/build_worker.py": 1,  # /proc/sys is kernel-owned: deploy cannot write it
+    "caddy_metrics_config.py": 1,  # the Caddyfile, root's (caddy/ is root:deploy 0750), rewritten in place
     "host_metrics/procfs.py": 1,  # /proc, /sys and cgroup files are kernel-owned: deploy cannot write them
     "system_container.py": 1,
     "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install

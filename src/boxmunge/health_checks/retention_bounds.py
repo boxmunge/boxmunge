@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 NAME = "retention-bounds"
 STALE_AFTER = timedelta(days=2)
-FIX = "the supervisor user runs `sudo boxmunge-server retention-apply`"
+FIX = "the daily log-retention run (04:30) applies the setting; nothing needs running"
 
 
 def check_retention_bounds(paths: BoxPaths, *, layout: Layout | None = None,

@@ -92,7 +92,7 @@ def trust_region(trust: CdnTrust | None) -> list[str]:
             "        }", *cdn, "    }", END]
 
 
-def _global_block(lines: list[str]) -> tuple[int, int]:
+def global_block(lines: list[str]) -> tuple[int, int]:
     """(index of the `{` line, index of its closing `}` line)."""
     if not lines or lines[0].strip() != "{":
         raise CaddyfileShape("it does not start with a global options block ('{' on the first line)")
@@ -116,13 +116,19 @@ def _region(lines: list[str]) -> tuple[int, int] | None:
 
 
 def with_trust(text: str, trust: CdnTrust | None) -> str:
-    """The Caddyfile text with the managed region as `trust` says: replaced, or
-    added before the global block's end."""
+    """The Caddyfile text with the managed region as `trust` says: replaced
+    where it is when that is inside the global block (other managed regions
+    keep their places, so applying each in turn changes nothing), else
+    moved, or added, to the global block's end."""
     lines = text.split("\n")
     existing = _region(lines)
+    _, close = global_block(lines)
+    if existing is not None and existing[1] < close:
+        lines[existing[0]:existing[1] + 1] = trust_region(trust)
+        return "\n".join(lines)
     if existing is not None:
         del lines[existing[0]:existing[1] + 1]
-    _, close = _global_block(lines)
+        _, close = global_block(lines)
     lines[close:close] = trust_region(trust)
     return "\n".join(lines)
 
@@ -144,7 +150,7 @@ def allowlist_text(trust: CdnTrust) -> str:
             f"  cidr:\n{cidrs}\n")
 
 
-def _write_in_place(path: Path, text: str) -> None:
+def write_in_place(path: Path, text: str) -> None:
     with open(path, "r+", encoding="utf-8") as f:
         f.seek(0)
         f.write(text)
@@ -160,11 +166,11 @@ def _apply_caddyfile(paths: BoxPaths, trust: CdnTrust | None) -> bool:
         new = with_trust(old, trust)
         if new == old:
             return False
-        _write_in_place(paths.caddyfile, new)
+        write_in_place(paths.caddyfile, new)
         try:
             caddy_reload_locked(paths.caddy)
         except CaddyConfigRejected as e:
-            _write_in_place(paths.caddyfile, old)
+            write_in_place(paths.caddyfile, old)
             raise CdnTrustError(f"Caddy refused the new global options, so the Caddyfile was "
                                 f"left as it was: {e}") from e
         except DockerError as e:

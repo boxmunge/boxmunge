@@ -46,7 +46,8 @@ def _unit_problem(run=_run) -> str | None:
     if props.get("SubState") == "auto-restart":
         return ("crowdsec.service crashed and is waiting to be started again; after "
                 f"{props.get('NRestarts') or '?'} automatic restart(s) systemd waits longer each "
-                f"time, up to 1 hour, and never stops trying. {_WHY}; {_START}")
+                f"time, up to 1 hour, and never stops trying, so it runs again by itself once "
+                f"the cause is gone; nothing needs restarting. {_WHY}")
     return None
 
 
@@ -81,8 +82,7 @@ def check_crowdsec_online(paths: BoxPaths, *, run=_run, now: datetime | None = N
         if problems:
             return HealthCheck(NAME, "warn", problems[0])
         return HealthCheck(NAME, "skip", "crowdsec.service is not failed; whether CrowdSec "
-                                         "steps are pending needs root (sudo boxmunge-server "
-                                         "health)")
+                                         "steps are pending needs root; root's health timer checks it")
     except RecordError as e:
         problems.append(f"the record of CrowdSec's pending steps cannot be trusted ({e})")
         state = None

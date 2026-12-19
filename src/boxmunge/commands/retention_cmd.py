@@ -21,7 +21,9 @@ def cmd_retention(args: list[str]) -> None:
     from boxmunge.retention.render import render_text, to_json_doc
     parsed = parse_args(COMMAND, args, flags={"--json"})
     if not running_as_root():
-        print(f"ERROR: {COMMAND} reads docker's and the journal's files as root. Run: "
+        print(f"ERROR: {COMMAND} reads docker's and the journal's files as root. Whether the "
+              f"bounds are in place needs no root: `health` shows it (retention-bounds and "
+              f"retention-holds, from root's five-minute record). The full report: "
               f"sudo boxmunge-server {COMMAND}", file=sys.stderr)
         sys.exit(1)
     paths = BoxPaths()

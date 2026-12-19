@@ -60,7 +60,7 @@ def test_warns_when_expiry_is_stopped_for_want_of_the_mirror(paths: BoxPaths) ->
     offsite_mirror.mirror_path(paths).unlink()
     result = _check(paths, REMOTE + "backup_remote_max_age: 35d\n")
     assert result.status == "warn"
-    assert "needs the daily log-retention job" in result.detail
+    assert "daily log-retention run, which retries at 04:30" in result.detail
 
 
 def test_is_registered_in_the_health_report(paths: BoxPaths) -> None:

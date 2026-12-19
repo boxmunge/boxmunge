@@ -76,9 +76,10 @@ SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 SIGNER = "/opt/boxmunge/bin/boxmunge-backup-sign"
 CONSENT = "/opt/boxmunge/bin/boxmunge-consent-snapshot"
 APP_KEYS = "/opt/boxmunge/bin/boxmunge-app-keys"
+UI = "/opt/boxmunge/bin/boxmunge-ui"
 RULE = [f"Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = {SHIM} auto, {SHIM} target *, {SHIM} repair-deps, "
         f"{SHIM} check *, {SHIM} guide *, {SIGNER} check, {SIGNER} sign *, "
-        f"{CONSENT} publish *, {CONSENT} remove *, {APP_KEYS} ensure *",
+        f"{CONSENT} publish *, {CONSENT} remove *, {APP_KEYS} ensure *, {UI} enable *",
         'Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, '
         'secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
         "deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"]

@@ -79,7 +79,7 @@ def ensure(paths, project):
                 systemctl('enable', '--now', 'boxmunge-apid-worker.socket', retry='redeploy')
             else:
                 print('Admin socket is ready; the UI is not enabled yet '
-                      '(sudo boxmunge-server ui enable ...).')
+                      '(run ui enable AUTH_HOST over SSH).')
         return operation
 
 

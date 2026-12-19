@@ -61,6 +61,8 @@ def published(box, monkeypatch):
     monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **kw: True)
     systemctl = []
     monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: systemctl.append(a))
+    # A first enable alerts the owner (ui_claim); no test sends Pushover.
+    monkeypatch.setattr("boxmunge.notify.notify", lambda *a, **kw: True)
     return backend, systemctl
 
 
@@ -338,8 +340,8 @@ def test_checked_in_schema4_starter_enables_without_access_question(box, publish
     entry = PluginStore(box, owner=os.getuid()).entries()["dashboard"]
     assert entry["phase"] == "active" and entry["grant"] == {"dashboard": "observe"}
     assert "all" not in entry
-    from boxmunge.plugin_access import BoxConsent
-    assert BoxConsent.load(box).entries == {}
+    from boxmunge.plugin_access import BoxConsent, ConsentEntry
+    assert BoxConsent.load(box).entries == {"*": {"dashboard": ConsentEntry("observe", "ui enable")}}
     assert ui_config.read(box)["auth_host"] == HOST
 
 
@@ -563,7 +565,8 @@ def test_schema4_starter_needs_no_access_question(box, published, monkeypatch, t
     ui_cmd.run(["enable", HOST], box)
     assert PluginStore(box, owner=os.getuid()).entries()["dashboard"]["grant"] == {"dashboard": "observe"}
     from boxmunge.plugin_access import BoxConsent
-    assert BoxConsent.load(box).entries == {}
+    # The only box entry is the dashboard's view of every project (ui enable).
+    assert list(BoxConsent.load(box).entries) == ["*"]
 
 
 def test_messages_that_embed_a_sentence_have_one_full_stop(box, published, monkeypatch):
@@ -681,6 +684,7 @@ def test_ui_enable_recreates_absent_consent_on_successful_rerun(box, published):
     ui_cmd.run(["enable", HOST], box)
     (box.config / "plugin-access.yml").unlink()
     ui_cmd.run(["enable", HOST], box)
+    # A rerun recreates the file empty; only a first enable or --all-projects joins.
     assert BoxConsent.load(box).entries == {}
 
 

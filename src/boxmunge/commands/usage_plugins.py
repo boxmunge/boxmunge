@@ -73,7 +73,7 @@ plugin wall NAME off ends status screens and records a root denial in ui-state.
 ui teardown deletes ui-state, including that denial; configure support again afterwards.
 Removal keeps /data unless --purge, and keeps project files/backups for inspection; heal restores host
 wiring from root-owned registrations after an interrupted install or upgrade.""",
-    "ui": """Usage: sudo boxmunge-server ui enable auth.example.com
+    "ui": """Usage: boxmunge ui enable auth.example.com [--all-projects]
        boxmunge ui enroll [--label NAME] [--wait]
        boxmunge ui enrollment ID
        boxmunge ui passkeys list [--json]
@@ -97,7 +97,14 @@ host and ui.<box-hostname> (the hostname configured in boxmunge.yml). An install
 starter keeps its existing host. enable checks both before changing anything.
 Enable the UI explicitly; it stays off until configured. enable checks DNS,
 sets the auth host, installs the starter published with the running release,
-and prints enrollment. Platform upgrades move the starter to the running
+and prints enrollment. The deploy shell runs enable through root's narrow sudo
+helper; root may run it too. A first enable, or --all-projects, lets the
+dashboard view every project, including ones added later: status, health and
+app data. Only logs and security findings need separate grants. A rerun never
+puts back an access entry you removed. A first enable opens a 24-hour claim
+window: if nobody signs in, the dashboard switches itself off (settings,
+layouts, passkeys and grants are kept) and enable switches it on again with a
+new window. One passkey sign-in keeps it on. Platform upgrades move the starter to the running
 release by themselves. A development build has no published starter: enable refuses
 without changing state; use plugin install with a reviewed version and publisher.
 Status screens have separate sessions, a 14-day idle limit and a 90-day maximum

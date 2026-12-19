@@ -303,7 +303,7 @@ def test_unreadable_old_record_is_replaced_as_before(paths, monkeypatch):
 
 def test_helper_informational_lines_reach_the_deploy_output(paths, monkeypatch, capsys):
     from boxmunge import app_keys_client as client
-    line = b'Admin socket is ready; the UI is not enabled yet (sudo boxmunge-server ui enable HOST).\n'
+    line = b'Admin socket is ready; the UI is not enabled yet (run ui enable AUTH_HOST over SSH).\n'
     monkeypatch.setattr(client.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=0, stdout=line, stderr=b''))
     client.ensure(paths, 'shop', (1000, 1001))
     assert 'Admin socket is ready; the UI is not enabled yet' in capsys.readouterr().out
