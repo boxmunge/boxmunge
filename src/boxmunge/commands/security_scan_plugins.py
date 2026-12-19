@@ -24,7 +24,7 @@ class PluginScanIncomplete(ProjectScanError):
 
 
 def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=None,
-                       audit_only=False, image_id=None):
+                       audit_only=False, image_id=None, registry=False):
     """Scan under the caller's project lock; candidate results never replace live state."""
     from boxmunge.commands.security_scan_core import ProjectScan, _scan_targets, scan_clock
     from boxmunge.commands.security_scan_evaluate import evaluate
@@ -32,7 +32,7 @@ def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=N
     if alerts is None and not audit_only:
         raise ValueError('Plugin scans need an alerts list unless audit_only')
     today, now = clock or scan_clock()
-    inventory = plugin_inventory(paths, plugin, image_id=image_id)
+    inventory = plugin_inventory(paths, plugin, image_id=image_id, registry=registry)
     meta = project_meta(plugin, {}, [])
     profile = ProjectHardening(HardeningProfile(True, True, False, False), None)
     try:

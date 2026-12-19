@@ -79,18 +79,20 @@ class QuarantineRefused(DeployRefused):
     """The release cannot ship as a quarantine's fix; nothing was started."""
 
 
-def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> ProjectScan:
+def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str, *, registry: bool = False) -> ProjectScan:
     """Rescan a source image and recorded bases before any swap or restart.
 
     B2's runner serializes image changes and calls this again immediately
     before starting, including recovery and rollback. No cached clearance
-    or live scan-state write can authorize another image.
+    or live scan-state write can authorize another image. `registry`: the
+    image is a signed registry release, scanned alone (it has no build bases
+    on this box), also before its plugin is registered.
     """
     from boxmunge.commands.security_scan_plugins import PluginScanIncomplete, scan_plugin_locked
     try:
         refresh_db(strict=True)
         scan = scan_plugin_locked(paths, plugin, image_id=image_id, kev=load_kev(paths),
-                                  audit_only=True)
+                                  audit_only=True, registry=registry)
     except (ScannerError, ProjectScanError, StateError, OSError) as exc:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan: {exc}") from exc
     blocking = sorted({f.finding.cve_id for d in scan.decisions for f in d.findings

@@ -13,6 +13,9 @@ import pytest
 from boxmunge.plugin_publisher import TAG_SUFFIXES
 from tests.test_plugin_publisher import pin
 from tests.test_plugin_source import MANIFEST
+from tests.test_plugin_lifecycle import manager as manager_fixture
+
+manager = manager_fixture
 
 REPO = 'ghcr.io/owner/dashboard'
 D1, D2, D3 = ('sha256:' + c * 64 for c in '123')
@@ -337,6 +340,54 @@ def test_runner_discards_image_pulled_by_failed_inspect(runner):
     backend.artifact = refuse
     result = run.run_request(REQUEST, os.getuid())
     assert result['status'] == 'refused' and backend.removed == [f'{REPO}@{D2}']
+
+
+@pytest.mark.parametrize('incomplete', [False, True])
+def test_registry_install_scans_before_any_change(manager, incomplete):
+    from boxmunge.commands.security_scan_inputs import ProjectScanError
+    from boxmunge.commands.security_scan_plugins import PluginScanIncomplete
+    from tests.test_plugin_lifecycle import IMAGE, install
+    manager.backend.scan_refusal = (PluginScanIncomplete('Plugin dashboard: incomplete scan: db down') if incomplete
+                                    else ProjectScanError('Plugin dashboard: image x is still quarantinable (CVE-1)'))
+    with pytest.raises(ValueError) as caught:
+        install(manager)
+    reason = str(caught.value)
+    assert 'Nothing was installed.' in reason
+    assert ('did not complete' in reason and 'Retry the same plugin install' in reason) if incomplete else (
+        'quarantinable' in reason and 'once the publisher ships a fixed release' in reason)
+    assert manager.backend.scanned == [IMAGE] and 'provision' not in manager.backend.calls
+    assert not os.path.lexists(manager.store.path) or manager.store.entries() == {}
+
+
+def test_registry_install_scan_refusal_keeps_installed_release(manager):
+    from boxmunge.commands.security_scan_inputs import ProjectScanError
+    from tests.test_plugin_lifecycle import install
+    first = install(manager)
+    manager.backend.scan_refusal = ProjectScanError('Plugin dashboard: still quarantinable (CVE-1)')
+    with pytest.raises(ValueError, match='keeps running its installed release'):
+        install(manager)
+    assert manager.store.entries()['dashboard'] == {k: v for k, v in first.items() if k != 'name'}
+
+
+def test_backend_scan_discards_unpinned_refused_pull(monkeypatch):
+    from boxmunge import plugin_images, plugin_registry_update as reg
+    from boxmunge.commands import quarantine_gate
+    from boxmunge.plugin_backend import DockerPluginBackend
+    backend = object.__new__(DockerPluginBackend)
+    backend.paths = None
+    removed, calls = [], []
+    monkeypatch.setattr(reg, 'local_image', lambda ref: LOCAL[ref])
+    monkeypatch.setattr(plugin_images, '_remove', lambda kind, name: removed.append(name))
+
+    def scan(paths, name, image_id, *, registry):
+        calls.append((image_id, registry))
+        raise ValueError('quarantinable')
+    monkeypatch.setattr(quarantine_gate, 'scan_plugin_image', scan)
+    for pinned in (None, registry_release(digest=D2)):
+        with pytest.raises(ValueError):
+            backend.scan_registry_image('dashboard', f'{REPO}@{D2}', pinned)
+    assert calls == [(LOCAL[f'{REPO}@{D2}'], True)] * 2
+    assert removed == [f'{REPO}@{D2}']  # only when nothing pins it
 
 
 def test_incomplete_scan_suggests_retry(runner, monkeypatch):

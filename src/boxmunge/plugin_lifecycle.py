@@ -145,6 +145,8 @@ class PluginManager:
                 from boxmunge.platform_names import locked_platform_projects, require_plugin_names
                 require_plugin_names(self.paths, name, installed_plugins=entries)
                 self.backend.preflight(ui_host)
+                if not source_kind:
+                    self._scan_registry(name, version, artifact["image"], previous)
                 BoxConsent.create_empty(self.paths)
                 if previous is None:
                     existing_consent_notice(self.paths, name)
@@ -201,6 +203,16 @@ class PluginManager:
                 raise
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
+
+    def _scan_registry(self, name, version, image, previous):
+        """The pre-start scan gate plugin-update uses, before anything changes."""
+        from boxmunge.plugin_registry_update import scan_refusal
+        try:
+            self.backend.scan_registry_image(name, image, (previous or {}).get("release"))
+        except Exception as exc:
+            unchanged = (f"Nothing was changed: {name} keeps running its installed release." if previous
+                         else "Nothing was installed.")
+            raise ValueError(scan_refusal(exc, version, unchanged, "the same plugin install")) from exc
 
     def _end_sessions(self, host, *, reason='plugin removed'):
         """Sign out every browser session on a plugin host being removed."""
