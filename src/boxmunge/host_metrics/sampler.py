@@ -71,6 +71,7 @@ class Sampler:
         self._cpus: int | None = None
         self._failure: str | None = None
         self._kept = False
+        self._listener: Callable[[dict[str, Any], dict[str, Any]], None] | None = None
         self.threads_started = 0
 
     def snapshot(self, *, after: int | None = None, limit: int | None = None) -> dict[str, Any]:
@@ -90,6 +91,13 @@ class Sampler:
             self._kept = True
             if self._failed_at is None:
                 self._start_locked()
+
+    def listen(self, listener: Callable[[dict[str, Any], dict[str, Any]], None]) -> None:
+        """Hand every pair of successive readings (prev, cur) to *listener*,
+        on the sampling thread (the usage history). An error it raises fails
+        the reading like any other."""
+        with self._lock:
+            self._listener = listener
 
     def _demand(self) -> None:
         with self._lock:
@@ -176,6 +184,9 @@ class Sampler:
             if isinstance(cpu, tuple):
                 self._cpus = cpu[2]
             self._samples.append(sample)
+            listener = self._listener
+        if listener is not None:
+            listener(prev, reading)
 
     def stop(self) -> None:
         """Stop the thread for good: permanent, a stopped sampler never samples
