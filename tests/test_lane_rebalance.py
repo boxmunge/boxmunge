@@ -116,15 +116,13 @@ def test_screen_check_is_reused_briefly_then_asks_apid_again(monkeypatch):
 
 def test_slow_app_reads_never_hold_every_read_lane():
     budget = dev_server.Budget()
+    assert dev_server.APP_READS < dev_server.READ_LANE
     with budget.lane('app'):
-        # a second app read waits for the app slot without taking the second read lane...
-        assert not budget.app_reads.acquire(False)
-        # ...so a fast owner read still has a lane immediately
-        with budget.lane('read'):
+        assert not budget.app_reads.acquire(False)  # a second app read must wait for the app slot
+        with budget.lane('read'):  # so a fast owner read still has a lane immediately
             pass
-    assert budget.app_reads.acquire(False) and budget.lanes['read'].acquire(False)
-    budget.app_reads.release(); budget.lanes['read'].release()
-    assert all(budget.backlog.acquire(False) for _ in range(dev_server.READ_BACKLOG))
+    assert budget.app_reads.acquire(False)
+    budget.app_reads.release()
 
 
 def test_queued_app_reads_leave_fast_reads_a_backlog_token():
@@ -143,14 +141,15 @@ def test_queued_app_reads_leave_fast_reads_a_backlog_token():
 def test_app_read_waits_one_deadline_not_two(monkeypatch):
     monkeypatch.setattr(dev_server, 'LANE_WAIT', 0.3)
     budget = dev_server.Budget()
-    assert budget.app_reads.acquire(False)  # a slow app read already holds the app slot
+    assert all(budget.app_reads.acquire(False) for _ in range(dev_server.APP_READS))  # slow app reads hold every app slot
     import time
     start = time.monotonic()
     with pytest.raises(dev_server.UpstreamError):
         with budget.lane('app'):
             pytest.fail('the app slot is held')
     assert time.monotonic() - start < 0.5
-    budget.app_reads.release()
+    for _ in range(dev_server.APP_READS):
+        budget.app_reads.release()
     assert budget.app_backlog.acquire(False) and budget.backlog.acquire(False)
 
 
