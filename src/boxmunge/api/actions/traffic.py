@@ -33,12 +33,20 @@ WINDOW = obj({
 UNAVAILABLE = arr(obj({"source": STRING, "reason": STRING}))
 TRAFFIC = obj({"step_s": INTEGER, "since": NULLABLE_TIMESTAMP, "windows": arr(WINDOW),
                "unavailable": UNAVAILABLE})
+FIREWALL_SOURCE = obj({
+    "packets_5m": NULLABLE_INTEGER, "bytes_5m": NULLABLE_INTEGER, "interval_s": NULLABLE_INTEGER,
+    "per_min": NULLABLE_NUMBER, "packets_24h": NULLABLE_INTEGER, "bytes_24h": NULLABLE_INTEGER,
+    "covered_s": INTEGER,
+})
+FIREWALL = obj({"as_of": NULLABLE_TIMESTAMP, "ufw": FIREWALL_SOURCE, "crowdsec": FIREWALL_SOURCE,
+                "unavailable": arr(obj({"source": enum("ufw", "crowdsec"), "reason": STRING}))})
 SHIELD = obj({
     "checked_at": NULLABLE_TIMESTAMP,
     "bans": obj({"active": NULLABLE_INTEGER, "new_24h": NULLABLE_INTEGER, "alerts_24h": NULLABLE_INTEGER,
                   "capped": BOOLEAN}),
     "scenarios_24h": arr(obj({"scenario": STRING, "label": STRING, "alerts": INTEGER})),
     "passkey_failures": obj({"count_24h": NULLABLE_INTEGER, "since": NULLABLE_TIMESTAMP}),
+    "firewall": FIREWALL,
     "unavailable": UNAVAILABLE,
 })
 _STOPPED = ("The traffic watcher stopped; it restarts within 30 seconds. "
@@ -86,7 +94,8 @@ ACTIONS = (
     Action(
         name="shield.get", tier=Tier.OBSERVE,
         summary="The box's defences in counts: active and new CrowdSec bans, the last day's top "
-                "attack kinds in plain words, and failed passkey sign-ins. No addresses.",
+                "attack kinds in plain words, failed passkey sign-ins, and packets the firewall "
+                "(UFW, CrowdSec's bans) dropped in the last 5 min and 24 h. No addresses.",
         params=obj({}),
         result=SHIELD, handler=_shield_get,
     ),

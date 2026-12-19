@@ -33,6 +33,7 @@ import os
 import stat
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.fileutil import atomic_write_bytes
@@ -97,20 +98,11 @@ def read_record(paths: BoxPaths, now: datetime | None = None) -> Record | None:
     """Root's record; None when there is none. Raises RecordUnusable for one
     deploy could have made or changed, or that does not parse."""
     path = paths.root_health
-    try:
-        fd = open_regular_nofollow(path, os.O_RDONLY)
-    except FileNotFoundError:
+    data = read_trusted(path, _READ_LIMIT)
+    if data is None:
         return None
-    except OSError as e:
-        raise RecordUnusable(f"cannot read {path}: {e}") from e
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if st.st_uid != TRUSTED_UID or stat.S_IMODE(st.st_mode) & 0o022:
-            raise RecordUnusable(f"{path} is not root's alone (owner uid {st.st_uid}, mode "
-                                 f"{stat.S_IMODE(st.st_mode):04o}), so it is not trusted")
-        data = f.read(_READ_LIMIT + 1)
     try:
-        doc = json.loads(data[:_READ_LIMIT])
+        doc = json.loads(data)
         if doc["version"] != VERSION:
             raise ValueError(f"version {doc['version']!r}, not {VERSION}")
         written = datetime.fromisoformat(doc["written_at"])
@@ -122,6 +114,24 @@ def read_record(paths: BoxPaths, now: datetime | None = None) -> Record | None:
     if written - (now or datetime.now(timezone.utc)) > FUTURE_SLACK:
         raise RecordUnusable(f"{path} is dated {written.isoformat()}, in the future")
     return Record(written, checks)
+
+
+def read_trusted(path: Path, limit: int) -> bytes | None:
+    """At most `limit` bytes of a record root keeps in deploy's state/; None
+    when there is none. Raises RecordUnusable unless it is a regular, singly
+    linked file owned by root that group and other cannot write."""
+    try:
+        fd = open_regular_nofollow(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise RecordUnusable(f"cannot read {path}: {e}") from e
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if st.st_uid != TRUSTED_UID or stat.S_IMODE(st.st_mode) & 0o022:
+            raise RecordUnusable(f"{path} is not root's alone (owner uid {st.st_uid}, mode "
+                                 f"{stat.S_IMODE(st.st_mode):04o}), so it is not trusted")
+        return f.read(limit + 1)[:limit]
 
 
 def _checks(entries: object) -> dict[str, HealthCheck]:

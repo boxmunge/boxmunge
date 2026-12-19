@@ -17,6 +17,12 @@ from boxmunge.traffic_shield.watcher import SHIELD_LINGER, LiveSources, Watcher
 from tests.test_manifest import MINIMAL_MANIFEST
 
 FIXTURES = Path(__file__).parent / "fixtures" / "traffic_shield"
+FIREWALL_SECTION = {
+    "as_of": "2026-12-18T12:00:00Z", "unavailable": [],
+    "ufw": {"packets_5m": 12, "bytes_5m": 720, "interval_s": 300, "per_min": 2.4,
+            "packets_24h": 900, "bytes_24h": 54000, "covered_s": 86400},
+    "crowdsec": {"packets_5m": 5, "bytes_5m": 300, "interval_s": 300, "per_min": 1.0,
+                 "packets_24h": 400, "bytes_24h": 24000, "covered_s": 86400}}
 
 
 def test_live_sources_find_the_socket_once_and_again_only_a_minute_after_a_failure(paths, monkeypatch):
@@ -71,7 +77,7 @@ class Sources:
         self.shield_reads += 1
         return {"bans": crowdsec.parse_alerts((FIXTURES / "cscli-decisions.json").read_text()),
                 "alerts": crowdsec.parse_alerts((FIXTURES / "cscli-alerts-24h.json").read_text()),
-                "passkeys": {"count": 3, "since": now - 86400}}
+                "passkeys": {"count": 3, "since": now - 86400}, "firewall": FIREWALL_SECTION}
 
 
 def watcher(sources, clock):
@@ -140,11 +146,13 @@ def test_shield_is_read_only_while_watched_and_matches_its_schema():
     assert sources.shield_reads == 0                                   # nobody asked yet
     first = w.shield()
     assert first["checked_at"] is None and {u["reason"] for u in first["unavailable"]} == {PENDING}
+    assert validate(SHIELD, first) == [] and {u["reason"] for u in first["firewall"]["unavailable"]} == {PENDING}
     w.tick()
     data = w.shield()
     assert validate(SHIELD, data) == [] and sources.shield_reads == 1
     assert data["bans"] == {"active": 2, "new_24h": 3, "alerts_24h": 4, "capped": False}
     assert data["passkey_failures"]["count_24h"] == 3
+    assert data["firewall"] == FIREWALL_SECTION
     assert "203.0.113" not in json.dumps(data)
     clock[0] += 30.0
     w.tick()
@@ -170,7 +178,7 @@ def test_shield_detail_lists_addresses_for_the_security_view_only():
 def test_a_missing_crowdsec_is_a_reason_per_source():
     clock, sources = [0.0], Sources()
     sources.shield = lambda now: {"bans": Missing(NO_CROWDSEC), "alerts": Missing(NO_CROWDSEC),
-                                  "passkeys": {"count": 0, "since": now}}
+                                  "passkeys": {"count": 0, "since": now}, "firewall": FIREWALL_SECTION}
     w = watcher(sources, clock)
     w.shield()
     w.tick()

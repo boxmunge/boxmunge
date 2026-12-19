@@ -148,7 +148,8 @@ class Watcher:
 
 
 class LiveSources:
-    """The box: Caddy's metrics socket, the manifests' hosts, cscli, the audit log."""
+    """The box: Caddy's metrics socket, the manifests' hosts, cscli, the audit log and
+    root's firewall drop record."""
 
     def __init__(self, paths: Any, *, warn: Callable[[str, str], None],
                  clock: Callable[[], float] = time.monotonic) -> None:
@@ -200,10 +201,14 @@ class LiveSources:
         return mapped
 
     def shield(self, now: float) -> dict[str, Any]:
+        from datetime import datetime, timezone
+
+        from boxmunge.firewall_drops.record import view
         from boxmunge.traffic_shield import crowdsec
         return {"bans": self._checked("crowdsec decisions", crowdsec.read(crowdsec.DECISIONS)),
                 "alerts": self._checked("crowdsec alerts", crowdsec.read(crowdsec.ALERTS)),
-                "passkeys": self._checked("passkey failures", self._passkeys.read(now))}
+                "passkeys": self._checked("passkey failures", self._passkeys.read(now)),
+                "firewall": view(self._paths, datetime.fromtimestamp(now, timezone.utc), self._warn)}
 
 
 def live_watcher(paths: Any) -> Watcher:

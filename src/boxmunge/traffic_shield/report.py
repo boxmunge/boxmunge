@@ -62,7 +62,8 @@ def traffic(history: TrafficHistory, projects: dict[str, list[str]] | Missing, n
     return {"step_s": step_s, "since": iso(history.since), "windows": windows, "unavailable": unavailable}
 
 
-Readings = dict[str, Any]   # "bans", "alerts", "passkeys": a reading or a Missing; "at": Unix time
+Readings = dict[str, Any]   # "bans", "alerts", "passkeys": a reading or a Missing; "at": Unix time;
+#                             "firewall": firewall_drops.record.view's section
 
 
 def _unavailable(readings: Readings | None) -> list[dict[str, str]]:
@@ -85,8 +86,20 @@ def shield(readings: Readings | None) -> dict[str, Any]:
         "scenarios_24h": counts["scenarios_24h"],
         "passkey_failures": {"count_24h": None if isinstance(keys, Missing) else keys["count"],
                              "since": None if isinstance(keys, Missing) else iso(keys["since"])},
+        "firewall": _firewall(readings),
         "unavailable": _unavailable(readings),
     }
+
+
+def _firewall(readings: Readings | None) -> dict[str, Any]:
+    """Root's record as firewall_drops.record.view read it; before the first
+    read, every source pending."""
+    if readings is not None:
+        return readings["firewall"]
+    from boxmunge.firewall_drops import SOURCES
+    from boxmunge.firewall_drops.record import empty_counts
+    return {"as_of": None, **{s: empty_counts() for s in SOURCES},
+            "unavailable": [{"source": s, "reason": PENDING} for s in SOURCES]}
 
 
 def shield_detail(readings: Readings | None) -> dict[str, Any]:

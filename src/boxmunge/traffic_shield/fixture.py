@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Dev fixture sources: smooth synthetic Caddy counters per registered
-project and a fixed day of CrowdSec alerts, through the real watcher, so a
+project and a fixed day of CrowdSec alerts and firewall drops, through the real watcher, so a
 dashboard has moving traffic charts and a populated shield."""
 from __future__ import annotations
 
@@ -53,4 +53,15 @@ class FixtureSources:
                                "source": {"value": value, "ip": value, "cn": "ZZ", "as_name": "Documentation net"},
                                "decisions": [{"type": "ban", "value": value, "scope": "Ip", "origin": "crowdsec",
                                               "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 3600))}]})
-        return {"bans": alerts[:4], "alerts": alerts, "passkeys": {"count": 1, "since": now - 86400}}
+        return {"bans": alerts[:4], "alerts": alerts, "passkeys": {"count": 1, "since": now - 86400},
+                "firewall": _firewall(now)}
+
+
+def _firewall(now: float) -> dict[str, Any]:
+    as_of = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - now % 300))
+
+    def counts(per_5m: int, size: int) -> dict[str, Any]:
+        return {"packets_5m": per_5m, "bytes_5m": per_5m * size, "interval_s": 300,
+                "per_min": round(per_5m / 5, 2), "packets_24h": per_5m * 288,
+                "bytes_24h": per_5m * 288 * size, "covered_s": 86400}
+    return {"as_of": as_of, "ufw": counts(42, 60), "crowdsec": counts(17, 64), "unavailable": []}

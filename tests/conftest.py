@@ -93,6 +93,15 @@ def _autofix_probe_without_docker(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_nft(request, monkeypatch):
+    """Outside the integration tier root's tick finds no nft (its firewall
+    drop record says `source unreadable`): never the host's ruleset."""
+    if request.node.get_closest_marker("integration"):
+        return
+    monkeypatch.setattr("boxmunge.firewall_drops.nft.PATH", "")
+
+
+@pytest.fixture(autouse=True)
 def _no_writable_diagnostic_logs(request, monkeypatch):
     """Outside the integration tier the writable diagnostics' default log
     fetch (after a deploy, on a smoke failure) finds no logs, as on a box
