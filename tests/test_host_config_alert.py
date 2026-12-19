@@ -51,7 +51,7 @@ def box(tmp_path: Path):
         return delivery["ok"]
 
     with patch("boxmunge.compose_guard.compose_up") as up, \
-            patch("boxmunge.notify.send_notification", send):
+            patch("boxmunge.alert_channels.pushover.send_notification", send):
         yield paths, up, sent, delivery
 
 

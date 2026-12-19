@@ -620,7 +620,7 @@ def test_a_dangling_users_record_refuses_starting_old_containers(paths, tmp_path
                   return_value={"sources": {}, "control": {}}), \
             patch("boxmunge.docker_containers.project_containers", return_value=[]), \
             patch("boxmunge.docker_containers.container_users", return_value={}), \
-            patch("boxmunge.notify.send_notification", return_value=True):
+            patch("boxmunge.alert_channels.pushover.send_notification", return_value=True):
         with pytest.raises(ComposeRefused, match="users record"):
             check_containers_start(paths, P, [f"{P}-web-1"], component="stage")
 

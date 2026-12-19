@@ -67,6 +67,9 @@ def dispatch(paths: BoxPaths, doc: Any) -> dict[str, Any]:
         raise Refusal("refused", f"the parameters of {operation.name} do not match its "
                                  f"schema: {'; '.join(problems[:10])}")
     params, binding = doc["params"], doc["binding"]
+    why = operation.check(params) if operation.check else None
+    if why:
+        raise Refusal("refused", f"{operation.name} refused: {why}. Nothing was changed")
     try:
         approved = digest(operation.name, bound(paths, params)) == binding["approval"]
     except BindingError as e:

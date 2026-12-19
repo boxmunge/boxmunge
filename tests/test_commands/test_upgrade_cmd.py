@@ -166,7 +166,7 @@ class TestLockSkipPushoverNotification:
     @pytest.mark.usefixtures("no_busy_wait")
     @patch("boxmunge.commands.upgrade_cmd.caddy_reload")
     @patch("boxmunge.compose_guard.compose_up")
-    @patch("boxmunge.notify.send_notification")
+    @patch("boxmunge.alert_channels.pushover.send_notification")
     def test_pushover_fires_when_apply_skips_locked_project(
         self, mock_pushover, mock_up, mock_reload, tmp_path
     ) -> None:
@@ -202,7 +202,7 @@ class TestLockSkipPushoverNotification:
 
     @patch("boxmunge.commands.upgrade_cmd.caddy_reload")
     @patch("boxmunge.compose_guard.compose_up")
-    @patch("boxmunge.notify.send_notification")
+    @patch("boxmunge.alert_channels.pushover.send_notification")
     def test_pushover_silent_when_no_skips(
         self, mock_pushover, mock_up, mock_reload, tmp_path
     ) -> None:

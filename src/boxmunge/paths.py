@@ -273,8 +273,10 @@ class BoxPaths:
         # one cooldown for the box, as the reload is box-wide (certs_retry).
         self.certs_retry_state = self.state / "certs-retry.json"
         self.certs_retry_lock = self.state / ".certs-retry.lock"
-        # When notify() last logged that Pushover is not configured.
+        # When notify() last logged that no alert channel is configured.
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
+        # Each alert channel's last attempt (alert_channels.status).
+        self.alert_channel_state = self.state / "alert-channels"
         # Supply chain (boxmunge.supply_chain): each target's ledger of
         # approved and seen digests, the operator's decisions, the locks
         # their writers hold, and the trust notices not yet sent.

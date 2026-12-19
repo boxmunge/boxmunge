@@ -2755,7 +2755,8 @@ Verify the host is correctly configured:
 doctor
 ```
 
-Send a test Pushover notification:
+Send a test notification to every alert channel (Pushover and any in `alerts.channels`),
+with one line per channel saying whether it was delivered and, if not, why:
 
 ```
 test-alert
@@ -3596,6 +3597,81 @@ rollback to 0.12.10 keeps Docker remapped and keeps the migration's start time; 
 then needs 48 hours of continuous health coverage after 0.13 is back. Docker 29
 containerd-store migrations use overlay2; build workers re-pull their image (about 250 MB).
 
+### Alert channels
+
+Alerts go to Pushover and, from 0.13.6, to any of these as well: ntfy, Telegram, Discord,
+Slack, and a generic webhook. The `pushover:` block stays as it is and is the channel named
+`pushover`; it is never rewritten. Other channels are an optional list in
+`/opt/boxmunge/config/boxmunge.yml`, one example per type:
+
+```yaml
+alerts:
+  channels:
+    - {name: phone, type: ntfy, server: "https://ntfy.sh", topic: "<topic>", token: "<token>"}
+    - {name: tg, type: telegram, bot_token: "<id>:<token>", chat_id: "-100123"}
+    - {name: ops, type: discord, webhook_url: "https://discord.com/api/webhooks/<id>/<token>"}
+    - {name: team, type: slack, webhook_url: "https://hooks.slack.com/services/<path>"}
+    - {name: hook, type: webhook, webhook_url: "https://example.com/alerts", hmac_secret: "<64 hex>"}
+```
+
+- `name` is 1 to 32 lowercase letters, digits or `-`, starting with a letter or digit, unique,
+  and not `pushover`. It defaults to the type.
+- ntfy: `topic` is required; `server` defaults to `https://ntfy.sh`; `token` is optional.
+  On ntfy.sh the topic is the access control, so pick one that cannot be guessed.
+- Telegram: `bot_token` (as BotFather gives it) and `chat_id` (a number, groups start with
+  `-`, or `@channelname`).
+- Discord and Slack: `webhook_url` must be that service's own webhook URL.
+- webhook: `webhook_url`, and an optional `hmac_secret` (64 hex characters; generate one with
+  `openssl rand -hex 32`).
+- Any other key, a missing field, a bad value or a repeated name is a wrong setting: the host
+  config check names it. That entry is skipped and its `alert-channel:<name>` row warns; the
+  other channels still send.
+
+**Routing.** Every alert goes to every channel, in parallel. boxmunge's priority is
+Pushover's -2 to 2, mapped per channel: ntfy sends priority + 3 (1 to 5); Telegram sends below 0
+silently and prefixes the title with `[high]` from 1; Discord does the same (silent below 0);
+Slack only adds the `[high]` prefix; a webhook receives the integer as it is.
+
+**Delivery.** An alert counts as delivered if at least one channel took it. Each channel
+that failed is logged as an error naming the channel, its type and the reason (a status code,
+host or error class, never a URL path or response body). `health` shows one
+`alert-channel:<name>` row per channel: ok, ok but never used, or a warning with the reason
+and time of the last failure. The `alerts` row warns when no channel is configured, or when
+every channel's last attempt failed. With no channel configured, the once-a-day warning
+described above still applies.
+
+**Limits.** Each attempt has a 10 second limit, so an alert takes at most about 10 seconds.
+Per channel, sends are spaced by 1 second (Telegram, Slack) or 2 seconds (Discord). When a
+service answers HTTP 429, the channel is not called until its `Retry-After` time (60 seconds
+if absent, at most an hour); it reports `rate limited until HH:MM UTC`, counts as a failure,
+and the alert is tried again on the next run.
+
+**Webhook payload.** A POST of `application/json`:
+
+```json
+{"box": "box1.example.com", "title": "...", "message": "...", "priority": 1,
+ "component": "health", "time": "2026-12-19T10:00:00Z"}
+```
+
+With `hmac_secret` set it carries `Boxmunge-Webhook-Timestamp` and
+`Boxmunge-Webhook-Signature: v1=<hex>`, where the signature is HMAC-SHA256 of
+`<timestamp>.<body>` with the secret as the key: the same scheme as event webhooks (see
+[WEBHOOKS.md](WEBHOOKS.md) for receiver verification).
+
+**Network rules.** Every channel's request goes through one checked path. URLs must be
+`https`, with no user name or password in them. `http`, or an address in a private range (RFC
+1918, 100.64.0.0/10, fc00::/7), works only with `allow_private: true` (ntfy and webhook
+only). Loopback, link-local (including 169.254.169.254), multicast and reserved addresses are
+never allowed. The host name is resolved once and the connection goes to the address that was
+checked. Redirects are not followed; a 3xx answer is a failure.
+
+**Secrets** (the ntfy topic and token, the Telegram bot token, webhook URLs, the HMAC secret,
+and Pushover's keys) are write-only. `health`, logs, the dashboard and the API show only their
+last 4 characters (`****abcd`), or `short; hidden` for a short value.
+
+The dashboard can add, remove and test channels, with a fresh passkey approval for each
+change; a new channel is test-sent first and saved only if the test is delivered.
+
 ### Alerts not configured
 
 `alerts` warns when `pushover.user_key` or `pushover.app_token` is missing from
@@ -3610,7 +3686,8 @@ pushover:
   app_token: <the application token>
 ```
 
-Then run `test-alert` to confirm a notification arrives.
+Then run `test-alert` to confirm a notification arrives. Pushover is one of several
+channels; with none configured, `alerts` warns as above (see [Alert channels](#alert-channels)).
 
 `alerts` also warns when `boxmunge.yml` cannot be loaded at all, or `pushover` is not a mapping:
 no alert can be sent until that is corrected. A wrong value in any other setting stops no alert.
