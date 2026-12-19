@@ -279,7 +279,10 @@ They use the envelope of all eight built-in variants plus a 25% margin: for
 numeric components, `M = 0.25 * max(abs(min), abs(max), 0.01)`, then
 `[min - M, max + M]`, clamped to physical ranges. Compound lengths use maximum
 absolute magnitude plus 25%. Tokens with no built-in sample have fixed grammar
-caps. Use the limits file for the actual bounds; not every token can use the
+caps. Bounds listed under `held` never narrow when the built-ins tighten: 0.13.5
+made the built-in radii, control height, display sizes and density smaller, and
+those bounds stay at their 0.13.4 values so a custom theme that was valid stays
+valid. Use the limits file for the actual bounds; not every token can use the
 entire physical range.
 
 Value grammar by type:

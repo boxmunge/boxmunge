@@ -100,7 +100,9 @@ def test_invalid_css_token_grammars(name, value):
 
 
 def test_numeric_envelope_policy_matches_builtin_samples():
-    limits = json.loads(Path("src/boxmunge/theme_limits.json").read_text())["tokens"]
+    document = json.loads(Path("src/boxmunge/theme_limits.json").read_text())
+    limits, held = document["tokens"], set(document["held"]["tokens"])
+    assert held <= set(limits)
     for name, bound in limits.items():
         if bound["type"] not in {"length", "number", "duration", "weight"}:
             continue
@@ -120,6 +122,9 @@ def test_numeric_envelope_policy_matches_builtin_samples():
             for t in SOURCE["themes"].values()
             for mode in ("dark", "light")
         ]
+        assert bound["min"] <= min(samples) and bound["max"] >= max(samples), name
+        if name in held:
+            continue  # kept at the 0.13.4 envelope so existing custom themes stay valid
         margin = 0.25 * max(abs(min(samples)), abs(max(samples)), 0.01)
         assert bound["min"] >= min(samples) - margin - 1e-8
         assert bound["max"] <= max(samples) + margin + 1e-8
