@@ -299,6 +299,11 @@ const fwl = H.firewall({firewall: {ufw: src(1200, 2.5, 300), crowdsec: src(34, 0
 assert.equal(fwl.state, 'ok'); assert.equal(fwl.text, 'Firewall drops: 1.2k in 24 h \u00b7 2.7/min now');
 assert.match(fwl.tip, /UFW 1,?200 in 24 h/); assert.match(fwl.tip, /default deny/); assert.match(fwl.tip, /banned addresses/); assert.match(fwl.tip, /INPUT and FORWARD policy/); assert.doesNotMatch(fwl.tip, /not counted/);
 assert.match(H.firewall({firewall: {ufw: src(5, 1, 600), crowdsec: src(0, 0, 600), unavailable: []}}).text, /in the last 10 min$/);
+const fwAt = (iv, pm) => H.firewall({firewall: {ufw: src(52, pm, iv), crowdsec: src(0, 0, iv), unavailable: []}}).text;
+assert.equal(fwAt(4, 10), 'Firewall drops: 52 in 24 h');
+assert.equal(fwAt(59, 10), 'Firewall drops: 52 in 24 h');
+assert.equal(fwAt(60, 2), 'Firewall drops: 52 in 24 h \u00b7 2.0/min in the last 1 min');
+assert.equal(fwAt(301, 1.8), 'Firewall drops: 52 in 24 h \u00b7 1.8/min now');
 assert.match(H.firewall({firewall: {ufw: src(5, 1, 300, 3000), crowdsec: src(0, 0, 300), unavailable: []}}).tip, /less than a day/);
 const half = H.firewall({firewall: {ufw: src(7, 0.1, 300), crowdsec: src(null, null, null, 0), unavailable: [{source: 'crowdsec', reason: 'CrowdSec firewall tables not loaded'}]}});
 assert.equal(half.state, 'ok'); assert.match(half.tip, /CrowdSec: CrowdSec's firewall rules are not loaded\./);
