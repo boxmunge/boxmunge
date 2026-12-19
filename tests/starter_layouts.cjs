@@ -125,7 +125,9 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
   {name:'crowdsec-sshd',status:'ok',detail:''},{name:'audit-log',status:'error',detail:'Run sudo boxmunge-server fix.'}]});
  assert.doesNotMatch(owner.textContent,/Something went wrong|sudo/);
  const details=owner.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent);
- assert.deepEqual(details,['No detail given.'],'only the failing check says its detail is missing');
+ assert.deepEqual(details,['Needs a look: the health report has the details.'],'only the failing check says its detail is elsewhere');
+ const bare=out('health-strip',{checks:[{name:'disk',status:'warn',detail:''}]});
+ assert.deepEqual(bare.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent),['No detail given.']);
  // A reason that exists is shown as whole sentences, never with its command cut out (VM gate, 0.13.5).
  const gate=out('health-strip',{checks:[{name:'crowdsec',status:'warn',detail:'CrowdSec not active (last result: exit-code), so nothing detects attacks; `sudo journalctl -u crowdsec` says why'},
   {name:'alerts',status:'warn',detail:'Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box can alert you'}]});

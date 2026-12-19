@@ -181,9 +181,67 @@ assert.equal(W.checkDetail('x', PRERELEASE), 'This box runs the pre-release 0.13
 assert.equal(W.checkDetail('x', CROWDSEC), 'CrowdSec not active (last result: exit-code), so nothing detects attacks.');
 assert.equal(W.checkDetail('x', ALERTS), 'Pushover is not configured.');
 assert.equal(W.checkDetail('x', 'Run sudo boxmunge-server fix.'), '');
-assert.equal(W.checkDetail('alerts', 'Pushover configured (`test-alert` confirms delivery)'), 'Pushover configured.');
+assert.equal(W.checkDetail('alerts', 'Pushover configured (`test-alert` confirms delivery)'), 'Alerts are set up.');
 assert.equal(W.checkDetail('alerts', 'no alert can be sent until this is corrected: pushover: not a mapping'), "Alerts can't be sent because a setting is wrong: check them in Settings.");
-assert.equal(W.checkDetail('x', 'The cert is fine. It renews in 20 days. Nothing to do.'), 'The cert is fine. It renews in 20 days.');
+assert.equal(W.checkDetail('x', 'The cert is fine. It renews in 20 days. Nothing to do. Really.'), 'The cert is fine. It renews in 20 days. Nothing to do.');
+assert.equal(W.checkDetail('backups', 'wiki: no backup yet'), 'wiki: no backup yet.', 'a leading project name keeps its case');
+
+// Review round (#581): every real detail the reviewer named reads as whole owner sentences, with no
+// fragment, config key, unit name or command, and never as nothing.
+const REAL = [
+  ['crowdsec-online', 'CrowdSec steps pending: console enrolment; the last attempt, 2026-12-18 10:00 UTC, failed (network: timed out). CrowdSec keeps running on the rules already installed. The next install.sh run after 2026-12-19 10:00 UTC tries again: the supervisor user re-runs the installer, or an upgrade does it; asking CrowdSec\'s servers sooner may make their block last longer (CrowdSec\'s own guidance)',
+    'Some shield setup steps are still pending. The shield keeps running on the rules it already has, and the steps are retried later.'],
+  ['crowdsec-online', 'crowdsec.service failed (exit-code), so nothing detects attacks until it runs. `sudo journalctl -u crowdsec` says why it failed; once fixed, the supervisor user runs `sudo systemctl restart crowdsec`',
+    'The shield is not running, so nothing detects attacks until it starts again.'],
+  ['crowdsec-online', 'crowdsec.service crashed and is waiting to be started again; after 3 automatic restart(s) systemd waits longer each time, up to 1 hour, and never stops trying, so it runs again by itself once the cause is gone; nothing needs restarting. `sudo journalctl -u crowdsec` says why it failed'],
+  ['cdn-trust', "boxmunge.yml's 'cdn' block is not in the Caddyfile yet; run: sudo boxmunge-server _caddy-trust-apply"],
+  ['cdn-trust', "hosts behind a CDN (shop: shop.example.com) but boxmunge.yml has no 'cdn' block, so CrowdSec sees the CDN's address, not the visitor's, and a ban on it would shut out every visitor. Set cdn.trusted_proxies and cdn.client_ip_header (OPERATIONS.md), then run: sudo boxmunge-server _caddy-trust-apply"],
+  ['cdn-trust', 'CrowdSec is installed but its CDN allowlist is missing; run: sudo boxmunge-server _caddy-trust-apply'],
+  ['jobs-runner', 'boxmunge-jobs.path is inactive (result success), not started; no queued job runs until it is active again. Start it as supervisor: sudo systemctl reset-failed boxmunge-jobs.path boxmunge-jobs.service && sudo systemctl start boxmunge-jobs.path, then see why the runner failed: journalctl -u boxmunge-jobs.service',
+    'The job runner is stopped, so queued jobs do not run until it starts again.'],
+  ['jobs-runner', 'boxmunge-jobs.path is failed (result unit-start-limit-hit), rate-limited: boxmunge-jobs.service failed to start too often, so systemd stopped starting it; no queued job runs until it is active again. Start it as supervisor: sudo systemctl start boxmunge-jobs.path'],
+  ['jobs-runner', 'job j-1 (project.backup on wiki) has been queued for 14 min without starting; see why the runner does not start it: journalctl -u boxmunge-jobs.service; job j-2 (project.deploy on shop) has been queued for 12 min without starting; see why the runner does not start it: journalctl -u boxmunge-jobs.service',
+    '2 queued jobs have not started.'],
+  ['sshd-deploy-env', 'deploy accepts only LANG, LC_*, COLORTERM, NO_COLOR; every deploy session runs the restricted shell'],
+  ['sshd-deploy-env', 'deploy accepts FOO, LANG from clients, not exactly COLORTERM, LANG, LC_*, NO_COLOR; PermitUserEnvironment is not no. Remove the sshd setting that widens it (`sudo sshd -T -C user=deploy,host=localhost,addr=127.0.0.1` shows the result) and reload sshd; install.sh refuses such a box, so this changed after install'],
+  ['sshd-deploy-env', "`sshd -T` failed (bad option), so deploy's effective settings could not be checked. `sudo sshd -t` names a config error; otherwise re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it"],
+  ['sysctl', 'Non-hardened: net.ipv4.tcp_syncookies=0 (expected 1); kernel.kptr_restrict=1 (expected 2)', '2 kernel security settings are not at their hardened values.'],
+  ['host-config', "2 setting(s) need correcting: 'backup.retention' in /opt/boxmunge/config/boxmunge.yml must be a whole number; 'logging.max_age' in /opt/boxmunge/config/boxmunge.yml must be a duration. A job that reads one of them refuses to run, as do the commands you run by hand; everything else carries on",
+    "2 settings in the box's config need correcting. Jobs that use them refuse to run until then; everything else carries on."],
+  ['host-config', 'webhooks[0] in /opt/boxmunge/config/boxmunge.yml is a legacy unsigned webhook. Set webhooks[0].secret using openssl rand -hex 32, then enable signature verification at the receiver (agent-help WEBHOOKS).'],
+  ['timers', 'Inactive: boxmunge-backup.timer, boxmunge-auto-update.timer', '2 scheduled tasks are not running, so their jobs do not happen.'],
+  ['timers', 'boxmunge-userns-commit.service failed; inspect: sudo journalctl -u boxmunge-userns-commit.service'],
+  ['timers', 'boxmunge-backup.timer has no next elapse (boxmunge-backup.service ActiveState=failed); run: systemctl restart boxmunge-backup.timer'],
+  ['ufw', 'Missing rules: SSH (2222/tcp), HTTP (80/tcp)', 'Missing rules: SSH (2222/tcp), HTTP (80/tcp).'],
+  ['audit-log', '/opt/boxmunge/logs/audit.log is missing, so every audited action is refused; recreate as root: boxmunge-server _audit-seal'],
+  ['audit-log', '/opt/boxmunge/logs/audit.log is not append-only; set it again as root: boxmunge-server _audit-seal', 'The audit log is not protected against tampering.'],
+  ['audit-log', 'not append-only: this host cannot set the attribute (Operation not supported), so deploy can rewrite the audit log on this host'],
+  ['audit-log', 'rotation in progress: the monthly rotation is switching to a new log for a moment; run `health` again'],
+  ['sshd-hardening', "/etc/ssh/sshd_config.d/00-boxmunge.conf differs from the copy this release ships: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it"],
+  ['sshd-hardening', "/etc/ssh/sshd_config.d/00-boxmunge.conf is missing: re-run the installer as root (`sudo bash boxmunge-install.sh`, from this version's GitHub release); it rewrites the file and checks sshd enforces it"],
+  ['upgrade-slot', '/opt/boxmunge/env-active points at /tmp/x, not env-a or env-b: the upgrade shim refuses to run until it is repaired'],
+  ['upgrade-slot', "/opt/boxmunge/upgrade-state/active-slot holds 'c', not a or b: every upgrade and check-probation refuses it; put it back as supervisor: echo a | sudo tee /opt/boxmunge/upgrade-state/active-slot"],
+  ['upgrade-slot', "/opt/boxmunge/upgrade-state/active-slot says 'b' but env-active points at env-a: every upgrade and check-probation refuses to guess which venv is live. env-active is root's and is the live slot; unless an upgrade is running, put it back as supervisor: echo a | sudo tee /opt/boxmunge/upgrade-state/active-slot"],
+  ['upgrade-probation', 'the probation of 0.13.4 expired 3 h ago and was not promoted. `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` shows why. To accept 0.13.4 now, `sudo rm /opt/boxmunge/upgrade-state/probation.json`, or run `backup <project>` from the deploy shell, which ends a probation the deploy user can read',
+    'The trial period of 0.13.4 ended 3 h ago without being confirmed.'],
+  ['upgrade-probation', "/opt/boxmunge/upgrade-state/probation.json has no usable expires_at (bad date), so check-probation cannot end the probation of 0.13.4; repair it as root, or `sudo rm /opt/boxmunge/upgrade-state/probation.json` to accept 0.13.4"],
+  ['platform-updates', PRERELEASE], ['crowdsec', CROWDSEC], ['alerts', ALERTS],
+];
+const LEAK = /`|\/|\bsudo\b|\bssh\b|supervisor|journalctl|systemctl|\b[\w-]+\.(?:service|timer|path)\b|\b[a-z]+\.[a-z][\w.]*\b|AcceptEnv|PermitUserEnvironment|ForceCommand|expires_at|says why|env-active/;
+for (const [name, detail, want] of REAL) {
+  const text = W.checkDetail(name, detail);
+  assert.ok(text, `${name}: empty for ${detail}`);
+  if (want) assert.equal(text, want, name);
+  for (const s of text.split(/(?<=[.!?])\s+/)) {
+    assert.doesNotMatch(s, /^[a-z]/, `${name}: lower-case sentence start in "${text}"`);
+    assert.ok(!(s.split(/\s+/).length <= 2 && s.endsWith('.')), `${name}: fragment "${s}" in "${text}"`);
+  }
+  if (name !== 'ufw') assert.doesNotMatch(text.replace(/\b\d+\.\d+\.\d+(?:-rc\.\d+)?\b/g, 'V'), LEAK, `${name}: "${text}"`);
+}
+// The fallback drops a kept head that is only an instruction, and a fragment becomes "" (callers say NEEDS_LOOK).
+assert.equal(W.checkDetail('x', 'the frobnicator is stale; run: sudo boxmunge-server frob'), 'The frobnicator is stale.');
+assert.equal(W.checkDetail('x', 'stale. run: sudo boxmunge-server frob'), '');
+assert.equal(W.needs(snapWith([{name: 'x', status: 'warn', detail: 'Run `sudo boxmunge-server fix`.'}]))[0].why, W.NEEDS_LOOK);
 
 // Stopped projects: dash and flat line unless containers still run
 assert.equal(H.usage('paused', 0).show, false); assert.equal(H.usage('quarantined', null).show, false);

@@ -166,3 +166,5 @@ def test_unconfigured_alerts_show_as_alerts_with_a_short_reason_never_the_detail
     assert checks == [{'name': 'Background jobs', 'status': 'ok'},
                       {'name': 'Alerts', 'status': 'warn', 'reason': 'Alerts cannot be sent yet.'}]
     assert 'pushover' not in json.dumps(checks).lower()
+    # A status screen's viewer may have no dashboard, so the generic reason points nowhere.
+    assert G == 'Needs attention.'

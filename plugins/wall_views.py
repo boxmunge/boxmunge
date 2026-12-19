@@ -45,7 +45,7 @@ LABEL_OF = {name: label for label, names in CHECK_LABELS.items() for name in nam
 CHECK_REASONS = {
     'alerts': 'Alerts cannot be sent yet.',
 }
-GENERIC_REASON = 'The owner dashboard has the details.'
+GENERIC_REASON = 'Needs attention.'
 STATUS_RANK = {'error': 0, 'warn': 1, 'ok': 2, 'skip': 3}
 FAILURE_WORDS = frozenset(('fail', 'failed', 'critical'))
 JOB_FIELDS = ('id', 'action', 'project', 'state', 'created_at', 'started_at', 'finished_at')
