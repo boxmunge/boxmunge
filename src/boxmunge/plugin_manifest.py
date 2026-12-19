@@ -90,6 +90,19 @@ def release_manifest(manifest):
     return {**block, "ignored_grant": "grant" in block}
 
 
+def image_ref(release):
+    """The image a release starts: a source image ID or a registry digest reference."""
+    return release['image_id'] if release.get('kind') == 'source' else release['image']
+
+
+def revision_of(release):
+    """The content a release runs: a source commit or bundle sha256, or a registry digest."""
+    if release.get('kind') == 'source':
+        return release['commit_or_sha256']
+    from boxmunge.supply_chain.refs import parse_image_ref
+    return parse_image_ref(release['image']).digest
+
+
 def validate_release(release):
     """Registry records predate kind; source records carry a local image ID."""
     if release is None:

@@ -26,6 +26,7 @@ from boxmunge.plugin_artifact import docker, inspect
 from boxmunge import gate_health
 from boxmunge.plugin_host import exact_mode, gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import generate
+from boxmunge.plugin_manifest import image_ref
 from boxmunge.plugin_hostname import default_host
 from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge import ui_sites
@@ -156,9 +157,7 @@ class DockerPluginBackend:
         if "data_limit_bytes" in entry:
             storage.ensure(name, entry)
             data_volume = storage.name(name)
-        release = entry["release"]
-        image = release["image_id"] if release.get("kind", "registry") == "source" else release["image"]
-        model = generate(name, image, entry["uid"], host_uid, host=entry["host"], data_volume=data_volume)
+        model = generate(name, image_ref(entry["release"]), entry["uid"], host_uid, host=entry["host"], data_volume=data_volume)
         # Keep slow host setup outside this innermost lock. Check ownership
         # again after waiting, then publish and register as one short operation.
         with registry_lock(paths):
@@ -260,7 +259,7 @@ class DockerPluginBackend:
         ownership.require(self.paths, name)
         runtime = self._runtime(name)
         data_volume = storage.name(name) if "data_limit_bytes" in entry else None
-        model = generate(name, entry["release"]["image_id"], entry["uid"], self.offset + entry["uid"],
+        model = generate(name, image_ref(entry["release"]), entry["uid"], self.offset + entry["uid"],
                          host=entry["host"], data_volume=data_volume)
         write(runtime / "compose.yml", yaml.safe_dump(model))
         self._up(name, runtime)

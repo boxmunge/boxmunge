@@ -267,20 +267,32 @@ Give `--auth-host` only on the box's first UI setup; once the auth host is
 configured, install refuses it, so leave it out. The DNS records for both hosts
 must point to the box; use an existing project in place of `shop`.
 
-To update, inspect the new release, then run the same command with only
-`--version` changed (and without `--auth-host`):
+Sudo is for that first install, which sets up trust. Updates are routine and
+need no sudo: inspect the new release, then from the deploy shell run
 
 ```sh
-sudo boxmunge-server plugin install ghcr.io/owner/dashboard --version 1.2.4 \
-  --publisher-issuer https://token.actions.githubusercontent.com \
-  --publisher-subject '^https://github\.com/owner/dashboard/\.github/workflows/publish-plugin\.yml@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$' \
-  --publisher-repository owner/dashboard
+boxmunge plugin-update dashboard --version 1.2.4
 ```
 
-Plugin install checks the signature against this pin for the installed
-`--version` only: it replaces the tag pattern with the exact tag (`1.2.4` for
-`--version 1.2.4`), so the image must have been signed by this workflow at that
-tag, and `--version` must be a tag the pattern accepts.
+The request names only the plugin and the version. The root runner takes the
+image repository and the publisher pin (issuer, subject and repository) from the
+installed registration, never from the request. It verifies the signature
+against this pin at the new version only: it replaces the tag pattern with the
+exact tag (`1.2.4` for `--version 1.2.4`), so the image must have been signed by
+this workflow at that tag, and the version must be a tag the pattern accepts.
+It refuses a release whose manifest names another plugin or another role, scans
+the image before it starts with the same gate as source plugins, and keeps the
+previous image, so `plugin-rollback dashboard` restores it. `plugin-status
+dashboard` shows the last result.
+Update and rollback do not snapshot the plugin's `/data`: back it up before a
+release that migrates its data. `plugin-update` only moves forward; for an older
+release use `plugin-rollback`, or root installs it with sudo. The dashboard
+boxmunge publishes follows the platform release and updates with `boxmunge upgrade`.
+
+A new publisher, image repository, host or role is a trust change, not an
+update. `plugin-update` refuses it and prints the root command that accepts it
+after review, such as the install command above with only `--version` changed
+(and without `--auth-host`). Root can always update that way too.
 
 A release-tag pin must end in one of these tag patterns:
 

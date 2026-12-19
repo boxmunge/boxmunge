@@ -373,7 +373,8 @@ def redeploy_event(paths, request, uid, status, reason='', revision=None):
         from boxmunge.plugin_admission import admit
         name = request['plugin']
         entry = PluginStore(paths, owner=plugin_policy.OWNER).entries()[name]
-        admit(paths, name, entry['release']['image_id'])
+        if entry['release'].get('kind') == 'source':  # admission records source images only
+            admit(paths, name, entry['release']['image_id'])
     AuditLog(paths.audit_log, create=False).append(audit_record(
         f"uid:{uid}", "plugin.redeploy." + status,
         status if status in ("accepted", "refused", "failed") else "succeeded", params={

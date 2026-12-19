@@ -16,13 +16,24 @@ Queue a source plugin deploy, keeping root's name, role, host and source locatio
 FILE is a plain inbox filename. Wait up to 15 minutes for the root runner.""",
     "plugin-rollback": """Usage: boxmunge plugin-rollback NAME
 
-Restore the previous source image through the root runner, after its scan gate.""",
+Restore the previous image of a source or registry plugin through the root
+runner, after its scan gate.""",
+    "plugin-update": """Usage: boxmunge plugin-update NAME --version X.Y.Z
+
+Queue an update of a signed registry plugin to another release; no sudo.
+Root takes the image repository and publisher pin from the installed
+registration, verifies the signature at exactly that version's tag, refuses a
+version the pin's tag pattern does not accept, refuses any change of plugin
+name or role, and scans the image before it starts. The previous image is
+kept for plugin-rollback. A new publisher, image, host or role is a trust
+change: root reviews it and runs sudo boxmunge-server plugin install.
+Wait up to 15 minutes for the root runner.""",
     "plugin-status": """Usage: boxmunge plugin-status NAME
 
-Show the last root runner result for a source plugin.""",
+Show the last root runner result for a plugin request.""",
     "_plugin-runner": """Usage: boxmunge _plugin-runner [--initialize]
 
-Internal: reconcile any interrupted swap, then drain the source plugin queue as root.
+Internal: reconcile any interrupted swap, then drain the plugin request queue as root.
 --initialize only makes and checks the spool directories during install.""",
     "plugin": """Usage: boxmunge plugin list [--json]
        sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z
