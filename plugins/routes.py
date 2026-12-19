@@ -17,6 +17,9 @@ WALLS_LIST_TARGET = "/v1/actions/walls.list"
 SETTINGS_READS = {"/api/settings": "settings.get", "/api/settings/test-alerts": "settings.test_alerts"}
 SETTINGS_WRITES = {"/api/settings/" + op.replace("_", "-"): "settings." + op
                    for op in ("set_offsite", "clear_offsite", "set_alerts", "clear_alerts")}
+# Controls that wait on the outside world (an off-site storage probe, a test
+# alert): the adapter runs them one at a time off the control lane.
+SLOW_CONTROLS = frozenset({"/api/settings/set-offsite", "/api/settings/test-alerts"})
 SETTINGS_FIELDS = {
     "settings.set_offsite": ({"backend", "bucket", "path", "key_id", "key"},
                              {"max_age", "lifecycle_external", "region", "provider", "endpoint"}),

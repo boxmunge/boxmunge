@@ -60,6 +60,7 @@ html.bm body{margin:0;min-height:100vh;background-image:var(--bm-bg-image);backg
 .live i{width:7px;height:7px;border-radius:50%;background:var(--bm-ok);animation:breathe 2s infinite}
 .live[data-state="paused"] i,.live[data-state="connecting"] i{background:var(--bm-stale);animation:none}
 .live[data-state="off"] i{background:var(--bm-danger);animation:none}
+.live[data-state="stale"] i{background:var(--bm-warn);animation:none}
 @keyframes breathe{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--bm-ok) 60%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
 .jobpill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:var(--bm-r-pill);border:var(--bm-bw) solid var(--bm-surface-border);
   background:var(--bm-raised);font-size:var(--bm-size-2);cursor:pointer;max-width:260px;min-width:0}

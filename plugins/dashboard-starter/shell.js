@@ -11,12 +11,17 @@
     paused: ["Paused", "Charts are paused. Click to resume."],
     connecting: ["Connecting", "Reaching the box for live updates."],
     off: ["Offline", "Live updates stopped. Retrying every few seconds."],
+    stale: ["Delayed", "Some box data may be out of date."],
   };
-  /** What the live button shows for the stream state and the owner's pause. */
-  function liveView(streamState, paused) {
-    const state = streamState === "off" ? "off" : paused ? "paused" : streamState === "live" ? "live" : "connecting";
+  const SECTION = {status: "Projects", health: "Box checks", jobs: "Jobs"};
+  /** What the live button shows for the stream state, the owner's pause, and the sections the box
+      says may be out of date ([{section, reason}]): old data is never shown as current. */
+  function liveView(streamState, paused, stale = []) {
+    const state = streamState === "off" ? "off" : paused ? "paused" : streamState !== "live" ? "connecting"
+      : stale.length ? "stale" : "live";
     const [label, text] = LIVE[state];
-    return {state, label, tip: text};
+    const why = state === "stale" ? stale.map(s => `${SECTION[s.section] || s.section}: ${s.reason}`).join(" ") : "";
+    return {state, label, tip: why ? `${text} ${why}` : text};
   }
   /** Running and queued jobs: the snapshot's plus the ones this browser tracks, newest first, one per id. */
   function activeJobs(snapJobs, tracked) {
@@ -83,7 +88,7 @@
     el.who.textContent = expired ? "Signed out" : s?.preview ? "Preview" : s?.test_mode ? "Test mode" : s ? "Signed in" : "Not signed in";
   }
   function live() {
-    const v = liveView(BM.store.live, paused);
+    const v = liveView(BM.store.live, paused, BM.store.snap.stale);
     el.live.dataset.state = v.state; el.live.setAttribute("aria-pressed", String(paused));
     el.live.querySelector("span").textContent = v.label;
     el.live.setAttribute("data-tip", v.tip); el.live.setAttribute("aria-label", `${v.label}. ${v.tip}`);
@@ -122,7 +127,7 @@
     el.banner.addEventListener("click", e => { if (e.target.closest("[data-reconnect]")) BM.store.connect(); });
     $("#rail-account").addEventListener("click", openSettings);
     $("#open-settings").addEventListener("click", openSettings);
-    BM.on("snapshot", () => { rail(); pill(); });
+    BM.on("snapshot", () => { rail(); pill(); live(); });
     BM.on("job", pill);
     BM.on("prefs", rail);
     BM.on("live", d => { liveDetail = d?.detail || ""; live(); banner(); });

@@ -105,7 +105,7 @@
 
   /* ================= words for a spec or job ================= */
   const verb = spec => BM.words.action(spec.action, BM.store.entry(spec.action));
-  function runText(spec) { return spec.action === "app.action" || spec.inline ? "Running…" : verb(spec).run + "…"; }
+  function runText(spec) { return spec.runText || (spec.action === "app.action" || spec.inline ? "Running…" : verb(spec).run + "…"); }
   function doneText(spec) { return spec.action === "app.action" || spec.inline ? "Done" : verb(spec).done; }
   function stepLabel(action, name) {
     if (action === "app.action") return name ? BM.fmt.humanise(name) : "Run";
@@ -340,6 +340,8 @@
     async run() {
       this.timer = 0;
       for (const entry of running()) {
+        // While live, the box pushes a job's changes in its snapshot within a second: no need to ask.
+        if (BM.store.live === "live" && BM.store.snap.version != null && (BM.store.snap.jobs?.jobs || []).some(j => j.id === entry.job.id)) continue;
         try { update(entry, await BM.http.get(BM.http.q("/api/job", {id: entry.job.id}))); }
         catch (e) {
           // Signed out or refused: polling again cannot help. Say so on the job and stop following it.

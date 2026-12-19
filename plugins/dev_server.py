@@ -26,7 +26,7 @@ if __package__:
     from plugins.wall_cache import Cache
     from plugins.wall_guard import ScreenRoutes, screen_request
     from plugins.http_refusal import drain_request
-    from plugins.routes import (POST_ROUTES, SECURITY_VIEWS, SESSION_READS, post_route, query, parse, route_api,
+    from plugins.routes import (POST_ROUTES, SECURITY_VIEWS, SESSION_READS, SLOW_CONTROLS, post_route, query, parse, route_api,
                                 security_view_route)
     from plugins.layout_store import layout_route
     from plugins.theme_relay import theme_route
@@ -35,7 +35,7 @@ else:
     from wall_cache import Cache
     from wall_guard import ScreenRoutes, screen_request
     from http_refusal import drain_request
-    from routes import (POST_ROUTES, SECURITY_VIEWS, SESSION_READS, post_route, query, parse, route_api,
+    from routes import (POST_ROUTES, SECURITY_VIEWS, SESSION_READS, SLOW_CONTROLS, post_route, query, parse, route_api,
                         security_view_route)
     from layout_store import layout_route
     from theme_relay import theme_route
@@ -49,8 +49,13 @@ JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 # authorized. Lanes sum to HOST_REQUESTS: owner reads and stream opens share
 # READ_LANE, controls have CONTROL_LANE, and screens have their own WALL_LANE
 # and backlog, so they never queue behind owner reads.
+# Slow controls (SLOW_CONTROLS: a storage probe of up to ~10 s, a test alert)
+# run one at a time on a read slot, never on the control lane: an approval
+# never waits behind one. Status, health and jobs reads answer from apid's
+# live state in milliseconds, so the other read slot keeps up meanwhile.
+# Session startup is a quick read and uses the read lane too.
 HOST_REQUESTS = 4
-READ_LANE = 1
+READ_LANE = 2
 WALL_LANE = 1
 CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE
 WALL_BACKLOG = 4
@@ -83,9 +88,19 @@ class Budget:
         self.wall_cache, self.theme_cache = Cache(followers=WALL_BACKLOG), Cache(ttl=60, limit=16)
         self.theme_compiled = Cache(ttl=60, limit=16)
         self.streams = threading.BoundedSemaphore(MAX_STREAMS)
+        self.probe = threading.BoundedSemaphore(1)
 
     @contextmanager
     def lane(self, name: str):
+        if name == "probe":
+            if not self.probe.acquire(blocking=False):
+                raise Busy("A storage or alert check is already running; try again when it finishes.")
+            try:
+                with self.lane("read"):
+                    yield
+            finally:
+                self.probe.release()
+            return
         backlog = self.backlog if name == "read" else self.wall_backlog if name == "wall" else None
         if backlog is not None and not backlog.acquire(blocking=False):
             limit = READ_BACKLOG if name == "read" else WALL_BACKLOG
@@ -395,7 +410,7 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
                 self._relay("GET", "/v1/approvals", lane="read")
                 return
             if parsed.path == "/api/session" and not parsed.query:
-                self._relay("POST", "/v1/session", document={}, lane="control",
+                self._relay("POST", "/v1/session", document={}, lane="read",
                             proof=self.headers.get("X-Boxmunge-Session-Proof"))
                 return
             if parsed.path in SECURITY_VIEWS:
@@ -586,7 +601,7 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
             if len(raw) != int(lengths[0]):
                 raise ValueError("Request body is incomplete.")
             target, document = post_route(self.path, parse(raw), fixture=fixture)
-            status, response = self._request_api("POST", target, document=document, lane="control",
+            status, response = self._request_api("POST", target, document=document, lane="probe" if self.path in SLOW_CONTROLS else "control",
                                                  proof=self._session_proof())
             if fixture and self.path == "/api/approval" and response.get("ok"):
                 gate_origin = getattr(self.server, "dev_gate_origin", None)

@@ -157,3 +157,19 @@ def test_read_retries_once_but_actions_approvals_sessions_and_controls_do_not(mo
         assert handler._request_api(method, target, lane=lane) == refusal
         assert len(calls) == 1 and responses == [success], (method, target, lane)
         assert sleeps == []
+
+
+def test_a_slow_settings_probe_never_holds_the_control_lane():
+    from plugins import routes
+    assert routes.SLOW_CONTROLS <= routes.POST_ROUTES
+    assert (dev.READ_LANE, dev.CONTROL_LANE, dev.WALL_LANE) == (2, 1, 1)
+    budget = dev.Budget()
+    with budget.lane("probe"):
+        with pytest.raises(dev.Busy, match="already running"):
+            with budget.lane("probe"):
+                pass
+        with budget.lane("control"):   # an approval goes straight through
+            with budget.lane("read"):  # and a read still has its slot
+                pass
+    with budget.lane("probe"):
+        pass
