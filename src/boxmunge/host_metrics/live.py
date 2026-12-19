@@ -86,11 +86,14 @@ class FixtureSources:
                 "io": (self._add(f"{name}.r", 2e4 * load, dt), self._add(f"{name}.w", 6e4 * load, dt)),
                 "net": (self._add(f"{name}.rx", 3e4 * load, dt), self._add(f"{name}.tx", 9e4 * load, dt)),
             }}
+        # Used memory always holds every project's plus the platform's own, as on a real box.
+        projects_mem = sum(c["mem_bytes"] for p in projects.values() for c in p.values())
+        used = min(int(self.MEM_TOTAL * 0.95), projects_mem + int(self.MEM_TOTAL * (0.18 - 0.05 * wave(41))))
         cpu_total = self._add("cpu.total", 100 * self.CPUS, dt)
         busy = self._add("cpu.busy", 100 * self.CPUS * (0.1 + 0.5 * wave(23)), dt)
         return {
             "cpu": (busy, cpu_total, self.CPUS),
-            "memory": (self.MEM_TOTAL, int(self.MEM_TOTAL * (0.55 - 0.1 * wave(41)))),
+            "memory": (self.MEM_TOTAL, self.MEM_TOTAL - used),          # (total, available)
             "network": (self._add("rx", 2e5 * wave(13), dt), self._add("tx", 6e5 * wave(19, 1), dt)),
             "disk_io": (self._add("dr", 1e5 * wave(29), dt), self._add("dw", 4e5 * wave(31, 2), dt)),
             "disk_space": (int(self.DISK_TOTAL * 0.42), self.DISK_TOTAL),

@@ -9,14 +9,12 @@
   --sh-hatch-bg:color-mix(in srgb,var(--bm-text) 4%,transparent);
   --sh-hatch-line:color-mix(in srgb,var(--bm-text-3) 55%,transparent);
   --sh-size:136px}
-.sh-hint{display:none}
-@media (hover:hover){.sh-hint{display:flex}}
+.sec-h .sh-hint{display:none}
+@media (hover:hover){.sec-h .sh-hint{display:flex}}
 .sh-period{margin-left:var(--bm-s3)}
-.sec-h .sh-hint+.sh-period{margin-left:var(--bm-s3)}
-.sec-h h2+.sh-period{margin-left:auto}
 @media (hover:none){.sec-h .sh-period{margin-left:auto}}
 
-/* grid: 1 column (stacked under 340 px, compact side to 460, side to 900), then 3 columns (stacked, side from 1290) */
+/* grid: 1 column (stacked under 380 px, compact side to 460, side to 900), then 3 columns (stacked, side from 1290) */
 .sh-grid{display:grid;grid-template-columns:minmax(0,1fr)}
 .sh-cell{margin:0;padding:var(--bm-s3) var(--bm-s4) var(--bm-s4);display:flex;flex-direction:column;min-width:0}
 .sh-cell+.sh-cell{border-top:var(--bm-bw) solid var(--bm-surface-border)}
@@ -29,7 +27,7 @@
 .sh-side{align-self:stretch;min-width:0}
 .sh-cell>.problem{padding-inline:0}
 
-@container shpanel (min-width:340px){
+@container shpanel (min-width:380px){
   .share{--sh-size:112px}
   .sh-body{display:grid;grid-template-columns:var(--sh-size) minmax(0,1fr);gap:var(--bm-s4);align-items:center}
   .sh-mid{max-width:68px}
@@ -83,7 +81,8 @@ html.bm:not([data-mode="light"]) .sh-arc.on{filter:drop-shadow(0 0 6px color-mix
 .sh-mid .l2{font-size:var(--bm-size-5);font-weight:var(--bm-w-strong);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
 .sh-mid .l2 small{font-size:var(--bm-size-2);font-weight:var(--bm-w-regular);color:var(--bm-text-3);margin-left:2px}
 .sh-mid .l2.sm{font-size:var(--bm-size-3);font-weight:var(--bm-w-medium);color:var(--bm-text-2)}
-.sh-mid .l3{font-size:var(--bm-size-1);color:var(--bm-text-3)}
+/* line 3 wraps to a second line rather than cut "12% of requests" short in wide fonts */
+.sh-mid .l3{font-size:var(--bm-size-1);color:var(--bm-text-3);white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
 .sh-mid>.ic{width:16px;height:16px;color:var(--bm-text-3);margin-bottom:2px}
 
 /* legend */
