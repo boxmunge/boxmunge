@@ -111,6 +111,8 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  // The checks grid fails closed like the verdict: a missing or new status needs attention, never passes.
  const odd=out('health-strip',{checks:[{name:'docker',status:'ok'},{name:'gate',status:'skip'},{name:'caddy'},{name:'disk',status:'mystery'}]});
  assert.match(odd.textContent,/2 of 4 need attention/);
+ const unnamed=out('status-grid',{projects:[{status:'ok'}]});assert.doesNotMatch(unnamed.textContent,/undefined/);assert.equal(unnamed.all().filter(n=>String(n.title||'').includes('undefined')).length,0);assert.equal(unnamed.querySelector('button').title,undefined);
+ const titled=tiles.all().filter(n=>n.title);assert.ok(titled.some(n=>n.title==='Open shop'));assert.ok(titled.every(n=>!/undefined/.test(n.title)));
  for(const file of fs.readdirSync('plugins/dashboard-starter/panels'))assert.doesNotMatch(fs.readFileSync('plugins/dashboard-starter/panels/'+file,'utf8'),/JSON\.stringify\([^)]*null, ?2|"pre"|text-overflow|over SSH|boxmunge (job|backup|doctor)/,file);
  const ops=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/project-ops.json'));assert.equal(ops.panels.some(p=>p.type==='feed'),false,'the live events feed is gone from project operations');
  // The owner dashboard's plain words (strings.js) drop a detail that is all command or sudo; a passing check then

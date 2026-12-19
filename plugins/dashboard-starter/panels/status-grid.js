@@ -23,9 +23,9 @@
       const word = W.project(project);
       const tile = ctx.node("article", undefined, "bm-tile"); tile.dataset.health = word.tone;
       const head = ctx.node("div", undefined, "bm-tile__head");
-      const button = ctx.protectedText("button", project.project, "bm-tile__name"); button.type = "button";
-      button.title = `Open ${project.project}`;
-      button.addEventListener("click", () => ctx.openProject?.(project.project));
+      const named = typeof project.project === "string" && project.project !== "";
+      const button = ctx.protectedText("button", named ? project.project : "Unnamed project", "bm-tile__name"); button.type = "button";
+      if (named) { button.title = `Open ${project.project}`; button.addEventListener("click", () => ctx.openProject?.(project.project)); }
       const status = ctx.node("span", undefined, "bm-badge"); status.dataset.status = word.tone;
       if (word.tip) status.title = word.tip;
       if (BM.icon) status.append(BM.icon(word.checking ? "stale" : icons[project.status] || "unknown"));
