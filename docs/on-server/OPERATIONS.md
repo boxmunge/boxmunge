@@ -5469,6 +5469,16 @@ held 503 and automatic lift are unavailable in 0.13.1. Consent is retained.
 stale, incomplete or at-risk results or heal warnings, and ERR if the scanner is
 disabled or unwired. Ship fixes with `plugin-deploy`.
 
+A plugin is never quarantined, source or registry, and the dashboard boxmunge
+publishes included. A KEV or other quarantine-level finding on a running plugin
+image raises an at-risk alert and the plugin keeps running. The alert says what
+to do now: `plugin-update NAME --version X.Y.Z` once the publisher ships a fix
+(`plugin-deploy NAME` for a source plugin), or `sudo boxmunge-server plugin
+remove NAME` to take it down. The pre-start gates still refuse a quarantinable
+image: install, `plugin-deploy`, `plugin-update` and rollback do not start one.
+A fleet scan clears any project quarantine record or circuit-breaker hold left
+under a plugin's name by an earlier release, and logs it once.
+
 An interrupted swap is reconciled before another request. A failed start/health
 check restores the previous image if present and its scan permits it. Recovery
 of that previously running image may proceed after an incomplete scan, with an

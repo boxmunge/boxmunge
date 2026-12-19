@@ -82,12 +82,13 @@ def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=N
         quarantine_required=False,
         at_risk_running=d.at_risk_running or d.quarantine_required) for d in decisions)
     if blocking:
-        fix = (f'Update it with plugin-update {plugin} --version X.Y.Z once the publisher ships a fix. '
+        fix = (f'run plugin-update {plugin} --version X.Y.Z once the publisher ships a fix'
                if not any(t.tier == 'built' for t in inventory.targets) else
-               'Ship a fixed source release and run plugin-deploy. ')
+               f'ship a fixed source release with plugin-deploy {plugin}')
         alerts.append(Alert('still_running', f'Plugin {plugin}: quarantine-level findings',
-                            f'Plugin {plugin} is not quarantined: {", ".join(blocking)}. '
-                            + fix + SCAN_NOTICE, 1, project=plugin))
+                            f'Plugin {plugin} is not quarantined and keeps running with {", ".join(blocking)}: '
+                            f'plugins are alerted, never quarantined. Now: {fix}, or take it down with sudo boxmunge-server '
+                            f'plugin remove {plugin}. ' + SCAN_NOTICE, 1, project=plugin))
     transitions = emit_scan_alerts(project_name=plugin, posture=meta.posture,
                                    current=actual, prior=prior, suppressions=supps,
                                    paths=paths, today=today, prior_date=prior_date)

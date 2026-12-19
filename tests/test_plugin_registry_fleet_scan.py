@@ -193,3 +193,21 @@ def test_fleet_clears_breaker_hold_for_plugin_once_and_keeps_projects(paths, reg
     assert read_held(paths) == {'shop': frozenset({'CVE-2'})} and alert_pending(paths)
     assert logged == ['cleared a stale circuit-breaker hold for plugin dashboard; '
                       'plugins are alerted, not quarantined']
+
+
+def test_kev_on_running_registry_plugin_alerts_with_what_to_do_now(paths, registry_plugin, monkeypatch):
+    from boxmunge import plugin_registry_update as reg
+    from boxmunge.commands.security_scan_core import scan_one_project
+    from boxmunge.cve.quarantine import is_quarantined
+    from tests.test_plugin_supply_chain import CVE, exploited, kev
+    monkeypatch.setattr('boxmunge.commands.quarantine_gate.refresh_db', lambda **kw: None)
+    monkeypatch.setattr(reg, 'local_image', lambda ref: 'sha256:' + 'b' * 64)
+    monkeypatch.setattr('boxmunge.docker_containers.project_containers', lambda _: [])
+    exploited(monkeypatch)
+    alerts = []
+    scan = scan_one_project(paths, 'dashboard', kev=kev(), alerts=alerts)
+    assert scan.headline is None and not is_quarantined('dashboard', paths)
+    body = alerts[0].body
+    assert CVE in body and 'never quarantined' in body
+    assert 'plugin-update dashboard --version X.Y.Z' in body
+    assert 'sudo boxmunge-server plugin remove dashboard' in body
