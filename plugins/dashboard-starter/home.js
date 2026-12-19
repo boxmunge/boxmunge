@@ -8,11 +8,11 @@
   const {say} = BM.words;
 
   /* ---------- pure summaries ---------- */
-  /** Whether the box checks in a snapshot can vouch for the box: "ok", "pending" (first pass not in) or
-      "stale" (the box says they may be out of date), with the box's reason. */
+  /** Whether a snapshot can vouch for the box: "ok", "pending" (first health pass not in) or "stale" (the box
+      says health, status or jobs, everything the verdict reads, may be out of date), with the box's reason. */
   function checksState(snap) {
     if (!snap.health) return {state: "pending"};
-    const stale = (snap.stale || []).find(s => s.section === "health");
+    const stale = (snap.stale || []).find(s => ["health", "status", "jobs"].includes(s.section));
     return stale ? {state: "stale", reason: stale.reason} : {state: "ok"};
   }
   /** The headline from the needs list and the checks' state: text, tone, glyph and tooltip.
@@ -25,7 +25,7 @@
       return {text, tone: danger ? "danger" : "warn", icon: danger ? "fail" : "warn", tip: ""};
     }
     if (checksNow.state === "pending") return {text: "Checking…", tone: "info", icon: "refresh", tip: "The box checks are running for the first time; this takes a few seconds."};
-    if (checksNow.state === "stale") return {text: "Checks delayed", tone: "warn", icon: "stale", tip: say(checksNow.reason, "The box checks have not reported for a while.")};
+    if (checksNow.state === "stale") return {text: "Checks delayed", tone: "warn", icon: "stale", tip: say(checksNow.reason, "The box has not reported for a while.")};
     return {text: "All fine", tone: "ok", icon: "ok", tip: ""};
   }
   /** Box checks: "12 of 13", with the checks that are not fine named in plain words. */

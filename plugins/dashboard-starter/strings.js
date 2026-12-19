@@ -27,15 +27,25 @@
   /* A project's health is read by the box's health timer (every 5 min), not by deploy, promote or resume,
      so a project that just went live has no reading yet. For a while after such a change "unknown"
      reads "Checking…"; after that it is "Unknown" again, so a timer that never runs still shows. */
-  const SETTLING_MS = 6 * 60e3;
+  const SETTLING_MS = 6 * 60e3, SKEW_MS = 60e3;
+  /** Whether a box time is within the settling window of `now`, allowing the browser's clock to be up to 60 s behind. */
+  function settling(v, now = Date.now()) {
+    const at = BM.fmt.time(v), age = now - at;
+    return Number.isFinite(at) && age >= -SKEW_MS && age < SETTLING_MS;
+  }
   const SETTLED_BY = new Set(["project.deploy", "project.promote", "project.resume", "project.rollback", "project.restore"]);
-  /** A status row's state word. changedAt: when this page saw its status change; jobs: newest first. */
-  function projectState(row, {changedAt = null, jobs = [], now = Date.now()} = {}) {
+  const jobAt = j => BM.fmt.time(j.finished_at || j.started_at || j.created_at);
+  /** A status row's state word. Anchored on box times only (deployed_at and the newest deploy, promote, resume,
+      rollback or restore job of any outcome), so it does not flap; a later failed job ends "Checking…". */
+  function projectState(row, {jobs = [], now = Date.now()} = {}) {
     const status = row?.status || "unknown";
     if (status !== "unknown") return state(status);
-    const recent = v => { const at = BM.fmt.time(v); return Number.isFinite(at) && now - at < SETTLING_MS; };
-    const job = jobs.find(j => j.project === row?.project && SETTLED_BY.has(j.action) && j.state === "succeeded");
-    return recent(row?.deployed_at) || recent(changedAt) || recent(job?.finished_at) ? state("checking") : state(status);
+    let job = null;
+    for (const j of jobs) if (j.project === row?.project && SETTLED_BY.has(j.action) && (!job || jobAt(j) > jobAt(job))) job = j;
+    const deployedAt = BM.fmt.time(row?.deployed_at);
+    if (job?.state === "failed" && !(jobAt(job) < deployedAt)) return state(status);
+    const jobDone = job?.state === "succeeded" && settling(job.finished_at, now);
+    return settling(row?.deployed_at, now) || jobDone ? state("checking") : state(status);
   }
 
   /* Box checks: plain names. */
@@ -47,9 +57,10 @@
     backups: "Backups", "offsite-backup": "Off-site backup", disk: "Disk space", memory: "Memory", certs: "Certificates",
   };
   const check = name => CHECKS[name] || humanise(name);
-  /** One reading of a box check's status for every view: "danger" (failing), "warn" (needs attention) or "ok" (passing or skipped). */
-  const CHECK_TONE = {error: "danger", fail: "danger", failed: "danger", critical: "danger", warn: "warn", warning: "warn"};
-  const checkTone = status => CHECK_TONE[status] || "ok";
+  /** One reading of a box check's status for every view: "ok" (passing or skipped), "danger" (failing) or
+      "warn". It fails closed: any status not known to be fine (missing, unknown, a new word) needs attention. */
+  const CHECK_TONE = {ok: "ok", skip: "ok", error: "danger", fail: "danger", failed: "danger", critical: "danger"};
+  const checkTone = status => CHECK_TONE[status] || "warn";
 
   /* Platform verbs. passkey: the gate asks for a passkey. input: an action sheet collects it first. */
   const ACTIONS = {
@@ -146,14 +157,18 @@
 
   /** A box check's detail in owner words: platform states become their labels ("quarantined: billing" -> "billing offline"). */
   const STATE_WORD = new RegExp(`\\b(${Object.keys(STATES).filter(k => !["ok", "error", "checking"].includes(k)).join("|")})\\b`, "g");
+  /** The lifecycle check's detail ("failing: wiki; paused: blog (x)") as [[state, [names]]]; [] when not in that form. */
+  function lifecycleParts(detail) {
+    const text = String(detail ?? "");
+    if (!/^\s*[a-z_]+:/.test(text)) return [];
+    return text.split(";").map(part => /^\s*([a-z_]+):\s*(.*)$/.exec(part)).filter(Boolean)
+      .map(m => [m[1], m[2].replace(/\([^)]*\)/g, "").split(",").map(x => x.trim()).filter(Boolean)]);
+  }
+  const lifecycleNames = detail => lifecycleParts(detail).flatMap(([, names]) => names);
   function checkDetail(name, detail) {
     const text = String(detail ?? "");
-    if (name === "lifecycle" && /^\s*[a-z_]+:/.test(text)) {
-      const parts = text.split(";").map(part => {
-        const m = /^\s*([a-z_]+):\s*(.*)$/.exec(part); if (!m) return "";
-        const names = m[2].replace(/\([^)]*\)/g, "").split(",").map(x => x.trim()).filter(Boolean);
-        return names.length ? `${names.join(", ")} ${state(m[1]).label.toLowerCase()}` : "";
-      }).filter(Boolean);
+    if (name === "lifecycle") {
+      const parts = lifecycleParts(text).map(([key, names]) => names.length ? `${names.join(", ")} ${state(key).label.toLowerCase()}` : "").filter(Boolean);
       if (parts.length) return parts.join("; ") + ".";
     }
     return say(text.replace(STATE_WORD, k => state(k).label.toLowerCase()).replace(/\(\s*\d+ blocked[^)]*\)/g, ""), "");
@@ -183,11 +198,13 @@
       }
     }
     // Every box check that is not fine needs the owner: the verdict counts these, so it can never say
-    // "All fine" while the checks grid shows one failing. The projects check repeats the rows above.
-    const projectNeeds = out.length > 0;
+    // "All fine" while the checks grid shows one failing. The projects check is left out only when every
+    // project it names is already listed above.
+    const listed = new Set(out.map(n => n.project));
     for (const c of snap.health?.checks || []) {
       const tone = checkTone(c.status);
-      if (tone === "ok" || (c.name === "lifecycle" && projectNeeds)) continue;
+      if (tone === "ok") continue;
+      if (c.name === "lifecycle") { const named = lifecycleNames(c.detail); if (named.length && named.every(p => listed.has(p))) continue; }
       if (c.name === "dashboard-claim" && tone === "warn") {
         const m = /switches off at (\d{4}-\d\d-\d\d \d\d:\d\d) UTC/.exec(c.detail || "");
         const at = m ? Date.parse(m[1].replace(" ", "T") + ":00Z") : NaN;
@@ -215,5 +232,5 @@
     return {live: true, tip: ""};
   }
 
-  BM.words = {running, state, projectState, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkTone, checkDetail, needs, humanise};
+  BM.words = {running, state, projectState, settling, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkTone, checkDetail, needs, humanise};
 })();

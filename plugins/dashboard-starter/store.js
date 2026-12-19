@@ -89,18 +89,15 @@
   const SECTIONS = ["status", "health", "jobs"];
   /** Sections the box says may be out of date, with its reason: [{section, reason}]. */
   const staleOf = d => SECTIONS.filter(k => d?.[k]?.stale).map(k => ({section: k, reason: String(d[k].stale)}));
-  const changedAt = new Map();      // project -> when this page saw its status change
   function applySnapshot(d) {
     // Health still on its first pass: keep what we had (null on a cold start) until it arrives.
     const healthPending = (d.pending || []).includes("health");
-    const before = new Map((snap.status?.projects || []).map(r => [r.project, r.status]));
     snap.status = d.status; snap.jobs = d.jobs; snap.health = healthPending ? snap.health : d.health;
     snap.stale = staleOf(d); snap.at = Date.now();
-    for (const r of snap.status?.projects || []) if (before.has(r.project) && before.get(r.project) !== r.status) changedAt.set(r.project, snap.at);
   }
-  /** A status row's state word: "Checking…" while a just-changed project waits for its first health reading. */
+  /** A status row's state word: "Checking…" while a just-deployed or resumed project waits for its first health reading. */
   function projectState(row) {
-    return BM.words.projectState(row, {changedAt: changedAt.get(row?.project), jobs: snap.jobs?.jobs || []});
+    return BM.words.projectState(row, {jobs: snap.jobs?.jobs || []});
   }
   // "Checking…" ends on time even when no snapshot comes: look again every 30 s while any project shows it.
   let settleTimer = 0;

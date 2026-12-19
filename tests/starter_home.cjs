@@ -31,13 +31,27 @@ assert.equal(W0.needs(snapWith([{name: 'backups', status: 'warn', detail: 'x'}])
 // Skipped checks are fine everywhere: verdict, chip and grid agree.
 assert.equal(verdictOf(snapWith([{name: 'gate', status: 'skip', detail: 'UI is not set up'}])).text, 'All fine');
 assert.equal(H.checks({checks: [{name: 'gate', status: 'skip'}, {name: 'docker', status: 'ok'}]}).text, '2 of 2');
-// A failing project and the projects check are one thing, not two.
+// checkTone fails closed: only ok and skip are fine; anything unknown, missing or new needs attention.
+for (const s of ['ok', 'skip']) assert.equal(W0.checkTone(s), 'ok');
+for (const s of ['error', 'fail', 'failed', 'critical']) assert.equal(W0.checkTone(s), 'danger');
+for (const s of ['warn', 'warning', 'unknown', undefined, null, '', 'degraded', 'OK']) assert.equal(W0.checkTone(s), 'warn', String(s));
+assert.equal(verdictOf(snapWith([{name: 'docker'}])).text, '1 thing needs attention');
+assert.equal(verdictOf(snapWith([{name: 'docker', status: 'mystery'}])).tone, 'warn');
+assert.equal(H.checks({checks: [{name: 'docker'}, {name: 'caddy', status: 'ok'}]}).text, '1 of 2');
+// A failing project and the projects check are one thing, not two, but only when the check names just that project.
 assert.equal(W0.needs(snapWith([{name: 'lifecycle', status: 'error', detail: 'failing: wiki'}], {status: {projects: [{project: 'wiki', status: 'failing'}]}})).length, 1);
+assert.equal(W0.needs(snapWith([{name: 'lifecycle', status: 'error', detail: 'failing: wiki, shop'}], {status: {projects: [{project: 'wiki', status: 'failing'}]}})).length, 2);
+assert.equal(W0.needs(snapWith([{name: 'lifecycle', status: 'error', detail: 'Could not list projects.'}], {status: {projects: [{project: 'wiki', status: 'failing'}]}})).length, 2);
 // Pending or stale checks never read "All fine".
 const pendingV = verdictOf({...snapWith([]), health: null});
 assert.equal(pendingV.text, 'Checking…'); assert.notEqual(pendingV.tone, 'ok');
 const staleV = verdictOf(snapWith([{name: 'docker', status: 'ok'}], {stale: [{section: 'health', reason: 'The slow health checks have not finished in 120 s.'}]}));
 assert.equal(staleV.text, 'Checks delayed'); assert.notEqual(staleV.tone, 'ok'); assert.match(staleV.tip, /not finished/);
+// Stale project rows or jobs feed the needs list, so they cannot vouch for "All fine" either.
+for (const section of ['status', 'jobs']) {
+  const v = verdictOf(snapWith([{name: 'docker', status: 'ok'}], {stale: [{section, reason: 'Not refreshed for 40 s.'}]}));
+  assert.equal(v.text, 'Checks delayed', section); assert.equal(v.tip, 'Not refreshed for 40 s.');
+}
 // A real problem still outranks a pending pass.
 assert.equal(verdictOf({...snapWith([]), health: null, status: {projects: [{project: 'wiki', status: 'failing'}]}}).tone, 'danger');
 
@@ -46,7 +60,18 @@ const at = ms => new Date(Date.now() - ms).toISOString();
 const ps = (row, opts) => W0.projectState(row, opts);
 assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(20e3)}).label, 'Checking…');               // promote
 assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(20e3)}).tone, 'info');
-assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)}, {changedAt: Date.now() - 5e3}).label, 'Checking…');  // resume seen live
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)}, {changedAt: Date.now() - 5e3}).label, 'Unknown');  // anchors are box times only
+// Browser clock behind the box's: a deploy "in the future" by up to 60 s still counts, further does not.
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(-30e3)}).label, 'Checking…');
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(-90e3)}).label, 'Unknown');
+assert.equal(ps({project: 'live', status: 'unknown'}, {jobs: [{project: 'live', action: 'project.resume', state: 'succeeded', finished_at: at(-30e3)}]}).label, 'Checking…');
+assert.equal(ps({project: 'live', status: 'unknown'}, {jobs: [{project: 'live', action: 'project.resume', state: 'succeeded', finished_at: at(-90e3)}]}).label, 'Unknown');
+// The newest matching job of any outcome decides: a later failed job ends "Checking…", an earlier one does not.
+const resumed = {project: 'live', action: 'project.resume', state: 'succeeded', finished_at: at(60e3)};
+assert.equal(ps({project: 'live', status: 'unknown'}, {jobs: [resumed, {project: 'live', action: 'project.deploy', state: 'failed', finished_at: at(20e3)}]}).label, 'Unknown');
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(20e3)}, {jobs: [{project: 'live', action: 'project.deploy', state: 'failed', finished_at: at(10e3)}]}).label, 'Unknown');
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(20e3)}, {jobs: [{project: 'live', action: 'project.deploy', state: 'failed', finished_at: at(120e3)}]}).label, 'Checking…');
+assert.equal(ps({project: 'live', status: 'unknown'}, {jobs: [resumed, {project: 'other', action: 'project.deploy', state: 'failed', finished_at: at(5e3)}]}).label, 'Checking…');
 assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)},
   {jobs: [{project: 'live', action: 'project.resume', state: 'succeeded', finished_at: at(30e3)}]}).label, 'Checking…');   // resume, page opened later
 assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)},

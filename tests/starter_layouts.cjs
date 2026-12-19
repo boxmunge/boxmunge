@@ -104,6 +104,13 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  const settling=out('status-grid',{projects:[{project:'live',status:'unknown',deployed_at:fresh0},{project:'idle',status:'unknown',deployed_at:old0}]});
  const badges=settling.all().filter(n=>n.className==='bm-badge');
  assert.deepEqual(badges.map(b=>b.textContent),['Checking…','Unknown']);assert.match(badges[0].title,/next health check/);assert.equal(badges[0].dataset.status,'info');
+ // A status screen whose clock is behind the box's: up to 60 s "in the future" still counts, further does not.
+ const ahead=s=>new Date(Date.now()+s*1000).toISOString();
+ const skewed=out('status-grid',{projects:[{project:'a',status:'unknown',deployed_at:ahead(30)},{project:'b',status:'unknown',deployed_at:ahead(90)},{project:'c',status:'unknown'}]});
+ assert.deepEqual(skewed.all().filter(n=>n.className==='bm-badge').map(b=>b.textContent),['Checking…','Unknown','Unknown']);
+ // The checks grid fails closed like the verdict: a missing or new status needs attention, never passes.
+ const odd=out('health-strip',{checks:[{name:'docker',status:'ok'},{name:'gate',status:'skip'},{name:'caddy'},{name:'disk',status:'mystery'}]});
+ assert.match(odd.textContent,/2 of 4 need attention/);
  for(const file of fs.readdirSync('plugins/dashboard-starter/panels'))assert.doesNotMatch(fs.readFileSync('plugins/dashboard-starter/panels/'+file,'utf8'),/JSON\.stringify\([^)]*null, ?2|"pre"|text-overflow|over SSH|boxmunge (job|backup|doctor)/,file);
  const ops=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/project-ops.json'));assert.equal(ops.panels.some(p=>p.type==='feed'),false,'the live events feed is gone from project operations');
  // The owner dashboard's plain words (strings.js) drop a detail that is all command or sudo; a passing check then
