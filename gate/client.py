@@ -68,7 +68,9 @@ class Apid:
                     raise AppearanceUnreadable(message)
                 if error.get("code") in ("approval_invalid", "forbidden", "invalid_params"):
                     raise ValueError(message)
-                raise ApidRefused(message)
+                if error.get("code") == "unavailable":
+                    raise ApidRefused(message)  # apid's own text, for example during a reinstall
+                raise OSError(message)
             if 'data' not in doc:
                 raise OSError("Apid response is missing its data. Inspect its service log over SSH.")
             return doc["data"]

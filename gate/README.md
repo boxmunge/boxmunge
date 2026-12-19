@@ -50,8 +50,8 @@ within the shared socket's sixteen-slot limit. Concurrent checks of the same coo
 same host share one apid call, so a page's asset burst costs one slot. Owner checks are never
 cached, so a revoked session fails on the next request. A successful screen check is reused for
 two seconds (`SCREEN_CHECK_TTL`), because a screen loads many static files at once; ending or
-revoking a screen therefore takes effect within two seconds, and expiry is still checked on every
-request. Failed checks are never reused. A forward-auth that still
+revoking a screen therefore takes effect within two seconds, and a reused check is dropped once the
+screen's expiry has passed. Failed checks are never reused. A forward-auth that still
 finds no slot gets a plain-text 503 saying the box is busy and to reload. Only top-level
 page navigation redirects to login and sets the five-minute nonce cookie; an older browser
 without Fetch Metadata headers also qualifies when it accepts text/html. Requests with

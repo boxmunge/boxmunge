@@ -14,6 +14,7 @@ import socket
 import threading
 import time
 from concurrent.futures import Future
+from datetime import datetime, timezone
 from socketserver import TCPServer
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -106,6 +107,14 @@ def font_references(fonts):
     return names
 
 
+def _not_expired(value):
+    """A reused screen check never outlives the screen's own expiry."""
+    try:
+        return datetime.fromisoformat(value) > datetime.now(timezone.utc)
+    except (TypeError, ValueError):
+        return False
+
+
 SCREEN_CHECK_TTL = 2.0  # seconds a successful screen check is reused
 SCREEN_CHECK_CACHE = 256
 
@@ -196,12 +205,12 @@ class Gate:
             return self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret}))
         # A screen loads many static files at once, each needing this check. A
         # successful answer is reused for SCREEN_CHECK_TTL seconds, so ending or
-        # revoking a screen takes effect within that many seconds; expiry is still
-        # checked on every request. Failures and owner checks are never kept.
+        # revoking a screen takes effect within that many seconds; a reused check is dropped once
+        # the screen has expired. Failures and owner checks are never kept.
         now = time.monotonic()
         with self._screen_ok_lock:
             hit = self._screen_ok.get(key)
-            if hit is not None and now < hit[0]:
+            if hit is not None and now < hit[0] and _not_expired(hit[1].get("expires")):
                 return dict(hit[1])
         result = self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret}))
         if isinstance(result, dict):

@@ -125,3 +125,72 @@ def test_slow_app_reads_never_hold_every_read_lane():
     assert budget.app_reads.acquire(False) and budget.lanes['read'].acquire(False)
     budget.app_reads.release(); budget.lanes['read'].release()
     assert all(budget.backlog.acquire(False) for _ in range(dev_server.READ_BACKLOG))
+
+
+def test_queued_app_reads_leave_fast_reads_a_backlog_token():
+    budget = dev_server.Budget()
+    with budget.lane('app'):  # one slow app read running
+        for _ in range(dev_server.APP_BACKLOG - 1):
+            assert budget.app_backlog.acquire(False)  # the rest of the app queue is full
+        with pytest.raises(dev_server.Busy, match='app reads waiting'):
+            with budget.lane('app'):
+                pytest.fail('app backlog is full')
+        assert budget.backlog._value == dev_server.READ_BACKLOG  # app reads take no fast-read tokens
+        with budget.lane('read'):
+            pass
+
+
+def test_app_read_waits_one_deadline_not_two(monkeypatch):
+    monkeypatch.setattr(dev_server, 'LANE_WAIT', 0.3)
+    budget = dev_server.Budget()
+    assert budget.app_reads.acquire(False)  # a slow app read already holds the app slot
+    import time
+    start = time.monotonic()
+    with pytest.raises(dev_server.UpstreamError):
+        with budget.lane('app'):
+            pytest.fail('the app slot is held')
+    assert time.monotonic() - start < 0.5
+    budget.app_reads.release()
+    assert budget.app_backlog.acquire(False) and budget.backlog.acquire(False)
+
+
+@pytest.mark.parametrize('code,passed', [('unavailable', True), ('failed', False), ('internal', False), ('app_unreachable', False)])
+def test_only_unavailable_messages_pass_through_the_gate_client(monkeypatch, code, passed):
+    import json
+    from gate import client
+    raw = json.dumps({'ok': False, 'error': {'code': code, 'message': 'see /opt/boxmunge/secret/path'}}).encode()
+    class Response:
+        status = 503
+        def read(self, _):
+            return raw
+    class Connection:
+        def __init__(self, _):
+            pass
+        def request(self, *_a, **_k):
+            pass
+        def getresponse(self):
+            return Response()
+        def close(self):
+            pass
+    monkeypatch.setattr(client, 'UnixConnection', Connection)
+    with pytest.raises(OSError) as caught:
+        client.Apid('/unused')('session.check', {})
+    assert isinstance(caught.value, client.ApidRefused) is passed
+
+
+def test_reused_screen_check_is_dropped_once_the_screen_expires(monkeypatch):
+    import gate.app as gate_app
+    from datetime import datetime, timedelta, timezone
+    from gate.app import Gate
+    soon = (datetime.now(timezone.utc) + timedelta(seconds=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    calls = []
+    def apid(operation, params):
+        calls.append(1)
+        return {'layout': 'office', 'project': None, 'plugin': 'dashboard', 'expires': soon}
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, b'g' * 32, 'a' * 64)
+    gate.check('wall.check', 'ui.example.com', 's' * 43)
+    gate.check('wall.check', 'ui.example.com', 's' * 43)
+    assert len(calls) == 1
+    monkeypatch.setattr(gate_app, '_not_expired', lambda value: False)
+    gate.check('wall.check', 'ui.example.com', 's' * 43)
+    assert len(calls) == 2

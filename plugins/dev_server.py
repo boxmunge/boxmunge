@@ -53,12 +53,13 @@ READ_LANE = 2
 WALL_LANE = 1
 CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE  # 1: approvals and actions are rare, one at a time
 WALL_BACKLOG = 4
+APP_BACKLOG = 2  # app reads running or waiting; they never count against READ_BACKLOG
 APP_READS = 1  # app admin reads (catalog, data) are slow: at most this many hold read lanes at once
 READ_BACKLOG = 6  # reads running or waiting for the read lane
 MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
 LANE_WAIT = 15.0
 # Browser connections: queued reads and open streams cannot take the last six.
-ACCEPT_SLOTS = READ_BACKLOG + WALL_BACKLOG + MAX_STREAMS + 6
+ACCEPT_SLOTS = READ_BACKLOG + APP_BACKLOG + WALL_BACKLOG + MAX_STREAMS + 6
 ACCEPT_WAIT = 2.0
 
 
@@ -80,6 +81,7 @@ class Budget:
                       "wall": threading.BoundedSemaphore(WALL_LANE)}
         self.backlog = threading.BoundedSemaphore(READ_BACKLOG)
         self.app_reads = threading.BoundedSemaphore(APP_READS)
+        self.app_backlog = threading.BoundedSemaphore(APP_BACKLOG)
         self.wall_backlog = threading.BoundedSemaphore(WALL_BACKLOG)
         self.wall_cache, self.theme_cache = Cache(followers=WALL_BACKLOG), Cache(ttl=60, limit=16)
         self.theme_compiled = Cache(ttl=60, limit=16)
@@ -87,26 +89,29 @@ class Budget:
 
     @contextmanager
     def lane(self, name: str):
-        """"app" is a read that also needs the single app-read slot, so a slow app
-        admin endpoint can never keep every read lane from the fast reads."""
+        """"app" is a slow app admin read: it has its own small backlog, waits for the
+        single app-read slot, and then takes a read lane, so it can never keep every
+        read lane or every read backlog token from the fast reads."""
         kind = "read" if name == "app" else name
-        backlog = self.backlog if kind == "read" else self.wall_backlog if kind == "wall" else None
+        backlog = {"read": self.backlog, "app": self.app_backlog, "wall": self.wall_backlog}.get(name)
         if backlog is not None and not backlog.acquire(blocking=False):
-            limit = READ_BACKLOG if kind == "read" else WALL_BACKLOG
-            subject = "The dashboard" if kind == "read" else "Status screens"
-            advice = ("Close extra dashboard tabs if this persists." if kind == "read"
-                      else "It will try again shortly.")
-            raise Busy(f"{subject} already has {limit} reads waiting for apid; "
+            limit = {"read": READ_BACKLOG, "app": APP_BACKLOG, "wall": WALL_BACKLOG}[name]
+            subject = "Status screens" if name == "wall" else "The dashboard"
+            advice = "It will try again shortly." if name == "wall" else "Close extra dashboard tabs if this persists."
+            raise Busy(f"{subject} already has {limit} {'app ' if name == 'app' else ''}reads waiting for apid; "
                        f"it reads again on its next update. {advice}")
+        deadline = time.monotonic() + LANE_WAIT  # one wait budget for every semaphore below
         busy = UpstreamError(f"apid stayed busy for {LANE_WAIT:g}s with this dashboard's earlier "
                              "requests. Retry; inspect slow app admin endpoints if this persists.")
+        def take(semaphore):
+            if not semaphore.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                raise busy
         try:
             held_app = name == "app"
-            if held_app and not self.app_reads.acquire(timeout=LANE_WAIT):
-                raise busy
+            if held_app:
+                take(self.app_reads)
             try:
-                if not self.lanes[kind].acquire(timeout=LANE_WAIT):
-                    raise busy
+                take(self.lanes[kind])
                 try:
                     yield
                 finally:
