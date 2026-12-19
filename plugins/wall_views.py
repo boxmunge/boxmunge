@@ -66,11 +66,14 @@ def screen_checks(rows):
     """One row per generic label, carrying the worst status of the checks that share it."""
     merged = {}
     for row in rows:
-        label = LABEL_OF.get(row.get('name'), GENERIC_CHECK)
+        name = row.get('name')
+        label = LABEL_OF.get(name, GENERIC_CHECK) if isinstance(name, str) else GENERIC_CHECK
         status = row.get('status')
         # One rule with the dashboard's checkTone: failure words are errors; any other status not
-        # known to be fine (missing, unknown, new) needs attention, so it never reads as passing.
-        if status in FAILURE_WORDS:
+        # known to be fine (missing, unknown, new, not a string) needs attention, never passing.
+        if not isinstance(status, str):
+            status = 'warn'
+        elif status in FAILURE_WORDS:
             status = 'error'
         elif status not in STATUS_RANK:
             status = 'warn'

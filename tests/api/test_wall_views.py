@@ -147,3 +147,9 @@ def test_failure_words_and_a_real_error_are_never_masked_by_an_unknown_status():
     for word in ('fail', 'failed', 'critical'):
         rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-bouncer', 'status': word}]
         assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error'}]
+
+
+def test_non_string_status_or_name_warns_instead_of_breaking_the_view():
+    rows = [{'name': 'ufw', 'status': ['ok']}, {'name': ['odd'], 'status': {'x': 1}}]
+    checks = wall_views.project('health.get', {'checks': rows})['checks']
+    assert checks == [{'name': 'Firewall', 'status': 'warn'}, {'name': wall_views.GENERIC_CHECK, 'status': 'warn'}]
