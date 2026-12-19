@@ -107,15 +107,16 @@ actions are unavailable unless explicitly classified; general project/wildcard
 consent never grants box-wide actions.
 
 Sensitive reads `project.logs` and `security.project` require a separate root
-flag per plugin and project in `config/plugin-root-flags.yml`, plus a passkey on
-**every use**. Neither manage consent nor a security flag substitutes for that
+flag per plugin and project in `config/plugin-root-flags.yml`, and the owner's
+passkey sign-in session (see "Opt-in security views"). Neither manage consent nor a security flag substitutes for that
 sensitive-read entry. Root enables them with `plugin access sensitive add
 ops-dashboard --read logs --project shop` or `--read security` and revokes with
 `sensitive remove`.
 
 The separate root per-plugin security flag covers all `/v1/security/*` views,
 `security.summary`, `supply_chain.summary`, `supply_chain.project` and ending
-other sessions. Each use needs a passkey. Set it with `plugin access security
+other sessions. Its reads run on the passkey sign-in session; ending a session
+needs a fresh passkey every time. Set it with `plugin access security
 ops-dashboard on` or revoke with `off`. Self sign-out requires neither flag nor
 project consent. All flags remain subject to box policy.
 
@@ -365,7 +366,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `themes.asset` | `id`, `asset` | Base64 `content`, fixed `content_type`, `sha256`; the GET route returns the decoded bytes |
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins |
-| `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
+| `health.get` | `fresh`? | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`, and from the [live state](#live-state) `tier` fast, slow or root and `checked_at`); `fresh: true` runs every check now instead (seconds, not milliseconds) |
 | `metrics.get` | `project`?, `after`? (seq), `limit`? (1-450, default 150) | Live CPU, memory, network and disk `samples`, box-wide and per project, oldest first; see [Live box metrics](#live-box-metrics) |
 | `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
 | `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
@@ -769,8 +770,33 @@ worker died before writing its last state event. Corrupt sequence gaps/duplicate
 carry a content-hash ID only when no app-event subscription is attached. With
 app events, only app frames advance the opaque app resume ID; fleet snapshots
 and approval changes do not overwrite it.
-Snapshots are checked every five seconds. Every connection begins with a fresh snapshot; this stream is not a historical event journal,
-and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed.
+A snapshot is sent when the [live state](#live-state) changes (within a second or two of a
+job or project change) and is re-checked every 10 seconds. Every connection begins with a snapshot from the live state, so a
+reconnect costs the box nothing; this stream is not a historical event journal,
+and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed: ages
+(`collected_at`, `checked_at`) changing alone send nothing. While the box's first health pass
+is still running, a new stream's snapshot has `health: null` and `pending: ["health"]`, and
+the full snapshot follows.
+
+### Live state
+
+The serving daemon keeps one shared copy of `status.get`, `health.get` and `jobs.list`,
+whatever the number of dashboards, tabs and status screens. It runs only while something
+reads it or a fleet stream is open, and stops two minutes after the last. Jobs and project
+state are reloaded when their files change (checked every one to two seconds) and every 30
+seconds. Health runs in tiers: quick state checks every 5 seconds, Docker, network and
+log checks every 60 seconds and shortly after a job or project change, and root-only results
+come from root's five-minute health record, with its age in their detail. Each answer carries
+`collected_at` (when it was last confirmed against the files it watches) and `stale`: null when current, otherwise the
+reason it may be out of date (a refresh that failed, or none for a while). Old data is never
+presented as current. Permissions apply per caller on every read, exactly as for a live read.
+`health.get` with `fresh: true` runs every check now and updates the shared copy.
+
+`app.data` answers from a short-lived cache per plugin, project, endpoint, arguments and
+cursor: up to 10 seconds old, then served with `stale: "refreshing"` while one background
+read runs, or with the refresh's error as `stale`. `fetched_at` says when the app answered.
+A finished job or deploy on the box, or an app event from the project, makes the next read go
+to the app, so a read after an action always sees its effect.
 
 Both streams check authorization on every read, emit a heartbeat comment every
 10 seconds, provide `retry: 2000` and a `reconnect` rotation message before
@@ -946,7 +972,7 @@ action has a description, trusted `risk` and `params_schema` as JSON text.
 A project whose manifest has no `admin` block returns empty `data` and `actions`
 lists; naming one of its endpoints in `app.data` or `app.action` is `app_not_declared` (404).
 `app.data` takes `project`, `name`, optional `arguments` as a JSON object string,
-and an optional `cursor`. Its `json` result is a JSON string: parse it once to get the app's bounded data. Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
+and an optional `cursor`. Its `json` result is a JSON string: parse it once to get the app's bounded data. On a serving daemon it also has `fetched_at` and `stale` (see [Live state](#live-state)). Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
 
 `app.action` takes `project`, `name` and `arguments` as a JSON string. It is a
 plugin-only job. Arguments must match the manifest's closed object schema.
@@ -1250,52 +1276,117 @@ return navigation supplies no authorization. The starter sends its current path.
 ### Opt-in security views
 
 Root enables the per-plugin security flag with `plugin access security NAME on`
-and revokes it with `off`. Each view and session-ending call requires a fresh
-passkey approval even while the flag is on. The flag gives box-wide security
-visibility beyond project consent; policy still caps it. It never permits
-passkey enrollment/removal, which remain SSH-only govern commands. The legacy
-registration `security_view` migrates only with unrestricted all-project operate
-and no named observe exceptions. Otherwise root must opt in because the flag
-also permits ending sessions.
+and revokes it with `off`. The flag gives box-wide security visibility beyond
+project consent; policy still caps it. It never permits passkey enrollment or
+removal, which remain SSH-only govern commands. The legacy registration
+`security_view` migrates only with unrestricted all-project operate and no named
+observe exceptions. Otherwise root must opt in because the flag also permits
+ending sessions.
+
+#### Reads run on the sign-in session
+
+The owner's passkey sign-in unlocks the sensitive reads for that browser
+session: no second passkey per read and no timer. The reads are `project.logs`
+and `security.project` (each needs its root sensitive-read entry for that plugin
+and project), and `security.summary`, `supply_chain.summary`,
+`supply_chain.project` and the `/v1/security/*` views (each needs the root
+security flag, and include the sessions and passkeys listings). In plain terms:
+a plugin granted these reads can read them whenever a browser signed in to it
+with a passkey is using it. Nothing else is unlocked: every change, `sessions.end`, status
+screen and settings changes, and passkey or session management still need their
+own fresh passkey approval.
+
+On every read apid checks, in this order:
+
+1. The plugin's current grant, box policy and the root flag or sensitive-read
+   entry, exactly as for any other call. A refusal is HTTP 403 `forbidden` and
+   does not consume the proof.
+2. A fresh gate session proof. The gate mints one on each authenticated request
+   (`X-Boxmunge-Session-Proof`; Caddy strips any copy the browser sends). It is
+   HMAC-bound to the session, this plugin and a 60-second expiry, and is single
+   use. apid accepts it only while that session is live on the plugin's current
+   hostname: not signed out, not ended, not idle- or absolute-expired, and its
+   passkey still enrolled. A missing proof is HTTP 401 `approval_required`. A
+   stale, reused, other-plugin, other-host or ended-session proof is HTTP 401
+   `approval_invalid`.
+3. The grant again after the handler, so a narrowed grant withholds the result.
+
+Sign-out, ending the session (`sessions.end`, or `ui sessions` over SSH),
+removing its passkey, or removing the plugin ends the unlock at once. A grant,
+flag or sensitive-read change applies to the next read, because each read checks
+the live grant. apid audits each read twice, as `accepted` and then as the
+outcome. The record carries the action, its parameters and `_ui_session` (the
+session id hash); for a view the action is `security.summary` with `params.view`.
+A refused read (missing, stale or replayed proof, or a refused grant or flag) is
+audited as `refused` with its code and message, rate-limited per plugin like
+other refusals. A failed read records the error code; an unexpected error
+records only its exception type, never its text.
+
+The per-read passkey approval path still works. Request an approval for the
+exact action and parameters (for a view, `security.summary` with
+`{"view":"<view>"}`), then pass `approval: {approval_id}` (for actions) or the
+GET query field `approval_id` (for views). That read consumes the approval and
+is audited with `_passkey` instead of `_ui_session`.
 
 | Endpoint | Result |
 | --- | --- |
 | `POST /v1/session` with `{session_proof}` | The requesting plugin's current operator session: `id`, `host`, `created`, `last_used`, `expires` (Unix seconds). No extra permission; fresh single-use gate proof required. |
-| `GET /v1/security/sessions` | Active sessions and expiry, never cookies or exchange codes. |
-| `GET /v1/security/passkeys` | Credential identifiers, labels, creation and last-use times; no public/private key material. |
-| `GET /v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
-| `GET /v1/security/audit` | The apid action log, already redacted at write time. |
-| `GET /v1/security/shield` | `checked_at`, `bans` (active bans: `value` (the address or range), `scope`, `scenario`, `label`, `until`, `origin`, `country`, `network`) and `alerts_24h` (newest first: `at`, `value`, `scenario`, `label`, `country`, `network`), at most 500 each and `null` with a reason in `unavailable` when CrowdSec cannot be read. No pagination. |
+| `/v1/security/sessions` | Active sessions and expiry, never cookies or exchange codes. |
+| `/v1/security/passkeys` | Credential identifiers, labels, creation and last-use times; no public/private key material. |
+| `/v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
+| `/v1/security/audit` | The apid action log, already redacted at write time. |
+| `/v1/security/shield` | `checked_at`, `bans` (active bans: `value` (the address or range), `scope`, `scenario`, `label`, `until`, `origin`, `country`, `network`) and `alerts_24h` (newest first: `at`, `value`, `scenario`, `label`, `country`, `network`), at most 500 each and `null` with a reason in `unavailable` when CrowdSec cannot be read. No pagination. |
 
-For each `/v1/security/<view>` GET, request an approval through `POST
-/v1/approvals` with `action: "security.summary"`, `params: {"view":"sessions"}`
-(or `passkeys`, `signins`, `audit`, `shield`) and a fresh session proof. After gate
-passkey approval, pass its ID as the GET query field `approval_id`. Only log
-views also accept `cursor` and `limit`. Each GET consumes its approval,
-including each subsequent page.
+Read a view on the session with `POST /v1/security/<view>` and the body
+`{"session_proof":"…"}`, which must have no other field. Use `GET
+/v1/security/<view>?approval_id=…` with a passkey approval instead. Any other
+method is refused. Sensitive actions use `POST /v1/actions/<name>` with `params`
+and either `session_proof` or `approval`. When both are sent, the approval is
+used.
 
-For sensitive reads and security summary/supply-chain actions, approve the exact
-action and parameters, then invoke `POST /v1/actions/<name>` with `params` and
-`approval: {approval_id}`. These read ceremonies run inline; normal job approval
-deduplication is not permission to reuse a read approval. Custom browser
-adapters must carry `approval_id` on each security GET and forward approvals for
-sensitive action reads. The starter's `/api/security?project=…` route cannot
-carry a sensitive-read approval and is refused on installed apid. Its
-`/api/approval` route also refuses security/supply-chain read action names, so
-the starter cannot prepare these read approvals. A custom adapter must add
-bounded routes for this flow. Until then, read them over SSH: `boxmunge security PROJECT` for CVE findings, and the `supply-chain` views for supply-chain state, in the deploy shell or as root.
+The two log views accept `limit` (1–200, default 50) and opaque `cursor` as
+query fields. They scan at most that many log records per page and stop
+scanning after 512 KiB, so a filtered sign-in page can be empty. `next_cursor`
+is null at the current end. Reads start oldest-first when no cursor is supplied.
+Reading a fixed number of pages does not guarantee recent sign-ins on a busy
+log. `cursor` always marks the last complete line for later catch-up. A
+rotated/truncated log refuses its old cursor: restart without one. Incomplete
+appends are retried on the next request. A line over 256 KiB asks the operator
+to inspect it over SSH.
 
-The five security endpoints require the root security flag and a passkey per
-use. The two log views accept `limit` (1–200, default 50) and opaque `cursor`;
-they scan at most that many log records per page and stop scanning after 512
-KiB, so a filtered sign-in page can be empty. `next_cursor` is null at the
-current end; reads start oldest-first when no cursor is supplied. Reading a
-fixed number of pages does not guarantee recent sign-ins on a busy log. `cursor`
-always marks the last complete line for later catch-up. A rotated/truncated log
-refuses its old cursor: restart without one. Incomplete appends are retried on
-the next request. A line over 256 KiB asks the operator to inspect it over SSH.
-The preview adapters expose `/api/session` and
-`/api/security/{sessions,passkeys,signins,audit,shield}` at the plugin's own host.
+#### Browser adapter routes
+
+The starter adapter (`plugins/routes.py`, `plugins/dev_server.py`) exposes these
+same-origin GET routes. Each forwards the gate's proof from that request, so the
+page needs no proof handling:
+
+| Route | Calls | Query fields |
+| --- | --- | --- |
+| `/api/logs` | `project.logs` | `project` (required), `service` (manifest service name), `tail` (1–1000) |
+| `/api/security` | `security.project` | `project` (required) |
+| `/api/security/{sessions,passkeys,shield}` | that view | none, or `approval_id` |
+| `/api/security/{signins,audit}` | that view | `cursor` (≤512 bytes), `limit` (1–200), optional `approval_id` |
+
+Each field may appear at most once. Unknown fields, malformed values and
+duplicate proof headers are refused with HTTP 400 before apid is called. Status
+screen requests never reach these routes.
+
+To find out whether a view is available, read the action catalog
+(`/api/catalog`, which is `GET /v1/actions`). It lists `project.logs` and
+`security.project` only when root has enabled them for this plugin, and
+`project_tiers` names the projects where they are enabled. `security.summary`
+appears only while the security flag is on, and that also enables
+`/api/security/*`. The catalog `risk: "high"` on these reads describes the
+optional approval path. On the session they need no passkey. If a view is
+listed but its read is refused, the refusal says why:
+
+- 403 `forbidden`: root turned it off since the catalog was read. Re-read the
+  catalog.
+- 401 `approval_required` or `approval_invalid`: the sign-in session ended.
+  Reload so the gate signs the owner in again.
+
+Over SSH, `boxmunge security PROJECT` and the `supply-chain` views give the same
+data in the deploy shell or as root.
 
 Status screens use three inline, high-risk UI-role actions, each requiring a
 fresh, single-use passkey approval through the normal approval flow. They do
@@ -1315,6 +1406,29 @@ plugin loses that project permission.
   id for one status screen, or `"all"` for all on the caller's host. This leaves
   owner sessions and status screen support enabled.
 
+The starter browser adapter requests these approvals with `POST /api/approval`,
+`{"action":"walls.create|walls.extend|walls.end","params":{...},"return_to":"/…"}`
+(`return_to` is optional). It forwards to `POST /v1/approvals`; the gate shows
+apid's canonical plan and obtains the passkey approval. Approval state events
+and reconnect catch-up use the existing flow.
+
+After approval, the browser sends `{"params":{...},"approval_id":"<id>"}` to
+one of these fixed endpoints:
+
+| Browser POST | Upstream POST | Inline result in `data` |
+| --- | --- | --- |
+| `/api/status-screens/create` | `/v1/actions/walls.create` | `{id, url}` |
+| `/api/status-screens/extend` | `/v1/actions/walls.extend` | `{}` |
+| `/api/status-screens/end` | `/v1/actions/walls.end` | `{}` |
+
+The adapter validates the action's public fields and forwards
+`{"params":{...},"approval":{"approval_id":"<id>"}}` with the current
+gate session proof. It returns the upstream response envelope unchanged.
+End always invokes `walls.end`; `/api/session-end` remains for owner sessions.
+These inline results are never jobs. The starter's
+`bmExecuteStatusScreen(action, params, approvalId)` helper returns the `data`
+object unchanged; the status screen UI calls it after the gate approval.
+
 A UI-role dashboard lists its own status screens with `walls.list`, a low-risk
 read that needs a fresh login `session_proof` and no passkey. Like the actions
 above it does not need the root security flag; a plugin without the UI role is
@@ -1329,6 +1443,12 @@ successful listing is not audited; a refused or failed one is. It returns:
             "last_seen": 1765003200}],
  "support": "on"}
 ```
+
+The starter exposes this read as `POST /api/status-screens` with an empty
+JSON object. Its bounded adapter adds `params: {}` and the gate's fresh session
+proof, with no approval. The Status screens list refreshes when opened, after
+each create, extend or end, and on manual refresh. The separate “View sessions
+with passkey” control retains the general sessions security view.
 
 Only live screens bound to the caller's own registration host are listed,
 oldest first; other plugins' screens never appear. Ended, expired, idle and
@@ -1360,6 +1480,21 @@ header. The gate accepts exactly the four apid `wall.check` fields
 or missing or extra fields. Never infer the expiry from cookies. The starter
 serving step will use this expiry from seven days before it to render
 “This status screen stops on <date>. Extend it from the dashboard.”
+
+The starter's `/api/wall/layout` display document omits each panel's `source`,
+including project and app names. It retains display fields (id, type, title,
+position and rendering options); the server resolves sources from the bound
+layout. The screen adapts projected app rows directly, without source metadata.
+It validates grid and panel numbers before setting CSS and explains broken panels.
+HTTP 401, 403 and 410 stop polling. Unreadable responses show a plain message;
+transient failures back off, then stop after five failed polls with a reload prompt.
+
+Screen reads have their own two-request lane and four-request backlog, separate
+from owner reads. Successful wall-safe panel projections are coalesced and reused
+for ten seconds per layout, project, panel and layout revision. Raw reads and
+errors are never cached. Compiled custom themes are shared for sixty seconds,
+keyed by theme and upstream ETags. Built-in themes have no generated stylesheet;
+`/wall/theme/<builtin>.css` returns 404.
 
 apid cannot tell screen traffic apart from the plugin's other traffic: it sees the
 plugin's own identity and grant. So a plugin's status-screen safety depends on its
@@ -1427,7 +1562,9 @@ keys are set, then the entries of `alerts.channels`), and `broken`:
 ```
 
 `target` is the non-secret place the channel sends to (`scheme://host` of the server or webhook,
-the Telegram chat ID), or `null` for Pushover. `secrets` always has every secret field of
+the Telegram chat ID), or `null` for Pushover; it is for display. A change form fills in
+`server` (an ntfy channel's whole server URL, with its port and path) and `chat_id` (a
+Telegram channel's), each `null` for other types. `secrets` always has every secret field of
 every type (`user_key`, `app_token`, `topic`, `token`, `bot_token`, `webhook_url`,
 `hmac_secret`); each is `null` when the channel has none, or shows only its last four
 characters, as `"****abcd"` (`"**** (short; hidden)"` when short); `webhook_url` shows

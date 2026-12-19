@@ -19,7 +19,8 @@ const panel=(type,source={box:'health.get'})=>({id:'test',type,title:'<script>al
 const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
 (async()=>{
  assert.equal(BM.readRoutes['security.project'],undefined);
- assert.match(BM.resolve(panel('table',{box:'security.project',project:'shop'}),ctx).panel.accessRequired.command,/^security shop$/);
+ const sensitive=BM.resolve(panel('table',{box:'security.project',project:'shop'}),ctx).panel.accessRequired;
+ assert.match(sensitive.title,/Vulnerabilities for shop need a passkey/);assert.equal(sensitive.command,undefined);assert.doesNotMatch(sensitive.line,/SSH|security shop/);
  assert.throws(()=>BM.resolve(panel('table',{box:'no.such.read'}),ctx),/Unknown apid read/);
  for(const file of fs.readdirSync('plugins/dashboard-starter/layouts')) {
   const shipped=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/'+file));
@@ -41,14 +42,15 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  delete fresh.dataset.state;observers.forEach(observer=>observer.callback());assert.equal(status.hidden,true);assert.equal(timers.size,0);
  const original={...panel('action'),source:undefined,action:'project.pause',params:{project:'@scope',literal:'@scope'},ext:{marker:'@scope'},title:'@scope'};
  const resolved=BM.resolve(original,ctx).panel;assert.equal(resolved.params.project,'shop');assert.equal(resolved.params.literal,'@scope');assert.equal(resolved.ext.marker,'@scope');assert.equal(resolved.title,'@scope');assert.equal(original.params.project,'@scope');assert.equal(resolved.ext,original.ext);
- grid=new Element('section');await BM.renderLayout(record([original]),grid,ctx);assert.equal(grid.children[0].dataset.state,undefined);const button=grid.querySelector('button');assert.equal(button.dataset.risk,'session');assert.ok(button.dataset.protected!==undefined);assert.ok(grid.querySelector('.bm-btn__risk').dataset.protected!==undefined);assert.ok(grid.querySelector('pre').dataset.protected!==undefined);
+ grid=new Element('section');await BM.renderLayout(record([original]),grid,ctx);assert.equal(grid.children[0].dataset.state,undefined);const button=grid.querySelector('button');assert.equal(button.dataset.risk,'session');assert.ok(button.dataset.protected!==undefined);assert.equal(grid.querySelector('pre'),null,'action parameters stay in the layout, not on the page');assert.doesNotMatch(grid.textContent,/[{}"]/);
  // A previously saved platform panel keeps its shape and loads after migration.
  const saved=JSON.parse(JSON.stringify(original));
  for(const entry of [undefined,{name:'project.pause',project_tiers:{shop:'operate'}},{name:'project.pause',project_tiers:{other:'manage'},effective_tier:'manage'}]) {
   const limited={...ctx,catalog:{actions:entry?[entry]:[]}};
   assert.doesNotThrow(()=>BM.resolve(saved,limited));
   grid=new Element('section');await BM.renderLayout(record([saved]),grid,limited);
-  assert.equal(grid.children[0].dataset.state,'needs-access');assert.match(grid.textContent,/Needs manage on shop/);assert.match(grid.textContent,/plugins: \{allow: \{dashboard: manage\}\}/);
+  assert.equal(grid.children[0].dataset.state,'needs-access');assert.match(grid.textContent,/No change access to shop/);assert.match(grid.textContent,/Settings, under Access/);
+  assert.doesNotMatch(grid.textContent,/plugins:|manifest/,'the grant command lives only in Settings > Access > Fix');assert.equal(grid.querySelector('pre'),null);
   assert.equal(grid.querySelector('button'),null);assert.equal(calls,0);
  }
  grid=new Element('section');await BM.renderLayout(record([saved]),grid,ctx);
@@ -57,14 +59,14 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  grid=new Element('section');await BM.renderLayout(record([{...panel('table'),format:'bytes'}]),grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/does not support format/);
  const overview=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/overview.json'));let apps=[];context.appPanels=async name=>{apps.push(name);};grid=new Element('section');await BM.renderLayout({document:overview},grid,ctx);assert.equal(grid.children.length,overview.panels.length);assert.equal(grid.all().filter(node=>node.dataset.state==='broken').length,0);assert.deepEqual(apps,['shop']);assert.ok(grid.all().some(node=>node.textContent==='shop'&&node.dataset.protected!==undefined));
  grid=new Element('section');await BM.renderLayout({override:true,error:'Invalid override: fix overview.json'},grid,ctx);assert.equal(grid.children[0].dataset.state,'broken');assert.match(grid.textContent,/layout file is damaged.*Revert/);
- let release;context.fetch=()=>new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true,data:{health:'new result'}}), text: async () => JSON.stringify(({ok:true,data:{health:'new result'}}))});});
- grid=new Element('section');const previous=new Element('p');previous.textContent='previous complete panel';grid.append(previous);const pending=BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,ctx);assert.equal(grid.children[0].dataset.state,'loading');assert.equal(grid.inert,false);release();await pending;assert.equal(grid.inert,false);assert.match(grid.textContent,/new result/);assert.equal(grid.textContent.includes('previous complete panel'),false);
+ let release;context.fetch=()=>new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true,data:{health:{status:'new_result'}}}), text: async () => JSON.stringify(({ok:true,data:{health:{status:'new_result'}}}))});});
+ grid=new Element('section');const previous=new Element('p');previous.textContent='previous complete panel';grid.append(previous);const pending=BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,ctx);assert.equal(grid.children[0].dataset.state,'loading');assert.equal(grid.inert,false);release();await pending;assert.equal(grid.inert,false);assert.match(grid.textContent,/New result/);assert.equal(grid.textContent.includes('previous complete panel'),false);
  let current=true;grid=new Element('section');grid.append(previous);const stale=BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,{...ctx,current:()=>current});current=false;release();await stale;assert.equal(grid.children[0].dataset.state,'loading');
  const positions=[[3,2],[4,0],[0,0],[4,0]];
  const specs=positions.map(([x,y],i)=>({...panel('action'),id:'order'+i,title:'Action '+i,source:undefined,action:'project.pause',params:{project:'shop'},at:{x,y,w:1,h:1}}));
  const unchanged=JSON.stringify(specs);grid=new Element('section');await BM.renderLayout(record(specs),grid,ctx);
  assert.deepEqual(grid.children.map(item=>item.querySelector('h3').textContent),['Action 2','Action 1','Action 3','Action 0']);
- assert.deepEqual(grid.all().filter(item=>item.tagName==='BUTTON').map(item=>item.textContent),[2,1,3,0].map(i=>'Action '+i+'session'));
+ assert.deepEqual(grid.all().filter(item=>item.tagName==='BUTTON').map(item=>item.textContent),[2,1,3,0].map(i=>'Action '+i));
  assert.equal(JSON.stringify(specs),unchanged);assert.equal(grid.children[0].style.gridColumn,'1 / span 1');
  const css=fs.readFileSync('plugins/dashboard-starter/style.css','utf8');assert.match(css,/@container bm \(max-width: 720px\)/);assert.match(css,/grid-row:auto!important/);
  // A failed read is a retryable error, not a broken layout; the retry re-renders.
@@ -72,7 +74,7 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  grid=new Element('section');await BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,{...ctx,retry:()=>retried++});
  assert.equal(grid.children[0].dataset.state,'error');assert.match(grid.textContent,/apid is restarting/);
  grid.querySelector('button').listeners.get('click')();assert.equal(retried,1);
- assert.match(grid.children[0].querySelector('.bm-panel__src').textContent,/project.get · shop/);
+ assert.equal(grid.children[0].querySelector('.bm-panel__src').textContent,'Project, shop','source labels are words, not API names');
  // The gate answers an expired session with plain text: expiry is announced, never a parse error.
  context.fetch=async()=>({ok:false,status:401,text:async()=>'Signed out. Open the dashboard to sign in again.'});
  grid=new Element('section');await BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,ctx);
@@ -81,5 +83,24 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  context.fetch=async()=>({ok:false,status:500,text:async()=>'upstream exploded'});
  grid=new Element('section');await BM.renderLayout(record([panel('table',{box:'project.get',project:'shop'})]),grid,ctx);
  assert.match(grid.textContent,/HTTP 500: upstream exploded/);assert.deepEqual(events,['boxmunge-session-expired']);
- console.log('Starter layout renderer: 14 behavioral groups passed');
+ // No panel prints JSON, raw enums or check ids: nested values become words, enums pass the word map.
+ const opts={node:BM.node,protectedText:BM.protectedText,catalog:{actions:[]},openJob(){},openProject(){},openIssue(){}};
+ const out=(type,data,extra={},more={})=>{const body=new Element('div');BM.types.get(type).render(body,data,{...panel(type),...extra},{...opts,...more});return body;};
+ const nested=out('table',[{name:'a',config:{port:8080,tls:true,hosts:['x','y']},tags:['p','q','r'],state:'failing',when:null}]);
+ assert.doesNotMatch(nested.textContent,/[{}[\]"]/);assert.match(nested.textContent,/Port: 8080, Tls: Yes, Hosts: 2 items/);assert.match(nested.textContent,/3 items/);assert.match(nested.textContent,/Not responding/);
+ assert.equal(nested.all().filter(n=>n.tagName==='PRE'||n.tagName==='DETAILS').length,0);
+ const proj=out('table',{project:'shop',lifecycle:'deployed',health:{status:'failing',failure_reason:'Port 80 refused'},deploy:{current_ref:'v1.2',deployed_at:'2026-01-01T00:00:00Z'},staging:{active:false},quarantine:null},{source:{box:'project.get',project:'shop'}});
+ assert.doesNotMatch(proj.textContent,/[{}"]|lifecycle|Lifecycle/);assert.match(proj.textContent,/Not responding/);assert.match(proj.textContent,/Port 80 refused/);assert.equal(proj.all().filter(n=>n.tagName==='PRE').length,0);
+ const feed=out('feed',null,{},{events:[{project:'shop',stream_event:'app.shop.changed',payload:{orders:3,nested:{a:1}}},{project:'shop',payload:{message:'Order 7 paid'}}]});
+ assert.doesNotMatch(feed.textContent,/[{}"]|app\.shop/);assert.match(feed.textContent,/Changed/);assert.match(feed.textContent,/Order 7 paid/);assert.equal(feed.all().filter(n=>n.tagName==='PRE'||n.tagName==='DETAILS').length,0);
+ const jobs=out('timeline',{jobs:[{id:'j1',project:'wiki',action:'project.backup',state:'failed',error:{code:'pg_refused',detail:{x:1}}},{id:'j2',project:'shop',action:'project.deploy',state:'succeeded',error:{message:'ok'}}]});
+ assert.doesNotMatch(jobs.textContent,/[{}"]|project\.backup|succeeded|j1/);assert.match(jobs.textContent,/Back up wiki/);assert.match(jobs.textContent,/Pg refused/);assert.match(jobs.textContent,/Done/);
+ const checks=out('health-strip',{checks:[{name:'age-key',status:'warn',detail:'Key file is readable by others'},{name:'config-drift',status:'ok'}]});
+ assert.doesNotMatch(checks.textContent,/age-key|config-drift|\bwarn\b/);assert.match(checks.textContent,/Backup key/);assert.match(checks.textContent,/Warning/);assert.match(checks.textContent,/Config matches/);
+ assert.equal(checks.all().filter(n=>n.className?.includes('bm-mono')).length,0,'status words are not monospace');
+ const tiles=out('status-grid',{projects:[{project:'shop',status:'pre_registered',supply_chain:{untrusted:2}},{project:'billing',status:'quarantined',quarantine:{cve_id:'CVE-1',explanation:'A flaw.'}}]});
+ assert.doesNotMatch(tiles.textContent,/pre_registered|quarantined|untrusted|CVE/);assert.match(tiles.textContent,/Not deployed yet/);assert.match(tiles.textContent,/2 unverified/);assert.match(tiles.textContent,/Offline/);
+ for(const file of fs.readdirSync('plugins/dashboard-starter/panels'))assert.doesNotMatch(fs.readFileSync('plugins/dashboard-starter/panels/'+file,'utf8'),/JSON\.stringify\([^)]*null, ?2|"pre"|text-overflow|over SSH|boxmunge (job|backup|doctor)/,file);
+ const ops=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/project-ops.json'));assert.equal(ops.panels.some(p=>p.type==='feed'),false,'the live events feed is gone from project operations');
+ console.log('Starter layout renderer: 15 behavioral groups passed, panels print no JSON');
 })().catch(error=>{console.error(error);process.exitCode=1;});

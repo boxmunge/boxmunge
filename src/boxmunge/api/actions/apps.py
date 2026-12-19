@@ -1,19 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 """Named app data and actions. HTTP destinations always come from the manifest."""
 from boxmunge.admin_manifest import contract
+from boxmunge.api import live_state
 from boxmunge.api.actions._common import PROJECT_PARAM
+from boxmunge.api.live_state import app_cache
 from boxmunge.api.principal import PrincipalKind, Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
 from boxmunge.api.schema import STRING, arr, enum, obj
+from boxmunge.api.timefmt import TIMESTAMP
 from boxmunge.app_bridge import endpoint, resolve
 
 NAME = {"type": "string", "pattern": "[a-z][a-z0-9_]{0,62}"}
 CURSOR = {"type": "string", "maxLength": 512}
 PARAMS = obj({"project": PROJECT_PARAM, "name": NAME, "cursor": CURSOR, "arguments": {**STRING, "maxLength": 16384}}, optional=("cursor", "arguments"))
 RESULT = obj({"json": STRING})
-DATA_RESULT = obj({"json": STRING, "next_cursor": CURSOR}, optional=("next_cursor",))
+# fetched_at and stale appear only on a serving apid, which caches app data
+# (live_state.app_cache): stale is null when fresh, else why it is old.
+DATA_RESULT = obj({"json": STRING, "next_cursor": CURSOR, "fetched_at": TIMESTAMP,
+                   "stale": {"type": ["string", "null"], "maxLength": 512}},
+                  optional=("next_cursor", "fetched_at", "stale"))
 
 
 def _relay(ctx):
@@ -22,12 +29,22 @@ def _relay(ctx):
     return ctx.app_relay
 
 
+def _cached(ctx):
+    return live_state.get(ctx.paths) is not None
+
+
 def _catalog(params, ctx):
-    return _relay(ctx).catalog(params["project"])
+    relay = _relay(ctx)
+    if _cached(ctx):
+        return app_cache.for_relay(relay).catalog(relay, params["project"], ctx.paths)
+    return relay.catalog(params["project"])
 
 
 def _data(params, ctx):
-    return _relay(ctx).data(params, ctx.principal)
+    relay = _relay(ctx)
+    if _cached(ctx):
+        return app_cache.for_relay(relay).data(relay, params, ctx.principal, ctx.paths)
+    return relay.data(params, ctx.principal)
 
 
 def _action(params, ctx):

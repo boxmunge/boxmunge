@@ -82,7 +82,7 @@ def _plan(plugins, projects):
         if plugin.security_view:
             if default == 'operate' and not exceptions:
                 security.add(name)
-                lines.append(f'{name}: migrated security flag; every use needs a passkey.')
+                lines.append(f'{name}: migrated security flag; its views read on the passkey sign-in session, ending a session needs a passkey.')
             else:
                 lines.append(f'WARNING: security_view for {name} not migrated: it only allowed viewing; '
                              'the new flag also allows ending sessions; '

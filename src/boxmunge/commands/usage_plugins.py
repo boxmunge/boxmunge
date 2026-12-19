@@ -67,8 +67,11 @@ runs project platform actions with their session/passkey checks. Root project
 observe only and covers later-installed plugins. Sensitive reads need a named
 project, never "*". All access changes ask for terminal confirmation.
 plugin access security controls one per-plugin root flag for all /v1/security/*
-views, supply_chain.summary and supply_chain.project, and ending other sessions.
-Every use needs a passkey. Use plugin access show to inspect entries and origins.
+views (sessions and passkeys included), security.summary, supply_chain.summary
+and supply_chain.project, and ending other sessions. A plugin granted sensitive
+or security reads can read them whenever a browser signed in to it with a passkey
+is using it; ending a session needs a fresh passkey every time. Use plugin access
+show to inspect entries and origins.
 plugin wall NAME off ends status screens and records a root denial in ui-state.
 ui teardown deletes ui-state, including that denial; configure support again afterwards.
 Removal keeps /data unless --purge, and keeps project files/backups for inspection; heal restores host

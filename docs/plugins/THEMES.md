@@ -32,7 +32,7 @@ Each built-in theme has a dark and a light variant. The theme ids are the values
 | `graphite` (default) | Cool grey glass on a near-black ground, with a pale ice accent and soft light in two corners. Glows are used only for live and needs-attention states. Light variant: frosted white panels on cool grey, deep blue accent. |
 | `fathom` | Deep teal ground with an aurora-green accent. Same glass, layout, density and motion as Graphite, but colder and more saturated. Light variant: pale sea-glass panels on a mint-grey ground, dark green accent. |
 | `sodium` | Warm charcoal with an amber accent, brown-black gradients, cream text and a lemon warning colour that stays distinct from the accent. Light variant: warm paper tones, burnt-orange accent. |
-| `phosphor` | A green-screen terminal on the same markup: one monospace family, square corners, no glass, tighter spacing (density 0.8). Under reduced motion, only the animation (flicker) stops; the scanline overlay and text glow stay. Light variant: green-bar line-printer paper. |
+| `phosphor` | A green-screen terminal on the same markup: one monospace family, square corners, no glass, tighter spacing (density 0.9). Under reduced motion, only the animation (flicker) stops; the scanline overlay and text glow stay. Light variant: green-bar line-printer paper. |
 
 Modes, set with `data-mode`:
 
@@ -118,11 +118,11 @@ Case transforms only restyle text. The underlying characters are unchanged, whic
 
 | Token | Controls | Type |
 |---|---|---|
-| `--bm-density` | Multiplier for the spacing scale below. 1 is the default; phosphor uses 0.8. | number |
-| `--bm-ctl-h` | Minimum height of buttons and inputs. | length (px) |
-| `--bm-r-sm` | Small corner radius. | length (px) |
-| `--bm-r-md` | Medium corner radius. | length (px) |
-| `--bm-r-lg` | Large corner radius (panels, dialogs). | length (px) |
+| `--bm-density` | Multiplier for the spacing scale below. 1 is the default; phosphor uses 0.9. | number |
+| `--bm-ctl-h` | Minimum height of buttons and inputs. The built-ins use 30px; the starter raises it to 40px under 640px of width for touch. | length (px) |
+| `--bm-r-sm` | Small corner radius. Graphite, Fathom and Sodium use 3px; Phosphor 0. | length (px) |
+| `--bm-r-md` | Medium corner radius. 5px in the three rounded built-ins. | length (px) |
+| `--bm-r-lg` | Large corner radius (panels, dialogs). 8px in the three rounded built-ins. | length (px) |
 | `--bm-r-pill` | Pill radius for badges and switches. `0px` for square. | length (px) |
 | `--bm-bw` | Standard border width. | length (px) |
 
@@ -131,12 +131,12 @@ Derived spacing. Do not set these; they follow from `--bm-density`.
 | Token | Value |
 |---|---|
 | `--bm-s1` | `calc(4px * var(--bm-density))` |
-| `--bm-s2` | `calc(8px * var(--bm-density))` |
-| `--bm-s3` | `calc(12px * var(--bm-density))` |
-| `--bm-s4` | `calc(16px * var(--bm-density))` |
-| `--bm-s5` | `calc(20px * var(--bm-density))` |
-| `--bm-s6` | `calc(28px * var(--bm-density))` |
-| `--bm-s7` | `calc(40px * var(--bm-density))` |
+| `--bm-s2` | `calc(6px * var(--bm-density))` |
+| `--bm-s3` | `calc(10px * var(--bm-density))` |
+| `--bm-s4` | `calc(14px * var(--bm-density))` |
+| `--bm-s5` | `calc(18px * var(--bm-density))` |
+| `--bm-s6` | `calc(24px * var(--bm-density))` |
+| `--bm-s7` | `calc(32px * var(--bm-density))` |
 
 ### 3.5 Effects
 
@@ -172,6 +172,8 @@ Dashboard markup lives inside one root element:
   <div class="bm-app"> ... </div>
 </div>
 ```
+
+The starter's owner screens (Box, Project, Settings and the sheets) are styled by its own `app.css` and related files, using only these tokens; they use none of the `.bm-*` classes below. Those classes, and any extra theme CSS written for them, apply to the layout panels shown in Customise and on status screens. Tokens reach every screen.
 
 The dashboard's `.bm-app` establishes a container named `bm` (`container: bm / inline-size`), and narrow-width rules respond to that container's width, not the viewport. The reference breakpoint is 720px of container width; its exact final value may change. The shipped gate uses a `.bm` root with `.bm-gate` and `.bm-panel`, but does not establish a named container. Full gate adoption of the theme markup contract is planned for a later 0.13.x (section 5).
 
@@ -277,7 +279,10 @@ They use the envelope of all eight built-in variants plus a 25% margin: for
 numeric components, `M = 0.25 * max(abs(min), abs(max), 0.01)`, then
 `[min - M, max + M]`, clamped to physical ranges. Compound lengths use maximum
 absolute magnitude plus 25%. Tokens with no built-in sample have fixed grammar
-caps. Use the limits file for the actual bounds; not every token can use the
+caps. Bounds listed under `held` never narrow when the built-ins tighten: 0.13.5
+made the built-in radii, control height, display sizes and density smaller, and
+those bounds stay at their 0.13.4 values so a custom theme that was valid stays
+valid. Use the limits file for the actual bounds; not every token can use the
 entire physical range.
 
 Value grammar by type:
@@ -508,7 +513,7 @@ and include their licence text. Generated `fonts.css` sets `font-display: swap`.
 
 Installing an existing ID atomically replaces that package. The command prints
 `Installed theme <id> <version>.` after success. Select the installed theme in
-the starter's Appearance picker and use **Save box appearance**. It uses the
+the starter's **Settings > Appearance** theme swatches. The choice is saved when you close Settings. It uses the
 existing UI-role, live-session `appearance.set`, without a passkey approval.
 
 List prints one row per installed custom theme (built-ins are not CLI rows):
@@ -565,20 +570,16 @@ enrolment and approval remain available. On a transient upstream failure, it
 keeps the last successful theme and assets for the same selection; with no good
 copy it uses the default and logs the failure.
 
-The starter shows a persistent banner outside the dismissible welcome panel:
+The starter shows a warning toast and displays graphite:
 
 ```text
-Theme '<id>' couldn't be loaded; showing the default. Run `sudo boxmunge-server ui theme list` for the reason.
+The <name> theme could not load. Showing Graphite.
 ```
 
 Missing/broken selections and failed or timed-out stylesheet loads raise that
-banner. Font and texture load failures alone do not: the browser uses the next
+toast. Font and texture load failures alone do not: the browser uses the next
 font in the stack or leaves the texture absent. If the catalog request fails,
-the built-in picker remains available and a persistent banner says:
-
-```text
-Couldn't load the theme list; showing built-in themes only. Run `sudo boxmunge-server health` for the reason.
-```
+the picker lists the four built-in themes.
 
 ## 10. Checklist
 
@@ -612,9 +613,9 @@ Before installing a theme:
 
 ## 12. Appearance and layouts in 0.13.1
 
-The starter reads `GET /api/appearance`, its same-origin adapter for `GET /v1/appearance`. It saves `{theme, mode}` with `POST /api/appearance`, which invokes `appearance.set` using the existing gate session proof. Only a UI-role plugin can write; no passkey approval is requested. Reads need observe access and no all-project grant. The theme dropdown comes from `/api/themes`, including valid installed packages and disabled broken entries. Generated `themes.json` supplies built-ins when the catalog request fails, with the persistent banner described above. A selection previews immediately; Save box appearance persists it for the gate and plugins. A browser may choose light or dark independently and disable glass. Those two overrides stay in browser storage. Auto mode follows `prefers-color-scheme`; glass honours `prefers-reduced-transparency`.
+The starter reads `GET /api/appearance`, its same-origin adapter for `GET /v1/appearance`. It saves `{theme, mode}` with `POST /api/appearance`, which invokes `appearance.set` using the existing gate session proof. Only a UI-role plugin can write; no passkey approval is requested. Reads need observe access and no all-project grant. The theme swatches come from `/api/themes`, including valid installed packages and disabled broken entries. The four built-ins are listed when the catalog request fails. A selection previews immediately; closing Settings saves it for the gate and plugins. A browser may choose light or dark independently and disable glass. Those two overrides stay in browser storage. Auto mode follows `prefers-color-scheme`; glass honours `prefers-reduced-transparency`.
 
-The fixed `.bm-app` contains `.bm-top`, a welcome/appearance panel, a layout heading and `.bm-grid`, followed by `.bm-statusline`. The grid is rendered from `layouts/overview.json` or `layouts/project-ops.json`, never from layout HTML. The project layout uses `scope: project` and `@scope`; its picker lists only projects returned by the grant-scoped API and present in its action catalog.
+The owner screens are designed pages. Layouts (`layouts/overview.json`, `layouts/project-ops.json` and local overrides) are rendered into a `.bm-grid` by Customise and by status screens, never from layout HTML. The project layout uses `scope: project` and `@scope`; its picker lists only projects returned by the grant-scoped API and present in its action catalog.
 
 `layout.schema.json` publishes `boxmunge.layout/1`. A file has `format`, `id`, `title`, `grid` (`columns` 1–12, `density` compact or regular), optional project `scope`, and `panels`. Each panel has `id`, `type`, `title`, bounded `at` (`x`, `y`, `w`, `h`), and a source or action. Source forms are `{box: "project.get", project: "@scope"}` and `{app: "shop", data: "summary"}`. Actions are a published platform action name plus `params`, or `{app: "shop", name: "reset"}` plus app arguments in `params`. A heading also has a source binding; its renderer displays only the plain title. Optional `show`, `format`, `live` and object `ext` fields are supported. `ext` is preserved as parsed JSON, including field order; loading never rewrites files. Saving uses the editor ownership rules in the [dashboard guide](CUSTOM_DASHBOARDS.md#design-mode-and-layout-editing). No URLs, CSS, scripts or markup belong in a layout, including its metadata.
 
@@ -637,7 +638,7 @@ are refused, case-insensitively.
 Installed layouts load from `/data/layouts`; the local preview instead uses
 `plugins/dashboard-starter/.local-layouts`.
 
-`/data/layouts/<id>.json` overrides the read-only shipped file with the same id; the UI marks it **Differs from repo**. Invalid overrides remain visible with an error and do not silently fall back to the shipped file. Design mode offers Save, Duplicate, Download and Revert. For local-only layouts, Delete permanently removes the file after confirmation. See the [editor routes and conflicts](CUSTOM_DASHBOARDS.md#editor-routes-and-conflicts).
+`/data/layouts/<id>.json` overrides the read-only shipped file with the same id; Invalid overrides remain visible with an error and do not silently fall back to the shipped file. Customise offers Save, Duplicate, Download and Revert. For local-only layouts, Delete permanently removes the file after confirmation. See the [editor routes and conflicts](CUSTOM_DASHBOARDS.md#editor-routes-and-conflicts).
 
 Each `panels/*.js` module declares its `name`, `optionsSchema`, accepted `sources` (`box`, `app`, `action`) and fixed renderer. This supplies the designer tray's metadata. Unknown modules, unknown apid reads and out-of-grant sources/actions produce a visible `data-state="broken"` panel with a remedy. Titles use `textContent`, including on that error path. App data is read through apid's declared app endpoints; app actions use their catalog risk and existing session/passkey path. Layouts never choose an HTTP URL or their own risk level.
 The starter's supported box reads are `status.get`, `health.get`, `jobs.list`,

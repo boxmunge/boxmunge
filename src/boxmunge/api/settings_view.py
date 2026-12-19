@@ -18,8 +18,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from boxmunge.alert_channels import ALL_TYPES, NAME_PATTERN, Channel, channels
-from boxmunge.alert_channels.urls import host_label
+from boxmunge.alert_channels import ALL_TYPES, CHAT_ID_PATTERN, NAME_PATTERN, Channel, channels
+from boxmunge.alert_channels.urls import MAX_URL, host_label
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import BOOLEAN, obj
 from boxmunge.api.timefmt import NULLABLE_TIMESTAMP, TIMESTAMP, format_utc
@@ -56,6 +56,10 @@ CHANNEL = obj({
     "name": {"type": "string", "pattern": NAME_PATTERN},
     "type": {"type": "string", "enum": list(ALL_TYPES)},
     "target": TEXT, "allow_private": BOOLEAN, "last": LAST,
+    # The non-secret fields a change form fills in, whole: ntfy's server URL
+    # (its port and path too) and Telegram's chat ID; null for other types.
+    "server": {"type": ["string", "null"], "maxLength": MAX_URL},
+    "chat_id": {"type": ["string", "null"], "pattern": CHAT_ID_PATTERN},
     "last_problem": {"type": ["string", "null"], "maxLength": 1000},
     "secrets": obj({k: URL_MASKED if k in URL_SECRETS else MASKED for k in SECRET_NAMES}),
 })
@@ -153,6 +157,8 @@ def channel_view(paths, channel: Channel) -> dict[str, Any]:
     last, problem = _last(paths, channel.name)
     return {"name": channel.name, "type": channel.type, "target": _target(channel),
             "allow_private": channel.fields.get("allow_private") is True,
+            "server": str(channel.fields["server"]) if channel.type == "ntfy" else None,
+            "chat_id": str(channel.fields["chat_id"]) if channel.type == "telegram" else None,
             "last": last, "last_problem": problem,
             "secrets": {k: masked(k, channel.fields.get(k)) for k in SECRET_NAMES}}
 

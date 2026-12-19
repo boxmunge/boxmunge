@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Single-use passkey approvals for the root-enabled security views."""
+"""Admission for the root-enabled security views and other inline ceremonies.
+
+Sensitive reads (SECURITY_READS) are admitted either on the plugin's passkey
+sign-in session (session_read) or on a single-use passkey approval. Every
+change, sessions.end included, still needs its own passkey approval."""
 import hashlib
 
 from boxmunge.api.admission import canonical
@@ -16,7 +20,7 @@ SETTINGS_OPERATIONS = frozenset({'settings.set_offsite', 'settings.clear_offsite
                                  'settings.set_alerts', 'settings.clear_alerts',
                                  'settings.set_alert_channel', 'settings.clear_alert_channel'})
 SECURITY_READS = (SECURITY_OPERATIONS - {'sessions.end'}) | SENSITIVE_READS
-# Single-use passkey approvals consumed inline.
+# Single-use passkey approvals consumed inline (optional for SECURITY_READS).
 SINGLE_USE = SECURITY_READS | WALL_OPERATIONS | SETTINGS_OPERATIONS
 # Plugin calls that run inline on a fresh login-session proof, with no plan and no passkey.
 SESSION_CALLS = frozenset({'project.health', 'walls.list', 'settings.get', 'settings.test_alerts',
@@ -53,6 +57,26 @@ def consume(auth, principal, name, params, approval):
             auth.ceremonies._write(records)
         return record
     except (ValueError, VerificationError) as exc:
+        raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
+
+
+def session_read(sessions, name, principal, grant, proof):
+    """Admit one SECURITY_READS call on the plugin's passkey sign-in session.
+
+    Every browser session is created only by a passkey sign-in at the gate. The
+    proof is gate-minted, HMAC-bound to that session, this plugin and a 60-second
+    expiry, single use, and valid only while the session is live (not signed
+    out, ended, idle- or absolute-expired, passkey still enrolled) on the
+    plugin's current host. The caller has already enforced the grant and flags.
+    Returns the session id digest for the audit record."""
+    if name not in SECURITY_READS:
+        raise ValueError(f'{name} is not a sensitive read; it cannot use the sign-in session.')
+    if proof is None:
+        raise ActionError(ErrorCode.APPROVAL_REQUIRED,
+                          name + ' reads on your passkey sign-in session. Open the dashboard through its gate and sign in.')
+    try:
+        return sessions.consume(proof, principal.name, host=grant.host)['session']
+    except VerificationError as exc:
         raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
 
 

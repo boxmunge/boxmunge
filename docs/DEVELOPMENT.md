@@ -396,7 +396,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `ui_sites.py` | `_read` | the UI's Caddy site file, put back if Caddy rejects the new one (root's, not deploy-writable; read the same way all the same) | `caddy/ui-sites/` |
 | `ui_sites.py` | `_read_with_stat` | a UI site file an earlier build left with the project sites, its content and owner, to put back if Caddy rejects the move (a link or FIFO is refused) | `caddy/sites/` |
 | `ui_sites.py` | `_ensure_import` | the Caddyfile, for its UI sites' import line (root's, not deploy-writable) | `caddy/` |
-| `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
+| `api/plugin_grants.py` | `_read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
 | `plugin_grant_migration.py` | `_source` | bounded no-follow descriptor under checked root config; registrations validated on the same descriptor before hashing | `config/plugins.yml` |
 | `plugin_policy.py` | `_read_document` | bounded root-owned 0644 policy and box consent, checked through no-follow descriptors | `config/plugin-policy.yml`, `config/plugin-access.yml` |
 | `plugin_consent_snapshot.py` | `_read` | bounded regular-file descriptors beneath checked no-follow directories; snapshot reads also require root ownership and mode 0644 | active deploy records, active release manifests, `config/plugin-consent/<project>.json` |
@@ -1149,3 +1149,13 @@ source transfer include the module and the same-origin pairing script.
 `/__boxmunge/wall/footer` renders the shared owner-sign-in link; the starter
 footer must include it (or use `WALL_LEAVE_PATH` from the table). After an
 ended response, stop polling so the screen does not keep requesting sign-in.
+
+The starter separates screen reads from the owner's read backlog: `Budget` has
+an independent two-request `wall` lane with four running/waiting requests. Its
+per-server caches coalesce successful wall-safe projections for ten seconds,
+keyed by layout/project/panel and layout revision; source validation and local
+layout loading happen before cache lookup. Neither raw reads nor errors enter
+the cache. Custom-theme compilation is shared for sixty seconds by theme and
+upstream ETags; active appearance uses the ten-second projected cache. Both
+starter images ship `wall_cache.py`. `/api/wall/layout` omits panel `source`;
+rendering uses the projected result shape rather than project/app names.

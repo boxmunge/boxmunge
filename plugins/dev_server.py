@@ -21,58 +21,49 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode, parse_qs, urlsplit
-
 if __package__:
+    from plugins.server_assets import ASSETS
+    from plugins.wall_cache import Cache
+    from plugins.wall_guard import ScreenRoutes, screen_request
     from plugins.http_refusal import drain_request
-    from plugins.routes import POST_ROUTES, post_route, query, parse, route_api
+    from plugins.routes import (POST_ROUTES, SECURITY_VIEWS, SESSION_READS, SLOW_CONTROLS, post_route, query, parse, route_api,
+                                security_view_route)
     from plugins.layout_store import layout_route
     from plugins.theme_relay import theme_route
 else:
+    from server_assets import ASSETS
+    from wall_cache import Cache
+    from wall_guard import ScreenRoutes, screen_request
     from http_refusal import drain_request
-    from routes import POST_ROUTES, post_route, query, parse, route_api
+    from routes import (POST_ROUTES, SECURITY_VIEWS, SESSION_READS, SLOW_CONTROLS, post_route, query, parse, route_api,
+                        security_view_route)
     from layout_store import layout_route
     from theme_relay import theme_route
 
-ASSETS = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/editor-strings.js": ("editor-strings.js", "text/javascript; charset=utf-8"),
-    "/editor-grid.js": ("editor-grid.js", "text/javascript; charset=utf-8"),
-    "/editor-form.js": ("editor-form.js", "text/javascript; charset=utf-8"),
-    "/editor.js": ("editor.js", "text/javascript; charset=utf-8"),
-    "/editor.css": ("editor.css", "text/css; charset=utf-8"),
-    "/session.js": ("session.js", "text/javascript; charset=utf-8"),
-    "/ux.js": ("ux.js", "text/javascript; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
-    "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
-    "/starter.css": ("starter.css", "text/css; charset=utf-8"),
-    "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
-    "/fonts.css": ("fonts.css", "text/css; charset=utf-8"),
-    "/themes.json": ("themes.json", "application/json"),
-    "/layout.schema.json": ("layout.schema.json", "application/json"),
-    "/layout.js": ("layout.js", "text/javascript; charset=utf-8"),
-    "/panels/chart.js": ("panels/chart.js", "text/javascript; charset=utf-8"),
-    "/panels/sparkline.js": ("panels/sparkline.js", "text/javascript; charset=utf-8"),
-    "/appearance-strings.js": ("appearance-strings.js", "text/javascript; charset=utf-8"),
-    "/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
-}
 MAX_RESPONSE = 8 * 1024 * 1024
 STREAM_IDLE_TIMEOUT = 310
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 # The host service admits HOST_REQUESTS ordinary requests per plugin at once
 # (app_worker.PEER_CONNECTIONS); an event stream uses one until it is
-# authorized. Panel reads and stream opens share READ_LANE of them, so the rest
-# stay free for approvals and actions however many panels a dashboard renders.
+# authorized. Lanes sum to HOST_REQUESTS: owner reads and stream opens share
+# READ_LANE, controls have CONTROL_LANE, and screens have their own WALL_LANE
+# and backlog, so they never queue behind owner reads.
+# Slow controls (SLOW_CONTROLS: a storage probe of up to ~10 s, a test alert)
+# run one at a time on a read slot, never on the control lane: an approval
+# never waits behind one. Status, health and jobs reads answer from apid's
+# live state in milliseconds, so the other read slot keeps up meanwhile.
+# Session startup is a quick read and uses the read lane too.
 HOST_REQUESTS = 4
 READ_LANE = 2
-CONTROL_LANE = HOST_REQUESTS - READ_LANE
+WALL_LANE = 1
+CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE
+WALL_BACKLOG = 4
 READ_BACKLOG = 6  # reads running or waiting for the read lane
 MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
 LANE_WAIT = 15.0
 # Browser connections: queued reads and open streams cannot take the last six.
-ACCEPT_SLOTS = READ_BACKLOG + MAX_STREAMS + 6
+ACCEPT_SLOTS = READ_BACKLOG + WALL_BACKLOG + MAX_STREAMS + 6
 ACCEPT_WAIT = 2.0
 
 
@@ -90,15 +81,34 @@ class Budget:
 
     def __init__(self) -> None:
         self.lanes = {"read": threading.BoundedSemaphore(READ_LANE),
-                      "control": threading.BoundedSemaphore(CONTROL_LANE)}
+                      "control": threading.BoundedSemaphore(CONTROL_LANE),
+                      "wall": threading.BoundedSemaphore(WALL_LANE)}
         self.backlog = threading.BoundedSemaphore(READ_BACKLOG)
+        self.wall_backlog = threading.BoundedSemaphore(WALL_BACKLOG)
+        self.wall_cache, self.theme_cache = Cache(followers=WALL_BACKLOG), Cache(ttl=60, limit=16)
+        self.theme_compiled = Cache(ttl=60, limit=16)
         self.streams = threading.BoundedSemaphore(MAX_STREAMS)
+        self.probe = threading.BoundedSemaphore(1)
 
     @contextmanager
     def lane(self, name: str):
-        if name == "read" and not self.backlog.acquire(blocking=False):
-            raise Busy(f"The dashboard already has {READ_BACKLOG} reads waiting for apid; "
-                       "it reads again on its next update. Close extra dashboard tabs if this persists.")
+        if name == "probe":
+            if not self.probe.acquire(blocking=False):
+                raise Busy("A storage or alert check is already running; try again when it finishes.")
+            try:
+                with self.lane("read"):
+                    yield
+            finally:
+                self.probe.release()
+            return
+        backlog = self.backlog if name == "read" else self.wall_backlog if name == "wall" else None
+        if backlog is not None and not backlog.acquire(blocking=False):
+            limit = READ_BACKLOG if name == "read" else WALL_BACKLOG
+            subject = "The dashboard" if name == "read" else "Status screens"
+            advice = ("Close extra dashboard tabs if this persists." if name == "read"
+                      else "It will try again shortly.")
+            raise Busy(f"{subject} already has {limit} reads waiting for apid; "
+                       f"it reads again on its next update. {advice}")
         try:
             if not self.lanes[name].acquire(timeout=LANE_WAIT):
                 raise UpstreamError(f"apid stayed busy for {LANE_WAIT:g}s with this dashboard's earlier "
@@ -108,8 +118,8 @@ class Budget:
             finally:
                 self.lanes[name].release()
         finally:
-            if name == "read":
-                self.backlog.release()
+            if backlog is not None:
+                backlog.release()
 
     @contextmanager
     def stream(self):
@@ -260,10 +270,20 @@ class DevServer(ThreadingHTTPServer):
         super().server_close()
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(ScreenRoutes, BaseHTTPRequestHandler):
+    wall_errors = (Busy, UpstreamError)
     def setup(self) -> None:
         super().setup()
         self.connection.settimeout(5)
+
+    def _wall_request(self, method):
+        if (not screen_request(getattr(self, "headers", {}))
+                and (self.path.startswith(("/wall/", "/api/wall/")) or self.path == "/favicon.ico")):
+            if method not in ("GET", "HEAD"):
+                self.close_connection = True
+            self._screen_response((403, [], b"Open status screens in a paired browser."))
+            return True
+        return super()._wall_request(method)
 
     def _allowed(self, *, document_navigation=False) -> bool:
         # Require the configured host and origin even for document navigations.
@@ -273,7 +293,8 @@ class Handler(BaseHTTPRequestHandler):
                      ("same-origin", "none")))
 
     def _send(self, status: int, body: bytes, content_type: str, *, headers=None) -> None:
-        if getattr(self.server, "fixture_controls", False) and content_type.startswith("text/html"):
+        if (getattr(self.server, "fixture_controls", False) and content_type.startswith("text/html")
+                and not screen_request(getattr(self, "headers", {}))):
             banner = b'<aside id="test-mode-banner" class="bm-banner" role="status" data-protected><span class="bm-banner__title">TEST MODE</span><span class="bm-banner__line">Test operator \xc2\xb7 Local app actions may change dev data</span></aside>'
             root = re.search(br'<div\b[^>]*\bid="dashboard"[^>]*>', body)
             body = (body[:root.end()] + banner + body[root.end():] if root else
@@ -281,11 +302,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", (headers or {}).get("Cache-Control", "no-store"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for name, value in (headers or {}).items():
-            self.send_header(name, value)
+            if name != "Cache-Control":
+                self.send_header(name, value)
         if self.path.startswith("/fixture-approve/"):
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
@@ -293,7 +315,8 @@ class Handler(BaseHTTPRequestHandler):
                          "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
                          "form-action 'none'")
         self.end_headers()
-        self.wfile.write(body)
+        if getattr(self, "command", "GET") != "HEAD":
+            self.wfile.write(body)
 
     def _json(self, status: int, document: dict) -> None:
         self._send(status, json.dumps(document).encode(), "application/json")
@@ -338,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
     def _relay(self, method, target, params=None, *, lane, **kwargs):
         self._json(*self._request_api(method, target, params, lane=lane, **kwargs))
 
-    def do_GET(self) -> None:
+    def _owner_GET(self) -> None:
         shell = (self.path == "/" or getattr(self.server, "fixture_controls", False)
                  and self.path.startswith("/fixture-approve/"))
         document_navigation = (shell and self.headers.get("Sec-Fetch-Mode") == "navigate"
@@ -387,12 +410,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._relay("GET", "/v1/approvals", lane="read")
                 return
             if parsed.path == "/api/session" and not parsed.query:
-                self._relay("POST", "/v1/session", document={}, lane="control",
+                self._relay("POST", "/v1/session", document={}, lane="read",
                             proof=self.headers.get("X-Boxmunge-Session-Proof"))
                 return
-            if parsed.path in {"/api/security/sessions", "/api/security/passkeys", "/api/security/signins", "/api/security/audit",
-                               "/api/security/shield"}:
-                self._relay("GET", "/v1" + self.path.removeprefix("/api"), lane="read")
+            if parsed.path in SECURITY_VIEWS:
+                method, target, document = security_view_route(self.path)
+                proof = self._session_proof() if document is not None else None
+                self._relay(method, target, lane="read",
+                            document={**document, "session_proof": proof} if proof else document)
                 return
             if parsed.path == "/api/ui":
                 status, document = self._request_api("GET", "/v1/ui", lane="read")
@@ -428,7 +453,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._asset(nested[1], {"js": "text/javascript; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2", "json": "application/json"}[extension])
                 return
             action, params = route_api(self.path)
-            self._relay("POST", f"/v1/actions/{action}", params, lane="read")
+            self._relay("POST", f"/v1/actions/{action}", params, lane="read",
+                        proof=self._session_proof() if action in SESSION_READS else None)
         except ValueError as exc:
             self._json(400, {"ok": False, "error": {"message": str(exc)}})
         except Busy as exc:
@@ -534,6 +560,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.close_connection = True
 
+    def _session_proof(self):
+        """The gate's one-use session proof (Caddy strips any browser-sent copy), or None."""
+        proofs = self.headers.get_all("X-Boxmunge-Session-Proof") or []
+        if len(proofs) > 1 or proofs and not re.fullmatch(r"[A-Za-z0-9_.-]{1,4096}", proofs[0]):
+            raise ValueError("Invalid login proof. Sign in again.")
+        return proofs[0] if proofs else None
+
     def _local_session(self, method):
         if not getattr(self.server, "fixture_controls", False):
             return False
@@ -543,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
             from local_session import local_session
         return local_session(self, method)
 
-    def do_POST(self) -> None:
+    def _owner_POST(self) -> None:
         if self._local_session("POST"):
             self.close_connection = True
             return
@@ -568,11 +601,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw) != int(lengths[0]):
                 raise ValueError("Request body is incomplete.")
             target, document = post_route(self.path, parse(raw), fixture=fixture)
-            proofs = self.headers.get_all("X-Boxmunge-Session-Proof") or []
-            if len(proofs) > 1 or proofs and not re.fullmatch(r"[A-Za-z0-9_.-]{1,4096}", proofs[0]):
-                raise ValueError("Invalid login proof. Sign in again.")
-            status, response = self._request_api("POST", target, document=document, lane="control",
-                                                 proof=proofs[0] if proofs else None)
+            status, response = self._request_api("POST", target, document=document, lane="probe" if self.path in SLOW_CONTROLS else "control",
+                                                 proof=self._session_proof())
             if fixture and self.path == "/api/approval" and response.get("ok"):
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 response["data"]["approve_url"] = (gate_origin + "/approve/" if gate_origin else "/fixture-approve/") + response["data"]["approval_id"]
@@ -593,12 +623,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(502, {"ok": False, "error": {"message": str(exc)}})
         return True
 
-    def do_PUT(self) -> None:
+    def _owner_PUT(self) -> None:
         if not self._layout_mutation("PUT"):
             self._discard_body()
             self._json(405, {"ok": False, "error": {"message": "Unknown layout mutation route."}})
 
-    def do_DELETE(self) -> None:
+    def _owner_DELETE(self) -> None:
         if not self._layout_mutation("DELETE"):
             self._discard_body()
             self._json(405, {"ok": False, "error": {"message": "Unknown layout mutation route."}})

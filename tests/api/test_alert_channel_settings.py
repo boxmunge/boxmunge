@@ -341,8 +341,23 @@ def test_get_lists_channels_masked_with_their_last_attempt(ui, box, monkeypatch)
     assert by["pushover"]["target"] is None
     assert by["phone"]["last"] is None and by["phone"]["allow_private"] is False
     assert by["ops"]["last_problem"] is None
+    assert (by["phone"]["server"], by["phone"]["chat_id"]) == ("https://ntfy.sh", None)
+    assert (by["tg"]["chat_id"], by["tg"]["server"]) == ("-100123", None)
+    assert by["ops"]["server"] is None and by["ops"]["chat_id"] is None
     assert [b["name"] for b in data["broken"]] == ["bad"]
     assert data["alerts"]["configured"] is True
+    assert leaks(box, json.dumps(data)) == []
+
+
+def test_get_gives_an_ntfy_server_whole_so_a_change_keeps_its_port_and_path(ui, box, monkeypatch):
+    monkeypatch.setattr("boxmunge.alert_channels.status.read", lambda _p, _n, _now=None: None)
+    server = "https://ntfy.example.com:8443/ntfy"
+    box.config_file.write_text(with_alert_channels(ALL, [{**NTFY, "server": server}, TELEGRAM]))
+    data = ui[0].invoke("settings.get", {}, shared.PLUGIN, session_proof=proof(ui)).data
+    by = {c["name"]: c for c in data["channels"]}
+    assert by["phone"]["server"] == server
+    assert by["phone"]["target"] == "https://ntfy.example.com"   # the short form stays for the list
+    assert by["tg"]["chat_id"] == "-100123"
     assert leaks(box, json.dumps(data)) == []
 
 
@@ -383,6 +398,7 @@ def test_the_test_send_before_save_runs_inside_the_lane_budget(box, monkeypatch)
 def test_the_channel_schema_admits_no_unmasked_secret():
     entry = {"name": "ops", "type": "discord", "target": "https://discord.com",
              "allow_private": False, "last": None, "last_problem": None,
+             "server": None, "chat_id": None,
              "secrets": {k: None for k in CHANNEL["properties"]["secrets"]["properties"]}}
     assert validate(CHANNEL, entry) == []
     for name, value in (("webhook_url", DISCORD_URL), ("topic", TOPIC),

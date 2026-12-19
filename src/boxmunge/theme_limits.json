@@ -1,5 +1,9 @@
 {
-  "margin_rule": "For each numeric component: [min - M, max + M], M = 0.25 * max(abs(min), abs(max), 0.01), over all eight built-in variants. Clamp physical ranges (RGB/alpha/opacity 0..1, nonnegative sizes and durations, weights 100..900). Opaque colour alpha stays 1. Compound lengths use max absolute magnitude + 25%; gradients allow at most 3 layers and 6 stops, shadows 4 layers. Transition cap 2000 ms; looping cap 10000 ms. Grammar caps are fixed when a component has no built-in sample.",
+  "margin_rule": "For each numeric component: [min - M, max + M], M = 0.25 * max(abs(min), abs(max), 0.01), over all eight built-in variants. Clamp physical ranges (RGB/alpha/opacity 0..1, nonnegative sizes and durations, weights 100..900). Opaque colour alpha stays 1. Compound lengths use max absolute magnitude + 25%; gradients allow at most 3 layers and 6 stops, shadows 4 layers. Transition cap 2000 ms; looping cap 10000 ms. Grammar caps are fixed when a component has no built-in sample. Bounds listed under held never narrow when the built-ins tighten.",
+  "held": {
+    "reason": "0.13.5 tightened the built-in geometry. These bounds stay at their 0.13.4 values so custom themes that were valid stay valid; the built-ins sit inside them.",
+    "tokens": ["size-6", "size-7", "density", "ctl-h", "r-sm", "r-md", "r-lg", "dur-standard"]
+  },
   "looping_periods": [
     "pulse",
     "overlay-anim"

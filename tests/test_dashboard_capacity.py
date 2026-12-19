@@ -170,6 +170,8 @@ def test_adapter_lanes_fit_the_host_and_frontend_budgets():
     assert 0 < dev.READ_LANE < dev.HOST_REQUESTS and dev.CONTROL_LANE >= 1
     # Everything the adapter can hold upstream at once fits the plugin's
     # frontend, so its server-wide cap is never what refuses a control.
+    assert dev.READ_LANE + dev.CONTROL_LANE + dev.WALL_LANE <= dev.HOST_REQUESTS
+    assert dev.WALL_LANE >= 1
     assert dev.MAX_STREAMS + dev.READ_LANE + dev.CONTROL_LANE <= apid_server.MAX_CONNECTIONS
     assert dev.ACCEPT_SLOTS - dev.READ_BACKLOG - dev.MAX_STREAMS >= dev.CONTROL_LANE
 

@@ -173,8 +173,10 @@ class Invoker:
             raise
         except BaseException as e:
             if audited:
+                # Type only: the text can carry handler data (log lines, paths). The
+                # server logs the full traceback to the operational log.
                 self._outcome(principal, name, safe_params, "failed", ErrorCode.FAILED.value,
-                              f"internal error: {type(e).__name__}: {e}")
+                              f"internal error: {type(e).__name__}")
             raise
         if audited and not quiet:
             self._outcome(principal, name, safe_params, "succeeded")
