@@ -44,11 +44,11 @@ it when a supervising process closes its input.
 |---|---|
 | `dashboard-starter/index.html` | Page shell: rail, top bar, the Box and Project views, and the Settings and sheet overlays |
 | `dashboard-starter/core.js`, `store.js`, `strings.js` | Helpers and router; one HTTP client, cache, live stream and metrics history; the owner's vocabulary |
-| `dashboard-starter/shell.js`, `home.js`, `project.js`, `appdata.js` | Rail and top bar; the Box screen; the Project screen; app data and app actions |
+| `dashboard-starter/shell.js`, `home.js`, `share-model.js`, `share.js`, `project.js`, `appdata.js` | Rail and top bar; the Box screen; its by-project donuts (pure model, then drawing); the Project screen; app data and app actions |
 | `dashboard-starter/actions.js`, `sheets.js` | Action runner (low-risk on click, passkey through the gate popup, job polling); job, jobs, logs and action sheets |
 | `dashboard-starter/charts.js` | Live canvas charts fed by the store's metrics history |
 | `dashboard-starter/settings.js`, `screens.js`, `customise.js`, `main.js` | Settings modal; status screens; layout editing; boot and routing |
-| `dashboard-starter/app.css`, `home.css`, `project.css`, `settings.css`, `sheets.css` | Owner-screen rules, token-only, without theme selectors |
+| `dashboard-starter/app.css`, `home.css`, `share.css`, `project.css`, `settings.css`, `sheets.css` | Owner-screen rules, token-only, without theme selectors |
 | `dashboard-starter/tokens.css`, `themes.json` | Generated built-in theme values and ids |
 | `dashboard-starter/layouts/*.json`, `layout.schema.json` | Built-in overview and project-scoped layouts, with their format |
 | `dashboard-starter/layout.js`, `panels/`, `editor*.js`, `style.css`, `wall.*` | Layout renderer, panel modules and editor; used by Customise and status screens only |
