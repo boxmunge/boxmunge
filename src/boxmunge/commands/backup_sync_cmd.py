@@ -19,7 +19,7 @@ from boxmunge.lock_file import LockFile
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.offsite_expiry import (
-    ALL_PROJECTS, LOCK_NAME, ExpiryError, Listing, Plan, check_complete, delete, includes,
+    ALL_PROJECTS, LOCK_NAME, ExpiryError, Listing, Plan, check_complete, delete, filters,
     list_remote, plan, present_projects, remote_join, remote_max_age,
 )
 from boxmunge.holds.offsite_mirror import MirrorError, read_mirror
@@ -120,7 +120,7 @@ def _sync(paths: BoxPaths, project_name: str | None) -> int:
     try:
         tools = connect(paths)
         tools.run(["rclone", "copy", tools.path(src), dest,
-                   *includes(where),
+                   *filters(where),
                    "--immutable",
                    "--config", RCLONE_CONFIG])
     except SystemContainerError as e:

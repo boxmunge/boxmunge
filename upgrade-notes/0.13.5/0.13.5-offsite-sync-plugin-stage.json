@@ -1,0 +1,12 @@
+{
+ "id": "0.13.5-offsite-sync-plugin-stage",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Off-site backup sync no longer fails on boxes with dashboard plugins",
+ "change": "On a box that had installed a dashboard plugin, backup-sync uploaded every snapshot yet exited with an error, and backup-remote show reported no successful sync: rclone tried to list the platform's private plugin staging directory under projects/, which the system container cannot read. The copy now skips every directory under projects/ whose name starts with a dot (no project name can), so it never opens them. What goes off-site is unchanged: each project's encrypted snapshots and their signatures.",
+ "verify": "boxmunge backup-sync exits 0, and boxmunge backup-remote show reports the time of the last success.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
