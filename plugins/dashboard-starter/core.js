@@ -46,13 +46,20 @@ window.BM = window.BM || {};
     const s = Math.max(0, Math.round(ms / 1000));
     return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
   }
-  /** snake_case, kebab and camelCase names to "Sentence case words": "CertExpiryTs" is "Cert expiry ts";
-      all-caps words stay ("UserID" is "User ID"). */
-  const humanise = name => {
-    const words = String(name || "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-      .split(/[\s_-]+/).filter(Boolean).map((w, i) => i && /^[A-Z][a-z]/.test(w) ? w.toLowerCase() : w);
-    const t = words.join(" "); return t.charAt(0).toUpperCase() + t.slice(1);
-  };
+  /** Names to "Sentence case words". snake_case and lower kebab-case become words ("config-drift" is "Config drift").
+      A single camelCase token splits, later capitalised words lowercased, all-caps kept: "CertExpiryTs" is "Cert expiry ts",
+      "UserID" is "User ID". A split that would leave a one-letter word is no split ("iPhone", "IPv6", "OAuth" stay).
+      Names already in words keep their words ("Server Name"); header style stays as it is ("X-Forwarded-For"). */
+  const upFirst = t => t.charAt(0).toUpperCase() + t.slice(1);
+  function humanise(name) {
+    const s = String(name || "").trim();
+    if (/\s/.test(s)) return upFirst(s);
+    if (s.includes("-") && /[A-Z]/.test(s)) return s;
+    if (/[_-]/.test(s)) return upFirst(s.replace(/[_-]+/g, " ").trim());
+    const words = s.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(" ");
+    if (words.length > 1 && words.some(w => w.length === 1)) return s;
+    return upFirst(words.map((w, i) => i && /^[A-Z][a-z]/.test(w) ? w.toLowerCase() : w).join(" "));
+  }
 
   /* ---------- event bus ---------- */
   const handlers = new Map();

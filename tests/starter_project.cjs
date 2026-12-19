@@ -121,6 +121,28 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   const n = k => appdata.render(Array.from({length: k}, (_, i) => ({N: i})));
   assert.doesNotMatch(n(15), /tall/); assert.match(n(16), /class="tbl-x tall"/);
 }
+/* names in words: camelCase splits only as a single token, never into one-letter words; named forms stay */
+{
+  const h = sandbox.BM.fmt.humanise;
+  assert.deepEqual(['CertExpiryTs', 'GroupId', 'iPhone', 'IPv6', 'GitHub', 'OAuth', 'Server Name', 'X-Forwarded-For'].map(h),
+    ['Cert expiry ts', 'Group id', 'iPhone', 'IPv6', 'Git hub', 'OAuth', 'Server Name', 'X-Forwarded-For']);
+  assert.deepEqual(['config-drift', 'order_id', 'UserID', 'HTTPStatus', 'customer', ''].map(h), ['Config drift', 'Order id', 'User ID', 'HTTP status', 'Customer', '']);
+}
+/* long unbroken strings (URLs, tokens) are cut short with the whole value on hover, in any column */
+{
+  const url = 'https://uat.studio.g.dog/api/v2/health/probe?region=eu-west-2&verbose=true';
+  const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+  const t = appdata.render([{Env: 'prod', Url: url, Token: jwt, Note: 'short words here'}, {Env: 'uat', Url: '/health', Token: 'none', Note: 'see ' + url}]);
+  assert.match(t, new RegExp(`<span class="cut" data-tip="${url.replace(/[?.&/]/g, '\\$&').replace(/&/g, '&amp;')}">`), 'a long URL is cut with the whole URL on hover');
+  assert.match(t, new RegExp(`<span class="cut" data-tip="${jwt.replace(/\./g, '\\.')}">`), 'a JWT is cut with the whole token on hover');
+  assert.match(t, /<td class="nw">\/health<\/td>/, 'short tokens in the same column stay whole');
+  assert.match(t, /<span class="clamp" data-tip="see https/, 'text with spaces still wraps at words');
+}
+/* two columns with the same words: the time one keeps its suffix */
+{
+  const t = appdata.render([{created: 'by Ada', createdAt: 1797616459599, LastTs: 1797616459599}]);
+  assert.match(t, /<th data-tip="created">Created<\/th><th data-tip="createdAt">Created at<\/th><th data-tip="LastTs">Last<\/th>/);
+}
 /* paging merges rows */
 {
   assert.deepEqual(JSON.parse(JSON.stringify(appdata.merge([1], [2]))), [1, 2]);
