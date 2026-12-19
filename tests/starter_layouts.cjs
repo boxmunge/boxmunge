@@ -111,6 +111,9 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  // The checks grid fails closed like the verdict: a missing or new status needs attention, never passes.
  const odd=out('health-strip',{checks:[{name:'docker',status:'ok'},{name:'gate',status:'skip'},{name:'caddy'},{name:'disk',status:'mystery'}]});
  assert.match(odd.textContent,/2 of 4 need attention/);
+ // A status screen's fixed reason shows in place of "No detail given." (VM gate: alerts read "Background jobs / No detail given").
+ const screen=out('health-strip',{checks:[{name:'Alerts',status:'warn',reason:'Alerts cannot be sent yet.'}]});
+ assert.deepEqual(screen.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent),['Alerts cannot be sent yet.']);
  const unnamed=out('status-grid',{projects:[{status:'ok'}]});assert.doesNotMatch(unnamed.textContent,/undefined/);assert.equal(unnamed.all().filter(n=>String(n.title||'').includes('undefined')).length,0);assert.equal(unnamed.querySelector('button').title,undefined);
  const titled=tiles.all().filter(n=>n.title);assert.ok(titled.some(n=>n.title==='Open shop'));assert.ok(titled.every(n=>!/undefined/.test(n.title)));
  for(const file of fs.readdirSync('plugins/dashboard-starter/panels'))assert.doesNotMatch(fs.readFileSync('plugins/dashboard-starter/panels/'+file,'utf8'),/JSON\.stringify\([^)]*null, ?2|"pre"|text-overflow|over SSH|boxmunge (job|backup|doctor)/,file);
@@ -122,7 +125,14 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
   {name:'crowdsec-sshd',status:'ok',detail:''},{name:'audit-log',status:'error',detail:'Run sudo boxmunge-server fix.'}]});
  assert.doesNotMatch(owner.textContent,/Something went wrong|sudo/);
  const details=owner.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent);
- assert.deepEqual(details,['No detail given.'],'only the failing check says its detail is missing');
+ assert.deepEqual(details,['Needs a look: the health report has the details.'],'only the failing check says its detail is elsewhere');
+ const bare=out('health-strip',{checks:[{name:'disk',status:'warn',detail:''}]});
+ assert.deepEqual(bare.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent),['No detail given.']);
+ // A reason that exists is shown as whole sentences, never with its command cut out (VM gate, 0.13.5).
+ const gate=out('health-strip',{checks:[{name:'crowdsec',status:'warn',detail:'CrowdSec not active (last result: exit-code), so nothing detects attacks; `sudo journalctl -u crowdsec` says why'},
+  {name:'alerts',status:'warn',detail:'Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box can alert you'}]});
+ assert.deepEqual(gate.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent),
+  ['The shield is not running, so nothing detects attacks.',"Alerts aren't set up yet: set them up in Settings."]);
  assert.equal(BM.panelWords.say('Run sudo boxmunge-server fix.'),'');assert.equal(BM.panelWords.reason('Run sudo boxmunge-server fix.'),'It failed.');
  console.log('Starter layout renderer: 16 behavioral groups passed, panels print no JSON');
 })().catch(error=>{console.error(error);process.exitCode=1;});
