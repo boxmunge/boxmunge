@@ -1,0 +1,161 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+'use strict';
+// Box screen "By project" donuts: colours, grouping, percentages, System, geometry, coverage and the three chart models.
+const vm = require('node:vm'), fs = require('node:fs'), assert = require('node:assert/strict');
+const noop = () => {};
+const context = {console, Intl, URLSearchParams, location: {hash: '#/'}, addEventListener: noop, matchMedia: () => ({matches: false}),
+  document: {addEventListener: noop}, setTimeout: () => 1, clearTimeout: noop, setInterval: () => 2, clearInterval: noop};
+context.window = context; vm.createContext(context);
+for (const f of ['core.js', 'strings.js', 'share-model.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + f, 'utf8'), context, {filename: f});
+const S = context.BM.shareModel;
+const plain = v => JSON.parse(JSON.stringify(v));
+const same = (a, b, m) => assert.deepEqual(plain(a), plain(b), m);
+
+// FNV-1a 32-bit reference values.
+assert.equal(S.fnv1a(''), 0x811c9dc5);
+assert.equal(S.fnv1a('a'), 0xe40c292c);
+assert.equal(S.fnv1a('foobar'), 0xbf9cf968);
+
+// Colours: six or fewer get six distinct full-strength hues; the seventh spills into tier 2; adding a project keeps the others.
+const six = ['blog', 'shop', 'api', 'wiki', 'notes', 'crm'];
+const c6 = S.assignColors(six);
+assert.equal(new Set(c6.values()).size, 6);
+for (const v of c6.values()) assert.match(v, /^var\(--bm-series-[1-6]\)$/);
+const c7 = S.assignColors([...six, 'zeta']);
+assert.equal([...c7.values()].filter(v => v.startsWith('color-mix')).length, 1);
+for (const n of six) if (n < 'zeta') assert.equal(c7.get(n), c6.get(n), n);
+assert.equal(new Set(S.assignColors([...Array(12)].map((_, i) => 'p' + i)).values()).size, 12);
+assert.equal(S.assignColors([...Array(13)].map((_, i) => 'p' + i)).size, 13);
+same([...S.assignColors(['b', 'a']).entries()], [...S.assignColors(['a', 'b']).entries()]);
+
+// Grouping: up to 6 measured each get a slice; 7+ gives top 5 and Other of 2 or more; zero and null never get slices.
+const items = n => [...Array(n)].map((_, i) => ({name: 'p' + String(i).padStart(2, '0'), value: 100 - i}));
+for (const [n, own, other] of [[1, 1, 0], [6, 6, 0], [7, 5, 2], [12, 5, 7]]) {
+  const g = S.group(items(n));
+  assert.equal(g.own.length, own, `N=${n}`); assert.equal(g.other.length, other, `N=${n}`);
+  assert.notEqual(g.other.length, 1);
+}
+const g = S.group([{name: 'b', value: 5}, {name: 'a', value: 5}, {name: 'z', value: 0}, {name: 'u', value: null}]);
+same(g.own.map(p => p.name), ['a', 'b']);
+same(g.zero.map(p => p.name), ['z']); same(g.unmeasured.map(p => p.name), ['u']);
+
+// Percentages: largest remainder sums to 100; a sliver above 0 reads <1%.
+for (const vals of [[1, 1, 1], [33.3, 33.3, 33.4], [1, 2, 3, 4, 5, 6, 7], [1000, 1, 1]]) assert.equal(S.percents(vals).reduce((a, b) => a + b, 0), 100);
+same((S.percents([1, 1, 1])), [34, 33, 33]);
+same((S.percents([0, 0])), [0, 0]);
+const p = S.percents([1000, 1]);
+assert.equal(S.pctText(p[1], 1), '<1%'); assert.equal(S.pctText(0, 0), '0%');
+
+
+// Geometry: 2-unit gaps, a 2-unit minimum slice, no gap for a single slice, arcs tile the circle.
+const geo = S.geometry([50, 50, 0.0001]);
+assert.ok(Math.abs(geo[0].arc - geo[0].len - S.GAP) < 1e-9);
+assert.equal(geo[2].len, S.MIN);
+assert.ok(Math.abs(geo.reduce((a, x) => a + x.arc, 0) - S.C) < 1e-9);
+assert.equal(geo[1].start, geo[0].arc);
+const one = S.geometry([0, 7]);
+assert.equal(one[1].len, S.C); assert.equal(one[0].len, 0);
+assert.ok(S.geometry([0, 0]).every(x => x.len === 0));
+
+// Coverage: full within tolerance; "so far" while history is young; "of 24 h" when the box missed time.
+const now = Date.parse('2026-12-19T12:00:00Z');
+assert.equal(S.coverage(0, '24h', '2026-12-19T11:00:00Z', now).state, 'collecting');
+assert.equal(S.coverage(86400 - 600, '24h', '2026-12-01T00:00:00Z', now).state, 'full');
+const young = S.coverage(3 * 3600, '24h', '2026-12-19T09:00:00Z', now);
+assert.equal(young.chip, '3 h so far'); assert.equal(young.sub, 'in 3 h so far'); assert.match(young.tip, /Counting began/);
+const gappy = S.coverage(12 * 3600, '7d', '2026-11-01T00:00:00Z', now);
+assert.equal(gappy.chip, '12 h of 7 d'); assert.match(gappy.tip, /not recorded/);
+assert.equal(S.coverage(300, '24h', '2026-12-19T11:55:00Z', now).chip, '5 min so far');
+
+// Memory: System is used minus user projects; Free last; stopped and unmeasured become notes, not slices.
+const GB = 1e9, colors = S.assignColors(['blog', 'shop', 'api', 'wiki']);
+const mem = S.memory({used: 5 * GB, total: 8 * GB, colors, detail: true,
+  users: [{name: 'blog', value: 2 * GB}, {name: 'shop', value: 1 * GB}, {name: 'wiki', value: 0}, {name: 'api', value: null, reason: 'cgroup unreadable'}],
+  sys: [{name: 'dashboard', value: 0.5 * GB}]});
+assert.equal(mem.state, 'ok');
+same(mem.items.map(i => i.key), ['p:blog', 'p:shop', 'system', 'free']);
+assert.equal(mem.items.find(i => i.key === 'system').value, 2 * GB);
+assert.equal(mem.items.at(-1).value, 3 * GB);
+assert.equal(mem.items.reduce((a, i) => a + i.pct, 0), 100);
+same((mem.items.find(i => i.key === 'system').children.map(c => [c.label, c.value])), [['dashboard', 0.5 * GB], ['Linux and the rest', 1.5 * GB]]);
+same(mem.notes.map(n => n.text), ['Not measured: api', 'Stopped: wiki']);
+same((mem.meta.map(m => m.text)), ['Now', '1 not measured']);
+assert.equal(mem.lookup.get('p:wiki').pct, 'stopped'); assert.equal(mem.lookup.get('p:api').pct, 'not measured');
+assert.equal(mem.lookup.get('p:blog').slice, 'p:blog');
+assert.equal(mem.rest.l3, 'of 8.0 GB');
+assert.match(mem.summary, /^5\.0 GB of 8\.0 GB used\. Largest: blog, 2\.0 GB\. 3\.0 GB free\.$/);
+// System detail is off unless asked for: no children, so the row is not a disclosure.
+assert.equal(S.memory({used: 5 * GB, total: 8 * GB, colors, users: [], sys: [{name: 'dashboard', value: GB}]}).items.find(i => i.key === 'system').children, null);
+// No projects: System and Free with a note.
+const none = S.memory({used: GB, total: 2 * GB, colors, users: [], sys: []});
+same(none.items.map(i => i.key), ['system', 'free']); same(none.notes.map(n => n.text), ['No projects yet.']);
+// Cache-heavy projects add up past used memory: the ring builds on the larger, System drops out, Free is what is left,
+// and a note says why. Never a problem state.
+const cachey = S.memory({used: 4 * GB, total: 8 * GB, colors, users: [{name: 'blog', value: 3 * GB}, {name: 'shop', value: 2 * GB}]});
+assert.equal(cachey.state, 'ok');
+same(cachey.items.map(i => [i.key, i.value]), [['p:blog', 3 * GB], ['p:shop', 2 * GB], ['free', 3 * GB]]);
+assert.equal(cachey.items.reduce((a, i) => a + i.pct, 0), 100);
+assert.match(cachey.notes[0].text, /file cache the system can reclaim/);
+assert.equal(cachey.rest.v.n, '4.0');
+assert.ok(!S.memory({used: 4 * GB, total: 8 * GB, colors, users: [{name: 'blog', value: 3 * GB}]}).notes.some(n => /file cache/.test(n.text)));
+// Only impossible data is a problem: more in use than the box has, by projects or by the box itself.
+assert.equal(S.memory({used: GB, total: 2 * GB, colors, users: [{name: 'blog', value: 2.1 * GB}]}).state, 'mismatch');
+assert.equal(S.memory({used: 2.1 * GB, total: 2 * GB, colors, users: []}).state, 'mismatch');
+assert.equal(S.memory({used: 2.02 * GB, total: 2 * GB, colors, users: []}).state, 'ok');
+// Loading, failed, stale and paused.
+assert.equal(S.memory({used: null, total: null, colors, users: []}).state, 'loading');
+assert.equal(S.memory({used: null, total: null, colors, users: [], failed: 'Live charts stopped.'}).state, 'off');
+assert.equal(S.memory({used: GB, total: 2 * GB, colors, users: [], asOf: {time: '14:02', reason: 'x'}}).meta[0].text, 'As of 14:02');
+assert.equal(S.memory({used: GB, total: 2 * GB, colors, users: [], paused: true}).meta[0].text, 'Paused');
+
+// Twelve projects: top 5, Other of 7 with children in value order, its members lit through Other.
+const twelve = [...Array(12)].map((_, i) => ({name: 'p' + String(i).padStart(2, '0'), value: (12 - i) * 1e8}));
+const m12 = S.memory({used: 8 * GB, total: 10 * GB, colors: S.assignColors(twelve.map(p => p.name)), users: twelve, sys: []});
+same(m12.items.map(i => i.kind), ['project', 'project', 'project', 'project', 'project', 'other', 'system', 'free']);
+const other = m12.items[5];
+assert.equal(other.label, '7 others'); assert.equal(other.children.length, 7); assert.equal(other.children[0].name, 'p05');
+assert.equal(m12.lookup.get('p:p09').slice, 'other:mem'); assert.match(m12.lookup.get('p:p09').pct, /^in Other · \d+%$/);
+
+// Usage: traffic counts requests; system projects and unmatched requests are System; absent projects have no requests.
+const doc = {window: '24h', since: '2026-12-19T09:00:00Z', covered_s: 10800,
+  cpu: {projects: [{project: 'blog', cpu_seconds: 2160}, {project: 'shop', cpu_seconds: 1080}, {project: 'dashboard', cpu_seconds: 540}],
+    other_seconds: 1080, total_busy_seconds: 4860, cpus: 4, covered_s: 10800},
+  traffic: {projects: [{project: 'blog', requests: 3000, bytes_out: 5e8}, {project: 'shop', requests: 1000, bytes_out: 1e8}, {project: 'dashboard', requests: 50, bytes_out: 1e6}],
+    other_requests: 950, other_bytes_out: 2e6, covered_s: 10800}};
+const base = {doc, window: '24h', users: ['blog', 'shop', 'wiki'], systemNames: new Set(['dashboard']), colors, now, detail: true};
+const web = S.usage('web', base);
+assert.equal(web.state, 'ok');
+same(web.items.map(i => [i.key, i.value]), [['p:blog', 3000], ['p:shop', 1000], ['system', 1000]]);
+same(web.items.map(i => i.pct), [60, 20, 20]);
+assert.equal(web.items[0].extra, '500 MB');
+same(web.notes.map(n => n.text), ['No requests: wiki']);
+assert.equal(web.rest.v.n, '5.0k'); assert.equal(web.rest.l3, 'in 3 h so far');
+assert.equal(web.meta[0].text, '3 h so far'); assert.equal(web.meta[0].chip, true);
+assert.match(web.items[0].tip, /^3,000 requests in 3 h so far, 60% of all\. 500 MB sent\.$/);
+assert.match(web.items.find(i => i.key === 'system').tip, /matched no site.*950\./);
+// CPU: average vCPU over the covered seconds; busy share of the box's cores.
+const cpu = S.usage('cpu', base);
+same(cpu.items.map(i => i.key), ['p:blog', 'p:shop', 'system']);
+same((cpu.items[0].v), {n: '0.20', u: 'vCPU'});
+same((cpu.rest), {l1: 'Busy', v: {n: '11', u: '%'}, l3: 'of 4 vCPU'});
+same(cpu.notes.map(n => n.text), ['Idle: wiki']);
+assert.match(cpu.items[0].tip, /^0\.20 vCPU on average over 3 h so far: 45% of the CPU used, 5% of the box\.$/);
+// Collecting, an off source, a failed read, a stale read and nothing to share.
+const empty = {...doc, cpu: {...doc.cpu, covered_s: 0}, traffic: {...doc.traffic, covered_s: 0}};
+assert.equal(S.usage('cpu', {...base, doc: empty}).state, 'collecting');
+assert.equal(S.usage('cpu', {...base, doc: empty}).note, 'Waiting for the first reading.');
+same((S.usage('web', {...base, doc: empty, offText: 'Traffic counting is not switched on yet.'})).problem, 'Traffic counting is not switched on yet.');
+const failed = S.usage('cpu', {...base, doc: null, error: 'The usage history cannot be read.'});
+assert.equal(failed.state, 'off'); assert.equal(failed.problem, 'The usage history cannot be read.');
+assert.equal(S.usage('cpu', {...base, doc: null}).state, 'loading');
+const stale = S.usage('web', {...base, stale: {time: '14:02', reason: 'Could not be read.'}});
+assert.equal(stale.stale, true); assert.equal(stale.meta[0].text, 'As of 14:02');
+const quiet = {...doc, traffic: {...doc.traffic, projects: [], other_requests: 0}};
+const qw = S.usage('web', {...base, doc: quiet});
+same(qw.items, []); same(qw.notes.map(n => n.text), ['No requests: blog, shop, wiki', 'No requests in the last 24 h.']);
+// A full window reads "Last 24 h" and "in 24 h".
+const full = {...doc, since: '2026-11-01T00:00:00Z', cpu: {...doc.cpu, covered_s: 86400}, traffic: {...doc.traffic, covered_s: 86400}};
+assert.equal(S.usage('web', {...base, doc: full}).meta[0].text, 'Last 24 h');
+assert.equal(S.usage('web', {...base, doc: full}).rest.l3, 'in 24 h');
+
+console.log('starter_share ok');

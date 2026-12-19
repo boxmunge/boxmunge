@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Box (home) screen: verdict, needs-you, box live strip, projects, activity, traffic and shield.
+/* Box (home) screen: verdict, needs-you, box live strip, share by project, projects, activity, traffic and shield.
    Renders from the store at once and patches one section at a time; canvases are mounted once.
    The summary functions at the top are pure (no DOM) so tests/starter_home.cjs can load them. */
 "use strict";
@@ -212,6 +212,7 @@
           </div>
         </div>
       </section>
+      <section class="sec" aria-label="Share by project" id="h-share-sec"></section>
       <div class="home-grid">
         <section class="sec" aria-label="Projects">
           <div class="sec-h"><h2>Projects</h2><span class="meta" id="h-pcount"></span></div>
@@ -231,6 +232,7 @@
     S = {verdict: el.querySelector("#h-verdict"), needs: el.querySelector("#h-needs"), setup: el.querySelector("#h-setup"), mxOff: el.querySelector("#h-mx-off"),
       mx: el.querySelector("#h-mx"), mxMeta: el.querySelector("#h-mx-meta"), projects: el.querySelector("#h-projects"), pcount: el.querySelector("#h-pcount"),
       activity: el.querySelector("#h-activity"), traffic: el.querySelector("#h-traffic")};
+    BM.share.mount(el.querySelector("#h-share-sec"), {onPeriod: pickPeriod});
     for (const c of CELLS) {
       BM.charts.mount(el.querySelector(`canvas[data-c="${c.key}"]`), {kind: "strip", group: "box", series: c.series, color: c.colors, ...c.opts});
       BM.charts.readout(el.querySelector(`[data-r="${c.key}"]`), {group: "box", series: c.series, format: c.format});
@@ -277,6 +279,7 @@
       diskSum[i] = r == null && w == null ? null : (r || 0) + (w || 0);
     }
     if (!visible) return;
+    renderShareMem();
     const hasData = M.box.cpu.some(v => v != null) || M.box.mem.some(v => v != null);
     const off = M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && !hasData ? "The box could not measure its resources just now." : "";
     S.mxOff.hidden = !off; S.mx.hidden = !!off;
@@ -381,30 +384,86 @@
   async function refreshNet(force = false) {
     await Promise.all([fetchOne("/api/traffic", "traffic", force), fetchOne("/api/shield", "shield", force)]);
     if (!visible) return;
-    renderTraffic(); renderVerdict();
+    renderTraffic(); renderVerdict(); renderShareUsage(false);
     // The watchers start on the first read and answer "first reading pending"; look once more shortly after.
     const pending = traffic(net.traffic, net.trafficErr).state === "pending" || shield(net.shield, net.shieldErr).state === "pending";
     clearTimeout(pendingTimer);
     if (pending && !force) pendingTimer = setTimeout(() => visible && refreshNet(true), 12000);
   }
 
-  function renderAll() { renderVerdict(); renderNeeds(); renderMetrics(); renderProjects(); renderActivity(); renderTraffic(); dirty = false; }
+  /* ---------- share by project: memory with every live sample; traffic and CPU from usage.get ---------- */
+  const share = {usage: new Map(), memInput: null, busyTimer: 0, retry: 0};   // usage: window -> {doc, err, at}
+  const usagePath = w => `/api/usage?window=${w}`;
+  const clock = t => new Date(t).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+  const lastOf = arr => arr ? arr[arr.length - 1] : null;
+  function shareProjects() {
+    const users = BM.store.projects(false), names = new Set(users.map(r => r.project));
+    return {users, names, system: BM.store.projects(true).filter(r => !names.has(r.project))};
+  }
+  function renderShareColors() { BM.share.setColors(BM.shareModel.assignColors(BM.store.projects(false).map(r => r.project))); }
+  function renderShareMem() {
+    if (!BM.store.snap.status) return;
+    if (BM.charts.live || !share.memInput) {
+      const {users, system} = shareProjects(), used = lastOf(M.box.mem), age = performance.now() - M.lastAt;
+      const staleWhy = M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && age > 10000 ? "No new reading for more than 10 seconds." : "";
+      share.memInput = {used, total: M.box.memTotal, colors: BM.share.colors(),
+        failed: M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && used == null ? "The box could not measure its memory just now." : "",
+        asOf: used != null && staleWhy ? {time: clock(Date.now() - age), reason: staleWhy} : null,
+        users: users.map(r => {
+          const v = lastOf(M.projects.get(r.project)?.mem);
+          if (v != null) return {name: r.project, value: v};
+          return usageOf(r.project).show ? {name: r.project, value: null, reason: say(M.projects.get(r.project)?.unavailable, "No reading yet.")} : {name: r.project, value: 0};
+        }),
+        sys: system.map(r => ({name: r.project, value: lastOf(M.projects.get(r.project)?.mem) ?? 0}))};
+    }
+    BM.share.update("mem", BM.shareModel.memory({...share.memInput, paused: !BM.charts.live, detail: showSystem()}), {entry: true});
+  }
+  function renderShareUsage(entry) {
+    if (!BM.store.snap.status) return;
+    const w = BM.share.period, u = share.usage.get(w) || {}, {names, system} = shareProjects(), t = traffic(net.traffic, net.trafficErr);
+    const stale = u.doc && u.err ? {time: clock(u.at), reason: refusedText(u.err)}
+      : u.doc && Date.now() - u.at > 300000 ? {time: clock(u.at), reason: "These figures have not been refreshed for over 5 minutes."} : null;
+    const common = {doc: u.doc, window: w, users: [...names], systemNames: new Set(system.map(r => r.project)), colors: BM.share.colors(),
+      error: u.err ? refusedText(u.err) : "", stale, detail: showSystem()};
+    BM.share.update("web", BM.shareModel.usage("web", {...common, offText: t.state === "off" ? t.text : ""}), {entry});
+    BM.share.update("cpu", BM.shareModel.usage("cpu", {...common, offText: M.failed ? say(M.failed, "Live charts stopped.") : ""}), {entry});
+  }
+  async function refreshUsage(force = false) {
+    const w = BM.share.period, u = share.usage.get(w) || {};
+    share.usage.set(w, u);
+    try { const doc = await BM.cache.read(usagePath(w), {maxAge: 60000, force}); if (doc !== u.doc) { u.doc = doc; u.at = Date.now(); } u.err = null; }
+    catch (e) { u.err = e; }
+    if (!visible || w !== BM.share.period) return;
+    renderShareUsage(true);
+    // History starts with the upgrade: while a section has no reading yet, look once more shortly after.
+    clearTimeout(share.retry);
+    if (!force && u.doc && !(u.doc.cpu.covered_s && u.doc.traffic.covered_s)) share.retry = setTimeout(() => visible && refreshUsage(true), 15000);
+  }
+  /** A new period: keep the old rings until its figures arrive; past 150 ms, fade them and say it is loading. */
+  function pickPeriod(w) {
+    clearTimeout(share.busyTimer);
+    if (share.usage.get(w)?.doc) renderShareUsage(false);
+    else share.busyTimer = setTimeout(() => { for (const k of ["web", "cpu"]) BM.share.busy(k, `loading ${BM.shareModel.PERIOD[w]}…`); }, 150);
+    refreshUsage().finally(() => { clearTimeout(share.busyTimer); for (const k of ["web", "cpu"]) BM.share.busy(k, ""); });
+  }
+
+  function renderAll() { renderVerdict(); renderNeeds(); renderShareColors(); renderMetrics(); renderShareUsage(false); renderProjects(); renderActivity(); renderTraffic(); dirty = false; }
 
   function init(root) {
     el = root; build();
     net.traffic = BM.cache.peek("/api/traffic") ?? null; net.shield = BM.cache.peek("/api/shield") ?? null;
-    BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderProjects(); renderActivity(); });
+    BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderShareColors(); renderShareUsage(false); renderProjects(); renderActivity(); });
     BM.on("metrics", renderMetrics);
-    BM.on("prefs", () => { if (visible) renderProjects(); else dirty = true; });
+    BM.on("prefs", () => { if (visible) { renderProjects(); renderShareMem(); renderShareUsage(false); } else dirty = true; });
   }
   function show() {
     visible = true;
     if (dirty) renderAll(); else renderMetrics();
-    refreshNet();
+    refreshNet(); refreshUsage();
     clearInterval(refreshTimer);
-    refreshTimer = setInterval(() => { if (visible && !document.hidden) refreshNet(); }, 60000);
+    refreshTimer = setInterval(() => { if (visible && !document.hidden) { refreshNet(); refreshUsage(); } }, 60000);
   }
-  function hide() { visible = false; clearInterval(refreshTimer); clearTimeout(pendingTimer); }
+  function hide() { visible = false; clearInterval(refreshTimer); clearTimeout(pendingTimer); clearTimeout(share.retry); }
 
   BM.home = {init, show, hide, verdict, checksState, checks, traffic, shield, firewall, jobLine, usage, rateUnit};
 })();

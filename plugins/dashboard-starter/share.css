@@ -1,0 +1,128 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Box screen "By project" donuts (share.js). Token-only: every colour derives from the theme. Layout follows
+   the panel's own width (container queries), because the rail changes it. */
+
+.share{container:shpanel/inline-size;
+  --sh-track:color-mix(in srgb,var(--bm-text) 6%,transparent);
+  --sh-other:color-mix(in oklab,var(--bm-text) 50%,var(--bm-surface-solid));
+  --sh-system:color-mix(in oklab,var(--bm-text) 30%,var(--bm-surface-solid));
+  --sh-hatch-bg:color-mix(in srgb,var(--bm-text) 4%,transparent);
+  --sh-hatch-line:color-mix(in srgb,var(--bm-text-3) 55%,transparent);
+  --sh-size:136px}
+.sec-h .sh-hint{display:none}
+@media (hover:hover){.sec-h .sh-hint{display:flex}}
+.sh-period{margin-left:var(--bm-s3)}
+@media (hover:none){.sec-h .sh-period{margin-left:auto}}
+
+/* grid: 1 column (stacked under 380 px, compact side to 460, side to 900), then 3 columns (stacked, side from 1290) */
+.sh-grid{display:grid;grid-template-columns:minmax(0,1fr)}
+.sh-cell{margin:0;padding:var(--bm-s3) var(--bm-s4) var(--bm-s4);display:flex;flex-direction:column;min-width:0}
+.sh-cell+.sh-cell{border-top:var(--bm-bw) solid var(--bm-surface-border)}
+.sh-h{display:flex;align-items:center;gap:8px;min-height:24px;min-width:0}
+.sh-h .lbl{font-size:var(--bm-size-2);color:var(--bm-text-2);font-weight:var(--bm-w-medium);text-transform:var(--bm-label-case)}
+.sh-h .meta{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:var(--bm-size-1);color:var(--bm-text-3);white-space:nowrap}
+.sh-h .meta .mt{display:inline-flex;align-items:center;gap:4px}
+.sh-h .meta .chip{height:20px;font-size:var(--bm-size-1)}
+.sh-body{display:flex;flex-direction:column;align-items:center;gap:var(--bm-s4);margin-top:var(--bm-s3)}
+.sh-side{align-self:stretch;min-width:0}
+.sh-cell>.problem{padding-inline:0}
+
+@container shpanel (min-width:380px){
+  .share{--sh-size:112px}
+  .sh-body{display:grid;grid-template-columns:var(--sh-size) minmax(0,1fr);gap:var(--bm-s4);align-items:center}
+  .sh-mid{max-width:68px}
+  .sh-mid .l2{font-size:var(--bm-size-4)}
+  .sh-mid .l3 .b,.sh-row .v .x{display:none}
+  .sh-row .nm{font-size:var(--bm-size-2)}
+}
+@container shpanel (min-width:460px){
+  .share{--sh-size:136px}
+  .sh-body{grid-template-columns:var(--sh-size) minmax(0,340px);gap:var(--bm-s5)}
+  .sh-mid{max-width:84px}
+  .sh-mid .l2{font-size:var(--bm-size-5)}
+  .sh-mid .l3 .b,.sh-row .v .x{display:inline}
+  .sh-row .nm{font-size:var(--bm-size-3)}
+}
+@container shpanel (min-width:900px){
+  .sh-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sh-cell+.sh-cell{border-top:0;border-left:var(--bm-bw) solid var(--bm-surface-border)}
+  .sh-body{display:flex;flex-direction:column;align-items:center}
+}
+@container shpanel (min-width:1290px){
+  .sh-body{display:grid;grid-template-columns:var(--sh-size) minmax(0,340px);align-items:center}
+}
+
+/* ring */
+.sh-ring{position:relative;width:var(--sh-size);height:var(--sh-size);flex:none}
+.sh-ring svg{display:block;width:100%;height:100%;overflow:visible;transform-origin:50% 50%}
+.sh-track{fill:none;stroke:var(--sh-track);stroke-width:18}
+[data-state="collecting"] .sh-track{stroke:color-mix(in srgb,var(--bm-text-3) 40%,transparent);stroke-dasharray:2 4}
+.sh-arc{fill:none;stroke:var(--c,var(--sh-system));stroke-width:18;stroke-linecap:butt;
+  transition:stroke-width var(--bm-dur-quick) var(--bm-ease-enter),opacity var(--bm-dur-quick) var(--bm-ease-enter)}
+.sh-arc.k-other{--c:var(--sh-other)}
+.sh-arc.k-system{--c:var(--sh-system)}
+.sh-arc.k-free{stroke:url(#sh-hatch-mem)}
+.sh-hb{fill:var(--sh-hatch-bg)}
+.sh-hl{stroke:var(--sh-hatch-line);stroke-width:1.25}
+.sh-hit{fill:none;stroke:transparent;stroke-width:26;pointer-events:stroke;cursor:default}
+.sh-hit.k-project,.sh-hit.k-other{cursor:pointer}
+.sh-cell.dim .sh-arc:not(.on){opacity:.3}
+.sh-arc.on{stroke-width:22}
+html.bm:not([data-mode="light"]) .sh-arc.on{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--c) 45%,transparent))}
+.is-stale .sh-ring svg{filter:saturate(.25);opacity:.65}
+.is-busy .sh-ring svg,.is-busy .sh-legend{opacity:.5}
+
+/* centre readout */
+.sh-mid{position:absolute;inset:0;margin:auto;max-width:84px;height:max-content;display:flex;flex-direction:column;align-items:center;
+  text-align:center;line-height:1.2;pointer-events:none}
+.sh-mid>span{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-mid .l1{font-size:var(--bm-size-1);color:var(--bm-text-3);text-transform:var(--bm-label-case)}
+.sh-mid .l1.nm{font-size:var(--bm-size-2);color:var(--bm-text);font-weight:var(--bm-w-medium);text-transform:none}
+.sh-mid .l2{font-size:var(--bm-size-5);font-weight:var(--bm-w-strong);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.sh-mid .l2 small{font-size:var(--bm-size-2);font-weight:var(--bm-w-regular);color:var(--bm-text-3);margin-left:2px}
+.sh-mid .l2.sm{font-size:var(--bm-size-3);font-weight:var(--bm-w-medium);color:var(--bm-text-2)}
+/* line 3 wraps to a second line rather than cut "12% of requests" short in wide fonts */
+.sh-mid .l3{font-size:var(--bm-size-1);color:var(--bm-text-3);white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
+.sh-mid>.ic{width:16px;height:16px;color:var(--bm-text-3);margin-bottom:2px}
+
+/* legend */
+.sh-legend,.sh-kids{list-style:none;padding:0;margin:0}
+.sh-row{display:grid;grid-template-columns:10px minmax(0,1fr) auto 3.2em;gap:8px;align-items:center;width:100%;min-height:28px;
+  padding:0 var(--bm-s2);border:0;border-radius:var(--bm-r-md);background:none;text-align:left;cursor:default;
+  transition:background var(--bm-dur-instant)}
+a.sh-row,button.sh-row{cursor:pointer}
+.sh-row:focus-visible{outline-offset:-2px}
+.sh-row.on,.sh-row:hover{background:color-mix(in srgb,var(--bm-text) 6%,transparent)}
+.sh-row .sw{width:10px;height:10px;border-radius:var(--bm-r-sm);background:var(--c,var(--sh-system))}
+.sh-row.k-other .sw{--c:var(--sh-other)}
+.sh-row.k-system .sw{--c:var(--sh-system)}
+.sh-row.k-free .sw{background:repeating-linear-gradient(45deg,var(--sh-hatch-line) 0 1.25px,var(--sh-hatch-bg) 1.25px 4px);box-shadow:inset 0 0 0 1px var(--sh-hatch-line)}
+.sh-row.kid{padding-left:24px;grid-template-columns:10px minmax(0,1fr) auto 3.2em}
+.sh-row.kid .sw{background:none;box-shadow:inset 0 0 0 1.5px var(--c,var(--sh-system))}
+.sh-row.kid .nm{font-size:var(--bm-size-2)}
+.sh-cell.dim .sh-row:not(.on) .sw{opacity:.3}
+.sh-row .nm{display:flex;align-items:center;gap:4px;min-width:0;font-size:var(--bm-size-3);color:var(--bm-text)}
+.sh-row .nm .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-row .nm .ic{color:var(--bm-text-3);transition:transform var(--bm-dur-quick)}
+.sh-row[aria-expanded="true"] .nm .ic{transform:rotate(180deg)}
+.sh-row .v{font-size:var(--bm-size-2);color:var(--bm-text-2);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sh-row .v small{font-size:var(--bm-size-1);color:var(--bm-text-3);margin-left:2px}
+.sh-row .pc{font-size:var(--bm-size-3);font-weight:var(--bm-w-medium);color:var(--bm-text);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.is-stale .sh-row .v,.is-stale .sh-row .pc{color:var(--bm-text-3)}
+@media (pointer:coarse){.sh-row{min-height:36px}}
+
+/* notes and skeleton */
+.sh-notes{display:flex;flex-direction:column;gap:4px;margin-top:var(--bm-s2)}
+.sh-notes:empty{display:none}
+.sh-notes .tline{padding:0 var(--bm-s2);font-size:var(--bm-size-1);min-width:0}
+.sh-notes .tline span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-notes .tline.c-warn .ic{color:var(--bm-warn)}
+.sh-skel{display:flex;flex-direction:column;gap:9px;padding:var(--bm-s2)}
+.sh-skel .skel{height:10px;margin:0}
+.sh-skel .skel:nth-child(1){width:72%} .sh-skel .skel:nth-child(2){width:56%} .sh-skel .skel:nth-child(3){width:40%}
+
+/* entry: the ring settles in once per visit; nothing sweeps, nothing counts up */
+@keyframes sh-settle{from{opacity:0;transform:rotate(-10deg) scale(.94)}}
+@keyframes sh-fade{from{opacity:0}}
+.sh-ring svg.sh-in{animation:sh-settle var(--bm-dur-standard) var(--bm-ease-enter)}
+.sh-legend.sh-in,.sh-mid.sh-in{animation:sh-fade var(--bm-dur-standard) var(--bm-ease-enter)}
