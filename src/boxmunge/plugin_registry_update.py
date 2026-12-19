@@ -49,6 +49,13 @@ def is_starter(release):
             or (publisher.get('issuer'), publisher.get('subject_regexp')) == (STARTER_ISSUER, STARTER_SUBJECT_REGEXP))
 
 
+def ship_fixes(name, release):
+    """How fixes reach this plugin: a registry release update, or a source redeploy."""
+    if is_registry(release or {}):
+        return f'update it with plugin-update {name} --version X.Y.Z once the publisher ships a fix'
+    return f'ship fixes with plugin-deploy {name}'
+
+
 def is_registry(release):
     return release.get('kind', 'registry') == 'registry'
 

@@ -93,3 +93,86 @@ def test_project_path_quarantine_could_not_reach_a_plugin(paths, registry_plugin
     with pytest.raises(quarantine.QuarantineError, match='at least one host'):
         quarantine._complete_action('dashboard', paths, {}, project_dir=paths.project_dir('dashboard'),
                                     hosts=meta.hosts, compose_files=meta.compose_files)
+
+
+def _quarantine_record(paths, name, **extra):
+    import json
+    path = paths.project_quarantine_state(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'action_complete': False, 'cve_id': 'CVE-2026-1', **extra}))
+    return path
+
+
+def _failing_inventory(*a, **kw):
+    from boxmunge.commands.security_scan_inputs import ProjectScanError
+    raise ProjectScanError('scanner down')
+
+
+def test_plugin_scan_clears_stale_quarantine_record_once(paths, registry_plugin, monkeypatch):
+    from boxmunge.commands import security_scan_plugins as plugins
+    from boxmunge.commands.security_scan_inputs import ProjectScanError
+    logged = []
+    monkeypatch.setattr('boxmunge.log.log_operation', lambda c, msg, p, **kw: logged.append(msg))
+    monkeypatch.setattr(plugins, 'plugin_inventory', _failing_inventory)
+    record = _quarantine_record(paths, 'dashboard')
+    for _ in range(2):
+        with pytest.raises(ProjectScanError):  # cleared even when the scan itself fails
+            plugins.scan_plugin_locked(paths, 'dashboard', kev=None, alerts=[])
+    assert not os.path.lexists(record)
+    assert logged == ['cleared a stale quarantine record for plugin dashboard; '
+                      'plugins are alerted, not quarantined']
+
+
+def test_audit_only_plugin_scan_leaves_record(paths, registry_plugin, monkeypatch):
+    from boxmunge.commands import security_scan_plugins as plugins
+    from boxmunge.commands.security_scan_inputs import ProjectScanError
+    monkeypatch.setattr(plugins, 'plugin_inventory', _failing_inventory)
+    record = _quarantine_record(paths, 'dashboard')
+    with pytest.raises(ProjectScanError):
+        plugins.scan_plugin_locked(paths, 'dashboard', kev=None, audit_only=True, image_id='sha256:' + 'b' * 64)
+    assert os.path.lexists(record)
+
+
+def test_held_restart_policies_are_given_back_before_clearing(paths, registry_plugin, monkeypatch):
+    from boxmunge import restart_hold
+    from boxmunge.commands.security_scan_plugins import clear_stale_quarantine
+    released = []
+    monkeypatch.setattr(restart_hold, 'release', lambda name, saved: released.append((name, saved)))
+    record = _quarantine_record(paths, 'dashboard', restart_policies={'boxmunge-plugin-dashboard': 'unless-stopped'})
+    clear_stale_quarantine(paths, 'dashboard')
+    assert released == [('dashboard', {'boxmunge-plugin-dashboard': 'unless-stopped'})]
+    assert not os.path.lexists(record)
+
+
+def test_real_project_quarantine_is_left_alone(paths, registry_plugin, monkeypatch):
+    from boxmunge.commands import security_scan_core as core, security_scan_plugins as plugins
+    record = _quarantine_record(paths, 'shop')
+    monkeypatch.setattr(plugins, 'clear_stale_quarantine', lambda *a: pytest.fail('plugin path for a project'))
+
+    class Stop(Exception):
+        pass
+
+    def stop(*a):
+        raise Stop()
+    monkeypatch.setattr(core, 'load_project_meta', stop)
+    with pytest.raises(Stop):  # the ordinary project path
+        core.scan_one_project_locked(paths, 'shop', kev=None, alerts=[])
+    assert os.path.lexists(record)
+
+
+@pytest.mark.parametrize('kind,expected', [
+    ('registry', 'plugin-update dashboard --version X.Y.Z'), ('source', 'plugin-deploy dashboard')])
+def test_autofix_names_the_way_fixes_reach_the_plugin(paths, registry_plugin, monkeypatch, kind, expected):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from boxmunge.cve import autofix_run
+    from boxmunge.commands import autofix_urgent_scan as urgent
+    release = {'kind': 'source'} if kind == 'source' else {'image': NEW}
+    monkeypatch.setattr('boxmunge.plugin_store.installed', lambda _: {'dashboard': SimpleNamespace(release=release)})
+    outcome = autofix_run._autofix(paths, 'dashboard', (), 'nightly', datetime.now(timezone.utc),
+                                   quarantined_for_patch=False, upstream={})
+    assert expected in outcome.reason
+    warned = []
+    monkeypatch.setattr(urgent, 'log_warning', lambda c, msg, p, **kw: warned.append(msg))
+    urgent.queue_urgent(paths, 'dashboard', downtime=False, now=datetime.now(timezone.utc), keys=(), existing=None)
+    assert expected in warned[0]
