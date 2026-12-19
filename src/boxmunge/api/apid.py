@@ -62,6 +62,7 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
     held = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
     server = UnixHTTPServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True,
                             activated_fd=activated_fd)
+    live = _enable_live_state(app)
     stop = _ShutdownRequest(server)
     stop.start_stopper()
     for sig in _STOP_SIGNALS:
@@ -94,6 +95,19 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
             raise ServerError(unwatched)
     finally:
         stop.close()
+        if live is not None:
+            from boxmunge.api import live_state
+            live_state.disable(live.paths)
+
+
+def _enable_live_state(app):
+    """The served box's live-state collector (api/live_state), for apps that
+    run actions; it starts nothing until a dashboard or status screen reads."""
+    invoker = getattr(app, "_invoker", None)
+    if invoker is None:
+        return None
+    from boxmunge.api import live_state
+    return live_state.enable(invoker.paths, invoker._host, invoker._result_schema_of)
 
 
 _STDIN_FD = 0

@@ -8,6 +8,7 @@ import json
 
 from boxmunge.api.actions._common import PROJECT_PARAM
 from boxmunge.api.context import ActionContext
+from boxmunge.api.live_state.reads import LIVE_FIELDS, LIVE_OPTIONAL, cached_read
 from boxmunge.api.jobs import EVENT_SCHEMA, JOB_ID_PATTERN, JOB_SCHEMA, JobStore
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
@@ -40,8 +41,15 @@ JOB_ID_PARAM: dict[str, Any] = {"type": "string", "pattern": JOB_ID_PATTERN,
 
 
 def _jobs_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    listing = _store(ctx).recent(project=params.get("project"),
-                                 limit=params.get("limit", JOBS_LIMIT_DEFAULT))
+    project, limit = params.get("project"), params.get("limit", JOBS_LIMIT_DEFAULT)
+    live = cached_read(ctx.paths, "jobs")
+    if live is not None:
+        # The live state holds every job, newest first: filter and cut as recent() does.
+        live["jobs"] = [job for job in live["jobs"] if project is None or job["project"] == project][:limit]
+        if not live["unreadable"]:
+            del live["unreadable"]
+        return live
+    listing = _store(ctx).recent(project=project, limit=limit)
     result: dict[str, Any] = {"jobs": [wire_job(job) for job in listing.jobs]}
     if listing.unreadable:
         result["unreadable"] = listing.unreadable
@@ -86,7 +94,8 @@ ACTIONS = (
             "unreadable": {**arr(obj({"id": STRING, "problem": STRING})),
                            "description": "Job records that could not be read, each "
                                           "with the problem; present only when any are."},
-        }, optional=("unreadable",)), handler=_jobs_list, mcp=True,
+            **LIVE_FIELDS,
+        }, optional=("unreadable", *LIVE_OPTIONAL)), handler=_jobs_list, mcp=True,
     ),
     Action(
         name="job.get", tier=Tier.OBSERVE,

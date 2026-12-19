@@ -123,8 +123,10 @@ class ApiApp:
                     return {name for name in load_registered_projects(self._invoker.paths)
                             if permits(self._invoker.paths, grant, "app.data", name)}
                 app_events = relay.event_hub.subscribe(allowed, last_ids)
+            from boxmunge.api import live_state
             return sse.EventStream(target, last_ids, self._event_read,
-                approvals=self.approval_snapshot, approval_watch=watch, app_events=app_events)
+                approvals=self.approval_snapshot, approval_watch=watch, app_events=app_events,
+                live=live_state.get(self._invoker.paths) if fleet else None)
         except BaseException:
             if watch is not None:
                 watch.close()

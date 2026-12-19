@@ -185,17 +185,25 @@ def merge(live: list[HealthCheck], paths: BoxPaths,
     """deploy's live results, with root's for each root check it skipped or
     that root found worse; or the live results and one WARN when the record
     is missing, stale or untrusted."""
+    return [check for check, _ in merge_sourced(live, paths, now)]
+
+
+def merge_sourced(live: list[HealthCheck], paths: BoxPaths,
+                  now: datetime | None = None) -> list[tuple[HealthCheck, datetime | None]]:
+    """merge(), each check paired with root's record time when it came from
+    root's record (or is the WARN about that record), else None."""
     now = now or datetime.now(timezone.utc)
     record, why = problem(paths, now)
     if record is None:
-        return [*live, why] if why else live
+        return [(check, None) for check in live] + ([(why, now)] if why else [])
     merged = []
     for check in live:
         root = record.checks.get(check.name) if check.name in ROOT_CHECKS else None
         if root is not None and (check.status == "skip"
                                  or _SEVERITY[root.status] > _SEVERITY[check.status]):
-            check = from_root(root, record, now)
-        merged.append(check)
+            merged.append((from_root(root, record, now), record.written_at))
+        else:
+            merged.append((check, None))
     return merged
 
 

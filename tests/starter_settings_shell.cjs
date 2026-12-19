@@ -84,6 +84,12 @@ assert.equal(H.liveView('live', false).label, 'Live');
 assert.equal(H.liveView('live', true).state, 'paused');
 assert.equal(H.liveView('connecting', false).label, 'Connecting');
 assert.equal(H.liveView('off', true).label, 'Offline');
+// A section the box says is out of date shows on the live button, with the box's reason.
+const delayed = H.liveView('live', false, [{section: 'health', reason: 'The slow health checks last ran 4 min ago.'}]);
+assert.equal(delayed.state, 'stale'); assert.equal(delayed.label, 'Delayed');
+assert.match(delayed.tip, /Box checks: The slow health checks last ran 4 min ago\./);
+assert.equal(H.liveView('live', true, [{section: 'jobs', reason: 'x'}]).state, 'paused');
+assert.equal(H.liveView('live', false, []).state, 'live');
 const snapJobs = {jobs: [{id: 'a', action: 'project.backup', project: 'wiki', state: 'failed', created_at: '1'},
   {id: 'b', action: 'project.deploy', project: 'shop', state: 'running', created_at: '2'}]};
 assert.deepEqual(plain(H.activeJobs(snapJobs, null).map(j => j.id)), ['b']);

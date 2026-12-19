@@ -429,6 +429,46 @@ def collect_root_checks(paths: BoxPaths) -> list[HealthCheck]:
             for name, check in _checks(paths) if name in ROOT_CHECKS]
 
 
+# --- tiers, for apid's live-state collector (api/live_state) ----------------
+
+# Checks that only read a few state or config files: apid's collector runs
+# these every few seconds while a dashboard is open. Every other check (Docker,
+# network, log and file scans, host tools) is slow and runs about once a
+# minute, so a new check can never make that hot path expensive by default.
+FAST_CHECKS = frozenset({
+    "permissions", "age-key", "lifecycle", "self-test", "alerts", "appearance",
+    "autofix-queue", "dashboard-claim", "dashboard-version", "host-config",
+    "upgrade-probation", "upgrade-slot", "ui-walls", "platform-updates",
+    "cve-scan", "kev-watch", "cve-hardening",
+})
+TIERS = ("fast", "slow")
+
+
+def check_tier(name: str) -> str:
+    return "fast" if name in FAST_CHECKS else "slow"
+
+
+def run_tier(paths: BoxPaths, tier: str, *, log: Callable[[str], bool]) -> list[HealthCheck]:
+    """Run one tier's checks (FAST_CHECKS, or the rest), each under
+    run_guarded; `log(name)` says whether that check's failure is logged."""
+    if tier not in TIERS:
+        raise ValueError(f"unknown health tier {tier!r}")
+    return [run_guarded(name, check, paths, log=log(name))
+            for name, check in _checks(paths) if check_tier(name) == tier]
+
+
+def assemble(paths: BoxPaths, checks: list[HealthCheck]) -> list[tuple[HealthCheck, object]]:
+    """*checks* in report order, as collect_health would show them: run as
+    anyone but root, root's record replaces what it should (root_health).
+    Each comes with root's record time (a datetime) when it is root's, else None."""
+    order = {name: index for index, (name, _) in enumerate(_checks(paths))}
+    ordered = sorted(checks, key=lambda c: order.get(c.name, len(order)))
+    if os.geteuid() == 0:
+        return [(check, None) for check in ordered]
+    from boxmunge.root_health import merge_sourced
+    return merge_sourced(ordered, paths)
+
+
 def run_health(paths: BoxPaths, *, as_json: bool = False) -> int:
     """Run all health checks and report."""
     report = collect_health(paths)

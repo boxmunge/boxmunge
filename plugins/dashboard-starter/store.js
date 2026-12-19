@@ -83,7 +83,18 @@
   }
 
   /* ---------- the box snapshot from the live stream ---------- */
-  const snap = {status: null, health: null, jobs: null, at: 0};
+  // The box pushes a snapshot only when something changed, from its shared live state: every
+  // view reads these sections here and never asks the box again for them.
+  const snap = {status: null, health: null, jobs: null, at: 0, stale: []};
+  const SECTIONS = ["status", "health", "jobs"];
+  /** Sections the box says may be out of date, with its reason: [{section, reason}]. */
+  const staleOf = d => SECTIONS.filter(k => d?.[k]?.stale).map(k => ({section: k, reason: String(d[k].stale)}));
+  function applySnapshot(d) {
+    // Health still on its first pass: keep what we had (null on a cold start) until it arrives.
+    const healthPending = (d.pending || []).includes("health");
+    snap.status = d.status; snap.jobs = d.jobs; snap.health = healthPending ? snap.health : d.health;
+    snap.stale = staleOf(d); snap.at = Date.now();
+  }
   let ui = null, uiPromise = null;
   function loadUi() { uiPromise ||= get("/api/ui").then(d => (ui = d)); return uiPromise; }
 
@@ -159,8 +170,7 @@
     es.addEventListener("open", () => { if (source === es) { setState("live"); backfill(); } });
     es.addEventListener("snapshot", e => {
       if (source !== es) return;
-      const d = data(e);
-      snap.status = d.status; snap.health = d.health; snap.jobs = d.jobs; snap.at = Date.now();
+      applySnapshot(data(e));
       setState("live"); emit("snapshot", snap);
     });
     es.addEventListener("metrics", e => {
@@ -199,7 +209,7 @@
   BM.http = {get, post, q};
   BM.cache = {peek, read, invalidate};
   BM.store = {
-    snap, metrics, connect, loadCatalog, loadUi, loadSession, backfill,
+    snap, metrics, connect, loadCatalog, loadUi, loadSession, backfill, staleOf,
     get catalog() { return catalog; }, get ui() { return ui; }, get session() { return session; }, get live() { return state; },
     entry, tier, can,
     /** Projects the owner sees: real ones, minus system and plugin projects unless asked for. */

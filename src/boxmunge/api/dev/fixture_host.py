@@ -32,6 +32,18 @@ class FixtureHost:
     def health_report(self) -> dict[str, Any]:
         return json.loads((self._dev / "health.json").read_text())
 
+    def health_pass(self, tier: str, *, log=lambda name: True) -> list[dict[str, Any]]:
+        """The fixture report's checks of one tier (as LiveHost.health_pass)."""
+        from boxmunge.commands.health_cmd import TIERS, check_tier
+        if tier not in TIERS:
+            raise ValueError(f"unknown health tier {tier!r}")
+        return [check for check in self.health_report()["checks"] if check_tier(check["name"]) == tier]
+
+    def health_assemble(self, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The fixture report's order; a fixture has no root record."""
+        order = {check["name"]: index for index, check in enumerate(self.health_report()["checks"])}
+        return [{**check, "root_at": None} for check in sorted(checks, key=lambda c: order.get(c["name"], len(order)))]
+
     def project_check(self, project: str) -> dict[str, Any]:
         return json.loads((self._dev / "checks" / f"{project}.json").read_text())
 

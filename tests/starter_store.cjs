@@ -97,6 +97,13 @@ const sample = seq => ({seq, at: '2026-12-19T00:00:00Z', box: {cpu_pct: seq % 10
     assert.equal(BM.store.project('shop').status, 'ok');
     assert.deepEqual(Array.from(BM.store.projects(), r => r.project), ['shop']);
     assert.equal(BM.store.projects(true).length, 2);
+    // Health still on its first pass keeps what the view had; stale sections come with the box's reason.
+    es.fire('snapshot', {ok: true, data: {status: {projects: [], stale: null}, health: null, pending: ['health'],
+      jobs: {jobs: [], stale: 'Not refreshed for 40 s.'}}});
+    assert.deepEqual(JSON.parse(JSON.stringify(BM.store.snap.health)), {checks: []});
+    assert.deepEqual(JSON.parse(JSON.stringify(BM.store.snap.stale)), [{section: 'jobs', reason: 'Not refreshed for 40 s.'}]);
+    es.fire('snapshot', {ok: true, data: {status: {projects: []}, health: {checks: [{name: 'docker'}], stale: null}, jobs: {jobs: []}}});
+    assert.equal(BM.store.snap.health.checks.length, 1); assert.equal(BM.store.snap.stale.length, 0);
     es.fire('approval', {ok: true, data: {approval_id: 'A', status: 'approved'}});
     assert.equal(seen.approval.status, 'approved');
     es.fire('api_error', {ok: false, error: {message: 'API event stream disconnected.'}});

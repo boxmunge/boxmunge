@@ -155,7 +155,9 @@
   async function write(action, endpoint, params, label, button) {
     if (typeof BM.actions?.run !== "function") throw new Error("Actions are not loaded. Reload the page.");
     // run() never rejects; a refusal or cancel shows as its result line next to the button.
-    const outcome = await BM.actions.run({action, inline: endpoint, params, label, passkey: true}, button);
+    // Saving off-site storage checks it from the box first (up to about 10 s): say so while it runs.
+    const runText = action === "settings.set_offsite" ? "Checking your backup storage…" : undefined;
+    const outcome = await BM.actions.run({action, inline: endpoint, params, label, passkey: true, runText}, button);
     if (outcome.ok) { editing = null; await loadBox(); }
     return outcome.ok;
   }
@@ -347,7 +349,7 @@
       return;
     }
     if ("testAlerts" in d) {
-      t.classList.add("busy"); t.disabled = true;
+      t.classList.add("busy"); t.disabled = true; BM.ui.toast("Sending a test alert…", "refresh");
       try { await BM.http.post("/api/settings/test-alerts", {}); BM.ui.toast("Test alert sent"); }
       catch (err) { BM.ui.toast(BM.words.say(err.message), "warn", "warn"); }
       finally { t.classList.remove("busy"); t.disabled = false; }
