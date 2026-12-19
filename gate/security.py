@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from http.cookies import SimpleCookie
 
+from gate.client import ApidRefused
 from gate.wall_paths import WALL_LEAVE_PATH, wall_path_allowed
 
 WALL_COOKIE = "__Host-boxmunge-wall"
@@ -158,6 +159,8 @@ def wall_forward(gate, host, headers, secret):
         return wall_ended(heading='This status screen is not valid.')
     try:
         result = gate.check('wall.check', host, secret)
+    except ApidRefused as exc:
+        return 503, {}, str(exc)[:300].encode()
     except OSError:
         return 503, {}, WALL_UNAVAILABLE
     except ValueError as exc:
@@ -190,6 +193,8 @@ def wall_exchange(gate, host, headers, query):
     gate.limits.attempt(headers.get('X-Real-IP', 'unknown'), 'exchange')
     try:
         result = gate._apid('wall.exchange', {'host': host, 'code': values[0]})
+    except ApidRefused as exc:
+        return 503, {}, str(exc)[:300].encode()
     except OSError:
         return 503, {}, WALL_UNAVAILABLE
     except ValueError as exc:

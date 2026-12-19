@@ -33,8 +33,10 @@ def forward_headers(cookie):
 
 
 @pytest.fixture
-def wired(screens, sock_path):
+def wired(screens, sock_path, monkeypatch):
     """A paired screen checked through the real gate, apid wire and store."""
+    import gate.app
+    monkeypatch.setattr(gate.app, 'SCREEN_CHECK_TTL', 0)  # these tests follow apid's answer per request
     from gate.app import Gate
     from gate.client import Apid
     from gate.security import wall_cookie
