@@ -157,14 +157,29 @@ def test_non_string_status_or_name_warns_instead_of_breaking_the_view():
     assert checks == [{'name': 'Firewall', 'status': 'warn', 'reason': G}, {'name': wall_views.GENERIC_CHECK, 'status': 'warn', 'reason': G}]
 
 
-def test_unconfigured_alerts_show_as_alerts_with_a_short_reason_never_the_detail():
-    # VM gate: "Pushover not configured" showed as "Background jobs: Warning / No detail given."
-    detail = ('Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box '
-              'can alert you. Set user_key and app_token under `pushover:` in /opt/boxmunge/config/boxmunge.yml')
-    rows = [{'name': 'jobs-runner', 'status': 'ok'}, {'name': 'alerts', 'status': 'warn', 'detail': detail}]
+UNSET_ALERTS = ('Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box '
+                'can alert you. Set user_key and app_token under `pushover:` in /opt/boxmunge/config/boxmunge.yml')
+PRERELEASE = ('this box runs the pre-release 0.13.5-rc.4, so it gets no automatic updates (security fixes included) '
+              'until it moves to the final: `upgrade --target 0.13.5` once 0.13.5 is out')
+
+
+def test_setup_gaps_are_left_off_status_screens():
+    # VM gate: "Pushover not configured" showed as "Background jobs: Warning / No detail given." A setup gap is
+    # no fault, so a screen leaves it out rather than painting a tile as a warning.
+    rows = [{'name': 'jobs-runner', 'status': 'ok'}, {'name': 'alerts', 'status': 'warn', 'detail': UNSET_ALERTS},
+            {'name': 'platform-updates', 'status': 'warn', 'detail': PRERELEASE}, {'name': 'offsite-backup', 'status': 'warn'}]
     checks = wall_views.project('health.get', {'checks': rows})['checks']
-    assert checks == [{'name': 'Background jobs', 'status': 'ok'},
-                      {'name': 'Alerts', 'status': 'warn', 'reason': 'Alerts cannot be sent yet.'}]
+    assert checks == [{'name': 'Background jobs', 'status': 'ok'}]
     assert 'pushover' not in json.dumps(checks).lower()
+
+
+def test_wrong_alert_settings_and_other_update_warnings_still_warn_on_screens():
+    rows = [{'name': 'alerts', 'status': 'warn', 'detail': 'no alert can be sent until this is corrected: pushover: not a mapping'},
+            {'name': 'platform-updates', 'status': 'warn', 'detail': 'auto-update is off'},
+            {'name': 'offsite-backup', 'status': 'error', 'detail': 'upload failed'}]
+    checks = wall_views.project('health.get', {'checks': rows})['checks']
+    assert {'name': 'Alerts', 'status': 'warn', 'reason': 'Alerts cannot be sent yet.'} in checks
+    assert {'name': 'Updates', 'status': 'warn', 'reason': G} in checks
+    assert {'name': wall_views.GENERIC_CHECK, 'status': 'error', 'reason': G} in checks
     # A status screen's viewer may have no dashboard, so the generic reason points nowhere.
     assert G == 'Needs attention.'

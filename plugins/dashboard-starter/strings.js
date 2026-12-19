@@ -270,6 +270,23 @@
     return plainClauses(text.replace(STATE_WORD, k => state(k).label.toLowerCase()).replace(/\s*\(\s*\d+ blocked[^)]*\)/g, ""));
   }
 
+  /* Setup gaps: a box check whose warning only says something is not set up yet. They are listed apart
+     ("to set up") and never count as a need. Only a warning in the setup wording qualifies: a failure, a
+     wrong setting or any other warning from the same check stays a need. wall_views.SETUP_CHECKS matches. */
+  const SETUP = {
+    alerts: {re: /^Pushover is not configured/, section: "alerts", title: "Alerts"},
+    "offsite-backup": {re: /^/, section: "backups", title: "Off-site backups", why: "Off-site backups aren't set up yet: set them up in Settings."},
+    "platform-updates": {re: /^this box runs the pre-release /, title: "Automatic updates"},
+  };
+  const isSetup = c => c?.status === "warn" && !!SETUP[c.name]?.re.test(String(c.detail ?? ""));
+  /** The box's setup gaps from the snapshot: [{check, title, why, section}]; section is the Settings row, when one covers it. */
+  function setup(snap) {
+    return (snap.health?.checks || []).filter(isSetup).map(c => {
+      const s = SETUP[c.name];
+      return {check: c.name, title: s.title, why: s.why || checkDetail(c.name, c.detail) || NEEDS_LOOK, section: s.section || null};
+    });
+  }
+
   /* What needs the owner, per project, from the snapshot. Most urgent first. */
   function needs(snap) {
     const out = [];
@@ -299,7 +316,7 @@
     const listed = new Set(out.map(n => n.project));
     for (const c of snap.health?.checks || []) {
       const tone = checkTone(c.status);
-      if (tone === "ok") continue;
+      if (tone === "ok" || isSetup(c)) continue;
       if (c.name === "lifecycle") { const named = lifecycleNames(c.detail); if (named.length && named.every(p => listed.has(p))) continue; }
       if (c.name === "dashboard-claim" && tone === "warn") {
         const m = /switches off at (\d{4}-\d\d-\d\d \d\d:\d\d) UTC/.exec(c.detail || "");
@@ -328,5 +345,5 @@
     return {live: true, tip: ""};
   }
 
-  BM.words = {running, state, projectState, settling, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkTone, checkDetail, NEEDS_LOOK, needs, humanise};
+  BM.words = {running, state, projectState, settling, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkTone, checkDetail, NEEDS_LOOK, needs, setup, isSetup, humanise};
 })();

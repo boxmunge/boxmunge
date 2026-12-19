@@ -46,6 +46,19 @@ CHECK_REASONS = {
     'alerts': 'Alerts cannot be sent yet.',
 }
 GENERIC_REASON = 'Needs attention.'
+# A warning that only says something is not set up yet is no fault, so a status screen leaves it out
+# (the owner's home lists it under "to set up"). Same rule as SETUP in the starter's strings.js.
+SETUP_CHECKS = {
+    'alerts': re.compile(r'Pushover is not configured'),
+    'offsite-backup': re.compile(r''),
+    'platform-updates': re.compile(r'this box runs the pre-release '),
+}
+
+
+def is_setup(row):
+    pattern = SETUP_CHECKS.get(row.get('name')) if isinstance(row.get('name'), str) else None
+    detail = row.get('detail') if isinstance(row.get('detail'), str) else ''
+    return pattern is not None and row.get('status') == 'warn' and pattern.match(detail) is not None
 STATUS_RANK = {'error': 0, 'warn': 1, 'ok': 2, 'skip': 3}
 FAILURE_WORDS = frozenset(('fail', 'failed', 'critical'))
 JOB_FIELDS = ('id', 'action', 'project', 'state', 'created_at', 'started_at', 'finished_at')
@@ -73,6 +86,8 @@ def screen_checks(rows):
     """One row per generic label, carrying the worst status of the checks that share it."""
     merged = {}
     for row in rows:
+        if is_setup(row):
+            continue
         name = row.get('name')
         label = LABEL_OF.get(name, GENERIC_CHECK) if isinstance(name, str) else GENERIC_CHECK
         status = row.get('status')

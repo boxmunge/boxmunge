@@ -166,11 +166,14 @@ const CROWDSEC = 'CrowdSec not active (last result: exit-code), so nothing detec
 const ALERTS = 'Pushover is not configured (pushover.user_key, pushover.app_token missing), so nothing on this box can alert you: health failures, '
   + 'CVE quarantines, failed container updates, blocked security releases and failing OS updates go unreported. Set user_key and app_token '
   + 'under `pushover:` in /opt/boxmunge/config/boxmunge.yml, then run `test-alert`';
-const gate = W.needs(snapWith([{name: 'platform-updates', status: 'warn', detail: PRERELEASE}, {name: 'crowdsec', status: 'warn', detail: CROWDSEC},
-  {name: 'alerts', status: 'warn', detail: ALERTS}]));
+// Unset alerts and the pre-release are setup gaps (listed under "to set up", below), the shield a need.
+const gateSnap = snapWith([{name: 'platform-updates', status: 'warn', detail: PRERELEASE}, {name: 'crowdsec', status: 'warn', detail: CROWDSEC},
+  {name: 'alerts', status: 'warn', detail: ALERTS}]);
+assert.deepEqual(Array.from(W.needs(gateSnap), n => n.why), ['The shield is not running, so nothing detects attacks.']);
+const gate = [...W.needs(gateSnap), ...W.setup(gateSnap)];
 assert.deepEqual(Array.from(gate, n => n.why), [
-  'This box runs the test version 0.13.5-rc.4, so it gets no automatic updates, security fixes included, until it moves to a final release.',
   'The shield is not running, so nothing detects attacks.',
+  'This box runs the test version 0.13.5-rc.4, so it gets no automatic updates, security fixes included, until it moves to a final release.',
   "Alerts aren't set up yet: set them up in Settings."]);
 for (const n of gate) {
   assert.doesNotMatch(n.why, /pushover|user_key|app_token|supervisor|says why|once 0\.13\.5 is out|`|sudo/i, n.why);
@@ -242,6 +245,34 @@ for (const [name, detail, want] of REAL) {
 assert.equal(W.checkDetail('x', 'the frobnicator is stale; run: sudo boxmunge-server frob'), 'The frobnicator is stale.');
 assert.equal(W.checkDetail('x', 'stale. run: sudo boxmunge-server frob'), '');
 assert.equal(W.needs(snapWith([{name: 'x', status: 'warn', detail: 'Run `sudo boxmunge-server fix`.'}]))[0].why, W.NEEDS_LOOK);
+
+// "To set up": setup gaps never count as needs; the verdict stays "All fine" and names how many.
+const fullVerdict = snap => H.verdict(W.needs(snap), H.checksState(snap), W.setup(snap).length);
+const UNSET = {name: 'alerts', status: 'warn', detail: ALERTS}, PRE = {name: 'platform-updates', status: 'warn', detail: PRERELEASE};
+const onlySetup = snapWith([{name: 'docker', status: 'ok'}, UNSET, PRE]);
+assert.equal(W.needs(onlySetup).length, 0);
+assert.equal(fullVerdict(onlySetup).text, 'All fine · 2 to set up'); assert.equal(fullVerdict(onlySetup).tone, 'ok');
+const gaps = W.setup(onlySetup);
+assert.deepEqual(Array.from(gaps, g => [g.check, g.section]), [['alerts', 'alerts'], ['platform-updates', null]]);
+assert.equal(gaps[0].why, "Alerts aren't set up yet: set them up in Settings.");
+assert.match(gaps[1].why, /^This box runs the test version 0\.13\.5-rc\.4, so it gets no automatic updates/);
+assert.equal(W.setup(snapWith([{name: 'offsite-backup', status: 'warn', detail: 'no off-site backup is set up'}]))[0].section, 'backups');
+for (const g of gaps) { assert.match(g.why, /^[A-Z].*\.$/); assert.doesNotMatch(g.why, /`|sudo|pushover\.|user_key/); }
+// Setup plus a real need: the need decides the verdict, the gaps are still listed apart.
+const mixed = snapWith([UNSET, {name: 'disk', status: 'error', detail: 'Disk 97% full.'}]);
+assert.equal(fullVerdict(mixed).text, '1 thing needs you'); assert.equal(W.needs(mixed).length, 1); assert.equal(W.setup(mixed).length, 1);
+// A wrong alert setting, another platform-updates warning, or a failing setup check is a need, never setup.
+for (const c of [{name: 'alerts', status: 'warn', detail: 'no alert can be sent until this is corrected: pushover: not a mapping'},
+  {name: 'platform-updates', status: 'warn', detail: 'auto-update is off'}, {name: 'alerts', status: 'error', detail: ALERTS},
+  {name: 'offsite-backup', status: 'fail', detail: 'no off-site backup'}]) {
+  const s = snapWith([c]);
+  assert.equal(W.setup(s).length, 0, c.detail); assert.equal(W.needs(s).length, 1, c.detail); assert.notEqual(fullVerdict(s).text.slice(0, 8), 'All fine');
+}
+// Stale or pending checks never read as fine, setup gaps or not.
+assert.equal(fullVerdict({...onlySetup, stale: [{section: 'health', reason: 'Not refreshed.'}]}).text, 'Checks delayed');
+assert.equal(H.verdict([], {state: 'pending'}, 2).text, 'Checking…');
+// The checks chip's tooltip uses the same "needs a look" words when a detail has nothing plain left.
+assert.match(H.checks({checks: [{name: 'x', status: 'warn', detail: 'Run `sudo boxmunge-server fix`.'}]}).tip, /^X: Needs a look: the health report has the details\.$/);
 
 // Stopped projects: dash and flat line unless containers still run
 assert.equal(H.usage('paused', 0).show, false); assert.equal(H.usage('quarantined', null).show, false);
