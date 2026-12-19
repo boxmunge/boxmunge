@@ -187,8 +187,12 @@ def test_scan_inventory_for_registry_candidate_is_the_image_alone(runner, monkey
     monkeypatch.setattr('boxmunge.plugin_store.installed', lambda _: run.store.read())
     candidate = LOCAL[f'{REPO}@{D2}']
     assert [t.image_ref for t in plugin_inventory(run.paths, 'dashboard', image_id=candidate).targets] == [candidate]
-    with pytest.raises(ProjectScanError, match='no source registration'):
-        plugin_inventory(run.paths, 'dashboard')  # fleet scans stay source-only
+    monkeypatch.setattr('boxmunge.docker_containers.project_containers', lambda _: [])
+    monkeypatch.setattr('boxmunge.plugin_registry_update.local_image', lambda ref: LOCAL[ref])
+    fleet = plugin_inventory(run.paths, 'dashboard')  # fleet scans: the registered image by ID
+    assert [t.image_ref for t in fleet.targets] == [LOCAL[f'{REPO}@{D1}']]
+    with pytest.raises(ProjectScanError, match='has no registration'):
+        plugin_inventory(run.paths, 'missing')
 
 
 def test_rollback_restores_previous_registry_image(runner):
@@ -369,7 +373,7 @@ def test_registry_install_scan_refusal_keeps_installed_release(manager):
     assert manager.store.entries()['dashboard'] == {k: v for k, v in first.items() if k != 'name'}
 
 
-def test_backend_scan_discards_unpinned_refused_pull(monkeypatch):
+def test_backend_scans_by_local_id_and_discards_only_unpinned(monkeypatch):
     from boxmunge import plugin_images, plugin_registry_update as reg
     from boxmunge.commands import quarantine_gate
     from boxmunge.plugin_backend import DockerPluginBackend
@@ -378,16 +382,48 @@ def test_backend_scan_discards_unpinned_refused_pull(monkeypatch):
     removed, calls = [], []
     monkeypatch.setattr(reg, 'local_image', lambda ref: LOCAL[ref])
     monkeypatch.setattr(plugin_images, '_remove', lambda kind, name: removed.append(name))
-
-    def scan(paths, name, image_id, *, registry):
-        calls.append((image_id, registry))
-        raise ValueError('quarantinable')
-    monkeypatch.setattr(quarantine_gate, 'scan_plugin_image', scan)
-    for pinned in (None, registry_release(digest=D2)):
-        with pytest.raises(ValueError):
-            backend.scan_registry_image('dashboard', f'{REPO}@{D2}', pinned)
-    assert calls == [(LOCAL[f'{REPO}@{D2}'], True)] * 2
+    monkeypatch.setattr(quarantine_gate, 'scan_plugin_image',
+                        lambda paths, name, image_id, *, registry: calls.append((image_id, registry)))
+    backend.scan_registry_image('dashboard', f'{REPO}@{D2}')
+    assert calls == [(LOCAL[f'{REPO}@{D2}'], True)]
+    for pinned in (None, registry_release(digest=D2), {**registry_release(), 'previous': registry_release(digest=D2)}):
+        backend.discard_registry_image(f'{REPO}@{D2}', pinned)
     assert removed == [f'{REPO}@{D2}']  # only when nothing pins it
+
+
+@pytest.mark.parametrize('refusal', ['host', 'name', 'scan'])
+def test_registry_install_refusal_discards_unpinned_pull(manager, refusal):
+    from boxmunge.commands.security_scan_inputs import ProjectScanError
+    from tests.test_plugin_lifecycle import IMAGE, install
+    if refusal == 'host':
+        manager.backend.preflight = lambda host: (_ for _ in ()).throw(ValueError('A project already serves this UI host.'))
+    elif refusal == 'name':
+        manager.backend.block['name'] = 'other'
+    else:
+        manager.backend.scan_refusal = ProjectScanError('quarantinable (CVE-1)')
+    with pytest.raises(ValueError):
+        install(manager)
+    assert manager.backend.discarded == [IMAGE]
+
+
+def test_registry_reinstall_refusal_keeps_pinned_image(manager):
+    from tests.test_plugin_lifecycle import install
+    install(manager)
+    manager.backend.preflight = lambda host: (_ for _ in ()).throw(ValueError('DNS is not ready'))
+    with pytest.raises(ValueError):
+        install(manager)
+    assert getattr(manager.backend, 'discarded', []) == []
+
+
+def test_unorderable_installed_version_refuses_with_root_reinstall(runner):
+    run, backend = runner
+    entries = run.store.entries()
+    entries['dashboard']['release']['version'] = 'latest'
+    run.store.write(entries)
+    result = run.run_request(REQUEST, os.getuid())
+    assert result['status'] == 'refused' and "records version 'latest'" in result['reason']
+    assert f'sudo boxmunge-server plugin install {REPO} --version 1.1.0' in result['reason']
+    assert not backend.verified
 
 
 def test_incomplete_scan_suggests_retry(runner, monkeypatch):

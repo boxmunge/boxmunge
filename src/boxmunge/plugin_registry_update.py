@@ -118,7 +118,11 @@ def prepare(entry, name, version, artifact):
                       f'boxmunge updates it automatically after each boxmunge upgrade; upgrade the platform '
                       f'to move it to a newer version. Nothing was changed.')
     installed = release['version']
-    if VERSION_RE.fullmatch(installed) and semver_key(version) < semver_key(installed):
+    if not isinstance(installed, str) or not VERSION_RE.fullmatch(installed):
+        raise Refusal(f'Plugin {name} records version {installed!r}, which is not a release version, so an update '
+                      f'cannot be ordered against it. Nothing was changed. Root reinstalls it after review: '
+                      f'{install_command(entry, name, version)}')
+    if semver_key(version) < semver_key(installed):
         raise Refusal(f'Plugin {name} runs {installed}; {version} is older, and plugin-update only moves forward. '
                       f'Use plugin-rollback {name} to return to the previous image, or root installs an older '
                       f'release with sudo: {install_command(entry, name, version)}. Nothing was changed.')

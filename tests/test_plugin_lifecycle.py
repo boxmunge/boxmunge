@@ -38,11 +38,16 @@ class Backend:
     def default_host(self, _):
         return "ui.example.com"
 
-    def scan_registry_image(self, name, image, release):
+    def scan_registry_image(self, name, image):
         # The pre-start scan; not in `calls`, which lists lifecycle steps.
         self.scanned = [*getattr(self, "scanned", []), image]
         if getattr(self, "scan_refusal", None):
             raise self.scan_refusal
+
+    def discard_registry_image(self, image, release):
+        pinned = release and image in (release.get("image"), (release.get("previous") or {}).get("image"))
+        if not pinned:
+            self.discarded = [*getattr(self, "discarded", []), image]
 
     def image_present(self, image):
         # Heal's record check; deliberately not in `calls`, which lists lifecycle steps.

@@ -20,7 +20,7 @@ from boxmunge.commands.security_scan_relevance import check_declared_runtimes
 from boxmunge.commands.security_scan_inputs import (
     ProjectHardening, ProjectMeta, ScanTarget, hardening_profile, identify,
     load_all_suppressions, load_prior_decisions, load_project_meta, load_user_model,
-    source_plugins,
+    scanned_plugins,
 )
 from boxmunge.commands.security_enforce import (
     Enforcement,
@@ -223,7 +223,7 @@ def scan_one_project(
             )
         finally:
             # Also when the scan raised: staging is judged by its own images.
-            if not audit_only and project not in source_plugins(paths):
+            if not audit_only and project not in scanned_plugins(paths):
                 from boxmunge.commands.security_staging import judge_staging
                 judge_staging(paths, project)
 
@@ -329,7 +329,7 @@ def scan_one_project_locked(
     """Inner scan body. Caller MUST hold the per-project lock."""
     if alerts is None and not audit_only:
         raise ValueError("scan_one_project needs an `alerts` list unless audit_only")
-    if project in source_plugins(paths):
+    if project in scanned_plugins(paths):
         from boxmunge.commands.security_scan_plugins import scan_plugin_locked
         return scan_plugin_locked(paths, project, kev=kev, audit_only=audit_only,
                                   scanned=scanned, alerts=alerts, clock=clock)

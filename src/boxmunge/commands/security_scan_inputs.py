@@ -244,23 +244,40 @@ class ImageInventory:
     not_started: list[str] = field(default_factory=list)
 
 
-def source_plugins(paths: BoxPaths) -> dict[str, Any]:
-    """Source registrations, independent of deploy-writable project files."""
+def scanned_plugins(paths: BoxPaths) -> dict[str, Any]:
+    """Every plugin registration, source or signed registry release. Fleet
+    scans judge these through the plugin path: scan and alert, never a
+    project quarantine (a plugin's container, host and restart belong to
+    root's runtime, not to its project files)."""
     from boxmunge.plugin_store import installed
     try:
         return {name: entry for name, entry in installed(paths).items()
-                if (entry.release or {}).get("kind") == "source"}
-    except (OSError, ValueError) as exc:
-        raise ProjectScanError(f"Cannot read source plugin registrations: {exc}") from exc
-
-
-def _registry_plugin(paths: BoxPaths, plugin: str) -> bool:
-    from boxmunge.plugin_store import installed
-    try:
-        entry = installed(paths).get(plugin)
+                if (entry.release or {}).get("kind", "registry") in ("source", "registry")}
     except (OSError, ValueError) as exc:
         raise ProjectScanError(f"Cannot read plugin registrations: {exc}") from exc
-    return entry is not None and (entry.release or {}).get("kind", "registry") == "registry"
+
+
+def is_registry_plugin(entry: Any) -> bool:
+    return (entry.release or {}).get("kind", "registry") == "registry"
+
+
+def _registry_inventory(plugin: str, image_id: str, *, running: bool) -> ImageInventory:
+    """A signed registry release has no build inputs on this box: the image
+    is everything that runs. Fleet scans (`running`) also cover every
+    existing container, as for source plugins."""
+    from boxmunge.supply_chain.refs import DIGEST_RE
+    if not DIGEST_RE.fullmatch(image_id):
+        raise ProjectScanError(f"Plugin {plugin!r} needs a local sha256 image ID")
+    refs = {image_id: "ui"}
+    if running:
+        try:
+            for container in docker_containers.project_containers(plugin):
+                refs[container.image_ref] = "ui"
+        except DockerError as exc:
+            raise ProjectScanError(f"Plugin {plugin!r}: {exc}") from exc
+    inventory = ImageInventory(BASIS_STARTUP_IMAGES, None)
+    inventory.targets.extend(ScanTarget(service, ref) for ref, service in refs.items())
+    return inventory
 
 
 def plugin_inventory(paths: BoxPaths, plugin: str, *,
@@ -273,17 +290,21 @@ def plugin_inventory(paths: BoxPaths, plugin: str, *,
     """
     from boxmunge.supply_chain.ledger import read_ledger
     from boxmunge.supply_chain.refs import DIGEST_RE
-    entry = source_plugins(paths).get(plugin)
-    if image_id is not None and (registry or entry is None and _registry_plugin(paths, plugin)):
-        # A signed registry release has no build inputs on this box: the
-        # candidate image is everything that will run.
-        if not DIGEST_RE.fullmatch(image_id):
-            raise ProjectScanError(f"Plugin {plugin!r} needs a local sha256 image ID")
-        inventory = ImageInventory(BASIS_STARTUP_IMAGES, None)
-        inventory.targets.append(ScanTarget("ui", image_id))
-        return inventory
+    entry = scanned_plugins(paths).get(plugin)
+    if registry or entry is not None and is_registry_plugin(entry):
+        if image_id is not None:  # a candidate (no registration yet at first install)
+            return _registry_inventory(plugin, image_id, running=False)
+        if entry is None:
+            raise ProjectScanError(f"Plugin {plugin!r} has no registration")
+        from boxmunge.plugin_registry_update import local_image
+        try:
+            current = local_image(entry.release["image"])
+        except ValueError as exc:
+            raise ProjectScanError(f"Plugin {plugin!r}: its image {entry.release['image']} "
+                                   f"cannot be resolved locally: {exc}") from exc
+        return _registry_inventory(plugin, current, running=True)
     if entry is None:
-        raise ProjectScanError(f"Plugin {plugin!r} has no source registration")
+        raise ProjectScanError(f"Plugin {plugin!r} has no registration")
     selected = image_id if image_id is not None else entry.release["image_id"]
     if not isinstance(selected, str) or not DIGEST_RE.fullmatch(selected):
         raise ProjectScanError(f"Plugin {plugin!r} needs a local sha256 image ID")

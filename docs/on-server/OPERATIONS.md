@@ -5424,10 +5424,11 @@ previous image is retained, so
 a trust change prints the `sudo boxmunge-server plugin install` command that
 accepts it after review. A refused image is removed again unless the
 registration still pins it, and the runner removes registry images that are
-neither current nor previous after each swap. These gates record no scan
-state. Nightly fleet scans reach a registry plugin as an ordinary project,
-from the manifest and Compose file in its project directory, not through the
-source-plugin path; the `plugin-scan` health row covers source plugins only.
+neither current nor previous after each swap. Nightly fleet scans judge a
+registry plugin as they judge source plugins: its registered image by local
+ID and every existing container, scanned and alerted, never quarantined (the
+alert says to update with `plugin-update`). The `plugin-scan` health row
+covers source plugins only.
 
 Root first installs a source plugin with `sudo boxmunge-server plugin install
 --source SOURCE`. The deploy shell can then run `plugin-deploy NAME [--ref REF |
@@ -5458,7 +5459,8 @@ Install, redeploy, rollback and heal of a new image scan before start and refuse
 quarantine-level CVEs or incomplete scans. Heal of an already-admitted image
 scans and alerts while keeping it running. Older images without admission
 records are admitted-unknown and alert. Fleet scans cover source images,
-existing containers and recorded pinned build bases with the balanced policy.
+registry plugin images, existing containers and recorded pinned build bases
+with the balanced policy.
 The base ledger holds the latest build's bases, not image-bound base history;
 fleet scans alert and keep plugins running. Automatic plugin quarantine, its
 held 503 and automatic lift are unavailable in 0.13.1. Consent is retained.

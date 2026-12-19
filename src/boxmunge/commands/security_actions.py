@@ -197,8 +197,8 @@ def _send_digest(paths: BoxPaths, run: FleetRun) -> None:
 
 def _enforce_fleet(paths: BoxPaths, run: FleetRun) -> None:
     """Phase 2: new quarantines for the whole run, via the circuit breaker."""
-    from boxmunge.commands.security_scan_inputs import source_plugins
-    plugins = source_plugins(paths)
+    from boxmunge.commands.security_scan_inputs import scanned_plugins
+    plugins = scanned_plugins(paths)
     try:
         phase2 = apply_new_quarantines(paths, {name: scan for name, scan in run.scans.items()
                                              if name not in plugins})

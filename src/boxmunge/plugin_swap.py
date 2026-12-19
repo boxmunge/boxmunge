@@ -37,9 +37,7 @@ class Swap:
         self.backend.redeploy(name, entry, entries)
         self.fault('after_compose')
         self.backend.wait_healthy(name, image)
-        if scan is not None and entry['release'].get('kind') == 'source':
-            # The source plugin path keeps this record; fleet scans judge a registry
-            # plugin as a project from its compose file and keep their own.
+        if scan is not None:
             self.record_scan(name, scan)
         return notice
 
