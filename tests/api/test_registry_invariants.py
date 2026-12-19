@@ -26,6 +26,12 @@ WALL_ACTIONS = {"walls.create", "walls.extend", "walls.end"}
 WALL_READS = {"walls.list"}
 
 THEME_READS = {"themes.list", "themes.asset"}
+# UI-role box settings: passkey-per-use writes run by the setup helper, and a
+# session-proof read and test send.
+SETTINGS_WRITES = {"settings.set_offsite", "settings.clear_offsite", "settings.set_alerts",
+                   "settings.clear_alerts"}
+SETTINGS_READS = {"settings.get"}
+SETTINGS_SESSION = {"settings.test_alerts"}
 
 PHASE_A_ACTIONS = {
     "appearance.get", "platform.info", "status.get", "projects.list", "health.get", "metrics.get",
@@ -62,10 +68,13 @@ def _subschemas(schema: dict, path: str = "$"):
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
         PHASE_A_ACTIONS | THEME_READS | WALL_ACTIONS | WALL_READS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
-        | GOVERN_JOBS | GOVERN_HOST | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
+        | GOVERN_JOBS | GOVERN_HOST | SETTINGS_WRITES | SETTINGS_READS | SETTINGS_SESSION
+        | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
-    assert {a.name for a in observe} == PHASE_A_ACTIONS | THEME_READS | WALL_READS | {"app.catalog", "app.data"}
-    assert all(a.kinds == frozenset({PrincipalKind.PLUGIN}) for a in observe if a.name in WALL_READS)
+    assert {a.name for a in observe} == (PHASE_A_ACTIONS | THEME_READS | WALL_READS | SETTINGS_READS
+                                         | {"app.catalog", "app.data"})
+    assert all(a.kinds == frozenset({PrincipalKind.PLUGIN}) for a in observe
+               if a.name in WALL_READS | SETTINGS_READS)
     assert not any(a.job or a.locks for a in observe if not a.name.startswith("app."))
     assert all(a.locks == () for a in observe if a.name.startswith("app."))
 
@@ -74,17 +83,24 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     """The job worker takes the project lock for the handler, which never
     takes it; the action names the command the operator runs instead."""
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
-    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | WALL_ACTIONS | {"app.action", "sessions.end", "appearance.set"}
+    assert {a.name for a in operate} == (RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | WALL_ACTIONS
+                                         | SETTINGS_WRITES | SETTINGS_SESSION
+                                         | {"app.action", "sessions.end", "appearance.set"})
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
     assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST
     for action in operate + govern:
-        if action.name in WALL_ACTIONS | {"app.action", "sessions.end", "appearance.set"}:
+        if action.name in WALL_ACTIONS | SETTINGS_WRITES | SETTINGS_SESSION | {"app.action", "sessions.end", "appearance.set"}:
             assert action.kinds == frozenset({PrincipalKind.PLUGIN})
         else:
             assert action.cli is not None, action.name
-        if action.name in WALL_ACTIONS:
+        if action.name in WALL_ACTIONS | SETTINGS_WRITES:
             from boxmunge.api.risk import Risk
             assert not action.job and action.locks == () and action.risk is Risk.HIGH
+            continue
+        if action.name in SETTINGS_SESSION:
+            # A test alert with the saved keys: inline, the login session only.
+            from boxmunge.api.risk import Risk
+            assert not action.job and action.locks == () and action.risk is Risk.LOW
             continue
         if action.name == "appearance.set":
             # Root writes cosmetic private state inline after a UI session check.
@@ -133,7 +149,8 @@ def test_no_plugin_or_assistant_reaches_govern_or_platform(kind, grant) -> None:
 
 def test_catalog_is_json(paths) -> None:
     catalog = make_invoker(paths).catalog(Principal.plugin("webui"))
-    assert {entry["name"] for entry in json.loads(json.dumps(catalog))} == PHASE_A_ACTIONS | THEME_READS | WALL_READS
+    assert {entry["name"] for entry in json.loads(json.dumps(catalog))} == (
+        PHASE_A_ACTIONS | THEME_READS | WALL_READS | SETTINGS_READS)
 
 
 def _forbidden_calls(path: Path) -> list[str]:

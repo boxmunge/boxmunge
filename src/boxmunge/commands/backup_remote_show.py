@@ -14,17 +14,11 @@ import sys
 from boxmunge.backup_evidence import sync_evidence
 from boxmunge.config import ConfigError, load_config
 from boxmunge.fs_nofollow import read_text_nofollow
-from boxmunge.offsite_remote import CREDENTIALS, mask, sections, split_remote
+from boxmunge.offsite_remote import CREDENTIALS, is_inline, mask, sections, split_remote
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 
 SET_HINT = "sudo boxmunge-server backup-remote set"
-
-
-def _inline(remote: str) -> bool:
-    """An rclone connection string (`:b2,account=...:bucket`) rather than a named remote."""
-    name, _ = split_remote(remote)
-    return not name or any(c in name for c in ",=")
 
 
 def _row(label: str, value: str) -> None:
@@ -98,7 +92,7 @@ def run_show(paths: BoxPaths) -> int:
         print("No off-site remote is configured (backup_remote is unset): snapshots stay "
               f"on this box only.\nSet one up: {SET_HINT}")
         return 0
-    if _inline(remote):
+    if is_inline(remote):
         print("Off-site remote:")
         _row("remote", "an inline rclone connection string; not shown, as it can hold keys")
     else:

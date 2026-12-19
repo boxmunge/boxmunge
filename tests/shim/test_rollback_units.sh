@@ -237,6 +237,23 @@ expect 0 "restoring them" "check-probation heals a missing path unit"
     && pass "the path unit is enabled with the timers" || fail "not enabled: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 
+# The setup helper's socket listens on every box: a restore that ships it
+# enables it with the timers; other sockets stay as `ui enable` left them.
+new_root a
+for u in boxmunge-health.timer boxmunge-setupd.socket boxmunge-setupd.service boxmunge-apid-gate.socket; do
+    unit "$BOXMUNGE_SYSTEMD_DIR/$u" "live $u"
+done
+with_shim_functions seed_slot_units a
+rm "$BOXMUNGE_SYSTEMD_DIR/boxmunge-setupd.socket"
+run_shim check-probation
+expect 0 "restoring them" "check-probation heals a missing setup helper socket"
+calls="$(cat "$BOXMUNGE_ROOT/calls")"
+[[ "$calls" == *"systemctl enable --now boxmunge-health.timer boxmunge-setupd.socket"* ]] \
+    && pass "the setup helper socket is enabled with the timers" || fail "not enabled: $calls"
+[[ "$calls" != *"enable --now"*"boxmunge-apid-gate.socket"* ]] \
+    && pass "other sockets are not enabled by a restore" || fail "gate socket enabled: $calls"
+drop_root
+
 # A live slot with no record (installed from a bundle without units) is left
 # alone.
 new_root a

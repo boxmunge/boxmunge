@@ -62,8 +62,12 @@ APP_DATA_OPERATIONS = frozenset({"app.catalog", "app.data"})
 
 # UI-role operations. Screen changes need a passkey each time; appearance and
 # the dashboard's own screen listing use a live login session.
-UI_ROLE_OPERATIONS = MappingProxyType({"appearance.set": "ui", "walls.create": "ui", "walls.extend": "ui",
-                                       "walls.end": "ui", "walls.list": "ui"})
+# Box settings: reads and test alerts use the session; writes a passkey each time.
+UI_ROLE_OPERATIONS = MappingProxyType({
+    "appearance.set": "ui", "walls.create": "ui", "walls.extend": "ui", "walls.end": "ui",
+    "walls.list": "ui", "settings.get": "ui", "settings.set_offsite": "ui",
+    "settings.clear_offsite": "ui", "settings.set_alerts": "ui", "settings.clear_alerts": "ui",
+    "settings.test_alerts": "ui"})
 
 # Catalogue operations with supervisor_only or without a required project.
 # This set only refuses platform ACTION Needs; reads use DEFAULT_READS.
@@ -73,7 +77,9 @@ BOX_WIDE_ACTIONS = frozenset({
     "appearance.get", "appearance.set", "domain.lookup", "domains.list",
     "health.get", "inbox.list", "job.events", "job.get", "jobs.list",
     "metrics.get", "oplog.query", "platform.info", "projects.list", "security.summary",
-    "sessions.end", "shield.get", "status.get", "supply_chain.accept_drift",
+    "sessions.end", "settings.clear_alerts", "settings.clear_offsite", "settings.get",
+    "settings.set_alerts", "settings.set_offsite", "settings.test_alerts", "shield.get",
+    "status.get", "supply_chain.accept_drift",
     "supply_chain.skip_cooldown", "supply_chain.summary",
     "supply_chain.trust_host", "supply_chain.untrust_host",
     "themes.asset", "themes.list", "traffic.get", "walls.create", "walls.extend", "walls.end",

@@ -79,7 +79,9 @@ ELSEWHERE: dict[Site, str] = {
     ("release_txn.py", "_sha"): "test_release_record_reads.py",
     ("start_alerts.py", "record"): "test_root_state_reads.py (recorded over a link)",
     ("commands/caddy_status.py", "_sites"): "test_remaining_raw_reads.py",
-    ("commands/backup_remote_cmd.py", "_stat_and_text"): "test_commands/test_backup_remote.py (root's rclone.conf and boxmunge.yml, not deploy-writable; read the same way all the same)",
+    ("settings_files.py", "stat_and_text"): "test_commands/test_backup_remote.py, test_setup_lane.py (root's rclone.conf and boxmunge.yml, not deploy-writable; read the same way all the same)",
+    ("settings_files.py", "version"): "test_setup_lane.py (the same two files, hashed for an approval's settings version)",
+    ("api/settings_view.py", "_section"): "api/test_settings_api.py (rclone.conf read by the root apid worker, returned masked)",
     ("commands/backup_remote_show.py", "_backend"): "test_commands/test_backup_remote.py (rclone.conf, root:deploy 0640; unreadable is shown, not fatal)",
     ("commands/diff_cmd.py", "run_diff"): "test_remaining_raw_reads.py",
     ("commands/logs.py", "_show_boxmunge_logs"): "test_remaining_raw_reads.py",
@@ -152,6 +154,7 @@ RAW_READS: dict[str, int] = {
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
+    "setup_lane/peer.py": 2,  # the peer's /proc/<pid>/cgroup and our pidfd's fdinfo: kernel-owned
     "commands/auto_update_cmd.py": 1, "commands/bundle_cmd.py": 1,
     "commands/doctor.py": 1, "commands/health_cmd.py": 1, "commands/help.py": 1,
     "commands/backup_remote_cmd.py": 1,  # --key-file: the file the operator names, read as root at their word

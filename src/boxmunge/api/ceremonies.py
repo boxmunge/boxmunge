@@ -24,7 +24,7 @@ from boxmunge.api.plans import resolution_lock, require_plugin_plan
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
-from boxmunge.api.security_ceremony import SECURITY_READS, WALL_OPERATIONS, approval_schema, plan as security_plan
+from boxmunge.api.security_ceremony import SECURITY_READS, SETTINGS_OPERATIONS, WALL_OPERATIONS, approval_schema, plan as security_plan
 from boxmunge.api.schema import validate
 from boxmunge.api.webauthn import VerificationError, decode, encode, registration
 from boxmunge.api import root_state
@@ -173,6 +173,9 @@ class Ceremonies:
         if name in WALL_OPERATIONS:
             from boxmunge.api.wall_operations import canonical_params
             params = canonical_params(name, params, self.paths, grant)
+        if name in SETTINGS_OPERATIONS:
+            from boxmunge.api.settings_operations import canonical_params as settings_params
+            params = settings_params(params, self.paths, create=True)
         record = self._issue("approve", {"principal": principal.id, "action": name,
             "params": params, "plan": None, **destination}, 120, before_issue=authorize)
         try:
@@ -268,6 +271,9 @@ class Ceremonies:
         if name in WALL_OPERATIONS:
             from boxmunge.api.wall_operations import canonical_params
             params = canonical_params(name, params, self.paths, self.authorize_resource(principal, params))
+        if name in SETTINGS_OPERATIONS:
+            from boxmunge.api.settings_operations import canonical_params as settings_params
+            params = settings_params(params, self.paths)
         with exclusive_lock(self.lock):
             record = self._require(self._read(), identifier, "approve")
             payload = record["payload"]

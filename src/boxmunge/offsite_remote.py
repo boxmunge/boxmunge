@@ -155,6 +155,13 @@ def split_remote(backup_remote: str) -> tuple[str, str]:
     return name, rest
 
 
+def is_inline(remote: str) -> bool:
+    """An rclone connection string (`:b2,account=...:bucket`) rather than a
+    named remote. It can carry keys, so it is never shown."""
+    name, _ = split_remote(remote)
+    return not name or any(c in name for c in ",=")
+
+
 def sections(text: str) -> dict[str, dict[str, str]]:
     """rclone.conf's sections: name -> {field: value}. Comments are skipped."""
     found: dict[str, dict[str, str]] = {}
@@ -194,3 +201,19 @@ def replace_section(text: str, name: str, section: str) -> str:
             out.append("\n")
         out.append(section)
     return "".join(out)
+
+
+def remove_section(text: str, name: str) -> str:
+    """rclone.conf without any `[name]` section (and the blank lines it
+    ended with). Everything else is kept as written."""
+    out: list[str] = []
+    skipping = False
+    for raw in text.splitlines(keepends=True):
+        header = _HEADER.match(raw)
+        if header:
+            skipping = header[1].strip() == name
+        if not skipping:
+            out.append(raw)
+    kept = "".join(out)
+    # The blank line that separated a last section from the one before it.
+    return kept.rstrip("\n") + "\n" if kept.strip() else ""

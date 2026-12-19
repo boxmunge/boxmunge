@@ -368,7 +368,9 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `health_checks/projects.py` | `_drifted` | `<p>.conf`, compared with the generated site (capped at the size of a site file) | `caddy/sites/` |
 | `commands/diff_cmd.py` | `run_diff` | `<p>.conf` and `compose.boxmunge.yml`, compared (the site cap; 1 MiB) | `caddy/sites/`, `projects/<p>/` |
 | `commands/caddy_status.py` | `_sites` | each `<p>.conf`'s first line (the site cap) | `caddy/sites/` |
-| `commands/backup_remote_cmd.py` | `_stat_and_text` | `rclone.conf` and `boxmunge.yml`, before `backup-remote set` rewrites them (root's, not deploy-writable; read the same way all the same) | `config/`, `config/rclone/` |
+| `settings_files.py` | `stat_and_text` | `rclone.conf` and `boxmunge.yml`, before `backup-remote set` or the setup helper rewrites them (root's, not deploy-writable; read the same way all the same) | `config/`, `config/rclone/` |
+| `settings_files.py` | `version` | `boxmunge.yml` and `rclone.conf`, hashed for the version a settings approval binds (root's, not deploy-writable; read the same way all the same) | `config/`, `config/rclone/` |
+| `api/settings_view.py` | `_section` | `rclone.conf`'s section for the remote, returned masked by `settings.get` (root's apid worker; read the same way all the same) | `config/rclone/` |
 | `commands/backup_remote_show.py` | `_backend` | `rclone.conf`'s section for the remote, shown masked (root:deploy 0640; unreadable as deploy is shown, not fatal) | `config/rclone/` |
 | `tui/project_detail.py` | `_caddy_text` | `<p>.conf`, shown (the site cap) | `caddy/sites/` |
 | `compose_up_steps.py` | `sweep_live_scripts` | the generated compose overlay, searched for one string (1 MiB) | `projects/<p>/` |

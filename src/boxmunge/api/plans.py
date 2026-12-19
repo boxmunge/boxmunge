@@ -24,7 +24,9 @@ from boxmunge.snapshot_trust import TrustOptions, preview
 
 # Only actions with a resolver and a core that consumes its selected targets.
 PLUGIN_READY = frozenset({
-    "appearance.set", "sessions.end", "walls.create", "walls.extend", "walls.end", "project.pause", "project.backup", "project.unstage", "project.restore", "project.resume",
+    "appearance.set", "sessions.end", "walls.create", "walls.extend", "walls.end",
+    "settings.set_offsite", "settings.clear_offsite", "settings.set_alerts", "settings.clear_alerts",
+    "project.pause", "project.backup", "project.unstage", "project.restore", "project.resume",
     "project.stage", "project.deploy", "project.promote", "project.rollback", "project.rescan", "app.action",
 })
 

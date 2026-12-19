@@ -10,10 +10,16 @@ from boxmunge.api.webauthn import VerificationError
 from boxmunge.plugin_policy import SECURITY_OPERATIONS, SENSITIVE_READS
 
 WALL_OPERATIONS = frozenset({'walls.create', 'walls.extend', 'walls.end'})
+# Box settings writes (api/settings_operations): a single-use passkey each, run by
+# the setup helper. Their approvals bind HMACs of the secrets, never the secrets.
+SETTINGS_OPERATIONS = frozenset({'settings.set_offsite', 'settings.clear_offsite',
+                                 'settings.set_alerts', 'settings.clear_alerts'})
 SECURITY_READS = (SECURITY_OPERATIONS - {'sessions.end'}) | SENSITIVE_READS
+# Single-use passkey approvals consumed inline.
+SINGLE_USE = SECURITY_READS | WALL_OPERATIONS | SETTINGS_OPERATIONS
 # Plugin calls that run inline on a fresh login-session proof, with no plan and no passkey.
-SESSION_CALLS = frozenset({'project.health', 'walls.list'})
-INLINE_CEREMONIES = SECURITY_READS | WALL_OPERATIONS | SESSION_CALLS | {'appearance.set'}
+SESSION_CALLS = frozenset({'project.health', 'walls.list', 'settings.get', 'settings.test_alerts'})
+INLINE_CEREMONIES = SINGLE_USE | SESSION_CALLS | {'appearance.set'}
 
 
 SECURITY_VIEWS = frozenset({'sessions', 'passkeys', 'audit', 'signins', 'shield'})

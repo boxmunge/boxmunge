@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Set the off-site keys of boxmunge.yml, keeping the rest as written.
+"""Set the off-site keys (and the pushover block) of boxmunge.yml, keeping
+the rest as written.
 
 boxmunge.yml is the operator's file, with comments, so it is edited line
 by line rather than dumped: a top-level ``key:`` line (and any indented
@@ -42,6 +43,13 @@ def _line(key: str, value: str, comment: str = "") -> str:
     return f"{key}: {json.dumps(value)}{comment}\n"   # a JSON string is a YAML string
 
 
+def _render(key: str, value: str | dict[str, str], comment: str = "") -> str:
+    """A top-level key with a string value, or a block of string values."""
+    if isinstance(value, dict):
+        return f"{key}:{comment}\n" + "".join(f"  {k}: {json.dumps(v)}\n" for k, v in value.items())
+    return _line(key, value, comment)
+
+
 def _comment(line: str) -> str:
     """The line's trailing `  # comment`, or "". A ` #` counts only where
     cutting there leaves the same value, so a '#' inside quotes is kept out."""
@@ -81,13 +89,13 @@ def _rewrite(text: str, values: dict[str, str | None]) -> str:
             continue   # a repeated key: the first place holds the value
         done.add(key)
         if values[key] is not None:
-            out.append(_line(key, values[key], _comment(first) if single else ""))
+            out.append(_render(key, values[key], _comment(first) if single else ""))
         if key == "backup_remote":
             for other, value in values.items():
                 if other not in present and other not in done and value is not None:
                     out.append(_line(other, value))
                     done.add(other)
-    rest = [_line(k, v) for k, v in values.items() if k not in done and v is not None]
+    rest = [_render(k, v) for k, v in values.items() if k not in done and v is not None]
     if rest and out and not out[-1].endswith("\n"):
         out.append("\n")
     return "".join(out + rest)
@@ -98,6 +106,16 @@ def with_remote(text: str, values: dict[str, str | None]) -> str:
     unknown = set(values) - set(KEYS)
     if unknown:
         raise EditError(f"only {', '.join(KEYS)} are set here, not {', '.join(sorted(unknown))}")
+    return _edit(text, values)
+
+
+def with_pushover(text: str, user_key: str, app_token: str) -> str:
+    """boxmunge.yml's text with its `pushover:` block replaced (empty
+    strings: alerts off, as the shipped file has it). Raises EditError."""
+    return _edit(text, {"pushover": {"user_key": user_key, "app_token": app_token}})
+
+
+def _edit(text: str, values: dict) -> str:
     quoted = sorted({m[1] for m in _QUOTED.finditer(text)} & set(values))
     if quoted:
         raise EditError(f"it writes {', '.join(quoted)} as a quoted key; YAML keeps the last "
