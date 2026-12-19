@@ -48,15 +48,19 @@ REFUSED_OPERATIONS = frozenset({
 })
 
 
+def configuration_inputs(paths):
+    """Every path BoxPolicy, BoxConsent and RootFlags.load open (tested)."""
+    config = paths.root / 'config'
+    return [paths.root, config, config / 'plugin-policy.yml', config / 'plugin-access.yml',
+            config / ROOT_FLAGS_FILE]
+
+
 def configuration(paths, *, owner=None):
     """Every installed plugin route must refuse unavailable access files.
     Reused while the files are unchanged (file_token): any edit reloads."""
     from boxmunge.api.file_token import ACCESS
-    config = paths.root / 'config'
-    inputs = [paths.root, config, config / 'plugin-policy.yml', config / 'plugin-access.yml',
-              config / ROOT_FLAGS_FILE]
     try:
-        return ACCESS.get(('configuration', str(paths.root), owner), inputs, lambda: (
+        return ACCESS.get(('configuration', str(paths.root), owner), configuration_inputs(paths), lambda: (
             BoxPolicy.load(paths, owner=owner), BoxConsent.load(paths, owner=owner),
             RootFlags.load(paths, owner=owner)))
     except AccessUnavailable as exc:

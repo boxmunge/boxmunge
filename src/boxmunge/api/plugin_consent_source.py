@@ -21,10 +21,15 @@ def consent_for(paths, project):
     if not isinstance(project, str) or not _PROJECT.fullmatch(project):
         return _consent_for(paths, project)
     from boxmunge.api.file_token import ACCESS
+    return ACCESS.get(("consent", str(paths.root), project), consent_inputs(paths, project),
+                      lambda: _consent_for(paths, project))
+
+
+def consent_inputs(paths, project):
+    """Every path _consent_for opens for *project* (tested)."""
     config, state = paths.root / "config", paths.root / "state"
-    inputs = [paths.root, config, config / "plugin-consent", config / "plugin-consent" / f"{project}.json",
-              state, state / "deploy", state / "deploy" / f"{project}.json"]
-    return ACCESS.get(("consent", str(paths.root), project), inputs, lambda: _consent_for(paths, project))
+    return [paths.root, config, config / "plugin-consent", config / "plugin-consent" / f"{project}.json",
+            state, state / "deploy", state / "deploy" / f"{project}.json"]
 
 
 def _consent_for(paths, project):

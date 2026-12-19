@@ -10,6 +10,25 @@ from boxmunge.plugin_access import BoxConsent
 from tests.api.test_plugin_access_enforcement import installed, request  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def settled(monkeypatch):
+    """Files these tests write are seconds old as far as the racy rule knows."""
+    real = file_token._now_ns
+    monkeypatch.setattr(file_token, "_now_ns", lambda: real() + 10 * file_token.RACY_NS)
+
+
+def test_a_just_changed_input_is_never_kept(memo, monkeypatch):
+    m, path, loads, load = memo
+    monkeypatch.setattr(file_token, "_now_ns", lambda: os.lstat(path).st_mtime_ns + 1)
+    m.get("k", [path], load)
+    m.get("k", [path], load)
+    assert len(loads) == 2
+    monkeypatch.setattr(file_token, "_now_ns", lambda: os.lstat(path).st_ctime_ns + file_token.RACY_NS + 1)
+    m.get("k", [path], load)
+    m.get("k", [path], load)
+    assert len(loads) == 3
+
+
 @pytest.fixture
 def memo(tmp_path):
     path = tmp_path / "doc.yml"

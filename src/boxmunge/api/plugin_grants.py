@@ -48,9 +48,14 @@ class PluginGrants:
         Without one, reused while the file is unchanged (file_token)."""
         if fd is not None:
             return self._read(fd=fd)
+        import copy
         from boxmunge.api.file_token import ACCESS
-        inputs = [self.paths.root, self.path.parent, self.path]
-        return dict(ACCESS.get(("grants", str(self.path), self.owner), inputs, self._read))
+        # Grants hold release and registration dicts: every caller gets its own copy.
+        return ACCESS.get(("grants", str(self.path), self.owner), self.inputs(), self._read, copy.deepcopy)
+
+    def inputs(self) -> list:
+        """Every path _read opens (tested)."""
+        return [self.paths.root, self.path.parent, self.path]
 
     def _read(self, *, fd=None) -> dict[str, PluginGrant]:
         try:

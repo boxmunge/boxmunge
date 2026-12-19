@@ -202,6 +202,19 @@ def test_miss_error_backs_off_briefly_and_is_not_kept(box):
     assert json.loads(read(box)["json"])["n"] == 2
 
 
+def test_the_backoff_raises_a_fresh_error_with_the_app_context(box):
+    from boxmunge.api.result import AppError
+    original = AppError(ErrorCode.APP_REJECTED, "shop", "stats", "listener refused")
+    box.relay.fail = original
+    with pytest.raises(AppError):
+        read(box)
+    with pytest.raises(AppError) as again:
+        read(box)
+    assert again.value is not original
+    assert (again.value.code, again.value.message, again.value.project, again.value.endpoint) == (
+        ErrorCode.APP_REJECTED, "listener refused", "shop", "stats")
+
+
 def test_two_plugins_with_the_same_arguments_never_share_an_entry(box):
     args = {**PARAMS, "arguments": '{"a":1}', "cursor": "c"}
     assert json.loads(read(box, "plugin:a", params=args)["json"])["who"] == "plugin:a"

@@ -290,6 +290,12 @@ def test_fresh_health_stops_waiting_for_another_full_run(state, monkeypatch):
         state._fresh_lock.release()
 
 
+def test_jobs_list_never_asks_for_more_than_the_section_keeps():
+    from boxmunge.api.actions import build_registry
+    limit = build_registry().get("jobs.list").params["properties"]["limit"]["maximum"]
+    assert limit <= sources.JOBS_KEPT
+
+
 def test_the_jobs_section_keeps_what_any_jobs_list_answer_can_show(monkeypatch):
     monkeypatch.setattr(sources, "JOBS_KEPT", 2)
     jobs = [{"id": str(i), "project": "shop" if i < 4 else "wiki"} for i in range(6)]

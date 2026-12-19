@@ -21,7 +21,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.result import ActionError, AppError, ErrorCode
 from boxmunge.api.timefmt import format_utc
 
 DATA_TTL = 10.0
@@ -112,6 +112,20 @@ class _Refresher:
                 pass
 
 
+def _error_fields(error: ActionError) -> tuple:
+    """What a later read needs to raise the same error: never the instance."""
+    if isinstance(error, AppError):
+        return (error.code, error.message, error.project, error.endpoint)
+    return (error.code, error.message)
+
+
+def _fresh_error(fields: tuple) -> ActionError:
+    if len(fields) == 4:
+        code, message, project, endpoint = fields
+        return AppError(code, project, endpoint, message)
+    return ActionError(*fields)
+
+
 def _size(value: Any) -> int:
     return len(value.get("json", "")) if isinstance(value, dict) else 0
 
@@ -136,7 +150,7 @@ class AppCache:
         self.lock = threading.Lock()
         self.entries: OrderedDict[tuple, _Entry] = OrderedDict()
         self.flights: dict[tuple, _Flight] = {}
-        self.failures: dict[tuple, tuple[float, BaseException]] = {}
+        self.failures: dict[tuple, tuple[float, tuple]] = {}
         self.bytes = 0
         self.catalogs: dict[str, _Entry] = {}
         self.refresher = _Refresher()
@@ -163,8 +177,8 @@ class AppCache:
                 # Past MAX_STALE: no more serving old data; fetch now, so a
                 # failing app surfaces its current error.
             failure = self.failures.get(key)
-            if failure is not None and failure[1] is not None and self.clock() - failure[0] < ERROR_BACKOFF:
-                raise failure[1]
+            if failure is not None and self.clock() - failure[0] < ERROR_BACKOFF:
+                raise _fresh_error(failure[1])
             flight = self.flights.get(key)
             owner = flight is None
             if owner:
@@ -189,10 +203,11 @@ class AppCache:
             return self._render(fresh, None)
         except BaseException as exc:
             flight.error = exc  # waiters see the same error; later reads, for ERROR_BACKOFF
-            with self.lock:
-                self.failures[key] = (self.clock(), exc)
-                if len(self.failures) > self.max_entries:
-                    self.failures.pop(next(iter(self.failures)))
+            if isinstance(exc, ActionError):   # the code and message only; each later read raises its own
+                with self.lock:
+                    self.failures[key] = (self.clock(), _error_fields(exc))
+                    if len(self.failures) > self.max_entries:
+                        self.failures.pop(next(iter(self.failures)))
             raise
         finally:
             with self.lock:
