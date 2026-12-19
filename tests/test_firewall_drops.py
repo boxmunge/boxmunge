@@ -33,6 +33,7 @@ CROWDSEC_TOTAL = (6210 + 1204 + 14 + 3, 372600 + 72240 + 1120 + 240)
 def _trust_this_uid(monkeypatch):
     """Tests run unprivileged: the record they write is owned by their uid."""
     monkeypatch.setattr(root_health, "TRUSTED_UID", os.getuid())
+    monkeypatch.setattr(record, "read_boot_id", lambda: "boot-a")   # there is no /proc on every dev machine
 
 
 def ruleset() -> dict:
@@ -177,6 +178,33 @@ def test_a_reset_counts_from_zero_never_negative(paths):
     assert out["ufw"]["packets_5m"] == 0
 
 
+def test_a_reboot_discards_the_baselines_so_the_first_reading_counts_nothing(paths):
+    base = bump(ruleset(), "crowdsec-input", 1000, 60000)
+    record.tick(paths, now=T0, read=reading(base), boot_id="boot-a")
+    # After a reboot the counters restart and may already pass their old values.
+    grown = bump(base, "crowdsec-input", 500, 30000)
+    record.tick(paths, now=T0 + STEP, read=reading(grown), boot_id="boot-b")
+    assert {(u["source"], u["reason"]) for u in view(paths, T0 + STEP)["unavailable"]} == {
+        ("ufw", NO_PREVIOUS), ("crowdsec", NO_PREVIOUS)}
+    record.tick(paths, now=T0 + 2 * STEP, read=reading(bump(grown, "crowdsec-input", 5, 300)), boot_id="boot-b")
+    out = view(paths, T0 + 2 * STEP)
+    assert out["unavailable"] == [] and out["crowdsec"]["packets_5m"] == 5
+    assert record.load(paths, T0 + 2 * STEP)["boot_id"] == "boot-b"
+
+
+def test_points_out_of_order_or_after_written_at_are_not_a_record(paths):
+    record.tick(paths, now=T0, read=reading(ruleset()))
+    record.tick(paths, now=T0 + STEP, read=reading(ruleset()))
+    doc = json.loads(paths.firewall_drops.read_text())
+    doc["points"].reverse()
+    record.write(paths, doc)
+    assert reasons(view(paths, T0 + STEP)) == {UNEXPECTED}
+    doc["points"].reverse()
+    doc["written_at"] = T0.isoformat()
+    record.write(paths, doc)
+    assert reasons(view(paths, T0 + STEP)) == {UNEXPECTED}
+
+
 def test_a_rule_with_a_new_handle_is_counted_whole(paths):
     base = ruleset()
     record.tick(paths, now=T0, read=reading(base))
@@ -282,10 +310,10 @@ def test_a_stale_or_garbled_record_is_unavailable(paths):
     assert reasons(view(paths, T0)) == {UNEXPECTED}
 
 
-def test_the_record_is_root_deploy_0640_and_holds_no_address(paths):
+def test_the_record_is_root_only_0600_and_holds_no_address(paths):
     record.tick(paths, now=T0, read=reading(ruleset()))
     st = paths.firewall_drops.stat()
-    assert oct(st.st_mode & 0o777) == "0o640" and st.st_gid == paths.state.stat().st_gid
+    assert oct(st.st_mode & 0o777) == "0o600" and (st.st_uid, st.st_gid) == (os.geteuid(), os.getegid())
     text = paths.firewall_drops.read_text()
     assert "198.51.100" not in text and "blacklists" not in text
 

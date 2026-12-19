@@ -934,8 +934,9 @@ record of its own; the watcher reads that record with the other shield sources.
 `firewall` has `as_of` (when root last wrote the record; `null` when there is
 none), one object per source, and its own `unavailable`. The sources are `ufw`
 (rules in UFW's chains that drop or reject: invalid packets, deny and limit
-rules; packets UFW's default policy drops carry no counter in nftables and are
-not counted) and `crowdsec` (the rules that drop CrowdSec's bans on the input
+rules, and UFW's default deny, which it reaches through its `ufw-skip-to-policy`
+rules; only a drop by a base chain's policy outside UFW's chains carries no
+counter and is not counted) and `crowdsec` (the rules that drop CrowdSec's bans on the input
 and forward hooks). Each has:
 
 | Field | Meaning |
