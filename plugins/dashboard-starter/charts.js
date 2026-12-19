@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Live canvas charts. One animation loop draws every mounted chart; series are the store's
    metrics arrays (fixed length, newest last, null where the box could not measure).
-   Charts scroll smoothly between 2 s samples and share a hover cursor per group. */
+   A new 2 s sample slides in quickly (SLIDE_MS) and the line then rests and share a hover cursor per group. */
 "use strict";
 (() => {
   const metrics = BM.store.metrics;
@@ -33,9 +33,10 @@
     c._w = r.width; c._h = r.height;
     c.width = Math.max(1, Math.round(r.width * k)); c.height = Math.max(1, Math.round(r.height * k));
   }
+  const SLIDE_MS = 220;   // a new sample slides in this fast, then the line rests until the next one
   function frac(now) {
-    if (!live) return 1;
-    return Math.min(1, Math.max(0, (now - metrics.lastAt) / (metrics.interval * 1000)));
+    if (!live || reduced) return 1;
+    return Math.min(1, Math.max(0, (now - metrics.lastAt) / SLIDE_MS));
   }
   const at = (arr, i) => arr[Math.max(0, Math.min(arr.length - 1, i))];
   /** The value under x, for the current scroll offset (null when unmeasured). */

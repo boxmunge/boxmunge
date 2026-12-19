@@ -37,6 +37,8 @@
     }
     return null;
   }
+  /** A release ref for display: a full git SHA shortens to 7 characters, anything else shows as recorded. */
+  const refLabel = ref => /^[0-9a-f]{40}$/i.test(ref) ? ref.slice(0, 7) : String(ref);
   /** Releases newest first: staged, live, then older ones. Only the previous release can be rolled back to. */
   function releaseRows(p) {
     const rows = [], dep = p?.deploy || {}, stg = p?.staging;
@@ -207,12 +209,13 @@
         : x.state === "staged" ? ` <span class="tag c-info"${tip(x.ready ? "Built and tested on the staging address, not live yet." : "Still starting on the staging address.")}>Staged</span>` : "";
       const act = x.state === "staged" ? actBtn("project.promote", r.name, {cls: "btn sm primary", text: true, label: "Make live", why: x.ready ? "" : "Wait until the staged release is ready."})
         : x.rollback ? actBtn("project.rollback", r.name, {cls: "btn ibtn sm ghost", label: "Roll back to this", help: "Go back to this release. The current one is kept."}) : "";
-      // The release ID lives in the tooltip; a click copies it.
-      const at = `<button class="ref" type="button" data-copy="${esc(x.ref)}"${tip(`Release ${x.ref}. Click to copy.`, Number.isFinite(x.at) ? abs(x.at) : "")}>${esc(Number.isFinite(x.at) ? ago(x.at) : "–")}</button>`;
+      const known = Number.isFinite(x.at);
+      const when = known ? `<span class="rel-when">${esc(abs(x.at))}</span> <span class="t3">${esc(ago(x.at))}</span>` : "–";
+      const id = `<button class="ref mono t2" type="button" data-copy="${esc(x.ref)}"${tip(`Release ${x.ref}. Click to copy.`)}>${esc(refLabel(x.ref))}</button>`;
       const cols = (hasChange ? `<td data-l="">${esc(x.change || "")}</td>` : "") + (hasCommit ? `<td data-l="">${x.commit ? `<span class="mono t2">${esc(x.commit)}</span>` : ""}</td>` : "");
-      return `<tr class="${x.state === "live" ? "live-row" : ""}"${act ? ` data-row-act` : ""}><td>${at}${tag}</td>${cols}<td class="act-c">${act}</td></tr>`;
+      return `<tr class="${x.state === "live" ? "live-row" : ""}"${act ? ` data-row-act` : ""}><td>${when}${tag}</td><td>${id}</td>${cols}<td class="act-c">${act}</td></tr>`;
     }).join("");
-    const head = `<th>Released</th>${hasChange ? "<th>Change</th>" : ""}${hasCommit ? "<th>Commit</th>" : ""}<th></th>`;
+    const head = `<th>Released</th><th>Release</th>${hasChange ? "<th>Change</th>" : ""}${hasCommit ? "<th>Commit</th>" : ""}<th></th>`;
     patch(r.part("rel"), `<div class="panel"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`);
   }
   function drawBackups(r) {
@@ -415,6 +418,6 @@
     hide() { current = null; closeMenu(); },
     renderLogs,
     /* pure helpers, for tests */
-    refTime, releaseRows, backupRows, backupHealth, jobsFor, vulnSummary, siteHost, stopped,
+    refTime, refLabel, releaseRows, backupRows, backupHealth, jobsFor, vulnSummary, siteHost, stopped,
   };
 })();

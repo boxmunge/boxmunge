@@ -192,6 +192,7 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   assert.deepEqual(project.releaseRows({deploy: {}, staging: {active: false, ref: null}}).length, 0);
   assert.deepEqual(project.releaseRows(null).length, 0);
   assert.ok(Number.isNaN(project.refTime('main')));
+  assert.equal(project.refLabel('a'.repeat(40)), 'aaaaaaa'); assert.equal(project.refLabel('shop-2026-12-18T220237'), 'shop-2026-12-18T220237');
 }
 /* backup rows and health */
 {
