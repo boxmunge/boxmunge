@@ -10,7 +10,11 @@
 !plugins/layout_store.py
 !plugins/theme_relay.py
 !plugins/local_session.py
-!plugins/wall_*.py
+!plugins/wall_api.py
+!plugins/wall_assets.py
+!plugins/wall_guard.py
+!plugins/wall_theme.py
+!plugins/wall_views.py
 !gate
 !gate/wall_paths.py
 !plugins/dashboard-starter

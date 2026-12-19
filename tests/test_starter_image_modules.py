@@ -87,8 +87,8 @@ def test_every_server_module_is_copied_from_the_plugin_build_context(plugin):
 def test_context_check_catches_excluded_helpers_and_copy_omissions():
     assert not in_context('plugins/layout_store.py', '**\n!plugins\n!plugins/server.py\n')
     assert not copied('plugins/layout_store.py', 'COPY plugins/server.py /app/plugins/')
-    assert in_context('plugins/wall_api.py', '**\n!plugins\n!plugins/wall_*.py\n')
-    assert copied('plugins/wall_api.py', 'COPY plugins/wall_*.py /app/plugins/')
+    assert in_context('plugins/wall_api.py', '**\n!plugins\n!plugins/wall_api.py\n')
+    assert copied('plugins/wall_api.py', 'COPY plugins/wall_api.py plugins/wall_guard.py /app/plugins/')
 
 
 def test_packaged_server_modules_import_without_the_boxmunge_package(tmp_path):
