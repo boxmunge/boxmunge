@@ -347,6 +347,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `release.py` | `_read_meta` | `.releases/live.json`, `previous.json` | `projects/<p>/` |
 | `overlay_stamp.py` | `read_stamp` | `compose.boxmunge.yml`'s first line, the overlay rules' generation and the release that wrote it (`health`'s `overlay-regen`, `regen_pending`). Cap: 1 MiB | `projects/<p>/` |
 | `image_pins.py` | `_overlay_images` | `compose.boxmunge.yml`, the images a start's pins must run (`pinned_image_problem`) | `projects/<p>/` |
+| `supply_chain/plugin_release.py` | `_compose_image` | a plugin project's `compose.yml`, the image it pins, compared with root's `plugins.yml` before the nightly reconciles the plugin's ledger (the digest always comes from `plugins.yml`) | `projects/<p>/` |
 | `release_keep.py` | `_reads_as` | `.releases/previous.json`, compared before it is rewritten | `projects/<p>/` |
 | `release_txn.py` | `load_txn`, `_sha` | `.releases/install.json` | `projects/<p>/` |
 | `staged_release.py` | `load_slot` | the staging slot's `meta.json` | `projects/<p>/` |

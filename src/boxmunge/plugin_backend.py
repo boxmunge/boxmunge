@@ -25,7 +25,7 @@ from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_li
 from boxmunge.plugin_artifact import docker, inspect
 from boxmunge import gate_health
 from boxmunge.plugin_host import exact_mode, gate_runtime, ingress, private_directory, systemctl, write
-from boxmunge.plugin_overlay import generate
+from boxmunge.plugin_overlay import PLUGIN_SERVICE, generate
 from boxmunge.plugin_hostname import default_host
 from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge import ui_sites
@@ -146,8 +146,19 @@ class DockerPluginBackend:
                 continue
             raise ValueError("The allocated plugin host UID/GID belongs to an existing account. Inspect plugin list and host identities over SSH.")
 
+    def record_ledger(self, name, entry):
+        """Approve the release's pinned image in the plugin's supply-chain
+        ledger (supply_chain.plugin_release). Callers run it before they
+        register or publish anything, under the project lock: a ledger that
+        cannot be written refuses with nothing changed."""
+        from boxmunge.supply_chain.plugin_release import record_plugin_release, release_image
+        record_plugin_release(self.paths, name, PLUGIN_SERVICE, release_image(entry["release"]))
+
     def provision(self, name, entry, manifest):
+        from boxmunge.supply_chain.plugin_release import check_pin, release_image
         paths = self.paths
+        image = release_image(entry["release"])
+        check_pin(name, image)  # a bad pin refuses before anything is written
         self.check_provision(name, entry, manifest)
         self._gate_user()
         runtime = self._runtime(name)
@@ -156,8 +167,6 @@ class DockerPluginBackend:
         if "data_limit_bytes" in entry:
             storage.ensure(name, entry)
             data_volume = storage.name(name)
-        release = entry["release"]
-        image = release["image_id"] if release.get("kind", "registry") == "source" else release["image"]
         model = generate(name, image, entry["uid"], host_uid, host=entry["host"], data_volume=data_volume)
         # Keep slow host setup outside this innermost lock. Check ownership
         # again after waiting, then publish and register as one short operation.
@@ -165,10 +174,6 @@ class DockerPluginBackend:
             registry = read_registry(paths)
             self._check_project(name, registered=name in registry.names)
             self._publish_project(name, manifest, model, runtime, registry)
-        # The caller holds the project lock. container-update judges the
-        # plugin by its ledger, so the ledger moves with compose.yml.
-        from boxmunge.supply_chain.plugin_release import record_plugin_release
-        record_plugin_release(paths, name, "ui", image)
 
     def _publish_project(self, name, manifest, model, runtime, registry):
         paths = self.paths
@@ -193,7 +198,7 @@ class DockerPluginBackend:
             if temporary is None:
                 ownership.require(paths, name, directory)
             project_manifest = {"schema_version": manifest.get("schema_version", 3), "project": name, "plugin": manifest["plugin"],
-                                "services": {"ui": {"port": 8000, "internal": True}}}
+                                "services": {PLUGIN_SERVICE: {"port": 8000, "internal": True}}}
             for filename, doc in (("manifest.yml", project_manifest), ("compose.yml", model)):
                 atomic_write_beneath(directory, filename, yaml.safe_dump(doc).encode(),
                                      where=paths.project_dir(name), mode=0o644)
@@ -273,7 +278,7 @@ class DockerPluginBackend:
 
     def current_image(self, name):
         from boxmunge.docker_containers import project_containers
-        containers = [c for c in project_containers(name) if c.service == "ui" and not c.oneoff and c.running]
+        containers = [c for c in project_containers(name) if c.service == PLUGIN_SERVICE and not c.oneoff and c.running]
         if len(containers) > 1:
             raise ValueError("Plugin has multiple running UI containers; inspect Docker as root.")
         return containers[0].image_id if containers else None
@@ -283,7 +288,7 @@ class DockerPluginBackend:
         deadline = time.monotonic() + timeout
         stable_since, stamp = None, None
         while True:
-            containers = [c for c in project_containers(name) if c.service == "ui" and not c.oneoff]
+            containers = [c for c in project_containers(name) if c.service == PLUGIN_SERVICE and not c.oneoff]
             if len(containers) == 1:
                 container = containers[0]
                 if container.image_id != image or not container.running or container.health == "unhealthy":

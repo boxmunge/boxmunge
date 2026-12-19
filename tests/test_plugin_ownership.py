@@ -63,18 +63,27 @@ def test_provision_records_identity_and_rejects_a_replacement_directory(backend,
     assert sentinel.read_text() == "ordinary project"
 
 
-def test_provision_moves_the_ledger_approval_with_compose(backend, paths):
+def test_record_ledger_moves_the_approval_to_each_release(backend, paths):
     """container-update judges a plugin by its ledger: each (re)install at a
-    new pinned digest approves that digest as it writes compose.yml."""
+    new pinned digest approves that digest."""
     from boxmunge.supply_chain.ledger import read_ledger
-    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    backend.record_ledger("dashboard", entry())
     approved = read_ledger(paths, "dashboard").services["ui"].approved
     assert (approved.digest, approved.how) == ("sha256:" + "a" * 64, "compose")
     moved = entry()
     moved["release"]["image"] = "registry.example.com/plugin@sha256:" + "b" * 64
-    backend.provision("dashboard", moved, {"plugin": {"name": "dashboard"}})
+    backend.record_ledger("dashboard", moved)
     approved = read_ledger(paths, "dashboard").services["ui"].approved
     assert (approved.digest, approved.how) == ("sha256:" + "b" * 64, "compose")
+
+
+def test_provision_refuses_an_unpinned_image_before_writing_anything(backend, paths):
+    bad = entry()
+    bad["release"]["image"] = "registry.example.com/plugin:1.2.3"
+    with pytest.raises(ValueError, match="not pinned by digest"):
+        backend.provision("dashboard", bad, {"plugin": {"name": "dashboard"}})
+    assert not paths.project_dir("dashboard").exists()
+    assert not ownership.runtime(paths, "dashboard").exists()
 
 
 def test_runtime_directory_alone_does_not_claim_an_ordinary_project(backend, paths):

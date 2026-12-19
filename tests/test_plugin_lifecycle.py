@@ -48,6 +48,13 @@ class Backend:
     def check_provision(self, name, entry, manifest):
         self._call("check_provision")
 
+    def record_ledger(self, name, entry):
+        # Not in `calls` either: tested in test_container_update_plugins.
+        self.ledger = getattr(self, "ledger", []) + [entry["release"]]
+        if self.fail == "record_ledger":
+            from boxmunge.supply_chain.plugin_release import PluginLedgerError
+            raise PluginLedgerError("injected record_ledger")
+
     def provision(self, name, entry, manifest):
         self._call("provision")
         assert entry["phase"] == "installing" or entry["phase"] == "active"
@@ -202,6 +209,20 @@ def test_failed_install_never_leaves_an_active_grant(manager, step):
         assert type(failed.value) is OSError
     manager.backend.fail = None
     assert install(manager)["phase"] == "active"
+
+
+def test_ledger_failure_refuses_an_update_without_touching_the_running_plugin(manager):
+    """A ledger that cannot be written stops the update before registration:
+    nothing is provisioned or withdrawn, and the registered release stays."""
+    from boxmunge.supply_chain.plugin_release import PluginLedgerError
+    install(manager)
+    before = manager.store.entries()
+    manager.backend.calls.clear()
+    manager.backend.fail = "record_ledger"
+    with pytest.raises(PluginLedgerError):
+        install(manager)
+    assert "provision" not in manager.backend.calls and "withdraw" not in manager.backend.calls
+    assert manager.store.entries() == before
 
 
 def test_audit_failure_happens_before_config_or_docker_changes(manager):

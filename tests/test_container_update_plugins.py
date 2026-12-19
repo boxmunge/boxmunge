@@ -141,3 +141,78 @@ class TestRegistryPlugin:
     def test_an_unpinned_image_is_refused(self, paths):
         with pytest.raises(ValueError, match="not pinned by digest"):
             record_plugin_release(paths, "dashboard", "ui", f"{REPO}:1.0.0", T0)
+
+
+def test_source_record_keeps_bases(paths):
+    base = Entry(ref="alpine:3", repository="docker.io/library/alpine",
+                 approved=Approval(digest(5), "deploy", T0), image_id=None, seen=(),
+                 last_failed=None, verified=None)
+    update_ledger(paths, "tinyplug", lambda _: Ledger("tinyplug", {}, {"ui": {"alpine:3": base}}))
+    record_plugin_release(paths, "tinyplug", "ui", LOCAL_ID, T0)
+    assert read_ledger(paths, "tinyplug").bases == {"ui": {"alpine:3": base}}
+
+
+class TestNightlyReconcile:
+    """Root's nightly brings a registry plugin's ledger to plugins.yml's pin."""
+
+    @pytest.fixture
+    def stale(self, paths, dashboard, fake_containers, monkeypatch):
+        """Grandfathering approved release 1; the platform then moved the
+        plugin to release 3 before the lifecycle recorded its releases."""
+        import boxmunge.commands.container_update_cmd as cmd
+        import boxmunge.supply_chain.plugin_release as pr
+        ref = f"{REPO}@{digest(3)}"
+        dashboard.store[ref] = image_id(3)
+        _plugin(paths, "dashboard", ref)
+        fake_containers.remove("dashboard")
+        fake_containers.run("dashboard", "ui", image_id(3))
+        monkeypatch.setattr(cmd, "plugin_releases", lambda p: {"dashboard": {
+            "image": ref, "version": "0.13.3", "role": "ui"}})
+        logged = {"op": [], "warn": []}
+        monkeypatch.setattr(pr, "log_operation", lambda c, m, *a, **k: logged["op"].append((m, k)))
+        monkeypatch.setattr(pr, "log_warning", lambda c, m, *a, **k: logged["warn"].append(m))
+        return logged
+
+    def test_stale_approval_is_refreshed_and_logged(self, paths, dashboard, stale):
+        result = update_project(paths, _target(paths, "dashboard"), dry_run=False)
+        assert result["status"] == "no_change", result["reason"]
+        assert read_ledger(paths, "dashboard").services["ui"].approved.digest == digest(3)
+        [(line, kwargs)] = stale["op"]
+        assert "plugin ledger refreshed to its pinned digest" in line
+        assert kwargs["detail"] == {"plugin": "dashboard", "old_digest": digest(1),
+                                    "new_digest": digest(3)}
+
+    def test_a_container_on_another_digest_still_drifts_after_reconcile(
+            self, paths, dashboard, stale, fake_containers, monkeypatch):
+        monkeypatch.setattr(cu, "notify", lambda *a, **k: True)
+        dashboard.store["rogue:1"] = image_id(4)
+        fake_containers.remove("dashboard")
+        fake_containers.run("dashboard", "ui", image_id(4))
+        result = update_project(paths, _target(paths, "dashboard"), dry_run=False)
+        assert read_ledger(paths, "dashboard").services["ui"].approved.digest == digest(3)
+        assert result["status"] == "failed"
+        assert result["reason"].startswith("digest_drift: ")
+
+    def test_pins_that_disagree_warn_and_leave_the_ledger(self, paths, dashboard, stale):
+        _plugin(paths, "dashboard", f"{REPO}@{digest(2)}")
+        update_project(paths, _target(paths, "dashboard"), dry_run=False)
+        assert read_ledger(paths, "dashboard").services["ui"].approved.digest == digest(1)
+        [warning] = stale["warn"]
+        assert "plugins.yml pins" in warning and digest(2) in warning
+        assert stale["op"] == []
+
+    def test_a_linked_compose_file_is_refused_with_a_warning(self, paths, dashboard, stale,
+                                                            tmp_path):
+        compose = paths.project_dir("dashboard") / "compose.yml"
+        elsewhere = tmp_path / "elsewhere.yml"
+        elsewhere.write_text(compose.read_text())
+        compose.unlink()
+        compose.symlink_to(elsewhere)
+        update_project(paths, _target(paths, "dashboard"), dry_run=False)
+        assert read_ledger(paths, "dashboard").services["ui"].approved.digest == digest(1)
+        [warning] = stale["warn"]
+        assert "unreadable" in warning and stale["op"] == []
+
+    def test_dry_run_reconciles_nothing(self, paths, dashboard, stale):
+        update_project(paths, _target(paths, "dashboard"), dry_run=True)
+        assert read_ledger(paths, "dashboard").services["ui"].approved.digest == digest(1)
