@@ -1431,8 +1431,10 @@ the Telegram chat ID), or `null` for Pushover. `secrets` always has every secret
 every type (`user_key`, `app_token`, `topic`, `token`, `bot_token`, `webhook_url`,
 `hmac_secret`); each is `null` when the channel has none, or shows only its last four
 characters, as `"****abcd"` (`"**** (short; hidden)"` when short); `webhook_url` shows
-its scheme and host before that. `last` is the channel's last attempt, or `null` before
-the first. `broken` lists entries that cannot be used and why, so a client can offer to
+its scheme and host before that. `last` is root's record of the channel's last attempt, or
+`null` before the first; when that record cannot be read or trusted, `last` is `null` and
+`last_problem` says why and how to fix it (otherwise `null`), and the other channels are
+shown as usual. `broken` lists entries that cannot be used and why, so a client can offer to
 fix or remove them. The Pushover-only `alerts` key is unchanged.
 
 `settings.test_alert_channel` takes `{name}`, sends a test alert to that one channel, and

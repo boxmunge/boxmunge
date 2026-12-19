@@ -23,15 +23,20 @@ import yaml
 from boxmunge.alert_channels import (
     FIELDS, PUSHOVER, Channel, channels, check_entry, entry_label, list_problems,
 )
+from boxmunge.alert_channels.http import within
 from boxmunge.config import ConfigError, check_text, load_config
 from boxmunge.log import log_operation
 from boxmunge.offsite_config_edit import EditError, with_alert_channels
 from boxmunge.paths import BoxPaths
 from boxmunge.settings_files import Refused, held, stat_and_text, write
+from boxmunge.setup_lane import PROBE_BUDGET
 
 COMPONENT = "alerts"
 TEST_TITLE = "alerts set up"
 TEST_MESSAGE = "boxmunge sends this box's alerts here from now on."
+# The whole test send, DNS to answer, in seconds: under the setup lane's
+# probe budget, which itself leaves the write time before the worker's wait ends.
+TEST_SEND_BUDGET = PROBE_BUDGET - 2
 
 # send_one(channel, alert) -> Outcome (alert_channels.send).
 Send = Callable[[Channel, Any], Any]
@@ -125,7 +130,10 @@ def apply(paths: BoxPaths, params: dict[str, Any], *, expect_version: str | None
             entries[index] = entry
         new = _new_text(paths, text, entries)
         hostname = str(load_config(paths)["hostname"])
-        outcome = send(channel, _test_alert(hostname))
+        # Inside the lane's budget: the worker stops waiting at CALL_TIMEOUT,
+        # and nothing may be written after it gave up.
+        with within(TEST_SEND_BUDGET):
+            outcome = send(channel, _test_alert(hostname))
         if not outcome.delivered:
             raise Refused(f"the {kind} channel {name} did not deliver a test alert "
                           f"({outcome.reason or 'no reason given'}). Nothing was changed")

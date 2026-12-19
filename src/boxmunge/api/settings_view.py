@@ -56,6 +56,7 @@ CHANNEL = obj({
     "name": {"type": "string", "pattern": NAME_PATTERN},
     "type": {"type": "string", "enum": list(ALL_TYPES)},
     "target": TEXT, "allow_private": BOOLEAN, "last": LAST,
+    "last_problem": {"type": ["string", "null"], "maxLength": 1000},
     "secrets": obj({k: URL_MASKED if k in URL_SECRETS else MASKED for k in SECRET_NAMES}),
 })
 BROKEN = obj({"name": {"type": "string", "maxLength": 64},
@@ -136,23 +137,26 @@ def masked(name: str, value: Any) -> str | None:
     return f"{host_label(value)} {mask(value)}" if name in URL_SECRETS else mask(value)
 
 
-def _last(paths, name: str) -> dict[str, Any] | None:
+def _last(paths, name: str) -> tuple[dict[str, Any] | None, str | None]:
+    """(the channel's last attempt, None), or (None, why it cannot be shown
+    and the fix): one unusable record never hides the other channels."""
     from boxmunge.alert_channels.status import StatusError, read
     try:
         status = read(paths, name)
     except StatusError as e:
-        raise ActionError(ErrorCode.FAILED, f"the alert channel {name}'s last attempt cannot "
-                          f"be read: {e}. The next alert or test alert rewrites it") from e
+        return None, f"status unreadable: {e}"
     if status is None:
-        return None
-    return {"at": format_utc(status.at), "ok": status.ok, "reason": status.reason,
-            "retry_after": format_utc(status.retry_after) if status.retry_after else None}
+        return None, None
+    return ({"at": format_utc(status.at), "ok": status.ok, "reason": status.reason,
+             "retry_after": format_utc(status.retry_after) if status.retry_after else None},
+            None)
 
 
 def channel_view(paths, channel: Channel) -> dict[str, Any]:
+    last, problem = _last(paths, channel.name)
     return {"name": channel.name, "type": channel.type, "target": _target(channel),
             "allow_private": channel.fields.get("allow_private") is True,
-            "last": _last(paths, channel.name),
+            "last": last, "last_problem": problem,
             "secrets": {k: masked(k, channel.fields.get(k)) for k in SECRET_NAMES}}
 
 

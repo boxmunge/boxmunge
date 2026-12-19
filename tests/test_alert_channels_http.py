@@ -2,6 +2,9 @@
 """alert_channels.http.post: the one POST every alert channel sends with."""
 from __future__ import annotations
 
+import socket
+import time
+
 import pytest
 
 from boxmunge.alert_channels import http
@@ -101,17 +104,75 @@ def test_the_answer_read_is_capped(net):
     assert len(post(URL, b"{}", {}, allow_private=False).body) == http.MAX_RESPONSE
 
 
-def test_the_whole_answer_must_arrive_within_the_timeout(net, monkeypatch):
-    """Each read gets only the time left, and a dripping answer is cut off."""
-    clock = iter([0.0, 3.0, 11.0])
-    monkeypatch.setattr(http.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(http, "MAX_RESPONSE", 4)
-    net.reply = answer(200, b"slow drip")
-    monkeypatch.setattr("http.client.HTTPResponse.read1", lambda self, n=-1: b"x")
+class _Dripping:
+    """An answer whose headers never finish: each readline blocks until the
+    socket is shut down (as a server sending a byte now and then would)."""
+
+    def __init__(self, sock) -> None:
+        self._sock = sock
+
+    def readline(self, *_a):
+        import time as _t
+        while not self._sock.shut:
+            _t.sleep(0.01)
+        raise OSError("socket shut down")
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def _drip(net, monkeypatch):
+    made = net.create_connection
+
+    def create_connection(address, *a, **k):
+        sock = made(address, *a, **k)
+        sock.makefile = lambda *_a, **_k: _Dripping(sock)
+        return sock
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+
+
+def test_one_deadline_covers_the_headers(net, monkeypatch):
+    _drip(net, monkeypatch)
     with pytest.raises(DeliveryError) as e:
+        post(URL, b"{}", {}, allow_private=False, timeout=0.3)
+    assert "within" in e.value.reason and net.sockets[0].shut
+
+
+def test_within_tightens_the_deadline(net, monkeypatch):
+    _drip(net, monkeypatch)
+    started = time.monotonic()
+    with http.within(0.2), pytest.raises(DeliveryError):
         post(URL, b"{}", {}, allow_private=False)
-    assert "within" in e.value.reason
-    assert net.sockets[0].timeouts[-1] == pytest.approx(7.0)
+    assert time.monotonic() - started < 2
+
+
+def test_slow_dns_is_given_up_on(net, monkeypatch):
+    def slow(*_a, **_k):
+        time.sleep(1)
+        return []
+    monkeypatch.setattr(socket, "getaddrinfo", slow)
+    with pytest.raises(DeliveryError) as e:
+        post(URL, b"{}", {}, allow_private=False, timeout=0.2)
+    assert "in time" in e.value.reason and net.connects == []
+
+
+@pytest.mark.parametrize("value", ["\u00b2", "\u0663", "99999999999999999999", "Wed, 21 Oct"])
+def test_odd_retry_after_values_fall_back_to_the_default(value):
+    assert http.retry_after({"retry-after": value}) == http.RETRY_AFTER_DEFAULT
+
+
+def test_a_non_ascii_url_is_refused_before_any_request(net):
+    reason = _refused("https://hooks.example.com/caf\u00e9", net)
+    assert "ASCII" in reason
+
+
+@pytest.mark.parametrize("ip", ["64:ff9b::5db8:d822", "2002:5db8:d822::1", "2001:0:4136:e378::1"])
+def test_ipv6_transition_addresses_are_refused(net, ip):
+    net.dns["hooks.example.com"] = [ip]
+    assert "transition" in _refused(URL, net)
 
 
 def test_an_oversize_request_is_not_sent(net):

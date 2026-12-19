@@ -340,14 +340,49 @@ def test_get_lists_channels_masked_with_their_last_attempt(ui, box, monkeypatch)
     assert by["pushover"]["secrets"]["app_token"] == "****nyUi"
     assert by["pushover"]["target"] is None
     assert by["phone"]["last"] is None and by["phone"]["allow_private"] is False
+    assert by["ops"]["last_problem"] is None
     assert [b["name"] for b in data["broken"]] == ["bad"]
     assert data["alerts"]["configured"] is True
     assert leaks(box, json.dumps(data)) == []
 
 
+def test_an_unreadable_record_degrades_only_its_channel(ui, box, monkeypatch):
+    from boxmunge.alert_channels.status import StatusError
+
+    def read(_p, name):
+        if name == "tg":
+            raise StatusError("/x/tg.json is unreadable (it is not a status record): remove "
+                              "/x/tg.json; the next alert writes a new one")
+        return None
+    monkeypatch.setattr("boxmunge.alert_channels.status.read", read)
+    _configure(box)
+    data = ui[0].invoke("settings.get", {}, shared.PLUGIN, session_proof=proof(ui)).data
+    by = {c["name"]: c for c in data["channels"]}
+    assert by["tg"]["last"] is None
+    assert by["tg"]["last_problem"].startswith("status unreadable: ")
+    assert "remove /x/tg.json" in by["tg"]["last_problem"]
+    assert all(by[n]["last_problem"] is None for n in by if n != "tg")
+
+
+def test_the_test_send_before_save_runs_inside_the_lane_budget(box, monkeypatch):
+    from boxmunge import alert_channels_settings
+    from boxmunge.alert_channels import http
+    from boxmunge.setup_lane import CALL_TIMEOUT, PROBE_BUDGET
+    seen = []
+
+    def send(channel, alert):
+        seen.append(http._deadline.get())
+        return Outcome(channel.name, channel.type, True, None)
+    monkeypatch.setattr("boxmunge.alert_channels_settings._test_alert",
+                        lambda host: SimpleNamespace(box=host, title="alerts set up"))
+    alert_channels_settings.apply(box, NTFY, send=send)
+    assert seen[0] is not None
+    assert alert_channels_settings.TEST_SEND_BUDGET < PROBE_BUDGET < CALL_TIMEOUT
+
+
 def test_the_channel_schema_admits_no_unmasked_secret():
     entry = {"name": "ops", "type": "discord", "target": "https://discord.com",
-             "allow_private": False, "last": None,
+             "allow_private": False, "last": None, "last_problem": None,
              "secrets": {k: None for k in CHANNEL["properties"]["secrets"]["properties"]}}
     assert validate(CHANNEL, entry) == []
     for name, value in (("webhook_url", DISCORD_URL), ("topic", TOPIC),

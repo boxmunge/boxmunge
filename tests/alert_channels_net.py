@@ -14,6 +14,7 @@ class FakeSocket:
         self.sent = b""
         self._answer = answer
         self.timeouts: list[float] = []
+        self.shut = False
 
     def sendall(self, data: bytes) -> None:
         self.sent += data
@@ -23,6 +24,9 @@ class FakeSocket:
 
     def setsockopt(self, *_a) -> None:
         pass
+
+    def shutdown(self, _how: int) -> None:
+        self.shut = True
 
     def settimeout(self, seconds: float) -> None:
         self.timeouts.append(seconds)

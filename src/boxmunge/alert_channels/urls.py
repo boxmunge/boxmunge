@@ -7,8 +7,8 @@ userinfo. Addresses are judged by `address_problem`, both for an IP written
 in the URL (here) and for every address its host resolves to (http.py,
 which then connects to the vetted address):
 
-- loopback, link-local (cloud metadata lives there), multicast, unspecified
-  and reserved: always refused;
+- loopback, link-local (cloud metadata lives there), multicast, unspecified,
+  reserved and the IPv6 transition ranges (NAT64, 6to4, Teredo): always refused;
 - private (RFC 1918, 100.64/10 shared/tailnet, fc00::/7): allow_private only;
 - any other address that is not global (documentation, benchmarking): refused.
 
@@ -23,6 +23,9 @@ import urllib.parse
 MAX_URL = 2048
 PRIVATE = tuple(ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
+# IPv6 ranges that carry IPv4 (NAT64, 6to4, Teredo): their real destination
+# is an IPv4 address this module never sees, so they are never sent to.
+TRANSITION = tuple(ipaddress.ip_network(n) for n in ("64:ff9b::/96", "2002::/16", "2001::/32"))
 _HOST_LABEL = re.compile(r"[A-Za-z0-9.:-]+")
 
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -42,6 +45,8 @@ def is_private(ip: Address) -> bool:
 def address_problem(ip: Address, *, allow_private: bool, https: bool) -> str | None:
     """Why this box must not send an alert to `ip`, or None."""
     ip = _plain(ip)
+    if isinstance(ip, ipaddress.IPv6Address) and any(ip in net for net in TRANSITION):
+        return "it is an IPv6 transition address (NAT64, 6to4 or Teredo)"
     if (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified
             or ip.is_reserved):
         return "it is a loopback, link-local, multicast or reserved address"
@@ -63,6 +68,9 @@ def url_problem(url: object, *, allow_private: bool = False) -> str | None:
         return "must be a URL"
     if len(url) > MAX_URL or any(c.isspace() or ord(c) < 32 for c in url):
         return f"must be one URL of at most {MAX_URL} characters, without spaces"
+    if not url.isascii():
+        return ("must be plain ASCII (write a non-ASCII host in its xn-- form and "
+                "percent-encode the path)")
     try:
         parts = urllib.parse.urlsplit(url)
         host, _port = parts.hostname, parts.port

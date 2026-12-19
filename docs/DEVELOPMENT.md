@@ -313,7 +313,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `discovery_freshness.py` | `_read` | `update-discovery.json` | `state/` |
 | `prerelease_notice.py` | `_alerted` | `prerelease-alert.json` | `state/` |
 | `notify.py` | `_unconfigured_logged_recently` | `alerts-unconfigured.json` | `state/` |
-| `alert_channels/status.py` | `read` | `alert-channels/<name>.json`, each alert channel's last attempt | `state/` |
+| `alert_channels/status.py` | `_load` | `alert-channels/<name>.json` (root's) and `<name>.deploy.json`, each alert channel's last attempt | `state/` |
 | `project_alerts.py` | `_already_alerted` | a project's alert throttle | `state/` |
 | `start_alerts.py` | `alerted_recently`, `record`, `forget` | `start-refused/<p>.json` | `state/` |
 | `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |

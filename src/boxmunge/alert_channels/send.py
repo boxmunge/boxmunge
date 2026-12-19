@@ -68,8 +68,17 @@ def _sender(kind: str) -> Callable[[Channel, Alert], None]:
 
 
 def _call(channel: Channel, alert: Alert) -> None:
-    """Send; raises DeliveryError."""
-    _sender(channel.type)(channel, alert)
+    """Send; raises DeliveryError (RateLimited for a 429). Anything else a
+    channel raises is a defect in its code; it becomes a DeliveryError
+    naming only the exception's class (its text can quote a URL or a
+    token), so one channel's bug never costs the other channels' outcomes."""
+    try:
+        _sender(channel.type)(channel, alert)
+    except DeliveryError:
+        raise
+    except Exception as e:  # noqa: BLE001 -- reported as this channel's failure
+        raise DeliveryError(f"{channel.type}: unexpected {type(e).__name__} in boxmunge's "
+                            f"{channel.type} channel (a defect; please report it)") from None
 
 
 def send_one(channel: Channel, alert: Alert) -> Outcome:
@@ -109,15 +118,10 @@ class _Attempt:
 
 
 def _attempt(paths: BoxPaths, channel: Channel, alert: Alert) -> _Attempt:
-    problems: list[str] = []
-    try:
-        prior = status.read(paths, channel.name)
-    except status.StatusError as e:
-        prior = None
-        problems.append(str(e))
     now = _now()
-    if prior is not None and prior.retry_after is not None and now < prior.retry_after:
-        return _Attempt(Outcome(channel.name, channel.type, False, _until(prior.retry_after)),
+    until, problems = status.backoff_until(paths, channel.name, now)
+    if until is not None:
+        return _Attempt(Outcome(channel.name, channel.type, False, _until(until)),
                         "; ".join(problems) or None)
     retry_after = None
     with _spaced(channel):
@@ -136,7 +140,7 @@ def _attempt(paths: BoxPaths, channel: Channel, alert: Alert) -> _Attempt:
         status.record(paths, channel.name, at=_now(), ok=outcome.delivered,
                       reason=outcome.reason, retry_after=retry_after)
     except OSError as e:
-        problems.append(f"cannot write {status.path(paths, channel.name)} "
+        problems.append(f"cannot write the record of {channel.name} "
                         f"({type(e).__name__}: {e.strerror or 'no detail'})")
     return _Attempt(outcome, "; ".join(problems) or None)
 

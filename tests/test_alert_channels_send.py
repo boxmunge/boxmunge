@@ -172,8 +172,8 @@ def test_deliver_records_each_channel_and_reports_partial_failure(paths):
         out = deliver(paths, [good, bad], alert())
     assert [(o.name, o.delivered) for o in out] == [("good", True), ("bad", False)]
     assert out[1].reason == "https://x.example: HTTP 500"
-    assert status.read(paths, "good") == status.Status(T0, True, None, None)
-    assert status.read(paths, "bad").reason == "https://x.example: HTTP 500"
+    assert status.read(paths, "good", T0) == status.Status(T0, True, None, None)
+    assert status.read(paths, "bad", T0).reason == "https://x.example: HTTP 500"
 
 
 def test_send_one_keeps_no_record(paths):
@@ -189,7 +189,7 @@ def test_429_backs_off_until_retry_after(paths):
             patch.object(send, "_now", return_value=T0), patch.object(send.time, "sleep"):
         first = deliver(paths, [c], alert())
     assert first[0].reason == "https://api.telegram.org: HTTP 429; rate limited until 10:02 UTC"
-    assert status.read(paths, "tg").retry_after == T0 + timedelta(seconds=120)
+    assert status.read(paths, "tg", T0).retry_after == T0 + timedelta(seconds=120)
     calls = Posts()
     with patch("boxmunge.alert_channels.http.post", calls), \
             patch.object(send, "_now", return_value=T0 + timedelta(seconds=60)):
@@ -200,7 +200,8 @@ def test_429_backs_off_until_retry_after(paths):
             patch.object(send, "_now", return_value=T0 + timedelta(seconds=121)), \
             patch.object(send.time, "sleep"):
         assert deliver(paths, [c], alert())[0].delivered
-    assert len(calls.calls) == 1 and status.read(paths, "tg").retry_after is None
+    assert len(calls.calls) == 1
+    assert status.read(paths, "tg", T0 + timedelta(seconds=121)).retry_after is None
 
 
 def test_spacing_between_calls_of_one_channel(paths):
@@ -231,8 +232,7 @@ def test_unwritable_status_is_logged_once_per_alert(paths):
         out = deliver(paths, chans, alert())
     assert all(o.delivered for o in out)
     assert err.call_count == 1
-    assert "alert-channels/a.json" in err.call_args.args[1]
-    assert "alert-channels/b.json" in err.call_args.args[1]
+    assert "record of a" in err.call_args.args[1] and "record of b" in err.call_args.args[1]
 
 
 def test_corrupt_status_is_reported_and_replaced(paths):
@@ -242,7 +242,7 @@ def test_corrupt_status_is_reported_and_replaced(paths):
             patch("boxmunge.alert_channels.send.log_error") as err:
         assert deliver(paths, [ch("a", "slack", webhook_url=SLACK)], alert())[0].delivered
     assert "a.json is unreadable" in err.call_args.args[1]
-    assert status.read(paths, "a").ok
+    assert status.read(paths, "a", T0).ok
 
 
 def test_a_linked_record_is_refused_not_followed(paths, tmp_path):
@@ -251,7 +251,7 @@ def test_a_linked_record_is_refused_not_followed(paths, tmp_path):
     paths.alert_channel_state.mkdir(parents=True)
     (paths.alert_channel_state / "a.json").symlink_to(target)
     with pytest.raises(status.StatusError, match="a.json is unreadable"):
-        status.read(paths, "a")
+        status.read(paths, "a", T0)
     with patch.object(send, "_sender", lambda kind: _ok), \
             patch("boxmunge.alert_channels.send.log_error"):
         deliver(paths, [ch("a", "slack", webhook_url=SLACK)], alert())
@@ -263,4 +263,49 @@ def test_forget_removes_the_record(paths):
     status.record(paths, "a", at=T0, ok=True, reason=None)
     status.forget(paths, "a")
     status.forget(paths, "a")
-    assert status.read(paths, "a") is None
+    assert status.read(paths, "a", T0) is None
+
+
+def _boom(channel, a):
+    raise ValueError("https://hooks.example.com/in/WebhookPathSecret42 broke")
+
+
+def test_an_unexpected_error_in_one_channel_costs_only_that_channel(paths):
+    good, bad = ch("good", "slack", webhook_url=SLACK), ch("bad", "webhook", webhook_url=HOOK)
+    with patch.object(send, "_sender", lambda kind: _ok if kind == "slack" else _boom), \
+            patch.object(send, "_now", return_value=T0):
+        out = deliver(paths, [good, bad], alert())
+    assert [(o.name, o.delivered) for o in out] == [("good", True), ("bad", False)]
+    assert "unexpected ValueError" in out[1].reason and "Secret" not in out[1].reason
+    with patch.object(send, "_sender", lambda kind: _boom):
+        one = send_one(bad, alert())
+    assert not one.delivered and "unexpected ValueError" in one.reason
+
+
+def test_a_record_root_did_not_write_is_not_trusted(paths, monkeypatch):
+    status.record(paths, "a", at=T0, ok=True, reason=None)
+    monkeypatch.setattr(status, "TRUSTED_UID", -1)
+    with pytest.raises(status.StatusError, match="not trusted"):
+        status.read(paths, "a", T0)
+
+
+def test_another_writer_records_to_its_own_file_read_only_for_backoff(paths, monkeypatch):
+    monkeypatch.setattr(status, "TRUSTED_UID", -1)   # this process is not root
+    far = T0 + timedelta(days=365)
+    status.record(paths, "a", at=T0, ok=True, reason=None, retry_after=far)
+    assert status.deploy_path(paths, "a").exists() and not status.path(paths, "a").exists()
+    assert status.read(paths, "a", T0) is None   # its `ok` is never shown
+    until, problems = status.backoff_until(paths, "a", T0)
+    assert until == T0 + status.BACKOFF_MAX and problems == []   # clamped to an hour
+
+
+def test_a_future_dated_record_is_refused(paths):
+    status.record(paths, "a", at=T0 + timedelta(hours=2), ok=True, reason=None)
+    with pytest.raises(status.StatusError, match="in the future"):
+        status.read(paths, "a", T0)
+
+
+def test_a_far_future_backoff_is_clamped_on_read(paths):
+    status.record(paths, "a", at=T0, ok=False, reason="x",
+                  retry_after=T0 + timedelta(days=30))
+    assert status.read(paths, "a", T0).retry_after == T0 + status.BACKOFF_MAX

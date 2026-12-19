@@ -3640,11 +3640,19 @@ and time of the last failure. The `alerts` row warns when no channel is configur
 every channel's last attempt failed. With no channel configured, the once-a-day warning
 described above still applies.
 
-**Limits.** Each attempt has a 10 second limit, so an alert takes at most about 10 seconds.
+**Limits.** Each attempt has one 10 second limit covering DNS, connecting, TLS and the whole
+answer, so an alert takes at most about 10 seconds.
 Per channel, sends are spaced by 1 second (Telegram, Slack) or 2 seconds (Discord). When a
 service answers HTTP 429, the channel is not called until its `Retry-After` time (60 seconds
 if absent, at most an hour); it reports `rate limited until HH:MM UTC`, counts as a failure,
-and the alert is tried again on the next run.
+and the alert is tried again on the next run. Pushover is the exception: it does not back off
+on a 429, and any failure reads only "Pushover request failed".
+
+**Health records.** Each channel's last attempt is kept in `state/alert-channels/<name>.json`,
+written by root. `health` and the dashboard trust it only as root wrote it (owned by root, not
+writable by group or other, not dated in the future); otherwise the row says it is not trusted
+and to remove the file. An alert sent as deploy keeps its own `<name>.deploy.json`, read only
+for a 429's backoff; every backoff, whoever wrote it, is capped at an hour from now.
 
 **Webhook payload.** A POST of `application/json`:
 
@@ -3661,8 +3669,9 @@ With `hmac_secret` set it carries `Boxmunge-Webhook-Timestamp` and
 **Network rules.** Every channel's request goes through one checked path. URLs must be
 `https`, with no user name or password in them. `http`, or an address in a private range (RFC
 1918, 100.64.0.0/10, fc00::/7), works only with `allow_private: true` (ntfy and webhook
-only). Loopback, link-local (including 169.254.169.254), multicast and reserved addresses are
-never allowed. The host name is resolved once and the connection goes to the address that was
+only). Loopback, link-local (including 169.254.169.254), multicast, reserved and the IPv6
+transition ranges (NAT64 64:ff9b::/96, 6to4 2002::/16, Teredo 2001::/32) are never allowed.
+URLs must be plain ASCII (a non-ASCII host in its `xn--` form, the path percent-encoded). The host name is resolved once and the connection goes to the address that was
 checked. Redirects are not followed; a 3xx answer is a failure.
 
 **Secrets** (the ntfy topic and token, the Telegram bot token, webhook URLs, the HMAC secret,

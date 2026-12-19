@@ -7,7 +7,14 @@ first of them, so a second DNS answer (rebinding) cannot move the request
 to an address that was never checked. TLS still verifies the certificate
 against, and sends SNI for, the host name. A redirect is never followed:
 a 3xx is a failed delivery. The request body is at most 16 KiB and at most
-64 KiB of the answer is read, all within the timeout.
+64 KiB of the answer is read.
+
+One deadline covers the whole POST: DNS (asked in a helper thread that is
+not waited for past it), connect, TLS, the headers and the body. A
+watchdog shuts the socket down when it passes, so a server that drips its
+handshake or headers cannot hold a channel, or the alert, any longer.
+`within(seconds)` tightens it for the sends in its block (the setup
+helper's test send must finish inside the lane's budget).
 
 A DeliveryError's reason is built from the URL's scheme://host, an HTTP
 status and an exception's class name only: never a URL path or query
@@ -20,10 +27,13 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import threading
 import time
 import urllib.parse
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Iterator, Mapping
 
 from boxmunge.alert_channels.urls import Address, address_problem, host_label, url_problem
 
@@ -57,6 +67,19 @@ class Response:
     body: bytes                  # at most MAX_RESPONSE bytes
 
 
+_deadline: ContextVar[float | None] = ContextVar("alert_post_deadline", default=None)
+
+
+@contextmanager
+def within(seconds: float) -> Iterator[None]:
+    """Every post in the block finishes within `seconds` of its start."""
+    token = _deadline.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
 def _resolve(host: str, port: int) -> list[Address]:
     """Every address `host` resolves to, in the resolver's order."""
     try:
@@ -72,27 +95,91 @@ def _resolve(host: str, port: int) -> list[Address]:
     return found
 
 
-def _connection(https: bool, host: str, port: int, pinned: Address,
-                timeout: float) -> http.client.HTTPConnection:
+def _resolve_by(host: str, port: int, deadline: float, label: str) -> list[Address]:
+    """_resolve, given up on at `deadline` (getaddrinfo cannot be
+    interrupted; its thread is left to finish on its own)."""
+    box: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            box["found"] = _resolve(host, port)
+        except BaseException as e:  # noqa: BLE001 -- handed to the waiting thread
+            box["error"] = e
+    worker = threading.Thread(target=run, name="alert-dns", daemon=True)
+    worker.start()
+    worker.join(max(0.0, deadline - time.monotonic()))
+    if worker.is_alive():
+        raise DeliveryError(f"{label}: the host name did not resolve in time")
+    error = box.get("error")
+    if isinstance(error, (OSError, UnicodeError)):
+        raise DeliveryError(f"{label}: cannot resolve the host ({type(error).__name__})")
+    if error is not None:
+        raise error  # type: ignore[misc]
+    return box["found"]  # type: ignore[return-value]
+
+
+class _Watchdog:
+    """Shuts the connection's socket down at the deadline, whatever step
+    the POST is blocked in."""
+
+    def __init__(self, deadline: float) -> None:
+        self.fired = False
+        self._sock: socket.socket | None = None
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._fire)
+        self._timer.daemon = True
+
+    def watch(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sock = sock
+            if self.fired:
+                self._shut()
+
+    def _fire(self) -> None:
+        with self._lock:
+            self.fired = True
+            self._shut()
+
+    def _shut(self) -> None:
+        if self._sock is not None:
+            try:
+                self._sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def __enter__(self) -> "_Watchdog":
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._timer.cancel()
+
+
+def _connection(https: bool, host: str, port: int, pinned: Address, deadline: float,
+                dog: _Watchdog) -> http.client.HTTPConnection:
     """A connection to `host` whose socket goes to `pinned`. connect()
     opens its socket with _create_connection; HTTPSConnection then wraps it
     with server_hostname=host, so SNI and the certificate check use the name."""
+    left = max(0.001, deadline - time.monotonic())
     conn: http.client.HTTPConnection
     if https:
-        conn = http.client.HTTPSConnection(host, port, timeout=timeout,
+        conn = http.client.HTTPSConnection(host, port, timeout=left,
                                            context=ssl.create_default_context())
     else:
-        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conn = http.client.HTTPConnection(host, port, timeout=left)
 
-    def pinned_socket(_address: object, timeout: float, source_address: object = None,
+    def pinned_socket(_address: object, _timeout: float, source_address: object = None,
                       ) -> socket.socket:
-        return socket.create_connection((str(pinned), port), timeout, source_address)
+        sock = socket.create_connection((str(pinned), port),
+                                        max(0.001, deadline - time.monotonic()), source_address)
+        dog.watch(sock)
+        return sock
     conn._create_connection = pinned_socket  # type: ignore[attr-defined]
     return conn
 
 
 def _read_body(answer: http.client.HTTPResponse, sock: socket.socket | None,
-               deadline: float, label: str) -> bytes:
+               deadline: float, late: str) -> bytes:
     """At most MAX_RESPONSE bytes of the answer, all by `deadline`: the
     socket timeout bounds each read only, and a server dripping its answer
     would otherwise hold the alert (and the job sending it) far longer."""
@@ -101,7 +188,7 @@ def _read_body(answer: http.client.HTTPResponse, sock: socket.socket | None,
     while size < MAX_RESPONSE:
         left = deadline - time.monotonic()
         if left <= 0:
-            raise DeliveryError(f"{label}: no whole answer within {TIMEOUT} s")
+            raise DeliveryError(late)
         if sock is not None:
             sock.settimeout(left)
         chunk = answer.read1(min(8192, MAX_RESPONSE - size))
@@ -126,10 +213,12 @@ def post(url: str, body: bytes, headers: Mapping[str, str], *, allow_private: bo
     host = parts.hostname
     assert host, "url_problem accepted a URL without a host"
     port = parts.port or (443 if https else 80)
-    try:
-        addresses = _resolve(host, port)
-    except (OSError, UnicodeError) as e:
-        raise DeliveryError(f"{label}: cannot resolve the host ({type(e).__name__})") from None
+    deadline = time.monotonic() + timeout
+    limit = _deadline.get()
+    if limit is not None:
+        deadline = min(deadline, limit)
+    late = f"{label}: no whole answer within {timeout:g} s"
+    addresses = _resolve_by(host, port, deadline, label)
     if not addresses:
         raise DeliveryError(f"{label}: the host resolves to no address")
     for ip in addresses:
@@ -138,19 +227,21 @@ def post(url: str, body: bytes, headers: Mapping[str, str], *, allow_private: bo
             raise DeliveryError(f"{label}: refused, the host resolves to an address "
                                 f"this box does not send to ({wrong})")
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    deadline = time.monotonic() + timeout
-    conn = _connection(https, host, port, addresses[0], timeout)
-    try:
-        conn.request("POST", target, body=body, headers=dict(headers))
-        sock = conn.sock
-        answer = conn.getresponse()
-        status = answer.status
-        got = {k.lower(): v for k, v in answer.getheaders()}
-        data = _read_body(answer, sock, deadline, label)
-    except (OSError, http.client.HTTPException, ssl.SSLError) as e:
-        raise DeliveryError(f"{label}: {type(e).__name__}") from None
-    finally:
-        conn.close()
+    with _Watchdog(deadline) as dog:
+        conn = _connection(https, host, port, addresses[0], deadline, dog)
+        try:
+            conn.request("POST", target, body=body, headers=dict(headers))
+            sock = conn.sock
+            answer = conn.getresponse()
+            status = answer.status
+            got = {k.lower(): v for k, v in answer.getheaders()}
+            data = _read_body(answer, sock, deadline, late)
+        except (OSError, http.client.HTTPException, ssl.SSLError, ValueError) as e:
+            if dog.fired:
+                raise DeliveryError(late) from None
+            raise DeliveryError(f"{label}: {type(e).__name__}") from None
+        finally:
+            conn.close()
     if 300 <= status < 400:
         raise DeliveryError(f"{label}: HTTP {status} (a redirect, never followed)")
     return Response(status, got, data)
@@ -159,7 +250,8 @@ def post(url: str, body: bytes, headers: Mapping[str, str], *, allow_private: bo
 def retry_after(headers: Mapping[str, str]) -> int:
     """Seconds a 429 asks to wait: Retry-After in seconds, else 60; at most 1 h."""
     raw = headers.get("retry-after", "").strip()
-    seconds = int(raw) if raw.isdigit() else RETRY_AFTER_DEFAULT
+    seconds = (int(raw) if raw.isascii() and raw.isdecimal() and len(raw) <= 9
+               else RETRY_AFTER_DEFAULT)
     return max(1, min(seconds, RETRY_AFTER_MAX))
 
 

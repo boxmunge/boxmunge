@@ -78,7 +78,6 @@ ELSEWHERE: dict[Site, str] = {
     ("release_keep.py", "_reads_as"): "test_release_record_reads.py",
     ("release_txn.py", "_sha"): "test_release_record_reads.py",
     ("start_alerts.py", "record"): "test_root_state_reads.py (recorded over a link)",
-    ("alert_channels/status.py", "read"): "test_alert_channels_send.py (a link or a corrupt record is reported, then replaced)",
     ("commands/caddy_status.py", "_sites"): "test_remaining_raw_reads.py",
     ("settings_files.py", "stat_and_text"): "test_commands/test_backup_remote.py, test_setup_lane.py (root's rclone.conf and boxmunge.yml, not deploy-writable; read the same way all the same)",
     ("settings_files.py", "version"): "test_setup_lane.py (the same two files, hashed for an approval's settings version)",
