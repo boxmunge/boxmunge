@@ -62,7 +62,7 @@ def summary(paths: BoxPaths) -> tuple[str, str]:
     if record.get("in_progress") and _older_than_an_hour(record.get("started")):
         return "warn", (f"a Docker patch run started {record.get('started')} did not finish; "
                         f"the next tick in the window ({setting.window}) finishes or rolls it "
-                        f"back, or run sudo boxmunge-server docker-patch --now{majors}")
+                        f"back{majors}")
     if record.get("result") in ("failed", "rolled_back"):
         return "warn", f"the last Docker patch did not complete: {record.get('detail')}{majors}"
     if record.get("result") == "held":

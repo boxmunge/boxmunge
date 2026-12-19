@@ -26,7 +26,7 @@ def check_gate(paths):
         if isinstance(exc, gate_health.GateMissing) and 0 <= boot_elapsed() < BOOT_GRACE_SECONDS:
             return HealthCheck(NAME, 'skip',
                                f'boxmunge-gate starting during boot; allow up to {BOOT_GRACE_SECONDS} seconds '
-                               'after boot, then rerun sudo boxmunge-server health.')
+                               'after boot, then run health again.')
         return HealthCheck(NAME, "error", gate_health.failure(
             paths, f"could not be checked by docker inspect ({exc})"))
     if state.restarting or state.status != "running":

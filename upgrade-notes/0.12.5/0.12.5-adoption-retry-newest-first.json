@@ -5,7 +5,7 @@
  "kind": "fact",
  "title": "Retried backup adoption handles the newest snapshots first",
  "change": "When adoption of existing backups is retried, the project holding the newest snapshot goes first, so recent snapshots are adopted sooner. The set of files adopted is unchanged.",
- "verify": "sudo boxmunge-server health shows the backup-signing row clearing as the retries finish.",
+ "verify": "boxmunge health shows the backup-signing row clearing as the retries finish.",
  "files": [],
  "superseded_by": null,
  "refs": [

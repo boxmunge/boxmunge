@@ -127,7 +127,7 @@ def _headroom(fd: int, nbytes: int, path: Path) -> None:
         raise BoundsError(f"{path} not blanked: {free >> 20} MiB free on its file system, and "
                           f"blanking {nbytes >> 20} MiB in place keeps {RESERVE >> 20} MiB "
                           f"spare (a copy-on-write file system needs new blocks for it); "
-                          f"free some space, then run `sudo boxmunge-server retention-apply`")
+                          f"free some space; the daily log-retention run (04:30) tries again")
 
 
 def _read(fd: int, offset: int, length: int) -> bytes:

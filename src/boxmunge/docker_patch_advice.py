@@ -24,7 +24,7 @@ def _mode(paths: BoxPaths) -> tuple[str, str]:
     return ("manual" if setting.manual else "window"), ""
 
 
-_STATUS = "sudo boxmunge-server docker-patch --status"
+_STATUS = "`health` (its docker-patching row)"
 _NOW = "sudo boxmunge-server docker-patch --now"
 
 
@@ -33,8 +33,8 @@ def next_step(paths: BoxPaths, kind: str) -> str:
     window = mode == "window"
     if kind == "untouched":
         return ("This run did not change any Docker package. Fix the cause above, then "
-                + ("boxmunge tries again in the next maintenance window; or run it now: "
-                   if window else "run it: ") + _NOW + ". See the state with: " + _STATUS
+                + ("boxmunge tries again in the next maintenance window"
+                   if window else "run it: " + _NOW) + ". See the state with: " + _STATUS
                 + "." + unread)
     if kind == "changed":
         return ("This run changed Docker packages and could not confirm that everything runs "

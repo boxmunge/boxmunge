@@ -187,8 +187,8 @@ def load_holds(paths: BoxPaths) -> HoldSet:
     except (HoldStateError, OSError) as e:
         raise HoldsUnreadable(
             f"the preservation holds record cannot be read ({e}), so nothing is pruned, "
-            f"rotated or reconfigured until it can: `sudo boxmunge-server hold list` shows "
-            f"the problem") from e
+            f"rotated or reconfigured until it can (health's retention-holds row says so "
+            f"too)") from e
 
 
 class HoldsUnreadable(Exception):

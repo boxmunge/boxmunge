@@ -5,7 +5,7 @@
   "kind": "fact",
   "title": "Plugin runner records scans after successful startup",
   "change": "Source plugin redeploys, rollbacks and interrupted-swap recovery now record their validated image and base scans after the image passes its startup health check. Health no longer warns that the installed image has no recorded scan while waiting for the next fleet scan. Failed starts preserve the prior scan record until a replacement or restored image passes its health check with a complete scan. No operator action is required.",
-  "verify": "After a successful source plugin deploy, run sudo boxmunge-server health. The plugin-scan row should reflect the installed image without requiring a fleet scan first.",
+  "verify": "After a successful source plugin deploy, run boxmunge health. The plugin-scan row should reflect the installed image without requiring a fleet scan first.",
   "files": [],
   "superseded_by": null,
   "refs": []

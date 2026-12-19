@@ -77,8 +77,8 @@ def plan(layout: Layout, host, horizon: Horizon | None, held: bool = False) -> S
             return out            # someone else's file, and nothing of ours to revert
         raise BoundsError(f"{path} exists without boxmunge's first line, so it is someone "
                           f"else's; boxmunge will not replace or remove it. Move it aside "
-                          f"(its settings into another drop-in), then run "
-                          f"`sudo boxmunge-server retention-apply`")
+                          f"(its settings into another drop-in); "
+                          f"the daily log-retention run (04:30) then applies it")
     made_dir = (MADE_DIR in current) if current is not None else not path.parent.is_dir()
     wanted = render(horizon, made_dir, held)
     if current != wanted or str(path) in layout.unconfirmed:

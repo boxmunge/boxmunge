@@ -117,12 +117,12 @@ def split(text: str, path) -> Split:
     _plain(text, path)
     if any(not _END_LINE.fullmatch(lines[i].strip()) for i in ends):
         raise BoundsError(f"{path}: boxmunge's end marker line was changed (edited by hand?); "
-                          f"nothing is changed or restarted. Put back the line from '{END}', "
-                          f"then run `sudo boxmunge-server retention-apply`")
+                          f"nothing is changed or restarted. Put back the line from '{END}'; "
+                          f"the daily log-retention run (04:30) then applies it")
     if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
         raise BoundsError(f"{path} has boxmunge's retention markers out of order or "
-                          f"repeated; remove the lines from '{BEGIN}' to '{END}' and run "
-                          f"`sudo boxmunge-server retention-apply`")
+                          f"repeated; remove the lines from '{BEGIN}' to '{END}'; "
+                          f"the daily log-retention run (04:30) then applies it")
     b, e = begins[0], ends[0]
     pad = lines[b][:len(lines[b]) - len(lines[b].lstrip())]
     inner = [line.rstrip("\n") for line in lines[b + 1:e]]
@@ -131,8 +131,8 @@ def split(text: str, path) -> Split:
     if not ((top and not pad) or (nested and pad)):
         raise BoundsError(f"{path}: the lines between boxmunge's retention markers are not as "
                           f"boxmunge wrote them (edited by hand?); nothing is changed or "
-                          f"restarted. Move your settings out of the marked block, then run "
-                          f"`sudo boxmunge-server retention-apply`")
+                          f"restarted. Move your settings out of the marked block; "
+                          f"the daily log-retention run (04:30) then applies it")
     flags = lines[e].strip()[len(END):]
     rest = "".join(lines[:b] + lines[e + 1:])
     no_nl = NO_FINAL_NEWLINE in flags

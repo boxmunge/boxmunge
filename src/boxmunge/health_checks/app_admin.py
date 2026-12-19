@@ -42,7 +42,7 @@ def check_app_admin(paths, *, show=unit_state):
         states = show()
     except ShowFailed as exc:
         return HealthCheck('app-admin', 'warn', f'Cannot inspect {UNIT} and {SOCKET}: {exc}. '
-                           f'Retry sudo boxmunge-server health; inspect systemctl status {UNIT} {SOCKET}.')
+                           f"Root's health timer tries again within 5 minutes; systemctl status {UNIT} {SOCKET} shows the units.")
     state = states.get(UNIT, {})
     socket = states.get(SOCKET, {})
     failures = []
@@ -59,8 +59,7 @@ def check_app_admin(paths, *, show=unit_state):
         try:
             keyed = has_app_keys(paths)
         except KeysUnreadable:
-            return HealthCheck('app-admin', 'skip', 'inactive; app keys can only be inspected as root; '
-                               'run sudo boxmunge-server health')
+            return HealthCheck('app-admin', 'skip', "inactive; app keys can only be inspected as root; root's health timer checks it")
         if keyed:
             return HealthCheck('app-admin', 'warn', f'{SOCKET} is inactive but app keys are provisioned; app job workers '
                                f'cannot use the signing socket. Remedy: sudo systemctl start {SOCKET}')

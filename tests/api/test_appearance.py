@@ -239,6 +239,10 @@ def test_non_root_permission_denial_is_skipped_and_doctor_still_passes(paths, mo
     # All unrelated probes describe a healthy box. Neither command is mocked;
     # the real appearance reader encounters the deploy user's permission denial.
     paths.config_file.write_text('hostname: box.example.com\n')
+    # Root's tick has written a current record that does not cover appearance.
+    from boxmunge import root_health
+    monkeypatch.setattr(root_health, 'TRUSTED_UID', os.getuid())
+    root_health.write_record(paths, [])
     root_state.write(root_state.path(paths, 'appearance.json'), '{"theme":"fathom","mode":"light"}')
     monkeypatch.setattr(os, 'geteuid', lambda: 1000)
     def denied(file, **kwargs):
@@ -268,8 +272,9 @@ def test_non_root_permission_denial_is_skipped_and_doctor_still_passes(paths, mo
     assert doctor.run_doctor(paths, as_json=True) == 0
     rows = json.loads(capsys.readouterr().out)
     entry = next(item for item in rows if item['name'] == 'Box appearance')
-    assert entry['status'] == 'INFO' and 'needs root' in entry['detail']
-    assert 'sudo boxmunge-server doctor' in entry['detail']
+    # Root's health record answers for deploy; this one does not hold it.
+    assert entry['status'] == 'INFO' and "root's health record" in entry['detail']
+    assert 'sudo' not in entry['detail']
 
 
 def test_root_permission_denial_remains_a_repairable_state_warning(paths, monkeypatch):

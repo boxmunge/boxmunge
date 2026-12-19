@@ -78,8 +78,8 @@ read still fails; doctor reports a failure and health warns with the file path a
 instructions (root-owned 0600 file in a root-owned 0700 directory). Other RPC errors and
 missing appearance fields remain errors; the gate never reads the state file itself.
 Unreadable operator preferences do not trigger upgrade rollback. A non-root health
-check skips the private state read; doctor shows INFO and asks for
-`sudo boxmunge-server doctor` instead of reporting damage it could not inspect.
+check skips the private state read and shows root's result from root's five-minute health
+record instead; doctor does the same, rather than reporting damage it could not inspect.
 Missing appearance fields and a missing or duplicated template marker return HTTP 500
 with a message naming the broken contract or marker.
 Successful reads are cached for five seconds, with one in-flight refresh shared by

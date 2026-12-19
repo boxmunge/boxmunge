@@ -55,7 +55,7 @@ def check_plugin_runner(paths, *, show=unit_states, now=None):
                                    f'Plugin runner unit failed. Remedy: {FIX}; journalctl -u {SERVICE}')
             return HealthCheck('plugin-runner', 'skip',
                                f'{PATH_UNIT} is {state or "unknown"}; queue and interrupted changes require root. '
-                               'Run sudo boxmunge-server health to inspect them.')
+                               "Root's health timer checks them.")
         if state != 'active' and (queued or claimed or state == 'failed'):
             return HealthCheck('plugin-runner', 'error', f'{PATH_UNIT} is {state or "unknown"}; queued requests cannot run. Remedy: {FIX}; journalctl -u {SERVICE}')
         stale = [f'stale claim {name}' for name, info in claimed if now - info.st_mtime > 1800]

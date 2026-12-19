@@ -18,7 +18,7 @@ def test_deploy_runner_health_retains_visible_unit_state(paths, monkeypatch, sta
         plugin_runner.PATH_UNIT: {'ActiveState': state}})
     assert check.status == status
     if status == 'skip':
-        assert 'active' in check.detail and 'sudo boxmunge-server health' in check.detail
+        assert 'active' in check.detail and "Root's health timer" in check.detail
         assert 'reset-failed' not in check.detail
 
 

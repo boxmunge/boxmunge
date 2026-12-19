@@ -264,7 +264,7 @@ def _apply_log_bounds(paths: BoxPaths, step: int, total: int) -> None:
     nor keeps the timers from starting, whatever goes wrong in it."""
     print(f"[{step}/{total}] Applying log retention bounds...")
     if not running_as_root():
-        print("  Skipped: only root can (sudo boxmunge-server retention-apply)")
+        print("  Skipped: only root can; the daily log-retention run (04:30) applies them")
         return
     try:
         outcome = run_log_bounds(paths)
@@ -272,14 +272,15 @@ def _apply_log_bounds(paths: BoxPaths, step: int, total: int) -> None:
     except Exception as e:   # noqa: BLE001 -- a retention failure must never roll back an upgrade
         log_error("log-retention", f"upgrade --apply could not apply the bounds: {e!r}", paths)
         print(f"  WARNING: applying the log retention bounds failed ({type(e).__name__}: {e}); "
-              f"the upgrade goes on. Run `sudo boxmunge-server retention-apply` to see why",
+              f"the upgrade goes on. The daily log-retention run (04:30) tries again, and "
+              f"health's retention-bounds row shows what it finds",
               file=sys.stderr)
         return
     if not outcome.ok:
         print("  WARNING: the log retention bounds are not all in place (see above). The daily "
               "boxmunge-log-retention run tries again, except a change that made its service "
-              "fail, which it retries a week later; `sudo boxmunge-server retention-apply` "
-              "retries everything now", file=sys.stderr)
+              "fail, which it retries a week later; health's retention-bounds row shows "
+              "what is still missing", file=sys.stderr)
 
 
 def _report_busy(paths: BoxPaths, excluded: Exclusions, restart: Restart) -> None:
