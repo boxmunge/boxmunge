@@ -99,7 +99,8 @@ def record_plugin_release(paths: BoxPaths, project: str, service: str, image: st
         raise PluginLedgerError(
             f"Cannot record plugin {project}'s image in its supply-chain ledger {path}: {e}. "
             f"Nothing was changed and the running plugin was left as it is. Move {path} aside "
-            f"(it holds only this plugin's approval, which is recorded again), then retry."
+            f"(it holds this plugin's approval and its recorded bases, which are recorded "
+            f"again), then retry."
         ) from e
 
 
@@ -125,8 +126,9 @@ def reconcile_plugin_ledger(paths: BoxPaths, project: str, service: str,
                             release: dict[str, Any]) -> None:
     """Root's nightly, under the project lock: bring a registry plugin's
     ledger to the digest plugins.yml pins (`release`), logged with the old
-    and new digest. Refused with a warning, the ledger left as it is, when
-    the project's compose.yml pins another image. A source plugin is left
+    and new digest. Refused with a warning (at most one a day per plugin),
+    the ledger left as it is, when the project's compose.yml pins another
+    image. A source plugin is left
     alone: the gate does not judge it."""
     if release.get("kind", "registry") == "source":
         return
@@ -137,10 +139,12 @@ def reconcile_plugin_ledger(paths: BoxPaths, project: str, service: str,
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         composed = f"unreadable ({e})"
     if composed != pinned:
-        log_warning(COMPONENT, (
-            f"Plugin {project}: plugins.yml pins {pinned}, but its compose.yml runs {composed}; "
-            f"its ledger was left as it is. Run `sudo boxmunge-server plugin heal` to publish "
-            f"the registered release again."), paths, project=project)
+        from boxmunge.commands.check_all import _first_today
+        if _first_today(paths, f"plugin {project} compose.yml differs from plugins.yml"):
+            log_warning(COMPONENT, (
+                f"Plugin {project}: plugins.yml pins {pinned}, but its compose.yml runs {composed}; "
+                f"its ledger was left as it is. Run `sudo boxmunge-server plugin heal` to publish "
+                f"the registered release again."), paths, project=project)
         return
     new = parse_image_ref(pinned).digest
     try:
