@@ -25,11 +25,12 @@ In another terminal, from the repository root:
 python3 -m plugins.dev_server --plugin dashboard-starter --fixture-root /tmp/bm-demo --socket /tmp/bm-demo.sock --controls
 ```
 
-Open `http://127.0.0.1:47413`. Choose **Project operations**, then `shop` in the
-project picker. Its app data panel shows a
-synthetic counter. Increment uses the simulated login. Reset opens a modal and
-then a popup. The popup shows apid's pinned plan and asks you to approve the
-synthetic action. A clear fixture notice stays visible. This is a UI demo, not
+Open `http://127.0.0.1:47413`. The Box screen lists the fixture projects; open
+`shop` from the rail. Its App section shows a synthetic counter. Increment is
+low risk and runs on click with the simulated login. Reset asks for a passkey:
+the click opens a popup that shows apid's pinned plan, and you approve the
+synthetic action there. The popup is the only confirmation. A clear fixture
+notice stays visible. This is a UI demo, not
 passkey authentication. It changes no real app or Docker service.
 
 Without `--dev-controls` and `--controls`, the preview stays observe-only.
@@ -41,13 +42,16 @@ it when a supervising process closes its input.
 
 | File | Purpose |
 |---|---|
-| `dashboard-starter/index.html` | Page structure, status region and confirmation dialog |
-| `dashboard-starter/app.js` | Project notes, fleet stream and resumable job events |
-| `dashboard-starter/controls.js` | App panels, action forms, modal and approval popup |
-| `dashboard-starter/style.css` | Shared fixed component rules, without theme selectors |
+| `dashboard-starter/index.html` | Page shell: rail, top bar, the Box and Project views, and the Settings and sheet overlays |
+| `dashboard-starter/core.js`, `store.js`, `strings.js` | Helpers and router; one HTTP client, cache, live stream and metrics history; the owner's vocabulary |
+| `dashboard-starter/shell.js`, `home.js`, `project.js`, `appdata.js` | Rail and top bar; the Box screen; the Project screen; app data and app actions |
+| `dashboard-starter/actions.js`, `sheets.js` | Action runner (low-risk on click, passkey through the gate popup, job polling); job, jobs, logs and action sheets |
+| `dashboard-starter/charts.js` | Live canvas charts fed by the store's metrics history |
+| `dashboard-starter/settings.js`, `screens.js`, `customise.js`, `main.js` | Settings modal; status screens; layout editing; boot and routing |
+| `dashboard-starter/app.css`, `home.css`, `project.css`, `settings.css`, `sheets.css` | Owner-screen rules, token-only, without theme selectors |
 | `dashboard-starter/tokens.css`, `themes.json` | Generated built-in theme values and ids |
 | `dashboard-starter/layouts/*.json`, `layout.schema.json` | Built-in overview and project-scoped layouts, with their format |
-| `dashboard-starter/panels/` | Fixed panel renderers with declared options and source kinds |
+| `dashboard-starter/layout.js`, `panels/`, `editor*.js`, `style.css`, `wall.*` | Layout renderer, panel modules and editor; used by Customise and status screens only |
 | `routes.py` | Fixed browser routes and closed request bodies |
 | `dev_server.py` | Bounded socket requests, same-origin checks and SSE forwarding |
 | `server.py` | Installed container listener, behind Caddy and the gate |
@@ -56,7 +60,7 @@ Installed dashboards also offer platform buttons from the action catalog. Their
 risk comes from the registry. The fixture deliberately runs only synthetic app
 actions; it cannot deploy, pause or scan a real project.
 
-The four built-in themes share one markup structure. The default is graphite
+The four built-in themes share one set of owner screens. The default is graphite
 in dark mode; auto follows the device and a browser can override the mode or
 switch glass off. Themes, fonts, fixed icons, protected text markers and public
 states are documented in [THEMES.md](THEMES.md). Do not load plugin assets on
@@ -69,12 +73,15 @@ plugin to make this cosmetic change without a passkey or all-project coverage.
 The preference is stored by apid, so the gate reads the same value independently.
 Local browser mode and glass overrides stay in that browser.
 
-Screens are rendered from the shipped layout files. A `/data/layouts/<id>.json`
-file overrides the shipped layout with the same id and is marked as different
-from the shipped copy. Loading never rewrites it. Project-scoped layouts show a
-picker containing only granted projects; `@scope` is replaced before the normal
-grant check. Unknown panel types and refused sources remain visible as broken
-panels. Use Edit layout to save, duplicate, download or revert layouts; see the
+The owner screens (Box and Project) are designed pages, not rendered from
+layouts. Layout files drive the status screens shown on a TV or tablet, and
+**Settings > Layout > Customise** edits them (desktop only). A
+`/data/layouts/<id>.json` file overrides the shipped layout with the same id
+and is marked as different from the shipped copy. Loading never rewrites it.
+Project-scoped layouts show a picker containing only granted projects; `@scope`
+is replaced before the normal grant check. Unknown panel types and refused
+sources remain visible as broken panels. Customise can save, duplicate,
+download or revert layouts; see the
 [editor guide](CUSTOM_DASHBOARDS.md#4-customisation-in-0131).
 
 ## Browser contract
@@ -83,9 +90,14 @@ panels. Use Edit layout to save, duplicate, download or revert layouts; see the
 |---|---|---|
 | GET `/api/live` | GET `/v1/events` | Fleet snapshots, own approval changes and app events through SSE |
 | GET `/api/approvals` | GET `/v1/approvals` | Current own approval states after SSE reconnect |
-| GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Installed requests currently get 403 `forbidden`; poll `job.get` for completion |
+| GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Installed requests currently get 403 `forbidden`; the starter does not use it |
+| GET `/api/job?id=…` | `job.get` | Job status; the starter polls it while a job it started runs |
+| GET `/api/status`, `/api/health`, `/api/jobs[?project=…]` | `status.get`, `health.get`, `jobs.list` | Fleet state, host checks and recent jobs |
+| GET `/api/metrics`, `/api/traffic`, `/api/shield` | `metrics.get`, `traffic.get`, `shield.get` | Live charts, traffic and the edge shield |
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
-| GET `/api/security?project=…` | `security.project` | Installed requests cannot carry the required sensitive-read approval and are refused |
+| GET `/api/backups?project=…` | `backups.list` | Snapshots and their status |
+| GET `/api/logs?project=…[&service=…][&tail=…]` | `project.logs` | Read-only logs; runs on the passkey sign-in session, needs the root sensitive-read entry |
+| GET `/api/security?project=…` | `security.project` | CVE findings; runs on the passkey sign-in session, needs the root sensitive-read entry |
 | GET `/api/app-catalog?project=…` | `app.catalog` | Named app data and actions, schemas and trusted risk |
 | GET `/api/app-data?project=…&name=…[&arguments=…][&cursor=…]` | `app.data` | A bounded JSON result in a `json` string; arguments is one JSON object string validated against the declared schema |
 | GET `/api/catalog` | GET `/v1/actions` | Current action definitions and trusted risk |
@@ -97,15 +109,21 @@ panels. Use Edit layout to save, duplicate, download or revert layouts; see the
 | POST `/api/appearance` | `appearance.set` | Store the UI-role plugin's choice with a live-session proof |
 | GET `/api/layouts` | Local files only | Loaded layouts and visible override errors |
 | GET `/api/session` | POST `/v1/session` | Current session, with the gate proof forwarded by the backend |
-| GET `/api/security/{sessions,passkeys,signins,audit}` | GET `/v1/security/…` | Needs `approval_id` per GET; only log views accept `limit` and `cursor` |
+| GET `/api/security/{sessions,passkeys,signins,audit,shield}` | `/v1/security/…` | Without `approval_id`, runs on the sign-in session; with one, GET carrying that approval. Only `signins` and `audit` accept `limit` and `cursor`; needs the root security flag |
+| POST `/api/settings`, `/api/settings/test-alerts` | `settings.get`, `settings.test_alerts` | Empty body; run on the sign-in session |
+| POST `/api/settings/{set-offsite,clear-offsite,set-alerts,clear-alerts}` | `settings.*` | Closed `params` and a fresh `approval_id`; passkey approved |
+| POST `/api/status-screens[/{create,extend,end}]` | `walls.list`, `walls.*` | List, then closed `params` and a fresh `approval_id` for changes |
 | POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires the root security flag and a passkey |
 
-The starter's `/api/approval` allowlist does not include security or
-supply-chain reads. Those views need a custom bounded adapter that prepares the
-exact apid approval and forwards its ID. Root flags alone do not make the
-starter's CVE route work. Until then, read them over SSH: `boxmunge security PROJECT` for CVE findings, and the `supply-chain` views for supply-chain state, in the deploy shell or as root. Installed job streams also currently fail the
-`job.events` check; poll `job.get` for final status. See the [API
-limitations](../PLUGIN_API.md#live-event-streams).
+The sign-in session also unlocks the read-only `/api/logs` and `/api/security`
+routes, so the starter's logs sheet and Vulnerabilities section need no extra
+passkey. Nothing else is unlocked: every change, including `sessions.end`, box
+settings changes and status screens, still needs its own passkey approval. The
+starter's `/api/approval` allowlist covers platform and app actions, status
+screens, box settings, `sessions.end` and the sessions view only. See [Opt-in
+security views](../PLUGIN_API.md#opt-in-security-views). Installed job streams
+currently fail the `job.events` check, so the starter polls `job.get` for final
+status. See the [API limitations](../PLUGIN_API.md#live-event-streams).
 
 The fixed platform actions are `project.pause`, `project.resume`, `project.backup`,
 `project.unstage`, `project.rescan`, `project.deploy`, `project.stage`,
@@ -212,9 +230,9 @@ measure Internet reachability.
    bounded JSON. Never return HTML to be inserted into the dashboard.
 4. For low risk, send the call directly. The installed plugin server passes
    the gate's fresh session proof to apid. Neither browser nor app supplies risk.
-5. For high risk, show the action and project in a confirmation modal. On the
-   user's click, open a blank popup, request an approval, and check its returned
-   URL against `/v1/ui`'s exact gate origin and the returned approval ID. The
+5. For high risk, do not add your own confirmation dialog: the gate's plan
+   page is the confirmation. On the user's click, open a blank popup, request
+   an approval, and check its returned URL against `/v1/ui`'s exact gate origin and the returned approval ID. The
    gate shows apid's plan and performs the passkey step. If you supply
    `return_to`, its page must accept a top-level GET document navigation from
    another site: the gate sends the browser back from its own host. Keep
@@ -222,7 +240,15 @@ measure Internet reachability.
 6. Wait for the exact approval ID to become `approved` on the dashboard's existing
    SSE stream. A single GET of `/api/approvals` catches up after reconnect. The gate
    uses COOP and has no opener result channel. Publish the identical call once with
-   `approval_id`, then follow its job through SSE. Show failed or expired states clearly.
+   `approval_id`, then follow its job: the starter polls `job.get`, because installed
+   job SSE is refused. Show failed or expired states clearly.
+
+The starter lists app actions in the project's App section. A low-risk action
+runs on click; a passkey action carries a passkey mark and opens the gate popup
+from the click. An action with parameters first asks for them in a sheet. If
+the app catalog provides a `label` or `help` for an action, the starter shows
+it; otherwise it shows a humanised name, with the description in the tooltip.
+The platform manifest does not accept those two fields yet.
 
 In an installed plugin backend, read the gate-injected
 `X-Boxmunge-Session-Proof` request header and forward its value as top-level

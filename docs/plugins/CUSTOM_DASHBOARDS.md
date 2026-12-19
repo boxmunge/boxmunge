@@ -21,7 +21,7 @@ and long histories in ordinary projects.
 A custom plugin has its own name, image, hostname, consent scope and `/data` volume.
 It does not have to run inside, or extend, `dashboard-starter`. Neither the
 starter's layout JSON nor its panel system is required for a custom UI.
-Use them if you want the designer to understand your panels.
+Use them if you want the layout editor to understand your panels.
 
 See [Build a dashboard](BUILD_A_DASHBOARD.md) for the starter walkthrough.
 
@@ -206,15 +206,19 @@ Disable backup buttons when `backup_available` is `false`.
 | Declared app action | Operate consent; passkey by default, session only for declared `risk: low`. |
 
 Installed job SSE currently returns 403 `forbidden` because its internal
-`job.events` read is unavailable to plugins. Poll `job.get` for completion. The
-starter's project-CVE route cannot carry sensitive-read approvals, and its
-approval route refuses security/supply-chain read actions. A custom backend can
-implement the [apid read ceremony](../PLUGIN_API.md#opt-in-security-views) with
-bounded routes; the supplied starter does not expose that complete flow.
+`job.events` read is unavailable to plugins. Poll `job.get` for completion, as
+the starter does. The passkey sign-in session unlocks the read-only sensitive
+reads (`project.logs`, `security.project`, and the security views for plugins
+with the root flag): the starter's `/api/logs` and `/api/security` routes
+forward the gate's session proof, so its logs sheet and Vulnerabilities section
+need no extra passkey. Changes still need their own approval. A custom backend
+can implement the [apid read ceremony](../PLUGIN_API.md#opt-in-security-views)
+the same way.
 
 For a high-risk call:
 
-1. Show a confirmation in your UI. On the operator's click, open a popup and
+1. Do not add a confirmation dialog of your own: the gate's plan page is the
+   confirmation. On the operator's click, open a popup and
    request `POST /v1/approvals` with `action`, identical `params`, and the fresh
    `session_proof`. Optional `return_to` is a local path on your plugin host.
    After approval, the gate navigates the popup to `return_to` on your plugin
@@ -335,7 +339,8 @@ The gate never loads your plugin's CSS or JavaScript. Custom-theme installation 
 
 **Decided and already available in 0.13.** The format is
 `boxmunge.layout/1`, with the starter's published `layout.schema.json`.
-Overview and Project operations already render from files. A matching
+Overview and Project operations are the layouts the starter's status screens
+show and its Customise mode edits. A matching
 `/data/layouts/<id>.json` overrides a shipped file; loading never rewrites it.
 Invalid overrides remain visible as errors instead of falling back silently.
 
@@ -465,7 +470,8 @@ Use this checklist for an existing operations dashboard for a family of sites.
 3. **Replace your login.** Remove the old login form and cookie middleware.
    Let Caddy and the gate admit browser requests. Forward each fresh proof
    only inside the backend call that consumes it. Keep gate approval navigation
-   and approval-state SSE separate from your UI's confirmation dialog.
+   and approval-state SSE separate from your UI; the gate's plan page replaces
+   any confirmation dialog of your own.
 4. **Replace direct DB and HTTP calls.** Keep database queries in the apps.
    Implement SDK-backed private listeners and bounded JSON replies. Deploy the
    manifest with `admin:` and a numeric non-root service user. Deploy sets up
@@ -510,10 +516,15 @@ each authorised project through apid; it does not need that future feature.
 
 ### Design mode and layout editing
 
-The starter offers **Edit layout** in the header and beside the layout, a grid
-of up to 12 columns, drag and resize handles, and an **Add a panel** tray with
-plain names and visible instructions. Disabled buttons explain why beside the
-control. Panel settings and Remove stay visible while editing and identify
+Customise is the starter's layout editor. It edits the layouts that status
+screens show; the Box and Project screens are designed pages and do not render
+layouts. Open it from **Settings > Layout** (route `#/customise`). It needs a
+window at least 900px wide and otherwise returns you to Settings. It opens full
+screen with editing on, a layout picker, a project picker for project-scoped
+layouts, **Revert** and **Done** (which saves, then closes). The editor offers a
+grid of up to 12 columns, drag and resize handles, and an **Add a panel** tray
+with plain names and visible instructions. Disabled buttons explain why beside
+the control. Panel settings and Remove stay visible while editing and identify
 their panel to assistive technology. Panels show real data, but their inner
 controls are inert while editing. Focus a panel or its handle and use arrow
 keys to move it; Shift + arrow keys resizes it. Moves stay within the grid and
@@ -545,18 +556,17 @@ the panel or invoking control. The editor uses one announcement region next
 to its bar; confirmations clear after six seconds. Editing needs a container
 at least 720px wide. Narrowing pauses editing, retains the draft and mentions
 unsaved changes only when present. Widening resumes editing and clears the
-width message. Leaving with unsaved changes offers Cancel, Discard changes
-and **Save and exit**; a failed save keeps editing open.
+width message. Switching layout or project with unsaved changes offers Cancel,
+Discard changes and **Save and exit**; a failed save keeps editing open.
+Leaving Customise by another route keeps the changes and says so; open
+Customise again to finish.
 
 Shipped files live in `layouts/`. Saving writes the plugin's own
 `/data/layouts/<id>.json`; loading never rewrites files. **Duplicate** creates a
 local copy with a layout name and title, suggesting `<name>-copy` and
 “Title copy”. Editing the title derives a layout name until you edit that name
 directly; validation appears beside the fields. Successful duplication names
-the copy. Save changes before duplicating. The layout picker includes layout
-names when titles collide and marks unreadable files.
-**Edited from the shipped layout. Revert restores it.** means an override's
-bytes differ from the shipped copy.
+the copy. Save changes before duplicating. The layout picker lists layout titles and marks unreadable files.
 **Download** retrieves the saved effective file, including a safely readable
 invalid file. **Revert** removes an override and restores the shipped layout.
 A local-only layout instead offers **Delete**, which permanently deletes that
@@ -700,7 +710,7 @@ SSH with `sudo boxmunge-server ui theme install <dir>`, inspect it with
 `boxmunge.theme-tokens/1`. See [THEMES.md](THEMES.md) for the complete package,
 validation, confirmation and output contract.
 
-Installed valid themes appear in the starter's Appearance picker. Saving uses
+Installed valid themes appear in the starter's **Settings > Appearance** picker. Saving uses
 the existing session-only `appearance.set`. The gate receives compiled tokens
 and local fonts only; it never loads `theme.css`. The starter receives tokens,
 fonts and checked dashboard CSS through same-origin routes. A custom frontend
@@ -708,9 +718,9 @@ can use the same apid reads through its own adapter.
 
 A missing or broken selected theme shows graphite, leaves the stored selection
 intact, and produces a health ERR with a repair command. The gate logs the
-failure once; the starter shows a persistent banner. A transient gate refresh
+failure once; the starter shows a warning toast. A transient gate refresh
 failure retains the last successful theme for the same selection. Font or
-texture load failures alone do not raise the starter's theme banner.
+texture load failures alone do not raise that toast.
 
 ## 5. Work outside 0.13.1
 
@@ -719,41 +729,53 @@ this workflow. Use the plugin's existing project consent for reads and normal
 interactive sessions. SSH layout retrieval is described under
 [Design mode and layout editing](#design-mode-and-layout-editing).
 
-### Starter diagnostic flows
+### Starter screens and flows
 
-Layouts remain JSON documents. The shipped project layout binds its deploy
-timeline to `project.get` release history; a custom timeline bound to
-`jobs.list` with a project requests project-scoped jobs before the twelve-row
-limit. Job panels identify that recent window and point to CLI history.
-Overview tiles open the project and contributing section. Host checks open
-an explanation with focus. Project, layout, section and job destinations are
-stored in the URL fragment; browser Back and approval return reuse them.
-The project picker checks the current grant before restoring a destination.
+The starter has two screens. **Box** (`#/`) shows the verdict, what needs the
+owner, a live box strip, projects, activity, traffic and the edge shield.
+**Project** (`#/p/<project>`) shows a grouped action bar, live CPU and memory,
+App, Releases, Backups, Vulnerabilities and Activity. Settings, the job, jobs
+and logs sheets and Customise are overlays appended to the hash, so browser
+Back and approval return reuse them.
 
-The top status area separates connection state, last received snapshot and
-last displayed snapshot. Editing defers refresh; leaving the field or closing
-a confirmation catches up. Panels retain input drafts when replaced and
-resolve independently. App tables offer Load more and retain loaded extra
-pages across layout refreshes; dropped/reload events reset those cached pages.
-Automatic app reads freeze their arguments while paginating and require a new
-Read data after editing filters. Event panels identify their visit-only,
-100-event boundary and expose complete payloads on demand.
+Screens render from the store's cache at once and patch changed sections in
+place. One event stream is the only idle traffic; a job is polled only while it
+runs. Reads share a two-wide lane, and a 403 is not asked again until access is
+refreshed (**Settings > Account**). The **Live** button pauses the charts, which
+hold 15 minutes at two-second samples. When the stream stops, a banner offers
+Retry. App events refresh the project's App section at most once every five
+seconds while it is on screen.
 
 Project rows carrying explicit `kind: plugin|system|fixture` or `fixture: true`
-are hidden until Include fixture, plugin and system projects is selected.
-Unclassified rows remain visible. The current core status API does not supply
-that metadata, so complete production classification needs a core contract
-addition; the starter never guesses from project name prefixes.
+are hidden until **Settings > Projects > System** is on. Unclassified rows
+remain visible. The current core status API does not supply that metadata, so
+complete production classification needs a core contract addition; the starter
+never guesses from project name prefixes.
 
-Platform controls use the action catalogue's parameter schemas, show trusted
-snapshot choices for Restore and known release references for deploy/stage,
-and explain lifecycle or permission refusals beside the controls. A pending
-approval is settled by its platform state (live `approval` events, then a
-read of `/api/approvals` once its lifetime passes), never by the approval
-window's handle: the gate's COOP header makes that window look closed to the
-dashboard while it is still open. Cancel approval stops waiting locally; a
-gate approval can remain until expiry.
-A queued job is reported as accepted, with its eventual result in job detail.
+**Settings** holds appearance (box theme and mode for everyone; this browser's
+mode and transparency), the system-project toggle, off-site backups, alerts,
+status screens, Customise, per-project access and the account. Off-site backup
+and alert changes ask for a passkey, and their secrets are write-only: the
+form never shows a saved secret. Reading the settings and sending a test alert
+use the sign-in session. The access list shows what the dashboard may do in each
+project and, where it may not act, the manifest line that grants it.
+
+App actions show the manifest `label` and `help` when the app catalog provides
+them; the platform manifest does not accept those fields yet, so otherwise the
+starter shows a humanised name with the description in the tooltip.
+
+Platform buttons come from the action catalogue. Restore asks for a snapshot in
+a sheet. A button the grants refuse stays visible and disabled, with "Needs
+access: Settings → Access" in its tooltip. Low-risk actions run on click; a
+passkey action carries the passkey mark and opens the gate popup from the
+click. The gate's plan page is the only confirmation. A pending approval is
+settled by its platform state (live `approval` events, then a read of
+`/api/approvals` once its lifetime passes), never by the approval window's
+handle: the gate's COOP header makes that window look closed to the dashboard
+while it is still open. Clicking the button again stops waiting locally; a
+gate approval can remain until expiry. A job action resolves when its job ends,
+and progress shows in the job pill and the jobs sheet.
+
 The session controls use the plugin-origin gate CSRF/logout routes. See
 [local testing](DEV_TESTING.md#strict-custom-backend-test-gate) for the strict
 harness, its current fixture-bootstrap prerequisite and the legacy fake.
