@@ -40,6 +40,7 @@ CHECK_LABELS = {label: tuple(names.split()) for label, names in {
 }.items()}
 LABEL_OF = {name: label for label, names in CHECK_LABELS.items() for name in names}
 STATUS_RANK = {'error': 0, 'warn': 1, 'ok': 2, 'skip': 3}
+FAILURE_WORDS = frozenset(('fail', 'failed', 'critical'))
 JOB_FIELDS = ('id', 'action', 'project', 'state', 'created_at', 'started_at', 'finished_at')
 
 
@@ -65,10 +66,17 @@ def screen_checks(rows):
     """One row per generic label, carrying the worst status of the checks that share it."""
     merged = {}
     for row in rows:
-        label = LABEL_OF.get(row.get('name'), GENERIC_CHECK)
+        name = row.get('name')
+        label = LABEL_OF.get(name, GENERIC_CHECK) if isinstance(name, str) else GENERIC_CHECK
         status = row.get('status')
-        if status not in STATUS_RANK:
-            status = 'error'   # an unknown or missing status must not mask a real error
+        # One rule with the dashboard's checkTone: failure words are errors; any other status not
+        # known to be fine (missing, unknown, new, not a string) needs attention, never passing.
+        if not isinstance(status, str):
+            status = 'warn'
+        elif status in FAILURE_WORDS:
+            status = 'error'
+        elif status not in STATUS_RANK:
+            status = 'warn'
         if label not in merged or STATUS_RANK[status] < STATUS_RANK[merged[label]['status']]:
             merged[label] = {'name': label, 'status': status}
     return list(merged.values())

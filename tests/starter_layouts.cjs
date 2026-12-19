@@ -100,9 +100,29 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  assert.equal(checks.all().filter(n=>n.className?.includes('bm-mono')).length,0,'status words are not monospace');
  const tiles=out('status-grid',{projects:[{project:'shop',status:'pre_registered',supply_chain:{untrusted:2}},{project:'billing',status:'quarantined',quarantine:{cve_id:'CVE-1',explanation:'A flaw.'}}]});
  assert.doesNotMatch(tiles.textContent,/pre_registered|quarantined|untrusted|CVE/);assert.match(tiles.textContent,/Not deployed yet/);assert.match(tiles.textContent,/2 unverified/);assert.match(tiles.textContent,/Offline/);
+ const fresh0=new Date(Date.now()-20000).toISOString(),old0=new Date(Date.now()-3600e3).toISOString();
+ const settling=out('status-grid',{projects:[{project:'live',status:'unknown',deployed_at:fresh0},{project:'idle',status:'unknown',deployed_at:old0}]});
+ const badges=settling.all().filter(n=>n.className==='bm-badge');
+ assert.deepEqual(badges.map(b=>b.textContent),['Checking…','Unknown']);assert.match(badges[0].title,/next health check/);assert.equal(badges[0].dataset.status,'info');
+ // A status screen whose clock is behind the box's: up to 60 s "in the future" still counts, further does not.
+ const ahead=s=>new Date(Date.now()+s*1000).toISOString();
+ const skewed=out('status-grid',{projects:[{project:'a',status:'unknown',deployed_at:ahead(30)},{project:'b',status:'unknown',deployed_at:ahead(90)},{project:'c',status:'unknown'}]});
+ assert.deepEqual(skewed.all().filter(n=>n.className==='bm-badge').map(b=>b.textContent),['Checking…','Unknown','Unknown']);
+ // The checks grid fails closed like the verdict: a missing or new status needs attention, never passes.
+ const odd=out('health-strip',{checks:[{name:'docker',status:'ok'},{name:'gate',status:'skip'},{name:'caddy'},{name:'disk',status:'mystery'}]});
+ assert.match(odd.textContent,/2 of 4 need attention/);
  const unnamed=out('status-grid',{projects:[{status:'ok'}]});assert.doesNotMatch(unnamed.textContent,/undefined/);assert.equal(unnamed.all().filter(n=>String(n.title||'').includes('undefined')).length,0);assert.equal(unnamed.querySelector('button').title,undefined);
  const titled=tiles.all().filter(n=>n.title);assert.ok(titled.some(n=>n.title==='Open shop'));assert.ok(titled.every(n=>!/undefined/.test(n.title)));
  for(const file of fs.readdirSync('plugins/dashboard-starter/panels'))assert.doesNotMatch(fs.readFileSync('plugins/dashboard-starter/panels/'+file,'utf8'),/JSON\.stringify\([^)]*null, ?2|"pre"|text-overflow|over SSH|boxmunge (job|backup|doctor)/,file);
  const ops=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/project-ops.json'));assert.equal(ops.panels.some(p=>p.type==='feed'),false,'the live events feed is gone from project operations');
- console.log('Starter layout renderer: 15 behavioral groups passed, panels print no JSON');
+ // The owner dashboard's plain words (strings.js) drop a detail that is all command or sudo; a passing check then
+ // shows no detail, never failure text ("Platform files: Passing" once read "Something went wrong.").
+ BM.fmt={humanise:human=>String(human)};vm.runInContext(fs.readFileSync('plugins/dashboard-starter/strings.js','utf8'),context);
+ const owner=out('health-strip',{checks:[{name:'platform-files',status:'ok',detail:"bin/, env-a, env-b and deploy's sudo rule are root's alone"},
+  {name:'crowdsec-sshd',status:'ok',detail:''},{name:'audit-log',status:'error',detail:'Run sudo boxmunge-server fix.'}]});
+ assert.doesNotMatch(owner.textContent,/Something went wrong|sudo/);
+ const details=owner.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent);
+ assert.deepEqual(details,['No detail given.'],'only the failing check says its detail is missing');
+ assert.equal(BM.panelWords.say('Run sudo boxmunge-server fix.'),'');assert.equal(BM.panelWords.reason('Run sudo boxmunge-server fix.'),'It failed.');
+ console.log('Starter layout renderer: 16 behavioral groups passed, panels print no JSON');
 })().catch(error=>{console.error(error);process.exitCode=1;});

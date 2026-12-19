@@ -135,6 +135,21 @@ def test_health_labels_are_merged_before_the_cap_so_a_late_failure_still_shows()
     assert {'name': 'Firewall', 'status': 'error'} in result and len(result) <= 50
 
 
-def test_unknown_or_missing_status_counts_as_error_when_merging():
+def test_unknown_or_missing_status_needs_attention_when_merging():
+    # Same rule as the dashboard's checkTone: never passing, warn unless it is a failure word.
     rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-bouncer'}, {'name': 'crowdsec-firewall', 'status': 'weird'}]
+    assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'warn'}]
+
+
+def test_failure_words_and_a_real_error_are_never_masked_by_an_unknown_status():
+    rows = [{'name': 'ufw', 'status': 'weird'}, {'name': 'crowdsec-bouncer', 'status': 'error'}, {'name': 'crowdsec-firewall'}]
     assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error'}]
+    for word in ('fail', 'failed', 'critical'):
+        rows = [{'name': 'ufw', 'status': 'ok'}, {'name': 'crowdsec-bouncer', 'status': word}]
+        assert wall_views.project('health.get', {'checks': rows})['checks'] == [{'name': 'Firewall', 'status': 'error'}]
+
+
+def test_non_string_status_or_name_warns_instead_of_breaking_the_view():
+    rows = [{'name': 'ufw', 'status': ['ok']}, {'name': ['odd'], 'status': {'x': 1}}]
+    checks = wall_views.project('health.get', {'checks': rows})['checks']
+    assert checks == [{'name': 'Firewall', 'status': 'warn'}, {'name': wall_views.GENERIC_CHECK, 'status': 'warn'}]

@@ -3,7 +3,8 @@
 // detail). Problems sort first. Names and detail wrap; nothing is cut off.
 (() => {
   const icons = {ok: "ok", warn: "warn", warning: "warn", error: "fail", fail: "fail", failed: "fail", critical: "fail"};
-  const rank = status => ({error: 0, fail: 0, failed: 0, critical: 0, warn: 1, warning: 1}[status] ?? 2);
+  // Fails closed like the home verdict: only ok and skip are fine; any other status needs attention.
+  const rank = status => ({error: 0, fail: 0, failed: 0, critical: 0, ok: 2, skip: 2}[status] ?? 1);
   BM.register({name: "health-strip", optionsSchema: {type: "object", additionalProperties: false}, sources: ["box"], render(body, data, panel, ctx) {
     const W = BM.panelWords, checks = [...(data.checks || [])].sort((a, b) => rank(a.status) - rank(b.status));
     const failing = checks.filter(check => rank(check.status) < 2).length;
@@ -12,7 +13,8 @@
     const grid = ctx.node("div", undefined, "bm-checks");
     for (const check of checks) {
       const item = ctx.node("button", undefined, "bm-check"); item.type = "button"; item.dataset.status = check.status;
-      const detail = W.say(check.detail || check.message || "");
+      // Only a check that is not fine may say so when its detail has no plain words left.
+      const detail = W.say(check.detail || check.message || "", rank(check.status) < 2 ? "No detail given." : "");
       if (BM.icon) item.append(BM.icon(icons[check.status] || "unknown"));
       item.append(ctx.protectedText("span", W.check(check.name || check.check || ""), "bm-check__name"),
         ctx.protectedText("span", W.state(check.status, "check").label, "bm-check__state"));
