@@ -16,10 +16,14 @@
     $("wall-state").textContent = lost ? "This status screen lost contact with the box. Reload to try again." : expired ? "This status screen has expired. Ask the owner to create a new one from the dashboard." : ended;
     $("wall-freshness").textContent = ""; $("wall-expiry").hidden = true;
   }
+  // Longer than the starter's own 15 s wait for a busy read lane, so a queued read is answered, not abandoned.
+  const READ_DEADLINE = 20000;
+  // A transient failure is retried quietly; the owner's message appears only for a failure that cannot recover.
+  const quiet = error => error.retry === false || error.say ? error.message : "Updating…";
   async function read(path) {
     if (stopped) throw new Error(ended);
     const controller = new AbortController(); controllers.add(controller);
-    const deadline = setTimeout(() => controller.abort(), 10000);
+    const deadline = setTimeout(() => controller.abort(), READ_DEADLINE);
     try {
       const response = await fetch(path, {cache: "no-store", redirect: "error", signal: controller.signal});
       // The gate owns cookie handling and returns HTML for ended screens.
@@ -31,6 +35,8 @@
       catch {
         // Only the gate answers 403 with a non-JSON body, and it means the screen has ended.
         if (response.status === 403) { stop(); throw new Error(ended); }
+        // An empty 502/503/504 comes from the proxy while the dashboard restarts; polling retries.
+        if ([502, 503, 504].includes(response.status)) throw Object.assign(new Error("The dashboard is restarting. This status screen retries shortly."), {say: true});
         throw new Error("Cannot update this status screen. The box returned an unreadable response.");
       }
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Cannot update this status screen. The box returned an unreadable response.");
@@ -136,10 +142,10 @@
         if (oldBody) body.replaceChildren(...oldBody.childNodes);
         article.dataset.updatedAt = old.dataset.updatedAt;
         const seconds = Math.max(0, Math.floor((Date.now() - Number(old.dataset.updatedAt)) / 1000));
-        fresh.textContent = `Stale · updated ${seconds} s ago. ${error.message}`;
+        fresh.textContent = `Stale · updated ${seconds} s ago. ${quiet(error)}`;
         article.dataset.state = "stale";
       } else {
-        article.dataset.state = "broken"; body.replaceChildren(BM.protectedText("p", error.message, "bm-broken"));
+        article.dataset.state = "broken"; body.replaceChildren(BM.protectedText("p", quiet(error), error.retry === false ? "bm-broken" : "bm-small"));
       }
     }
   }
@@ -177,7 +183,7 @@
     } catch (error) {
       if (error.retry !== false) pollFailed = true;
       if (!stopped) {
-        $("wall-state").hidden = false; $("wall-state").textContent = error.message;
+        $("wall-state").hidden = false; $("wall-state").textContent = quiet(error);
         const age = lastUpdate ? Math.max(0, Math.floor((Date.now() - lastUpdate) / 1000)) : null;
         $("wall-freshness").textContent = age === null ? "Waiting for an update" : `Stale · updated ${age} s ago`;
         for (const panel of grid.childNodes) panel.dataset.state = "stale";
@@ -186,7 +192,7 @@
       grid.setAttribute("aria-busy", "false");
       failures = pollFailed ? failures + 1 : 0;
       if (!stopped && failures >= 5) stop(false, true);
-      if (!stopped) poll = setTimeout(refresh, Math.max(0, Math.min(240000, 15000 * 2 ** failures) - (Date.now() - started)));
+      if (!stopped) poll = setTimeout(refresh, Math.max(0, Math.min(240000, 15000 * 2 ** failures * (0.9 + 0.2 * Math.random())) - (Date.now() - started)));
     }
   }
   refresh();

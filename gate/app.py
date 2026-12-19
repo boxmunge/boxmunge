@@ -14,12 +14,13 @@ import socket
 import threading
 import time
 from concurrent.futures import Future
+from datetime import datetime, timezone
 from socketserver import TCPServer
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from gate.client import APID_TIMEOUT, AppearanceUnreadable
+from gate.client import APID_TIMEOUT, ApidRefused, AppearanceUnreadable
 from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, WALL_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
                            cookie, proof, read_cookie)
 
@@ -106,6 +107,18 @@ def font_references(fonts):
     return names
 
 
+def _not_expired(value):
+    """A reused screen check never outlives the screen's own expiry."""
+    try:
+        return datetime.fromisoformat(value) > datetime.now(timezone.utc)
+    except (TypeError, ValueError):
+        return False
+
+
+SCREEN_CHECK_TTL = 2.0  # seconds a successful screen check is reused
+SCREEN_CHECK_CACHE = 256
+
+
 class UpstreamBusy(ValueError):
     """One class of gate traffic has filled its apid allowance."""
 
@@ -166,6 +179,7 @@ class Gate:
         self.wall_slots = threading.BoundedSemaphore(APID_SLOTS // 2)
         self.ceremony_slots = threading.BoundedSemaphore(APID_SLOTS)
         self._checks = SingleFlight()
+        self._screen_ok, self._screen_ok_lock = {}, threading.Lock()
         self._appearance_lock = threading.Lock()
         self._appearance_value, self._appearance_until = None, 0.0
         self._appearance_pending = None
@@ -187,7 +201,24 @@ class Gate:
         """An owner (session.check) or screen (wall.check) check, shared by
         every concurrent request carrying the same cookie for the same host."""
         key = (operation, host, hashlib.sha256(secret.encode()).digest())
-        return self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret}))
+        if operation != "wall.check":
+            return self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret}))
+        # A screen loads many static files at once, each needing this check. A
+        # successful answer is reused for SCREEN_CHECK_TTL seconds, so ending or
+        # revoking a screen takes effect within that many seconds; a reused check is dropped once
+        # the screen has expired. Failures and owner checks are never kept.
+        now = time.monotonic()
+        with self._screen_ok_lock:
+            hit = self._screen_ok.get(key)
+            if hit is not None and now < hit[0] and _not_expired(hit[1].get("expires")):
+                return dict(hit[1])
+        result = self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret}))
+        if isinstance(result, dict):
+            with self._screen_ok_lock:
+                self._screen_ok = {k: v for k, v in self._screen_ok.items() if v[0] > now}
+                if len(self._screen_ok) < SCREEN_CHECK_CACHE:
+                    self._screen_ok[key] = (now + SCREEN_CHECK_TTL, dict(result))
+        return result
 
     def appearance(self):
         try:
@@ -345,6 +376,8 @@ class Gate:
             result = self.check("session.check", host, session)
             if result["plugin"] != self.hosts.get(host):
                 raise ValueError("Plugin host changed. Sign in again.")
+        except ApidRefused as exc:
+            return 503, {}, str(exc)[:300].encode()
         except OSError:
             return 503, {}, b"The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH."
         except UpstreamBusy:
