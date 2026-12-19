@@ -39,18 +39,20 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(setImm
     vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + name, 'utf8'), c, {filename: name});
   }
   await tick();
-  const start = now;
+  const start = now, intervals = new Set();
   while (now - start < 600000) {
     const [id, timer] = [...timers.entries()].sort((a, b) => a[1].due - b[1].due)[0];
-    assert.ok(timer.ms <= 15000 || timer.ms === 10000, 'normal polls keep the 15 s cadence');
+    assert.ok(timer.ms <= 16500 || timer.ms === 20000, 'normal polls keep the 15 s cadence within its jitter');
+    if (timer.ms !== 20000) assert.ok(timer.ms >= 12000, 'jitter is at most 10 percent (less the time the poll took)'), intervals.add(timer.ms);
     now = Math.max(now, timer.due); timers.delete(id); await timer.fn(); await tick();
     assert.equal(get('wall-state').hidden, true, get('wall-state').textContent);
   }
   assert.deepEqual(errors, []);
-  assert.ok(calls.filter(p => p === '/api/wall/layout').length >= 40, 'about 40 polls in 10 minutes');
+  assert.ok(calls.filter(p => p === '/api/wall/layout').length >= 35, 'about 40 polls in 10 minutes');
   assert.equal(get('wall-grid').children.length, layoutDoc.panels.length);
   const broken = get('wall-grid').children.filter(panel => panel.dataset.state === 'broken').map(panel => panel.dataset.panelId);
   assert.deepEqual(broken, ['apps'], 'only the owner-dashboard app panel is unsupported on a status screen');
-  assert.ok([...timers.values()].some(t => t.ms <= 15000), 'polling continues');
+  assert.ok([...timers.values()].some(t => t.ms <= 16500), 'polling continues');
+  assert.ok(intervals.size > 5, 'poll intervals are jittered so screens do not move in lockstep');
   console.log('Starter wall poll: project-ops screen survives 10 minutes of 15 s polling');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,12 @@
+{
+  "id": "0.13.4-plugin-layouts-fetch",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "plugin-layouts fetches design-editor layouts over SSH",
+  "change": "plugin-layouts NAME [--id LAYOUT] copies the layouts saved in a plugin's design editor to your machine over SSH, so you can commit them. The deploy user can fetch source plugins; root fetches any plugin. It reads the plugin's data volume read-only, prints a tar (or one file with --id) to stdout and sizes and hashes to stderr, and refuses unexpected entries, more than 64 files or files over 256 KiB. Nothing is changed or extracted on the server; the fetch is recorded in the audit log.",
+  "verify": "Run ssh deploy@box plugin-layouts <plugin> > layouts.tar, then tar -tf layouts.tar lists layouts/<id>.json.",
+  "files": [],
+  "superseded_by": null,
+  "refs": ["#532"]
+}

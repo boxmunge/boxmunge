@@ -88,6 +88,10 @@ class PluginGrants:
             if len({g.uid for g in result.values()}) != len(result) or len({g.host for g in result.values()}) != len(result):
                 raise ValueError("plugin UIDs and UI hosts must be unique")
             return result
+        except FileNotFoundError:
+            if fd is not None:
+                raise
+            return {}  # no registrations file yet: no plugin has ever been installed
         except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
             raise StateError(f"Cannot read plugin registrations {self.path}: {exc}. "
                              "The operator must inspect plugin list over SSH.") from exc
