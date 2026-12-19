@@ -933,15 +933,14 @@ Reasons: `CrowdSec not installed`, `source unreadable`, `source output too large
 
 **Firewall drops.** Reading nftables' counters needs a privilege the API worker
 does not have, so root's five-minute health tick reads them (`nft -j -t list
-ruleset`, at most 10 seconds) and keeps 24 hours of five-minute points in a
+ruleset`, `iptables-save -c` and `ip6tables-save -c`, each at most 10 seconds) and keeps 24 hours of five-minute points in a
 record of its own; the watcher reads that record with the other shield sources.
 `firewall` has `as_of` (when root last wrote the record; `null` when there is
 none), one object per source, and its own `unavailable`. The sources are `ufw`
-(rules in UFW's chains that drop or reject: invalid packets, deny and limit
-rules, and UFW's default deny, which it reaches through its `ufw-skip-to-policy`
-rules; only a drop by a base chain's policy outside UFW's chains carries no
-counter and is not counted) and `crowdsec` (the rules that drop CrowdSec's bans on the input
-and forward hooks). Each has:
+(UFW's rules that drop or reject: invalid packets, deny and limit rules; plus
+UFW's default deny, the `filter` tables' INPUT and FORWARD chain policy, counted
+while it is DROP) and `crowdsec` (the rules that drop CrowdSec's bans on the
+input and forward hooks). Each has:
 
 | Field | Meaning |
 |---|---|

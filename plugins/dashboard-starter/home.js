@@ -109,7 +109,7 @@
     const recent = !rated.length ? "" : mins === 5 ? ` \u00b7 ${tenth(perMin)}/min now` : ` \u00b7 ${tenth(perMin)}/min in the last ${mins} min`;
     const per = live.map(k => `${FIREWALL_NAMES[k]} ${BM.fmt.num(fw[k].packets_24h)} in 24 h.`).join(" ");
     const part = live.some(k => fw[k].covered_s < 86400 - 600) ? " Counting began less than a day ago." : "";
-    const tipText = `${per}${part} UFW counts drops by its rules, including its default deny. CrowdSec counts packets from banned addresses. A policy drop outside UFW's chains is not counted.${why.length ? " " + why.join(" ") : ""}`;
+    const tipText = `${per}${part} UFW counts drops by its rules plus its default deny (the INPUT and FORWARD policy). CrowdSec counts its drops of banned addresses.${why.length ? " " + why.join(" ") : ""}`;
     return {state: "ok", text: `Firewall drops: ${compact(day)} in 24 h${recent}`, tip: tipText, day, perMin};
   }
   /** One Activity row's words from a job. */

@@ -17,7 +17,7 @@ from boxmunge.api.actions.traffic import FIREWALL
 from boxmunge.api.schema import validate
 from boxmunge.commands import check_all
 from boxmunge.firewall_drops import (
-    FUTURE, NO_BOUNCER_TABLES, NO_UFW, NOT_RECORDED, STALE, UNTRUSTED, nft, record,
+    FUTURE, NO_BOUNCER_TABLES, NO_UFW, NOT_RECORDED, STALE, UNTRUSTED, nft, policy, record,
 )
 from boxmunge.traffic_shield import NO_PREVIOUS, UNEXPECTED, UNREADABLE
 
@@ -34,6 +34,7 @@ def _trust_this_uid(monkeypatch):
     """Tests run unprivileged: the record they write is owned by their uid."""
     monkeypatch.setattr(root_health, "TRUSTED_UID", os.getuid())
     monkeypatch.setattr(record, "read_boot_id", lambda: "boot-a")   # there is no /proc on every dev machine
+    monkeypatch.setattr(policy, "read", lambda: {})   # UFW's default deny: tests/test_firewall_drops_policy.py
 
 
 def ruleset() -> dict:
