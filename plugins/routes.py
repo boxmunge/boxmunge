@@ -13,7 +13,32 @@ PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstag
 SCREEN_ACTIONS = {"/api/status-screens/" + operation: "walls." + operation
                   for operation in ("create", "extend", "end")}
 WALLS_LIST_TARGET = "/v1/actions/walls.list"
-POST_ROUTES = {"/api/status-screens", "/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end", "/api/appearance"} | SCREEN_ACTIONS.keys()
+# Box settings: two session-proof reads (empty body) and four passkey-approved writes.
+SETTINGS_READS = {"/api/settings": "settings.get", "/api/settings/test-alerts": "settings.test_alerts"}
+SETTINGS_WRITES = {"/api/settings/" + op.replace("_", "-"): "settings." + op
+                   for op in ("set_offsite", "clear_offsite", "set_alerts", "clear_alerts")}
+SETTINGS_FIELDS = {
+    "settings.set_offsite": ({"backend", "bucket", "path", "key_id", "key"},
+                             {"max_age", "lifecycle_external", "region", "provider", "endpoint"}),
+    "settings.clear_offsite": (set(), set()),
+    "settings.set_alerts": ({"user_key", "app_token"}, set()),
+    "settings.clear_alerts": (set(), set()),
+}
+POST_ROUTES = ({"/api/status-screens", "/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end", "/api/appearance"}
+               | SCREEN_ACTIONS.keys() | SETTINGS_READS.keys() | SETTINGS_WRITES.keys())
+
+
+def settings_params(action, params):
+    """Only the declared settings fields reach an approval; apid checks the values in full."""
+    required, optional = SETTINGS_FIELDS[action]
+    if not isinstance(params, dict) or not required <= params.keys() or params.keys() - required - optional:
+        raise ValueError("Send this settings change's fields only.")
+    for key, value in params.items():
+        if key == "lifecycle_external":
+            if value is not True:
+                raise ValueError("lifecycle_external is true or left out.")
+        elif not isinstance(value, str) or not 1 <= len(value) <= 1024:
+            raise ValueError(f"{key} needs 1–1024 characters.")
 
 
 def screen_params(action, params):
@@ -78,6 +103,17 @@ def post_route(path, body, *, fixture):
         if body:
             raise ValueError("Status screen listing takes an empty object and no approval.")
         return WALLS_LIST_TARGET, {"params": {}}
+    if path in SETTINGS_READS:
+        if body:
+            raise ValueError("This settings read takes an empty object and no approval.")
+        return "/v1/actions/" + SETTINGS_READS[path], {"params": {}}
+    if path in SETTINGS_WRITES:
+        if (set(body) != {"params", "approval_id"} or not isinstance(body["approval_id"], str)
+                or not JOB.fullmatch(body["approval_id"])):
+            raise ValueError("Send the settings params and a fresh approval id only.")
+        action = SETTINGS_WRITES[path]
+        settings_params(action, body["params"])
+        return "/v1/actions/" + action, {"params": body["params"], "approval": {"approval_id": body["approval_id"]}}
     if path == "/api/appearance":
         if set(body) != {"theme", "mode"} or any(not isinstance(value, str) for value in body.values()):
             raise ValueError("Send the box theme and mode only.")
@@ -100,10 +136,13 @@ def post_route(path, body, *, fixture):
     if path == "/api/approval":
         if (not {"action", "params"} <= set(body) or set(body) - {"action", "params", "return_to"}
                 or not isinstance(body["action"], str)
-                or body["action"] not in PLATFORM | {"app.action", "sessions.end", "security.summary"} | set(SCREEN_ACTIONS.values())):
+                or body["action"] not in (PLATFORM | {"app.action", "sessions.end", "security.summary"}
+                                          | set(SCREEN_ACTIONS.values()) | set(SETTINGS_FIELDS))):
             raise ValueError("Choose one of this dashboard's declared actions.")
         if body["action"] in SCREEN_ACTIONS.values():
             screen_params(body["action"], body["params"])
+        if body["action"] in SETTINGS_FIELDS:
+            settings_params(body["action"], body["params"])
         if body["action"] == "security.summary" and body["params"] != {"view": "sessions"}:
             raise ValueError("This dashboard requests only the sessions security view.")
         return "/v1/approvals", body
