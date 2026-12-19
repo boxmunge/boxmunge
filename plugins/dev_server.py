@@ -375,11 +375,18 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
         except OSError:
             return True
 
+    def _drop_if_gone(self, droppable):
+        if droppable and self._client_gone():
+            # Free the lane and backlog slot for the next load instead of reading for nobody.
+            raise Busy("The browser closed this request before it reached apid.")
+
     def _request_api(self, method, target, params=None, *, lane, **kwargs):
+        # Reads are idempotent, so a closed browser connection makes them safe to drop:
+        # GET reads and the POST /v1/actions/<read> relays of the read and app lanes.
+        droppable = lane in ("read", "app") and (method == "GET" or target.startswith("/v1/actions/"))
+        self._drop_if_gone(droppable)  # before queueing
         with self.server.budget.lane(lane):
-            if method == "GET" and self._client_gone():
-                # Free the lane and backlog slot for the next load instead of reading for nobody.
-                raise Busy("The browser closed this request before it reached apid.")
+            self._drop_if_gone(droppable)  # after the lane wait
             result = relay_api(self.server.api_socket, method, target, params,
                                production=getattr(self.server, "production", False), **kwargs)
             status, document = result
@@ -389,6 +396,7 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
                     and path != "/v1/approvals" and not path.startswith(("/v1/approvals/", "/v1/actions/"))
                     and isinstance(error, dict) and error.get("code") == "unavailable"):
                 time.sleep(0.05)
+                self._drop_if_gone(droppable)  # before the retry
                 result = relay_api(self.server.api_socket, method, target, params,
                                    production=getattr(self.server, "production", False), **kwargs)
             return result

@@ -19,6 +19,7 @@ class Element {
 }
 const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
 (async () => {
+  let slow = false;
   const layoutDoc = JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/project-ops.json', 'utf8'));
   const nodes = new Map(), timers = new Map(), calls = [], errors = [];
   let now = Date.parse('2026-01-01T00:00:00Z');
@@ -31,6 +32,7 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(setImm
     setTimeout: (fn, ms) => { const id = {}; timers.set(id, {fn, due: now + ms, ms}); return id; }, clearTimeout: id => timers.delete(id),
     fetch: async path => {
       calls.push(path);
+      if (slow && path.endsWith('/layout')) now += 14500; // a poll that nearly fills the 15 s cadence
       const value = path.endsWith('/layout') ? {layout: {document: layoutDoc}, appearance: {theme: 'graphite', mode: 'dark'}, expires: new Date(now + 30 * 86400000).toISOString()} : data[path.split('/').pop()];
       return {status: 200, ok: true, headers: {get: () => 'application/json'}, text: async () => JSON.stringify({ok: true, data: value})};
     }};
@@ -40,6 +42,7 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(setImm
   }
   await tick();
   const start = now, intervals = new Set();
+
   while (now - start < 600000) {
     const [id, timer] = [...timers.entries()].sort((a, b) => a[1].due - b[1].due)[0];
     assert.ok(timer.ms <= 16500 || timer.ms === 20000, 'normal polls keep the 15 s cadence within its jitter');
@@ -47,6 +50,12 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise(setImm
     now = Math.max(now, timer.due); timers.delete(id); await timer.fn(); await tick();
     assert.equal(get('wall-state').hidden, true, get('wall-state').textContent);
   }
+  slow = true;
+  const [slowId, slowTimer] = [...timers.entries()].sort((a, b) => a[1].due - b[1].due)[0];
+  now = Math.max(now, slowTimer.due); timers.delete(slowId); await slowTimer.fn(); await tick();
+  slow = false;
+  const next = [...timers.values()].filter(t => t.ms !== 20000);
+  assert.ok(next.length && next.every(t => t.ms >= 5000), 'a slow poll still leaves at least 5 s before the next');
   assert.deepEqual(errors, []);
   assert.ok(calls.filter(p => p === '/api/wall/layout').length >= 35, 'about 40 polls in 10 minutes');
   assert.equal(get('wall-grid').children.length, layoutDoc.panels.length);

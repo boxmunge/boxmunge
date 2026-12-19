@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Owner read capacity, aborted owner reads, cheap screen reads and gate wording."""
 import socket
+import threading
 from email.message import Message
 
 import pytest
@@ -222,3 +223,44 @@ def test_three_screens_loading_one_layout_at_once_are_not_refused(tmp_path, monk
         statuses = list(pool.map(one, [i for i in range(panels) for _ in range(3)]))
     assert statuses == [200] * (3 * panels)
     assert len(calls) == panels
+
+
+def test_aborted_action_read_is_dropped_but_controls_are_not(monkeypatch):
+    h = make_handler('/api/status', screen=False)
+    server_side, browser = socket.socketpair()
+    h.connection = server_side
+    reached = []
+    monkeypatch.setattr(dev_server, 'relay_api', lambda *a, **k: reached.append(a[2]) or (200, {'ok': True}))
+    h.server.api_socket = 'unused'
+    browser.close()
+    with pytest.raises(dev_server.Busy, match='closed this request'):
+        h._request_api('POST', '/v1/actions/status.get', {}, lane='read')
+    with pytest.raises(dev_server.Busy, match='closed this request'):
+        h._request_api('POST', '/v1/actions/project.get', {}, lane='app')
+    assert reached == []
+    # Controls and session mints are not reads: they still go through.
+    assert h._request_api('POST', '/v1/actions/project.pause', {}, lane='control')[0] == 200
+    assert h._request_api('POST', '/v1/session', {}, lane='read')[0] == 200
+    assert len(reached) == 2
+
+
+def test_closed_while_waiting_for_the_lane_drops_the_read(monkeypatch):
+    h = make_handler('/api/status', screen=False)
+    server_side, browser = socket.socketpair()
+    h.connection = server_side
+    reached = []
+    monkeypatch.setattr(dev_server, 'relay_api', lambda *a, **k: reached.append(1) or (200, {'ok': True}))
+    h.server.api_socket = 'unused'
+    budget = h.server.budget
+    for _ in range(dev_server.READ_LANE):
+        budget.lanes['read'].acquire()
+    threading.Timer(0.2, browser.close).start()
+    threading.Timer(0.4, lambda: [budget.lanes['read'].release() for _ in range(dev_server.READ_LANE)]).start()
+    with pytest.raises(dev_server.Busy, match='closed this request'):
+        h._request_api('POST', '/v1/actions/status.get', {}, lane='read')
+    assert reached == []
+
+
+def test_accept_slots_keep_a_reserve_beyond_the_read_lanes_and_streams():
+    reserve = dev_server.ACCEPT_SLOTS - (dev_server.WALL_BACKLOG + dev_server.WALL_FOLLOWERS)
+    assert reserve >= dev_server.READ_BACKLOG + dev_server.APP_BACKLOG + dev_server.MAX_STREAMS + 6
