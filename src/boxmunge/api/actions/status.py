@@ -11,6 +11,7 @@ from boxmunge.api.actions._common import (
 )
 from boxmunge.api.actions.supply_chain_views import TIER_COUNTS
 from boxmunge.api.context import ActionContext
+from boxmunge.api.live_state.reads import LIVE_FIELDS, LIVE_OPTIONAL, cached_read
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.schema import (
@@ -61,8 +62,13 @@ HEALTH_REPORT = obj({
         "name": STRING,
         "status": enum("ok", "warn", "error", "skip"),
         "detail": STRING,
-    })),
-})
+        # From apid's live state: fast/slow (how often it runs) or root
+        # (root's health record), and when this result was produced.
+        "tier": enum("fast", "slow", "root"),
+        "checked_at": NULLABLE_TIMESTAMP,
+    }, optional=("tier", "checked_at"))),
+    **LIVE_FIELDS,
+}, optional=LIVE_OPTIONAL)
 
 
 def _platform_info(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
@@ -77,13 +83,24 @@ def _platform_info(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]
     }
 
 
+def status_rows(paths: BoxPaths, projects: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+    """status.get's rows, computed now."""
+    snapshot = collect_status(paths) if projects is None else collect_status(paths, projects=projects)
+    return [_status_row(row, paths) for row in snapshot.rows]
+
+
 def _status_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    names = None
-    if "project" in params:
-        existing_project(ctx.paths, params["project"])
-        names = (params["project"],)
-    snapshot = collect_status(ctx.paths) if names is None else collect_status(ctx.paths, projects=names)
-    return {"projects": [_status_row(row, ctx.paths) for row in snapshot.rows]}
+    project = params.get("project")
+    if project is not None:
+        existing_project(ctx.paths, project)
+    live = cached_read(ctx.paths, "status")
+    if live is None:
+        return {"projects": status_rows(ctx.paths, None if project is None else (project,))}
+    if project is not None:
+        rows = [row for row in live["projects"] if row["project"] == project]
+        # Registered since the last pass: this one row is read now.
+        live["projects"] = rows or status_rows(ctx.paths, (project,))
+    return live
 
 
 def _status_row(row: dict[str, Any], paths: BoxPaths) -> dict[str, Any]:
@@ -126,7 +143,8 @@ def _projects_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]
 
 
 def _health_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    return ctx.host.health_report()
+    live = cached_read(ctx.paths, "health", fresh=params.get("fresh", False))
+    return ctx.host.health_report() if live is None else live
 
 
 ACTIONS = (
@@ -140,7 +158,8 @@ ACTIONS = (
         name="status.get", tier=Tier.OBSERVE,
         summary="One dashboard row per project: lifecycle, health, last deploy, and "
                 "whether autofix patched it or is patching it.",
-        params=obj({"project": PROJECT_PARAM}, optional=("project",)), result=obj({"projects": arr(STATUS_ROW)}), handler=_status_get,
+        params=obj({"project": PROJECT_PARAM}, optional=("project",)),
+        result=obj({"projects": arr(STATUS_ROW), **LIVE_FIELDS}, optional=LIVE_OPTIONAL), handler=_status_get,
         cli="status", mcp=True,
     ),
     Action(
@@ -152,7 +171,10 @@ ACTIONS = (
     Action(
         name="health.get", tier=Tier.OBSERVE,
         summary="Platform health checks: Docker, Caddy, backup key, host hardening.",
-        params=NO_PARAMS, result=HEALTH_REPORT, handler=_health_get,
+        params=obj({"fresh": {**BOOLEAN, "description": "Run every check now instead of answering "
+                                                    "from apid's live state (slower)."}},
+                   optional=("fresh",)),
+        result=HEALTH_REPORT, handler=_health_get,
         cli="health", mcp=True,
     ),
 )

@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the collector reads: one loader per section, and the cheap stat
+tokens that say when a loader must run again.
+
+A token is the mtime_ns of the directories (and a few files) the section's
+data lives in. Every writer of those files replaces them by rename, which
+changes the directory's mtime, so an unchanged token means unchanged data
+(the collector's slow safety pass covers anything else, such as a job whose
+worker died). A missing path counts as 0; any other stat failure makes a
+token that never matches, so the section reloads rather than goes stale.
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from boxmunge.paths import BoxPaths
+
+
+class _Unreadable:
+    """A token part that never equals another: reload."""
+
+    def __eq__(self, other: object) -> bool:
+        return False
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+def _mtime(path: Any) -> Any:
+    try:
+        return os.stat(path).st_mtime_ns
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return _Unreadable()
+
+
+def jobs_token(paths: BoxPaths) -> tuple[Any, ...]:
+    return (_mtime(paths.jobs_dir), _mtime(paths.jobs_queue))
+
+
+def status_token(paths: BoxPaths) -> tuple[Any, ...]:
+    supply = paths.supply_chain_dir
+    return tuple(_mtime(path) for path in (
+        paths.projects, paths.health_state, paths.deploy_state, paths.state / "autofix",
+        paths.state / "projects.txt", paths.config_file, supply, supply / "ledger",
+        supply / "decisions", supply / "inflight"))
+
+
+def load_status(paths: BoxPaths) -> dict[str, Any]:
+    """status.get's full answer, as its handler builds it live."""
+    from boxmunge.api.actions.status import status_rows
+    return {"projects": status_rows(paths)}
+
+
+def load_jobs(paths: BoxPaths, host: Any, result_schemas: Any) -> dict[str, Any]:
+    """Every job, newest first, as jobs.list shows them (unfiltered)."""
+    from boxmunge.api.actions.jobs import wire_job
+    from boxmunge.api.jobs import JobStore
+    from boxmunge.api.worker_identity import PROC
+    listing = JobStore(paths, result_schemas=result_schemas,
+                       proc=getattr(host, "job_proc", PROC)).recent(limit=None)
+    return {"jobs": [wire_job(job) for job in listing.jobs], "unreadable": listing.unreadable}
