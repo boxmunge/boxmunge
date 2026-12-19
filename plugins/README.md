@@ -3,6 +3,10 @@
 Porting an existing frontend into its own plugin? See the
 [custom dashboard guide](../docs/plugins/CUSTOM_DASHBOARDS.md).
 
+These plugins share the box's one sign-in gate with any custom dashboard you
+add. See [How dashboards share the box](../docs/plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box)
+for which features are open to every dashboard and which belong to the starter.
+
 `dashboard-starter/` shows project health, releases, CVE results, app data and
 actions, and jobs with live server-sent events (SSE) for progress. `badge/` is the smallest example: one
 status read and a badge. Both use vanilla JavaScript, CSS and a Python standard

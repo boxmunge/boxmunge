@@ -4966,24 +4966,36 @@ one you set; it prints the command instead. To add the view on purpose, for
 example on a box enabled before 0.13.5, run
 `ui enable AUTH_HOST --all-projects`.
 
-**24-hour claim window.** A first enable switches the dashboard on for 24 hours.
+**24-hour claim window.** A first enable switches sign-in on for 24 hours.
 Enable prints the time it switches off, and sends the same as a Pushover alert
-when Pushover is configured. One passkey sign-in to the dashboard before then
-claims it, and it stays on. A status-screen session, an enrollment or an approval
-does not count. If nobody signs in, root's five-minute health tick switches it
-off: the gate refuses sign-in, sessions, enrollment, approvals and status screens
-and says why, and an audit line (`ui.claim_expired`), an operational-log warning
-and a Pushover alert record it; each health tick retries whichever of these did
-not get through.
-Off is light: the gate and API services, the starter, settings, layouts,
-passkeys, grants and consent all stay. `ui enable AUTH_HOST` switches it on again
-with a new 24-hour window. While the window is open, and after a switch-off, the
-`dashboard-claim` health check says so in plain words. Boxes whose UI was
-enabled before 0.13.5 count as claimed. The window record is
+when Pushover is configured. One passkey sign-in on any of the box's dashboards
+before then claims the box, and it stays on. A status-screen session, an
+enrollment or an approval does not count. If nobody signs in, root's
+five-minute health tick switches sign-in off for every dashboard plugin on the
+box, custom ones included: the gate refuses sign-in, sessions, enrollment,
+approvals and status screens and says why, and an audit line
+(`ui.claim_expired`), an operational-log warning and a Pushover alert record
+it; each health tick retries whichever of these did not get through.
+Off is light: the gate and API services, the plugins, settings, passkeys,
+layouts, grants and consent all stay. Paired status screens wait (they get a
+temporary 503) and carry on after re-enable; they are not unpaired. `ui enable
+AUTH_HOST` switches sign-in on again with a new 24-hour window. While the
+window is open, and after a switch-off, the `dashboard-claim` health check says
+so in plain words. Boxes set up with `ui setup` or a plugin's `--auth-host`
+alone (no `ui enable`) have no window and are never switched off, and boxes
+whose UI was enabled before 0.13.5 count as claimed. The window record is
 `config/ui-state/ui-claim.json` (root's; the gate's API service records the
 claim there). Root publishes a copy readable by deploy as `config/ui-claim.json`
 at enable and on each health tick, so deploy's health can lag a sign-in by up to
 five minutes. `ui teardown` removes both.
+
+**Only running a custom dashboard?** `ui enable` also installs the built-in
+dashboard. Instead, install your plugin as root with `--auth-host`
+(`sudo boxmunge-server plugin install ... --auth-host auth.example.com`). The
+first plugin install creates the sign-in keys and host and installs the gate;
+then run `ui enroll` for a passkey. `ui setup --auth-host` alone only creates
+the keys and host. See
+[How dashboards share the box](../plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box).
 
 `auth.example.com` is the passkey authentication host. The starter's separate UI
 host uses its manifest's existing default (`ui.<box-hostname>`); both need DNS
