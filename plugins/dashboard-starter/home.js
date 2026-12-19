@@ -119,8 +119,10 @@
     const day = live.reduce((n, k) => n + fw[k].packets_24h, 0);
     const rated = live.filter(k => fw[k].per_min != null);
     const perMin = rated.reduce((n, k) => n + fw[k].per_min, 0);
-    const mins = Math.round(Math.max(0, ...rated.map(k => fw[k].interval_s || 0)) / 60);
-    const recent = !rated.length ? "" : mins === 5 ? ` \u00b7 ${tenth(perMin)}/min now` : ` \u00b7 ${tenth(perMin)}/min in the last ${mins} min`;
+    const secs = Math.max(0, ...rated.map(k => fw[k].interval_s || 0));
+    const mins = Math.round(secs / 60);
+    // Under a minute between readings the rate is noise (and would read "0 min"): say only the day's count.
+    const recent = !rated.length || secs < 60 ? "" : mins === 5 ? ` \u00b7 ${tenth(perMin)}/min now` : ` \u00b7 ${tenth(perMin)}/min in the last ${mins} min`;
     const per = live.map(k => `${FIREWALL_NAMES[k]} ${BM.fmt.num(fw[k].packets_24h)} in 24 h.`).join(" ");
     const part = live.some(k => fw[k].covered_s < 86400 - 600) ? " Counting began less than a day ago." : "";
     const tipText = `${per}${part} UFW counts drops by its rules plus its default deny (the INPUT and FORWARD policy). CrowdSec counts its drops of banned addresses.${why.length ? " " + why.join(" ") : ""}`;
