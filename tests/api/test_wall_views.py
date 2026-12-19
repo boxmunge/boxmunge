@@ -167,7 +167,7 @@ def test_setup_gaps_are_left_off_status_screens():
     # VM gate: "Pushover not configured" showed as "Background jobs: Warning / No detail given." A setup gap is
     # no fault, so a screen leaves it out rather than painting a tile as a warning.
     rows = [{'name': 'jobs-runner', 'status': 'ok'}, {'name': 'alerts', 'status': 'warn', 'detail': UNSET_ALERTS},
-            {'name': 'platform-updates', 'status': 'warn', 'detail': PRERELEASE}, {'name': 'offsite-backup', 'status': 'warn'}]
+            {'name': 'platform-updates', 'status': 'warn', 'detail': PRERELEASE}, {'name': 'offsite-backup', 'status': 'warn', 'detail': 'No off-site backup is set up: backups stay on this box only.'}]
     checks = wall_views.project('health.get', {'checks': rows})['checks']
     assert checks == [{'name': 'Background jobs', 'status': 'ok'}]
     assert 'pushover' not in json.dumps(checks).lower()
@@ -183,3 +183,10 @@ def test_wrong_alert_settings_and_other_update_warnings_still_warn_on_screens():
     assert {'name': wall_views.GENERIC_CHECK, 'status': 'error', 'reason': G} in checks
     # A status screen's viewer may have no dashboard, so the generic reason points nowhere.
     assert G == 'Needs attention.'
+
+
+def test_only_the_offsite_setup_wording_is_setup():
+    unset = {'name': 'offsite-backup', 'status': 'warn', 'detail': 'No off-site backup is set up: backups stay on this box only.'}
+    failing = {'name': 'offsite-backup', 'status': 'warn', 'detail': 'off-site sync failing since 2026-12-19'}
+    assert wall_views.is_setup(unset) and not wall_views.is_setup(failing)
+    assert not wall_views.is_setup({'name': 'offsite-backup', 'status': 'warn'})

@@ -50,7 +50,7 @@ GENERIC_REASON = 'Needs attention.'
 # (the owner's home lists it under "to set up"). Same rule as SETUP in the starter's strings.js.
 SETUP_CHECKS = {
     'alerts': re.compile(r'Pushover is not configured'),
-    'offsite-backup': re.compile(r''),
+    'offsite-backup': re.compile(r'No off-site backup is set up'),
     'platform-updates': re.compile(r'this box runs the pre-release '),
 }
 

@@ -256,7 +256,9 @@ const gaps = W.setup(onlySetup);
 assert.deepEqual(Array.from(gaps, g => [g.check, g.section]), [['alerts', 'alerts'], ['platform-updates', null]]);
 assert.equal(gaps[0].why, "Alerts aren't set up yet: set them up in Settings.");
 assert.match(gaps[1].why, /^This box runs the test version 0\.13\.5-rc\.4, so it gets no automatic updates/);
-assert.equal(W.setup(snapWith([{name: 'offsite-backup', status: 'warn', detail: 'no off-site backup is set up'}]))[0].section, 'backups');
+assert.equal(W.setup(snapWith([{name: 'offsite-backup', status: 'warn', detail: 'No off-site backup is set up: backups stay on this box only.'}]))[0].section, 'backups');
+// Any other off-site warning (e.g. a failing sync) is a need, never setup.
+assert.equal(W.setup(snapWith([{name: 'offsite-backup', status: 'warn', detail: 'off-site sync failing since 2026-12-19'}])).length, 0);
 for (const g of gaps) { assert.match(g.why, /^[A-Z].*\.$/); assert.doesNotMatch(g.why, /`|sudo|pushover\.|user_key/); }
 // Setup plus a real need: the need decides the verdict, the gaps are still listed apart.
 const mixed = snapWith([UNSET, {name: 'disk', status: 'error', detail: 'Disk 97% full.'}]);

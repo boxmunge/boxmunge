@@ -275,7 +275,7 @@
      wrong setting or any other warning from the same check stays a need. wall_views.SETUP_CHECKS matches. */
   const SETUP = {
     alerts: {re: /^Pushover is not configured/, section: "alerts", title: "Alerts"},
-    "offsite-backup": {re: /^/, section: "backups", title: "Off-site backups", why: "Off-site backups aren't set up yet: set them up in Settings."},
+    "offsite-backup": {re: /^No off-site backup is set up/, section: "backups", title: "Off-site backups", why: "Off-site backups aren't set up yet: set them up in Settings."},
     "platform-updates": {re: /^this box runs the pre-release /, title: "Automatic updates"},
   };
   const isSetup = c => c?.status === "warn" && !!SETUP[c.name]?.re.test(String(c.detail ?? ""));
