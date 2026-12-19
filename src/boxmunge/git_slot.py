@@ -37,7 +37,7 @@ from boxmunge.fs_nofollow import (
     chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
 )
 from boxmunge.fs_walk import open_dir_path, running_as_root
-from boxmunge.safe_text import without_credentials
+from boxmunge.safe_text import line, without_credentials
 
 if TYPE_CHECKING:
     from boxmunge.git_target import GitTarget
@@ -274,6 +274,16 @@ def head_sha(repo: Path) -> str:
     if sha is None:
         raise GitRefError(f"{repo} has no HEAD commit")
     return sha
+
+
+def commit_subject(repo: Path, sha: str) -> str:
+    """The first line of commit `sha`'s message, as safe one-line text."""
+    _require_full_sha(sha, "the commit")
+    result = _git(["show", "-s", "--format=%s", "--end-of-options", sha], repo)
+    if result.returncode != 0:
+        raise GitRefError(f"git show {sha} in {repo} failed (exit {result.returncode}): "
+                          f"{result.stderr.strip()}")
+    return line(result.stdout.strip(), 200)
 
 
 def tracked_files(repo: Path, sha: str) -> list[str]:
