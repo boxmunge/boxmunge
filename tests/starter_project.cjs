@@ -192,6 +192,13 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   assert.deepEqual(project.releaseRows({deploy: {}, staging: {active: false, ref: null}}).length, 0);
   assert.deepEqual(project.releaseRows(null).length, 0);
   assert.ok(Number.isNaN(project.refTime('main')));
+  const meta = {by: 'agent:mcp(claude)', via: 'deploy', outcome: 'failed', duration_s: 75, change: 'Fix VAT\nbody', commit: 'c'.repeat(40)};
+  const recorded = project.releaseRows({deploy: {current_ref: 'r2', deployed_at: '2026-12-18T00:00:00Z', meta,
+    history: [{ref: 'r1', deployed_at: '2026-12-17T00:00:00Z', meta: null}]}});
+  assert.equal(recorded[0].by, 'agent claude'); assert.equal(recorded[0].failed, true); assert.equal(recorded[0].took, 75);
+  assert.equal(recorded[0].change, 'Fix VAT'); assert.equal(recorded[0].commit, 'ccccccc'); assert.equal(recorded[0].via, 'deploy');
+  assert.equal(recorded[1].by, null); assert.equal(recorded[1].failed, false); assert.equal(recorded[1].took, null, 'an old record renders without details');
+  assert.equal(project.byWords('operator:ssh'), 'the owner'); assert.equal(project.byWords('plugin:webui'), 'plugin webui'); assert.equal(project.byWords(null), null);
   assert.equal(project.refLabel('a'.repeat(40)), 'aaaaaaa'); assert.equal(project.refLabel('shop-2026-12-18T220237'), 'shop-2026-12-18T220237');
 }
 /* backup rows and health */

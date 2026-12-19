@@ -31,6 +31,7 @@ def record_deploy_state(
     *,
     digests: ReleaseDigests,
     component: str,
+    meta: dict | None = None,
 ) -> None:
     """Record a deploy in the state file, pushing previous to history, and
     approve the `digests` the release runs in the supply-chain ledger
@@ -48,6 +49,9 @@ def record_deploy_state(
     it is not the recorded current one (a fix-forward over a rollback, or
     over an attempt that switched): that is the rollback target, paired
     with ``snapshot``, so history[0] names it.
+
+    ``meta`` (deploy_meta) records who asked and how the switch went; the
+    history entry the next switch pushes carries it with the release.
 
     ``digests`` (the state's) records the digests this release runs
     (supply_chain.release_record). The history entry the next switch
@@ -82,6 +86,7 @@ def record_deploy_state(
             "ref": replaced,
             "deployed_at": current.get("deployed_at", "") if was_current else "",
             "snapshot": current.get("pre_deploy_snapshot", ""),
+            "meta": current.get("meta") if was_current else None,
             "digests": _was_running(paths, project_name, state_path,
                                     current.get("digests")) if was_current else None,
         })
@@ -100,6 +105,7 @@ def record_deploy_state(
         "pre_deploy_snapshot": snapshot or "",
         "history": history,
         "digests": digests_doc(digests),
+        "meta": meta,
     }
     # This deploy paired (or chose not to pair) its rollback target with a
     # snapshot; one data chown took for it is spent either way.

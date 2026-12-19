@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What a release records about how it came to run (deploy_meta), and how it loads."""
+import time
+from unittest.mock import patch
+
+import pytest
+
+from boxmunge import deploy_meta
+from boxmunge.api.schema import validate
+from boxmunge.commands.deploy_steps import record_deploy_state
+from boxmunge.git_slot import GitRefError
+from boxmunge.paths import BoxPaths
+from boxmunge.state import read_state, write_state
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+
+NO_DIGESTS = ReleaseDigests({}, {})
+SHA = "a" * 40
+
+
+def _record(paths, ref, meta=None):
+    record_deploy_state(paths, "shop", ref, None, digests=NO_DIGESTS, component="deploy", meta=meta)
+
+
+def test_build_names_who_asked_and_how_it_went(paths: BoxPaths) -> None:
+    with deploy_meta.attributed("agent:mcp(claude)"):
+        meta = deploy_meta.build(paths, "shop", "shop-2026-12-18T220237", "deploy", 0, time.monotonic() - 12)
+    assert meta == {"by": "agent:mcp(claude)", "via": "deploy", "outcome": "deployed",
+                    "duration_s": 12, "change": None, "commit": None}
+
+
+def test_unattributed_and_failed(paths: BoxPaths) -> None:
+    meta = deploy_meta.build(paths, "shop", "r1", "rollback", 1, time.monotonic())
+    assert meta["by"] is None and meta["via"] == "rollback" and meta["outcome"] == "failed"
+
+
+def test_attribution_ends_with_the_block(paths: BoxPaths) -> None:
+    with deploy_meta.attributed("operator:ssh"):
+        pass
+    assert deploy_meta.build(paths, "shop", "r1", "deploy", 0, time.monotonic())["by"] is None
+
+
+def test_git_release_records_commit_and_subject(paths: BoxPaths) -> None:
+    (paths.project_dir("shop") / "repo").mkdir(parents=True)
+    with patch("boxmunge.deploy_meta.commit_subject", return_value="Fix VAT") as subject:
+        meta = deploy_meta.build(paths, "shop", SHA, "deploy", 0, time.monotonic())
+    subject.assert_called_once()
+    assert meta["commit"] == SHA and meta["change"] == "Fix VAT"
+
+
+def test_unreadable_subject_keeps_the_commit_and_warns(paths: BoxPaths) -> None:
+    (paths.project_dir("shop") / "repo").mkdir(parents=True)
+    with patch("boxmunge.deploy_meta.commit_subject", side_effect=GitRefError("boom")), \
+            patch("boxmunge.deploy_meta.log_warning") as warn:
+        meta = deploy_meta.build(paths, "shop", SHA, "deploy", 0, time.monotonic())
+    assert meta["commit"] == SHA and meta["change"] is None
+    warn.assert_called_once()
+
+
+def test_meta_moves_into_history_with_its_release(paths: BoxPaths) -> None:
+    first = {"by": None, "via": "deploy", "outcome": "deployed", "duration_s": 3, "change": None, "commit": None}
+    _record(paths, "r1", first)
+    _record(paths, "r2", {**first, "outcome": "failed"})
+    state = read_state(paths.project_deploy_state("shop"))
+    assert state["meta"]["outcome"] == "failed"
+    assert state["history"][0]["ref"] == "r1" and state["history"][0]["meta"] == first
+
+
+def test_old_records_without_meta_still_load_and_push(paths: BoxPaths) -> None:
+    write_state(paths.project_deploy_state("shop"), {
+        "current_ref": "r0", "deployed_at": "2026-12-01T00:00:00+00:00",
+        "history": [{"ref": "r_1", "deployed_at": "2026-11-01T00:00:00+00:00", "snapshot": ""}]})
+    _record(paths, "r1")
+    state = read_state(paths.project_deploy_state("shop"))
+    assert state["history"][0]["meta"] is None and state["meta"] is None
+    assert state["history"][1].get("meta") is None
+
+
+@pytest.mark.parametrize("meta", [None, {"by": "operator:ssh", "via": "deploy", "outcome": "deployed",
+                                        "duration_s": None, "change": "x", "commit": SHA}])
+def test_view_matches_the_schema(meta) -> None:
+    from boxmunge.api.actions.project import RELEASE_META
+    from boxmunge.api.schema import nullable
+    shown = deploy_meta.view(meta)
+    assert validate(nullable(RELEASE_META), shown) in ([], None)
+
+
+def test_view_of_an_old_record_is_null() -> None:
+    assert deploy_meta.view(None) is None

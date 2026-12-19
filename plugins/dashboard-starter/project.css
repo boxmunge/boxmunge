@@ -59,6 +59,7 @@
 
 /* releases: refs copy on click */
 .bm .ref{border:0;background:none;padding:0;cursor:copy;color:inherit;text-align:left}
+.rel-sub{font-size:var(--bm-size-2);margin-top:2px}
 .ref:hover{text-decoration:underline dotted;text-underline-offset:3px}
 .tbl td.nw{white-space:nowrap}
 

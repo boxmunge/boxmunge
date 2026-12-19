@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What a release records about how it came to run: who asked, how it went.
+
+The deploy state keeps this beside `deployed_at` as `meta`, and the history
+entry a later switch pushes keeps it with the release. Every field is
+additive: a record from before these existed has no `meta` and still loads.
+
+  by        the principal id that asked for it (`operator:ssh`, `agent:mcp(x)`,
+            `plugin:name`): a name, never a credential. None when the caller
+            is not attributed (a run from the deploy shell or the CLI, a timer).
+  via       the component that ran it: deploy, promote, rollback, ...
+  outcome   "deployed", or "failed" when the release started but did not pass
+            its checks.
+  duration_s  seconds from the start of the switch to the end of the checks.
+  change    the commit subject, for a git project; None for a bundle.
+  commit    the full commit SHA, for a git project; None for a bundle.
+"""
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any
+
+from boxmunge.git_slot import GitRefError, commit_subject, is_full_sha
+from boxmunge.log import log_warning
+from boxmunge.paths import BoxPaths
+
+OUTCOMES = ("deployed", "failed")
+_BY: ContextVar[str | None] = ContextVar("release_requested_by", default=None)
+
+
+@contextmanager
+def attributed(principal_id: str) -> Iterator[None]:
+    """Releases switched inside this block name `principal_id` as who asked."""
+    token = _BY.set(principal_id)
+    try:
+        yield
+    finally:
+        _BY.reset(token)
+
+
+def build(paths: BoxPaths, project: str, ref: str, component: str, rc: int,
+          started: float) -> dict[str, Any]:
+    """The meta of a switch to `ref` that ended with exit code `rc`, begun at
+    the monotonic time `started`."""
+    change = commit = None
+    repo = paths.project_dir(project) / "repo"
+    if is_full_sha(ref) and repo.is_dir():
+        commit = ref
+        try:
+            change = commit_subject(repo, ref)
+        except GitRefError as e:   # the subject is a convenience; the deploy stands
+            log_warning(component, f"No commit subject recorded for {ref}: {e}", paths,
+                        project=project)
+    return {"by": _BY.get(), "via": component, "outcome": "deployed" if rc == 0 else "failed",
+            "duration_s": max(0, round(time.monotonic() - started)),
+            "change": change, "commit": commit}
+
+
+def view(meta: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A recorded meta as the API shows it; None for a record without one."""
+    if meta is None:
+        return None
+    return {"by": meta.get("by"), "via": meta["via"], "outcome": meta["outcome"],
+            "duration_s": meta.get("duration_s"), "change": meta.get("change"),
+            "commit": meta.get("commit")}
