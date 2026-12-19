@@ -338,6 +338,19 @@ def _in(module: str, func: str, *args, **kwargs) -> Callable[[], HealthCheck]:
     return check
 
 
+def _alert_channel_checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
+    """One `alert-channel:<name>` row per alert channel. Enumerating them
+    reads the config here, not in a row, so a module that cannot be
+    imported costs only these rows: the `alerts` row, which imports the
+    same module, fails with the reason (and an unreadable config is
+    reported there too)."""
+    try:
+        mod = importlib.import_module("boxmunge.health_checks.alerts")
+    except Exception:  # noqa: BLE001 -- reported by the `alerts` row
+        return []
+    return mod.channel_checks(paths)
+
+
 def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
     """(name, check) for every health check, in report order."""
     return [
@@ -364,6 +377,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("dashboard-version", _in("dashboard_version", "check_dashboard_version", paths)),
         ("dashboard-claim", _in("dashboard_claim", "check_dashboard_claim", paths)),
         ("alerts", _in("alerts", "check_alerts", paths)),
+        *_alert_channel_checks(paths),
         ("appearance", _in("appearance", "check_appearance", paths)),
         ("host-config", _in("host_config", "check_host_config", paths)),
         ("backup-freshness", _in("backup_freshness", "check_backup_freshness", paths)),

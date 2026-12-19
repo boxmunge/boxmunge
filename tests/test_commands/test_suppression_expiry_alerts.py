@@ -184,10 +184,10 @@ def test_unusable_record_is_not_alerted_by_a_partial_run(box):
 def test_undelivered_warning_is_sent_again_next_scan(box, monkeypatch):
     paths, pushover, *_ = box
     _suppress(paths, TODAY + timedelta(days=2))
-    monkeypatch.setattr("boxmunge.notify.send_notification", lambda *a, **k: False)
+    monkeypatch.setattr("boxmunge.alert_channels.pushover.send_notification", lambda *a, **k: False)
     cmd_security_scan([], paths)
     assert read_record(paths).warned == {}
-    monkeypatch.setattr("boxmunge.notify.send_notification", pushover._send)
+    monkeypatch.setattr("boxmunge.alert_channels.pushover.send_notification", pushover._send)
     cmd_security_scan([], paths)
     assert len(_sent(pushover, "host suppression expires")) == 1
     pushover.clear()

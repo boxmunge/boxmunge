@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Set the off-site keys (and the pushover block) of boxmunge.yml, keeping
-the rest as written.
+"""Set the off-site keys (and the pushover and alerts blocks) of
+boxmunge.yml, keeping the rest as written.
 
 boxmunge.yml is the operator's file, with comments, so it is edited line
 by line rather than dumped: a top-level ``key:`` line (and any indented
@@ -23,6 +23,7 @@ _TOP = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)[ \t]*:(?:[ \t]|$)")
 # A key written quoted (or as a complex key) is the same key to YAML, which
 # keeps the last one: the plain line this editor replaces could lose to it.
 _QUOTED = re.compile(r"""^(?:\?\s*)?["']([A-Za-z_][A-Za-z0-9_]*)["']\s*:""", re.M)
+_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 class EditError(ValueError):
@@ -43,10 +44,45 @@ def _line(key: str, value: str, comment: str = "") -> str:
     return f"{key}: {json.dumps(value)}{comment}\n"   # a JSON string is a YAML string
 
 
-def _render(key: str, value: str | dict[str, str], comment: str = "") -> str:
-    """A top-level key with a string value, or a block of string values."""
+def _scalar(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value)   # a JSON string is a YAML string
+    raise EditError(f"a {type(value).__name__} value cannot be written here")
+
+
+def _block(key: str, value: Any, pad: str) -> list[str]:
+    """`key: value` at indent `pad`, mappings and lists in block style."""
+    if not _KEY.fullmatch(key):
+        raise EditError("a key that is not a plain name cannot be written here")
     if isinstance(value, dict):
-        return f"{key}:{comment}\n" + "".join(f"  {k}: {json.dumps(v)}\n" for k, v in value.items())
+        if not value:
+            return [f"{pad}{key}: {{}}\n"]
+        return [f"{pad}{key}:\n"] + [line for k, v in value.items()
+                                      for line in _block(k, v, pad + "  ")]
+    if isinstance(value, list):
+        if not value:
+            return [f"{pad}{key}: []\n"]
+        out = [f"{pad}{key}:\n"]
+        for item in value:
+            if not isinstance(item, dict) or not item:
+                raise EditError("a list item that is not a mapping cannot be written here")
+            lines = [line for k, v in item.items() for line in _block(k, v, pad + "    ")]
+            lines[0] = f"{pad}  - {lines[0][len(pad) + 4:]}"
+            out += lines
+        return out
+    return [f"{pad}{key}: {_scalar(value)}\n"]
+
+
+def _render(key: str, value: Any, comment: str = "") -> str:
+    """A top-level key with a string value, or a block (mappings, lists)."""
+    if isinstance(value, (dict, list)):
+        lines = _block(key, value, "")
+        lines[0] = lines[0].rstrip("\n") + comment + "\n"
+        return "".join(lines)
     return _line(key, value, comment)
 
 
@@ -113,6 +149,15 @@ def with_pushover(text: str, user_key: str, app_token: str) -> str:
     """boxmunge.yml's text with its `pushover:` block replaced (empty
     strings: alerts off, as the shipped file has it). Raises EditError."""
     return _edit(text, {"pushover": {"user_key": user_key, "app_token": app_token}})
+
+
+def with_alert_channels(text: str, channels: list[dict[str, Any]] | None) -> str:
+    """boxmunge.yml's text with its top-level `alerts:` block replaced by
+    `{channels: [...]}` (None: the block removed). Raises EditError."""
+    if channels is not None and (not isinstance(channels, list)
+                                 or not all(isinstance(c, dict) for c in channels)):
+        raise EditError("the alert channels must be a list of mappings")
+    return _edit(text, {"alerts": None if channels is None else {"channels": channels}})
 
 
 def _edit(text: str, values: dict) -> str:

@@ -61,7 +61,7 @@ def box(paths: BoxPaths):
         sent.append((title, body))
         return delivery["ok"]
 
-    with patch("boxmunge.notify.send_notification", send):
+    with patch("boxmunge.alert_channels.pushover.send_notification", send):
         yield paths, sent, delivery
 
 

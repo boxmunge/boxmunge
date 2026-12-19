@@ -1407,11 +1407,43 @@ or as `"**** (short; hidden)"` when the value is short. The secret key and the
 application token show only as `"set"` or `null`. A remote written as an inline
 rclone connection string, which can carry keys, is reported only as `inline: true`.
 `default_path` is the path inside the bucket that the dashboard should suggest.
-`settings.test_alerts` sends a test alert with the saved keys and returns
-`{"sent": true}`. It fails with `failed` if Pushover refuses the alert, and with
-`invalid_params` if no keys are set.
+`settings.test_alerts` sends a test alert to every configured channel and returns
+`{"sent": true, "channels": [{"name": "pushover", "type": "pushover", "delivered": true,
+"reason": null}]}`, one entry per channel. `sent` is true when at least one channel took
+the alert; `reason` says why a channel did not, with no URL path or secret. It fails with
+`failed` if no channel took the alert, and with `invalid_params` if none is configured.
 
-The four writes are high-risk and run inline. Each needs a fresh, single-use
+`settings.get` also returns `channels`, every usable channel (Pushover first when its
+keys are set, then the entries of `alerts.channels`), and `broken`:
+
+```json
+{"channels": [{"name": "phone", "type": "ntfy", "target": "https://ntfy.sh", "allow_private": false,
+               "secrets": {"topic": "****k9x2", "token": null, ...},
+               "last": {"at": "2026-12-19T04:00:00Z", "ok": true, "reason": null,
+                        "retry_after": null}},
+              {"name": "ops", "type": "discord", "target": "https://discord.com", "allow_private": false,
+               "secrets": {"webhook_url": "https://discord.com ****AbCd", ...}, "last": null}],
+ "broken": [{"name": "hook", "problem": "webhook_url must use https ..."}]}
+```
+
+`target` is the non-secret place the channel sends to (`scheme://host` of the server or webhook,
+the Telegram chat ID), or `null` for Pushover. `secrets` always has every secret field of
+every type (`user_key`, `app_token`, `topic`, `token`, `bot_token`, `webhook_url`,
+`hmac_secret`); each is `null` when the channel has none, or shows only its last four
+characters, as `"****abcd"` (`"**** (short; hidden)"` when short); `webhook_url` shows
+its scheme and host before that. `last` is root's record of the channel's last attempt, or
+`null` before the first; when that record cannot be read or trusted, or is missing for a
+channel in a boxmunge.yml unchanged for a day, `last` is `null` and
+`last_problem` says why and how to fix it (otherwise `null`), and the other channels are
+shown as usual. `broken` lists entries that cannot be used and why, so a client can offer to
+fix or remove them. The Pushover-only `alerts` key is unchanged.
+
+`settings.test_alert_channel` takes `{name}`, sends a test alert to that one channel, and
+returns `{name, type, sent: true}`. It uses a login `session_proof` and no passkey. A
+channel that does not take the alert is `failed`, with the reason; an unknown or broken
+`name` is `invalid_params`.
+
+The four writes above are high-risk and run inline. Each needs a fresh, single-use
 passkey approval through the normal approval flow, and none needs project
 consent or the security flag:
 
@@ -1434,6 +1466,20 @@ consent or the security flag:
   unless Pushover accepts it. It returns `{replaced}`.
 - `settings.clear_alerts` takes `{}` and turns alerts off, after which health's
   `alerts` check warns. It returns `{was_set}`.
+
+Two more writes manage the other alert channels, with the same approval flow and the
+same redaction (each secret is a keyed hash in the approval):
+
+- `settings.set_alert_channel` takes `{name, type}` plus that type's fields: ntfy
+  `topic` (required), `server`, `token`, `allow_private`; telegram `bot_token`, `chat_id`;
+  discord and slack `webhook_url`; webhook `webhook_url`, `hmac_secret` (64 hex),
+  `allow_private`. An existing `name` is replaced. A test alert is sent to the new
+  channel first, and nothing is saved unless it is delivered. It returns `{replaced}`.
+  Bad fields are `invalid_params`; a URL that breaks the network rules (https only,
+  `allow_private` for private addresses, never loopback or link-local) is refused the same way.
+- `settings.clear_alert_channel` takes `{name}` and removes that channel. It returns
+  `{type}`, the removed channel's type; a name no channel has is `failed`. Pushover is
+  cleared with `settings.clear_alerts`, not here (`pushover` is `invalid_params`).
 
 An approval binds the parameters with each secret replaced by a keyed hash. The
 approval page, the ceremony store and the nightly digest never hold a secret.

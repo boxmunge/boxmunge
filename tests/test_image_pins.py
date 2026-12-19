@@ -67,7 +67,7 @@ def box(tmp_path: Path):
     (project_dir / "compose.yml").write_text(yaml.safe_dump(COMPOSE))
     sent: list[str] = []
     with patch("boxmunge.compose_guard.compose_up") as up, \
-            patch("boxmunge.notify.send_notification",
+            patch("boxmunge.alert_channels.pushover.send_notification",
                   lambda u, t, title, body, priority=0: sent.append(body) or True):
         prepare_compose_override(paths, MANIFEST)
         compose_up_checked(paths, NAME, component="deploy", compose_files=PROD,
@@ -374,7 +374,7 @@ def _pinned_myapp(paths: BoxPaths) -> None:
     add_project("myapp", paths)
     _deploy(paths, V1, {"VERSION": "v1\n"})
     _deploy(paths, V2, {"VERSION": "v2\n"})
-    with patch("boxmunge.notify.send_notification", lambda *a, **k: True):
+    with patch("boxmunge.alert_channels.pushover.send_notification", lambda *a, **k: True):
         write_pins(paths, "myapp", (ImagePin("web", pin_ref("myapp", "web", IMAGE_ID),
                                              IMAGE_ID, "autofix"),))
     assert _myapp_web(paths)["image"] == pin_ref("myapp", "web", IMAGE_ID)
@@ -407,7 +407,7 @@ def test_a_rollback_runs_its_own_images_and_clears_the_pins(paths) -> None:
     from boxmunge.commands.rollback import run_rollback
     from tests.test_commands.test_rollback import _docker
     _pinned_myapp(paths)
-    with _docker(), patch("boxmunge.notify.send_notification", lambda *a, **k: True):
+    with _docker(), patch("boxmunge.alert_channels.pushover.send_notification", lambda *a, **k: True):
         assert run_rollback("myapp", paths, yes=True) == 0
     assert (paths.project_dir("myapp") / "VERSION").read_text() == "v1\n"
     assert not os.path.lexists(paths.project_image_pins("myapp"))

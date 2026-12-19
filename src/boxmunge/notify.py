@@ -1,18 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Operator notifications with every non-delivery surfaced.
 
-Pushover is the operator's only out-of-band channel, so a notification
-that was not delivered must never look as if it was. ``notify`` returns
-True only when Pushover accepted the message, and logs why otherwise:
+An alert goes to every configured channel (alert_channels: the
+`pushover:` block and the `alerts.channels` list), in parallel. Alerts are
+the operator's out-of-band signal, so one that was not delivered must
+never look as if it was. ``notify`` returns True when at least one channel
+delivered it, and logs why otherwise:
 
-- config unreadable, missing, or its ``pushover`` block malformed: error
-  (alerting is broken for the box);
-- Pushover not configured: warning, at most once a day. Callers retry an
+- config unreadable or missing: error (alerting is broken for the box);
+- an entry that cannot be used (a malformed ``pushover`` block, a broken
+  list entry): error naming it, on every alert; the other channels still
+  send;
+- no channel configured: warning, at most once a day. Callers retry an
   undelivered alert on every run (check-all every five minutes), so logging
   each one buried the log in identical lines. The persistent signal is the
-  ``alerts`` health check, which warns for as long as the keys are missing;
-- the API call failed: error, every time (the reason is logged by
-  ``boxmunge.pushover``).
+  ``alerts`` health check, which warns for as long as no channel is set;
+- a channel failed: error, every time, naming the channel, its type and
+  the reason (built from host, HTTP status and exception class only).
 
 Callers that track "alert sent" state record it only on True, so an
 undelivered alert is retried on their next run.
@@ -26,11 +30,12 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from boxmunge import alert_channels
+from boxmunge.alert_channels.send import Alert, deliver
 from boxmunge.config import ConfigError, load_config
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.log import log_error, log_warning
 from boxmunge.paths import BoxPaths
-from boxmunge.pushover import send_notification
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 
 UNCONFIGURED_LOG_INTERVAL = timedelta(hours=24)
@@ -74,10 +79,10 @@ def _log_unconfigured(paths: BoxPaths, component: str, title: str,
         return
     log_warning(
         component,
-        f"Alert not sent ({title}): Pushover is not configured "
-        f"(pushover.user_key and pushover.app_token in boxmunge.yml). Unsent "
-        f"alerts are logged once a day; the `alerts` health check reports this "
-        f"until it is fixed",
+        f"Alert not sent ({title}): no alert channel is configured (set "
+        f"pushover.user_key and pushover.app_token, or add an entry under "
+        f"alerts.channels, in boxmunge.yml). Unsent alerts are logged once a day; "
+        f"the `alerts` health check reports this until it is fixed",
         paths, project=project,
     )
     try:
@@ -97,22 +102,27 @@ def notify(
     project: str | None = None,
     priority: int = 0,
 ) -> bool:
-    """Send a Pushover notification. True only if it was delivered."""
+    """Send an alert to every channel. True if at least one delivered it."""
     try:
         # Not strict: an alert goes out whatever another setting holds,
-        # and with whatever of `pushover` can be used.
+        # and to whichever channels can be used.
         config = load_config(paths)
-        user_key, app_token = pushover_credentials(config)
     except ConfigError as e:
         log_error(component, f"Alert not sent ({title}): cannot load config: {e}",
                   paths, project=project)
         return False
-    if not user_key or not app_token:
+    usable, broken = alert_channels.channels(config)
+    for label, problem in broken:
+        log_error(component, f"Alert channel {label} in boxmunge.yml is not used "
+                  f"({title}): {problem}", paths, project=project)
+    if not usable:
         _log_unconfigured(paths, component, title, project)
         return False
-    if not send_notification(user_key, app_token, f"[{config['hostname']}] {title}",
-                             body, priority=priority):
-        log_error(component, f"Alert not sent ({title}): Pushover request failed",
-                  paths, project=project)
-        return False
-    return True
+    alert = Alert(box=str(config["hostname"]), title=title, message=body, priority=priority,
+                  component=component, time=_now())
+    outcomes = deliver(paths, usable, alert)
+    for o in outcomes:
+        if not o.delivered:
+            log_error(component, f"Alert not sent ({title}) to {o.name} ({o.type}): {o.reason}",
+                      paths, project=project)
+    return any(o.delivered for o in outcomes)
