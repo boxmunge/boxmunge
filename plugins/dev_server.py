@@ -26,7 +26,8 @@ if __package__:
     from plugins.wall_cache import Cache
     from plugins.wall_guard import ScreenRoutes, screen_request
     from plugins.http_refusal import drain_request
-    from plugins.routes import POST_ROUTES, post_route, query, parse, route_api
+    from plugins.routes import (POST_ROUTES, SECURITY_VIEWS, SESSION_READS, post_route, query, parse, route_api,
+                                security_view_route)
     from plugins.layout_store import layout_route
     from plugins.theme_relay import theme_route
 else:
@@ -34,7 +35,8 @@ else:
     from wall_cache import Cache
     from wall_guard import ScreenRoutes, screen_request
     from http_refusal import drain_request
-    from routes import POST_ROUTES, post_route, query, parse, route_api
+    from routes import (POST_ROUTES, SECURITY_VIEWS, SESSION_READS, post_route, query, parse, route_api,
+                        security_view_route)
     from layout_store import layout_route
     from theme_relay import theme_route
 
@@ -396,9 +398,11 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
                 self._relay("POST", "/v1/session", document={}, lane="control",
                             proof=self.headers.get("X-Boxmunge-Session-Proof"))
                 return
-            if parsed.path in {"/api/security/sessions", "/api/security/passkeys", "/api/security/signins", "/api/security/audit",
-                               "/api/security/shield"}:
-                self._relay("GET", "/v1" + self.path.removeprefix("/api"), lane="read")
+            if parsed.path in SECURITY_VIEWS:
+                method, target, document = security_view_route(self.path)
+                proof = self._session_proof() if document is not None else None
+                self._relay(method, target, lane="read",
+                            document={**document, "session_proof": proof} if proof else document)
                 return
             if parsed.path == "/api/ui":
                 status, document = self._request_api("GET", "/v1/ui", lane="read")
@@ -434,7 +438,8 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
                 self._asset(nested[1], {"js": "text/javascript; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2", "json": "application/json"}[extension])
                 return
             action, params = route_api(self.path)
-            self._relay("POST", f"/v1/actions/{action}", params, lane="read")
+            self._relay("POST", f"/v1/actions/{action}", params, lane="read",
+                        proof=self._session_proof() if action in SESSION_READS else None)
         except ValueError as exc:
             self._json(400, {"ok": False, "error": {"message": str(exc)}})
         except Busy as exc:
@@ -540,6 +545,13 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
         else:
             self.close_connection = True
 
+    def _session_proof(self):
+        """The gate's one-use session proof (Caddy strips any browser-sent copy), or None."""
+        proofs = self.headers.get_all("X-Boxmunge-Session-Proof") or []
+        if len(proofs) > 1 or proofs and not re.fullmatch(r"[A-Za-z0-9_.-]{1,4096}", proofs[0]):
+            raise ValueError("Invalid login proof. Sign in again.")
+        return proofs[0] if proofs else None
+
     def _local_session(self, method):
         if not getattr(self.server, "fixture_controls", False):
             return False
@@ -574,11 +586,8 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
             if len(raw) != int(lengths[0]):
                 raise ValueError("Request body is incomplete.")
             target, document = post_route(self.path, parse(raw), fixture=fixture)
-            proofs = self.headers.get_all("X-Boxmunge-Session-Proof") or []
-            if len(proofs) > 1 or proofs and not re.fullmatch(r"[A-Za-z0-9_.-]{1,4096}", proofs[0]):
-                raise ValueError("Invalid login proof. Sign in again.")
             status, response = self._request_api("POST", target, document=document, lane="control",
-                                                 proof=proofs[0] if proofs else None)
+                                                 proof=self._session_proof())
             if fixture and self.path == "/api/approval" and response.get("ok"):
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 response["data"]["approve_url"] = (gate_origin + "/approve/" if gate_origin else "/fixture-approve/") + response["data"]["approval_id"]

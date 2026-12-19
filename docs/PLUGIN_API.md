@@ -107,15 +107,16 @@ actions are unavailable unless explicitly classified; general project/wildcard
 consent never grants box-wide actions.
 
 Sensitive reads `project.logs` and `security.project` require a separate root
-flag per plugin and project in `config/plugin-root-flags.yml`, plus a passkey on
-**every use**. Neither manage consent nor a security flag substitutes for that
+flag per plugin and project in `config/plugin-root-flags.yml`, and the owner's
+passkey sign-in session (see "Opt-in security views"). Neither manage consent nor a security flag substitutes for that
 sensitive-read entry. Root enables them with `plugin access sensitive add
 ops-dashboard --read logs --project shop` or `--read security` and revokes with
 `sensitive remove`.
 
 The separate root per-plugin security flag covers all `/v1/security/*` views,
 `security.summary`, `supply_chain.summary`, `supply_chain.project` and ending
-other sessions. Each use needs a passkey. Set it with `plugin access security
+other sessions. Its reads run on the passkey sign-in session; ending a session
+needs a fresh passkey every time. Set it with `plugin access security
 ops-dashboard on` or revoke with `off`. Self sign-out requires neither flag nor
 project consent. All flags remain subject to box policy.
 
@@ -1250,54 +1251,111 @@ return navigation supplies no authorization. The starter sends its current path.
 ### Opt-in security views
 
 Root enables the per-plugin security flag with `plugin access security NAME on`
-and revokes it with `off`. Each view and session-ending call requires a fresh
-passkey approval even while the flag is on. The flag gives box-wide security
-visibility beyond project consent; policy still caps it. It never permits
-passkey enrollment/removal, which remain SSH-only govern commands. The legacy
-registration `security_view` migrates only with unrestricted all-project operate
-and no named observe exceptions. Otherwise root must opt in because the flag
-also permits ending sessions.
+and revokes it with `off`. The flag gives box-wide security visibility beyond
+project consent; policy still caps it. It never permits passkey enrollment or
+removal, which remain SSH-only govern commands. The legacy registration
+`security_view` migrates only with unrestricted all-project operate and no named
+observe exceptions. Otherwise root must opt in because the flag also permits
+ending sessions.
+
+#### Reads run on the sign-in session
+
+The owner's passkey sign-in unlocks the sensitive reads for that browser
+session: no second passkey per read and no timer. The reads are `project.logs`
+and `security.project` (each needs its root sensitive-read entry for that plugin
+and project), and `security.summary`, `supply_chain.summary`,
+`supply_chain.project` and the `/v1/security/*` views (each needs the root
+security flag). Nothing else is unlocked: every change, `sessions.end`, status
+screen and settings changes, and passkey or session management still need their
+own fresh passkey approval.
+
+On every read apid checks, in this order:
+
+1. The plugin's current grant, box policy and the root flag or sensitive-read
+   entry, exactly as for any other call. A refusal is HTTP 403 `forbidden` and
+   does not consume the proof.
+2. A fresh gate session proof. The gate mints one on each authenticated request
+   (`X-Boxmunge-Session-Proof`; Caddy strips any copy the browser sends). It is
+   HMAC-bound to the session, this plugin and a 60-second expiry, and is single
+   use. apid accepts it only while that session is live on the plugin's current
+   hostname: not signed out, not ended, not idle- or absolute-expired, and its
+   passkey still enrolled. A missing proof is HTTP 401 `approval_required`. A
+   stale, reused, other-plugin, other-host or ended-session proof is HTTP 401
+   `approval_invalid`.
+3. The grant again after the handler, so a narrowed grant withholds the result.
+
+Sign-out, ending the session (`sessions.end`, or `ui sessions` over SSH),
+removing its passkey, or removing the plugin ends the unlock at once. A grant,
+flag or sensitive-read change applies to the next read, because each read checks
+the live grant. apid audits each read twice, as `accepted` and then as the
+outcome. The record carries the action, its parameters and `_ui_session` (the
+session id hash); for a view the action is `security.summary` with `params.view`.
+
+The per-read passkey approval path still works. Request an approval for the
+exact action and parameters (for a view, `security.summary` with
+`{"view":"<view>"}`), then pass `approval: {approval_id}` (for actions) or the
+GET query field `approval_id` (for views). That read consumes the approval and
+is audited with `_passkey` instead of `_ui_session`.
 
 | Endpoint | Result |
 | --- | --- |
 | `POST /v1/session` with `{session_proof}` | The requesting plugin's current operator session: `id`, `host`, `created`, `last_used`, `expires` (Unix seconds). No extra permission; fresh single-use gate proof required. |
-| `GET /v1/security/sessions` | Active sessions and expiry, never cookies or exchange codes. |
-| `GET /v1/security/passkeys` | Credential identifiers, labels, creation and last-use times; no public/private key material. |
-| `GET /v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
-| `GET /v1/security/audit` | The apid action log, already redacted at write time. |
-| `GET /v1/security/shield` | `checked_at`, `bans` (active bans: `value` (the address or range), `scope`, `scenario`, `label`, `until`, `origin`, `country`, `network`) and `alerts_24h` (newest first: `at`, `value`, `scenario`, `label`, `country`, `network`), at most 500 each and `null` with a reason in `unavailable` when CrowdSec cannot be read. No pagination. |
+| `/v1/security/sessions` | Active sessions and expiry, never cookies or exchange codes. |
+| `/v1/security/passkeys` | Credential identifiers, labels, creation and last-use times; no public/private key material. |
+| `/v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
+| `/v1/security/audit` | The apid action log, already redacted at write time. |
+| `/v1/security/shield` | `checked_at`, `bans` (active bans: `value` (the address or range), `scope`, `scenario`, `label`, `until`, `origin`, `country`, `network`) and `alerts_24h` (newest first: `at`, `value`, `scenario`, `label`, `country`, `network`), at most 500 each and `null` with a reason in `unavailable` when CrowdSec cannot be read. No pagination. |
 
-For each `/v1/security/<view>` GET, request an approval through `POST
-/v1/approvals` with `action: "security.summary"`, `params: {"view":"sessions"}`
-(or `passkeys`, `signins`, `audit`, `shield`) and a fresh session proof. After gate
-passkey approval, pass its ID as the GET query field `approval_id`. Only log
-views also accept `cursor` and `limit`. Each GET consumes its approval,
-including each subsequent page.
+Read a view on the session with `POST /v1/security/<view>` and the body
+`{"session_proof":"…"}`, which must have no other field. Use `GET
+/v1/security/<view>?approval_id=…` with a passkey approval instead. Any other
+method is refused. Sensitive actions use `POST /v1/actions/<name>` with `params`
+and either `session_proof` or `approval`. When both are sent, the approval is
+used.
 
-For sensitive reads and security summary/supply-chain actions, approve the exact
-action and parameters, then invoke `POST /v1/actions/<name>` with `params` and
-`approval: {approval_id}`. These read ceremonies run inline; normal job approval
-deduplication is not permission to reuse a read approval. Custom browser
-adapters must carry `approval_id` on each security GET and forward approvals for
-sensitive action reads. The starter's `/api/security?project=…` route cannot
-carry a sensitive-read approval and is refused on installed apid. Its
-`/api/approval` route admits `security.summary` only with exactly
-`params: {"view":"sessions"}`, for the general owner sessions view. Other security
-and supply-chain read approvals still need a custom bounded adapter. Read
-those over SSH: `boxmunge security PROJECT` for CVE findings, and the
-`supply-chain` views for supply-chain state, in the deploy shell or as root.
+The two log views accept `limit` (1–200, default 50) and opaque `cursor` as
+query fields. They scan at most that many log records per page and stop
+scanning after 512 KiB, so a filtered sign-in page can be empty. `next_cursor`
+is null at the current end. Reads start oldest-first when no cursor is supplied.
+Reading a fixed number of pages does not guarantee recent sign-ins on a busy
+log. `cursor` always marks the last complete line for later catch-up. A
+rotated/truncated log refuses its old cursor: restart without one. Incomplete
+appends are retried on the next request. A line over 256 KiB asks the operator
+to inspect it over SSH.
 
-The five security endpoints require the root security flag and a passkey per
-use. The two log views accept `limit` (1–200, default 50) and opaque `cursor`;
-they scan at most that many log records per page and stop scanning after 512
-KiB, so a filtered sign-in page can be empty. `next_cursor` is null at the
-current end; reads start oldest-first when no cursor is supplied. Reading a
-fixed number of pages does not guarantee recent sign-ins on a busy log. `cursor`
-always marks the last complete line for later catch-up. A rotated/truncated log
-refuses its old cursor: restart without one. Incomplete appends are retried on
-the next request. A line over 256 KiB asks the operator to inspect it over SSH.
-The preview adapters expose `/api/session` and
-`/api/security/{sessions,passkeys,signins,audit,shield}` at the plugin's own host.
+#### Browser adapter routes
+
+The starter adapter (`plugins/routes.py`, `plugins/dev_server.py`) exposes these
+same-origin GET routes. Each forwards the gate's proof from that request, so the
+page needs no proof handling:
+
+| Route | Calls | Query fields |
+| --- | --- | --- |
+| `/api/logs` | `project.logs` | `project` (required), `service` (manifest service name), `tail` (1–1000) |
+| `/api/security` | `security.project` | `project` (required) |
+| `/api/security/{sessions,passkeys,shield}` | that view | none, or `approval_id` |
+| `/api/security/{signins,audit}` | that view | `cursor` (≤512 bytes), `limit` (1–200), optional `approval_id` |
+
+Each field may appear at most once. Unknown fields, malformed values and
+duplicate proof headers are refused with HTTP 400 before apid is called. Status
+screen requests never reach these routes.
+
+To find out whether a view is available, read the action catalog
+(`/api/catalog`, which is `GET /v1/actions`). It lists `project.logs` and
+`security.project` only when root has enabled them for this plugin, and
+`project_tiers` names the projects where they are enabled. `security.summary`
+appears only while the security flag is on, and that also enables
+`/api/security/*`. The catalog `risk: "high"` on these reads describes the
+optional approval path. On the session they need no passkey. If a view is
+listed but its read is refused, the refusal says why:
+
+- 403 `forbidden`: root turned it off since the catalog was read. Re-read the
+  catalog.
+- 401 `approval_required` or `approval_invalid`: the sign-in session ended.
+  Reload so the gate signs the owner in again.
+
+Over SSH, `boxmunge security PROJECT` and the `supply-chain` views give the same
+data in the deploy shell or as root.
 
 Status screens use three inline, high-risk UI-role actions, each requiring a
 fresh, single-use passkey approval through the normal approval flow. They do

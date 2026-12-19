@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Explicitly granted security views and browser-bound current-session reads."""
+"""Explicitly granted security views and browser-bound current-session reads.
+
+A view is admitted on the plugin's passkey sign-in session (POST with a fresh
+gate session_proof) or on a single-use passkey approval (GET ?approval_id=).
+Either way the root security flag is enforced before and after the read and
+the read is audited as security.summary with its view and evidence."""
 import os
 from urllib.parse import parse_qs, urlsplit
 
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.passkeys import PasskeyStore
 from boxmunge.api.plugin_permissions import enforce
-from boxmunge.api.security_ceremony import SECURITY_VIEWS, consume
+from boxmunge.api.security_ceremony import SECURITY_VIEWS, consume, session_read
 from boxmunge.api.principal import Principal, PrincipalKind
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.webauthn import VerificationError, decode, encode
@@ -95,7 +100,7 @@ def route(app, method, target, body):
             raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
     else:
         enforce(auth.paths, grant, "security.summary", {})
-        if method != "GET":
+        if method not in ("GET", "POST"):
             raise ActionError(ErrorCode.FORBIDDEN, "Security views are read-only. Session endings need sessions.end approval; passkeys remain SSH-only.")
         try:
             query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True, max_num_fields=3)
@@ -110,26 +115,62 @@ def route(app, method, target, body):
         view = parsed.path.removeprefix("/v1/security/")
         if view not in SECURITY_VIEWS or (query and view in {"sessions", "passkeys", "shield"}):
             raise ActionError(ErrorCode.NOT_FOUND, NOT_FOUND)
-        consume(auth, app._principal, "security.summary", {"view": view},
-                {"approval_id": approval_id} if approval_id else None)
-        operator = Principal.operator("ssh")
-        if parsed.path == "/v1/security/sessions" and not query:
-            result = {"sessions": [{**auth.sessions.info(s["id"], host=s["host"]), "credential": s["credential"]}
-                                   for s in auth.sessions.listing(operator)]}
-            from boxmunge.api.wall_sessions import WallSessions
-            result['sessions'].extend(WallSessions.live(auth.paths).listing())
-        elif parsed.path == "/v1/security/passkeys" and not query:
-            result = {"passkeys": PasskeyStore(auth.paths).listing(operator)}
-        elif parsed.path == "/v1/security/shield" and not query:
-            result = shield_view(app._invoker._host)
-        elif parsed.path in {"/v1/security/audit", "/v1/security/signins"}:
-            result = log_page(auth.paths.audit_log, query.get("cursor", [None])[0], limit,
-                              signins=parsed.path.endswith("/signins"))
-        else:
-            raise ActionError(ErrorCode.NOT_FOUND, NOT_FOUND)
+        evidence = _admit(auth, app._principal, grant, method, view, approval_id, body)
+        audited = {"view": view, **evidence}
+        app._invoker._accepted(app._principal, "security.summary", audited)
+        try:
+            result = _view(app, auth, parsed.path, query, limit)
+        except ActionError as exc:
+            app._invoker._outcome(app._principal, "security.summary", audited, "failed", exc.code.value, exc.message)
+            raise
+        except Exception as exc:
+            app._invoker._outcome(app._principal, "security.summary", audited, "failed", ErrorCode.FAILED.value,
+                                  f"internal error: {type(exc).__name__}: {exc}")
+            raise
+        app._invoker._outcome(app._principal, "security.summary", audited, "succeeded")
     if not own:
         enforce(auth.paths, grant, "security.summary", {})
     if auth.grants.authorize(app._principal, {}) != grant:
         raise ActionError(ErrorCode.FORBIDDEN, "Plugin permission changed. Reconnect and retry.")
     from boxmunge.api.server import ok_body
     return 200, ok_body(result)
+
+
+def _admit(auth, principal, grant, method, view, approval_id, body):
+    """POST {session_proof}: the passkey sign-in session. GET ?approval_id: one passkey approval."""
+    if method == "POST":
+        if approval_id is not None:
+            raise ActionError(ErrorCode.INVALID_PARAMS, "POST carries the session proof only; approval_id belongs on GET.")
+        try:
+            doc = parse(body.decode()) if body else None
+        except (ValueError, UnicodeError, RecursionError) as exc:
+            raise ActionError(ErrorCode.INVALID_PARAMS, "POST one JSON object with a fresh gate session_proof.") from exc
+        if (not isinstance(doc, dict) or set(doc) - {"session_proof"}
+                or not isinstance(doc.get("session_proof", ""), str)):
+            raise ActionError(ErrorCode.INVALID_PARAMS, "POST one JSON object with a fresh gate session_proof.")
+        proof = doc.get("session_proof")
+        return {"_ui_session": session_read(auth.sessions, "security.summary", principal, grant, proof)}
+    if approval_id is None:
+        raise ActionError(ErrorCode.APPROVAL_REQUIRED,
+                          "Security views read on your passkey sign-in session: POST a fresh gate session_proof, "
+                          "or GET with a passkey approval_id.")
+    record = consume(auth, principal, "security.summary", {"view": view}, {"approval_id": approval_id})
+    return {"_passkey": record["credential"]}
+
+
+def _view(app, auth, path, query, limit):
+    operator = Principal.operator("ssh")
+    if path == "/v1/security/sessions" and not query:
+        result = {"sessions": [{**auth.sessions.info(s["id"], host=s["host"]), "credential": s["credential"]}
+                               for s in auth.sessions.listing(operator)]}
+        from boxmunge.api.wall_sessions import WallSessions
+        result["sessions"].extend(WallSessions.live(auth.paths).listing())
+        return result
+    if path == "/v1/security/passkeys" and not query:
+        return {"passkeys": PasskeyStore(auth.paths).listing(operator)}
+    if path == "/v1/security/shield" and not query:
+        return shield_view(app._invoker._host)
+    if path in {"/v1/security/audit", "/v1/security/signins"}:
+        return log_page(auth.paths.audit_log, query.get("cursor", [None])[0], limit,
+                        signins=path.endswith("/signins"))
+    raise ActionError(ErrorCode.NOT_FOUND, NOT_FOUND)

@@ -3,7 +3,7 @@
 import json
 import re
 import unicodedata
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
@@ -147,6 +147,7 @@ ROUTES = {
     "/api/jobs": ("jobs.list", ()),
     "/api/project": ("project.get", ("project",)),
     "/api/security": ("security.project", ("project",)),
+    "/api/logs": ("project.logs", ("project",)),
     "/api/backups": ("backups.list", ("project",)),
     "/api/job": ("job.get", ("id",)),
     "/api/events": ("job.events", ("id",)),
@@ -155,10 +156,44 @@ ROUTES = {
     "/api/shield": ("shield.get", ()),
 }
 # Optional query fields per read, beyond its required ones.
-OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}, "traffic.get": {"project"}}
+OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}, "traffic.get": {"project"},
+            "project.logs": {"service", "tail"}}
 COUNT = re.compile(r"0|[1-9][0-9]{0,15}")
-# Largest value per numeric query field: a seq cursor (JSON-safe) and a sample count.
-COUNT_MAX = {"after": 2**53 - 1, "limit": 450}
+# Largest value per numeric query field: a seq cursor (JSON-safe), a sample count, log lines.
+COUNT_MAX = {"after": 2**53 - 1, "limit": 450, "tail": 1000}
+SERVICE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}")
+# Sensitive reads run on the passkey sign-in session: the adapter forwards the gate's proof.
+SESSION_READS = frozenset({"project.logs", "security.project"})
+SECURITY_VIEWS = {"/api/security/" + view: view for view in ("sessions", "passkeys", "signins", "audit", "shield")}
+LOG_VIEWS = {"signins", "audit"}
+
+
+def security_view_route(target):
+    """(method, apid target, document) for one security view.
+
+    With approval_id: GET carrying that single-use passkey approval. Without:
+    POST on the sign-in session; the caller adds the gate's session_proof."""
+    parsed = urlsplit(target)
+    view = SECURITY_VIEWS.get(parsed.path)
+    if view is None:
+        raise ValueError("Unknown security view.")
+    values = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=3, errors="strict")
+    allowed = {"approval_id"} | ({"cursor", "limit"} if view in LOG_VIEWS else set())
+    if set(values) - allowed or any(len(v) != 1 for v in values.values()):
+        raise ValueError("Security views take approval_id, and log views cursor and limit (1–200), at most once.")
+    fields = {key: value[0] for key, value in values.items()}
+    if "limit" in fields and (not COUNT.fullmatch(fields["limit"]) or not 1 <= int(fields["limit"]) <= 200):
+        raise ValueError("limit must be a whole number from 1 to 200.")
+    if "cursor" in fields and (not fields["cursor"] or len(fields["cursor"].encode("utf-8")) > 512):
+        raise ValueError("Pagination cursors are limited to 512 UTF-8 bytes.")
+    approval = fields.pop("approval_id", None)
+    if approval is not None and not JOB.fullmatch(approval):
+        raise ValueError("Invalid approval id.")
+    page = urlencode(fields)
+    base = "/v1/security/" + view
+    if approval is not None:
+        return "GET", base + "?" + urlencode({**fields, "approval_id": approval}), None
+    return "POST", base + ("?" + page if page else ""), {}
 
 
 def route_api(target: str) -> tuple[str, dict]:
@@ -176,11 +211,15 @@ def route_api(target: str) -> tuple[str, dict]:
         raise ValueError("Invalid project name; choose a project from the overview.")
     if "id" in params and not JOB.fullmatch(params["id"]):
         raise ValueError("Invalid job id; choose a job from Recent jobs.")
-    for key in ("after", "limit"):
+    if "service" in params and not SERVICE.fullmatch(params["service"]):
+        raise ValueError("Invalid service name; choose a service from the project's manifest.")
+    for key in ("after", "limit", "tail"):
         if key in params:
             if not COUNT.fullmatch(params[key]) or int(params[key]) > COUNT_MAX[key]:
                 raise ValueError(f"{key} must be a whole number up to {COUNT_MAX[key]}.")
             params[key] = int(params[key])
+    if params.get("tail") == 0:
+        raise ValueError("tail must be at least 1.")
     if action == "jobs.list":
         params["limit"] = 12
     return action, params
