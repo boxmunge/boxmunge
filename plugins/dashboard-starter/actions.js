@@ -204,11 +204,14 @@
     expired: "It never started. Start it again if you still need it.",
     stale_approval: "The project changed after you approved. Start it again.",
   };
+  // Box settings approvals bind the box's settings, not a project.
+  const SETTINGS_NEXT = {stale_approval: "Your box settings changed after you approved; check them and try again."};
+  const nextStep = (action, code) => (String(action || "").startsWith("settings.") && SETTINGS_NEXT[code]) || NEXT[code];
   function failure(message, action, code) {
     const raw = String(message || "");
-    const f = BM.words.failure?.(raw, action);
-    if (f) return {what: f.what, next: NEXT[code] || f.next, raw: f.raw ?? raw};
-    return {what: BM.words.say(raw, "It failed."), next: NEXT[code] || "Check the project, then try again.", raw};
+    const f = BM.words.failure?.(raw, action), next = nextStep(action, code);
+    if (f) return {what: f.what, next: next || f.next, raw: f.raw ?? raw};
+    return {what: BM.words.say(raw, "It failed."), next: next || "Check the project, then try again.", raw};
   }
   /** Notices for things that ran nothing (blocked, busy, cancelled, timed out): one line, no layout change. */
   const notice = text => BM.ui.toast(text, "warn", "warn");
