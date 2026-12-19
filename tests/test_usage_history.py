@@ -10,7 +10,9 @@ from boxmunge.api.actions.usage import USAGE
 from boxmunge.api.schema import validate
 from boxmunge.host_metrics import UNREADABLE, Missing
 from boxmunge.host_metrics.sampler import Sampler
-from boxmunge.host_metrics.usage_feed import UsageRecorder, cpu_step, keep_recording, traffic_step
+from boxmunge.host_metrics.usage_feed import (
+    UsageRecorder, UsageUnavailable, cpu_step, keep_recording, traffic_step,
+)
 from boxmunge.host_metrics.usage_history import UsageHistory
 from boxmunge.host_metrics.usage_store import MAX_BYTES, UsageStore
 from boxmunge.traffic_shield.caddy_metrics import OTHER_HOST
@@ -117,58 +119,129 @@ def store(tmp_path, reports, wall=None):
     return UsageStore(tmp_path / "usage-history.json", report=reports.append, wall=wall or Wall())
 
 
+def recorder_at(tmp_path, reports, wall, **options) -> UsageRecorder:
+    recorder = UsageRecorder(store(tmp_path, reports, wall), wall=wall, **options)
+    recorder.start()
+    return recorder
+
+
+GOOD = {"format": 1, "since": T0, "cpus": None, "fine": [], "coarse": []}
+
+
 def test_the_history_round_trips_through_its_file(tmp_path) -> None:
     wall, reports = Wall(), []
-    recorder = UsageRecorder(store(tmp_path, reports), wall=wall)
+    recorder = recorder_at(tmp_path, reports, wall)
     assert recorder.history.since == T0
     recorder.history.record_cpu(2.0, 2_000_000, {"shop": 1_000_000}, 2)
     recorder.history.record_traffic(10.0, {"shop": (4, 400)}, (1, 1))
     recorder.flush()
-    assert not (tmp_path / "usage-history.json").exists()        # only a recording process writes
-    recorder.recording = True
-    recorder.flush()
     path = tmp_path / "usage-history.json"
     assert oct(path.stat().st_mode & 0o777) == "0o600"
     wall.now += HOUR
-    again = UsageRecorder(store(tmp_path, reports), wall=wall)
+    again = recorder_at(tmp_path, reports, wall)
     assert again.history.since == T0 and again.history.cpus == 2
-    assert again.history.report("24h") == recorder.history.report("24h")
+    assert again.report("24h") == recorder.report("24h")
     assert reports == []
 
 
+def test_a_process_that_does_not_record_never_writes(tmp_path) -> None:
+    reader = UsageRecorder(store(tmp_path, []), wall=Wall())
+    reader.flush()
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("content", [
-    b"{not json", b'{"format": 2}', b"[]",
+    b"{not json", b'{"format": 2}', b"[]", b"[" * 100_000 + b"]" * 100_000,
     json.dumps({"format": 1, "since": T0, "cpus": 2, "fine": [[1, 0, 0, 0, 0, 0, {}]], "coarse": []}).encode(),
     json.dumps({"format": 1, "since": T0, "cpus": 2, "fine": [], "coarse": [
         [int(T0), 1.0, -5, 0.0, 0, 0, {}]]}).encode(),
     json.dumps({"format": 1, "since": "yesterday", "cpus": 2, "fine": [], "coarse": []}).encode(),
-])
-def test_an_unusable_file_is_moved_aside_logged_and_the_history_starts_afresh(tmp_path, content) -> None:
+], ids=["not-json", "format", "list", "deep", "start", "negative", "since"])
+def test_an_unusable_file_is_moved_aside_by_the_recorder_and_the_history_starts_afresh(tmp_path, content) -> None:
     path, reports, wall = tmp_path / "usage-history.json", [], Wall(T0 + DAY)
     path.write_bytes(content)
     path.chmod(0o600)
-    recorder = UsageRecorder(store(tmp_path, reports, wall), wall=wall)
+    recorder = recorder_at(tmp_path, reports, wall)
     assert recorder.history.since == T0 + DAY                     # readers see how little is covered
     assert not path.exists()
-    aside = tmp_path / f"usage-history.json.corrupt-{int(T0 + DAY)}"
+    (aside,) = tmp_path.glob(f"usage-history.json.corrupt-{int(T0 + DAY)}-*")
     assert aside.read_bytes() == content
-    assert len(reports) == 1 and "moved it to usage-history.json.corrupt-" in reports[0]
+    assert len(reports) == 1 and f"moved it to {aside.name}" in reports[0]
+
+
+def test_two_set_asides_in_one_second_keep_both_files(tmp_path) -> None:
+    path, wall = tmp_path / "usage-history.json", Wall()
+    for content in (b"one", b"two"):
+        path.write_bytes(content)
+        path.chmod(0o600)
+        recorder_at(tmp_path, [], wall)
+    assert sorted(p.read_bytes() for p in tmp_path.glob("usage-history.json.corrupt-*")) == [b"one", b"two"]
 
 
 def test_a_file_others_can_write_is_not_trusted(tmp_path) -> None:
     path, reports = tmp_path / "usage-history.json", []
-    path.write_text(json.dumps({"format": 1, "since": T0, "cpus": None, "fine": [], "coarse": []}))
+    path.write_text(json.dumps(GOOD))
     path.chmod(0o666)
-    UsageRecorder(store(tmp_path, reports), wall=Wall())
-    assert not path.exists() and "is not this service's alone" in reports[0]
+    recorder_at(tmp_path, reports, Wall())
+    assert not path.exists() and "is not trusted" in reports[0]
 
 
 def test_a_linked_file_is_refused_not_followed(tmp_path) -> None:
     target, reports = tmp_path / "elsewhere.json", []
     target.write_text("{}")
     (tmp_path / "usage-history.json").symlink_to(target)
-    UsageRecorder(store(tmp_path, reports), wall=Wall())
+    recorder_at(tmp_path, reports, Wall())
     assert target.read_text() == "{}" and "cannot be opened" in reports[0]
+
+
+# --- reading in a process that does not record ----------------------------------
+
+def test_a_reader_sees_each_later_write_by_the_recorder(tmp_path) -> None:
+    wall = Wall()
+    writer = recorder_at(tmp_path, [], wall)
+    reader = UsageRecorder(store(tmp_path, []), wall=wall)
+    with pytest.raises(UsageUnavailable, match="no usage history saved"):
+        reader.report("24h")
+    writer.history.record_cpu(2.0, 2_000_000, {"shop": 1_000_000}, 2)
+    writer.flush()
+    assert reader.report("24h")["cpu"]["total_busy_seconds"] == 2.0
+    writer.history.record_cpu(2.0, 2_000_000, {"shop": 1_000_000}, 2)
+    assert reader.report("24h")["cpu"]["total_busy_seconds"] == 2.0   # not saved yet
+    writer.flush()
+    assert reader.report("24h") == writer.report("24h")
+    assert reader.report("24h")["cpu"]["total_busy_seconds"] == 4.0
+
+
+def test_a_reader_rereads_only_when_the_file_changes(tmp_path, monkeypatch) -> None:
+    wall = Wall()
+    writer = recorder_at(tmp_path, [], wall)
+    writer.flush()
+    s = store(tmp_path, [])
+    reads = []
+    real = s.read
+    monkeypatch.setattr(s, "read", lambda parse: reads.append(1) or real(parse))
+    reader = UsageRecorder(s, wall=wall)
+    for _ in range(3):
+        reader.report("7d")
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize("problem", ["garbage", "untrusted", "link"])
+def test_a_reader_never_moves_a_file_and_says_it_cannot_read_it(tmp_path, problem) -> None:
+    path, reports, logged = tmp_path / "usage-history.json", [], []
+    if problem == "link":
+        (tmp_path / "elsewhere.json").write_text(json.dumps(GOOD))
+        path.symlink_to(tmp_path / "elsewhere.json")
+    else:
+        path.write_text("{not json" if problem == "garbage" else json.dumps(GOOD))
+        path.chmod(0o600 if problem == "garbage" else 0o666)
+    before = sorted(p.name for p in tmp_path.iterdir())
+    reader = UsageRecorder(store(tmp_path, reports), wall=Wall(), log=logged.append)
+    for _ in range(2):
+        with pytest.raises(UsageUnavailable):
+            reader.report("24h")
+    assert sorted(p.name for p in tmp_path.iterdir()) == before and reports == []
+    assert len(logged) == 1 and "cannot be read here" in logged[0]     # once a day, not per read
 
 
 def test_an_oversized_document_is_not_written_and_says_why(tmp_path, monkeypatch) -> None:
@@ -190,8 +263,7 @@ def test_a_failed_save_is_logged_and_recording_carries_on(tmp_path) -> None:
 
 def test_recording_flushes_every_few_minutes(tmp_path) -> None:
     wall, reports = Wall(), []
-    recorder = UsageRecorder(store(tmp_path, reports), wall=wall, flush_every=300)
-    recorder.recording = True
+    recorder = recorder_at(tmp_path, reports, wall, flush_every=300)
     path = tmp_path / "usage-history.json"
     prev = reading(0.0, cpu=(0, 1000, 1), projects={"shop": {"a": counters(cpu=0)}})
     cur = reading(2.0, cpu=(500, 2000, 1), projects={"shop": {"a": counters(cpu=400_000)}})
@@ -235,7 +307,8 @@ def test_keep_recording_wires_both_feeds_and_marks_the_writer(tmp_path) -> None:
     watcher = type("W", (), {"keep_running": lambda s, f: calls.append("watch")})()
     recorder = UsageRecorder(store(tmp_path, []), wall=Wall())
     keep_recording(recorder, sampler, watcher)
-    assert recorder.recording and calls == ["listen", "sample", "watch"]
+    assert recorder.recording and recorder.history is not None
+    assert calls == ["listen", "sample", "watch"]
 
 
 def test_a_kept_watcher_restarts_afresh_after_a_failure() -> None:

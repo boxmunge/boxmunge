@@ -107,3 +107,15 @@ def test_only_the_process_serving_plugin_actions_records_usage():
         apid._flush_usage(app)
         assert host.usage_kept - before == kept, mode
     assert host.usage_flushes == 2
+
+
+def test_a_history_this_process_cannot_read_is_an_error_not_empty_numbers(installed, monkeypatch):
+    from boxmunge.host_metrics.usage_feed import UsageUnavailable
+
+    def unreadable(window):
+        raise UsageUnavailable("/opt/boxmunge/state/usage-history.json is not trusted")
+    app = installed()
+    monkeypatch.setattr(app._invoker._host, 'usage', unreadable)
+    status, result = request(app, {'window': '24h'})
+    assert status == 503 and result['error']['code'] == 'unavailable', result
+    assert '/opt' not in json.dumps(result)                         # host paths stay in the log

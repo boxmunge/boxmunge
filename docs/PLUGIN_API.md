@@ -981,7 +981,11 @@ row by its section's sum (the projects plus `other`). The API worker records
 the history from the metrics sampler and the traffic watcher and keeps it in
 `state/usage-history.json` across restarts, in 5-minute buckets for the last
 24 hours and 1-hour buckets for 30 days, so a window's edge is accurate to one
-bucket. **The history starts at the upgrade that added it** (0.13.5): until it
+bucket. It saves every 5 minutes and on a clean stop, so an unclean stop (a
+killed worker, power loss) loses up to the last 5 minutes. A process other
+than the worker answers from the saved file, reread when it changes; if it
+cannot read the file, `usage.get` answers `unavailable` rather than empty
+figures. **The history starts at the upgrade that added it** (0.13.5): until it
 has run a full window, `covered_s` is less than the window.
 
 | Field | Meaning |
