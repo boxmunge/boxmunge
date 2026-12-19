@@ -51,8 +51,8 @@ above. The plugin cannot request access in its own schema-4 manifest.
 | `manage` | Operate plus permitted platform actions on that project. |
 
 Default platform reads need no project consent: `status.get`, `health.get`,
-`jobs.list`, `job.get`, `project.get`, `backups.list`, `metrics.get`, `traffic.get` and
-`shield.get`. This list excludes app
+`jobs.list`, `job.get`, `project.get`, `backups.list`, `metrics.get`, `traffic.get`,
+`shield.get` and `usage.get`. This list excludes app
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
@@ -371,6 +371,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `metrics.get` | `project`?, `after`? (seq), `limit`? (1-450, default 150) | Live CPU, memory, network and disk `samples`, box-wide and per project, oldest first; see [Live box metrics](#live-box-metrics) |
 | `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
 | `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
+| `usage.get` | `window` (`24h`, `7d` or `30d`) | Each project's CPU seconds, requests and bytes out over the window, with the rest of the box's, for share-of-box charts; see [Usage history](#usage-history) |
 | `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
@@ -888,8 +889,10 @@ One watcher per box serves every caller. Nothing is read per request.
 **Traffic** comes from Caddy's own per-host metrics, which boxmunge turns on and
 serves on a unix socket in Caddy's own config volume only (never a port). The watcher reads them every
 10 seconds. Caddy keeps no history, so the watcher keeps 15 minutes in 10-second
-steps and 24 hours in 1-minute steps. It starts at the first read and runs until
-24 hours after the last one. `since` says when this run began. Each window's
+steps and 24 hours in 1-minute steps. It runs for as long as the API worker runs
+(it feeds the [usage history](#usage-history)); in a process that records no
+usage it starts at the first read and runs until 24 hours after the last one.
+`since` says when this run began. Each window's
 `covered_s` says how many of its seconds the history holds. A request counts
 under its project when its host is one of the project's manifest `hosts`. Other
 hosts (the UI, an override's extra names, requests for a host the box does not
@@ -968,6 +971,41 @@ trusted` (not root's alone), `firewall record dated in the future` and
 `first reading pending`. If the watcher itself fails, both reads answer `failed`
 for 30 seconds and then start a fresh run. The preview adapters relay
 `/api/traffic` (`project`?) and `/api/shield`.
+
+### Usage history
+
+`usage.get` is a default read at the observe level, like `metrics.get`: each
+project's share of the box's CPU time and web traffic over `24h`, `7d` or `30d`
+(`window`, required). It answers totals, not rates: to draw a share, divide a
+row by its section's sum (the projects plus `other`). The API worker records
+the history from the metrics sampler and the traffic watcher and keeps it in
+`state/usage-history.json` across restarts, in 5-minute buckets for the last
+24 hours and 1-hour buckets for 30 days, so a window's edge is accurate to one
+bucket. It saves every 5 minutes and on a clean stop, so an unclean stop (a
+killed worker, power loss) loses up to the last 5 minutes. A process other
+than the worker answers from the saved file, reread when it changes; if it
+cannot read the file, `usage.get` answers `unavailable` rather than empty
+figures. **The history starts at the upgrade that added it** (0.13.5): until it
+has run a full window, `covered_s` is less than the window.
+
+| Field | Meaning |
+|---|---|
+| `window` | The window asked for |
+| `since` | When this history began: the upgrade, or a fresh start after the file could not be used (the reason is in the operational log, the old file kept beside it as `usage-history.json.corrupt-<time>`) |
+| `covered_s` | The larger of the two sections' `covered_s` |
+| `cpu.projects` | `{project, cpu_seconds}`: CPU seconds the project's containers used (one CPU busy for one second is 1) |
+| `cpu.other_seconds` | Box busy CPU time no listed project used: the platform, the kernel, the hypervisor's steal, and any project not listed |
+| `cpu.total_busy_seconds` | The box's busy CPU time; the projects plus `other_seconds` |
+| `cpu.cpus` | The box's CPU count; `null` before the first reading |
+| `cpu.covered_s` | Seconds of the window the CPU history covers. A 2-second step is left out whole when any counter in it cannot be trusted (unreadable, went backwards, or a container started in it), and while the worker was not running |
+| `traffic.projects` | `{project, requests, bytes_out}` for requests to the project's manifest `hosts` |
+| `traffic.other_requests`, `traffic.other_bytes_out` | Every other host's traffic (the UI, hosts no manifest lists) and any project not listed |
+| `traffic.covered_s` | Seconds of the window the traffic history covers; steps taken while Caddy or the host map could not be read are left out |
+
+Only registered projects are listed; a deleted project's figures count in
+`other` until they age out. A plugin sees only the projects it may read; the
+rest count in `other` too, so the sections still add up to the box. The
+preview adapters relay `/api/usage?window=24h` (`7d`, `30d`).
 
 ## Risk and the gate trust boundary
 

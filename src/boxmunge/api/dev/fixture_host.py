@@ -34,9 +34,12 @@ class FixtureHost:
         return fixture_watcher(self._paths).shield(detail=detail)
 
     def usage(self, window: str) -> dict[str, Any]:
-        """The fixture box's own usage history, recorded while dev apid runs."""
+        """The fixture box's own usage history. A dev apid is the fixture's
+        only process, so it is the recorder even before keep_usage."""
         from boxmunge.host_metrics.usage_feed import fixture_usage
-        return fixture_usage(self._paths).history.report(window)
+        recorder = fixture_usage(self._paths)
+        recorder.start()
+        return recorder.report(window)
 
     def keep_usage(self) -> None:
         from boxmunge.host_metrics.live import fixture_sampler

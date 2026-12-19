@@ -74,7 +74,7 @@ class LiveHost:
 
     def usage(self, window: str) -> dict[str, Any]:
         from boxmunge.host_metrics.usage_feed import live_usage
-        return live_usage(self._paths).history.report(window)
+        return live_usage(self._paths).report(window)
 
     def keep_usage(self) -> None:
         from boxmunge.host_metrics.live import live_sampler

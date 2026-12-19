@@ -8,8 +8,11 @@ it: a missing or unreadable source, a counter that went backwards or a
 container that started in the step leaves the whole step out, so it adds no
 covered seconds either and a window's `covered_s` says what is missing.
 
-Only the API worker records (keep_recording): it alone writes the file. Any
-process may read what was last loaded.
+Only the API worker (or a dev fixture) records (keep_recording): it alone
+loads the file for writing, moves an unusable one aside and writes it, and
+answers reads from memory. Any other process answers from the file, read
+only and reread whenever it changes; a file it cannot use is UsageUnavailable,
+never a history it does not have.
 """
 from __future__ import annotations
 
@@ -18,9 +21,9 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from boxmunge.host_metrics import Missing
+from boxmunge.host_metrics import DailyWarnings, Missing
 from boxmunge.host_metrics.usage_history import UsageHistory
-from boxmunge.host_metrics.usage_store import FLUSH_EVERY, UsageStore
+from boxmunge.host_metrics.usage_store import FLUSH_EVERY, UsageStore, UsageUnreadable, Version
 
 CpuStep = tuple[float, int, dict[str, int], int]   # seconds, box busy usec, project usec, CPUs
 
@@ -75,27 +78,69 @@ def traffic_step(steps: dict[str, tuple[int, ...]], mapped: dict[str, list[str]]
     return projects, other
 
 
+class UsageUnavailable(Exception):
+    """A non-recording process cannot read the saved history; the message
+    (with host paths) is for the operational log only."""
+
+
 class UsageRecorder:
     def __init__(self, store: UsageStore, *, wall: Callable[[], float] = time.time,
-                 flush_every: float = FLUSH_EVERY) -> None:
+                 flush_every: float = FLUSH_EVERY, log: Callable[[str], None] | None = None) -> None:
         self._store, self._wall, self._every = store, wall, flush_every
-        loaded = store.load(lambda doc: UsageHistory.from_document(doc, wall=wall))
-        self.history: UsageHistory = loaded or UsageHistory(wall=wall)
+        self._warnings = DailyWarnings(log or (lambda message: None))
+        self.history: UsageHistory | None = None   # set by start(): the recording process's
         self.recording = False
         self._lock, self._write_lock = threading.Lock(), threading.Lock()
         self._flushed_at = wall()
+        self._read: tuple[Version, UsageHistory] | None = None
+
+    def _parse(self, doc: Any) -> UsageHistory:
+        return UsageHistory.from_document(doc, wall=self._wall)
+
+    def start(self) -> None:
+        """Become the process that records: load the file (moving an unusable
+        one aside) or start afresh. Before any listener is attached."""
+        with self._lock:
+            if self.history is None:
+                self.history = self._store.load(self._parse) or UsageHistory(wall=self._wall)
+                self._flushed_at = self._wall()
+            self.recording = True
+
+    def report(self, window: str) -> dict[str, Any]:
+        """usage.get's shape: from memory where this process records, else
+        from the saved file, reread when it changed."""
+        if self.recording:
+            return self.history.report(window)  # type: ignore[union-attr]
+        return self._saved().report(window)
+
+    def _saved(self) -> UsageHistory:
+        version = self._store.version()
+        with self._lock:
+            if self._read is not None and self._read[0] == version:
+                return self._read[1]
+            try:
+                history = None if version is None else self._store.read(self._parse)
+            except UsageUnreadable as e:
+                self._read = None
+                self._warnings.warn("usage history", f"cannot be read here: {e}")
+                raise UsageUnavailable(str(e)) from e
+            if history is None:
+                self._read = None
+                raise UsageUnavailable(f"no usage history saved at {self._store.path} yet")
+            self._read = (version, history)
+            return history
 
     def on_reading(self, prev: dict[str, Any], cur: dict[str, Any]) -> None:
         """The sampler's listener: one pair of readings."""
         step = cpu_step(prev, cur)
         if step is not None:
-            self.history.record_cpu(*step)
+            self.history.record_cpu(*step)  # type: ignore[union-attr]
         self._flush_if_due()
 
     def on_traffic(self, dt: float, steps: dict[str, tuple[int, ...]], mapped: dict[str, list[str]]) -> None:
         """The watcher's listener: one Caddy step and the host map it was taken with."""
         projects, other = traffic_step(steps, mapped)
-        self.history.record_traffic(dt, projects, other)
+        self.history.record_traffic(dt, projects, other)  # type: ignore[union-attr]
         self._flush_if_due()
 
     def _flush_if_due(self) -> None:
@@ -112,12 +157,12 @@ class UsageRecorder:
         if not self.recording:
             return
         with self._write_lock:
-            self._store.save(self.history.document())
+            self._store.save(self.history.document())  # type: ignore[union-attr]
 
 
 def keep_recording(recorder: UsageRecorder, sampler: Any, watcher: Any) -> None:
     """Record from *sampler* and *watcher* for the process's life, both kept running."""
-    recorder.recording = True
+    recorder.start()
     sampler.listen(recorder.on_reading)
     sampler.keep_running()
     watcher.keep_running(recorder.on_traffic)
@@ -126,8 +171,10 @@ def keep_recording(recorder: UsageRecorder, sampler: Any, watcher: Any) -> None:
 def _recorder(key: str, paths: Any) -> UsageRecorder:
     from boxmunge.host_metrics.sampler import shared
     from boxmunge.log import log_error
+    def log(message: str) -> None:
+        log_error("usage", message, paths)
     return shared((key, str(paths.root)), lambda: UsageRecorder(
-        UsageStore(paths.usage_history, report=lambda message: log_error("usage", message, paths))))
+        UsageStore(paths.usage_history, report=log), log=log))
 
 
 def live_usage(paths: Any) -> UsageRecorder:

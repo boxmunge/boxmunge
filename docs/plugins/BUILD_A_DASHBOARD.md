@@ -94,6 +94,7 @@ download or revert layouts; see the
 | GET `/api/job?id=…` | `job.get` | Job status; the starter polls it while a job it started runs |
 | GET `/api/status`, `/api/health`, `/api/jobs[?project=…]` | `status.get`, `health.get`, `jobs.list` | Fleet state, host checks and recent jobs |
 | GET `/api/metrics`, `/api/traffic`, `/api/shield` | `metrics.get`, `traffic.get`, `shield.get` | Live charts, traffic and the edge shield |
+| GET `/api/usage?window=24h` (`7d`, `30d`) | `usage.get` | Each project's share of CPU and traffic over the window |
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
 | GET `/api/backups?project=…` | `backups.list` | Snapshots and their status |
 | GET `/api/logs?project=…[&service=…][&tail=…]` | `project.logs` | Read-only logs; runs on the passkey sign-in session, needs the root sensitive-read entry |

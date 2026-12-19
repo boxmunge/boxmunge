@@ -51,7 +51,15 @@ def _usage_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     except ProjectRegistryError as e:
         raise ActionError(ErrorCode.FAILED, "The project registry cannot be read, so usage cannot be "
                                             "listed per project. Run boxmunge doctor.") from e
-    return only_projects(ctx.host.usage(params["window"]), registered.__contains__)
+    from boxmunge.host_metrics.usage_feed import UsageUnavailable
+    try:
+        data = ctx.host.usage(params["window"])
+    except UsageUnavailable as e:
+        # The detail (with host paths) is in the operational log.
+        raise ActionError(ErrorCode.UNAVAILABLE, "The saved usage history cannot be read here: it is "
+                                                 "recorded by the API worker, which serves dashboards. "
+                                                 "Inspect the operational log.") from e
+    return only_projects(data, registered.__contains__)
 
 
 ACTIONS = (
