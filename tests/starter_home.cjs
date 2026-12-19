@@ -41,6 +41,20 @@ assert.equal(staleV.text, 'Checks delayed'); assert.notEqual(staleV.tone, 'ok');
 // A real problem still outranks a pending pass.
 assert.equal(verdictOf({...snapWith([]), health: null, status: {projects: [{project: 'wiki', status: 'failing'}]}}).tone, 'danger');
 
+// Project state just after promote or resume: "Checking…" while the first health reading is due, "Unknown" after.
+const at = ms => new Date(Date.now() - ms).toISOString();
+const ps = (row, opts) => W0.projectState(row, opts);
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(20e3)}).label, 'Checking…');               // promote
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(20e3)}).tone, 'info');
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)}, {changedAt: Date.now() - 5e3}).label, 'Checking…');  // resume seen live
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)},
+  {jobs: [{project: 'live', action: 'project.resume', state: 'succeeded', finished_at: at(30e3)}]}).label, 'Checking…');   // resume, page opened later
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(3600e3)},
+  {jobs: [{project: 'live', action: 'project.backup', state: 'succeeded', finished_at: at(30e3)}]}).label, 'Unknown');      // a backup changes no state
+assert.equal(ps({project: 'live', status: 'unknown', deployed_at: at(7 * 60e3)}).label, 'Unknown');   // a reading that never comes still shows
+assert.equal(ps({project: 'live', status: 'ok', deployed_at: at(5e3)}).label, 'Running');
+assert.equal(W0.checkDetail('x', 'checking the disk'), 'checking the disk');
+
 // Box checks
 assert.equal(H.checks(null), null);
 const c = H.checks({checks: [{name: 'docker', status: 'ok', detail: 'x'}, {name: 'ufw', status: 'warn', detail: 'Rule `ufw allow 22` not in config. Run sudo boxmunge-server fix.'},

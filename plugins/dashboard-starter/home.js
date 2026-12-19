@@ -301,7 +301,7 @@
     for (const r of list) {
       let row = rows.get(r.project);
       if (!row) { row = makeRow(r.project); rows.set(r.project, row); }
-      const s = BM.words.state(r.status);
+      const s = BM.store.projectState(r);
       row.firstElementChild.className = `dot c-${s.tone}`;
       BM.ui.patch(row.querySelector(".ago"), r.deployed_at ? BM.ui.when(r.deployed_at, "") : "");
       BM.ui.patch(row.querySelector(".state"), `<span class="st c-${s.tone}"${tip(s.tip)}>${esc(s.label)}</span>`);

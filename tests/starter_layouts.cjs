@@ -100,6 +100,10 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  assert.equal(checks.all().filter(n=>n.className?.includes('bm-mono')).length,0,'status words are not monospace');
  const tiles=out('status-grid',{projects:[{project:'shop',status:'pre_registered',supply_chain:{untrusted:2}},{project:'billing',status:'quarantined',quarantine:{cve_id:'CVE-1',explanation:'A flaw.'}}]});
  assert.doesNotMatch(tiles.textContent,/pre_registered|quarantined|untrusted|CVE/);assert.match(tiles.textContent,/Not deployed yet/);assert.match(tiles.textContent,/2 unverified/);assert.match(tiles.textContent,/Offline/);
+ const fresh0=new Date(Date.now()-20000).toISOString(),old0=new Date(Date.now()-3600e3).toISOString();
+ const settling=out('status-grid',{projects:[{project:'live',status:'unknown',deployed_at:fresh0},{project:'idle',status:'unknown',deployed_at:old0}]});
+ const badges=settling.all().filter(n=>n.className==='bm-badge');
+ assert.deepEqual(badges.map(b=>b.textContent),['Checking…','Unknown']);assert.match(badges[0].title,/next health check/);assert.equal(badges[0].dataset.status,'info');
  for(const file of fs.readdirSync('plugins/dashboard-starter/panels'))assert.doesNotMatch(fs.readFileSync('plugins/dashboard-starter/panels/'+file,'utf8'),/JSON\.stringify\([^)]*null, ?2|"pre"|text-overflow|over SSH|boxmunge (job|backup|doctor)/,file);
  const ops=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/project-ops.json'));assert.equal(ops.panels.some(p=>p.type==='feed'),false,'the live events feed is gone from project operations');
  // The owner dashboard's plain words (strings.js) drop a detail that is all command or sudo; a passing check then

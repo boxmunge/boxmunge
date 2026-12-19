@@ -54,6 +54,15 @@ window.BM = Object.assign(window.BM || {}, (() => {
       const [label, tone] = map[status] || STATES[status] || [human(status || "unknown"), "stale"];
       return {label, tone};
     },
+    /** A status row's word with its tooltip. The owner dashboard's store knows when a status changed;
+        a status screen goes by deploy time only. "Unknown" just after a deploy reads "Checking…" (strings.js). */
+    project(row) {
+      if (window.BM?.store?.projectState) { const word = window.BM.store.projectState(row); return {label: word.label, tone: word.tone, tip: word.tip, checking: word.key === "checking"}; }
+      const at = Date.parse(row?.deployed_at ?? "");
+      if ((row?.status || "unknown") === "unknown" && Number.isFinite(at) && Date.now() - at < 6 * 60e3)
+        return {label: "Checking…", tone: "info", tip: "It was deployed moments ago. The next health check runs within a few minutes.", checking: true};
+      return {...panelWords.state(row?.status || "unknown"), tip: "", checking: false};
+    },
     check: name => window.BM?.words?.check ? window.BM.words.check(name) : CHECKS[name] || human(name),
     read: name => READ_NAMES[name] || human(name),
     /** Server text in plain words. Text that is all command, path or code becomes `fallback` (empty by default):

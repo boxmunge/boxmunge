@@ -18,10 +18,24 @@
     staged: ["Staged", "info", "up", "Built and tested, not deployed yet."],
     pre_registered: ["Not deployed yet", "stale", "stale", "Registered, waiting for its first deploy."],
     error: ["Unreadable", "warn", "warn", "boxmunge could not read this project's state."],
+    checking: ["Checking…", "info", "refresh", "Its state changed moments ago. The next health check runs within a few minutes."],
   };
   function state(status) {
     const s = STATES[status] || [humanise(status || "unknown"), "stale", "unknown", ""];
     return {key: status, label: s[0], tone: s[1], icon: s[2], tip: s[3]};
+  }
+  /* A project's health is read by the box's health timer (every 5 min), not by deploy, promote or resume,
+     so a project that just went live has no reading yet. For a while after such a change "unknown"
+     reads "Checking…"; after that it is "Unknown" again, so a timer that never runs still shows. */
+  const SETTLING_MS = 6 * 60e3;
+  const SETTLED_BY = new Set(["project.deploy", "project.promote", "project.resume", "project.rollback", "project.restore"]);
+  /** A status row's state word. changedAt: when this page saw its status change; jobs: newest first. */
+  function projectState(row, {changedAt = null, jobs = [], now = Date.now()} = {}) {
+    const status = row?.status || "unknown";
+    if (status !== "unknown") return state(status);
+    const recent = v => { const at = BM.fmt.time(v); return Number.isFinite(at) && now - at < SETTLING_MS; };
+    const job = jobs.find(j => j.project === row?.project && SETTLED_BY.has(j.action) && j.state === "succeeded");
+    return recent(row?.deployed_at) || recent(changedAt) || recent(job?.finished_at) ? state("checking") : state(status);
   }
 
   /* Box checks: plain names. */
@@ -131,7 +145,7 @@
   }
 
   /** A box check's detail in owner words: platform states become their labels ("quarantined: billing" -> "billing offline"). */
-  const STATE_WORD = new RegExp(`\\b(${Object.keys(STATES).filter(k => k !== "ok" && k !== "error").join("|")})\\b`, "g");
+  const STATE_WORD = new RegExp(`\\b(${Object.keys(STATES).filter(k => !["ok", "error", "checking"].includes(k)).join("|")})\\b`, "g");
   function checkDetail(name, detail) {
     const text = String(detail ?? "");
     if (name === "lifecycle" && /^\s*[a-z_]+:/.test(text)) {
@@ -201,5 +215,5 @@
     return {live: true, tip: ""};
   }
 
-  BM.words = {running, state, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkTone, checkDetail, needs, humanise};
+  BM.words = {running, state, projectState, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkTone, checkDetail, needs, humanise};
 })();

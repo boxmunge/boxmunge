@@ -141,7 +141,8 @@
   /* ---------- section renderers ---------- */
   function stateOf(r) {
     const row = BM.store.project(r.name);
-    const key = row?.status || (r.proj ? (r.proj.lifecycle === "running" ? r.proj.health?.status : r.proj.lifecycle) : null);
+    if (row?.status) return BM.store.projectState(row);
+    const key = r.proj ? (r.proj.lifecycle === "running" ? r.proj.health?.status : r.proj.lifecycle) : null;
     return BM.words.state(key || "unknown");
   }
   function drawHead(r) {

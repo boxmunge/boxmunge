@@ -20,14 +20,15 @@
     const W = BM.panelWords, tiles = ctx.node("div", undefined, "bm-tiles");
     const rows = (data.projects || []).filter(project => ctx.includeInfrastructure || !(project.kind === "plugin" || project.kind === "system" || project.fixture === true));
     for (const project of rows) {
-      const word = W.state(project.status || "unknown");
+      const word = W.project(project);
       const tile = ctx.node("article", undefined, "bm-tile"); tile.dataset.health = word.tone;
       const head = ctx.node("div", undefined, "bm-tile__head");
       const button = ctx.protectedText("button", project.project, "bm-tile__name"); button.type = "button";
       button.title = `Open ${project.project}`;
       button.addEventListener("click", () => ctx.openProject?.(project.project));
       const status = ctx.node("span", undefined, "bm-badge"); status.dataset.status = word.tone;
-      if (BM.icon) status.append(BM.icon(icons[project.status] || "unknown"));
+      if (word.tip) status.title = word.tip;
+      if (BM.icon) status.append(BM.icon(word.checking ? "stale" : icons[project.status] || "unknown"));
       status.append(ctx.protectedText("span", word.label));
       head.append(button, status);
       tile.append(head);

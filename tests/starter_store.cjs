@@ -104,6 +104,16 @@ const sample = seq => ({seq, at: '2026-12-19T00:00:00Z', box: {cpu_pct: seq % 10
     assert.deepEqual(JSON.parse(JSON.stringify(BM.store.snap.stale)), [{section: 'jobs', reason: 'Not refreshed for 40 s.'}]);
     es.fire('snapshot', {ok: true, data: {status: {projects: []}, health: {checks: [{name: 'docker'}], stale: null}, jobs: {jobs: []}}});
     assert.equal(BM.store.snap.health.checks.length, 1); assert.equal(BM.store.snap.stale.length, 0);
+    // A status change this page saw (resume: paused -> no health reading yet) reads "Checking…", not "Unknown".
+    const rows = (status, extra = {}) => ({ok: true, data: {status: {projects: [{project: 'live', status, ...extra}]}, health: {checks: []}, jobs: {jobs: []}}});
+    es.fire('snapshot', rows('unknown'));
+    assert.equal(BM.store.projectState(BM.store.project('live')).label, 'Unknown', 'first sight is not a change');
+    es.fire('snapshot', rows('paused'));
+    es.fire('snapshot', rows('unknown'));
+    const settling = BM.store.projectState(BM.store.project('live'));
+    assert.equal(settling.label, 'Checking…'); assert.equal(settling.key, 'checking'); assert.match(settling.tip, /next health check/);
+    es.fire('snapshot', rows('ok'));            // the health reading lands (and stops the 30 s re-check)
+    assert.equal(BM.store.projectState(BM.store.project('live')).label, 'Running');
     es.fire('approval', {ok: true, data: {approval_id: 'A', status: 'approved'}});
     assert.equal(seen.approval.status, 'approved');
     es.fire('api_error', {ok: false, error: {message: 'API event stream disconnected.'}});
