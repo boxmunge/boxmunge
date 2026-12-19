@@ -17,7 +17,7 @@ from boxmunge.plugin_publisher import for_version
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.verify import Identity, VerifyError
 
-VERSION_RE = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?')
+VERSION_RE = re.compile(r'([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([A-Za-z0-9.-]+))?')
 TRUST_FIELDS = ('image', 'repository', 'publisher', 'issuer', 'subject', 'subject_regexp',
                 'match_prefix', 'source_repository', 'host', 'role', 'name')
 
@@ -30,6 +30,23 @@ def valid_version(value):
     if not isinstance(value, str) or len(value) > 128 or not VERSION_RE.fullmatch(value):
         raise ValueError('version must name a release such as 1.2.3 or 1.2.3-rc.1; '
                          'floating tags and digests are refused.')
+
+
+def semver_key(version):
+    """Semantic-version precedence: a pre-release sorts before its release."""
+    major, minor, patch, pre = VERSION_RE.fullmatch(version).groups()
+    if pre is None:
+        return (int(major), int(minor), int(patch), 1, ())
+    parts = tuple((0, int(part), '') if part.isdigit() else (1, 0, part) for part in pre.split('.'))
+    return (int(major), int(minor), int(patch), 0, parts)
+
+
+def is_starter(release):
+    """The dashboard boxmunge publishes: it follows the platform release."""
+    from boxmunge.ui_enable import STARTER_ISSUER, STARTER_REPOSITORY, STARTER_SUBJECT_REGEXP
+    publisher = release.get('publisher') or {}
+    return (repository(release) == STARTER_REPOSITORY
+            or (publisher.get('issuer'), publisher.get('subject_regexp')) == (STARTER_ISSUER, STARTER_SUBJECT_REGEXP))
 
 
 def is_registry(release):
@@ -96,6 +113,15 @@ def prepare(entry, name, version, artifact):
     resolves the tag, verifies the signature at that digest, pulls it and
     reads its manifest without running it."""
     release = entry['release']
+    if is_starter(release):
+        raise Refusal(f'Plugin {name} is the dashboard boxmunge publishes. It follows the platform release, so '
+                      f'boxmunge updates it automatically after each boxmunge upgrade; upgrade the platform '
+                      f'to move it to a newer version. Nothing was changed.')
+    installed = release['version']
+    if VERSION_RE.fullmatch(installed) and semver_key(version) < semver_key(installed):
+        raise Refusal(f'Plugin {name} runs {installed}; {version} is older, and plugin-update only moves forward. '
+                      f'Use plugin-rollback {name} to return to the previous image, or root installs an older '
+                      f'release with sudo: {install_command(entry, name, version)}. Nothing was changed.')
     repo = repository(release)
     publisher = _publisher(release)
     if not publisher.covers(repo):

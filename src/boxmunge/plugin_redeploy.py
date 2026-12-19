@@ -87,7 +87,7 @@ def parse_request(raw):
     return doc
 
 
-from boxmunge.commands.security_scan_plugins import SCAN_NOTICE
+from boxmunge.commands.security_scan_plugins import SCAN_NOTICE, PluginScanIncomplete
 from boxmunge.commands.quarantine_gate import scan_plugin_image as scan_image
 
 SCAN_IMPLEMENTED = True
@@ -277,6 +277,10 @@ class Runner(Swap):
             except Exception as exc:
                 if request['action'] != 'update':
                     raise
+                if isinstance(exc, PluginScanIncomplete):
+                    raise Refusal(f'The scan of release {request["version"]} did not complete ({str(exc).rstrip(". ")}). '
+                                  f'Nothing was changed: {name} keeps running its installed release. Retry '
+                                  f'plugin-update in a few minutes; boxmunge security scan shows whether the scanner works.') from exc
                 raise Refusal(f'{str(exc).rstrip(". ")}. Nothing was changed: {name} keeps running its installed '
                               f'release. Run plugin-update again once the publisher ships a fixed release.') from exc
             if not ready:

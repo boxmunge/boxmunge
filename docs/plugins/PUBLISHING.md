@@ -284,6 +284,10 @@ It refuses a release whose manifest names another plugin or another role, scans
 the image before it starts with the same gate as source plugins, and keeps the
 previous image, so `plugin-rollback dashboard` restores it. `plugin-status
 dashboard` shows the last result.
+Update and rollback do not snapshot the plugin's `/data`: back it up before a
+release that migrates its data. `plugin-update` only moves forward; for an older
+release use `plugin-rollback`, or root installs it with sudo. The dashboard
+boxmunge publishes follows the platform release and updates with `boxmunge upgrade`.
 
 A new publisher, image repository, host or role is a trust change, not an
 update. `plugin-update` refuses it and prints the root command that accepts it

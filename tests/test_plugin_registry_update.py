@@ -211,11 +211,11 @@ def test_failed_start_restores_and_prunes_only_unpinned(runner):
     backend.fail.add(f'{REPO}@{D1}')
     entries['dashboard']['release']['previous'] = None
     run.store.write(entries)
-    DIGESTS['1.0.1'] = D1
+    DIGESTS['1.3.0'] = D1
     try:
-        result = run.run_request({**REQUEST, 'id': 'd' * 16, 'version': '1.0.1'}, os.getuid())
+        result = run.run_request({**REQUEST, 'id': 'd' * 16, 'version': '1.3.0'}, os.getuid())
     finally:
-        del DIGESTS['1.0.1']
+        del DIGESTS['1.3.0']
     assert result['status'] == 'rolled_back' and backend.running == LOCAL[f'{REPO}@{D3}']
     assert release_of(run)['image'] == f'{REPO}@{D3}'
 
@@ -275,3 +275,78 @@ def test_cli_queues_only_name_and_version(monkeypatch):
     with pytest.raises(SystemExit) as exit_info:
         cmd.cmd_plugin_update(['dashboard'])
     assert exit_info.value.code == 2
+
+
+def test_older_version_refused_same_version_already_runs(runner):
+    run, backend = runner
+    DIGESTS['0.9.0'] = D2
+    try:
+        older = run.run_request({**REQUEST, 'version': '0.9.0'}, os.getuid())
+    finally:
+        del DIGESTS['0.9.0']
+    assert older['status'] == 'refused' and '0.9.0 is older' in older['reason']
+    assert 'plugin-rollback dashboard' in older['reason'] and 'sudo boxmunge-server plugin install' in older['reason']
+    assert not backend.verified
+    same = run.run_request({**REQUEST, 'id': 'b' * 16, 'version': '1.0.0'}, os.getuid())
+    assert same['status'] == 'refused' and 'already runs release 1.0.0' in same['reason']
+
+
+@pytest.mark.parametrize('installed,requested,older', [
+    ('1.2.0', '1.1.9', True), ('1.2.0', '1.2.0-rc.1', True), ('1.2.0-rc.2', '1.2.0-rc.10', False),
+    ('1.2.0-rc.1', '1.2.0', False), ('1.9.0', '1.10.0', False)])
+def test_semver_order(installed, requested, older):
+    from boxmunge.plugin_registry_update import semver_key
+    assert (semver_key(requested) < semver_key(installed)) is older
+
+
+def test_platform_starter_refused_pointing_to_upgrade(runner):
+    from boxmunge.ui_enable import STARTER_REPOSITORY
+    run, backend = runner
+    entries = run.store.entries()
+    release = entries['dashboard']['release']
+    release['image'] = f'{STARTER_REPOSITORY}@{D1}'
+    release['publisher'] = {**release['publisher'], 'match_prefix': STARTER_REPOSITORY}
+    run.store.write(entries)
+    result = run.run_request(REQUEST, os.getuid())
+    assert result['status'] == 'refused' and 'boxmunge upgrade' in result['reason']
+    assert not backend.verified
+
+
+def test_inspect_marks_pulled_image_when_it_refuses_after_pull(monkeypatch):
+    from boxmunge import plugin_artifact
+    monkeypatch.setattr(plugin_artifact, 'probe_digest', lambda ref: D2)
+    monkeypatch.setattr(plugin_artifact, 'verify_identity', lambda *a: None)
+
+    def docker(*args, **kw):
+        if args[0] == 'image':
+            raise ValueError('reserved labels')
+        return b''
+    monkeypatch.setattr(plugin_artifact, 'docker', docker)
+    with pytest.raises(ValueError) as caught:
+        plugin_artifact.inspect(REPO, '1.1.0', NO_RC)
+    assert caught.value.pulled == f'{REPO}@{D2}'
+
+
+def test_runner_discards_image_pulled_by_failed_inspect(runner):
+    run, backend = runner
+
+    def refuse(repo, version, signer):
+        exc = ValueError('Signed plugin manifest archive is invalid.')
+        exc.pulled = f'{repo}@{D2}'
+        raise exc
+    backend.artifact = refuse
+    result = run.run_request(REQUEST, os.getuid())
+    assert result['status'] == 'refused' and backend.removed == [f'{REPO}@{D2}']
+
+
+def test_incomplete_scan_suggests_retry(runner, monkeypatch):
+    from boxmunge import plugin_redeploy as rd
+    from boxmunge.commands.security_scan_plugins import PluginScanIncomplete
+    run, _ = runner
+
+    def scan(paths, name, image):
+        raise PluginScanIncomplete('Plugin dashboard: incomplete scan: trivy db unavailable')
+    monkeypatch.setattr(rd, 'scan_image', scan)
+    result = run.run_request(REQUEST, os.getuid())
+    assert result['status'] == 'refused' and 'did not complete' in result['reason']
+    assert 'Retry plugin-update' in result['reason'] and 'fixed release' not in result['reason']

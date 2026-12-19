@@ -45,6 +45,10 @@ STARTER_SUBJECT_REGEXP = (r"^https://github\.com/boxmunge/boxmunge/\.github/work
                           r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$")
 
 
+STARTER_REPOSITORY = "ghcr.io/boxmunge/dashboard-starter"
+STARTER_ISSUER = "https://token.actions.githubusercontent.com"
+
+
 def _starter_pin() -> StarterPin | None:
     try:
         version = get_release_semver()
@@ -52,8 +56,8 @@ def _starter_pin() -> StarterPin | None:
         return None
     if version == FALLBACK_VERSION:
         return None
-    return StarterPin("ghcr.io/boxmunge/dashboard-starter", version,
-                      "https://token.actions.githubusercontent.com",
+    return StarterPin(STARTER_REPOSITORY, version,
+                      STARTER_ISSUER,
                       STARTER_SUBJECT_REGEXP, "boxmunge/boxmunge")
 
 
