@@ -59,7 +59,7 @@
     ch.problem.hidden = !bad; ch.body.hidden = bad;
     if (bad) {
       BM.ui.patch(ch.problem.querySelector(".grow"), esc(model.problem));
-      if (model.state === "mismatch" && !ch.logged) { ch.logged = true; console.error("By project: memory figures don't add up", model.mismatch); }
+      if (model.state === "mismatch" && !ch.logged) { ch.logged = true; console.error("By project:", model.problem); }
       ch.sum.textContent = model.problem;
       return;
     }
@@ -263,7 +263,7 @@
     if (key.startsWith("p:")) BM.router.go(key.slice(2));
     else if (key.startsWith("other:")) {
       toggle(ch, key, true);
-      ch.legend.querySelector(`.sh-row[data-key="${key}"]`)?.focus();
+      ch.legend.querySelector(`.sh-row[data-key="${CSS.escape(key)}"]`)?.focus();
     }
   }
   function paintPeriod() {

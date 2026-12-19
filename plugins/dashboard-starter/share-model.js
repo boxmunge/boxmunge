@@ -78,13 +78,6 @@
   }
   const pctText = (p, value) => value > 0 && p === 0 ? "<1%" : `${p}%`;
   const shareText = (value, total) => total > 0 ? pctText(Math.round(value / total * 100), value) : "0%";
-  /** The box's own share: total minus the projects'. Within 2 % below zero is sampling skew (0); beyond is wrong. */
-  function systemRemainder(total, parts) {
-    const r = total - parts;
-    if (r >= 0) return {value: r};
-    if (-r <= 0.02 * total) return {value: 0};
-    return {mismatch: true, total, parts};
-  }
 
   /* ---------- formats ---------- */
   const tenth = v => v < 10 ? v.toFixed(1) : String(Math.round(v));
@@ -172,16 +165,19 @@
     else meta.push({text: "Now"});
     if (used == null || !total) return failed ? problem("mem", failed, meta) : {chart: "mem", state: "loading", meta};
     const measured = users.reduce((a, p) => a + (p.value > 0 ? p.value : 0), 0);
-    const r = systemRemainder(used, measured);
-    if (r.mismatch) return {chart: "mem", state: "mismatch", mismatch: r, meta,
-      problem: "These figures don't add up: the box reported less than its projects. Reload, and report it if this repeats."};
+    // Only a box that reports more in use than it has is wrong. Projects count their active file cache, which the box's
+    // used figure treats as reclaimable, so projects adding up past used is expected: the ring is built on the larger.
+    if (Math.max(used, measured) > total * 1.02) return {chart: "mem", state: "mismatch", meta,
+      problem: "These figures don't add up: the box reported more memory in use than it has. Reload, and report it if this repeats."};
+    const base = Math.max(used, measured), system = Math.max(0, used - measured), free = Math.max(0, total - base);
     const ours = sys.reduce((a, p) => a + (p.value > 0 ? p.value : 0), 0);
     const tipOf = (name, v, pct) => `${BM.fmt.bytes(v)} now, ${pct} of ${BM.fmt.bytes(total)}.`;
-    const m = ring("mem", {users, colors, tipOf, detail, free: Math.max(0, total - used),
-      sys: {value: r.value, parts: sys, rest: Math.max(0, r.value - ours), restLabel: "Linux and the rest",
-        tip: `boxmunge's own services and plugins, plus Linux itself. ${BM.fmt.bytes(Math.min(ours, r.value))} of it is boxmunge and plugins.`}});
+    const m = ring("mem", {users, colors, tipOf, detail, free,
+      sys: {value: system, parts: sys, rest: Math.max(0, system - ours), restLabel: "Linux and the rest",
+        tip: `boxmunge's own services and plugins, plus Linux itself. ${BM.fmt.bytes(Math.min(ours, system))} of it is boxmunge and plugins.`}});
     if (m.unmeasured) meta.push({text: `${m.unmeasured} not measured`, tag: "warn"});
-    const free = Math.max(0, total - used);
+    if (measured > used) m.notes.unshift({icon: "info", text: "Projects include file cache the system can reclaim, so they add up to more than used memory.",
+      tip: `Projects: ${BM.fmt.bytes(measured)}. Used by the box: ${BM.fmt.bytes(used)}. Each project's figure includes its active file cache; the box's used figure does not.`});
     return {chart: "mem", state: "ok", stale: !!asOf, ...m, meta, basis: BASIS.mem,
       rest: {l1: "Used", v: FMT.mem(used), l3: `of ${BM.fmt.bytes(total)}`},
       summary: `${BM.fmt.bytes(used)} of ${BM.fmt.bytes(total)} used.${m.largest ? ` Largest: ${m.largest.name}, ${BM.fmt.bytes(m.largest.value)}.` : ""} ${BM.fmt.bytes(free)} free.`};
@@ -231,6 +227,6 @@
         : {l1: "Busy", v: FMT.cpu(busy), l3: cov.sub},
       summary: `CPU ${cpus ? `${Math.round(pct)}% busy` : `${plain(FMT.cpu(busy))} busy`} on average over ${PERIOD_LONG[window]}.${m.largest ? ` Largest: ${m.largest.name}, ${m.largest.pctText} of use.` : ""}`};
   }
-  BM.shareModel = {R, C, GAP, MIN, geometry, fnv1a, assignColors, group, percents, pctText, systemRemainder, coverage, compact, memory, usage,
+  BM.shareModel = {R, C, GAP, MIN, geometry, fnv1a, assignColors, group, percents, pctText, coverage, compact, memory, usage,
     PERIOD, WINDOWS};
 })();

@@ -46,10 +46,6 @@ same((S.percents([0, 0])), [0, 0]);
 const p = S.percents([1000, 1]);
 assert.equal(S.pctText(p[1], 1), '<1%'); assert.equal(S.pctText(0, 0), '0%');
 
-// System: within 2 % below zero clamps to 0; beyond is a mismatch, never clamped.
-same((S.systemRemainder(100, 60)), {value: 40});
-same((S.systemRemainder(100, 101.5)), {value: 0});
-assert.equal(S.systemRemainder(100, 103).mismatch, true);
 
 // Geometry: 2-unit gaps, a 2-unit minimum slice, no gap for a single slice, arcs tile the circle.
 const geo = S.geometry([50, 50, 0.0001]);
@@ -93,9 +89,19 @@ assert.equal(S.memory({used: 5 * GB, total: 8 * GB, colors, users: [], sys: [{na
 // No projects: System and Free with a note.
 const none = S.memory({used: GB, total: 2 * GB, colors, users: [], sys: []});
 same(none.items.map(i => i.key), ['system', 'free']); same(none.notes.map(n => n.text), ['No projects yet.']);
-// Mismatch beyond 2 % is a problem state; within it, System is omitted at 0.
-assert.equal(S.memory({used: GB, total: 2 * GB, colors, users: [{name: 'blog', value: 1.1 * GB}]}).state, 'mismatch');
-assert.ok(!S.memory({used: GB, total: 2 * GB, colors, users: [{name: 'blog', value: 1.01 * GB}]}).items.some(i => i.key === 'system'));
+// Cache-heavy projects add up past used memory: the ring builds on the larger, System drops out, Free is what is left,
+// and a note says why. Never a problem state.
+const cachey = S.memory({used: 4 * GB, total: 8 * GB, colors, users: [{name: 'blog', value: 3 * GB}, {name: 'shop', value: 2 * GB}]});
+assert.equal(cachey.state, 'ok');
+same(cachey.items.map(i => [i.key, i.value]), [['p:blog', 3 * GB], ['p:shop', 2 * GB], ['free', 3 * GB]]);
+assert.equal(cachey.items.reduce((a, i) => a + i.pct, 0), 100);
+assert.match(cachey.notes[0].text, /file cache the system can reclaim/);
+assert.equal(cachey.rest.v.n, '4.0');
+assert.ok(!S.memory({used: 4 * GB, total: 8 * GB, colors, users: [{name: 'blog', value: 3 * GB}]}).notes.some(n => /file cache/.test(n.text)));
+// Only impossible data is a problem: more in use than the box has, by projects or by the box itself.
+assert.equal(S.memory({used: GB, total: 2 * GB, colors, users: [{name: 'blog', value: 2.1 * GB}]}).state, 'mismatch');
+assert.equal(S.memory({used: 2.1 * GB, total: 2 * GB, colors, users: []}).state, 'mismatch');
+assert.equal(S.memory({used: 2.02 * GB, total: 2 * GB, colors, users: []}).state, 'ok');
 // Loading, failed, stale and paused.
 assert.equal(S.memory({used: null, total: null, colors, users: []}).state, 'loading');
 assert.equal(S.memory({used: null, total: null, colors, users: [], failed: 'Live charts stopped.'}).state, 'off');
