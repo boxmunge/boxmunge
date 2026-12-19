@@ -16,7 +16,7 @@ SESSION_CALLS = frozenset({'project.health', 'walls.list'})
 INLINE_CEREMONIES = SECURITY_READS | WALL_OPERATIONS | SESSION_CALLS | {'appearance.set'}
 
 
-SECURITY_VIEWS = frozenset({'sessions', 'passkeys', 'audit', 'signins'})
+SECURITY_VIEWS = frozenset({'sessions', 'passkeys', 'audit', 'signins', 'shield'})
 
 
 def approval_schema(action):

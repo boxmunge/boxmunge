@@ -397,6 +397,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/app_worker.py` | `_active_plugin_uids` | checked registration and remap descriptors for the capacity UID cache; unchanged versions are not parsed again | `config/plugins.yml`, `config/boxmunge.yml` |
 | `api/appearance.py` | `theme_ids` | bundled, immutable theme id source, bounded and no-follow | `theme_tokens.json` |
 | `api/root_state.py` | `directory`, `read`, `version` | private state location and checked file descriptors; root owner and mode required | `config/ui-state/*` |
+| `traffic_shield/passkey_failures.py` | `_advance` | failed passkey sign-ins counted from one no-follow audit descriptor, tailed by inode and offset; 256 KiB lines, 32 MiB a pass | `logs/audit.jsonl` |
 | `api/security_views.py` | `log_page` | permission-gated bounded pages from one no-follow audit descriptor; tests refuse symlinks/FIFOs and changed cursors | `logs/audit.jsonl` |
 | `api/ui_keys.py` | `key_bytes` | root-owned admission public/private key and session proof secret, with owner/mode checks | `config/ui-*` |
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |

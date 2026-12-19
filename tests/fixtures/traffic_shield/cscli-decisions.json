@@ -1,0 +1,71 @@
+[
+  {
+    "capacity": 5,
+    "created_at": "2026-12-18T19:02:11Z",
+    "decisions": [
+      {
+        "duration": "3h12m4.519355417s",
+        "id": 9113,
+        "origin": "crowdsec",
+        "scenario": "crowdsecurity/ssh-bf",
+        "scope": "Ip",
+        "simulated": false,
+        "type": "ban",
+        "until": "2026-12-18T23:02:11.123456789Z",
+        "uuid": "5a7c2f9e-6b4a-4c1d-9b0e-1f2a3b4c5d6e",
+        "value": "203.0.113.7"
+      }
+    ],
+    "events": null,
+    "events_count": 6,
+    "id": 4401,
+    "labels": null,
+    "leakspeed": "10s",
+    "machine_id": "localhost",
+    "message": "Ip 203.0.113.7 performed 'crowdsecurity/ssh-bf' (6 events over 2.1s) at 2026-12-18 19:02:09 +0000 UTC",
+    "remediation": true,
+    "scenario": "crowdsecurity/ssh-bf",
+    "scenario_hash": "4441dcff07020f6690d998b7101e642359ba405c2abb83565bbbdcee36de280f",
+    "scenario_version": "0.3",
+    "simulated": false,
+    "source": {
+      "as_name": "EXAMPLE-NET",
+      "as_number": "64500",
+      "cn": "NL",
+      "ip": "203.0.113.7",
+      "latitude": 52.37,
+      "longitude": 4.89,
+      "range": "203.0.113.0/24",
+      "scope": "Ip",
+      "value": "203.0.113.7"
+    },
+    "start_at": "2026-12-18T19:02:07Z",
+    "stop_at": "2026-12-18T19:02:09Z"
+  },
+  {
+    "capacity": 0,
+    "created_at": "2026-12-18T18:40:00Z",
+    "decisions": [
+      {
+        "duration": "2h50m1s",
+        "id": 9100,
+        "origin": "cscli",
+        "scenario": "manual 'ban' from 'localhost'",
+        "scope": "Ip",
+        "simulated": false,
+        "type": "ban",
+        "until": "2026-12-18T22:40:00Z",
+        "value": "198.51.100.23"
+      }
+    ],
+    "events": [],
+    "events_count": 1,
+    "id": 4399,
+    "message": "manual 'ban' from 'localhost'",
+    "scenario": "manual 'ban' from 'localhost'",
+    "simulated": false,
+    "source": {"ip": "198.51.100.23", "scope": "Ip", "value": "198.51.100.23"},
+    "start_at": "2026-12-18T18:40:00Z",
+    "stop_at": "2026-12-18T18:40:00Z"
+  }
+]

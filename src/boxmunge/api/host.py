@@ -39,3 +39,12 @@ class LiveHost:
         """The process's shared sampler's buffer (host_metrics.sampler)."""
         from boxmunge.host_metrics.live import live_sampler
         return live_sampler(self._paths).snapshot(after=after, limit=limit)
+
+    def traffic(self) -> dict[str, Any]:
+        """The process's shared watcher's windows (traffic_shield.watcher)."""
+        from boxmunge.traffic_shield.watcher import live_watcher
+        return live_watcher(self._paths).traffic()
+
+    def shield(self, *, detail: bool = False) -> dict[str, Any]:
+        from boxmunge.traffic_shield.watcher import live_watcher
+        return live_watcher(self._paths).shield(detail=detail)

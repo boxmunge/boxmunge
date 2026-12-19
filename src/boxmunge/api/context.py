@@ -2,7 +2,7 @@
 """What a handler receives besides its parameters.
 
 Handlers read state files through ctx.paths. Facts that need Docker or the
-host (health probes, smoke checks, container logs, Caddy's runtime log, live metrics) come through ctx.host, a
+host (health probes, smoke checks, container logs, Caddy's runtime log, live metrics, traffic and shield) come through ctx.host, a
 HostProbe: LiveHost on a real box, FixtureHost in dev mode. ctx.emit is set
 only for actions that run as jobs. ctx.after_release is set only by the job
 worker: a handler passes it a callable to run once the job's locks are
@@ -33,6 +33,12 @@ class HostProbe(Protocol):
 
     def metrics(self, *, after: int | None, limit: int | None) -> dict[str, Any]:
         """Live metrics samples, shaped like metrics.get, from one shared sampler."""
+
+    def traffic(self) -> dict[str, Any]:
+        """Web traffic windows, shaped like traffic.get, from one shared watcher."""
+
+    def shield(self, *, detail: bool = False) -> dict[str, Any]:
+        """The defences' counts (shield.get), or with *detail* the security view's lists."""
 
 
 Emit = Callable[[dict[str, Any]], None]

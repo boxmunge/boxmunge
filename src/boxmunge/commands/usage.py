@@ -553,6 +553,16 @@ Internal: make Caddy and CrowdSec follow the `cdn` block of boxmunge.yml
 proxies, and a CrowdSec allowlist of the CDN's ranges. Run by install.sh, as
 root; run it again after editing the block. Exit 3: the Caddyfile has no
 global options block it can edit.""",
+    "_caddy-metrics-apply": """\
+Usage: boxmunge _caddy-metrics-apply
+
+Internal: turn on Caddy's per-host traffic metrics, served on a unix socket in
+Caddy's /config volume only (never a port), for traffic.get. Run by
+install.sh, as root, after Caddy is recreated. Refused, the Caddyfile left as
+it was, when the running Caddy has no /config mount; any failure to reload
+puts the old Caddyfile back. With no Caddy container yet, or a stopped one,
+the file is written and Caddy loads it when it starts. Exit 3: the Caddyfile
+has no global options block it can edit.""",
     "_caddy-sites-check": """\
 Usage: boxmunge _caddy-sites-check
 

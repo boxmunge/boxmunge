@@ -19,7 +19,10 @@ RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs /opt/boxmunge/config/ui-state
-# 256 MiB server budget + four Docker CLI allowances of 64 MiB each.
+# 256 MiB server budget + four Docker CLI allowances of 64 MiB each. The
+# traffic watcher's share of the server budget: two cscli reads a minute of
+# at most 8 MiB each, held as text and parsed (~40 MiB at the cap), plus
+# 24 h of per-minute traffic counts (~2 MiB at 10 hosts).
 MemoryMax=512M
 # 512 streams + 2 * (128 plugins * 4 requests + 8 host) + 32 headroom,
 # plus four storage refresh threads and four Docker CLI allowances of

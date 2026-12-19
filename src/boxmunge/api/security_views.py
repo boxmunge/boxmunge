@@ -13,6 +13,19 @@ from boxmunge.api.webauthn import VerificationError, decode, encode
 from boxmunge.fs_nofollow import open_regular_nofollow
 
 
+NOT_FOUND = "Choose sessions, passkeys, signins, audit log or shield; only log views take pagination fields."
+
+
+def shield_view(host):
+    """Who is banned and who set off what in the last day (addresses, countries, networks)."""
+    from boxmunge.host_metrics.sampler import SamplerFailed
+    try:
+        return host.shield(detail=True)
+    except SamplerFailed as exc:
+        raise ActionError(ErrorCode.FAILED, "The traffic watcher stopped; it restarts within 30 seconds. "
+                                            "Inspect the operational log if this repeats.") from exc
+
+
 def log_page(path, cursor=None, limit=50, *, signins=False):
     """Bound each scan, pin one log inode and return an opaque byte cursor."""
     fd = open_regular_nofollow(path, os.O_RDONLY)
@@ -95,8 +108,8 @@ def route(app, method, target, body):
             raise ActionError(ErrorCode.INVALID_PARAMS, "Use cursor and limit (1–200) at most once.") from exc
         approval_id = query.pop("approval_id", [None])[0]
         view = parsed.path.removeprefix("/v1/security/")
-        if view not in SECURITY_VIEWS or (query and view in {"sessions", "passkeys"}):
-            raise ActionError(ErrorCode.NOT_FOUND, "Choose sessions, passkeys, signins or audit log; only log views take pagination fields.")
+        if view not in SECURITY_VIEWS or (query and view in {"sessions", "passkeys", "shield"}):
+            raise ActionError(ErrorCode.NOT_FOUND, NOT_FOUND)
         consume(auth, app._principal, "security.summary", {"view": view},
                 {"approval_id": approval_id} if approval_id else None)
         operator = Principal.operator("ssh")
@@ -107,11 +120,13 @@ def route(app, method, target, body):
             result['sessions'].extend(WallSessions.live(auth.paths).listing())
         elif parsed.path == "/v1/security/passkeys" and not query:
             result = {"passkeys": PasskeyStore(auth.paths).listing(operator)}
+        elif parsed.path == "/v1/security/shield" and not query:
+            result = shield_view(app._invoker._host)
         elif parsed.path in {"/v1/security/audit", "/v1/security/signins"}:
             result = log_page(auth.paths.audit_log, query.get("cursor", [None])[0], limit,
                               signins=parsed.path.endswith("/signins"))
         else:
-            raise ActionError(ErrorCode.NOT_FOUND, "Choose sessions, passkeys, signins or audit log; only log views take pagination fields.")
+            raise ActionError(ErrorCode.NOT_FOUND, NOT_FOUND)
     if not own:
         enforce(auth.paths, grant, "security.summary", {})
     if auth.grants.authorize(app._principal, {}) != grant:

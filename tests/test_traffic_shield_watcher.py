@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The traffic watcher: one thread, demand-driven, shield read only while watched."""
+import json
+import threading
+from pathlib import Path
+
+import pytest
+
+from boxmunge.api.actions.traffic import SHIELD, TRAFFIC
+from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.schema import validate
+from boxmunge.api.security_views import shield_view
+from boxmunge.host_metrics.sampler import SamplerFailed
+from boxmunge.traffic_shield import NO_CROWDSEC, NOT_ENABLED, NOT_MAPPED, PENDING, Missing, crowdsec
+from boxmunge.traffic_shield.caddy_metrics import HostCounters, Scrape
+from boxmunge.traffic_shield.watcher import SHIELD_LINGER, LiveSources, Watcher
+from tests.test_manifest import MINIMAL_MANIFEST
+
+FIXTURES = Path(__file__).parent / "fixtures" / "traffic_shield"
+
+
+def test_live_sources_find_the_socket_once_and_again_only_a_minute_after_a_failure(paths, monkeypatch):
+    from boxmunge.traffic_shield import caddy_metrics
+    clock, located, answers, warned = [0.0], [], [], []
+    monkeypatch.setattr(caddy_metrics, "locate", lambda: located.append(1) or Path("/x/metrics.sock"))
+    monkeypatch.setattr(caddy_metrics, "scrape", lambda path: answers.pop(0))
+    live = LiveSources(paths, warn=lambda key, detail: warned.append((key, detail)), clock=lambda: clock[0])
+    good = Scrape(1.0, {})
+    gone = Missing(NOT_ENABLED, "/x/metrics.sock does not exist")
+    answers.extend([good, gone, gone, good])
+    for _ in range(3):                                              # t = 0, 10, 20
+        live.scrape()
+        clock[0] += 10.0
+    assert len(located) == 1                                        # failing, but within the minute
+    assert warned == [("caddy metrics", "/x/metrics.sock does not exist")] * 2
+    clock[0] += 50.0
+    assert live.scrape() is good and len(located) == 2
+
+
+def test_live_sources_map_projects_by_manifest_hosts(paths):
+    (paths.state / "projects.txt").write_text("tiny\nnewapp\n")
+    paths.project_dir("tiny").mkdir(parents=True)
+    paths.project_manifest("tiny").write_text(MINIMAL_MANIFEST.replace(
+        "  - tiny.example.com\n", "  - tiny.example.com\n  - www.tiny.example.com\n"))
+    assert LiveSources(paths, warn=lambda *a: None).projects() == {
+        "tiny": ["tiny.example.com", "www.tiny.example.com"]}     # newapp: no manifest yet
+
+
+class Sources:
+    def __init__(self):
+        self.count = 0
+        self.scrape_result = None
+        self.shield_reads = 0
+        self.mapping = {"shop": ["shop.example.com", "www.shop.example.com"], "blog": ["blog.example.com"]}
+
+    def scrape(self):
+        if self.scrape_result is not None:
+            return self.scrape_result
+        self.count += 7
+        c = self.count
+        return Scrape(1.0, {
+            "shop.example.com": HostCounters(c, [c - 2, 0, 1, 1], 1000 * c, [c] * 11),
+            "www.shop.example.com": HostCounters(1, [1, 0, 0, 0], 10, [1] * 11),
+            "ui.example.com": HostCounters(c, [c, 0, 0, 0], 50, [c] * 11),
+        })
+
+    def projects(self):
+        return self.mapping
+
+    def shield(self, now):
+        self.shield_reads += 1
+        return {"bans": crowdsec.parse_alerts((FIXTURES / "cscli-decisions.json").read_text()),
+                "alerts": crowdsec.parse_alerts((FIXTURES / "cscli-alerts-24h.json").read_text()),
+                "passkeys": {"count": 3, "since": now - 86400}}
+
+
+def watcher(sources, clock):
+    w = Watcher(sources, clock=lambda: clock[0], wall=lambda: 1797600000.0 + clock[0])
+    w._thread = object()   # a running watcher: reads never start a thread here
+    return w
+
+
+def test_traffic_groups_hosts_by_project_and_matches_its_schema():
+    clock, sources = [0.0], Sources()
+    w = watcher(sources, clock)
+    for _ in range(4):
+        w.tick()
+        clock[0] += 10.0
+    data = w.traffic()
+    assert validate(TRAFFIC, data) == []
+    fifteen = data["windows"][0]
+    assert fifteen["window"] == "15m" and fifteen["box"]["covered_s"] == 30
+    shop = next(row for row in fifteen["projects"] if row["project"] == "shop")
+    assert shop["requests"] == 21 and shop["status"] == {"2xx": 21, "3xx": 0, "4xx": 0, "5xx": 0}
+    assert fifteen["box"]["requests"] == 42                         # the UI host counts box-wide only
+    assert set(w._history.window(900, 1797600000.0 + clock[0])[0]) == {"shop.example.com", "_other"}
+    assert next(row for row in fifteen["projects"] if row["project"] == "blog")["requests"] == 0
+    assert len(fifteen["series"]) == 3 and data["unavailable"] == []
+
+
+def test_a_host_outside_every_project_is_warned_about_not_dropped():
+    clock, sources, warned = [0.0], Sources(), []
+    w = Watcher(sources, clock=lambda: clock[0], wall=lambda: 1797600000.0 + clock[0],
+                warn=lambda key, detail: warned.append(key))
+    w._thread = object()
+    for _ in range(3):
+        w.tick()
+        clock[0] += 10.0
+    assert warned == ["traffic host ui.example.com"] * 2        # DailyWarnings keeps it to one a day
+    assert w.traffic()["windows"][0]["box"]["requests"] == 28
+
+
+def test_before_two_scrapes_traffic_is_pending_and_null():
+    clock, sources = [0.0], Sources()
+    w = watcher(sources, clock)
+    data = w.traffic()
+    assert data["unavailable"] == [{"source": "caddy", "reason": PENDING},
+                                   {"source": "projects", "reason": PENDING}]
+    assert data["windows"][0]["box"]["requests"] is None
+    w.tick()
+    assert w.traffic()["windows"][0]["box"]["requests"] is None   # one reading is no interval
+
+
+def test_unreadable_caddy_and_unmapped_projects_say_why():
+    clock, sources = [0.0], Sources()
+    sources.scrape_result = Missing(NOT_ENABLED, "/var/lib/docker/... does not exist")
+    sources.mapping = Missing(NOT_MAPPED, "registry line 3")
+    w = watcher(sources, clock)
+    w.tick()
+    data = w.traffic()
+    assert {"source": "caddy", "reason": NOT_ENABLED} in data["unavailable"]
+    assert {"source": "projects", "reason": NOT_MAPPED} in data["unavailable"]
+    assert "docker" not in json.dumps(data) and data["windows"][0]["projects"] == []
+
+
+def test_shield_is_read_only_while_watched_and_matches_its_schema():
+    clock, sources = [0.0], Sources()
+    w = watcher(sources, clock)
+    w.tick()
+    assert sources.shield_reads == 0                                   # nobody asked yet
+    first = w.shield()
+    assert first["checked_at"] is None and {u["reason"] for u in first["unavailable"]} == {PENDING}
+    w.tick()
+    data = w.shield()
+    assert validate(SHIELD, data) == [] and sources.shield_reads == 1
+    assert data["bans"] == {"active": 2, "new_24h": 3, "alerts_24h": 4, "capped": False}
+    assert data["passkey_failures"]["count_24h"] == 3
+    assert "203.0.113" not in json.dumps(data)
+    clock[0] += 30.0
+    w.tick()
+    assert sources.shield_reads == 1                                   # within the minute: cached
+    clock[0] += 31.0
+    w.tick()
+    assert sources.shield_reads == 2
+    clock[0] += SHIELD_LINGER + 1
+    w.tick()
+    assert sources.shield_reads == 2                                   # unwatched: CrowdSec left alone
+
+
+def test_shield_detail_lists_addresses_for_the_security_view_only():
+    clock, sources = [0.0], Sources()
+    w = watcher(sources, clock)
+    w.shield()
+    w.tick()
+    detail = w.shield(detail=True)
+    assert detail["bans"][0]["value"] == "203.0.113.7" and detail["alerts_24h"][0]["country"] == "NL"
+    assert [u["source"] for u in detail["unavailable"]] == []
+
+
+def test_a_missing_crowdsec_is_a_reason_per_source():
+    clock, sources = [0.0], Sources()
+    sources.shield = lambda now: {"bans": Missing(NO_CROWDSEC), "alerts": Missing(NO_CROWDSEC),
+                                  "passkeys": {"count": 0, "since": now}}
+    w = watcher(sources, clock)
+    w.shield()
+    w.tick()
+    data = w.shield()
+    assert data["bans"] == {"active": None, "new_24h": None, "alerts_24h": None, "capped": False}
+    assert data["passkey_failures"]["count_24h"] == 0
+    assert {(u["source"], u["reason"]) for u in data["unavailable"]} == {
+        ("bans", NO_CROWDSEC), ("alerts", NO_CROWDSEC)}
+
+
+def test_one_thread_for_many_readers_and_a_crash_is_reported_then_restarted():
+    clock = [0.0]
+    started = threading.Event()
+
+    class Broken(Sources):
+        def scrape(self):
+            started.set()
+            raise RuntimeError("bug")
+    failures = []
+    w = Watcher(Broken(), clock=lambda: clock[0], on_failure=failures.append, backoff=30.0)
+    w.traffic()
+    w.traffic()
+    assert w.threads_started == 1
+    assert started.wait(5)
+    for _ in range(100):
+        if failures and w._thread is None:
+            break
+        threading.Event().wait(0.02)
+    assert failures == ["RuntimeError: bug"]
+    with pytest.raises(SamplerFailed):
+        w.traffic()
+    with pytest.raises(ActionError) as failed:
+        shield_view(type("Host", (), {"shield": lambda self, detail: w.shield(detail=detail)})())
+    assert failed.value.code is ErrorCode.FAILED
+    clock[0] += 31.0
+    w.traffic()
+    assert w.threads_started == 2
+    w.stop()
+
+
+def test_a_failing_failure_log_still_leaves_the_watcher_restartable():
+    clock, done = [0.0], threading.Event()
+
+    class Broken(Sources):
+        def scrape(self):
+            raise RuntimeError("bug")
+
+    def log(message):
+        done.set()
+        raise OSError("log disk full")
+    w = Watcher(Broken(), clock=lambda: clock[0], on_failure=log, backoff=30.0)
+    w.traffic()
+    assert done.wait(5)
+    for _ in range(100):
+        if w._thread is None:
+            break
+        threading.Event().wait(0.02)
+    with pytest.raises(SamplerFailed):
+        w.traffic()
+    w.stop()

@@ -35,6 +35,7 @@ def test_default_read_set_excludes_logs_env_config(paths):
     assert DEFAULT_READS == {
         "status.get", "health.get", "jobs.list", "job.get", "project.get",
         "backups.list", "appearance.get", "themes.list", "themes.asset", "metrics.get",
+        "traffic.get", "shield.get",
     }
     assert all(policy.platform_read(op) for op in DEFAULT_READS)
     for op in ("project.logs", "job.events", "oplog.query", "env", "config", "secrets", "files", "platform.info"):

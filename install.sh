@@ -433,6 +433,23 @@ apply_cdn_trust() {
 }
 apply_cdn_trust
 
+# Caddy's per-host traffic metrics (traffic.get), on a unix socket in Caddy's
+# /config volume only (every release mounts it, so a downgrade still starts).
+# After refresh_caddy. Any failure (a Caddy too old for `metrics`, one without
+# /config) keeps the old Caddyfile; never fatal.
+apply_caddy_metrics() {
+    local venv rc=0
+    venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
+        && "${venv}/bin/boxmunge-server" _caddy-metrics-apply || rc=$?
+    case "${rc}" in
+        0) ;;
+        *) note_incomplete "Caddy's traffic metrics were not turned on (see above); the" \
+               "dashboard shows no web traffic until they are. Fix the cause and run:" \
+               "sudo boxmunge-server _caddy-metrics-apply" ;;
+    esac
+}
+apply_caddy_metrics
+
 # Prime the KEV catalog (no-op if cached) so the first deploy is not refused; a failed fetch only warns.
 "$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" _kev-prime \
     || echo "WARNING: _kev-prime failed (see above); the first deploy will say how to get the KEV catalog" >&2
