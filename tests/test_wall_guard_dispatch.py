@@ -184,7 +184,6 @@ def test_active_custom_theme_uses_bounded_read_lane_bytes(monkeypatch, serving):
 
 def test_bad_theme_transport_returns_a_closed_service_error(monkeypatch):
     import http.client
-    from contextlib import nullcontext
     from plugins import dev_server
     h = make_handler('/wall/theme/custom.css')
     h.server.budget = dev_server.Budget()

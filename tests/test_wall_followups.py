@@ -79,12 +79,13 @@ def test_identical_panels_coalesce_and_cache_only_safe_successes(reader):
             assert release.wait(3)
             return original(self, *args)
     reader.__class__ = SlowReader
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = [pool.submit(wall_api.serve, '/api/wall/panel/cpu', '', HEADERS, reader) for _ in range(8)]
+    waiting = dev_server.WALL_BACKLOG + 1  # one leader plus as many followers as the cap admits
+    with ThreadPoolExecutor(max_workers=waiting) as pool:
+        futures = [pool.submit(wall_api.serve, '/api/wall/panel/cpu', '', HEADERS, reader) for _ in range(waiting)]
         assert entered.wait(3)
         release.set()
         results = [decoded(f.result()) for f in futures]
-    assert results == [{'rows': [{'count': 3}], 'omitted_fields': 0, 'notice': ''}] * 8
+    assert results == [{'rows': [{'count': 3}], 'omitted_fields': 0, 'notice': ''}] * waiting
     assert len(reader.calls) == 1
     decoded(wall_api.serve('/api/wall/panel/cpu', '', HEADERS, reader))
     assert len(reader.calls) == 1
