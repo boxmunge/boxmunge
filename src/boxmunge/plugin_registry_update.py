@@ -181,11 +181,15 @@ def scan_refusal(exc, version, unchanged, retry):
     return f'{str(exc).rstrip(". ")}. {unchanged} Run {retry} again once the publisher ships a fixed release.'
 
 
-def discard_unless_pinned(image, release):
-    """Remove a refused pull unless `release` (current or previous) still pins it."""
+def discard_unless_pinned(image, releases):
+    """Remove a refused pull unless any of `releases` (every registration's,
+    current or previous) still pins it: two plugins may share a digest."""
     from boxmunge.plugin_images import _remove
-    release = release or {}
-    if image not in (release.get('image'), (release.get('previous') or {}).get('image')):
+    pinned = set()
+    for release in releases:
+        release = release or {}
+        pinned.update({release.get('image'), (release.get('previous') or {}).get('image')})
+    if image not in pinned:
         _remove('image', image)
 
 

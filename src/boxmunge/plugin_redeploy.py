@@ -369,7 +369,7 @@ class Runner(Swap):
     def _discard_pulled(self, name, image):
         """Remove a refused registry pull unless the registration still pins it."""
         try:
-            registry.discard_unless_pinned(image, self.store.entries().get(name, {}).get('release'))
+            registry.discard_unless_pinned(image, [entry['release'] for entry in self.store.entries().values()])
             return ''
         except Exception as exc:
             return f'; the refused image {image} could not be removed ({exc}); remove it with docker image rm as root'

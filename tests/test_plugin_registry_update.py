@@ -386,9 +386,34 @@ def test_backend_scans_by_local_id_and_discards_only_unpinned(monkeypatch):
                         lambda paths, name, image_id, *, registry: calls.append((image_id, registry)))
     backend.scan_registry_image('dashboard', f'{REPO}@{D2}')
     assert calls == [(LOCAL[f'{REPO}@{D2}'], True)]
-    for pinned in (None, registry_release(digest=D2), {**registry_release(), 'previous': registry_release(digest=D2)}):
-        backend.discard_registry_image(f'{REPO}@{D2}', pinned)
-    assert removed == [f'{REPO}@{D2}']  # only when nothing pins it
+    for releases in ([], [registry_release()], [registry_release(), registry_release(digest=D2)],
+                     [{**registry_release(), 'previous': registry_release(digest=D2)}]):
+        backend.discard_registry_image(f'{REPO}@{D2}', releases)
+    assert removed == [f'{REPO}@{D2}'] * 2  # only when no registration pins it
+
+
+def test_manifest_error_keeps_digest_another_registration_pins(manager):
+    from tests.test_plugin_lifecycle import install
+    install(manager)  # dashboard now pins IMAGE
+    manager.backend.block['role'] = 'invalid'  # fails before the plugin name is known
+    with pytest.raises(ValueError, match='role'):
+        install(manager)
+    assert getattr(manager.backend, 'discarded', []) == []
+
+
+def test_failed_discard_never_replaces_the_install_error(manager, capsys):
+    from tests.test_plugin_lifecycle import IMAGE, install
+
+    def broken(image, releases):
+        raise ValueError('Docker is down')
+    manager.backend.discard_registry_image = broken
+    manager.backend.preflight = lambda host: (_ for _ in ()).throw(ValueError('DNS is not ready'))
+    with pytest.raises(ValueError, match='DNS is not ready'):
+        install(manager)
+    err = capsys.readouterr().err
+    assert f'the refused image {IMAGE} could not be removed (ValueError: Docker is down)' in err
+    last = manager.paths.audit_log.read_text().strip().splitlines()[-1]
+    assert 'plugin.install' in last and 'failed' in last  # the failure is still recorded
 
 
 @pytest.mark.parametrize('refusal', ['host', 'name', 'scan'])

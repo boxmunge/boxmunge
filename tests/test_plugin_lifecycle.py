@@ -44,10 +44,16 @@ class Backend:
         if getattr(self, "scan_refusal", None):
             raise self.scan_refusal
 
-    def discard_registry_image(self, image, release):
-        pinned = release and image in (release.get("image"), (release.get("previous") or {}).get("image"))
-        if not pinned:
-            self.discarded = [*getattr(self, "discarded", []), image]
+    def discard_registry_image(self, image, releases):
+        from boxmunge.plugin_registry_update import discard_unless_pinned
+        from boxmunge import plugin_images
+        removed = []
+        real, plugin_images._remove = plugin_images._remove, lambda kind, name: removed.append(name)
+        try:
+            discard_unless_pinned(image, releases)
+        finally:
+            plugin_images._remove = real
+        self.discarded = [*getattr(self, "discarded", []), *removed]
 
     def image_present(self, image):
         # Heal's record check; deliberately not in `calls`, which lists lifecycle steps.

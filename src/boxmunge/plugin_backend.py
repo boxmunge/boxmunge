@@ -101,10 +101,10 @@ class DockerPluginBackend:
         from boxmunge.plugin_registry_update import local_image
         scan_plugin_image(self.paths, name, local_image(image), registry=True)
 
-    def discard_registry_image(self, image, release):
-        """Remove a refused pull unless `release` (the installed one, if any) pins it."""
+    def discard_registry_image(self, image, releases):
+        """Remove a refused pull unless any registration's release pins it."""
         from boxmunge.plugin_registry_update import discard_unless_pinned
-        discard_unless_pinned(image, release)
+        discard_unless_pinned(image, releases)
 
     def default_host(self, block):
         return default_host(self.paths, block["routes"]["host"])
