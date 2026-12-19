@@ -194,3 +194,32 @@ def test_reused_screen_check_is_dropped_once_the_screen_expires(monkeypatch):
     monkeypatch.setattr(gate_app, '_not_expired', lambda value: False)
     gate.check('wall.check', 'ui.example.com', 's' * 43)
     assert len(calls) == 2
+
+
+def test_three_screens_loading_one_layout_at_once_are_not_refused(tmp_path, monkeypatch):
+    """Three screens poll the same ten-panel layout together: each distinct read is made once,
+    the rest share it, and nobody is refused while the single wall lane works through the queue."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    panels = 10
+    layout = document()
+    layout['panels'] = [{**layout['panels'][0], 'id': f'p{i}', 'at': {'x': 0, 'y': i, 'w': 4, 'h': 1}} for i in range(panels)]
+    fixture = Reader(tmp_path)
+    fixture.save(layout)
+    calls = []
+    def relay(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.05)
+        return 200, {'ok': True, 'data': {'json': '{"count":3}'}}
+    monkeypatch.setattr(dev_server, 'relay_api', relay)
+    shared = make_handler('/api/wall/panel/p0').server
+    shared.api_socket, shared.assets, shared.layout_overrides = 'unused', fixture.assets, fixture.overrides
+    def one(panel):
+        h = make_handler(f'/api/wall/panel/p{panel}')
+        h.server = shared
+        h.connection, _browser = socket.socketpair()
+        return wall_api.serve(h.path, '', HEADERS, WallReader(h))[0]
+    with ThreadPoolExecutor(max_workers=3 * panels) as pool:
+        statuses = list(pool.map(one, [i for i in range(panels) for _ in range(3)]))
+    assert statuses == [200] * (3 * panels)
+    assert len(calls) == panels

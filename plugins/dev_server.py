@@ -52,14 +52,15 @@ HOST_REQUESTS = 4
 READ_LANE = 2
 WALL_LANE = 1
 CONTROL_LANE = HOST_REQUESTS - READ_LANE - WALL_LANE  # 1: approvals and actions are rare, one at a time
-WALL_BACKLOG = 4
+WALL_BACKLOG = 12  # distinct screen reads running or waiting: a normal layout from a few screens queues
+WALL_FOLLOWERS = 24  # identical reads that share one in-flight read
 APP_BACKLOG = 2  # app reads running or waiting; they never count against READ_BACKLOG
 APP_READS = 1  # app admin reads (catalog, data) are slow: at most this many hold read lanes at once
 READ_BACKLOG = 6  # reads running or waiting for the read lane
 MAX_STREAMS = 4  # apid's per-plugin event stream limit (sse.MAX_STREAMS)
 LANE_WAIT = 15.0
 # Browser connections: queued reads and open streams cannot take the last six.
-ACCEPT_SLOTS = READ_BACKLOG + APP_BACKLOG + WALL_BACKLOG + MAX_STREAMS + 6
+ACCEPT_SLOTS = READ_BACKLOG + APP_BACKLOG + WALL_BACKLOG + WALL_FOLLOWERS + MAX_STREAMS + 6
 ACCEPT_WAIT = 2.0
 
 
@@ -83,7 +84,7 @@ class Budget:
         self.app_reads = threading.BoundedSemaphore(APP_READS)
         self.app_backlog = threading.BoundedSemaphore(APP_BACKLOG)
         self.wall_backlog = threading.BoundedSemaphore(WALL_BACKLOG)
-        self.wall_cache, self.theme_cache = Cache(followers=WALL_BACKLOG), Cache(ttl=60, limit=16)
+        self.wall_cache, self.theme_cache = Cache(followers=WALL_FOLLOWERS), Cache(ttl=60, limit=16)
         self.theme_compiled = Cache(ttl=60, limit=16)
         self.streams = threading.BoundedSemaphore(MAX_STREAMS)
 
