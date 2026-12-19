@@ -59,6 +59,10 @@ class LiveHost:
         from boxmunge.host_metrics.live import live_sampler
         return live_sampler(self._paths).snapshot(after=after, limit=limit)
 
+    def keep_metrics(self) -> None:
+        from boxmunge.host_metrics.live import live_sampler
+        live_sampler(self._paths).keep_running()
+
     def traffic(self) -> dict[str, Any]:
         """The process's shared watcher's windows (traffic_shield.watcher)."""
         from boxmunge.traffic_shield.watcher import live_watcher

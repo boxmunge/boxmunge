@@ -831,10 +831,10 @@ leaves it out. The data is box-wide: every registered project's row is included,
 and a project's row needs no consent from that project (as `status.get` rows).
 One sampler per box serves every caller: it reads the kernel's counters every
 2 seconds (`/proc`, `/sys` and each container's cgroup v2 files; never
-`docker stats`) and keeps 15 minutes of samples. It starts at the first read and
-stops 15 minutes after the last one, so a box nobody watches pays nothing. The
-first read after a quiet spell returns no samples; the first arrives within
-`interval_s`.
+`docker stats`) and keeps 15 minutes of samples. On a box it runs for as long
+as the host service does, watched or not, so the first read returns the last 15
+minutes (less only in the first 15 minutes after the service starts). Each tick
+is a few kernel-file reads per container, so running it unwatched costs little.
 
 The result has `interval_s` (2), `window_s` (900), `since` (when this run of the
 sampler started; older history does not exist), `cpus` and `samples`, oldest
@@ -862,7 +862,8 @@ counter goes backwards. A project with nothing running has `containers: 0` and
 `null` values with reason `no running containers`. When Docker cannot say which
 containers belong to which project, `projects` is empty and `unavailable` names
 `projects`. If the sampler itself fails, `metrics.get` answers `failed` for
-30 seconds and then starts a fresh run.
+30 seconds and then starts a fresh run, with an empty history. Each failure in
+a row doubles that wait, up to 10 minutes; a good reading resets it.
 
 Charts: read history once with `metrics.get`, then open
 `GET /v1/events?metrics=1`. That is the fleet stream with one extra `metrics`

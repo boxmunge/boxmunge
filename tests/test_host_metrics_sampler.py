@@ -164,7 +164,8 @@ def test_a_failure_is_refused_for_the_backoff_then_restarts() -> None:
         if len(calls) == 1:
             raise RuntimeError("parser bug")
         return reading(0.0)
-    sampler = Sampler(read, interval=0.01, window=1.0, on_failure=logged.append, backoff=0.3)
+    sampler = Sampler(read, interval=0.01, window=1.0, backoff=0.3,
+                      on_failure=lambda message, retry_in: logged.append((message, retry_in)))
     try:
         sampler.snapshot()
         deadline = time.monotonic() + 2
@@ -174,7 +175,7 @@ def test_a_failure_is_refused_for_the_backoff_then_restarts() -> None:
             with pytest.raises(SamplerFailed, match="parser bug"):
                 sampler.snapshot()
         assert sampler.threads_started == 1
-        assert logged == ["RuntimeError: parser bug"]
+        assert logged == [("RuntimeError: parser bug", None)]   # no self-retry: "stopped"
         time.sleep(0.35)
         sampler.snapshot()
         assert sampler.threads_started == 2
@@ -213,3 +214,90 @@ def test_shared_returns_one_sampler_per_key() -> None:
     key = ("test", object())
     assert shared(key, factory) is shared(key, factory)
     assert len(made) == 1
+
+
+def test_a_kept_sampler_fills_the_buffer_with_no_viewer_and_never_lingers_out() -> None:
+    sampler = Sampler(lambda: reading(0.0), interval=0.01, window=1.0, linger=0.02)
+    try:
+        sampler.keep_running()
+        deadline = time.monotonic() + 2
+        while len(sampler._samples) < 5 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(sampler._samples) >= 5        # filled without any snapshot()
+        time.sleep(0.1)                           # well past the linger
+        assert sampler._thread is not None and sampler.threads_started == 1
+        first = sampler.snapshot()                # the first read already has history
+        assert len(first["samples"]) >= 5 and first["since"] is not None
+    finally:
+        sampler.stop()
+
+
+def test_a_kept_sampler_restarts_itself_after_the_backoff() -> None:
+    logged = []
+    calls = []
+    def read():
+        calls.append(1)
+        if len(calls) == 3:
+            raise RuntimeError("parser bug")
+        return reading(0.0)
+    sampler = Sampler(read, interval=0.01, window=1.0, backoff=0.3,
+                      on_failure=lambda message, retry_in: logged.append((message, retry_in)))
+    try:
+        sampler.keep_running()
+        deadline = time.monotonic() + 2
+        while sampler._failure is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        with pytest.raises(SamplerFailed, match="parser bug"):   # refused in the backoff
+            sampler.snapshot()
+        failed_seq = sampler._seq
+        deadline = time.monotonic() + 3
+        while not (sampler._failure is None and sampler._samples) and time.monotonic() < deadline:
+            time.sleep(0.01)   # no reader needed: the thread restarts itself
+        assert sampler._failure is None and sampler._samples
+        assert all(s["seq"] > failed_seq for s in sampler._samples)   # a fresh run's buffer
+        assert logged == [("RuntimeError: parser bug", 0.3)] and sampler.threads_started == 1
+    finally:
+        sampler.stop()
+
+
+def _wait(condition, timeout=3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def test_the_backoff_doubles_on_failures_in_a_row_and_resets_after_a_good_reading() -> None:
+    outcomes = iter([False, False, True, True, False])   # then good for ever
+    retries = []
+    def read():
+        if not next(outcomes, True):
+            raise RuntimeError("parser bug")
+        return reading(0.0)
+    sampler = Sampler(read, interval=0.01, window=1.0, backoff=0.05, max_backoff=0.08,
+                      on_failure=lambda message, retry_in: retries.append(retry_in))
+    try:
+        sampler.keep_running()
+        _wait(lambda: len(retries) == 3 and sampler._failure is None and len(sampler._samples) >= 2)
+        assert retries == [0.05, 0.08, 0.05]   # doubled (capped), then back to the base
+    finally:
+        sampler.stop()
+
+
+def test_a_broken_failure_reporter_does_not_end_a_kept_sampler(capsys) -> None:
+    calls = []
+    def read():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("parser bug")
+        return reading(0.0)
+    def report(message, retry_in):
+        raise OSError("log full")
+    sampler = Sampler(read, interval=0.01, window=1.0, backoff=0.05, on_failure=report)
+    try:
+        sampler.keep_running()
+        _wait(lambda: len(sampler._samples) >= 2)
+        assert len(sampler._samples) >= 2 and sampler._thread is not None
+        err = capsys.readouterr().err
+        assert "reporting a failure failed (RuntimeError: parser bug)" in err and "log full" in err
+    finally:
+        sampler.stop()
