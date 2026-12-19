@@ -17,13 +17,15 @@ class FakeHost:
         self.passes = {"fast": 0, "slow": 0}
         self.fail_fast = None
 
-    def health_pass(self, tier, *, log):
+    def health_pass(self, tier, *, log, skip_root):
+        assert skip_root is True    # the collector never runs root's checks
         if tier == "fast" and self.fail_fast:
             raise RuntimeError(self.fail_fast)
         self.passes[tier] += 1
         return [{"name": "permissions" if tier == "fast" else "docker", "status": "ok", "detail": tier}]
 
-    def health_assemble(self, checks):
+    def health_assemble(self, checks, *, merge_root):
+        assert merge_root is True   # and always merges root's record
         return [{**c, "root_at": None} for c in sorted(checks, key=lambda c: c["name"])]
 
 
@@ -261,10 +263,10 @@ def test_a_stuck_slow_pass_reads_as_stale_and_does_not_pile_up(state):
     gate = threading.Event()
     original = state.host.health_pass
 
-    def stuck(tier, *, log):
+    def stuck(tier, *, log, skip_root):
         if tier == "slow" and state.host.passes["slow"] >= 1:
             gate.wait(5)
-        return original(tier, log=log)
+        return original(tier, log=log, skip_root=skip_root)
     state.host.health_pass = stuck
     step(state)
     state.clock.now += collector.SLOW_EVERY

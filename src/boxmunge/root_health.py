@@ -214,6 +214,9 @@ def merge_sourced(live: list[HealthCheck], paths: BoxPaths,
             merged.append((from_root(root, record, now), record.written_at))
         else:
             merged.append((check, None))
+    ran = {check.name for check in live}
+    merged += [(from_root(root, record, now), record.written_at)
+               for name, root in record.checks.items() if name in ROOT_CHECKS and name not in ran]
     return merged
 
 

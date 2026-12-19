@@ -28,6 +28,17 @@ if [ "${#2}" -gt 253 ]; then
     echo 'boxmunge-ui: the auth host is longer than 253 characters' >&2
     exit 64
 fi
+# A failed or rolled-back upgrade can leave this wrapper (and its sudo rule)
+# in front of an older release, one without ui enable from the deploy shell.
+# Refuse unless the running release has it: a file test, no code run as root.
+claim=
+for f in /opt/boxmunge/env-active/lib/python3*/site-packages/boxmunge/ui_claim.py; do
+    if [ -f "$f" ]; then claim=1; fi
+done
+if [ -z "$claim" ]; then
+    echo 'boxmunge-ui: the running release (/opt/boxmunge/env-active) predates ui enable from the deploy shell; finish the upgrade to a release that has it, then try again' >&2
+    exit 64
+fi
 cd / || exit 70
 if [ "$#" -eq 3 ]; then
     set -- "$2" --all-projects

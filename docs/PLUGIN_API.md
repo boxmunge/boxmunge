@@ -785,12 +785,16 @@ whatever the number of dashboards, tabs and status screens. It runs only while s
 reads it or a fleet stream is open, and stops two minutes after the last. Jobs and project
 state are reloaded when their files change (checked every one to two seconds) and every 30
 seconds. Health runs in tiers: quick state checks every 5 seconds, Docker, network and
-log checks every 60 seconds and shortly after a job or project change, and root-only results
-come from root's five-minute health record, with its age in their detail. Each answer carries
+log checks every 60 seconds and shortly after a job or project change. The serving daemon
+never runs the root-only checks itself: their results always come from root's five-minute
+health record, with `tier` root, its time as `checked_at` and its age in their detail. While
+that record is missing or stale, those checks are left out and one `root-health-record`
+warning says why. Each answer carries
 `collected_at` (when it was last confirmed against the files it watches) and `stale`: null when current, otherwise the
 reason it may be out of date (a refresh that failed, or none for a while). Old data is never
 presented as current. Permissions apply per caller on every read, exactly as for a live read.
-`health.get` with `fresh: true` runs every check now and updates the shared copy.
+`health.get` with `fresh: true` runs every check now (the root-only ones still come from
+root's record) and updates the shared copy.
 
 `app.data` answers from a short-lived cache per plugin, project, endpoint, arguments and
 cursor: up to 10 seconds old, then served with `stale: "refreshing"` while one background

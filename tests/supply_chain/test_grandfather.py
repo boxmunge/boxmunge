@@ -212,6 +212,22 @@ def test_an_entry_grandfathering_did_not_write_is_never_touched(box, fake_contai
     (warning,) = result.targets["myapp"].warnings
     assert warning.startswith(f"myapp/db runs {D2} (image ID {ID2}), but its ledger approves "
                               f"{D3} (image ID {ID1}) (how=deploy)")
+    assert warning.endswith("left as it is: the next start runs the approved digest")
+
+
+def test_a_disagreeing_plugin_entry_says_the_plugin_keeps_its_release(box, fake_containers,
+                                                                      monkeypatch) -> None:
+    """A plugin's compose.yml pins its release (heal and a reboot keep it),
+    so the next start does not run the ledger's digest."""
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda paths: {"myapp": object()})
+    deployed = Entry("ghcr.io/x/dash@" + D3, "ghcr.io/x/dash",
+                     Approval(D3, "compose", T0), ID1, (Seen(D3, T0, T0),), None, None)
+    update_ledger(box, "myapp", lambda _: Ledger("myapp", {"web": deployed}, {}))
+    _run(fake_containers, "myapp", "web", "ghcr.io/x/dash:1", ID2, f"ghcr.io/x/dash@{D2}")
+    (warning,) = grandfather(box, T1).targets["myapp"].warnings
+    assert "next start runs the approved digest" not in warning
+    assert warning.endswith("left as it is: the plugin keeps running its pinned release, and "
+                            "tonight's container-update brings its approval to that release")
 
 
 def test_platform_stopped_and_oneoff_containers_take_no_lock(box, fake_containers) -> None:

@@ -255,8 +255,23 @@ def _updated(paths: BoxPaths, target: str, service: str, entry: Entry | None,
         else:
             return None
         result.warnings.append(f"{target}/{service} {mismatch} (how={a.how}); left as it is: "
-                               f"the next start runs the approved digest")
+                               f"{_next_start(paths, target)}")
     return None
+
+
+def _next_start(paths: BoxPaths, target: str) -> str:
+    """What a disagreeing entry comes to. A project's overlay pins the
+    approved digest; a plugin's compose.yml pins its release, which heal and
+    a reboot keep, and the nightly brings the plugin's approval to it."""
+    from boxmunge.plugin_store import installed
+    try:
+        plugin = target in installed(paths)
+    except (OSError, ValueError, StateError) as e:
+        return f"root's plugins.yml cannot be read ({e}), so what the next start runs is unknown"
+    if plugin:
+        return ("the plugin keeps running its pinned release, and tonight's container-update "
+                "brings its approval to that release")
+    return "the next start runs the approved digest"
 
 
 def _identify(r: _Running, probe: Probe | None,

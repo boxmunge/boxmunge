@@ -140,8 +140,8 @@ class BoxPaths:
         # Root's record of the checks only root can make, root:deploy 0640,
         # for deploy's health and doctor (root_health).
         self.root_health = self.state / "root-health.json"
-        # Root's record of firewall drop counters, root:deploy 0640, for the
-        # API worker's shield (firewall_drops.record).
+        # Root's record of firewall drop counters, root:root 0600, for the
+        # API worker's shield (firewall_drops.record); deploy cannot read it.
         self.firewall_drops = self.state / "firewall-drops.json"
         self.deploy_state = self.state / "deploy"
         # Decrypted snapshots during a restore: outside every project (no

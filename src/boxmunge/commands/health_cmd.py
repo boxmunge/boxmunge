@@ -448,25 +448,32 @@ def check_tier(name: str) -> str:
     return "fast" if name in FAST_CHECKS else "slow"
 
 
-def run_tier(paths: BoxPaths, tier: str, *, log: Callable[[str], bool]) -> list[HealthCheck]:
+def run_tier(paths: BoxPaths, tier: str, *, log: Callable[[str], bool],
+             skip_root: bool) -> list[HealthCheck]:
     """Run one tier's checks (FAST_CHECKS, or the rest), each under
-    run_guarded; `log(name)` says whether that check's failure is logged."""
+    run_guarded; `log(name)` says whether that check's failure is logged.
+    With `skip_root`, the root-only checks (root_health.ROOT_CHECKS) are not
+    run: their results come from root's record (assemble)."""
     if tier not in TIERS:
         raise ValueError(f"unknown health tier {tier!r}")
+    from boxmunge.root_health import ROOT_CHECKS
     return [run_guarded(name, check, paths, log=log(name))
-            for name, check in _checks(paths) if check_tier(name) == tier]
+            for name, check in _checks(paths)
+            if check_tier(name) == tier and not (skip_root and name in ROOT_CHECKS)]
 
 
-def assemble(paths: BoxPaths, checks: list[HealthCheck]) -> list[tuple[HealthCheck, object]]:
-    """*checks* in report order, as collect_health would show them: run as
-    anyone but root, root's record replaces what it should (root_health).
-    Each comes with root's record time (a datetime) when it is root's, else None."""
+def assemble(paths: BoxPaths, checks: list[HealthCheck], *,
+             merge_root: bool) -> list[tuple[HealthCheck, object]]:
+    """*checks* in report order. With `merge_root`, root's record replaces
+    what it should and supplies the root checks not run (root_health),
+    whatever this process's uid. Each comes with root's record time (a
+    datetime) when it is root's, else None."""
+    sourced: list[tuple[HealthCheck, object]] = [(check, None) for check in checks]
+    if merge_root:
+        from boxmunge.root_health import merge_sourced
+        sourced = merge_sourced(checks, paths)
     order = {name: index for index, (name, _) in enumerate(_checks(paths))}
-    ordered = sorted(checks, key=lambda c: order.get(c.name, len(order)))
-    if os.geteuid() == 0:
-        return [(check, None) for check in ordered]
-    from boxmunge.root_health import merge_sourced
-    return merge_sourced(ordered, paths)
+    return sorted(sourced, key=lambda pair: order.get(pair[0].name, len(order)))
 
 
 def run_health(paths: BoxPaths, *, as_json: bool = False) -> int:
