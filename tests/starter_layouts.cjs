@@ -102,5 +102,14 @@ const record=panels=>({document:{grid:{columns:12,density:'regular'},panels}});
  assert.doesNotMatch(tiles.textContent,/pre_registered|quarantined|untrusted|CVE/);assert.match(tiles.textContent,/Not deployed yet/);assert.match(tiles.textContent,/2 unverified/);assert.match(tiles.textContent,/Offline/);
  for(const file of fs.readdirSync('plugins/dashboard-starter/panels'))assert.doesNotMatch(fs.readFileSync('plugins/dashboard-starter/panels/'+file,'utf8'),/JSON\.stringify\([^)]*null, ?2|"pre"|text-overflow|over SSH|boxmunge (job|backup|doctor)/,file);
  const ops=JSON.parse(fs.readFileSync('plugins/dashboard-starter/layouts/project-ops.json'));assert.equal(ops.panels.some(p=>p.type==='feed'),false,'the live events feed is gone from project operations');
- console.log('Starter layout renderer: 15 behavioral groups passed, panels print no JSON');
+ // The owner dashboard's plain words (strings.js) drop a detail that is all command or sudo; a passing check then
+ // shows no detail, never failure text ("Platform files: Passing" once read "Something went wrong.").
+ BM.fmt={humanise:human=>String(human)};vm.runInContext(fs.readFileSync('plugins/dashboard-starter/strings.js','utf8'),context);
+ const owner=out('health-strip',{checks:[{name:'platform-files',status:'ok',detail:"bin/, env-a, env-b and deploy's sudo rule are root's alone"},
+  {name:'crowdsec-sshd',status:'ok',detail:''},{name:'audit-log',status:'error',detail:'Run sudo boxmunge-server fix.'}]});
+ assert.doesNotMatch(owner.textContent,/Something went wrong|sudo/);
+ const details=owner.all().filter(n=>n.className==='bm-check__detail').map(n=>n.textContent);
+ assert.deepEqual(details,['No detail given.'],'only the failing check says its detail is missing');
+ assert.equal(BM.panelWords.say('Run sudo boxmunge-server fix.'),'');assert.equal(BM.panelWords.reason('Run sudo boxmunge-server fix.'),'It failed.');
+ console.log('Starter layout renderer: 16 behavioral groups passed, panels print no JSON');
 })().catch(error=>{console.error(error);process.exitCode=1;});

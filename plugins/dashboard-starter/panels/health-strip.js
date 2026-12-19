@@ -12,7 +12,8 @@
     const grid = ctx.node("div", undefined, "bm-checks");
     for (const check of checks) {
       const item = ctx.node("button", undefined, "bm-check"); item.type = "button"; item.dataset.status = check.status;
-      const detail = W.say(check.detail || check.message || "");
+      // Only a check that is not fine may say so when its detail has no plain words left.
+      const detail = W.say(check.detail || check.message || "", rank(check.status) < 2 ? "No detail given." : "");
       if (BM.icon) item.append(BM.icon(icons[check.status] || "unknown"));
       item.append(ctx.protectedText("span", W.check(check.name || check.check || ""), "bm-check__name"),
         ctx.protectedText("span", W.state(check.status, "check").label, "bm-check__state"));

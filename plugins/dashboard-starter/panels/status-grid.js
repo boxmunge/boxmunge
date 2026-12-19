@@ -36,7 +36,7 @@
         row(ctx, "Security", project.quarantine ? "Offline: known-exploited flaw" : project.autofixing ? "Fixing a flaw" : "Online"),
         row(ctx, "Images", images(project)));
       const reason = project.quarantine?.explanation || project.error;
-      if (reason) tile.append(ctx.protectedText("p", W.say(reason), "bm-reason"));
+      if (reason) tile.append(ctx.protectedText("p", W.say(reason, "Open the project for details."), "bm-reason"));
       tiles.append(tile);
     }
     if (rows.length) body.append(tiles);

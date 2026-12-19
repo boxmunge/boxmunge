@@ -56,7 +56,9 @@ window.BM = Object.assign(window.BM || {}, (() => {
     },
     check: name => window.BM?.words?.check ? window.BM.words.check(name) : CHECKS[name] || human(name),
     read: name => READ_NAMES[name] || human(name),
-    say: text => window.BM?.words?.say ? window.BM.words.say(text) : String(text ?? ""),
+    /** Server text in plain words. Text that is all command, path or code becomes `fallback` (empty by default):
+        a passing check's detail must never turn into failure words. Callers showing a fault pass their own. */
+    say: (text, fallback = "") => window.BM?.words?.say ? window.BM.words.say(text, fallback) : String(text ?? "") || fallback,
     job(job) {
       if (window.BM?.words?.jobTitle) return window.BM.words.jobTitle(job);
       const verb = String(job.action || "job").split(".").pop();
@@ -65,7 +67,7 @@ window.BM = Object.assign(window.BM || {}, (() => {
     reason(error) {
       if (!error) return "";
       const text = typeof error === "string" ? error : error.message || (error.code ? human(error.code) : "It failed.");
-      return panelWords.say(text);
+      return panelWords.say(text, "It failed.");
     },
     /** One short phrase for any value: nested values become counts or a few key: value pairs. */
     summary(value, nested = false) {
