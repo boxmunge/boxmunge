@@ -6,7 +6,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.plugin_access import BoxConsent, Need, resolve
 from boxmunge.plugin_consent_schema import parse_project_consent
 from boxmunge.plugin_policy import AccessUnavailable, BoxPolicy, UI_ROLE_OPERATIONS
-from boxmunge.plugin_root_flags import RootFlags
+from boxmunge.plugin_root_flags import FILE_NAME as ROOT_FLAGS_FILE, RootFlags
 
 # Every catalogue addition needs an explicit classification before plugins use it.
 OPERATION_NEEDS = MappingProxyType({
@@ -49,10 +49,16 @@ REFUSED_OPERATIONS = frozenset({
 
 
 def configuration(paths, *, owner=None):
-    """Every installed plugin route must refuse unavailable access files."""
+    """Every installed plugin route must refuse unavailable access files.
+    Reused while the files are unchanged (file_token): any edit reloads."""
+    from boxmunge.api.file_token import ACCESS
+    config = paths.root / 'config'
+    inputs = [paths.root, config, config / 'plugin-policy.yml', config / 'plugin-access.yml',
+              config / ROOT_FLAGS_FILE]
     try:
-        return (BoxPolicy.load(paths, owner=owner), BoxConsent.load(paths, owner=owner),
-                RootFlags.load(paths, owner=owner))
+        return ACCESS.get(('configuration', str(paths.root), owner), inputs, lambda: (
+            BoxPolicy.load(paths, owner=owner), BoxConsent.load(paths, owner=owner),
+            RootFlags.load(paths, owner=owner)))
     except AccessUnavailable as exc:
         raise ActionError(ErrorCode.FORBIDDEN, f'{exc}. Plugins have no access; inspect plugin access health.') from exc
 
