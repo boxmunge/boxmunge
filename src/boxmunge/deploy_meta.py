@@ -59,21 +59,26 @@ def automatic(unit: str) -> AbstractContextManager[None]:
     return attributed(f"timer:{unit}")
 
 
-def build(paths: BoxPaths, project: str, ref: str, component: str, rc: int,
-          started: float) -> dict[str, Any]:
-    """The meta of a switch to `ref` that ended with exit code `rc`, begun at
-    the monotonic time `started`."""
-    change = commit = None
+def commit_info(paths: BoxPaths, project: str, ref: str, component: str) -> tuple[str | None, str | None]:
+    """(commit, subject) of a git project's release `ref`; (None, None) for a
+    bundle. Read before the switch, so recording it afterwards runs no git. A
+    subject that cannot be read is logged and left out: it is a convenience."""
     repo = paths.project_dir(project) / "repo"
-    if is_full_sha(ref) and repo.is_dir():
-        commit = ref
-        try:
-            change = commit_subject(repo, ref)
-        except GitRefError as e:   # the subject is a convenience; the deploy stands
-            log_warning(component, f"No commit subject recorded for {ref}: {e}", paths,
-                        project=project)
+    if not (is_full_sha(ref) and repo.is_dir()):
+        return None, None
+    try:
+        return ref, commit_subject(repo, ref)
+    except (GitRefError, OSError) as e:
+        log_warning(component, f"No commit subject recorded for {ref}: {e}", paths, project=project)
+        return ref, None
+
+
+def build(component: str, rc: int, started: float | None, info: tuple[str | None, str | None] = (None, None)) -> dict[str, Any]:
+    """The meta of a switch that ended with exit code `rc`, begun at the
+    monotonic time `started` (None: not timed), for the `info` of commit_info."""
+    commit, change = info
     return {"by": _BY.get(), "via": component, "outcome": "deployed" if rc == 0 else "failed",
-            "duration_s": max(0, round(time.monotonic() - started)),
+            "duration_s": None if started is None else max(0, round(time.monotonic() - started)),
             "change": change, "commit": commit}
 
 

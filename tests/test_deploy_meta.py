@@ -21,39 +21,67 @@ def _record(paths, ref, meta=None):
     record_deploy_state(paths, "shop", ref, None, digests=NO_DIGESTS, component="deploy", meta=meta)
 
 
-def test_build_names_who_asked_and_how_it_went(paths: BoxPaths) -> None:
+def test_build_names_who_asked_and_how_it_went() -> None:
     with deploy_meta.attributed("agent:mcp(claude)"):
-        meta = deploy_meta.build(paths, "shop", "shop-2026-12-18T220237", "deploy", 0, time.monotonic() - 12)
+        meta = deploy_meta.build("deploy", 0, time.monotonic() - 12)
     assert meta == {"by": "agent:mcp(claude)", "via": "deploy", "outcome": "deployed",
                     "duration_s": 12, "change": None, "commit": None}
 
 
-def test_unattributed_and_failed(paths: BoxPaths) -> None:
-    meta = deploy_meta.build(paths, "shop", "r1", "rollback", 1, time.monotonic())
+def test_unattributed_failed_and_untimed() -> None:
+    meta = deploy_meta.build("rollback", 1, None)
     assert meta["by"] is None and meta["via"] == "rollback" and meta["outcome"] == "failed"
+    assert meta["duration_s"] is None
 
 
-def test_attribution_ends_with_the_block(paths: BoxPaths) -> None:
+def test_attribution_ends_with_the_block() -> None:
     with deploy_meta.attributed("operator:ssh"):
         pass
-    assert deploy_meta.build(paths, "shop", "r1", "deploy", 0, time.monotonic())["by"] is None
+    assert deploy_meta.build("deploy", 0, time.monotonic())["by"] is None
+
+
+def test_bundle_release_has_no_commit(paths: BoxPaths) -> None:
+    assert deploy_meta.commit_info(paths, "shop", "shop-2026-12-18T220237", "deploy") == (None, None)
 
 
 def test_git_release_records_commit_and_subject(paths: BoxPaths) -> None:
     (paths.project_dir("shop") / "repo").mkdir(parents=True)
-    with patch("boxmunge.deploy_meta.commit_subject", return_value="Fix VAT") as subject:
-        meta = deploy_meta.build(paths, "shop", SHA, "deploy", 0, time.monotonic())
-    subject.assert_called_once()
-    assert meta["commit"] == SHA and meta["change"] == "Fix VAT"
+    with patch("boxmunge.deploy_meta.commit_subject", return_value="Fix VAT"):
+        info = deploy_meta.commit_info(paths, "shop", SHA, "deploy")
+    assert info == (SHA, "Fix VAT")
+    assert deploy_meta.build("deploy", 0, None, info)["change"] == "Fix VAT"
 
 
-def test_unreadable_subject_keeps_the_commit_and_warns(paths: BoxPaths) -> None:
+@pytest.mark.parametrize("error", [GitRefError("boom"), OSError("spawn failed")])
+def test_unreadable_subject_keeps_the_commit_and_warns(paths: BoxPaths, error) -> None:
     (paths.project_dir("shop") / "repo").mkdir(parents=True)
-    with patch("boxmunge.deploy_meta.commit_subject", side_effect=GitRefError("boom")), \
+    with patch("boxmunge.deploy_meta.commit_subject", side_effect=error), \
             patch("boxmunge.deploy_meta.log_warning") as warn:
-        meta = deploy_meta.build(paths, "shop", SHA, "deploy", 0, time.monotonic())
-    assert meta["commit"] == SHA and meta["change"] is None
+        assert deploy_meta.commit_info(paths, "shop", SHA, "deploy") == (SHA, None)
     warn.assert_called_once()
+
+
+def test_a_failing_subject_read_still_records_the_switch(paths: BoxPaths) -> None:
+    """The subject is read before the switch, so the recording in replace_release's finally runs no git."""
+    from boxmunge.commands import deploy
+    (paths.project_dir("shop") / "repo").mkdir(parents=True)
+    state_path = paths.project_deploy_state("shop")
+    with patch("boxmunge.deploy_meta.commit_subject", side_effect=OSError("spawn failed")), \
+            patch.object(deploy, "_start", return_value=True), patch.object(deploy, "_verify", return_value=0), \
+            patch.object(deploy, "update_consent_snapshot"), patch.object(deploy, "print_project_name_reuse_notices"), \
+            patch.object(deploy, "warn_unstable_admin"), patch("boxmunge.webhooks.webhook_safe"):
+        rc = deploy.replace_release("shop", paths, {}, SHA, None, digests=NO_DIGESTS)
+    assert rc == 0
+    state = read_state(state_path)
+    assert state["current_ref"] == SHA and state["meta"]["commit"] == SHA and state["meta"]["change"] is None
+
+
+def test_the_same_release_again_keeps_who_began_it(paths: BoxPaths) -> None:
+    began = {"by": "agent:mcp(claude)", "via": "promote", "outcome": "failed", "duration_s": 3, "change": None, "commit": None}
+    _record(paths, "r1", began)
+    _record(paths, "r1", {**began, "by": "operator:ssh", "via": "deploy", "outcome": "deployed"})
+    meta = read_state(paths.project_deploy_state("shop"))["meta"]
+    assert meta["by"] == "agent:mcp(claude)" and meta["via"] == "promote" and meta["outcome"] == "deployed"
 
 
 def test_meta_moves_into_history_with_its_release(paths: BoxPaths) -> None:

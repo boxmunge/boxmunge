@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Live canvas charts. One animation loop draws every mounted chart; series are the store's
    metrics arrays (fixed length, newest last, null where the box could not measure).
-   A new 2 s sample slides in quickly (SLIDE_MS) and the line then rests and share a hover cursor per group. */
+   A new 2 s sample slides in quickly (SLIDE_MS) and the line then rests; charts in a group share a hover cursor. */
 "use strict";
 (() => {
   const metrics = BM.store.metrics;

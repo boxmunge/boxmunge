@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from boxmunge.consent_snapshot_client import update as update_consent_snapshot
-from boxmunge.deploy_meta import owner
+from boxmunge.deploy_meta import build as release_meta, owner
 from boxmunge.commands.deploy_steps import record_deploy_state
 from boxmunge.commands.deploy_window import (
     WINDOW_ERRORS, candidate_tree_writes, installed_writes, refuse_before_install, refusal,
@@ -595,7 +595,7 @@ def _report_not_started(project_name: str, paths: BoxPaths, target: RollbackTarg
     left_down = is_paused(project_name, paths) or is_monitor_stopped(project_name, paths)
     if restored and not left_down:
         record_deploy_state(paths, project_name, target.ref, None, digests=digests,
-                            component="rollback")
+                            component="rollback", meta=release_meta("rollback", 1, None))
         update_consent_snapshot(paths, "publish", project_name)
         print(f"ERROR: {target.ref} runs on the restored data ({target.snapshot}): the "
               f"restore started it. Its start for the switch was refused, so it was not "
