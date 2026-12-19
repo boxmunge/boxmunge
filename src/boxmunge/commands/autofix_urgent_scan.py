@@ -215,9 +215,11 @@ def queue_urgent(paths: BoxPaths, project: str, *, downtime: bool, now: datetime
     """Mark the project autofixing and queue ``keys`` (the findings, by
     image), detected ``now``, with those of the ``existing`` entry and its
     detection time when there is one. Raises StateError."""
-    if project in plugin_store.installed(paths):
-        log_warning(_COMPONENT, f"Plugin {project}: urgent autofix skipped; ship fixes with plugin-deploy", paths,
-                    project=project)
+    plugin = plugin_store.installed(paths).get(project)
+    if plugin is not None:
+        from boxmunge.plugin_registry_update import ship_fixes
+        log_warning(_COMPONENT, f"Plugin {project}: urgent autofix skipped; {ship_fixes(project, plugin.release)}",
+                    paths, project=project)
         return
     merged = sorted({*keys, *(existing.findings if existing else ())},
                     key=lambda k: (k.cve_id, k.package, k.image_ref))

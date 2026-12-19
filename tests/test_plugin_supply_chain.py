@@ -126,6 +126,8 @@ def test_scan_and_alert_keeps_consent_and_names_plugin_in_health(paths, source_p
     assert any(f.disposition == Disposition.STILL_RUNNING_AT_RISK for d in scan.decisions for f in d.findings)
     assert source_plugin.path.read_bytes() == before
     assert alerts and 'dashboard' in alerts[0].title and 'not quarantined' in alerts[0].body
+    assert 'plugin-deploy dashboard' in alerts[0].body
+    assert 'sudo boxmunge-server plugin remove dashboard' in alerts[0].body
     monkeypatch.setattr(plugin_scan, 'installed', lambda _: source_plugin.read())
     health = plugin_scan.check_plugin_scan(paths)
     assert health.status == 'warn' and 'dashboard' in health.detail and CVE in health.detail

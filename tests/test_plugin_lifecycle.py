@@ -38,11 +38,22 @@ class Backend:
     def default_host(self, _):
         return "ui.example.com"
 
-    def scan_registry_image(self, name, image, release):
+    def scan_registry_image(self, name, image):
         # The pre-start scan; not in `calls`, which lists lifecycle steps.
         self.scanned = [*getattr(self, "scanned", []), image]
         if getattr(self, "scan_refusal", None):
             raise self.scan_refusal
+
+    def discard_registry_image(self, image, releases):
+        from boxmunge.plugin_registry_update import discard_unless_pinned
+        from boxmunge import plugin_images
+        removed = []
+        real, plugin_images._remove = plugin_images._remove, lambda kind, name: removed.append(name)
+        try:
+            discard_unless_pinned(image, releases)
+        finally:
+            plugin_images._remove = real
+        self.discarded = [*getattr(self, "discarded", []), *removed]
 
     def image_present(self, image):
         # Heal's record check; deliberately not in `calls`, which lists lifecycle steps.

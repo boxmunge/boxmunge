@@ -78,7 +78,7 @@ class PluginManager:
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
             entries, name, published, set_up = {}, None, False, False
-            built = None
+            built, pulled = None, None
             try:
                 if not source_kind:
                     self.store.initialize()
@@ -116,6 +116,7 @@ class PluginManager:
                     version = built.version
                 else:
                     artifact = self.backend.artifact(source, version, signer)
+                    pulled = artifact["image"]
                 block = release_manifest(artifact["manifest"])
                 if block["ignored_grant"]:
                     print("plugin.grant is ignored for access; access comes from box policy and project consent.")
@@ -188,6 +189,9 @@ class PluginManager:
             except BaseException as exc:
                 if built is not None and built.resources is not None and not published:
                     built.resources.cleanup()
+                pulled = pulled or getattr(exc, "pulled", None)
+                if pulled is not None and not published:
+                    self._discard(pulled, entries)
                 if published:
                     entries[name]["phase"] = "failed"
                     self.store.write(entries)
@@ -208,11 +212,20 @@ class PluginManager:
         """The pre-start scan gate plugin-update uses, before anything changes."""
         from boxmunge.plugin_registry_update import scan_refusal
         try:
-            self.backend.scan_registry_image(name, image, (previous or {}).get("release"))
+            self.backend.scan_registry_image(name, image)
         except Exception as exc:
             unchanged = (f"Nothing was changed: {name} keeps running its installed release." if previous
                          else "Nothing was installed.")
             raise ValueError(scan_refusal(exc, version, unchanged, "the same plugin install")) from exc
+
+    def _discard(self, image, entries):
+        """Refused before registration: drop the pull unless a registration pins
+        it. A failed removal is reported and never replaces the install's error."""
+        try:
+            self.backend.discard_registry_image(image, [entry["release"] for entry in entries.values()])
+        except Exception as exc:  # reported here; the install's own error is raised by the caller
+            print(f"WARNING: the refused image {image} could not be removed ({type(exc).__name__}: {exc}); "
+                  f"remove it with sudo docker image rm {image} once nothing uses it.", file=sys.stderr)
 
     def _end_sessions(self, host, *, reason='plugin removed'):
         """Sign out every browser session on a plugin host being removed."""

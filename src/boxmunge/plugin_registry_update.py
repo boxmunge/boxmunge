@@ -49,6 +49,13 @@ def is_starter(release):
             or (publisher.get('issuer'), publisher.get('subject_regexp')) == (STARTER_ISSUER, STARTER_SUBJECT_REGEXP))
 
 
+def ship_fixes(name, release):
+    """How fixes reach this plugin: a registry release update, or a source redeploy."""
+    if is_registry(release or {}):
+        return f'update it with plugin-update {name} --version X.Y.Z once the publisher ships a fix'
+    return f'ship fixes with plugin-deploy {name}'
+
+
 def is_registry(release):
     return release.get('kind', 'registry') == 'registry'
 
@@ -118,7 +125,11 @@ def prepare(entry, name, version, artifact):
                       f'boxmunge updates it automatically after each boxmunge upgrade; upgrade the platform '
                       f'to move it to a newer version. Nothing was changed.')
     installed = release['version']
-    if VERSION_RE.fullmatch(installed) and semver_key(version) < semver_key(installed):
+    if not isinstance(installed, str) or not VERSION_RE.fullmatch(installed):
+        raise Refusal(f'Plugin {name} records version {installed!r}, which is not a release version, so an update '
+                      f'cannot be ordered against it. Nothing was changed. Root reinstalls it after review: '
+                      f'{install_command(entry, name, version)}')
+    if semver_key(version) < semver_key(installed):
         raise Refusal(f'Plugin {name} runs {installed}; {version} is older, and plugin-update only moves forward. '
                       f'Use plugin-rollback {name} to return to the previous image, or root installs an older '
                       f'release with sudo: {install_command(entry, name, version)}. Nothing was changed.')
@@ -170,11 +181,15 @@ def scan_refusal(exc, version, unchanged, retry):
     return f'{str(exc).rstrip(". ")}. {unchanged} Run {retry} again once the publisher ships a fixed release.'
 
 
-def discard_unless_pinned(image, release):
-    """Remove a refused pull unless `release` (current or previous) still pins it."""
+def discard_unless_pinned(image, releases):
+    """Remove a refused pull unless any of `releases` (every registration's,
+    current or previous) still pins it: two plugins may share a digest."""
     from boxmunge.plugin_images import _remove
-    release = release or {}
-    if image not in (release.get('image'), (release.get('previous') or {}).get('image')):
+    pinned = set()
+    for release in releases:
+        release = release or {}
+        pinned.update({release.get('image'), (release.get('previous') or {}).get('image')})
+    if image not in pinned:
         _remove('image', image)
 
 
