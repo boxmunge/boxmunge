@@ -10,6 +10,11 @@ from boxmunge.supply_chain.refs import parse_image_ref
 # networks), unlike the shared boxmunge-proxy network.
 GATE_NETWORK = "boxmunge-gate-ingress"
 
+# The one Compose service of every plugin project: generate() writes no
+# other, whatever the publisher's manifest says, and the project manifest
+# plugin_backend publishes names only it.
+PLUGIN_SERVICE = "ui"
+
 
 def ingress_network(name: str) -> str:
     """The internal network Caddy shares with plugin `name`'s UI alone."""
@@ -33,7 +38,7 @@ def generate(name: str, image: str, uid: int, host_uid: int, *, host=None, data_
         validate_host(host)
         environment["BOXMUNGE_UI_HOST"] = host
     network = ingress_network(name)
-    return {"services": {"ui": {
+    return {"services": {PLUGIN_SERVICE: {
         "image": image, "pull_policy": "never", "container_name": f"boxmunge-plugin-{name}",
         "user": f"{uid}:{uid}", "read_only": True, "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges:true"], "pids_limit": 64,
