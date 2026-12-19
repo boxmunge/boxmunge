@@ -43,9 +43,12 @@ def plan(name, params):
 
 def consume(auth, principal, name, params, approval):
     if not isinstance(approval, dict) or set(approval) != {'approval_id'}:
-        raise ActionError(ErrorCode.APPROVAL_REQUIRED,
-                          ('Status screen changes need' if name in WALL_OPERATIONS else name+' needs') +
-                          ' a fresh passkey for every use. Confirm it in the UI.')
+        if name in SECURITY_READS:
+            why = name + ' is unlocked by your passkey sign-in, or by one passkey approval.'
+        else:
+            why = (('Status screen changes need' if name in WALL_OPERATIONS else name+' needs') +
+                   ' a passkey each time.')
+        raise ActionError(ErrorCode.APPROVAL_REQUIRED, why + ' Confirm it in the UI.')
     try:
         record = auth.ceremonies.approved(approval['approval_id'], principal, name, params)
         with root_state.lock(auth.ceremonies.lock):
