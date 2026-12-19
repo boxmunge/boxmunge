@@ -80,6 +80,38 @@
       attackText: bans.alerts_24h == null ? "–" : `${bans.capped ? "2000+" : bans.alerts_24h}`,
     };
   }
+  const FIREWALL_NAMES = {ufw: "UFW", crowdsec: "CrowdSec"};
+  const FIREWALL_REASONS = {
+    "UFW not active": "UFW is not active.",
+    "CrowdSec firewall tables not loaded": "CrowdSec's firewall rules are not loaded.",
+    "no previous reading": "Waiting for a second reading to count from.",
+    "first reading pending": "First reading in a few seconds.",
+    "firewall counters not recorded yet": "Not counted yet; the first reading comes within minutes.",
+    "firewall record stale": "The counts have not been refreshed for a while.",
+    "firewall record not trusted": "The counts could not be trusted.",
+    "firewall record dated in the future": "The box clock looks wrong, so the counts were set aside.",
+    "source unreadable": "The firewall could not be read.",
+    "source output too large": "The firewall's rules were too large to read.",
+    "unexpected source format": "The firewall's answer was not understood.",
+  };
+  /** Firewall drops from a shield.get document's `firewall`: one line, detail in the tooltip (null: no such section). */
+  function firewall(doc) {
+    const fw = doc?.firewall;
+    if (!fw) return null;
+    const un = new Map((fw.unavailable || []).map(u => [u.source, u.reason]));
+    const live = ["ufw", "crowdsec"].filter(k => !un.has(k) && fw[k]?.packets_24h != null);
+    const why = ["ufw", "crowdsec"].filter(k => un.has(k)).map(k => `${FIREWALL_NAMES[k]}: ${FIREWALL_REASONS[un.get(k)] || "Could not be read."}`);
+    if (!live.length) return {state: "off", text: "Firewall drops: \u2013", tip: why.join(" ") || "Not counted yet."};
+    const day = live.reduce((n, k) => n + fw[k].packets_24h, 0);
+    const rated = live.filter(k => fw[k].per_min != null);
+    const perMin = rated.reduce((n, k) => n + fw[k].per_min, 0);
+    const mins = Math.round(Math.max(0, ...rated.map(k => fw[k].interval_s || 0)) / 60);
+    const recent = !rated.length ? "" : mins === 5 ? ` \u00b7 ${tenth(perMin)}/min now` : ` \u00b7 ${tenth(perMin)}/min in the last ${mins} min`;
+    const per = live.map(k => `${FIREWALL_NAMES[k]} ${BM.fmt.num(fw[k].packets_24h)} in 24 h.`).join(" ");
+    const part = live.some(k => fw[k].covered_s < 86400 - 600) ? " Counting began less than a day ago." : "";
+    const tipText = `${per}${part} UFW counts drops by its rules, including its default deny. CrowdSec counts packets from banned addresses. A policy drop outside UFW's chains is not counted.${why.length ? " " + why.join(" ") : ""}`;
+    return {state: "ok", text: `Firewall drops: ${compact(day)} in 24 h${recent}`, tip: tipText, day, perMin};
+  }
   /** One Activity row's words from a job. */
   function jobLine(job) {
     let sub = "", subTip = "";
@@ -302,7 +334,9 @@
       sh = `<div class="kinds">${s.kinds.length ? s.kinds.map(k => `<div class="kind"><span class="kl">${esc(k.label)}</span><i class="kb" data-w="${Math.round(k.alerts / max * 100)}"></i><span class="kn">${esc(BM.fmt.num(k.alerts))}</span></div>`).join("") : `<div class="tline">${ic("check", "sm")}<span>No attacks in the last day.</span></div>`}</div>`;
     }
     const shMeta = s.state === "ok" ? `<span class="meta"${tip(`${s.attackText} attacks detected in the last day${s.capped ? " (counted from the newest 2000)" : ""}.${s.passkeyFails ? ` ${s.passkeyFails} failed passkey sign-ins.` : ""}`)}>${esc(s.banText)} now</span>` : "";
-    BM.ui.patch(S.traffic, `<div class="tweb">${web}</div><div class="subh">${ic("shield", "sm")}Shield${shMeta}</div><div class="tshield">${sh}</div>`);
+    const fw = s.state === "ok" ? firewall(net.shield) : null;
+    const fwLine = fw ? `<div class="tline"${tip(fw.tip)}>${ic("shield", "sm")}<span>${esc(fw.text)}</span></div>` : "";
+    BM.ui.patch(S.traffic, `<div class="tweb">${web}</div><div class="subh">${ic("shield", "sm")}Shield${shMeta}</div><div class="tshield">${sh}${fwLine}</div>`);
     for (const b of S.traffic.querySelectorAll(".kb[data-w]")) b.style.setProperty("--w", b.dataset.w + "%");   // CSP: no inline style attributes
   }
 
@@ -339,5 +373,5 @@
   }
   function hide() { visible = false; clearInterval(refreshTimer); clearTimeout(pendingTimer); }
 
-  BM.home = {init, show, hide, verdict, checks, traffic, shield, jobLine, usage, rateUnit};
+  BM.home = {init, show, hide, verdict, checks, traffic, shield, firewall, jobLine, usage, rateUnit};
 })();
