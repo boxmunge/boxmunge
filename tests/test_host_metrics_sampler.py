@@ -213,3 +213,46 @@ def test_shared_returns_one_sampler_per_key() -> None:
     key = ("test", object())
     assert shared(key, factory) is shared(key, factory)
     assert len(made) == 1
+
+
+def test_a_kept_sampler_fills_the_buffer_with_no_viewer_and_never_lingers_out() -> None:
+    sampler = Sampler(lambda: reading(0.0), interval=0.01, window=1.0, linger=0.02)
+    try:
+        sampler.keep_running()
+        deadline = time.monotonic() + 2
+        while len(sampler._samples) < 5 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(sampler._samples) >= 5        # filled without any snapshot()
+        time.sleep(0.1)                           # well past the linger
+        assert sampler._thread is not None and sampler.threads_started == 1
+        first = sampler.snapshot()                # the first read already has history
+        assert len(first["samples"]) >= 5 and first["since"] is not None
+    finally:
+        sampler.stop()
+
+
+def test_a_kept_sampler_restarts_itself_after_the_backoff() -> None:
+    logged = []
+    calls = []
+    def read():
+        calls.append(1)
+        if len(calls) == 3:
+            raise RuntimeError("parser bug")
+        return reading(0.0)
+    sampler = Sampler(read, interval=0.01, window=1.0, on_failure=logged.append, backoff=0.3)
+    try:
+        sampler.keep_running()
+        deadline = time.monotonic() + 2
+        while sampler._failure is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        with pytest.raises(SamplerFailed, match="parser bug"):   # refused in the backoff
+            sampler.snapshot()
+        failed_seq = sampler._seq
+        deadline = time.monotonic() + 3
+        while not (sampler._failure is None and sampler._samples) and time.monotonic() < deadline:
+            time.sleep(0.01)   # no reader needed: the thread restarts itself
+        assert sampler._failure is None and sampler._samples
+        assert all(s["seq"] > failed_seq for s in sampler._samples)   # a fresh run's buffer
+        assert logged == ["RuntimeError: parser bug"] and sampler.threads_started == 1
+    finally:
+        sampler.stop()

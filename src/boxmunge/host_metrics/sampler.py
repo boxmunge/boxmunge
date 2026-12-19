@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """One sampling thread and one ring buffer per process, however many viewers.
 
-The first snapshot() starts the thread; it reads every INTERVAL seconds and
-stops LINGER seconds after the last snapshot(). Readers never sample: they
+apid calls keep_running() as it starts: the thread then samples every
+INTERVAL seconds for the process's life, viewer or not, so the buffer always
+holds the last WINDOW seconds and a chart opens full. Elsewhere (a CLI or
+one-shot process) the first snapshot() starts the thread and it stops LINGER
+seconds after the last snapshot(). Readers never sample: they
 copy from the buffer. A restarted run starts an empty buffer (`since` says
 when) but keeps counting `seq`, so an `after` cursor stays valid. `seq`
 starts at the process's epoch (Unix seconds at start): samples come at most
 one per second, so a cursor from an earlier process is always below it. A
 reading that fails outright (a bug, not a missing source) is logged, stops
 the thread and is raised to every reader as SamplerFailed for RESTART_BACKOFF
-seconds; the next read after that starts a fresh run.
+seconds; the next read after that starts a fresh run (a kept-running
+sampler starts it itself once the backoff ends).
 """
 from __future__ import annotations
 
@@ -56,6 +60,7 @@ class Sampler:
         self._since: str | None = None
         self._cpus: int | None = None
         self._failure: str | None = None
+        self._kept = False
         self.threads_started = 0
 
     def snapshot(self, *, after: int | None = None, limit: int | None = None) -> dict[str, Any]:
@@ -69,6 +74,13 @@ class Sampler:
         return {"interval_s": round(self.interval), "window_s": round(self.window),
                 "since": since, "cpus": cpus, "samples": samples}
 
+    def keep_running(self) -> None:
+        """Sample from now on for the process's life, read or not (apid)."""
+        with self._lock:
+            self._kept = True
+            if self._failed_at is None:
+                self._start_locked()
+
     def _demand(self) -> None:
         with self._lock:
             now = self._clock()
@@ -77,12 +89,18 @@ class Sampler:
                     raise SamplerFailed(self._failure)
                 self._failed_at = self._failure = None
             self._last_demand = now
-            if self._thread is None and not self._stop.is_set():
-                self._samples.clear()
-                self._prev, self._since = None, self._wall()
-                self._thread = threading.Thread(target=self._run, name="metrics-sampler", daemon=True)
-                self.threads_started += 1
-                self._thread.start()
+            self._start_locked()
+
+    def _start_locked(self) -> None:
+        if self._thread is None and not self._stop.is_set():
+            self._fresh_locked()
+            self._thread = threading.Thread(target=self._run, name="metrics-sampler", daemon=True)
+            self.threads_started += 1
+            self._thread.start()
+
+    def _fresh_locked(self) -> None:
+        self._samples.clear()
+        self._prev, self._since = None, self._wall()
 
     def _run(self) -> None:
         while True:
@@ -90,21 +108,37 @@ class Sampler:
             try:
                 self.tick()
             except Exception as e:  # noqa: BLE001 - reported to the next reader, not swallowed
-                message = f"{type(e).__name__}: {e}"
-                if self._on_failure is not None:
-                    self._on_failure(message)
-                with self._lock:
-                    self._failure, self._thread = message, None
-                    self._failed_at = self._clock()
+                if self._failed(f"{type(e).__name__}: {e}"):
+                    continue
                 return
             with self._lock:
-                if self._clock() - self._last_demand > self._linger:
+                if not self._kept and self._clock() - self._last_demand > self._linger:
                     self._thread = None
                     return
             if self._stop.wait(max(0.0, self.interval - (self._clock() - started))):
                 with self._lock:
                     self._thread = None
                 return
+
+    def _failed(self, message: str) -> bool:
+        """Record a failed reading. A kept-running sampler waits out the
+        backoff and carries on with a fresh run (True); otherwise the thread
+        ends (False) and the first read after the backoff starts a new one."""
+        if self._on_failure is not None:
+            self._on_failure(message)
+        with self._lock:
+            self._failure, self._failed_at = message, self._clock()
+            if not self._kept:
+                self._thread = None
+                return False
+        if self._stop.wait(self._backoff):
+            with self._lock:
+                self._thread = None
+            return False
+        with self._lock:
+            self._failed_at = self._failure = None
+            self._fresh_locked()
+        return True
 
     def tick(self) -> None:
         """Take one reading; append a sample once there are two."""

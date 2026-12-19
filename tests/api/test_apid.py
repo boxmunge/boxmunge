@@ -91,6 +91,14 @@ def test_dev_apid_end_to_end(tmp_path, sock_path) -> None:
         ("plugin:webui", "project.rollback", "refused", "forbidden")]
 
 
+def test_apid_samples_metrics_from_startup_so_the_first_read_has_history(tmp_path, sock_path) -> None:
+    with DevApid(tmp_path / "box", sock_path):
+        time.sleep(5)   # two 2 s readings make a sample; nobody has read yet
+        status, body = call(sock_path, "POST", "/v1/actions/metrics.get", {"params": {}})
+    assert status == 200, body
+    assert len(body["data"]["samples"]) >= 1 and body["data"]["since"] is not None
+
+
 def test_a_failing_test_body_still_stops_the_server(tmp_path, sock_path) -> None:
     with pytest.raises(AssertionError, match="body failed"):
         with DevApid(tmp_path / "box", sock_path) as apid:

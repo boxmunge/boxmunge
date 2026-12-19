@@ -25,7 +25,7 @@ CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'SSH settings': 'sshd-hardening sshd-deploy-env',
     'Audit log': 'audit-log auditd operational-log recent-errors',
     'Certificates': 'certificates',
-    'Backups': 'backup-freshness backup-signing offsite-retention retention-bounds retention-holds age-key',
+    'Backups': 'backup-freshness backup-signing offsite-backup offsite-retention retention-bounds retention-holds age-key',
     'Containers': 'docker docker-userns docker-patching system-container project-containers build-userns '
                   'security-profiles container-updates',
     'Web server': 'caddy cdn-trust reserved-hosts',
