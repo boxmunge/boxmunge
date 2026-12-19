@@ -14,6 +14,7 @@ from boxmunge.api import root_state
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
+from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.sessions import digest
 from boxmunge.api.webauthn import VerificationError
 from boxmunge.paths import validate_project_name
@@ -26,6 +27,9 @@ MAX_WALLS = 16
 IDENTIFIER = r'[a-z][a-z0-9_-]{0,62}'
 FIELDS = {'credential', 'plugin', 'host', 'layout', 'project', 'label', 'created', 'seen', 'expires'}
 ENDED = 'This status screen has ended. Create a new one.'
+# Plugin phases of a same-host reinstall or its retry; screens wait them out.
+TRANSIENT_PHASES = frozenset({'installing', 'failed'})
+REINSTALLING = 'The dashboard is being reinstalled. This status screen retries shortly.'
 
 
 def values(layout, project, label, days):
@@ -212,13 +216,21 @@ class WallSessions:
             return dict(record)
 
     def _binding_active(self, record):
-        """Read the current registration and support while holding the walls lock."""
+        """Read the current registration and support while holding the walls lock.
+
+        No grant, a changed host or role, or denied support end the screen. A
+        same-host reinstall, or one that failed and awaits a retry, is
+        temporary: refuse with UNAVAILABLE, which the gate answers with 503
+        and keeps the screen's cookie."""
         from boxmunge.api import plugin_wall
         from boxmunge.api.plugin_grants import PluginGrants
         grant = PluginGrants(self.paths, owner=root_state.OWNER).read().get(record['plugin'])
-        return (grant is not None and grant.phase == 'active' and grant.host == record['host']
-                and (grant.release or {}).get('role') == 'ui'
-                and plugin_wall.read(self.paths, grant.name) == 'on')
+        if (grant is None or grant.host != record['host'] or (grant.release or {}).get('role') != 'ui'
+                or plugin_wall.read(self.paths, grant.name) != 'on'):
+            return False
+        if grant.phase in TRANSIENT_PHASES:
+            raise ActionError(ErrorCode.UNAVAILABLE, REINSTALLING)
+        return grant.phase == 'active'
 
     def listing(self):
         with root_state.lock(self.lock):
