@@ -684,7 +684,8 @@ def test_ui_enable_recreates_absent_consent_on_successful_rerun(box, published):
     ui_cmd.run(["enable", HOST], box)
     (box.config / "plugin-access.yml").unlink()
     ui_cmd.run(["enable", HOST], box)
-    assert list(BoxConsent.load(box).entries) == ["*"]
+    # A rerun recreates the file empty; only a first enable or --all-projects joins.
+    assert BoxConsent.load(box).entries == {}
 
 
 def test_ui_setup_creates_empty_access_file(box, monkeypatch):

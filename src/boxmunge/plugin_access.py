@@ -187,6 +187,20 @@ class BoxConsent:
         return cls._change(paths, mutate)
 
     @classmethod
+    def add_if_absent(cls, paths, project, plugin, tier, origin):
+        """Add the entry only if `plugin` has none for `project`, decided under
+        the consent lock so a concurrent grant is never replaced. Whether it was added."""
+        check_project(project)
+        validate_project_name(plugin)
+        entry, added = ConsentEntry(tier, origin), []
+        def mutate(entries):
+            if plugin not in entries.get(project, {}):
+                entries.setdefault(project, {})[plugin] = entry
+                added.append(True)
+        cls._change(paths, mutate)
+        return bool(added)
+
+    @classmethod
     def remove(cls, paths, project, plugin):
         check_project(project)
         validate_project_name(plugin)

@@ -645,9 +645,10 @@ Removal works on a box that is not remapped yet.
 
 The first-run entry point is `ui enable AUTH_HOST`, from the deploy shell (root's
 fixed `boxmunge-ui enable *` sudo rule), over supervisor SSH, or through
-boxmunge-cli's supervisor transport. Enable writes root's `"*"` observe entry for
-the dashboard (origin `ui enable`) so it views every project, including later
-ones, and opens a 24-hour claim window that one passkey sign-in closes; see
+boxmunge-cli's supervisor transport. A first enable (or `--all-projects`) writes
+root's `"*"` observe entry for the dashboard (origin `ui enable`) so it views
+every project, including later ones, app data included; a first enable also
+opens a 24-hour claim window that one passkey sign-in closes; see
 OPERATIONS.md, "Enable the optional UI". It checks DNS and any existing auth host
 before changing state, then probes anonymous registry access. A release installs
 `ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version

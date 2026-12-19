@@ -7,7 +7,7 @@ NAME = "dashboard-claim"
 
 
 def check_dashboard_claim(paths):
-    doc = ui_claim.read(paths)
+    doc = ui_claim.read_for_health(paths)
     if doc is None:
         return HealthCheck(NAME, "ok", "No dashboard claim window is open.")
     if doc["state"] == ui_claim.CLAIMED:

@@ -48,8 +48,9 @@ operator must explicitly pin that publisher during `plugin install`. The
 platform supplies a read-only root filesystem, mapped UID, private API socket
 and private ingress network. It grants no app or Docker connection or secrets.
 The published starter requests only `observe: all`, with no operate confirmation.
-`ui enable` gives it view access to every project, including projects added
-later (root's `"*"` observe entry, origin `ui enable`). Grant operations on a
+A first `ui enable` gives it view access to every project, including projects
+added later (root's `"*"` observe entry, origin `ui enable`): status, health and
+app data. Only logs and security findings need separate grants. Grant operations on a
 chosen project deliberately, in that project's manifest, and redeploy it:
 
 ```yaml

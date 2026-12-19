@@ -292,8 +292,9 @@ projects, capped by policy.
 does not imply access to an app's data or actions. Apid checks current consent
 at admission and execution; source redeploys cannot expand it. `ui enable`
 (from the deploy shell, no sudo) installs the signed starter without an access
-question and lets it view every project, including later ones; it switches
-itself off unless someone signs in with a passkey within 24 hours. Root access controls
+question and lets it view every project, including later ones and their app
+data (only logs and security findings need separate grants). If nobody signs in
+with a passkey within 24 hours, the dashboard switches itself off. Root access controls
 are described in [operations](../on-server/OPERATIONS.md#plugin-access-in-0131).
 
 Enroll a real passkey with `ui enroll` over SSH and open the printed enrollment

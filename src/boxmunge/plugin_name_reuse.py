@@ -23,8 +23,9 @@ def project_name_reuse_notices(paths, project):
     for scope in (project, "*"):
         for plugin, entry in sorted(consent.entries.get(scope, {}).items()):
             if scope == "*" and entry.tier == "observe" and entry.origin == AUTO_JOIN_ORIGIN:
-                lines.append(f"The dashboard ({plugin}) can view project {project}, as it views every "
-                             "project. Logs and security findings still need a separate grant.")
+                lines.append(f"The dashboard ({plugin}) can view project {project}, including its app "
+                             "data, as it views every project. Only logs and security findings need "
+                             "separate grants.")
                 continue
             lines.append(f"Project {project} inherits config/plugin-access.yml entry "
                          f"{scope}: {plugin} ({entry.tier}). {remedy}")

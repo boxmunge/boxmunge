@@ -177,30 +177,39 @@ def install_starter(paths, pin, host, *, auth_host=None, before_changes=None, re
         repair_failed=repair_failed)
 
 
-# Root's narrow entry for deploy (bootstrap/ui-enable.sh): exactly `enable HOST`.
+# Root's narrow entry for deploy (bootstrap/ui-enable.sh): exactly
+# `enable HOST [--all-projects]`.
 HELPER = "boxmunge-ui"
+ALL_PROJECTS = "--all-projects"
+VIEW_TEXT = ("view every project, including projects added later: its status, health and app "
+             "data. Only logs and security findings need separate grants.")
 
 
-def enable_as_deploy(paths, host):
+def enable_as_deploy(paths, host, *, all_projects=False):
     """Deploy's `ui enable HOST`: root's helper through its fixed sudo rule."""
     ui_config.validate_host(host)
     helper = paths.bin / HELPER
     if not os.path.lexists(helper):
         raise StateError(f"This box has no ui enable helper yet ({helper}); it is installed by the "
                          "upgrade to this release. Run upgrade, then retry. Nothing was changed.")
-    result = subprocess.run(["sudo", "-n", str(helper), "enable", host], stdin=subprocess.DEVNULL,
-                            check=False, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
+    argv = ["sudo", "-n", str(helper), "enable", host, *([ALL_PROJECTS] if all_projects else [])]
+    result = subprocess.run(argv, stdin=subprocess.DEVNULL, check=False,
+                            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
     if result.returncode:
         raise SystemExit(result.returncode)
 
 
-def auto_join(paths, name):
-    """The dashboard views every project, current and future, through root's
-    existing "*" consent entry. An existing "*" entry for it is left as it is."""
-    if name not in BoxConsent.load(paths).entries.get("*", {}):
-        BoxConsent.add(paths, "*", name, "observe", AUTO_JOIN_ORIGIN)
-    print(f"Dashboard {name} can view every project, including projects added later. "
-          "Logs and security findings still need your separate grant.")
+def view_all(paths, name, host, *, join):
+    """With `join` (a first enable, or --all-projects), give the dashboard
+    root's "*" observe entry unless it already has a "*" entry; otherwise only
+    say how. A rerun never puts back an entry the owner removed."""
+    if join and BoxConsent.add_if_absent(paths, "*", name, "observe", AUTO_JOIN_ORIGIN):
+        print(f"Dashboard {name} can now {VIEW_TEXT}")
+    elif name in BoxConsent.load(paths).entries.get("*", {}):
+        print(f"Dashboard {name} keeps its existing access to every project.")
+    else:
+        print(f"Dashboard {name} sees only the projects that allow it. To let it {VIEW_TEXT} "
+              f"Run `ui enable {host} {ALL_PROJECTS}` over SSH.")
 
 
 def _window(paths, *, first):
@@ -212,8 +221,8 @@ def _window(paths, *, first):
     return (doc if doc is not None and doc["state"] == ui_claim.OPEN else None), False
 
 
-def _finish(paths, name, window):
-    auto_join(paths, name)
+def _finish(paths, name, host, window, *, join):
+    view_all(paths, name, host, join=join)
     doc, opened = window
     if doc is None:
         return
@@ -221,15 +230,15 @@ def _finish(paths, name, window):
     if opened:
         from boxmunge.notify import notify
         notify(paths, "boxmunge: dashboard switched on",
-               ui_claim.open_text(doc) + " If you did not ask for it, do nothing: it switches itself off.",
+               ui_claim.open_text(doc) + " If nobody signs in, the dashboard switches itself off.",
                component="ui")
 
 
-def enable(paths, host):
+def enable(paths, host, *, all_projects=False):
     ui_config.validate_host(host)
     if os.geteuid() != 0:
         # Deploy reaches root's enable only through its fixed sudo helper.
-        enable_as_deploy(paths, host)
+        enable_as_deploy(paths, host, all_projects=all_projects)
         return
     def stable_platform():
         _step("upgrade readiness", "upgrade status", lambda: require_stable_platform(paths))
@@ -266,7 +275,7 @@ def enable(paths, host):
               f"installed at https://{existing['host']}.")
         print("For another one-time enrollment link, run ui enroll over SSH.")
         access_hint()
-        _finish(paths, existing["name"], _window(paths, first=False))
+        _finish(paths, existing["name"], host, _window(paths, first=False), join=all_projects)
     def current(existing):
         return is_current(existing, pin)
     if config and current(existing):
@@ -310,9 +319,10 @@ def enable(paths, host):
             print(f"Starter {record['name']} {change} at https://{record['host']}.")
             print("If no passkey is enrolled yet, or for another one-time enrollment link, "
                   "run ui enroll over SSH.")
-            _finish(paths, record["name"], window)
+            _finish(paths, record["name"], host, window, join=all_projects)
             return
         print(f"Starter {record['name']} installed at https://{record['host']}.")
-        _finish(paths, record["name"], window)
+        # Only a first install (no starter registered before) joins by itself.
+        _finish(paths, record["name"], host, window, join=all_projects or existing is None)
         from boxmunge.commands.ui_cmd import run
         _step("enrollment", "ui enroll", lambda: run(["enroll"], paths))

@@ -4,13 +4,16 @@
 `ui enable` on a box without a dashboard opens a window. A real passkey
 sign-in to the gate (apid's login.complete) claims it, and the dashboard then
 stays on. If nobody signs in before the deadline, root's five-minute health
-tick switches it off: apid's gate service refuses sign-in and status screens
-until `ui enable` opens a new window. Off is light: units, plugin, settings,
-layouts, passkeys and grants are all kept.
+tick switches it off: apid's gate service refuses every sign-in, session,
+enrollment, approval and status screen until `ui enable` opens a new window.
+Off is light: units, plugin, settings, layouts, passkeys and grants are kept.
 
-The record is config/ui-claim.json, root's and 0644 so deploy's health can
-show the deadline. No record means claimed: boxes enabled before the window
-existed, and boxes that never enabled the UI, are never switched off.
+The authoritative record is config/ui-state/ui-claim.json (root's, 0600, in
+root's 0700 directory): the one place under config/ the gate's apid unit may
+write, and one deploy cannot. Root (enable and the tick) publishes a 0644 copy
+as config/ui-claim.json for deploy's health; it may lag a claim by one tick.
+No record means claimed: boxes enabled before the window existed, and boxes
+that never enabled the UI, are never switched off.
 """
 from __future__ import annotations
 
@@ -20,16 +23,23 @@ import stat
 from datetime import datetime, timedelta, timezone
 
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow, unlink_nofollow
 from boxmunge.state import StateError
 
 WINDOW = timedelta(hours=24)
 OPEN, CLAIMED, OFF = "open", "claimed", "off"
-_FIELDS = {"version", "state", "opened", "deadline", "changed"}
+NAME = "ui-claim.json"
+# What a switch-off still has to report; retried by each tick until done.
+NOTICES = ("audit", "alert")
+_FIELDS = {"version", "state", "opened", "deadline", "changed", "pending"}
 
 
-def path(paths):
-    return paths.config / "ui-claim.json"
+def published_path(paths):
+    return paths.config / NAME
+
+
+def _record_path(paths):
+    return paths.config / "ui-state" / NAME
 
 
 def _owner():
@@ -58,10 +68,37 @@ def shown(text):
     return parse_stamp(text).strftime("%Y-%m-%d %H:%M UTC")
 
 
+def _parse(data, file):
+    try:
+        if len(data) > 4096:
+            raise ValueError("too large")
+        doc = json.loads(data)
+        if (not isinstance(doc, dict) or set(doc) != _FIELDS or doc["version"] != 1
+                or doc["state"] not in (OPEN, CLAIMED, OFF) or not isinstance(doc["pending"], list)
+                or not set(doc["pending"]) <= set(NOTICES)
+                or (doc["pending"] and doc["state"] != OFF)):
+            raise ValueError("unexpected fields or values")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise StateError(f"{file} is not a dashboard claim record ({exc}). Inspect it as supervisor.") from exc
+    for key in ("opened", "deadline", "changed"):
+        parse_stamp(doc[key])
+    return doc
+
+
 def read(paths):
-    """The record, or None when there is none (claimed). Raises StateError
-    for a record that cannot be trusted or read."""
-    file = path(paths)
+    """The authoritative record, or None when there is none (claimed). Root's
+    and apid's read; raises StateError for one that cannot be trusted."""
+    from boxmunge.api import root_state
+    file = _record_path(paths)
+    if not os.path.isdir(file.parent):   # no UI state: never create it just to look
+        return None
+    text = root_state.read(file, limit=4096)
+    return None if text is None else _parse(text.encode(), file)
+
+
+def read_published(paths):
+    """Root's 0644 copy for deploy, or None. Raises StateError."""
+    file = published_path(paths)
     try:
         fd = open_regular_nofollow(file, os.O_RDONLY)
     except FileNotFoundError:
@@ -73,24 +110,25 @@ def read(paths):
         if st.st_uid != _owner()[0] or stat.S_IMODE(st.st_mode) & 0o022:
             raise StateError(f"{file} must be root's and not group or world writable. "
                              "Inspect it as supervisor.")
-        data = stream.read(4097)
+        return _parse(stream.read(4097), file)
+
+
+def read_for_health(paths):
+    """The authoritative record when this account may read it (root), else
+    root's published copy (deploy)."""
     try:
-        if len(data) > 4096:
-            raise ValueError("too large")
-        doc = json.loads(data)
-        if (not isinstance(doc, dict) or set(doc) != _FIELDS or doc["version"] != 1
-                or doc["state"] not in (OPEN, CLAIMED, OFF)):
-            raise ValueError("unexpected fields or values")
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise StateError(f"{file} is not a dashboard claim record ({exc}). Inspect it as supervisor.") from exc
-    for key in ("opened", "deadline", "changed"):
-        parse_stamp(doc[key])
-    return doc
+        return read(paths)
+    except PermissionError:
+        return read_published(paths)
+
+
+def _encode(doc):
+    return json.dumps(doc, sort_keys=True) + "\n"
 
 
 def _write(paths, doc):
-    atomic_write_bytes(path(paths), (json.dumps(doc, sort_keys=True) + "\n").encode(),
-                       mode=0o644, owner=_owner(), refuse_link=True)
+    from boxmunge.api import root_state
+    root_state.write(root_state.path(paths, NAME), _encode(doc))
 
 
 def _lock(paths):
@@ -98,19 +136,31 @@ def _lock(paths):
     return root_state.lock(root_state.path(paths, "ui-claim.lock"))
 
 
+def publish(paths):
+    """Root: mirror the authoritative record into deploy's 0644 copy."""
+    doc = read(paths)
+    if doc is None:
+        unlink_nofollow(published_path(paths), missing_ok=True)
+        return
+    if read_published(paths) != doc:
+        atomic_write_bytes(published_path(paths), _encode(doc).encode(), mode=0o644,
+                           owner=_owner(), refuse_link=True)
+
+
 def open_window(paths, *, now=None):
     """Start a fresh window; the record it wrote."""
     now = _now(now)
-    doc = {"version": 1, "state": OPEN, "opened": _stamp(now),
-           "deadline": _stamp(now + WINDOW), "changed": _stamp(now)}
+    doc = {"version": 1, "state": OPEN, "opened": _stamp(now), "deadline": _stamp(now + WINDOW),
+           "changed": _stamp(now), "pending": []}
     with _lock(paths):
         _write(paths, doc)
+    publish(paths)
     return doc
 
 
 def claim(paths, *, now=None):
-    """Record a successful passkey sign-in. The state afterwards: CLAIMED,
-    or OFF when the window had already closed (the sign-in must be refused)."""
+    """Record a successful passkey sign-in (apid). The state afterwards:
+    CLAIMED, or OFF when the window had already closed (refuse the sign-in)."""
     if read(paths) is None:
         return CLAIMED
     with _lock(paths):
@@ -128,30 +178,56 @@ def is_off(paths):
 
 def expire(paths, *, now=None):
     """Root's tick: switch an unclaimed dashboard off once its deadline has
-    passed. True when it did so now."""
+    passed, report it (retrying an unfinished report on later ticks), and
+    publish deploy's copy. True when it switched off now."""
     doc = read(paths)
     now = _now(now)
-    if doc is None or doc["state"] != OPEN or now < parse_stamp(doc["deadline"]):
-        return False
+    switched = False
+    if doc is not None and doc["state"] == OPEN and now >= parse_stamp(doc["deadline"]):
+        with _lock(paths):
+            doc = read(paths)
+            if doc["state"] == OPEN and now >= parse_stamp(doc["deadline"]):
+                doc = {**doc, "state": OFF, "changed": _stamp(now), "pending": list(NOTICES)}
+                _write(paths, doc)
+                switched = True
+    if doc is not None and doc["pending"]:
+        _report_off(paths, doc)
+    publish(paths)
+    return switched
+
+
+def _done(paths, doc, step):
     with _lock(paths):
-        doc = read(paths)
-        if doc is None or doc["state"] != OPEN or now < parse_stamp(doc["deadline"]):
-            return False
-        _write(paths, {**doc, "state": OFF, "changed": _stamp(now)})
-    _report_off(paths, doc)
-    return True
+        current = read(paths)
+        if current is not None and current["changed"] == doc["changed"] and step in current["pending"]:
+            _write(paths, {**current, "pending": [s for s in current["pending"] if s != step]})
 
 
 def _report_off(paths, doc):
     from boxmunge.api.audit import AuditLog, audit_record
     from boxmunge.log import log_warning
-    from boxmunge.notify import notify
-    AuditLog(paths.audit_log, create=False).append(audit_record(
-        "platform:health", "ui.claim_expired", "succeeded",
-        params={"opened": doc["opened"], "deadline": doc["deadline"]}))
     text = off_text(paths, doc)
-    log_warning("ui", text, paths)
-    notify(paths, "boxmunge: dashboard switched off", text, component="ui", priority=1)
+    if "audit" in doc["pending"]:
+        AuditLog(paths.audit_log, create=False).append(audit_record(
+            "platform:health", "ui.claim_expired", "succeeded",
+            params={"opened": doc["opened"], "deadline": doc["deadline"]}))
+        log_warning("ui", text, paths)
+        _done(paths, doc, "audit")
+    if "alert" in doc["pending"] and _alert(paths, "boxmunge: dashboard switched off", text):
+        _done(paths, doc, "alert")
+
+
+def _alert(paths, title, body):
+    """Whether the alert is settled: delivered, or Pushover is not configured
+    (the operational log and health carry it then)."""
+    from boxmunge import notify
+    try:
+        user_key, app_token = notify.pushover_credentials(notify.load_config(paths))
+    except notify.ConfigError:
+        return False
+    if not user_key or not app_token:
+        return True
+    return notify.notify(paths, title, body, component="ui", priority=1)
 
 
 def _enable_command(paths):
