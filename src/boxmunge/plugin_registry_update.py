@@ -161,6 +161,23 @@ def _check_release(entry, name, version, repo, inspected):
         raise Refusal(f'Plugin {name} already runs release {version} ({inspected["image"]}). Nothing was changed.')
 
 
+def scan_refusal(exc, version, unchanged, retry):
+    """The update and install wording for a refused pre-start scan."""
+    from boxmunge.commands.security_scan_plugins import PluginScanIncomplete
+    if isinstance(exc, PluginScanIncomplete):
+        return (f'The scan of release {version} did not complete ({str(exc).rstrip(". ")}). {unchanged} '
+                f'Retry {retry} in a few minutes; boxmunge security scan shows whether the scanner works.')
+    return f'{str(exc).rstrip(". ")}. {unchanged} Run {retry} again once the publisher ships a fixed release.'
+
+
+def discard_unless_pinned(image, release):
+    """Remove a refused pull unless `release` (current or previous) still pins it."""
+    from boxmunge.plugin_images import _remove
+    release = release or {}
+    if image not in (release.get('image'), (release.get('previous') or {}).get('image')):
+        _remove('image', image)
+
+
 def local_image(reference):
     """The local image ID Docker holds for a registry digest reference."""
     from boxmunge.plugin_artifact import docker

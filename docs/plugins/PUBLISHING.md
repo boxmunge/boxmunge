@@ -267,6 +267,9 @@ Give `--auth-host` only on the box's first UI setup; once the auth host is
 configured, install refuses it, so leave it out. The DNS records for both hosts
 must point to the box; use an existing project in place of `shop`.
 
+Install scans the signed image before it starts and refuses quarantine-level
+CVEs or an incomplete scan, before anything changes.
+
 Sudo is for that first install, which sets up trust. Updates are routine and
 need no sudo: inspect the new release, then from the deploy shell run
 

@@ -5416,16 +5416,18 @@ UI host, consent, data volume and UID are kept. A version older than the
 installed one is refused (use `plugin-rollback`, or root installs an older
 release with sudo), and so is the dashboard boxmunge publishes, which follows
 `boxmunge upgrade`. Update and rollback do not snapshot `/data`: back it up
-before a release that migrates its data. Update and rollback scan the image
-before it starts with the gate below (a registry plugin's first install is not
-scanned), and the previous image is retained, so
+before a release that migrates its data. Registry install, update and rollback
+scan the image before it starts with the gate below, before anything changes
+(the signed image is scanned alone: it has no build bases on this box), and the
+previous image is retained, so
 `plugin-rollback NAME` works for registry plugins too. Refusals say what to do;
 a trust change prints the `sudo boxmunge-server plugin install` command that
 accepts it after review. A refused image is removed again unless the
 registration still pins it, and the runner removes registry images that are
-neither current nor previous after each swap. Registry update scans gate the
-start only: fleet scans and their `plugin-scan` health row still cover source
-plugins only.
+neither current nor previous after each swap. These gates record no scan
+state. Nightly fleet scans reach a registry plugin as an ordinary project,
+from the manifest and Compose file in its project directory, not through the
+source-plugin path; the `plugin-scan` health row covers source plugins only.
 
 Root first installs a source plugin with `sudo boxmunge-server plugin install
 --source SOURCE`. The deploy shell can then run `plugin-deploy NAME [--ref REF |

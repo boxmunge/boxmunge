@@ -95,6 +95,17 @@ class DockerPluginBackend:
         raise ImageCheckError(f"Docker could not check the image: docker image inspect {image} "
                               f"exited {result.returncode}: {stderr or '(no stderr)'}")
 
+    def scan_registry_image(self, name, image, release):
+        """Scan a pulled registry release before it starts; on refusal remove
+        the pull unless `release` (the installed one, if any) still pins it."""
+        from boxmunge.commands.quarantine_gate import scan_plugin_image
+        from boxmunge.plugin_registry_update import discard_unless_pinned, local_image
+        try:
+            scan_plugin_image(self.paths, name, local_image(image), registry=True)
+        except Exception:
+            discard_unless_pinned(image, release)
+            raise
+
     def default_host(self, block):
         return default_host(self.paths, block["routes"]["host"])
 

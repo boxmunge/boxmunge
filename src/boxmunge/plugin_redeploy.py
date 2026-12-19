@@ -87,7 +87,7 @@ def parse_request(raw):
     return doc
 
 
-from boxmunge.commands.security_scan_plugins import SCAN_NOTICE, PluginScanIncomplete
+from boxmunge.commands.security_scan_plugins import SCAN_NOTICE
 from boxmunge.commands.quarantine_gate import scan_plugin_image as scan_image
 
 SCAN_IMPLEMENTED = True
@@ -277,12 +277,9 @@ class Runner(Swap):
             except Exception as exc:
                 if request['action'] != 'update':
                     raise
-                if isinstance(exc, PluginScanIncomplete):
-                    raise Refusal(f'The scan of release {request["version"]} did not complete ({str(exc).rstrip(". ")}). '
-                                  f'Nothing was changed: {name} keeps running its installed release. Retry '
-                                  f'plugin-update in a few minutes; boxmunge security scan shows whether the scanner works.') from exc
-                raise Refusal(f'{str(exc).rstrip(". ")}. Nothing was changed: {name} keeps running its installed '
-                              f'release. Run plugin-update again once the publisher ships a fixed release.') from exc
+                raise Refusal(registry.scan_refusal(
+                    exc, request['version'], f'Nothing was changed: {name} keeps running its installed release.',
+                    'plugin-update')) from exc
             if not ready:
                 write_json(self.paths, self.ready_path, {'entry': entry, 'target': target, 'request': request,
                            'requester_uid': uid, 'claimed_at': claimed_at}, 'prepared plugin swap')
@@ -372,11 +369,7 @@ class Runner(Swap):
     def _discard_pulled(self, name, image):
         """Remove a refused registry pull unless the registration still pins it."""
         try:
-            current = self.store.entries().get(name, {}).get('release', {})
-            if image in (current.get('image'), (current.get('previous') or {}).get('image')):
-                return ''
-            from boxmunge.plugin_images import _remove
-            _remove('image', image)
+            registry.discard_unless_pinned(image, self.store.entries().get(name, {}).get('release'))
             return ''
         except Exception as exc:
             return f'; the refused image {image} could not be removed ({exc}); remove it with docker image rm as root'

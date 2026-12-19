@@ -264,7 +264,7 @@ def _registry_plugin(paths: BoxPaths, plugin: str) -> bool:
 
 
 def plugin_inventory(paths: BoxPaths, plugin: str, *,
-                     image_id: str | None = None) -> ImageInventory:
+                     image_id: str | None = None, registry: bool = False) -> ImageInventory:
     """The selected built image and the ledger's pinned build inputs.
 
     Fleet scans also cover every existing container, since registration
@@ -274,7 +274,7 @@ def plugin_inventory(paths: BoxPaths, plugin: str, *,
     from boxmunge.supply_chain.ledger import read_ledger
     from boxmunge.supply_chain.refs import DIGEST_RE
     entry = source_plugins(paths).get(plugin)
-    if entry is None and image_id is not None and _registry_plugin(paths, plugin):
+    if image_id is not None and (registry or entry is None and _registry_plugin(paths, plugin)):
         # A signed registry release has no build inputs on this box: the
         # candidate image is everything that will run.
         if not DIGEST_RE.fullmatch(image_id):
