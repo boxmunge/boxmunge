@@ -33,6 +33,9 @@
     backups: "Backups", "offsite-backup": "Off-site backup", disk: "Disk space", memory: "Memory", certs: "Certificates",
   };
   const check = name => CHECKS[name] || humanise(name);
+  /** One reading of a box check's status for every view: "danger" (failing), "warn" (needs attention) or "ok" (passing or skipped). */
+  const CHECK_TONE = {error: "danger", fail: "danger", failed: "danger", critical: "danger", warn: "warn", warning: "warn"};
+  const checkTone = status => CHECK_TONE[status] || "ok";
 
   /* Platform verbs. passkey: the gate asks for a passkey. input: an action sheet collects it first. */
   const ACTIONS = {
@@ -165,13 +168,23 @@
           why: at ? `${f.short} · ${BM.fmt.ago(at)}` : f.short, tip: `${f.what}. ${f.next}`, act: "project.backup"});
       }
     }
+    // Every box check that is not fine needs the owner: the verdict counts these, so it can never say
+    // "All fine" while the checks grid shows one failing. The projects check repeats the rows above.
+    const projectNeeds = out.length > 0;
     for (const c of snap.health?.checks || []) {
-      if (c.name === "dashboard-claim" && c.status === "warn") {
+      const tone = checkTone(c.status);
+      if (tone === "ok" || (c.name === "lifecycle" && projectNeeds)) continue;
+      if (c.name === "dashboard-claim" && tone === "warn") {
         const m = /switches off at (\d{4}-\d\d-\d\d \d\d:\d\d) UTC/.exec(c.detail || "");
         const at = m ? Date.parse(m[1].replace(" ", "T") + ":00Z") : NaN;
         out.push({project: null, tone: "warn", icon: "stale", title: Number.isFinite(at) ? `Dashboard switches off at ${BM.fmt.abs(at)}` : "Dashboard is switching off",
           why: "Unless you sign in with a passkey", tip: "One passkey sign-in keeps it on.", claim: true});
+        continue;
       }
+      const detail = checkDetail(c.name, c.detail);
+      out.push({project: null, check: c.name, tone, icon: tone === "danger" ? "fail" : "warn",
+        title: tone === "danger" ? `${check(c.name)} is failing` : `${check(c.name)} needs attention`,
+        why: detail || (tone === "danger" ? "A box check fails" : "A box check needs a look"), tip: "Box checks run on their own; this clears once the check passes."});
     }
     const rank = {danger: 0, warn: 1};
     return out.sort((a, b) => (rank[a.tone] ?? 2) - (rank[b.tone] ?? 2));
@@ -188,5 +201,5 @@
     return {live: true, tip: ""};
   }
 
-  BM.words = {running, state, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkDetail, needs, humanise};
+  BM.words = {running, state, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkTone, checkDetail, needs, humanise};
 })();

@@ -12,10 +12,34 @@ vm.runInContext(fs.readFileSync('plugins/dashboard-starter/home.js', 'utf8'), co
 const H = context.BM.home;
 
 // Verdict
-assert.deepEqual({...H.verdict([])}, {text: 'All fine', tone: 'ok', icon: 'ok'});
-assert.equal(H.verdict([{tone: 'warn'}]).text, '1 thing needs you');
+assert.deepEqual({...H.verdict([])}, {text: 'All fine', tone: 'ok', icon: 'ok', tip: ''});
+assert.equal(H.verdict([{tone: 'warn'}]).text, '1 thing needs attention');
 const two = H.verdict([{tone: 'warn'}, {tone: 'danger'}]);
 assert.equal(two.text, '2 things need you'); assert.equal(two.tone, 'danger');
+
+// Verdict from a snapshot: it reads the same checks the grid shows, and only says "All fine" when they are in and current.
+const W0 = context.BM.words;
+const verdictOf = snap => H.verdict(W0.needs(snap), H.checksState(snap));
+const snapWith = (checks, extra = {}) => ({status: {projects: [{project: 'wiki', status: 'ok'}]}, jobs: {jobs: []}, health: {checks}, stale: [], ...extra});
+const errV = verdictOf(snapWith([{name: 'docker', status: 'ok', detail: 'fine'}, {name: 'audit-log', status: 'error', detail: 'The audit log cannot be written.'}]));
+assert.notEqual(errV.text, 'All fine'); assert.equal(errV.tone, 'danger'); assert.equal(errV.text, '1 thing needs you');
+const errNeed = W0.needs(snapWith([{name: 'audit-log', status: 'error', detail: 'The audit log cannot be written.'}]))[0];
+assert.equal(errNeed.title, 'Audit log is failing'); assert.equal(errNeed.why, 'The audit log cannot be written.'); assert.ok(errNeed.check);
+const warnV = verdictOf(snapWith([{name: 'backups', status: 'warn', detail: 'dashboard: no backup yet'}]));
+assert.equal(warnV.text, '1 thing needs attention'); assert.equal(warnV.tone, 'warn');
+assert.equal(W0.needs(snapWith([{name: 'backups', status: 'warn', detail: 'x'}]))[0].title, 'Backups needs attention');
+// Skipped checks are fine everywhere: verdict, chip and grid agree.
+assert.equal(verdictOf(snapWith([{name: 'gate', status: 'skip', detail: 'UI is not set up'}])).text, 'All fine');
+assert.equal(H.checks({checks: [{name: 'gate', status: 'skip'}, {name: 'docker', status: 'ok'}]}).text, '2 of 2');
+// A failing project and the projects check are one thing, not two.
+assert.equal(W0.needs(snapWith([{name: 'lifecycle', status: 'error', detail: 'failing: wiki'}], {status: {projects: [{project: 'wiki', status: 'failing'}]}})).length, 1);
+// Pending or stale checks never read "All fine".
+const pendingV = verdictOf({...snapWith([]), health: null});
+assert.equal(pendingV.text, 'Checking…'); assert.notEqual(pendingV.tone, 'ok');
+const staleV = verdictOf(snapWith([{name: 'docker', status: 'ok'}], {stale: [{section: 'health', reason: 'The slow health checks have not finished in 120 s.'}]}));
+assert.equal(staleV.text, 'Checks delayed'); assert.notEqual(staleV.tone, 'ok'); assert.match(staleV.tip, /not finished/);
+// A real problem still outranks a pending pass.
+assert.equal(verdictOf({...snapWith([]), health: null, status: {projects: [{project: 'wiki', status: 'failing'}]}}).tone, 'danger');
 
 // Box checks
 assert.equal(H.checks(null), null);
