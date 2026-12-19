@@ -124,6 +124,14 @@ const sample = seq => ({seq, at: '2026-12-19T00:00:00Z', box: {cpu_pct: seq % 10
     assert.deepEqual(Array.from(needs, n => n.title.split(' ')[0]), ['billing', 'wiki', 'Dashboard']);
     assert.doesNotMatch(JSON.stringify(needs), /sudo|`/);
     assert.ok(needs.find(n => n.claim));
+    // One running rule for Box and the project page.
+    assert.equal(w.running('paused', {containers: 0}).live, false);
+    assert.equal(w.running('ok', {containers: 0}).live, false);
+    assert.equal(w.running('quarantined', null).live, false);
+    assert.equal(w.running('ok', null).live, true);
+    const offline = w.running('quarantined', {containers: 2});
+    assert.equal(offline.live, true); assert.match(offline.tip, /^Offline, but 2 containers are still running\.$/);
+    assert.deepEqual({...w.running('ok', {containers: 1})}, {live: true, tip: ''});
   }
   console.log('starter store: 403 memo, dedupe, read lane, catalog once, metrics backfill order, stream events and plain words hold');
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -57,7 +57,7 @@
       : can("app.action", project) ? "operate" : tierOf("app.catalog", project) ? "observe" : tierOf("project.get", project) ? "status" : "none";
     const rank = {none: -1, status: -1, observe: 0, operate: 1, manage: 2}[level];
     const [words, tone, hint] = WORDS[level];
-    return {level, words, tone, tip: hint, offer: rank < 0 ? "Allow viewing" : rank < 2 ? "Allow actions" : null,
+    return {level, words, tone, tip: hint, offer: level === "none" ? "Allow viewing" : level === "status" ? "Allow app data" : rank < 2 ? "Allow actions" : null,
       levels: LEVELS.slice(rank + 1).map(([id, label, help]) => ({id, label, help}))};
   }
   /** The registered plugin name from the catalog principal ("plugin:<name>"), or null. */

@@ -62,7 +62,7 @@ const acc = p => { const a = plain(S.access(actions, tierOf, can, p)); return [a
 assert.deepEqual(acc('wiki'), ['manage', 'Can view and act', null, '']);
 assert.deepEqual(acc('shop'), ['operate', 'Can view and run app actions', 'Allow actions', 'manage']);
 assert.deepEqual(acc('blog'), ['observe', 'Can view', 'Allow actions', 'operate,manage']);
-assert.deepEqual(acc('newapp'), ['status', 'Can view status', 'Allow viewing', 'observe,operate,manage']);
+assert.deepEqual(acc('newapp'), ['status', 'Can view status', 'Allow app data', 'observe,operate,manage']);
 assert.deepEqual(acc('billing'), ['none', 'No access', 'Allow viewing', 'observe,operate,manage']);
 assert.ok(S.access(actions, tierOf, can, 'shop').levels.every(l => l.label && l.help));
 assert.equal(S.pluginName('plugin:dashboard'), 'dashboard');

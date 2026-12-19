@@ -91,12 +91,9 @@
   }
   /** Whether a project's usage figures mean anything: stopped projects show a dash and a flat line,
       unless containers still run (a paused app's maintenance page), which is worth saying. */
-  const STOPPED = new Set(["paused", "awaiting_deploy", "quarantined", "pre_registered", "critical_stopped"]);
   function usage(status, containers) {
-    const label = BM.words.state(status).label, n = containers || 0;
-    if (!n) return {show: false, tip: STOPPED.has(status) ? `${label}: nothing is running.` : "No containers are running."};
-    if (STOPPED.has(status)) return {show: true, tip: `${label}, but ${n === 1 ? "1 container is" : `${n} containers are`} still running.`};
-    return {show: true, tip: ""};
+    const r = BM.words.running(status, {containers});
+    return {show: r.live, tip: r.tip};
   }
   /** Byte readouts: "4.7 GB" as a number and a small unit. Rates share one unit across values. */
   function sized(text) { const i = text.lastIndexOf(" "); return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<small>${esc(text.slice(i + 1))}</small>`; }

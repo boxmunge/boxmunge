@@ -122,12 +122,10 @@
   }
   function metricsOf(name) { return BM.store.metrics.projects.get(name); }
   /* States whose containers are stopped (same rule as the Box list); "—" and a flat line, never a dim figure. */
-  const STOPPED = new Set(["paused", "awaiting_deploy", "quarantined", "pre_registered", "critical_stopped"]);
   let FLAT = null;
-  function stopped(name) {
-    const m = metricsOf(name);
-    return STOPPED.has(BM.store.project(name)?.status) || (!!m && (m.containers === 0 || !!m.unavailable));
-  }
+  /** The shared Box rule (BM.words.running): {live, tip}. */
+  const runState = name => BM.words.running(BM.store.project(name)?.status, metricsOf(name) || null);
+  function stopped(name) { return !runState(name).live; }
   function mountCharts(r) {
     const [cpu, mem] = r.root.querySelectorAll("canvas"), m = () => metricsOf(r.name);
     FLAT ||= new Array(BM.store.metrics.N).fill(0);
@@ -185,7 +183,8 @@
     const m = metricsOf(r.name), failed = BM.store.metrics.failed;
     const meta = failed ? `<span${tip(BM.words.say(failed))}>${ic("warn", "sm")}Charts stopped</span>`
       : !m ? `${ic("chart", "sm")}Waiting for data`
-      : stopped(r.name) ? `<span${tip("No containers are running for this project, so there is nothing to measure.")}>${ic("pause", "sm")}Not running</span>`
+      : stopped(r.name) ? `<span${tip(runState(r.name).tip || "Nothing is running, so there is nothing to measure.")}>${ic("pause", "sm")}Not running</span>`
+      : runState(r.name).tip ? `<span${tip(runState(r.name).tip)}>${ic("warn", "sm")}Still running</span>`
       : `${ic("chart", "sm")}Last 15 min`;
     patch(r.part("livemeta"), meta);
     const lim = m?.memLimit;

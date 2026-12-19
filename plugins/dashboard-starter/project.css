@@ -77,7 +77,7 @@
 }
 @media (max-width:640px){
   .tbl tr[data-row-act]{cursor:pointer}
-  .phead .acts .allow{flex-basis:100%;text-align:right}
+  .phead .acts .allow{flex-basis:100%;text-align:right;justify-content:flex-end}
   .phead .acts{margin-left:0;width:100%}
   .phead .acts .bar{justify-content:space-between;width:100%;flex-wrap:wrap}
   .stat+.stat{border-left:0}

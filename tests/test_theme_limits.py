@@ -130,6 +130,21 @@ def test_numeric_envelope_policy_matches_builtin_samples():
         assert bound["max"] <= max(samples) + margin + 1e-8
 
 
+# The 0.13.4 envelope for the tokens 0.13.5 tightened, pinned literally so it can never narrow silently.
+HELD_0134 = {
+    "size-6": (14.0, 30.0), "size-7": (19.5, 42.5), "density": (0.55, 1.25), "ctl-h": (21.0, 45.0),
+    "r-sm": (0, 7.5), "r-md": (0, 12.5), "r-lg": (0, 20.0), "dur-standard": (100.0, 300.0),
+}
+
+
+def test_held_bounds_keep_their_0134_values():
+    document = json.loads(Path("src/boxmunge/theme_limits.json").read_text())
+    assert set(document["held"]["tokens"]) == set(HELD_0134)
+    for name, (low, high) in HELD_0134.items():
+        bound = document["tokens"][name]
+        assert (bound["min"], bound["max"]) == (low, high), name
+
+
 @pytest.mark.parametrize(
     "name,value",
     [("size-1", "١١px"), ("bg", "rgb(11\u00a014\u00a018)"), ("density", "١")],

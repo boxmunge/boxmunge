@@ -177,5 +177,16 @@
     return out.sort((a, b) => (rank[a.tone] ?? 2) - (rank[b.tone] ?? 2));
   }
 
-  BM.words = {state, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkDetail, needs, humanise};
+  /* Whether a project's live figures mean anything. One rule for Box and the project page: nothing
+     running means a dash and a flat line; containers running in a stopped state are worth saying. */
+  const STOPPED = new Set(["paused", "awaiting_deploy", "quarantined", "pre_registered", "critical_stopped"]);
+  function running(status, row) {
+    const label = state(status).label, n = row ? row.containers || 0 : null;
+    if (n === null) return STOPPED.has(status) ? {live: false, tip: `${label}: nothing is running.`} : {live: true, tip: ""};
+    if (!n) return {live: false, tip: STOPPED.has(status) ? `${label}: nothing is running.` : "No containers are running."};
+    if (STOPPED.has(status)) return {live: true, tip: `${label}, but ${n === 1 ? "1 container is" : `${n} containers are`} still running.`};
+    return {live: true, tip: ""};
+  }
+
+  BM.words = {running, state, check, action, appAction, jobTitle, JOB_TONE, JOB_ICON, step, backupKind, backupStatus, say, failure, checkDetail, needs, humanise};
 })();

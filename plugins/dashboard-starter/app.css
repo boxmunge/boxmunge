@@ -222,7 +222,7 @@ details.tech[open]>summary::before{content:"▾ ";}
   .bm{--bm-ctl-h:44px}
   .btn.sm,.ibtn.sm{min-height:44px;height:auto}
   .ibtn.sm{width:44px}
-  .sec-h .meta a,.sec-h .meta button{min-height:44px;display:inline-flex;align-items:center}
+  .sec-h .meta a,.sec-h .meta button,a.allow{min-height:44px;display:inline-flex;align-items:center}
   .wrap{padding:var(--bm-s4) 16px var(--bm-s7)}
   .top{padding:0 12px 0 16px}
   .top .crumbs{display:none}
