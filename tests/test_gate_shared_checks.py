@@ -11,7 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from gate.app import BUSY_TEXT, Gate
+from gate.app import BUSY_TEXT
+from tests.gate_headers import MessageGate
 from gate.security import wall_cookie
 from tests.test_gate import KEY, TOKEN, headers
 
@@ -47,7 +48,7 @@ class SerialApid:
 
 
 def make_gate(apid):
-    return Gate({"auth_host": "auth.example.com", "hosts": {HOST: "dashboard"}}, apid, KEY, TOKEN)
+    return MessageGate({"auth_host": "auth.example.com", "hosts": {HOST: "dashboard"}}, apid, KEY, TOKEN)
 
 
 def owner_request():

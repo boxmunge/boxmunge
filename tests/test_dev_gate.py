@@ -93,3 +93,4 @@ def test_test_gate_returns_only_to_the_configured_dashboard(gate, monkeypatch):
                                      json.dumps({"approval_id": ID}).encode())
     assert status == 200
     assert json.loads(raw)["return_to"] == instance.dashboard + "/panels?project=shop"
+    assert json.loads(raw)["dashboard"] == instance.dashboard + "/"

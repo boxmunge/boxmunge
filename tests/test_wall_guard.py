@@ -175,3 +175,15 @@ def test_arbitrary_http_method_is_guarded_during_parse():
     h.rfile = io.BytesIO(b'Host: dashboard.example\r\nX-Boxmunge-Wall: office\r\n\r\n')
     assert h.parse_request() is False
     assert h.statuses == [403] and h.wfile.getvalue() == REFUSAL
+
+
+@pytest.mark.parametrize('screen,connect', [(True, 'connect-src https://dashboard.example/api/wall/;'),
+                                            (False, "connect-src 'self';")])
+def test_screen_pages_may_fetch_only_the_screen_api(screen, connect):
+    # A browser signed in as the owner too must not send owner requests from a screen page.
+    h = make_handler('/wall/', screen=screen)
+    h._send(200, b'<!doctype html>', 'text/html; charset=utf-8')
+    sent = dict(h.response_headers)
+    assert connect in sent['Content-Security-Policy'] and "script-src 'self';" in sent['Content-Security-Policy']
+    # No opener relation between a screen page and an owner window.
+    assert sent.get('Cross-Origin-Opener-Policy') == ('same-origin' if screen else None)

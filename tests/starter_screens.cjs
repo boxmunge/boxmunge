@@ -70,10 +70,34 @@ function setup({support = 'on', walls = [wall]} = {}) {
   same(s.runs[0].spec, {action: 'walls.create', params: {label: 'Office TV', layout: 'office', days: 30}, label: 'New status screen', passkey: true, inline: '/api/status-screens/create'});
   assert.equal(s.runs[0].button, newButton);
   assert.equal(s.posts.length, 2, 'the list is read again after the change');
-  assert.match(s.host.html, /Screen ready/); assert.ok(s.host.html.includes(url.replace(/&/g, '&amp;')));
+  // One entry: the link sits inside the new screen's row, not in a second box above the list.
+  assert.match(s.host.html, /Office &lt;TV&gt; is ready/); assert.ok(s.host.html.includes(url.replace(/&/g, '&amp;')));
+  assert.equal(s.host.html.match(/class="scr-entry"/g).length, 1, 'one screen, one entry');
+  assert.equal(s.host.html.match(/class="scr-pair"/g).length, 1);
+  assert.ok(s.host.html.indexOf('class="scr-pair"') > s.host.html.indexOf('data-id="' + id + '"'), 'the link follows its row');
   assert.match(s.host.html, /data-act="copy" aria-label="Copy link"/);
+  assert.match(s.host.html, /<a class="btn sm" data-act="open" href="[^"]+" target="_blank" rel="noopener noreferrer"[^>]*>Open here<\/a>/);
   s.click('copy'); same(s.copied, [url]);
-  s.click('dismiss'); assert.doesNotMatch(s.host.html, /Screen ready/, 'the link is shown once and can be hidden');
+  s.click('dismiss'); assert.doesNotMatch(s.host.html, /is ready/, 'the link is shown once and can be hidden');
+
+  // Open here uses the one-time link in a new tab, so the box clears itself.
+  const runsBefore = s.runs.length;
+  s.answers.push({label: 'Office TV', layout: 'office', days: 30});
+  s.outcomes.push({ok: true, data: {id, url}, job: null});
+  s.click('new'); await tick(); assert.match(s.host.html, /is ready/);
+  const timersBefore = s.timers, runTimer = [];
+  s.c.setTimeout = fn => { runTimer.push(fn); return 1; };
+  s.click('open'); runTimer.forEach(fn => fn());
+  assert.doesNotMatch(s.host.html, /is ready/, 'Open here clears the used link');
+  s.c.setTimeout = () => { s.timers++; return s.timers; }; s.timers = timersBefore;
+
+  // A screen missing from the re-read list still shows its link, standing alone.
+  s.walls = [];
+  s.answers.push({label: 'Lost TV', layout: 'office', days: 30});
+  s.outcomes.push({ok: true, data: {id: 'b'.repeat(64), url}, job: null});
+  s.click('new'); await tick();
+  assert.match(s.host.html, /Screen ready/); assert.doesNotMatch(s.host.html, /scr-entry/);
+  s.click('dismiss'); s.walls = [wall]; s.runs.splice(runsBefore);
 
   // A project layout needs one of the owner's projects; an unknown one never runs.
   s.answers.push({label: 'Shop TV', layout: 'project-ops', project: 'shop', days: 7});

@@ -1147,9 +1147,24 @@ layout/panel APIs. `wall.html`, `wall.js` and `wall.css` are the serving step's
 page assets; the remaining aliases name existing shipped files. Do not serve
 a directory or add independent permissive path patterns. The gate image and
 source transfer include the module and the same-origin pairing script.
-`/__boxmunge/wall/footer` renders the shared owner-sign-in link; the starter
-footer must include it (or use `WALL_LEAVE_PATH` from the table). After an
-ended response, stop polling so the screen does not keep requesting sign-in.
+Screen pages, including the gate's ended and pair-again pages, have nothing to
+click: a wall display has no one to click it. They say "Ask the owner to create
+a new status screen from the dashboard." There is no route that leaves screen
+mode; a GET must not clear the screen cookie. After an ended response, stop
+polling so the screen does not keep requesting sign-in.
+
+Screen and owner identities coexist in one browser. For `/__boxmunge/wall*`
+(pairing) and every `/wall/` and `/api/wall/` route, the gate decides from the
+screen cookie alone: it never reads or changes the owner session there, and an
+owner session without a screen cookie gets a 403 on those routes. Every other
+route uses the owner session exactly as before, so a screen cookie never
+authorizes a dashboard route while the owner is signed in, and owner sign-in no
+longer clears the screen cookie. A paired page cannot send owner requests from
+the same browser: the starter serves screen responses with
+`connect-src <origin>/api/wall/`, so the browser refuses its fetches to any
+other route, and with `Cross-Origin-Opener-Policy: same-origin`, so a screen
+page keeps no opener relation with an owner window. Caddy strips all cookies
+before the plugin.
 
 The starter separates screen reads from the owner's read backlog: `Budget` has
 an independent two-request `wall` lane with four running/waiting requests. Its

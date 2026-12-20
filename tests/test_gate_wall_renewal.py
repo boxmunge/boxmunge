@@ -83,7 +83,7 @@ def test_screen_capacity_cannot_starve_owner_checks(monkeypatch):
             held.callback(gate.wall_slots.release)
         with pytest.raises(UpstreamBusy, match='capacity'):
             gate._apid('wall.check', {})
-        assert gate.handle('GET', '/forward-auth', headers(owner=True), b'')[0] == 200
+        assert gate.handle('GET', '/forward-auth', headers('/api/layouts', owner=True), b'')[0] == 200
         assert calls == ['session.check']
     assert gate._apid('wall.check', {})['plugin'] == 'dashboard'
 

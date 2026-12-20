@@ -155,9 +155,11 @@ class UiService:
             self.audit.append(audit_record(principal.id, "ui.high_risk_approved", "succeeded",
                                            params={"approval": p["id"], "plan": text}))
             payload = pending["payload"]
+            grant = self.auth.grants.get(principal.name)
+            # Where a same-tab approval page links back to; a popup closes itself instead.
+            result = {**result, "dashboard": "https://" + grant.host + "/"}
             if "return_to" in payload:
                 from boxmunge.api.ceremonies import return_path
-                grant = self.auth.grants.get(principal.name)
                 if grant.host == payload["return_host"]:
                     result = {**result, "return_to": "https://" + grant.host + return_path(payload["return_to"])}
             return result

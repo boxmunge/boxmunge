@@ -11,7 +11,8 @@ from contextlib import ExitStack
 import pytest
 
 from gate.app import Server, UpstreamBusy
-from tests.test_gate import KEY, TOKEN, Gate, headers
+from tests.gate_headers import MessageGate
+from tests.test_gate import KEY, TOKEN, headers
 
 SESSION = {"Cookie": "__Host-boxmunge-session=" + "s" * 43}
 
@@ -24,7 +25,7 @@ def held_apid(hold):
 
 
 def dashboard_gate(apid):
-    return Gate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}},
+    return MessageGate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}},
                 apid, KEY, TOKEN)
 
 

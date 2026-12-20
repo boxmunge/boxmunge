@@ -1365,7 +1365,10 @@ schemes, backslashes, whitespace and non-ASCII characters are refused, including
 after percent decoding. apid binds the path to the requesting plugin's registered
 hostname in the approval record. After approval, the gate returns there only if
 that hostname is still current. Approval state still arrives on `/v1/events`;
-return navigation supplies no authorization. The starter sends its current path.
+return navigation supplies no authorization. Without `return_to` the gate page
+closes its window after approval if a script opened it, and otherwise links back
+to the plugin's dashboard. The starter omits it, so its passkey popup closes
+instead of loading a second copy of the dashboard.
 
 ### Opt-in security views
 
@@ -1552,6 +1555,10 @@ is rounded down to the minute. `support` is `on`, `denied` (root switched
 status screens off for this plugin, so no screens remain) or `unset` (no screen
 created yet). The listing never includes pairing codes, screen cookies or their
 hashes, or passkey identifiers.
+
+A pairing link also works in a browser signed in as the owner, which then holds
+both identities: `/wall/` and `/api/wall/` routes act only as the screen, every
+other route only as the owner, and pairing leaves the owner session untouched.
 
 Status screens also appear with `kind: "wall"` in the passkey-gated Sessions view.
 Extend and End refuse ids belonging to another plugin host, both when approval
