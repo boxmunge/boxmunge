@@ -27,32 +27,37 @@ _B64 = re.compile(r"[A-Za-z0-9_-]+")
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 
 
+EXPIRED_CHALLENGE, BAD_SIGNATURE, UNKNOWN_CREDENTIAL = "expired_challenge", "bad_signature", "unknown_credential"
+WRONG_ORIGIN, CLAIM_OFF, OTHER = "wrong_origin", "claim_off", "other"
+REASONS = frozenset({EXPIRED_CHALLENGE, BAD_SIGNATURE, UNKNOWN_CREDENTIAL, WRONG_ORIGIN, CLAIM_OFF, OTHER})
+
+
 class VerificationError(ValueError):
     """A failed passkey ceremony; start a new challenge before retrying.
 
     `reason` is the fixed audit code for the failure, chosen by exception
     type alone, never from credential data or user input."""
-    reason = "other"
+    reason = OTHER
 
 
 class ChallengeExpired(VerificationError):
-    reason = "expired_challenge"
+    reason = EXPIRED_CHALLENGE
 
 
 class BadSignature(VerificationError):
-    reason = "bad_signature"
+    reason = BAD_SIGNATURE
 
 
 class UnknownCredential(VerificationError):
-    reason = "unknown_credential"
+    reason = UNKNOWN_CREDENTIAL
 
 
 class WrongOrigin(VerificationError):
-    reason = "wrong_origin"
+    reason = WRONG_ORIGIN
 
 
 class ClaimOff(VerificationError):
-    reason = "claim_off"
+    reason = CLAIM_OFF
 
 
 def encode(value: bytes) -> str:

@@ -13,7 +13,7 @@ from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp, ok_body
 from boxmunge.api.timefmt import format_utc
-from boxmunge.api.webauthn import ChallengeExpired, ClaimOff, VerificationError
+from boxmunge.api.webauthn import REASONS, ChallengeExpired, ClaimOff, VerificationError
 from boxmunge.state import StateError
 
 
@@ -83,7 +83,7 @@ class UiService:
             if not quiet:
                 if name == "login.complete":
                     # Fixed code from the exception type; never from its text or the request.
-                    metadata = {**metadata, "reason": getattr(exc, "reason", "other")}
+                    metadata = {**metadata, "reason": exc.reason if isinstance(exc, VerificationError) and exc.reason in REASONS else "other"}
                 outcome(self.audit, self.auth.paths, "gate", action, "failed", metadata)
             raise
         if name not in ("session.check", "appearance.get", "wall.check", "wall.exchange"):

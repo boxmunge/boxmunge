@@ -114,3 +114,21 @@ def test_anything_else_is_other_and_nothing_sensitive_is_logged(system, paths):
     for secret in (options["id"], response["signature"], response["clientDataJSON"], response["authenticatorData"]):
         assert secret not in text
     assert set(failed_reasons(paths)) <= REASONS
+
+
+def test_foreign_exceptions_with_a_reason_attribute_audit_as_other(system, paths, monkeypatch):
+    _, auth, device, _, _ = system
+    service = UiService(auth)
+    options, _ = start(service)
+    boom = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+    assert not isinstance(boom.reason, type(None))  # a str, but not one of ours
+    monkeypatch.setattr(auth.ceremonies, "complete", lambda *a, **k: (_ for _ in ()).throw(boom))
+    with pytest.raises(UnicodeDecodeError):
+        complete(service, options, {})
+    assert failed_reasons(paths) == ["other"]
+    odd = ValueError("x")
+    odd.reason = {"not": "a string"}
+    monkeypatch.setattr(auth.ceremonies, "complete", lambda *a, **k: (_ for _ in ()).throw(odd))
+    with pytest.raises(ValueError):
+        complete(service, options, {})
+    assert failed_reasons(paths) == ["other", "other"]
