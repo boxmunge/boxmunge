@@ -280,7 +280,7 @@
       const r = M.box.diskRead[i], w = M.box.diskWrite[i];
       diskSum[i] = r == null && w == null ? null : (r || 0) + (w || 0);
     }
-    if (!visible) return;
+    if (!visible || document.hidden) return;          // a hidden tab catches up on visibilitychange
     renderShareMem();
     const hasData = M.box.cpu.some(v => v != null) || M.box.mem.some(v => v != null);
     const off = M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && !hasData ? "The box could not measure its resources just now." : "";
@@ -480,6 +480,7 @@
     net.traffic = BM.cache.peek("/api/traffic") ?? null; net.shield = BM.cache.peek("/api/shield") ?? null;
     BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderShareColors(); renderShareUsage(false); renderProjects(); renderActivity(); });
     BM.on("metrics", renderMetrics);
+    document.addEventListener("visibilitychange", () => { if (visible && !document.hidden) renderMetrics(); });
     BM.on("prefs", () => { if (visible) { renderProjects(); renderShareColors(); renderShareMem(); renderShareUsage(false); } else dirty = true; });
   }
   function show() {

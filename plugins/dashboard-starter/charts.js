@@ -1,13 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Live canvas charts. One animation loop draws every mounted chart; series are the store's
-   metrics arrays (fixed length, newest last, null where the box could not measure).
-   A new 2 s sample slides in quickly (SLIDE_MS) and the line then rests; charts in a group share a hover cursor. */
+/* Live canvas charts; series are the store's metrics arrays (fixed length, newest last, null where
+   the box could not measure). Charts draw on demand: once per 2 s sample, plus a short axis ease
+   when the range changes, and otherwise only when size, theme, hover or visibility changes.
+   No frame is requested while nothing moves or the tab is hidden: on the glass panels every
+   frame recomposites the blurred page, so idle frames are what heats a laptop.
+   Charts in a group share a hover cursor. */
 "use strict";
 (() => {
   const metrics = BM.store.metrics;
   const charts = new Set(), readouts = new Set();
   const colors = {};
-  const hover = {group: null, frac: 0, dirty: false};
+  const hover = {group: null, frac: 0};
   let live = true, frozenAt = 0, frozen = new WeakMap();
   // While paused, every chart and readout shows the series as they were at the pause.
   const view = arr => { if (live || !arr) return arr; if (!frozen.has(arr)) frozen.set(arr, arr.slice()); return frozen.get(arr); };
@@ -19,7 +22,7 @@
     const cs = getComputedStyle(document.documentElement);
     for (const k of ["series-1", "series-2", "series-3", "series-4", "series-5", "series-6", "text-3", "stale", "surface-solid"])
       colors[k] = cs.getPropertyValue("--bm-" + k).trim();
-    hover.dirty = true;
+    invalidate();
   }
   function rgba(hex, a) {
     const h = String(hex || "#888888").replace("#", "");
@@ -27,23 +30,31 @@
     const n = parseInt(full, 16) || 0;
     return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
   }
-  const ro = new ResizeObserver(es => { for (const e of es) size(e.target); });
+  // Size the backing store once per resize; showing a hidden screen resizes from 0, which redraws it.
+  const ro = new ResizeObserver(es => { for (const e of es) size(e.target); schedule(); });
+  // Charts scrolled out of view are not drawn; they redraw when they scroll back in.
+  const io = new IntersectionObserver(es => { for (const e of es) { e.target._seen = e.isIntersecting; if (e.isIntersecting) e.target._dirty = true; } schedule(); });
   function size(c) {
     const r = c.getBoundingClientRect(), k = dpr();
-    c._w = r.width; c._h = r.height;
-    c.width = Math.max(1, Math.round(r.width * k)); c.height = Math.max(1, Math.round(r.height * k));
+    c._w = r.width; c._h = r.height; c._dirty = true;
+    const W = Math.max(1, Math.round(r.width * k)), H = Math.max(1, Math.round(r.height * k));
+    if (c.width !== W) c.width = W;
+    if (c.height !== H) c.height = H;
   }
-  const SLIDE_MS = 220;   // a new sample slides in this fast, then the line rests until the next one
-  function frac(now) {
-    if (!live || reduced) return 1;
-    return Math.min(1, Math.max(0, (now - metrics.lastAt) / SLIDE_MS));
+  /** Ease cur toward want over dt ms (time-based, so 60 and 120 Hz look alike); snaps once within
+      0.5 % of the axis span, or when `done` (the ease has run EASE_MAX_MS). Returns [value, settled]. */
+  const EASE = 0.12, EASE_MAX_MS = 700;   // share of the gap closed per 60 Hz frame; longest ease
+  function ease(cur, want, dt, span, done) {
+    if (cur == null || done || reduced || !Number.isFinite(cur)) return [want, true];
+    const next = cur + (want - cur) * (1 - (1 - EASE) ** (Math.min(dt, 100) / (1000 / 60)));
+    return Math.abs(want - next) <= Math.abs(span) * 0.005 ? [want, true] : [next, false];
   }
   const at = (arr, i) => arr[Math.max(0, Math.min(arr.length - 1, i))];
-  /** The value under x, for the current scroll offset (null when unmeasured). */
-  function valueAt(arr, f, x, w, win) {
-    const step = w / (win - 1), k = (w - x) / step - f, n = arr.length;
-    if (k <= -f) return arr[n - 1];
-    const i = n - 2 - k, i0 = Math.max(0, Math.floor(i)), t = i - i0;
+  /** The value under x; the newest sample sits at the right edge (null when unmeasured). */
+  function valueAt(arr, x, w, win) {
+    const back = (w - x) / (w / (win - 1)), n = arr.length;
+    if (back <= 0) return arr[n - 1];
+    const i = n - 1 - back, i0 = Math.max(0, Math.floor(i)), t = i - i0;
     const a = at(arr, i0), b = at(arr, i0 + 1);
     if (a == null || b == null) return a ?? b;
     return a + (b - a) * t;
@@ -53,25 +64,29 @@
     for (const s of series) for (let i = s.length - win; i < s.length; i++) { const v = s[i]; if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
     return [lo, hi];
   }
+  /** Draw one chart; returns true while its axis is still easing (it wants another frame). */
   function draw(c, now) {
-    const d = c._def, w = c._w, h = c._h; if (!w || !h) return;
+    const d = c._def, w = c._w, h = c._h; if (!w || !h) return false;
     const ctx = c.getContext("2d"), k = dpr();
     ctx.setTransform(k, 0, 0, k, 0, 0); ctx.clearRect(0, 0, w, h);
     const series = d.series.map(pick).filter(Boolean);
-    if (!series.length) return;
-    const f = frac(now), win = d.win || metrics.N, step = w / (win - 1), pad = d.kind === "spark" ? 2 : 4;
+    if (!series.length) return false;
+    const win = d.win || metrics.N, step = w / (win - 1), pad = d.kind === "spark" ? 2 : 4;
     const dim = typeof d.dim === "function" ? d.dim() : !!d.dim;
-    let lo = 0, top;
+    const dt = d.t == null ? Infinity : now - d.t; d.t = now;
+    if (!c._easing) d.easeFrom = now;
+    const done = now - d.easeFrom >= EASE_MAX_MS;
+    let lo = 0, top, easing = false;
     const [vlo, vhi] = visibleRange(series, win);
     if (d.range && Number.isFinite(vlo)) {               // sparkline shape: scale to the visible range, eased
       const span = Math.max(vhi - vlo, Math.abs(vhi) * 0.04, 1e-6);
-      d.lo = d.lo ?? vlo; d.hi = d.hi ?? vhi + span;
-      d.lo += (vlo - span * 0.25 - d.lo) * 0.08; d.hi += (vhi + span * 0.25 - d.hi) * 0.08;
+      const [l, ls] = ease(d.lo, vlo - span * 0.25, dt, span, done), [hi, hs] = ease(d.hi, vhi + span * 0.25, dt, span, done);
+      d.lo = l; d.hi = hi; easing = !ls || !hs;
       lo = d.lo; top = d.hi;
     } else if (d.max) top = Math.max(d.max(), 1e-6);
     else {                                                // autoscale, eased so the axis never jumps
       const want = Math.max(Number.isFinite(vhi) ? vhi * 1.25 : 1, d.floor || 1e-6);
-      d.m = d.m ?? want; d.m += (want - d.m) * 0.06; top = d.m;
+      const [m, ms] = ease(d.m, want, dt, want, done); d.m = m; easing = !ms; top = d.m;
     }
     const y = v => h - pad - ((v - lo) / (top - lo || 1)) * (h - pad * 2);
     if (d.kind === "strip") {
@@ -88,33 +103,24 @@
     }
     series.forEach((s, si) => {
       const col = colors[d.color[si]] || colors["series-1"], n = s.length;
-      const last = s[n - 1], prev = s[n - 2];
-      const head = last == null ? null : prev == null ? last : prev + (last - prev) * f;
+      const head = s[n - 1];
       ctx.beginPath();
       let pen = false, x0 = null, xl = null;
-      for (let kk = win - 1; kk >= 0; kk--) {
-        const i = n - 2 - kk; if (i < 0) continue;
-        const v = s[i], x = w - (kk + f) * step;
-        if (x < -step) continue;
+      for (let j = win; j >= 0; j--) {                  // j samples back from the newest, left to right
+        const i = n - 1 - j; if (i < 0) continue;
+        const v = s[i], x = w - j * step;
         if (v == null) { pen = false; continue; }
         if (!pen) { ctx.moveTo(x, y(v)); pen = true; x0 ??= x; } else ctx.lineTo(x, y(v));
         xl = x;
       }
-      if (head != null && pen) { ctx.lineTo(w, y(head)); xl = w; }
       ctx.lineWidth = d.kind === "spark" ? 1.25 : 1.5; ctx.lineJoin = "round";
       ctx.strokeStyle = dim ? rgba(colors.stale, .6) : col; ctx.stroke();
       if (si === 0 && !dim && x0 != null && xl != null && d.fill !== false) {
         ctx.lineTo(xl, h); ctx.lineTo(x0, h); ctx.closePath();
-        const g = ctx.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, rgba(col, d.kind === "spark" ? .22 : .30)); g.addColorStop(1, rgba(col, 0));
-        ctx.fillStyle = g; ctx.fill();
+        ctx.fillStyle = fillOf(c, ctx, col, h); ctx.fill();
       }
       if (!dim && head != null) {                       // the living head
         const hy = y(head);
-        if (d.kind === "strip" && live && !reduced) {
-          const ph = (now % 2000) / 2000;
-          ctx.beginPath(); ctx.arc(w - 3.5, hy, 2.5 + ph * 6, 0, 7); ctx.fillStyle = rgba(col, .35 * (1 - ph)); ctx.fill();
-        }
         ctx.beginPath(); ctx.arc(w - (d.kind === "spark" ? 2 : 3.5), hy, d.kind === "spark" ? 1.75 : 2.75, 0, 7); ctx.fillStyle = col; ctx.fill();
       }
     });
@@ -123,28 +129,54 @@
       ctx.strokeStyle = rgba(colors["text-3"], .7); ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
       series.forEach((s, si) => {
-        const v = valueAt(s, f, x, w, win); if (v == null) return;
+        const v = valueAt(s, x, w, win); if (v == null) return;
         ctx.beginPath(); ctx.arc(x, y(v), 3.25, 0, 7); ctx.fillStyle = colors[d.color[si]] || colors["series-1"]; ctx.fill();
         ctx.lineWidth = 1.5; ctx.strokeStyle = colors["surface-solid"] || "#000"; ctx.stroke();
       });
     }
+    return easing;
   }
-  let lastFrame = 0;
-  function frame(now) {
-    requestAnimationFrame(frame);
-    if (document.hidden) return;
-    if ((reduced || !live) && now - lastFrame < 500 && !hover.dirty) return;
-    lastFrame = now; hover.dirty = false;
-    for (const c of charts) {
-      if (!c.isConnected) { charts.delete(c); ro.unobserve(c); continue; }
-      if (c.offsetParent !== null) draw(c, now);
+  /** The area fill gradient, cached per chart until its colour or height changes. */
+  function fillOf(c, ctx, col, h) {
+    const key = col + "|" + h + "|" + c._def.kind;
+    if (c._fillKey !== key) {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, rgba(col, c._def.kind === "spark" ? .22 : .30)); g.addColorStop(1, rgba(col, 0));
+      c._fill = g; c._fillKey = key;
     }
+    return c._fill;
+  }
+
+  /* ---------- on-demand frames ---------- */
+  let raf = 0;
+  function schedule() { if (!raf && !document.hidden && charts.size) raf = requestAnimationFrame(frame); }
+  /** Mark charts for a redraw (all, or one hover group) and ask for a frame. */
+  function invalidate(group) {
+    for (const c of charts) if (!group || c._def.group === group) c._dirty = true;
+    schedule();
+  }
+  // An easing axis redraws at up to 30 fps: smooth at this size, half the frames of 60 Hz.
+  const EASE_FRAME_MS = 1000 / 30 - 2;
+  let lastDraw = -Infinity;
+  function frame(now) {
+    raf = 0;
+    if (document.hidden) return;                          // visibilitychange redraws on return
+    const easeDue = now - lastDraw >= EASE_FRAME_MS;
+    let again = false, drew = false;
+    for (const c of charts) {
+      if (!c.isConnected) { charts.delete(c); ro.unobserve(c); io.unobserve(c); continue; }
+      if (!c._seen || c.offsetParent === null) continue;  // stays dirty; drawn when shown again
+      if (c._dirty || (c._easing && easeDue)) { c._dirty = false; c._easing = draw(c, now); drew = true; }
+      again ||= c._easing;
+    }
+    if (drew) lastDraw = now;
+    if (again) schedule();
   }
 
   /** Mount a chart. def: {kind: "strip"|"spark", group?, series: [array | () => array], color: [token],
       max?: () => number, floor?, limit?: () => number, dim?: () => boolean, win?, range?, fill?} */
   function mount(canvas, def) {
-    canvas._def = def; charts.add(canvas); ro.observe(canvas); size(canvas);
+    canvas._def = def; canvas._seen = true; charts.add(canvas); ro.observe(canvas); io.observe(canvas); size(canvas); schedule();
     canvas.setAttribute("role", canvas.getAttribute("role") || "img");
   }
   /** A text readout bound to series. format(values) returns markup built with BM.ui.esc. */
@@ -154,31 +186,38 @@
   const last = arr => { if (!arr) return null; for (let i = arr.length - 1; i >= Math.max(0, arr.length - 3); i--) if (arr[i] != null) return arr[i]; return null; };
   function render(el, values) { BM.ui.patch(el, el._ro.format(values)); }
   function updateReadouts() {
+    if (document.hidden) return;                          // caught up on visibilitychange
     for (const el of readouts) {
       if (!el.isConnected) { readouts.delete(el); continue; }
       if (hover.group && el._ro.group === hover.group) continue;
       render(el, el._ro.series.map(s => last(pick(s))));
     }
-    for (const t of document.querySelectorAll(".strip-f .t")) if (!hover.group) t.textContent = live ? "now" : "paused";
+    const word = live ? "now" : "paused";
+    if (!hover.group) for (const t of document.querySelectorAll(".strip-f .t")) if (t.textContent !== word) t.textContent = word;
   }
   function onHover(e, c) {
-    const r = c.getBoundingClientRect(), g = c.dataset.group, f = frac(performance.now());
-    hover.group = g; hover.frac = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); hover.dirty = true;
+    const r = c.getBoundingClientRect(), g = c.dataset.group;
+    hover.group = g; hover.frac = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); invalidate(g);
     const w = c._w, x = hover.frac * w, win = c._def.win || metrics.N;
-    for (const el of readouts) if (el._ro.group === g && el.isConnected) render(el, el._ro.series.map(s => { const a = pick(s); return a ? valueAt(a, f, x, w, win) : null; }));
-    const secs = Math.round(((w - x) / (w / (win - 1)) + f) * metrics.interval);
+    for (const el of readouts) if (el._ro.group === g && el.isConnected) render(el, el._ro.series.map(s => { const a = pick(s); return a ? valueAt(a, x, w, win) : null; }));
+    const secs = Math.round(((w - x) / (w / (win - 1)) + 1) * metrics.interval);
     for (const t of document.querySelectorAll(`.strip-f[data-group="${g}"] .t`)) t.textContent = secs < 3 ? "now" : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} ago`;
   }
-  function offHover() { hover.group = null; hover.dirty = true; updateReadouts(); }
+  function offHover() { const g = hover.group; hover.group = null; invalidate(g); updateReadouts(); }
   document.addEventListener("pointermove", e => {
     const c = e.target.closest?.("canvas[data-group]");
     if (c && c._def) onHover(e, c); else if (hover.group) offHover();
   });
 
-  BM.on("metrics", updateReadouts);
+  BM.on("metrics", () => { updateReadouts(); invalidate(); });
+  // A snapshot or preference can dim a chart or swap its series (a project stopped, staging down).
+  BM.on("snapshot", () => invalidate());
+  BM.on("prefs", () => invalidate());
   BM.on("theme", () => requestAnimationFrame(readColors));
-  function setLive(on) { live = on; frozen = new WeakMap(); if (!on) frozenAt = performance.now(); hover.dirty = true; updateReadouts(); }
-  function start() { readColors(); requestAnimationFrame(frame); }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => requestAnimationFrame(readColors));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { updateReadouts(); invalidate(); } });
+  function setLive(on) { live = on; frozen = new WeakMap(); if (!on) frozenAt = performance.now(); updateReadouts(); invalidate(); }
+  function start() { readColors(); }
 
   BM.charts = {mount, readout, start, setLive, readColors, get live() { return live; }, get frozenAt() { return frozenAt; }};
 })();

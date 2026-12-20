@@ -59,11 +59,15 @@ html.bm body{margin:0;min-height:100vh;background-image:var(--bm-bg-image);backg
 .live{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:var(--bm-r-pill);border:0;background:none;
   font-size:var(--bm-size-2);color:var(--bm-text-2);cursor:pointer;white-space:nowrap}
 .live:hover{background:color-mix(in srgb,var(--bm-text) 6%,transparent)}
-.live i{width:7px;height:7px;border-radius:50%;background:var(--bm-ok);animation:breathe 2s infinite}
-.live[data-state="paused"] i,.live[data-state="connecting"] i{background:var(--bm-stale);animation:none}
-.live[data-state="off"] i{background:var(--bm-danger);animation:none}
-.live[data-state="stale"] i{background:var(--bm-warn);animation:none}
-@keyframes breathe{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--bm-ok) 60%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
+/* The live dot's halo flips with each sample (shell.js sets data-beat); no endless animation here:
+   a smooth pulse repaints the glass top bar every frame, about a third of a CPU core on its own. */
+.live i{position:relative;width:7px;height:7px;border-radius:50%;background:var(--bm-ok)}
+.live i::after{content:"";position:absolute;inset:-3px;border-radius:50%;background:var(--bm-ok);opacity:0}
+.live[data-state="live"][data-beat] i::after{opacity:.3}
+.live[data-state="paused"] i,.live[data-state="connecting"] i{background:var(--bm-stale)}
+.live[data-state="off"] i{background:var(--bm-danger)}
+.live[data-state="stale"] i{background:var(--bm-warn)}
+@media (prefers-reduced-motion:reduce){.live i::after{display:none}}
 .jobpill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:var(--bm-r-pill);border:var(--bm-bw) solid var(--bm-surface-border);
   background:var(--bm-raised);font-size:var(--bm-size-2);cursor:pointer;max-width:260px;min-width:0}
 .jobpill .pt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

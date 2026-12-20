@@ -89,10 +89,13 @@
   }
   function live() {
     const v = liveView(BM.store.live, paused, BM.store.snap.stale);
-    el.live.dataset.state = v.state; el.live.setAttribute("aria-pressed", String(paused));
-    el.live.querySelector("span").textContent = v.label;
-    el.live.setAttribute("data-tip", v.tip); el.live.setAttribute("aria-label", `${v.label}. ${v.tip}`);
-    BM.ui.refreshTip(el.live);
+    // The top bar is glass: write only what changed, so an unchanged snapshot repaints nothing.
+    const set = (k, val) => { if (el.live.getAttribute(k) !== val) el.live.setAttribute(k, val); };
+    set("data-state", v.state); set("aria-pressed", String(paused));
+    const label = el.live.querySelector("span");
+    if (label.textContent !== v.label) label.textContent = v.label;
+    if (el.live.getAttribute("data-tip") !== v.tip) { set("data-tip", v.tip); BM.ui.refreshTip(el.live); }
+    set("aria-label", `${v.label}. ${v.tip}`);
   }
   function pill() {
     const v = pillView(activeJobs(BM.store.snap.jobs, BM.actions?.jobs));
@@ -131,6 +134,9 @@
     BM.on("job", pill);
     BM.on("prefs", rail);
     BM.on("live", d => { liveDetail = d?.detail || ""; live(); banner(); });
+    // The live dot's halo flips with each sample: a beat that only shows real data arriving,
+    // drawn in the frame the charts already take (an endless CSS pulse repaints the glass bar every frame).
+    BM.on("metrics", () => { if (!document.hidden) el.live.toggleAttribute("data-beat"); });
     BM.on("session", () => { if (BM.store.session) expired = false; host(); banner(); });
     BM.store.loadUi().then(host, () => {});
     rail(); host(); live(); pill(); banner();
