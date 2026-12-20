@@ -183,5 +183,7 @@ def test_screen_pages_may_fetch_only_the_screen_api(screen, connect):
     # A browser signed in as the owner too must not send owner requests from a screen page.
     h = make_handler('/wall/', screen=screen)
     h._send(200, b'<!doctype html>', 'text/html; charset=utf-8')
-    policy = dict(h.response_headers)['Content-Security-Policy']
-    assert connect in policy and "script-src 'self';" in policy
+    sent = dict(h.response_headers)
+    assert connect in sent['Content-Security-Policy'] and "script-src 'self';" in sent['Content-Security-Policy']
+    # No opener relation between a screen page and an owner window.
+    assert sent.get('Cross-Origin-Opener-Policy') == ('same-origin' if screen else None)

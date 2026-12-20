@@ -5,6 +5,7 @@ import hashlib
 from urllib.parse import parse_qs, urlsplit
 
 from gate.app import Gate
+from tests.gate_headers import MessageGate
 from gate.security import CSRF_COOKIE, CSP, LOGIN_COOKIE, Limits, cookie, proof
 from boxmunge.api.sessions import Sessions
 from boxmunge.ui_caddy import generate
@@ -27,7 +28,7 @@ def gate():
         if operation == "session.exchange":
             return {"session": "sssssssssssssssssssssssssssssssssssssssssss"}
         return {"id": "challenge"}
-    app = Gate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}}, apid, KEY, TOKEN)
+    app = MessageGate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}}, apid, KEY, TOKEN)
     app.calls = calls
     return app
 

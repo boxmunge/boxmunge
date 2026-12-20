@@ -368,8 +368,7 @@ class Gate:
         session = read_cookie(headers, SESSION_COOKIE)
         screen = read_cookie(headers, WALL_COOKIE)
         from gate.wall_paths import screen_only
-        uris = headers.get_all("X-Forwarded-Uri", []) if hasattr(headers, "get_all") else [headers.get("X-Forwarded-Uri")]
-        if screen_only(uris):
+        if screen_only(headers.get_all("X-Forwarded-Uri", [])):
             # Screen routes act as the screen only; an owner session in the same browser is ignored.
             if not screen:
                 return 403, {}, b"Open this status screen from its pairing link."
@@ -409,14 +408,8 @@ class Gate:
             except UpstreamBusy:
                 return 503, {"Retry-After": "3"}, BUSY_TEXT
         if method in ('GET', 'HEAD') and host in self.hosts:
-            from gate.wall_paths import WALL_LEAVE_PATH
-            if path == WALL_LEAVE_PATH:
-                return 303, {'Location': '/', 'Set-Cookie': cookie(WALL_COOKIE, '', clear=True)}, b''
             if path == '/__boxmunge/wall/session.js':
                 return 200, {'Content-Type': 'text/javascript'}, (ASSETS / 'wall-session.js').read_bytes()
-            if path == '/__boxmunge/wall/footer':
-                from gate.security import wall_footer
-                return 200, {'Content-Type': 'text/html; charset=utf-8'}, wall_footer()
         if method == "GET" and path == "/__boxmunge/wall" and host in self.hosts:
             from gate.security import wall_exchange
             return wall_exchange(self, host, headers, query)

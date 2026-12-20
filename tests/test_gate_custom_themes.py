@@ -5,6 +5,7 @@ import hashlib
 import pytest
 
 from gate.app import Gate, UpstreamBusy
+from tests.gate_headers import MessageGate
 from tests.test_gate import KEY, TOKEN, headers
 
 
@@ -23,7 +24,7 @@ def make_gate(fail=None):
         return ({'tokens.css': b'.bm[data-theme="custom-theme"]{--bm-bg:#fff}',
                  'fonts.css': b'@font-face { font-family: "Custom Font"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/x.woff2") format("woff2"); }\n',
                  'fonts/x.woff2': b'font'}[asset], 'font/woff2' if asset.endswith('woff2') else 'text/css')
-    return Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN), calls
+    return MessageGate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN), calls
 
 
 def test_gate_custom_fetches_only_tokens_and_fonts():
@@ -62,7 +63,7 @@ def test_gate_broken_catalog_uses_default_without_fetching_css(caplog):
         if op == 'themes.list':
             return {'themes': [{'id': 'custom-theme', 'builtin': False, 'error': 'theme.css missing'}]}
         pytest.fail('A broken theme must not be fetched')
-    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
+    gate = MessageGate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
     status, _, raw = gate.handle('GET', '/login', headers(), b'')
     assert status == 200 and b'data-theme="graphite"' in raw
     assert calls == ['appearance.get', 'themes.list'] and 'custom-theme' in caplog.text

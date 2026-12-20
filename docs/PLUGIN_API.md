@@ -1358,8 +1358,9 @@ after percent decoding. apid binds the path to the requesting plugin's registere
 hostname in the approval record. After approval, the gate returns there only if
 that hostname is still current. Approval state still arrives on `/v1/events`;
 return navigation supplies no authorization. Without `return_to` the gate page
-closes its window after approval. The starter omits it, so its passkey window
-closes instead of loading a second copy of the dashboard.
+closes its window after approval if a script opened it, and otherwise links back
+to the plugin's dashboard. The starter omits it, so its passkey popup closes
+instead of loading a second copy of the dashboard.
 
 ### Opt-in security views
 

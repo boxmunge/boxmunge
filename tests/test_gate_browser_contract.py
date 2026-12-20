@@ -38,3 +38,33 @@ async function page(identifier) {
 '''
     result = subprocess.run(["node", "-e", script], text=True, capture_output=True, timeout=10)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_approval_without_return_closes_a_popup_or_links_back():
+    script = r'''
+const vm = require('node:vm'), fs = require('node:fs'), assert = require('node:assert/strict');
+const source = fs.readFileSync('gate/static/gate.js', 'utf8');
+function page(closes) {
+  const elements = new Map(), timers = [];
+  const get = id => { if (!elements.has(id)) elements.set(id, {addEventListener(){}, replaceChildren(...parts) { this.parts = parts; }}); return elements.get(id); };
+  const win = {closed: false, close() { if (closes) this.closed = true; }};
+  const context = {document: {getElementById: get, createElement: () => ({})}, location: {pathname: '/approve/x'},
+    sessionStorage: {getItem() {}, setItem() {}}, fetch: async () => ({ok: true, json: async () => ({})}),
+    setTimeout: fn => timers.push(fn), URLSearchParams, Uint8Array, console, window: win};
+  vm.runInNewContext(source, context);
+  return {context, get, timers, win};
+}
+// Opened by script: the window closes and nothing else is shown.
+let p = page(true); p.context.approvedWithoutReturn('https://ui.example.com/'); p.timers.at(-1)();
+assert.equal(p.win.closed, true); assert.equal(p.get('message').parts, undefined);
+// Same tab: close() does nothing, so the page links back to the dashboard.
+p = page(false); p.context.approvedWithoutReturn('https://ui.example.com/'); p.timers.at(-1)();
+assert.equal(p.get('message').parts[0], 'Approved. ');
+assert.equal(p.get('message').parts[1].href, 'https://ui.example.com/');
+assert.equal(p.get('message').parts[2], ' to see the result.');
+// An unusable dashboard address gets words, not a link.
+p = page(false); p.context.approvedWithoutReturn('javascript:alert(1)'); p.timers.at(-1)();
+assert.equal(p.get('message').textContent, 'Approved. Go back to your dashboard to see the result.');
+'''
+    result = subprocess.run(["node", "-e", script], text=True, capture_output=True, timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr

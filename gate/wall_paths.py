@@ -2,7 +2,6 @@
 """Shared status screen routes and shipped aliases; the starter imports this contract."""
 import re
 
-WALL_LEAVE_PATH = '/__boxmunge/wall/leave'
 # Paths are starter-relative shipped files, or explicit generated handlers (@).
 # wall.html, wall.js and wall.css are supplied by the status screen serving step.
 WALL_FILE_TABLE = {
@@ -26,9 +25,7 @@ WALL_FILE_TABLE = {
     '/wall/theme/tex/t{index}.{raster}': '@theme/texture',
     '/api/wall/layout': '@api/layout',
     '/api/wall/panel/{panel}': '@api/panel',
-    WALL_LEAVE_PATH: '@gate/leave',
     '/__boxmunge/wall/session.js': '@gate/session-script',
-    '/__boxmunge/wall/footer': '@gate/footer',
 }
 WALL_FILE_TABLE.update({f'/wall/panels/{name}.js': f'panels/{name}.js' for name in (
     'stat', 'sparkline', 'heading', 'health-strip', 'table', 'timeline', 'status-grid', 'chart', 'feed')})

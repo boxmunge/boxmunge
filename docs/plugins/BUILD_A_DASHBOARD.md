@@ -237,7 +237,7 @@ measure Internet reachability.
    gate shows apid's plan and performs the passkey step. If you supply
    `return_to`, its page must accept a top-level GET document navigation from
    another site: the gate sends the browser back from its own host. Without it,
-   the gate closes the popup after approval. Keep
+   the gate closes the popup after approval (or links back, in a tab it cannot close). Keep
    same-origin checks on API, stream, asset and mutation routes.
 6. Wait for the exact approval ID to become `approved` on the dashboard's existing
    SSE stream. A single GET of `/api/approvals` catches up after reconnect. The gate

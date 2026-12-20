@@ -216,16 +216,28 @@ def test_owner_signin_leaves_screen_cookie():
     assert not any(c.startswith('__Host-boxmunge-wall=') for c in response['Set-Cookie'])
 
 
-def test_leave_screen_mode_and_ended_footer_link():
-    from gate.security import wall_path_allowed, wall_ended
+@pytest.mark.parametrize('uri', ['/__boxmunge/wall/leave', '/__boxmunge/wall/footer'])
+def test_no_cookie_clearing_get_or_footer_route(uri):
+    from gate.security import wall_path_allowed
     gate, calls = setup_gate()
-    uri = '/__boxmunge/wall/leave'
-    assert wall_path_allowed(uri)
-    status, response, body = gate.handle('GET', uri, headers(uri), b'')
-    assert status == 303 and response['Location'] == '/'
-    assert 'Max-Age=0' in response['Set-Cookie'] and not calls
-    assert uri.encode() in wall_ended()[2]
-    assert b'Sign in as the owner on this browser' in wall_ended()[2]
+    assert not wall_path_allowed(uri)
+    status, response, _ = gate.handle('GET', uri, headers(uri), b'')
+    assert status == 404 and 'Set-Cookie' not in response and not calls
+
+
+def test_screen_pages_shown_on_the_display_have_nothing_to_click():
+    from gate.security import wall_ended
+    gate, _ = setup_gate(ValueError('used'))
+    pages = [wall_ended()[2], wall_ended(heading='This status screen is not valid.')[2],
+             gate.handle('GET', '/__boxmunge/wall?code=ABCD-ABCD-ABCD', headers(), b'')[2]]
+    for body in pages:
+        assert b'<a' not in body and b'owner' in body
+    assert b'Ask the owner to create a new status screen from the dashboard.' in pages[0]
+    assert pages[2].count(b'Ask the owner') == 1
+
+
+def test_pairing_script_navigates_to_the_screen():
+    gate, _ = setup_gate()
     status, _, body = gate.handle('GET', '/__boxmunge/wall/session.js', headers(), b'')
     assert status == 200 and b'location.replace("/wall/")' in body
 

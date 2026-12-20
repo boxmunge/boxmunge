@@ -32,7 +32,15 @@ $("approve").addEventListener("click", async () => {
       body: JSON.stringify({approval_id: identifier})});
     $("message").textContent = "Approved (test). The result arrives on your dashboard's existing event stream.";
     if (result.return_to) location.replace(result.return_to);
-    else setTimeout(() => window.close(), 800);
+    else {
+      window.close();   // a popup the dashboard opened; in a tab this does nothing, so link back
+      setTimeout(() => {
+        if (window.closed) return;
+        const link = document.createElement("a");
+        link.href = result.dashboard; link.textContent = "Go back to your dashboard";
+        $("message").replaceChildren("Approved (test). ", link, " to see the result.");
+      }, 300);
+    }
   } catch (error) { $("message").textContent = error.message; }
 });
 start().catch((error) => { $("message").textContent = error.message; });

@@ -42,7 +42,7 @@ def test_pairing_retry_preserves_valid_screen(reason, cookie_state):
         assert status == 200 and b'location.replace("/wall/")' in script
     else:
         assert status == 401
-        assert b'This pairing link has been used. Ask the owner for a new one.' in body
+        assert b'This pairing link has been used.' in body and b'Ask the owner to create a new status screen' in body
 
 
 def serve(gate, target, h):

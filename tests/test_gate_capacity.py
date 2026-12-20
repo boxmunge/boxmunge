@@ -12,12 +12,13 @@ from types import SimpleNamespace
 import pytest
 
 from gate.app import Server, UpstreamBusy
+from tests.gate_headers import MessageGate
 from gate.client import AppearanceUnreadable
 from tests.test_gate import KEY, TOKEN, Gate, headers
 
 
 def test_body_deadline_and_independent_forward_auth_listener():
-    gate = Gate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}},
+    gate = MessageGate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}},
                 lambda *args: {"plugin": "dashboard"}, KEY, TOKEN)
     with ExitStack() as cleanup:
         main = cleanup.enter_context(Server(("127.0.0.1", 0), gate))
@@ -58,7 +59,7 @@ def test_apid_capacity_is_reserved_between_forward_auth_and_ceremonies(held, mon
             entered.wait(timeout=5)
             assert release.wait(5)
         return {"plugin": "dashboard", "id": "challenge"}
-    gate = Gate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}},
+    gate = MessageGate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}},
                 apid, KEY, TOKEN)
     with ThreadPoolExecutor(max_workers=8) as pool:
         requests = [pool.submit(gate._apid, held, {}) for _ in range(count)]
@@ -91,7 +92,7 @@ def test_anonymous_page_burst_shares_one_refresh_and_leaves_ceremonies_available
             assert release.wait(10)
             return {'theme': 'fathom', 'mode': 'auto'}
         return {'id': 'challenge'}
-    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, KEY, TOKEN)
+    gate = MessageGate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, KEY, TOKEN)
     def load(index):
         ready.wait(timeout=10)
         return gate.handle('GET', '/login' if index % 2 else '/api/context', headers(), b'')
@@ -116,7 +117,7 @@ def test_cached_appearance_has_a_short_ttl_and_leaves_the_last_ceremony_slot_fre
     def apid(operation, params):
         calls.append(operation)
         return {'theme': 'fathom', 'mode': 'light'} if operation == 'appearance.get' else {'id': 'challenge'}
-    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, KEY, TOKEN)
+    gate = MessageGate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, KEY, TOKEN)
     assert json.loads(gate.handle('GET', '/api/context', headers(), b'')[2])['appearance']['theme'] == 'fathom'
     with ExitStack() as held:
         for _ in range(7):
@@ -144,7 +145,7 @@ def test_failed_appearance_refresh_is_not_cached_and_the_next_load_retries(monke
         if isinstance(value, Exception):
             raise value
         return value
-    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
+    gate = MessageGate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
     assert gate.appearance() == {'theme': 'fathom', 'mode': 'light'}
     clock[0] += 5
     if isinstance(failure, AppearanceUnreadable):
@@ -164,7 +165,7 @@ def test_stalled_appearance_leader_does_not_hold_waiters_past_their_timeout(monk
         entered.set()
         assert release.wait(10)
         return {'theme': 'fathom', 'mode': 'light'}
-    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
+    gate = MessageGate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
     with ThreadPoolExecutor(max_workers=3) as pool:
         leader = pool.submit(gate.appearance)
         try:
@@ -190,7 +191,7 @@ def test_stalled_appearance_leader_does_not_hold_waiters_past_their_timeout(monk
 def test_completed_refresh_socket_timeout_is_not_a_wait_timeout():
     pending = Future()
     pending.set_exception(TimeoutError('apid socket timeout'))
-    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}},
+    gate = MessageGate({'auth_host': 'auth.example.com', 'hosts': {}},
                 lambda *a: pytest.fail('should share the existing result'), KEY, TOKEN)
     gate._appearance_pending = pending
     with pytest.raises(TimeoutError, match='apid socket timeout'):
@@ -204,7 +205,7 @@ def test_an_immediate_retry_during_failure_publication_starts_a_new_refresh(monk
         if len(calls) == 1:
             raise AppearanceUnreadable('state unreadable')
         return {'theme': 'fathom', 'mode': 'light'}
-    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
+    gate = MessageGate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
     def new_future():
         pending = Future()
         if not futures:
@@ -223,7 +224,7 @@ def test_an_immediate_retry_during_failure_publication_starts_a_new_refresh(monk
 def test_apid_failures_return_upstream_capacity(operation, error):
     def apid(*args):
         raise error("injected failure")
-    gate = Gate({"auth_host": "auth.example.com", "hosts": {}}, apid, KEY, TOKEN)
+    gate = MessageGate({"auth_host": "auth.example.com", "hosts": {}}, apid, KEY, TOKEN)
     for _ in range(12):
         with pytest.raises(error, match="injected failure"):
             gate._apid(operation, {})

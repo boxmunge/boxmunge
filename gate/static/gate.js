@@ -45,6 +45,20 @@ async function prepare() {
   } else throw new Error("Unknown passkey page. Open your dashboard's login link.");
   identifier = options.id;
 }
+/* A popup the dashboard opened closes itself; window.close() does nothing in a tab the
+   operator opened, so that page links back to the dashboard instead. */
+function approvedWithoutReturn(dashboard) {
+  window.close();
+  setTimeout(() => {
+    if (window.closed) return;
+    if (!/^https:\/\/[^/]+\/$/.test(dashboard || "")) {
+      $("message").textContent = "Approved. Go back to your dashboard to see the result."; return;
+    }
+    const link = document.createElement("a");
+    link.href = dashboard; link.textContent = "Go back to your dashboard";
+    $("message").replaceChildren("Approved. ", link, " to see the result.");
+  }, 300);
+}
 $("continue").disabled = true;
 prepare().then(() => new Promise((resolve) => setTimeout(resolve, 1500))).then(() => { $("continue").disabled = false; }).catch((error) => { $("message").textContent = error.message; });
 $("continue").addEventListener("click", async () => {
@@ -65,10 +79,9 @@ $("continue").addEventListener("click", async () => {
     if (purpose === "login") {
       location.replace("https://" + host + "/__boxmunge/session?" + new URLSearchParams({code: result.code}));
     } else if (purpose === "approve") {
-      $("message").textContent = "Approved. You can close this window; your dashboard continues the action.";
-      // Without return_to this is the dashboard's passkey window: close it rather than leave it open.
+      $("message").textContent = "Approved.";
       if (result.return_to) location.replace(result.return_to);
-      else setTimeout(() => window.close(), 800);
+      else approvedWithoutReturn(result.dashboard);
     } else $("message").textContent = "Passkey enrolled. You can close this page and open your dashboard.";
   } catch (error) {
     $("message").textContent = error.message + " Reload this page to start a new attempt.";

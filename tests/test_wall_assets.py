@@ -54,7 +54,7 @@ def test_noncanonical_or_unlisted_asset_is_refused(path):
 
 def test_other_dispatchers_keep_their_routes():
     for path in ['/api/wall/layout', '/api/wall/panel/count', '/api/status',
-                 '/__boxmunge/wall/footer', '/__boxmunge/wall/leave', '/index.html']:
+                 '/__boxmunge/wall/session.js', '/index.html']:
         assert wall_assets.serve(path, {}, None) is None
     assert wall_assets.serve('/', {}, None)[:2] == (303, [('Location', '/wall/'), ('Cache-Control', 'no-cache')])
 

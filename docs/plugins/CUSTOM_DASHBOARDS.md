@@ -307,7 +307,8 @@ For a high-risk call:
    request `POST /v1/approvals` with `action`, identical `params`, and the fresh
    `session_proof`. Optional `return_to` is a local path on your plugin host.
    After approval, the gate navigates the popup to `return_to` on your plugin
-   host; without `return_to` it closes the popup instead. The navigation starts on the gate's host and may carry
+   host; without `return_to` it closes the popup instead (a tab the operator
+   opened gets a link back to your dashboard). The navigation starts on the gate's host and may carry
    `Sec-Fetch-Site: same-site` or `cross-site`, depending on the hostnames. The page at `return_to` must accept a
    top-level GET document navigation (`Sec-Fetch-Mode: navigate`,
    `Sec-Fetch-Dest: document`) from another site, or it gets a 403.

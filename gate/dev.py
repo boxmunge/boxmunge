@@ -104,7 +104,7 @@ class DevGate:
             result = request_api(self.api_socket, "POST", "/v1/dev/approval", document=params)
             if not result.get("ok"):
                 raise ValueError(result.get("error", {}).get("message", "Test approval was refused."))
-            destination = {}
+            destination = {"dashboard": self.dashboard + "/"}
             if "return_to" in result["data"]:
                 from boxmunge.api.ceremonies import return_path
                 destination["return_to"] = self.dashboard + return_path(result["data"]["return_to"])
