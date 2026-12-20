@@ -415,11 +415,12 @@ async function fixStates() {
     const parent = new Element(), pending = [];
     const result = BM.editorForm.panel(parent, BM.types.get('chart'), null, {...ctx, projects: [{project: 'shop'}, {project: 'blog'}]},
       path => new Promise(resolve => pending.push({path, resolve})), () => {}, () => {}, () => {});
-    assert.match(parent.textContent, /Loading sources/);
+    assert.match(parent.textContent, /Loading app data/);
+    assert.ok(parent.querySelector('select'), 'menu renders before catalogues land');
     assert.equal(pending.length, 2, 'catalogues start together');
-    assert.equal(document.activeElement, parent.querySelector('input'), 'focus moves into the loading form');
+    assert.equal(document.activeElement, parent.querySelector('input'), 'focus moves into the form');
     pending.forEach(item => item.resolve({data: [], actions: []})); await result;
-    assert.doesNotMatch(parent.textContent, /Loading sources/);
+    assert.doesNotMatch(parent.textContent, /Loading app data/);
   });
   await check('permission remedy', async () => {
     const parent = new Element();
