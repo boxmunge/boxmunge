@@ -63,6 +63,7 @@
 .sh-arc.k-system{--c:var(--sh-system)}
 [data-chart="mem"] .sh-arc.k-free{stroke:url(#sh-hatch-mem)}
 [data-chart="cpu"] .sh-arc.k-free{stroke:url(#sh-hatch-cpu)}
+[data-chart="web"] .sh-arc.k-free{stroke:url(#sh-hatch-web)}
 .sh-hb{fill:var(--sh-hatch-bg)}
 .sh-hl{stroke:var(--sh-hatch-line);stroke-width:1.25}
 .sh-hit{fill:none;stroke:transparent;stroke-width:26;pointer-events:stroke;cursor:default}

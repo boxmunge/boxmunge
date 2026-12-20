@@ -116,23 +116,29 @@ const other = m12.items[5];
 assert.equal(other.label, '7 others'); assert.equal(other.children.length, 7); assert.equal(other.children[0].name, 'p05');
 assert.equal(m12.lookup.get('p:p09').slice, 'other:mem'); assert.match(m12.lookup.get('p:p09').pct, /^in Other · \d+%$/);
 
-// Usage: traffic counts requests; system projects and unmatched requests are System; absent projects have no requests.
+// Usage: traffic counts requests; boxmunge's own hosts and system projects are "boxmunge" (not System), requests for no
+// site are Unmatched (hatched, last); absent projects have no requests.
 const doc = {window: '24h', since: '2026-12-19T09:00:00Z', covered_s: 10800,
   cpu: {projects: [{project: 'blog', env: 'production', cpu_seconds: 2160}, {project: 'shop', env: 'production', cpu_seconds: 1080}, {project: 'dashboard', env: 'production', cpu_seconds: 540}],
     other_seconds: 1080, total_busy_seconds: 4860, cpus: 4, covered_s: 10800},
   traffic: {projects: [{project: 'blog', env: 'production', requests: 3000, bytes_out: 5e8}, {project: 'shop', env: 'production', requests: 1000, bytes_out: 1e8}, {project: 'dashboard', env: 'production', requests: 50, bytes_out: 1e6}],
-    other_requests: 950, other_bytes_out: 2e6, covered_s: 10800}};
+    platform_requests: 200, platform_bytes_out: 4e6, other_requests: 950, other_bytes_out: 2e6, covered_s: 10800}};
 const base = {doc, window: '24h', users: ['blog', 'shop', 'wiki'], systemNames: new Set(['dashboard']), colors, now, detail: true};
 const web = S.usage('web', base);
 assert.equal(web.state, 'ok');
-same(web.items.map(i => [i.key, i.value]), [['p:blog', 3000], ['p:shop', 1000], ['system', 1000]]);
-same(web.items.map(i => i.pct), [60, 20, 20]);
+same(web.items.map(i => [i.key, i.kind, i.label, i.value]), [['p:blog', 'project', 'blog', 3000], ['p:shop', 'project', 'shop', 1000],
+  ['platform', 'system', 'boxmunge', 250], ['unmatched', 'free', 'Unmatched', 950]]);
+same(web.items.map(i => i.pct), [58, 19, 5, 18]);
+assert.ok(!web.items.some(i => i.key === 'system'));
+same(web.items[2].children.map(c => [c.label, c.value]), [['dashboard', 50], ['Dashboard and sign-in', 200]]);   // its own hosts' row comes last, like Linux on CPU
+assert.equal(web.lookup.get('sys:dashboard').pct, 'in boxmunge · 1%');
+assert.match(web.items[3].tip, /^Requests for no site on this box: mostly scanners and bots/);
 assert.equal(web.items[0].extra, '500 MB');
 same(web.notes.map(n => n.text), ['No requests: wiki']);
-assert.equal(web.rest.v.n, '5.0k'); assert.equal(web.rest.l3, 'in 3 h so far');
+assert.equal(web.rest.v.n, '5.2k'); assert.equal(web.rest.l3, 'in 3 h so far');
 assert.equal(web.meta[0].text, '3 h so far'); assert.equal(web.meta[0].chip, true);
-assert.match(web.items[0].tip, /^3,000 requests in 3 h so far, 60% of all\. 500 MB sent\.$/);
-assert.match(web.items.find(i => i.key === 'system').tip, /matched no site.*950\./);
+assert.match(web.items[0].tip, /^3,000 requests in 3 h so far, 58% of all\. 500 MB sent\.$/);
+assert.match(web.items[2].tip, /boxmunge's own pages/);
 // CPU: out of the box's capacity (cpus x covered seconds); Idle is what was left, hatched like Free and always last.
 const cpu = S.usage('cpu', base);
 same(cpu.items.map(i => [i.key, i.kind]), [['p:blog', 'project'], ['p:shop', 'project'], ['system', 'system'], ['idle', 'free']]);
@@ -168,7 +174,7 @@ assert.equal(failed.state, 'off'); assert.equal(failed.problem, 'The usage histo
 assert.equal(S.usage('cpu', {...base, doc: null}).state, 'loading');
 const stale = S.usage('web', {...base, stale: {time: '14:02', reason: 'Could not be read.'}});
 assert.equal(stale.stale, true); assert.equal(stale.meta[0].text, 'As of 14:02');
-const quiet = {...doc, traffic: {...doc.traffic, projects: [], other_requests: 0}};
+const quiet = {...doc, traffic: {...doc.traffic, projects: [], platform_requests: 0, other_requests: 0}};
 const qw = S.usage('web', {...base, doc: quiet});
 same(qw.items, []); same(qw.notes.map(n => n.text), ['No requests: blog, shop, wiki', 'No requests in the last 24 h.']);
 // A full window reads "Last 24 h" and "in 24 h".
@@ -195,12 +201,12 @@ const tight = S.group([...rowsOf('a', 9), ...rowsOf('b', 8), ...rowsOf('c', 7), 
 same(tight.own.map(r => r.name), ['a', 'b', 'c', 'd']); same(tight.other.map(r => r.name + (r.env ? '·s' : '')), ['e', 'e·s', 'f']);
 for (const gr of [g7, tight]) assert.ok(gr.other.length === 0 || gr.other.length >= 2);
 assert.equal(S.group([...rowsOf('a', 9, 1), ...rowsOf('b', 8, 1), ...rowsOf('c', 7)]).other.length, 0);   // 5 rows: all own
-// Usage: a user project's staging rows are its own; a system project's are part of System.
+// Usage: a user project's staging rows are its own; a system project's are part of boxmunge on Traffic.
 const sdoc = {...doc, traffic: {...doc.traffic, projects: [...doc.traffic.projects, {project: 'blog', env: 'staging', requests: 500, bytes_out: 2e6},
   {project: 'dashboard', env: 'staging', requests: 50, bytes_out: 1e6}].sort((a, b) => a.project.localeCompare(b.project) || a.env.localeCompare(b.env))}};
 const sw = S.usage('web', {...base, doc: sdoc});
-same(sw.items.map(i => [i.key, i.value]), [['p:blog', 3000], ['s:blog', 500], ['p:shop', 1000], ['system', 1050]]);
+same(sw.items.map(i => [i.key, i.value]), [['p:blog', 3000], ['s:blog', 500], ['p:shop', 1000], ['platform', 300], ['unmatched', 950]]);
 assert.equal(sw.items[1].extra, '2.0 MB'); assert.match(sw.items[1].tip, /^Staging: 500 requests/);
-same(sw.items.find(i => i.key === 'system').children.map(c => [c.label, c.value]), [['dashboard', 100], ['No site matched', 950]]);
+same(sw.items.find(i => i.key === 'platform').children.map(c => [c.label, c.value]), [['dashboard', 100], ['Dashboard and sign-in', 200]]);
 
 console.log('starter_share ok');

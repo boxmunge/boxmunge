@@ -137,7 +137,7 @@
   /** Ring items, lookup and notes from user projects, System (with its parts) and the spare capacity (Memory's Free,
       CPU's Idle): spare {key, label, value, tip}, always last and hatched.
       users: [{name, env?, value, reason?}] (env "staging": the project's staging; value null: not measured);
-      sys: {value, parts: [{name, value}], rest, tip}; tipOf(row, value, pct): a project row's tip; fmt(value): its readout ({n, u}). */
+      sys: {value, parts: [{name, value}], rest, tip, key?, label?} (Traffic's is "boxmunge", not System); tipOf(row, value, pct): a project row's tip; fmt(value): its readout ({n, u}). */
   function ring(chart, {users, sys, spare = null, colors, tipOf, detail, fmt = FMT[chart]}) {
     const g = group(users);
     const projectItem = p => {
@@ -152,7 +152,7 @@
       const parts = detail ? sys.parts.filter(p => p.value > 0).sort((a, b) => b.value - a.value || cmp(a.name, b.name))
         .map(p => ({key: `sys:${p.name}`, kind: "sys", name: p.name, label: p.name, value: p.value})) : [];
       if (parts.length && sys.rest > 0) parts.push({key: "sys:", kind: "sys", name: "", label: sys.restLabel, value: sys.rest});
-      items.push({key: "system", kind: "system", label: "System", value: sys.value, tip: sys.tip, children: parts.length ? parts : null});
+      items.push({key: sys.key || "system", kind: "system", label: sys.label || "System", value: sys.value, tip: sys.tip, children: parts.length ? parts : null});
     }
     if (spare && spare.value > 0) items.push({...spare, kind: "free"});
     const total = items.reduce((a, i) => a + i.value, 0), pcts = percents(items.map(i => i.value));
@@ -165,7 +165,7 @@
       for (const c of it.children || []) {
         c.pctText = shareText(c.value, total); c.v = fmt(c.value);
         if (c.kind === "project") c.tip = tipOf(c, c.value, c.pctText);
-        lookup.set(c.key, {slice: it.key, label: c.label, v: c.v, pct: `in ${it.kind === "system" ? "System" : "Other"} · ${c.pctText}`});
+        lookup.set(c.key, {slice: it.key, label: c.label, v: c.v, pct: `in ${it.kind === "system" ? it.label : "Other"} · ${c.pctText}`});
       }
     });
     for (const p of g.zero) lookup.set(rowKey(p), {slice: null, label: rowLabel(p), v: {n: "–", u: ""}, pct: ZERO[chart][1]});
@@ -235,7 +235,9 @@
     }
     const parts = [...sysRows.values()];
     const known = parts.filter(p => systemNames.has(p.name));
-    const rest = web ? sec.other_requests : sec.other_seconds;
+    // Traffic: boxmunge's own hosts (dashboard, plugin UIs, sign-in) and its system projects are "boxmunge"; requests
+    // for no site at all are "Unmatched", the spare slice. CPU: the platform and the kernel are System.
+    const rest = web ? sec.platform_requests : sec.other_seconds;
     const sysValue = rest + parts.reduce((a, p) => a + p.value, 0);
     const covered = sec.covered_s, cpus = sec.cpus;
     // CPU is drawn out of the box's capacity over the covered time, so Idle shows what was left. Counter jitter can put
@@ -251,12 +253,15 @@
       : capacity ? (row, v, pct) => `${env(row)}${plain(FMT.cpu(v / covered))} on average over ${cov.sub.slice(3)}: ${pct} of the box's ${cpus} vCPU, ${shareText(v, busySeconds)} of the CPU used.`
         : (row, v, pct) => `${env(row)}${plain(FMT.cpu(v / covered))} on average over ${cov.sub.slice(3)}: ${pct} of the CPU used.`;
     const sysTip = web
-      ? `Requests to this dashboard and plugins, plus requests that matched no site (usually scanners): ${BM.fmt.num(sec.other_requests)}.`
+      ? "Requests to boxmunge's own pages: this dashboard, plugin screens and the sign-in page."
       : `boxmunge's own services and plugins, plus Linux itself. ${plain(FMT.cpu(known.reduce((a, p) => a + p.value, 0) / covered))} of it is boxmunge and plugins.`;
     const m = ring(chart, {users: list, colors, tipOf, detail, fmt: web ? FMT.web : v => FMT.cpu(v / covered),
-      sys: {value: sysValue, parts, rest, restLabel: web ? "No site matched" : "Linux and the rest", tip: sysTip},
-      spare: capacity ? {key: "idle", label: "Idle", value: Math.max(0, capacity - busySeconds),
-        tip: `CPU time nothing used: the box's ${cpus} vCPU had this much to spare on average.`} : null});
+      sys: web ? {value: sysValue, parts, rest, restLabel: "Dashboard and sign-in", tip: sysTip, key: "platform", label: "boxmunge"}
+        : {value: sysValue, parts, rest, restLabel: "Linux and the rest", tip: sysTip},
+      spare: web ? {key: "unmatched", label: "Unmatched", value: sec.other_requests,
+        tip: "Requests for no site on this box: mostly scanners and bots probing the address."}
+        : capacity ? {key: "idle", label: "Idle", value: Math.max(0, capacity - busySeconds),
+          tip: `CPU time nothing used: the box's ${cpus} vCPU had this much to spare on average.`} : null});
     if (web) {
       for (const it of m.items) if (it.kind === "project") it.extra = BM.fmt.bytes(rows.get(it.key)?.bytes_out ?? 0);
       if (!m.total) m.notes.push({icon: "info", text: `No requests in the last ${PERIOD[window]}.`});
