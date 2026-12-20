@@ -417,11 +417,13 @@
   const usagePath = w => `/api/usage?window=${w}`;
   const clock = t => new Date(t).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
   const lastOf = arr => arr ? arr[arr.length - 1] : null;
+  /** The *System projects* setting decides whether plugins' own projects are rows of their own here too, or
+      fold into System (memory, CPU) and boxmunge (traffic). */
   function shareProjects() {
-    const users = BM.store.projects(false), names = new Set(users.map(r => r.project));
+    const users = BM.store.projects(showSystem()), names = new Set(users.map(r => r.project));
     return {users, names, system: BM.store.projects(true).filter(r => !names.has(r.project))};
   }
-  function renderShareColors() { BM.share.setColors(BM.shareModel.assignColors(BM.store.projects(false).map(r => r.project))); }
+  function renderShareColors() { BM.share.setColors(BM.shareModel.assignColors(BM.store.projects(showSystem()).map(r => r.project))); }
   function renderShareMem() {
     if (!BM.store.snap.status) return;
     if (BM.charts.live || !share.memInput) {
@@ -478,7 +480,7 @@
     net.traffic = BM.cache.peek("/api/traffic") ?? null; net.shield = BM.cache.peek("/api/shield") ?? null;
     BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderShareColors(); renderShareUsage(false); renderProjects(); renderActivity(); });
     BM.on("metrics", renderMetrics);
-    BM.on("prefs", () => { if (visible) { renderProjects(); renderShareMem(); renderShareUsage(false); } else dirty = true; });
+    BM.on("prefs", () => { if (visible) { renderProjects(); renderShareColors(); renderShareMem(); renderShareUsage(false); } else dirty = true; });
   }
   function show() {
     visible = true;

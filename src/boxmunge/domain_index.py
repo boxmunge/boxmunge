@@ -85,7 +85,7 @@ def _hosts(path: Any) -> list[str]:
     return hosts
 
 
-def _plugin_project(paths: BoxPaths, name: str) -> bool:
+def plugin_project(paths: BoxPaths, name: str) -> bool:
     """Whether *name* is a registered plugin's own project (in any phase,
     a failed install's too): plugin install writes it a manifest with a
     `plugin` block and no `hosts`, as the gate, not Caddy's project site,
@@ -113,7 +113,7 @@ def project_domains(paths: BoxPaths, name: str) -> ProjectDomains:
     try:
         production = [Domain(h, name, PRODUCTION) for h in _hosts(paths.project_manifest(name))]
     except ManifestError as e:
-        if _plugin_project(paths, name):
+        if plugin_project(paths, name):
             return ProjectDomains(name, DEPLOYED, None, ())
         return ProjectDomains(name, UNREADABLE, str(e), ())
     if not os.path.lexists(paths.project_staging_caddy_site(name)):

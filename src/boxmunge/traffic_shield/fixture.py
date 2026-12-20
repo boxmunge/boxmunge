@@ -16,6 +16,9 @@ _SCENARIOS = (("crowdsecurity/ssh-bf", 9), ("crowdsecurity/http-probing", 5),
               ("crowdsecurity/http-sensitive-files", 3), ("crowdsecurity/ssh-slow-bf", 2))
 # Share of requests finishing within each bound (Caddy's default buckets).
 _SPREAD = (0.2, 0.45, 0.7, 0.85, 0.93, 0.97, 0.985, 0.995, 0.998, 0.999, 1.0)
+# boxmunge's sign-in host and one that nothing serves (a scanner probing the address).
+PLATFORM_HOSTS = frozenset({"auth.example.test"})
+_EXTRA = (("auth.example.test", 0.1, 2000), ("192.0.2.200", 0.6, 300))
 
 
 class FixtureSources:
@@ -36,6 +39,9 @@ class FixtureSources:
                 mapped[(name, STAGING)] = [f"{STAGING_PREFIX}{name}.example.test"]
         return mapped
 
+    def platform_hosts(self) -> frozenset[str]:
+        return PLATFORM_HOSTS
+
     def scrape(self) -> Scrape:
         now = self._clock()
         dt, self._last = (0.0 if self._last is None else now - self._last), now
@@ -48,6 +54,11 @@ class FixtureSources:
             hosts[host] = HostCounters(
                 requests=count, classes=[int(count * 0.9), int(count * 0.05), int(count * 0.04), int(count * 0.01)],
                 bytes_out=count * (9000 + 3000 * index), buckets=[int(count * s) for s in _SPREAD[:len(BOUNDS)]])
+        for host, rate, size in _EXTRA:
+            self._totals[host] = self._totals.get(host, 0.0) + rate * dt
+            count = int(self._totals[host])
+            hosts[host] = HostCounters(requests=count, classes=[count, 0, 0, 0], bytes_out=count * size,
+                                       buckets=[int(count * s) for s in _SPREAD[:len(BOUNDS)]])
         return Scrape(reload=1.0, hosts=hosts)
 
     def shield(self, now: float) -> dict[str, Any]:

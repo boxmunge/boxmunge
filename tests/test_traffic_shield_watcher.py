@@ -53,6 +53,44 @@ def test_live_sources_map_projects_by_manifest_hosts(paths):
         ("tiny", PRODUCTION): ["tiny.example.com", "www.tiny.example.com"]}     # newapp: no manifest yet
 
 
+def test_live_sources_map_each_plugin_ui_host_to_its_plugin_project(paths, monkeypatch):
+    from types import SimpleNamespace
+    from boxmunge import plugin_store
+    (paths.state / "projects.txt").write_text("dashboard\n")
+    monkeypatch.setattr(plugin_store, "installed", lambda p: {
+        "dashboard": SimpleNamespace(host="UI.Box.example.com."), "gone": SimpleNamespace(host="old.example.com")})
+    assert LiveSources(paths, warn=lambda *a: None).projects() == {("dashboard", PRODUCTION): ["ui.box.example.com"]}
+
+
+def test_unreadable_plugin_registrations_are_warned_and_their_hosts_count_box_wide(paths, monkeypatch):
+    from boxmunge import plugin_store
+    from boxmunge.state import StateError
+    warned = []
+
+    def unreadable(p):
+        raise StateError("Cannot read plugin registrations")
+    (paths.state / "projects.txt").write_text("dashboard\n")
+    monkeypatch.setattr(plugin_store, "installed", unreadable)
+    assert LiveSources(paths, warn=lambda key, detail: warned.append((key, detail))).projects() == {}
+    assert warned == [("plugin hosts", "plugin UI hosts unknown, counted box-wide only: Cannot read plugin registrations")]
+
+
+def test_live_sources_name_the_sign_in_host_as_boxmunges_own(paths, monkeypatch):
+    from boxmunge import ui_config
+    from boxmunge.state import StateError
+    warned = []
+    live = LiveSources(paths, warn=lambda key, detail: warned.append(key))
+    assert live.platform_hosts() == frozenset()                              # no UI set up
+    monkeypatch.setattr(ui_config, "configured", lambda p: True)
+    monkeypatch.setattr(ui_config, "read", lambda p: {"version": 1, "auth_host": "auth.box.example.com"})
+    assert live.platform_hosts() == frozenset({"auth.box.example.com"}) and warned == []
+
+    def unreadable(p):
+        raise StateError("Cannot read UI configuration")
+    monkeypatch.setattr(ui_config, "read", unreadable)
+    assert live.platform_hosts() == frozenset() and warned == ["sign-in host"]
+
+
 def test_live_sources_map_a_running_staging_site_to_its_projects_staging(paths):
     from boxmunge.staged_release import release_dir, slot_dir
     (paths.state / "projects.txt").write_text("tiny\n")
@@ -74,6 +112,7 @@ class Sources:
         self.shield_reads = 0
         self.mapping = {("shop", PRODUCTION): ["shop.example.com", "www.shop.example.com"],
                         ("shop", STAGING): ["staging.shop.example.com"], ("blog", PRODUCTION): ["blog.example.com"]}
+        self.platform = frozenset()
 
     def scrape(self):
         if self.scrape_result is not None:
@@ -89,6 +128,9 @@ class Sources:
 
     def projects(self):
         return self.mapping
+
+    def platform_hosts(self):
+        return self.platform
 
     def shield(self, now):
         self.shield_reads += 1
@@ -134,6 +176,21 @@ def test_a_host_outside_every_project_is_warned_about_not_dropped():
         w.tick()
         clock[0] += 10.0
     assert warned == ["traffic host ui.example.com"] * 2        # DailyWarnings keeps it to one a day
+    assert w.traffic()["windows"][0]["box"]["requests"] == 56
+
+
+def test_boxmunge_own_hosts_keep_their_row_and_are_not_warned_about():
+    clock, sources, warned, heard = [0.0], Sources(), [], []
+    sources.platform = frozenset({"ui.example.com"})
+    w = Watcher(sources, clock=lambda: clock[0], wall=lambda: 1797600000.0 + clock[0],
+                warn=lambda key, detail: warned.append(key))
+    w._thread = object()
+    w._listener = lambda dt, steps, mapped, platform: heard.append((sorted(steps), platform))
+    for _ in range(3):
+        w.tick()
+        clock[0] += 10.0
+    assert warned == []
+    assert heard == [(["shop.example.com", "staging.shop.example.com", "ui.example.com"], frozenset({"ui.example.com"}))] * 2
     assert w.traffic()["windows"][0]["box"]["requests"] == 56
 
 

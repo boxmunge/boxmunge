@@ -37,6 +37,7 @@ Unit = tuple[str, str]   # (project, environment)
 class Sources(Protocol):
     def scrape(self) -> Scrape | Missing: ...
     def projects(self) -> dict[Unit, list[str]] | Missing: ...
+    def platform_hosts(self) -> frozenset[str]: ...
     def shield(self, now: float) -> dict[str, Any]: ...
 
 
@@ -53,6 +54,7 @@ class Watcher:
         self._thread: threading.Thread | None = None
         self._history = TrafficHistory()
         self._projects: dict[Unit, list[str]] | Missing = Missing(PENDING)
+        self._platform: frozenset[str] = frozenset()
         self._projects_at = float("-inf")
         self._shield: dict[str, Any] | None = None
         self._shield_at = float("-inf")
@@ -60,7 +62,7 @@ class Watcher:
         self._failed_at: float | None = None
         self._failure: str | None = None
         self._kept = False
-        self._listener: Callable[[float, dict[str, Any], dict[Unit, list[str]]], None] | None = None
+        self._listener: Callable[[float, dict[str, Any], dict[Unit, list[str]], frozenset[str]], None] | None = None
         self.threads_started = 0
 
     def traffic(self) -> dict[str, Any]:
@@ -74,10 +76,10 @@ class Watcher:
             readings = self._shield
         return report.shield_detail(readings) if detail else report.shield(readings)
 
-    def keep_running(self, listener: Callable[[float, dict[str, Any], dict[Unit, list[str]]], None]) -> None:
+    def keep_running(self, listener: Callable[[float, dict[str, Any], dict[Unit, list[str]], frozenset[str]], None]) -> None:
         """Watch for the process's life, read or not, handing *listener*
-        (seconds, per-host step, (project, environment) -> hosts) every step taken while
-        the project map is known, on the watcher thread."""
+        (seconds, per-host step, (project, environment) -> hosts, boxmunge's own hosts)
+        every step taken while the project map is known, on the watcher thread."""
         with self._lock:
             self._kept, self._listener = True, listener
             if self._failed_at is None:
@@ -151,24 +153,25 @@ class Watcher:
         now = self._clock()
         scrape = self._sources.scrape()
         at = self._wall()
-        projects = None
+        projects = platform = None
         if now - self._projects_at >= HOSTS_EVERY:
-            projects, self._projects_at = self._sources.projects(), now
+            projects, platform, self._projects_at = self._sources.projects(), self._sources.platform_hosts(), now
         with self._lock:
             if projects is not None:
-                self._projects = projects
-            mapped = self._projects
-            known = None if isinstance(mapped, Missing) else {h for hosts in mapped.values() for h in hosts}
+                self._projects, self._platform = projects, platform
+            mapped, ours = self._projects, self._platform
+            # boxmunge's own hosts keep their own row, so they are neither folded nor warned about.
+            known = None if isinstance(mapped, Missing) else {h for hosts in mapped.values() for h in hosts} | ours
             folded = self._history.add(scrape, now, at, known=known)
             step, listener = self._history.last_step, self._listener
             watched = now - self._last_shield_read <= SHIELD_LINGER
             due = watched and (self._shield is None or now - self._shield_at >= SHIELD_EVERY)
         if listener is not None and step is not None and not isinstance(mapped, Missing):
-            listener(step[0], step[1], mapped)
+            listener(step[0], step[1], mapped, ours)
         if self._warn is not None:
             for host in sorted(folded):
                 self._warn(f"traffic host {host}", "counted box-wide only: no project's manifest "
-                                                    "lists it (the UI, or an override's own host?)")
+                                                    "lists it (an override's own host?)")
         if due:
             readings = {**self._sources.shield(at), "at": at}
             with self._lock:
@@ -216,9 +219,10 @@ class LiveSources:
     def projects(self) -> dict[Unit, list[str]] | Missing:
         """Each registered project's hosts per environment, as domain_index
         knows them: the manifest's, and `staging.<host>` while its staging
-        site is up. A project whose hosts cannot all be read keeps the known
-        ones; the rest count box-wide only."""
-        from boxmunge.domain_index import normalise, project_domains
+        site is up; a plugin's project also has its UI host (the gate, not
+        its manifest, routes that). A project whose hosts cannot all be read
+        keeps the known ones; the rest count box-wide only."""
+        from boxmunge.domain_index import PRODUCTION, normalise, project_domains
         from boxmunge.project_registry import ProjectRegistryError, load_registered_projects
         from boxmunge.traffic_shield import NOT_MAPPED
         try:
@@ -234,7 +238,32 @@ class LiveSources:
                 self._warn(f"project {name}", f"hosts unknown: {entry.problem}")
             for domain in entry.domains:
                 mapped.setdefault((name, domain.environment), []).append(normalise(domain.name))
+        for name, host in self._plugin_hosts().items():
+            if name in names:
+                mapped.setdefault((name, PRODUCTION), []).append(normalise(host))
         return mapped
+
+    def _plugin_hosts(self) -> dict[str, str]:
+        from boxmunge import plugin_store
+        from boxmunge.state import StateError
+        try:
+            return {name: g.host for name, g in plugin_store.installed(self._paths).items() if g.host}
+        except StateError as e:
+            self._warn("plugin hosts", f"plugin UI hosts unknown, counted box-wide only: {e}")
+            return {}
+
+    def platform_hosts(self) -> frozenset[str]:
+        """boxmunge's own hosts that belong to no plugin: the sign-in (auth)
+        host. Unreadable is said once a day; its traffic then counts as unmatched."""
+        from boxmunge import ui_config
+        from boxmunge.domain_index import normalise
+        from boxmunge.state import StateError
+        try:
+            if ui_config.configured(self._paths):
+                return frozenset({normalise(ui_config.read(self._paths)["auth_host"])})
+        except StateError as e:
+            self._warn("sign-in host", f"sign-in host unknown, counted box-wide only: {e}")
+        return frozenset()
 
     def shield(self, now: float) -> dict[str, Any]:
         from datetime import datetime, timezone

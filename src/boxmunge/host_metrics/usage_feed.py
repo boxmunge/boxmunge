@@ -62,22 +62,25 @@ def cpu_step(prev: dict[str, Any], cur: dict[str, Any]) -> CpuStep | None:
     return dt, round(busy / total * cpus * dt * 1e6), projects, cpus
 
 
-def traffic_step(steps: dict[str, tuple[int, ...]], mapped: dict[Unit, list[str]]
-                 ) -> tuple[dict[Unit, tuple[int, int]], tuple[int, int]]:
-    """(requests, bytes out) per (project, environment) and for every other host."""
+def traffic_step(steps: dict[str, tuple[int, ...]], mapped: dict[Unit, list[str]], platform: frozenset[str]
+                 ) -> tuple[dict[Unit, tuple[int, int]], tuple[int, int], tuple[int, int]]:
+    """(requests, bytes out) per (project, environment), for boxmunge's own
+    *platform* hosts and for every other host."""
     from boxmunge.traffic_shield.traffic import BYTES_OUT, REQUESTS
     owner = {host: unit for unit, hosts in mapped.items() for host in hosts}
     projects: dict[Unit, tuple[int, int]] = {}
-    other = (0, 0)
+    ours = other = (0, 0)
     for host, step in steps.items():
         sent = (step[REQUESTS], step[BYTES_OUT])
         project = owner.get(host)
-        if project is None:
+        if project is None and host in platform:
+            ours = (ours[0] + sent[0], ours[1] + sent[1])
+        elif project is None:
             other = (other[0] + sent[0], other[1] + sent[1])
         else:
             was = projects.get(project, (0, 0))
             projects[project] = (was[0] + sent[0], was[1] + sent[1])
-    return projects, other
+    return projects, ours, other
 
 
 class UsageUnavailable(Exception):
@@ -139,10 +142,11 @@ class UsageRecorder:
             self.history.record_cpu(*step)  # type: ignore[union-attr]
         self._flush_if_due()
 
-    def on_traffic(self, dt: float, steps: dict[str, tuple[int, ...]], mapped: dict[Unit, list[str]]) -> None:
-        """The watcher's listener: one Caddy step and the host map it was taken with."""
-        projects, other = traffic_step(steps, mapped)
-        self.history.record_traffic(dt, projects, other)  # type: ignore[union-attr]
+    def on_traffic(self, dt: float, steps: dict[str, tuple[int, ...]], mapped: dict[Unit, list[str]],
+                   platform: frozenset[str]) -> None:
+        """The watcher's listener: one Caddy step and the host maps it was taken with."""
+        projects, ours, other = traffic_step(steps, mapped, platform)
+        self.history.record_traffic(dt, projects, ours, other)  # type: ignore[union-attr]
         self._flush_if_due()
 
     def _flush_if_due(self) -> None:

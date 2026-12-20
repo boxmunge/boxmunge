@@ -61,7 +61,9 @@
   transition:stroke-width var(--bm-dur-quick) var(--bm-ease-enter),opacity var(--bm-dur-quick) var(--bm-ease-enter)}
 .sh-arc.k-other{--c:var(--sh-other)}
 .sh-arc.k-system{--c:var(--sh-system)}
-.sh-arc.k-free{stroke:url(#sh-hatch-mem)}
+[data-chart="mem"] .sh-arc.k-free{stroke:url(#sh-hatch-mem)}
+[data-chart="cpu"] .sh-arc.k-free{stroke:url(#sh-hatch-cpu)}
+[data-chart="web"] .sh-arc.k-free{stroke:url(#sh-hatch-web)}
 .sh-hb{fill:var(--sh-hatch-bg)}
 .sh-hl{stroke:var(--sh-hatch-line);stroke-width:1.25}
 .sh-hit{fill:none;stroke:transparent;stroke-width:26;pointer-events:stroke;cursor:default}

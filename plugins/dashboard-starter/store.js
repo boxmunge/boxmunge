@@ -229,10 +229,10 @@
     snap, metrics, connect, loadCatalog, loadUi, loadSession, backfill, staleOf,
     get catalog() { return catalog; }, get ui() { return ui; }, get session() { return session; }, get live() { return state; },
     entry, tier, can, projectState,
-    /** Projects the owner sees: real ones, minus system and plugin projects unless asked for. */
+    /** Projects the owner sees: their own, plus plugins' own projects (status rows of kind "plugin") when asked for. */
     projects(includeSystem = false) {
       const rows = snap.status?.projects || [];
-      return rows.filter(r => includeSystem || !(r.kind === "plugin" || r.kind === "system" || r.fixture === true));
+      return rows.filter(r => includeSystem || r.kind !== "plugin");
     },
     project(name) { return (snap.status?.projects || []).find(r => r.project === name) || null; },
   };

@@ -30,7 +30,7 @@ def filled_history():
     h.record_cpu(2.0, 6_000_000, {("shop", PRODUCTION): 2_000_000, ("shop", STAGING): 250_000,
                                   ("blog", PRODUCTION): 1_000_000, ("gone", PRODUCTION): 500_000}, 4)
     h.record_traffic(10.0, {("shop", PRODUCTION): (10, 1000), ("shop", STAGING): (1, 5),
-                            ("gone", PRODUCTION): (2, 20)}, (3, 30))
+                            ("gone", PRODUCTION): (2, 20)}, (4, 40), (3, 30))
     return h
 
 
@@ -72,6 +72,7 @@ def test_a_registered_plugin_reads_usage_by_default_and_deleted_projects_count_a
     assert [(r['project'], r['env']) for r in data['traffic']['projects']] == [
         ('blog', 'production'), ('shop', 'production'), ('shop', 'staging')]
     assert (data['traffic']['other_requests'], data['traffic']['other_bytes_out']) == (5, 50)
+    assert (data['traffic']['platform_requests'], data['traffic']['platform_bytes_out']) == (4, 40)
 
 
 @pytest.mark.parametrize('params', [{}, {'window': '1h'}, {'window': '24h', 'project': 'shop'}])

@@ -10,8 +10,10 @@ most one bucket (5 min of 24 h, 1 h of 7 d).
 A bucket holds CPU as exact counter deltas, never percentages: microseconds
 per project environment (production, or its staging copy), the box's busy
 microseconds, and the seconds those steps cover;
-traffic as requests and bytes out per project environment, the rest of the box's traffic
-(hosts no project lists) and the seconds those steps cover. Platform/other
+traffic as requests and bytes out per project environment, boxmunge's own hosts'
+(the dashboard and other plugin UIs, the sign-in host), the rest of the box's
+traffic (hosts nothing lists: mostly scanners) and the seconds those steps
+cover. Format 1 (no platform traffic, counted in other) still loads. Platform/other
 CPU is box busy time minus the listed projects', worked out when read.
 
 Thread-safe: the sampler and watcher threads record, request threads read.
@@ -31,11 +33,12 @@ from boxmunge.domain_index import ENVIRONMENTS
 FINE_STEP, FINE_KEEP = 300, 86400
 COARSE_STEP, COARSE_KEEP = 3600, 30 * 86400
 WINDOWS = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
-FORMAT = 1
+FORMAT = 2
 _TIERS = (("fine", FINE_STEP, FINE_KEEP), ("coarse", COARSE_STEP, COARSE_KEEP))
 
 # One bucket: [cpu covered s, box busy usec, traffic covered s, other requests,
-# other bytes out, {(project, environment): [cpu usec, requests, bytes out]}].
+# other bytes out, {(project, environment): [cpu usec, requests, bytes out]},
+# platform requests, platform bytes out].
 # The document writes the rows as [project, environment, cpu usec, requests,
 # bytes out] (JSON keys are strings only).
 Bucket = list[Any]
@@ -43,7 +46,7 @@ Unit = tuple[str, str]
 
 
 def _empty() -> Bucket:
-    return [0.0, 0, 0.0, 0, 0, {}]
+    return [0.0, 0, 0.0, 0, 0, {}, 0, 0]
 
 
 def iso(at: float) -> str:
@@ -72,14 +75,16 @@ class UsageHistory:
                     bucket[5].setdefault(unit, [0, 0, 0])[0] += usec
 
     def record_traffic(self, dt: float, projects: dict[Unit, tuple[int, int]],
-                       other: tuple[int, int]) -> None:
+                       platform: tuple[int, int], other: tuple[int, int]) -> None:
         """One watcher step of *dt* seconds: (requests, bytes out) per
-        (project, environment) and for the rest of the box."""
+        (project, environment), for boxmunge's own hosts and for the rest of the box."""
         with self._lock:
             for bucket in self._buckets_locked():
                 bucket[2] += dt
                 bucket[3] += other[0]
                 bucket[4] += other[1]
+                bucket[6] += platform[0]
+                bucket[7] += platform[1]
                 for unit, (requests, sent) in projects.items():
                     row = bucket[5].setdefault(unit, [0, 0, 0])
                     row[1] += requests
@@ -113,7 +118,7 @@ class UsageHistory:
                 if start + step > now - seconds:
                     _merge(total, bucket)
             since, cpus = self.since, self.cpus
-        cpu_s, busy, web_s, other_req, other_bytes, rows = total
+        cpu_s, busy, web_s, other_req, other_bytes, rows, platform_req, platform_bytes = total
         listed = sum(row[0] for row in rows.values())
         cpu_covered, web_covered = min(round(cpu_s), seconds), min(round(web_s), seconds)
         return {
@@ -126,6 +131,7 @@ class UsageHistory:
                     "total_busy_seconds": _seconds(busy), "cpus": cpus, "covered_s": cpu_covered},
             "traffic": {"projects": [{"project": p, "env": e, "requests": r[1], "bytes_out": r[2]}
                                      for (p, e), r in sorted(rows.items())],
+                        "platform_requests": platform_req, "platform_bytes_out": platform_bytes,
                         "other_requests": other_req, "other_bytes_out": other_bytes,
                         "covered_s": web_covered},
         }
@@ -135,7 +141,7 @@ class UsageHistory:
     def document(self) -> dict[str, Any]:
         with self._lock:
             return {"format": FORMAT, "since": self.since, "cpus": self.cpus,
-                    **{name: [[start, *b[:5], [[p, e, *r] for (p, e), r in sorted(b[5].items())]]
+                    **{name: [[start, *b[:5], [[p, e, *r] for (p, e), r in sorted(b[5].items())], b[6], b[7]]
                               for start, b in sorted(tier.items())]
                        for name, tier in self._tiers.items()}}
 
@@ -144,7 +150,7 @@ class UsageHistory:
         """Raises ValueError for anything but a document this module wrote."""
         if not isinstance(doc, dict) or set(doc) != {"format", "since", "cpus", *(n for n, _, _ in _TIERS)}:
             raise ValueError("not a usage history document")
-        if doc["format"] != FORMAT:
+        if type(doc["format"]) is not int or doc["format"] not in (1, FORMAT):
             raise ValueError(f"usage history format {doc['format']!r}, expected {FORMAT}")
         if not _number(doc["since"]):
             raise ValueError("since is not a time")
@@ -154,23 +160,27 @@ class UsageHistory:
         history = cls(wall=wall, since=float(doc["since"]))
         history.cpus = cpus
         for name, step, _ in _TIERS:
-            history._tiers[name] = _buckets(doc[name], step)
+            history._tiers[name] = _buckets(doc[name], step, doc["format"])
         return history
 
 
-def _buckets(entries: Any, step: int) -> dict[int, Bucket]:
+def _buckets(entries: Any, step: int, version: int) -> dict[int, Bucket]:
+    """Format 1 buckets have no platform totals: its traffic was counted in other."""
     if not isinstance(entries, list):
         raise ValueError("a tier is not a list")
     tier: dict[int, Bucket] = {}
+    width = 7 if version == 1 else 9
     for entry in entries:
-        if not isinstance(entry, list) or len(entry) != 7:
-            raise ValueError("a bucket is not [start, five totals, projects]")
-        start, cpu_s, busy, web_s, other_req, other_bytes, rows = entry
+        if not isinstance(entry, list) or len(entry) != width:
+            raise ValueError("a bucket is not [start, five totals, projects, two platform totals]")
+        start, cpu_s, busy, web_s, other_req, other_bytes, rows, platform_req, platform_bytes = (
+            [*entry, 0, 0] if version == 1 else entry)
         if not _count(start) or start % step or start in tier:
             raise ValueError(f"bucket start {start!r} is not a fresh multiple of {step}")
-        if not (_number(cpu_s) and _number(web_s) and all(map(_count, (busy, other_req, other_bytes)))):
+        if not (_number(cpu_s) and _number(web_s)
+                and all(map(_count, (busy, other_req, other_bytes, platform_req, platform_bytes)))):
             raise ValueError("a bucket total is not a non-negative number")
-        tier[start] = [float(cpu_s), busy, float(web_s), other_req, other_bytes, _rows(rows)]
+        tier[start] = [float(cpu_s), busy, float(web_s), other_req, other_bytes, _rows(rows), platform_req, platform_bytes]
     return tier
 
 
@@ -189,7 +199,7 @@ def _rows(entries: Any) -> dict[Unit, list[int]]:
 
 
 def _merge(into: Bucket, bucket: Bucket) -> None:
-    for i in range(5):
+    for i in (0, 1, 2, 3, 4, 6, 7):
         into[i] += bucket[i]
     for unit, row in bucket[5].items():
         total = into[5].setdefault(unit, [0, 0, 0])

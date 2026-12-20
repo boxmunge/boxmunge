@@ -17,8 +17,8 @@
   let root = null, panel = null, active = null, sticky = false, grace = 0, pointer = "mouse", period = "24h", onPeriod = null, colors = new Map();
 
   function figure(k, label) {
-    const defs = k === "mem" ? `<defs><pattern id="sh-hatch-mem" patternUnits="userSpaceOnUse" width="4" height="4" patternTransform="rotate(45)">
-      <rect width="4" height="4" class="sh-hb"/><line x1="0" y1="0" x2="0" y2="4" class="sh-hl"/></pattern></defs>` : "";
+    const defs = `<defs><pattern id="sh-hatch-${k}" patternUnits="userSpaceOnUse" width="4" height="4" patternTransform="rotate(45)">
+      <rect width="4" height="4" class="sh-hb"/><line x1="0" y1="0" x2="0" y2="4" class="sh-hl"/></pattern></defs>`;
     return `<figure class="sh-cell" data-chart="${k}" data-state="loading" aria-labelledby="sh-${k}-h" aria-describedby="sh-${k}-sum">
       <div class="sh-h"><span class="lbl" id="sh-${k}-h">${label}</span><span class="meta"></span></div>
       <div class="problem" hidden>${ic("warn")}<span class="grow"></span></div>

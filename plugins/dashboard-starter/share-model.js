@@ -130,14 +130,15 @@
 
   /* ---------- one ring ---------- */
   const BASIS = {mem: "of memory", web: "of requests", cpu: "of CPU use"};
-  const ZERO = {mem: ["Stopped", "stopped"], web: ["No requests", "no requests"], cpu: ["Idle", "idle"]};
+  const ZERO = {mem: ["Stopped", "stopped"], web: ["No requests", "no requests"], cpu: ["No CPU use", "no CPU use"]};   // "Idle" is the box's spare capacity slice
   // A project whose staging has a row: its zero is production's, said so ("Production stopped: blog").
-  const ZERO_PROD = {mem: "Production stopped", web: "No production requests", cpu: "Production idle"};
+  const ZERO_PROD = {mem: "Production stopped", web: "No production requests", cpu: "No production CPU use"};
   const LABEL = {mem: "Memory", web: "Traffic", cpu: "CPU"};
-  /** Ring items, lookup and notes from user projects, System (with its parts) and Free.
+  /** Ring items, lookup and notes from user projects, System (with its parts) and the spare capacity (Memory's Free,
+      CPU's Idle): spare {key, label, value, tip}, always last and hatched.
       users: [{name, env?, value, reason?}] (env "staging": the project's staging; value null: not measured);
-      sys: {value, parts: [{name, value}], rest, tip}; tipOf(row, value, pct): a project row's tip; fmt(value): its readout ({n, u}). */
-  function ring(chart, {users, sys, free = null, colors, tipOf, detail, fmt = FMT[chart]}) {
+      sys: {value, parts: [{name, value}], rest, tip, key?, label?} (Traffic's is "boxmunge", not System); tipOf(row, value, pct): a project row's tip; fmt(value): its readout ({n, u}). */
+  function ring(chart, {users, sys, spare = null, colors, tipOf, detail, fmt = FMT[chart]}) {
     const g = group(users);
     const projectItem = p => {
       const color = colors.get(p.name) || tierColor(2, 0);
@@ -151,10 +152,9 @@
       const parts = detail ? sys.parts.filter(p => p.value > 0).sort((a, b) => b.value - a.value || cmp(a.name, b.name))
         .map(p => ({key: `sys:${p.name}`, kind: "sys", name: p.name, label: p.name, value: p.value})) : [];
       if (parts.length && sys.rest > 0) parts.push({key: "sys:", kind: "sys", name: "", label: sys.restLabel, value: sys.rest});
-      items.push({key: "system", kind: "system", label: "System", value: sys.value, tip: sys.tip, children: parts.length ? parts : null});
+      items.push({key: sys.key || "system", kind: "system", label: sys.label || "System", value: sys.value, tip: sys.tip, children: parts.length ? parts : null});
     }
-    if (free != null && free > 0) items.push({key: "free", kind: "free", label: "Free", value: free,
-      tip: "Memory nothing is using. Disk cache lives here too and gives way when apps need it."});
+    if (spare && spare.value > 0) items.push({...spare, kind: "free"});
     const total = items.reduce((a, i) => a + i.value, 0), pcts = percents(items.map(i => i.value));
     const lookup = new Map();
     items.forEach((it, i) => {
@@ -165,7 +165,7 @@
       for (const c of it.children || []) {
         c.pctText = shareText(c.value, total); c.v = fmt(c.value);
         if (c.kind === "project") c.tip = tipOf(c, c.value, c.pctText);
-        lookup.set(c.key, {slice: it.key, label: c.label, v: c.v, pct: `in ${it.kind === "system" ? "System" : "Other"} · ${c.pctText}`});
+        lookup.set(c.key, {slice: it.key, label: c.label, v: c.v, pct: `in ${it.kind === "system" ? it.label : "Other"} · ${c.pctText}`});
       }
     });
     for (const p of g.zero) lookup.set(rowKey(p), {slice: null, label: rowLabel(p), v: {n: "–", u: ""}, pct: ZERO[chart][1]});
@@ -201,7 +201,8 @@
     const base = Math.max(used, measured), system = Math.max(0, used - measured), free = Math.max(0, total - base);
     const ours = sys.reduce((a, p) => a + (p.value > 0 ? p.value : 0), 0);
     const tipOf = (row, v, pct) => `${staged(row) ? "Staging: " : ""}${BM.fmt.bytes(v)} now, ${pct} of ${BM.fmt.bytes(total)}.`;
-    const m = ring("mem", {users, colors, tipOf, detail, free,
+    const m = ring("mem", {users, colors, tipOf, detail,
+      spare: {key: "free", label: "Free", value: free, tip: "Memory nothing is using. Disk cache lives here too and gives way when apps need it."},
       sys: {value: system, parts: sys, rest: Math.max(0, system - ours), restLabel: "Linux and the rest",
         tip: `boxmunge's own services and plugins, plus Linux itself. ${BM.fmt.bytes(Math.min(ours, system))} of it is boxmunge and plugins.`}});
     if (m.unmeasured) meta.push({text: `${m.unmeasured} not measured`, tag: "warn"});
@@ -223,7 +224,8 @@
     if (stale) meta.push({text: `As of ${stale.time}`, icon: "stale", tip: stale.reason});
     else if (cov.state === "partial") meta.push({text: cov.chip, icon: "stale", tip: cov.tip, chip: true});
     else meta.push({text: `Last ${PERIOD[window]}`});
-    if (cov.state === "collecting") return offText ? problem(chart, offText, meta)
+    // Under a minute of CPU history, rounding covered_s can put exact busy time past capacity: still waiting.
+    if (cov.state === "collecting" || (!web && sec.covered_s < 60)) return offText ? problem(chart, offText, meta)
       : {chart, state: "collecting", meta, note: "Waiting for the first reading.", summary: `${LABEL[chart]}: waiting for the first reading.`};
     const value = web ? r => r.requests : r => r.cpu_seconds;
     const keyOf = r => rowKey({name: r.project, env: r.env}), rows = new Map(sec.projects.map(r => [keyOf(r), r]));
@@ -234,20 +236,33 @@
     }
     const parts = [...sysRows.values()];
     const known = parts.filter(p => systemNames.has(p.name));
-    const rest = web ? sec.other_requests : sec.other_seconds;
+    // Traffic: boxmunge's own hosts (dashboard, plugin UIs, sign-in) and its system projects are "boxmunge"; requests
+    // for no site at all are "Unmatched", the spare slice. CPU: the platform and the kernel are System.
+    const rest = web ? sec.platform_requests : sec.other_seconds;
     const sysValue = rest + parts.reduce((a, p) => a + p.value, 0);
     const covered = sec.covered_s, cpus = sec.cpus;
+    // CPU is drawn out of the box's capacity over the covered time, so Idle shows what was left. Counter jitter can put
+    // busy a little past capacity (Idle 0); well past it the figures are wrong.
+    const capacity = !web && cpus ? cpus * covered : null, busySeconds = web ? 0 : sec.total_busy_seconds;
+    if (capacity && busySeconds > capacity * 1.05) return {chart, state: "mismatch", meta,
+      problem: "These figures don't add up: the box reported more CPU time than its cores have. Reload, and report it if this repeats."};
     const list = users.map(name => ({name, value: rows.has(`p:${name}`) ? value(rows.get(`p:${name}`)) : 0}));
     for (const name of users) if (rows.has(`s:${name}`)) list.push({name, env: STAGING, value: value(rows.get(`s:${name}`))});
     const env = row => staged(row) ? "Staging: " : "";
     const tipOf = web
       ? (row, v, pct) => `${env(row)}${BM.fmt.num(v)} requests in ${cov.sub.slice(3)}, ${pct} of all. ${BM.fmt.bytes(rows.get(rowKey(row))?.bytes_out ?? 0)} sent.`
-      : (row, v, pct) => `${env(row)}${plain(FMT.cpu(v / covered))} on average over ${cov.sub.slice(3)}: ${pct} of the CPU used${cpus ? `, ${shareText(v / covered, cpus)} of the box` : ""}.`;
+      : capacity ? (row, v, pct) => `${env(row)}${plain(FMT.cpu(v / covered))} on average over ${cov.sub.slice(3)}: ${pct} of the box's ${cpus} vCPU, ${shareText(v, busySeconds)} of the CPU used.`
+        : (row, v, pct) => `${env(row)}${plain(FMT.cpu(v / covered))} on average over ${cov.sub.slice(3)}: ${pct} of the CPU used.`;
     const sysTip = web
-      ? `Requests to this dashboard and plugins, plus requests that matched no site (usually scanners): ${BM.fmt.num(sec.other_requests)}.`
+      ? "Requests to boxmunge's own pages: this dashboard, plugin screens and the sign-in page."
       : `boxmunge's own services and plugins, plus Linux itself. ${plain(FMT.cpu(known.reduce((a, p) => a + p.value, 0) / covered))} of it is boxmunge and plugins.`;
     const m = ring(chart, {users: list, colors, tipOf, detail, fmt: web ? FMT.web : v => FMT.cpu(v / covered),
-      sys: {value: sysValue, parts, rest, restLabel: web ? "No site matched" : "Linux and the rest", tip: sysTip}});
+      sys: web ? {value: sysValue, parts, rest, restLabel: "Dashboard and sign-in", tip: sysTip, key: "platform", label: "boxmunge"}
+        : {value: sysValue, parts, rest, restLabel: "Linux and the rest", tip: sysTip},
+      spare: web ? {key: "unmatched", label: "Unmatched", value: sec.other_requests,
+        tip: "Requests for no site on this box: mostly scanners and bots probing the address."}
+        : capacity ? {key: "idle", label: "Idle", value: Math.max(0, capacity - busySeconds),
+          tip: `CPU time nothing used: the box's ${cpus} vCPU had this much to spare on average.`} : null});
     if (web) {
       for (const it of m.items) if (it.kind === "project") it.extra = BM.fmt.bytes(rows.get(it.key)?.bytes_out ?? 0);
       if (!m.total) m.notes.push({icon: "info", text: `No requests in the last ${PERIOD[window]}.`});
@@ -255,13 +270,13 @@
         rest: {l1: "Requests", v: FMT.web(m.total), l3: cov.sub},
         summary: `${compact(m.total)} requests ${cov.sub}.${m.largest ? ` Largest: ${m.largest.label}, ${m.largest.pctText}.` : ""}`};
     }
-    if (!m.total) m.notes.push({icon: "info", text: "The box was idle."});
-    const busy = sec.total_busy_seconds / covered;
+    if (!m.items.some(i => i.kind !== "free")) m.notes.push({icon: "info", text: "The box was idle."});
+    const busy = busySeconds / covered;
     const pct = cpus ? busy / cpus * 100 : null;
-    return {chart, state: "ok", stale: !!stale, ...m, meta, basis: BASIS.cpu,
+    return {chart, state: "ok", stale: !!stale, ...m, meta, basis: capacity ? "of the box's CPU" : BASIS.cpu,
       rest: cpus ? {l1: "Busy", v: {n: pct > 0 && pct < 1 ? "<1" : String(Math.round(pct)), u: "%"}, l3: `of ${cpus} vCPU`}
         : {l1: "Busy", v: FMT.cpu(busy), l3: cov.sub},
-      summary: `CPU ${cpus ? `${Math.round(pct)}% busy` : `${plain(FMT.cpu(busy))} busy`} on average over ${PERIOD_LONG[window]}.${m.largest ? ` Largest: ${m.largest.label}, ${m.largest.pctText} of use.` : ""}`};
+      summary: `CPU ${cpus ? `${Math.round(pct)}% busy` : `${plain(FMT.cpu(busy))} busy`} on average over ${PERIOD_LONG[window]}.${m.largest ? ` Largest: ${m.largest.label}, ${m.largest.pctText} of ${capacity ? "the box" : "use"}.` : ""}`};
   }
   BM.shareModel = {R, C, GAP, MIN, geometry, fnv1a, assignColors, stagingColor, group, percents, pctText, coverage, compact, memory, usage,
     PERIOD, WINDOWS};
