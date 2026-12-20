@@ -6,6 +6,7 @@
 .bm-editor-drawer{width:100%;max-width:48rem}
 .bm-editor-form{display:grid;gap:var(--bm-s3)}
 .bm-editor-form fieldset{display:flex;gap:var(--bm-s3);flex-wrap:wrap;border:var(--bm-bw) solid var(--bm-surface-border);border-radius:var(--bm-r-sm);padding:var(--bm-s3)}
+.bm-editor-notes{display:grid;gap:var(--bm-s2);min-height:var(--bm-s5,1.5rem)}
 .bm-editor-form .bm-field{flex:1;min-width:10rem}
 .bm-editor-form legend{font-size:var(--bm-size-2);color:var(--bm-text-2)}
 .bm-editor-form :is(input,select){width:100%;font-family:var(--bm-font-mono)}
