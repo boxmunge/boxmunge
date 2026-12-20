@@ -4,7 +4,6 @@ import pytest
 import hashlib
 from urllib.parse import parse_qs, urlsplit
 
-from gate.app import Gate
 from tests.gate_headers import MessageGate
 from gate.security import CSRF_COOKIE, CSP, LOGIN_COOKIE, Limits, cookie, proof
 from boxmunge.api.sessions import Sessions

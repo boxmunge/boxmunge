@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from gate.app import Gate, UpstreamBusy
+from gate.app import UpstreamBusy
 from tests.gate_headers import MessageGate
 from tests.test_gate import KEY, TOKEN, headers
 

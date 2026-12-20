@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from gate.app import BUSY_TEXT, Gate
+from gate.app import BUSY_TEXT
 from tests.gate_headers import MessageGate
 from gate.security import wall_cookie
 from tests.test_gate import KEY, TOKEN, headers

@@ -14,7 +14,7 @@ import pytest
 from gate.app import Server, UpstreamBusy
 from tests.gate_headers import MessageGate
 from gate.client import AppearanceUnreadable
-from tests.test_gate import KEY, TOKEN, Gate, headers
+from tests.test_gate import KEY, TOKEN, headers
 
 
 def test_body_deadline_and_independent_forward_auth_listener():

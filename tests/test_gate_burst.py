@@ -12,7 +12,7 @@ import pytest
 
 from gate.app import Server, UpstreamBusy
 from tests.gate_headers import MessageGate
-from tests.test_gate import KEY, TOKEN, Gate, headers
+from tests.test_gate import KEY, TOKEN, headers
 
 SESSION = {"Cookie": "__Host-boxmunge-session=" + "s" * 43}
 
