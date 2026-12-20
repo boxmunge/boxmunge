@@ -133,13 +133,31 @@ assert.equal(web.rest.v.n, '5.0k'); assert.equal(web.rest.l3, 'in 3 h so far');
 assert.equal(web.meta[0].text, '3 h so far'); assert.equal(web.meta[0].chip, true);
 assert.match(web.items[0].tip, /^3,000 requests in 3 h so far, 60% of all\. 500 MB sent\.$/);
 assert.match(web.items.find(i => i.key === 'system').tip, /matched no site.*950\./);
-// CPU: average vCPU over the covered seconds; busy share of the box's cores.
+// CPU: out of the box's capacity (cpus x covered seconds); Idle is what was left, hatched like Free and always last.
 const cpu = S.usage('cpu', base);
-same(cpu.items.map(i => i.key), ['p:blog', 'p:shop', 'system']);
+same(cpu.items.map(i => [i.key, i.kind]), [['p:blog', 'project'], ['p:shop', 'project'], ['system', 'system'], ['idle', 'free']]);
+assert.equal(cpu.items[3].value, 4 * 10800 - 4860); assert.equal(cpu.items[3].label, 'Idle');
+same(cpu.items[3].v, {n: '3.55', u: 'vCPU'});
+assert.equal(cpu.items.reduce((a, i) => a + i.pct, 0), 100);
+assert.equal(cpu.items[0].pctText, '5%');
 same((cpu.items[0].v), {n: '0.20', u: 'vCPU'});
 same((cpu.rest), {l1: 'Busy', v: {n: '11', u: '%'}, l3: 'of 4 vCPU'});
-same(cpu.notes.map(n => n.text), ['Idle: wiki']);
-assert.match(cpu.items[0].tip, /^0\.20 vCPU on average over 3 h so far: 45% of the CPU used, 5% of the box\.$/);
+same(cpu.notes.map(n => n.text), ['No CPU use: wiki']);
+assert.equal(cpu.basis, "of the box's CPU");
+assert.match(cpu.items[0].tip, /^0\.20 vCPU on average over 3 h so far: 5% of the box's 4 vCPU, 44% of the CPU used\.$/);
+assert.equal(cpu.lookup.get('p:wiki').pct, 'no CPU use');
+// No CPU count: the busy-only ring, shares of CPU use, no Idle.
+const nocpus = S.usage('cpu', {...base, doc: {...doc, cpu: {...doc.cpu, cpus: null}}});
+same(nocpus.items.map(i => i.key), ['p:blog', 'p:shop', 'system']);
+assert.equal(nocpus.basis, 'of CPU use'); assert.match(nocpus.items[0].tip, /45% of the CPU used\.$/);
+// Busy a little past capacity (counter jitter): Idle drops out, no problem. Well past it: the figures are wrong.
+const busyDoc = busy => ({...doc, cpu: {...doc.cpu, cpus: 1, covered_s: 4800, total_busy_seconds: busy}});
+const jitter = S.usage('cpu', {...base, doc: busyDoc(4860)});
+assert.equal(jitter.state, 'ok'); assert.ok(!jitter.items.some(i => i.key === 'idle'));
+assert.equal(S.usage('cpu', {...base, doc: busyDoc(5100)}).state, 'mismatch');
+// A box that did nothing: only Idle, with the idle note.
+const still = S.usage('cpu', {...base, doc: {...doc, cpu: {...doc.cpu, projects: [], other_seconds: 0, total_busy_seconds: 0}}});
+same(still.items.map(i => i.key), ['idle']); assert.ok(still.notes.some(n => n.text === 'The box was idle.'));
 // Collecting, an off source, a failed read, a stale read and nothing to share.
 const empty = {...doc, cpu: {...doc.cpu, covered_s: 0}, traffic: {...doc.traffic, covered_s: 0}};
 assert.equal(S.usage('cpu', {...base, doc: empty}).state, 'collecting');
