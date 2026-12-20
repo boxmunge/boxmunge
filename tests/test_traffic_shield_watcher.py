@@ -62,6 +62,19 @@ def test_live_sources_map_each_plugin_ui_host_to_its_plugin_project(paths, monke
     assert LiveSources(paths, warn=lambda *a: None).projects() == {("dashboard", PRODUCTION): ["ui.box.example.com"]}
 
 
+def test_unreadable_plugin_registrations_are_warned_and_their_hosts_count_box_wide(paths, monkeypatch):
+    from boxmunge import plugin_store
+    from boxmunge.state import StateError
+    warned = []
+
+    def unreadable(p):
+        raise StateError("Cannot read plugin registrations")
+    (paths.state / "projects.txt").write_text("dashboard\n")
+    monkeypatch.setattr(plugin_store, "installed", unreadable)
+    assert LiveSources(paths, warn=lambda key, detail: warned.append((key, detail))).projects() == {}
+    assert warned == [("plugin hosts", "plugin UI hosts unknown, counted box-wide only: Cannot read plugin registrations")]
+
+
 def test_live_sources_name_the_sign_in_host_as_boxmunges_own(paths, monkeypatch):
     from boxmunge import ui_config
     from boxmunge.state import StateError

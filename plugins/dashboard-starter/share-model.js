@@ -224,7 +224,8 @@
     if (stale) meta.push({text: `As of ${stale.time}`, icon: "stale", tip: stale.reason});
     else if (cov.state === "partial") meta.push({text: cov.chip, icon: "stale", tip: cov.tip, chip: true});
     else meta.push({text: `Last ${PERIOD[window]}`});
-    if (cov.state === "collecting") return offText ? problem(chart, offText, meta)
+    // Under a minute of CPU history, rounding covered_s can put exact busy time past capacity: still waiting.
+    if (cov.state === "collecting" || (!web && sec.covered_s < 60)) return offText ? problem(chart, offText, meta)
       : {chart, state: "collecting", meta, note: "Waiting for the first reading.", summary: `${LABEL[chart]}: waiting for the first reading.`};
     const value = web ? r => r.requests : r => r.cpu_seconds;
     const keyOf = r => rowKey({name: r.project, env: r.env}), rows = new Map(sec.projects.map(r => [keyOf(r), r]));

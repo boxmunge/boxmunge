@@ -178,7 +178,14 @@ def test_a_process_that_does_not_record_never_writes(tmp_path) -> None:
     json.dumps({"format": 1, "since": T0, "cpus": 2, "fine": [], "coarse": [
         [int(T0), 1.0, -5, 0.0, 0, 0, {}]]}).encode(),
     json.dumps({"format": 1, "since": "yesterday", "cpus": 2, "fine": [], "coarse": []}).encode(),
-], ids=["not-json", "format", "list", "deep", "start", "negative", "since"])
+    json.dumps({"format": True, "since": T0, "cpus": 2, "fine": [], "coarse": []}).encode(),
+    json.dumps({"format": 2.0, "since": T0, "cpus": 2, "fine": [], "coarse": []}).encode(),
+    json.dumps({"format": 1, "since": T0, "cpus": 2, "coarse": [], "fine": [
+        [int(T0), 1.0, 0, 1.0, 0, 0, [], 0, 0]]}).encode(),
+    json.dumps({"format": 2, "since": T0, "cpus": 2, "coarse": [], "fine": [
+        [int(T0), 1.0, 0, 1.0, 0, 0, []]]}).encode(),
+], ids=["not-json", "format", "list", "deep", "start", "negative", "since", "format-true", "format-float",
+        "v1-nine-wide", "v2-seven-wide"])
 def test_an_unusable_file_is_moved_aside_by_the_recorder_and_the_history_starts_afresh(tmp_path, content) -> None:
     path, reports, wall = tmp_path / "usage-history.json", [], Wall(T0 + DAY)
     path.write_bytes(content)

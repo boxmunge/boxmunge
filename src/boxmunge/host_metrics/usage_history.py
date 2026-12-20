@@ -150,7 +150,7 @@ class UsageHistory:
         """Raises ValueError for anything but a document this module wrote."""
         if not isinstance(doc, dict) or set(doc) != {"format", "since", "cpus", *(n for n, _, _ in _TIERS)}:
             raise ValueError("not a usage history document")
-        if doc["format"] not in (1, FORMAT):
+        if type(doc["format"]) is not int or doc["format"] not in (1, FORMAT):
             raise ValueError(f"usage history format {doc['format']!r}, expected {FORMAT}")
         if not _number(doc["since"]):
             raise ValueError("since is not a time")

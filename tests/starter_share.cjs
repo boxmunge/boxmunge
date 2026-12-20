@@ -161,6 +161,10 @@ const busyDoc = busy => ({...doc, cpu: {...doc.cpu, cpus: 1, covered_s: 4800, to
 const jitter = S.usage('cpu', {...base, doc: busyDoc(4860)});
 assert.equal(jitter.state, 'ok'); assert.ok(!jitter.items.some(i => i.key === 'idle'));
 assert.equal(S.usage('cpu', {...base, doc: busyDoc(5100)}).state, 'mismatch');
+// Under a minute of CPU history covered_s rounding can put busy past capacity: that is still waiting, not wrong.
+const early = {...doc, cpu: {...doc.cpu, cpus: 1, covered_s: 8, total_busy_seconds: 9}};
+assert.equal(S.usage('cpu', {...base, doc: early}).state, 'collecting');
+assert.equal(S.usage('web', {...base, doc: {...early, traffic: {...doc.traffic, covered_s: 8}}}).state, 'ok');
 // A box that did nothing: only Idle, with the idle note.
 const still = S.usage('cpu', {...base, doc: {...doc, cpu: {...doc.cpu, projects: [], other_seconds: 0, total_busy_seconds: 0}}});
 same(still.items.map(i => i.key), ['idle']); assert.ok(still.notes.some(n => n.text === 'The box was idle.'));
