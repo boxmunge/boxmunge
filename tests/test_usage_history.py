@@ -66,14 +66,16 @@ def test_a_step_with_any_untrustworthy_counter_is_left_out_whole(change) -> None
     assert cpu_step(prev, cur) is None
 
 
-def test_traffic_steps_go_to_the_project_listing_the_host_and_the_rest_to_other() -> None:
+def test_traffic_steps_go_to_the_project_listing_the_host_boxmunge_or_the_rest() -> None:
     step = lambda requests, sent: (requests, requests, 0, 0, 0, sent)  # noqa: E731
-    projects, other = traffic_step(
+    projects, ours, other = traffic_step(
         {"shop.example.com": step(5, 500), "www.shop.example.com": step(1, 10),
          OTHER_HOST: step(3, 30), "ui.example.com": step(2, 20), "staging.shop.example.com": step(4, 40)},
         {("shop", PRODUCTION): ["shop.example.com", "www.shop.example.com"],
-         ("shop", STAGING): ["staging.shop.example.com"], ("blog", PRODUCTION): ["blog.example.com"]})
-    assert projects == {("shop", PRODUCTION): (6, 510), ("shop", STAGING): (4, 40)} and other == (5, 50)
+         ("shop", STAGING): ["staging.shop.example.com"], ("blog", PRODUCTION): ["blog.example.com"]},
+        frozenset({"ui.example.com", "auth.example.com"}))
+    assert projects == {("shop", PRODUCTION): (6, 510), ("shop", STAGING): (4, 40)}
+    assert ours == (2, 20) and other == (3, 30)
 
 
 # --- buckets and windows ------------------------------------------------------
@@ -83,7 +85,7 @@ def test_steps_sum_into_both_tiers_and_each_window_reads_its_own() -> None:
     h = history(wall)
     for _ in range(3):                                   # 3 steps over the first 10 min
         h.record_cpu(2.0, 4_000_000, {("shop", PRODUCTION): 1_000_000, ("blog", PRODUCTION): 500_000}, 4)
-        h.record_traffic(10.0, {("shop", PRODUCTION): (7, 700)}, (1, 5))
+        h.record_traffic(10.0, {("shop", PRODUCTION): (7, 700)}, (2, 60), (1, 5))
         wall.now += 200
     data = h.report("24h")
     assert validate(USAGE, data) == []
@@ -92,6 +94,7 @@ def test_steps_sum_into_both_tiers_and_each_window_reads_its_own() -> None:
                            "other_seconds": 7.5, "total_busy_seconds": 12.0, "cpus": 4, "covered_s": 6}
     assert data["traffic"] == {"projects": [{"project": "blog", "env": "production", "requests": 0, "bytes_out": 0},
                                             {"project": "shop", "env": "production", "requests": 21, "bytes_out": 2100}],
+                               "platform_requests": 6, "platform_bytes_out": 180,
                                "other_requests": 3, "other_bytes_out": 15, "covered_s": 30}
     assert data["covered_s"] == 30 and data["since"] == "2026-12-18T12:00:00Z"
     assert len(h._tiers["fine"]) == 2 and len(h._tiers["coarse"]) == 1
@@ -131,7 +134,7 @@ def recorder_at(tmp_path, reports, wall, **options) -> UsageRecorder:
     return recorder
 
 
-GOOD = {"format": 1, "since": T0, "cpus": None, "fine": [], "coarse": []}
+GOOD = {"format": 2, "since": T0, "cpus": None, "fine": [], "coarse": []}
 
 
 def test_the_history_round_trips_through_its_file(tmp_path) -> None:
@@ -139,7 +142,7 @@ def test_the_history_round_trips_through_its_file(tmp_path) -> None:
     recorder = recorder_at(tmp_path, reports, wall)
     assert recorder.history.since == T0
     recorder.history.record_cpu(2.0, 2_000_000, {("shop", PRODUCTION): 1_000_000}, 2)
-    recorder.history.record_traffic(10.0, {("shop", PRODUCTION): (4, 400)}, (1, 1))
+    recorder.history.record_traffic(10.0, {("shop", PRODUCTION): (4, 400)}, (2, 2), (1, 1))
     recorder.flush()
     path = tmp_path / "usage-history.json"
     assert oct(path.stat().st_mode & 0o777) == "0o600"
@@ -148,6 +151,19 @@ def test_the_history_round_trips_through_its_file(tmp_path) -> None:
     assert again.history.since == T0 and again.history.cpus == 2
     assert again.report("24h") == recorder.report("24h")
     assert reports == []
+
+
+def test_a_format_1_file_loads_with_its_platform_traffic_still_in_other(tmp_path) -> None:
+    path, reports, wall = tmp_path / "usage-history.json", [], Wall(T0 + 600)
+    path.write_text(json.dumps({"format": 1, "since": T0, "cpus": 2, "coarse": [], "fine": [
+        [int(T0), 10.0, 4_000_000, 10.0, 3, 30, [["shop", "production", 1_000_000, 5, 50]]]]}))
+    path.chmod(0o600)
+    recorder = recorder_at(tmp_path, reports, wall)
+    traffic = recorder.report("24h")["traffic"]
+    assert reports == [] and recorder.history.since == T0
+    assert (traffic["platform_requests"], traffic["other_requests"], traffic["projects"][0]["requests"]) == (0, 3, 5)
+    recorder.flush()
+    assert json.loads(path.read_text())["format"] == 2
 
 
 def test_a_process_that_does_not_record_never_writes(tmp_path) -> None:
@@ -299,12 +315,12 @@ def test_the_watcher_hands_each_mapped_step_to_its_listener() -> None:
     from boxmunge.traffic_shield.watcher import Watcher
     clock, sources, heard = [0.0], Sources(), []
     w = Watcher(sources, clock=lambda: clock[0], wall=lambda: T0 + clock[0])
-    w._listener = lambda dt, steps, mapped: heard.append((dt, sorted(steps), sorted(mapped)))
+    w._listener = lambda dt, steps, mapped, platform: heard.append((dt, sorted(steps), sorted(mapped), platform))
     for _ in range(3):
         w.tick()
         clock[0] += 10.0
     assert heard == [(10.0, ["_other", "shop.example.com", "staging.shop.example.com"],
-                      [("blog", PRODUCTION), ("shop", PRODUCTION), ("shop", STAGING)])] * 2
+                      [("blog", PRODUCTION), ("shop", PRODUCTION), ("shop", STAGING)], frozenset())] * 2
 
 
 def test_keep_recording_wires_both_feeds_and_marks_the_writer(tmp_path) -> None:
@@ -332,7 +348,7 @@ def test_a_kept_watcher_restarts_afresh_after_a_failure() -> None:
             return super().scrape()
     failures, steps = [], threading.Event()
     w = Watcher(Flaky(), step=0.01, backoff=0.05, on_failure=failures.append)
-    w.keep_running(lambda dt, s, m: steps.set())
+    w.keep_running(lambda dt, s, m, p: steps.set())
     try:
         assert steps.wait(3.0)
         assert failures == ["RuntimeError: boom"] and w.threads_started == 1

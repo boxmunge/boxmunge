@@ -1005,8 +1005,9 @@ has run a full window, `covered_s` is less than the window.
 | `cpu.total_busy_seconds` | The box's busy CPU time; the projects plus `other_seconds` |
 | `cpu.cpus` | The box's CPU count; `null` before the first reading |
 | `cpu.covered_s` | Seconds of the window the CPU history covers. A 2-second step is left out whole when any counter in it cannot be trusted (unreadable, went backwards, or a container started in it), and while the worker was not running |
-| `traffic.projects` | `{project, env, requests, bytes_out}` for requests to the project's manifest `hosts` (`production`) or, while its staging site is up, its `staging.<host>` names (`staging`) |
-| `traffic.other_requests`, `traffic.other_bytes_out` | Every other host's traffic (the UI, hosts no manifest lists) and any project not listed |
+| `traffic.projects` | `{project, env, requests, bytes_out}` for requests to the project's manifest `hosts` (`production`) or, while its staging site is up, its `staging.<host>` names (`staging`). A plugin's project row also counts its UI host, such as the dashboard's |
+| `traffic.platform_requests`, `traffic.platform_bytes_out` | boxmunge's own hosts that belong to no plugin: the sign-in (auth) host |
+| `traffic.other_requests`, `traffic.other_bytes_out` | Requests for hosts nothing on the box serves (mostly scanners and bots probing the address, or an override's own host) and any project not listed. Before 0.13.5 rc.7, the sign-in and plugin UI hosts counted here too: history recorded then keeps them in `other` |
 | `traffic.covered_s` | Seconds of the window the traffic history covers; steps taken while Caddy or the host map could not be read are left out |
 
 Only registered projects are listed; a deleted project's figures count in

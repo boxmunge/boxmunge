@@ -29,6 +29,7 @@ CPU = obj({
 })
 TRAFFIC = obj({
     "projects": arr(obj({"project": STRING, "env": enum(*ENVIRONMENTS), "requests": COUNT, "bytes_out": COUNT})),
+    "platform_requests": COUNT, "platform_bytes_out": COUNT,
     "other_requests": COUNT, "other_bytes_out": COUNT, "covered_s": INTEGER,
 })
 USAGE = obj({"window": enum(*WINDOWS), "since": TIMESTAMP, "covered_s": INTEGER, "cpu": CPU, "traffic": TRAFFIC})
