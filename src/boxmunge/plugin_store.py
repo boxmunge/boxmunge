@@ -75,4 +75,11 @@ def require_stable_platform(paths):
     if probation is None and os.path.lexists(paths.probation):
         raise ValueError("Cannot check upgrade probation: its record is empty. Inspect upgrade status over SSH before enabling plugins or app admin keys.")
     if probation is not None:
-        raise ValueError("The platform upgrade is still under health checks. Wait for upgrade probation to finish before installing plugins or provisioning app admin keys. Inspect upgrade status over SSH.")
+        ends = probation.get("expires_at")
+        until = f" until {ends}" if isinstance(ends, str) and ends else ""
+        # The ways probation ends (probation.clear_probation_if_active), each
+        # one deploy can run: `upgrade status` is not a deploy shell command.
+        raise ValueError(f"The platform upgrade is still under health checks (probation{until}). "
+                         "Installing plugins and provisioning app admin keys wait for it to end. "
+                         "It ends by itself then if health stays good, or now when you run a backup "
+                         "or deploy over SSH (for example `backup PROJECT`), which accepts the release.")
