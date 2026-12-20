@@ -226,4 +226,14 @@ const noJson = html => { assert.doesNotMatch(text(html), /[{}]/, 'JSON braces le
   const v = project.vulnSummary({findings: [{disposition: 'quarantine'}, {disposition: 'still_running_at_risk'}, {disposition: 'awaiting_fix'}, {disposition: 'informational'}, {disposition: 'suppressed'}]});
   assert.deepEqual(plain(v.c), {risk: 2, waiting: 1, info: 1, handled: 1}); assert.equal(v.top.length, 3);
 }
+{
+  // App read failures: a known project state reads as the box says it; a raw relay error never collapses to nothing.
+  const staged = {code: 'conflict', details: {state: 'staged'}, message: "compere isn't live yet, so there's no production app to read from."};
+  assert.ok(appdata.offline(staged)); assert.equal(appdata.sayErr(staged), staged.message);
+  assert.ok(!appdata.offline({code: 'conflict', message: 'Busy.'})); assert.ok(!appdata.offline({code: 'app_unreachable', details: {state: 'paused'}}));
+  // A path ending a sentence keeps that sentence's full stop, so the SSH advice after it is dropped on its own.
+  const raw = 'App admin declaration is unavailable: Manifest not found: /opt/boxmunge/projects/compere/manifest.yml. Run validate compere over SSH and fix its manifest.';
+  assert.equal(appdata.sayErr({message: raw}), 'App admin declaration is unavailable: Manifest not found.');
+  assert.equal(appdata.sayErr({message: 'Run logs x over SSH.'}), "Could not read the app's data. Open the project's logs to see why.");
+}
 console.log('starter_project: ok');
