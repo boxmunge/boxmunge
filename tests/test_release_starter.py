@@ -83,6 +83,21 @@ if tool == 'docker' and args[0] == 'login':
 if tool == 'docker' and args[:2] == ['buildx', 'build']:
     pathlib.Path(args[args.index('--metadata-file') + 1]).write_text(
         json.dumps({'containerimage.digest': env['DIGEST']}))
+if tool == 'docker' and args[:3] == ['buildx', 'imagetools', 'inspect']:
+    shape = env['INDEX']
+    if shape == 'error':
+        print('ERROR: unauthorized', file=sys.stderr); sys.exit(1)
+    if shape == 'single':
+        print(json.dumps({'schemaVersion': 2, 'mediaType': 'application/vnd.oci.image.manifest.v1+json'})); sys.exit(0)
+    image = lambda arch: {'mediaType': 'application/vnd.oci.image.manifest.v1+json', 'digest': 'sha256:' + '1' * 64,
+                          'platform': {'architecture': arch, 'os': 'linux'}}
+    attestation = {'mediaType': 'application/vnd.oci.image.manifest.v1+json', 'digest': 'sha256:' + '2' * 64,
+                   'annotations': {'vnd.docker.reference.type': 'attestation-manifest'},
+                   'platform': {'architecture': 'arm64' if shape == 'amd64' else 'unknown', 'os': 'linux'}}
+    arches = {'both': ['amd64', 'arm64'], 'amd64': ['amd64'], 'arm64': ['arm64']}[shape]
+    print(json.dumps({'schemaVersion': 2, 'mediaType': 'application/vnd.oci.image.index.v1+json',
+                      'manifests': [*map(image, arches), attestation]}))
+    sys.exit(0)
 if tool == 'cosign' and args[0] == 'verify' and args[-1].endswith('@' + env['EXISTING_DIGEST']):
     # The digest the tag already names, from an earlier run.
     counter = pathlib.Path(env['RUNNER_TEMP'], 'existing-verifies')
@@ -107,7 +122,7 @@ if tool == 'cosign' and args[0] == 'verify':
 
 
 def _run(tmp_path, step, version='0.13.0', *, fail='', existing='', gh='ok', releases='', registry=None,
-         verify_error=''):
+         verify_error='', index='both'):
     calls = tmp_path / 'calls.jsonl'
     for leftover in (calls, tmp_path / 'existing-verifies'):
         leftover.unlink(missing_ok=True)
@@ -122,7 +137,7 @@ def _run(tmp_path, step, version='0.13.0', *, fail='', existing='', gh='ok', rel
            'GITHUB_REPOSITORY': 'boxmunge/boxmunge', 'GITHUB_SHA': SHA, 'CALLS': str(calls),
            'DIGEST': DIGEST, 'EXISTING_DIGEST': EXISTING_DIGEST, 'FAIL': fail, 'EXISTING': existing,
            'VERSION': version, 'TMPDIR': str(tmp_path), 'GH_MODE': gh, 'GH_RELEASES': releases,
-           'REGISTRY': registry, 'VERIFY_ERROR': verify_error}
+           'REGISTRY': registry, 'VERIFY_ERROR': verify_error, 'INDEX': index}
     for name in ('DOCKER_CONFIG', 'REGISTRY_TOKEN', 'GH_TOKEN'):
         env.pop(name, None)
     env.update({k: v.replace('${{ github.token }}', 'local-token') for k, v in step.get('env', {}).items()})
@@ -323,7 +338,7 @@ def test_the_starter_must_pull_and_verify_without_credentials(tmp_path, version,
     # The publish step logged in; the check must not see that config or the token.
     assert (tmp_path / 'starter-docker' / 'config.json').exists()
     proc, actual, seen = _run(tmp_path, ANONYMOUS, version, fail='' if anonymous else 'verify')
-    assert len(actual) == 1
+    assert len(actual) == (2 if anonymous else 1)
     _assert_release_identity(actual[0], version, f'{IMAGE}@{DIGEST}')
     config = seen[0]['DOCKER_CONFIG']
     assert config and config != str(tmp_path / 'starter-docker') and seen[0]['config_files'] == []
@@ -335,6 +350,32 @@ def test_the_starter_must_pull_and_verify_without_credentials(tmp_path, version,
         assert 'does not pull and verify anonymously' in proc.stdout
         assert 'Make the package public' in proc.stdout and 'reuses' in proc.stdout
         assert 'delete' not in proc.stdout
+
+
+@pytest.mark.parametrize('existing,digest', [('', DIGEST), ('this-commit', EXISTING_DIGEST)])
+@pytest.mark.parametrize('index,missing', [('both', None), ('amd64', 'linux/arm64'), ('arm64', 'linux/amd64'),
+                                           ('single', 'single'), ('error', 'error')])
+def test_the_published_index_serves_amd64_and_arm64(tmp_path, existing, digest, index, missing):
+    """Built now or reused from an earlier run, the index the release names
+    must list both box platforms, read anonymously; attestations don't count
+    (the arm64-labelled attestation in the 'amd64' index must not satisfy it)."""
+    assert _run(tmp_path, STAGE, existing=existing)[0].returncode == 0
+    proc, actual, seen = _run(tmp_path, ANONYMOUS, existing=existing, index=index)
+    inspect = actual[-1]
+    assert inspect == ['docker', 'buildx', 'imagetools', 'inspect', '--raw', f'{IMAGE}@{digest}']
+    assert seen[-1]['DOCKER_CONFIG'] == seen[0]['DOCKER_CONFIG'] and seen[-1]['config_files'] == []
+    if missing is None:
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert f'{IMAGE}@{digest} serves linux/amd64, linux/arm64.' in proc.stdout
+        return
+    assert proc.returncode != 0
+    out = proc.stdout + proc.stderr
+    if missing == 'single':
+        assert 'is a single image' in out
+    elif missing == 'error':
+        assert 'could not read the index' in out
+    else:
+        assert f'{IMAGE}@{digest} has no {missing} image' in out and 'tag a new release candidate' in out
 
 
 def test_the_anonymous_check_refuses_without_a_recorded_digest(tmp_path):

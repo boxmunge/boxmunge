@@ -426,6 +426,31 @@ jobs:
             || { echo "::error::ghcr.io/boxmunge/dashboard-starter@$digest does not pull and verify anonymously." \
                    "Make the package public in its GitHub package settings, then re-run: the re-run reuses" \
                    "the image this run already signed."; exit 1; }
+          # Every box platform pulls its own image from this index, built now
+          # or reused from an earlier run. Attestation entries are not images.
+          docker buildx imagetools inspect --raw "ghcr.io/boxmunge/dashboard-starter@$digest" \
+            > "$RUNNER_TEMP/starter-index.json" \
+            || { echo "::error::could not read the index of ghcr.io/boxmunge/dashboard-starter@$digest anonymously."; exit 1; }
+          python3 -c '
+          import json, sys
+          index, ref = json.load(open(sys.argv[1])), sys.argv[2]
+          kinds = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+          if index.get("mediaType") not in kinds:
+              sys.exit("::error::%s is a single image (%s), not an index for linux/amd64 and linux/arm64."
+                       % (ref, index.get("mediaType")))
+          found = set()
+          for entry in index.get("manifests", []):
+              if entry.get("annotations", {}).get("vnd.docker.reference.type") == "attestation-manifest":
+                  continue
+              platform = entry.get("platform", {})
+              found.add("%s/%s" % (platform.get("os"), platform.get("architecture")))
+          missing = sorted({"linux/amd64", "linux/arm64"} - found)
+          if missing:
+              sys.exit("::error::%s has no %s image (it has: %s). A re-run reuses this image; tag a new"
+                       " release candidate to build both platforms."
+                       % (ref, " or ".join(missing), ", ".join(sorted(found)) or "none"))
+          print("%s serves %s." % (ref, ", ".join(sorted(found))))
+          ' "$RUNNER_TEMP/starter-index.json" "ghcr.io/boxmunge/dashboard-starter@$digest"
 
       - name: Publish the release
         env:
