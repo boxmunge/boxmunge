@@ -226,10 +226,11 @@ def test_container_logs_are_cleaned_when_printed(tmp_path, capsys) -> None:
     paths.logs.mkdir(parents=True)
     paths.project_dir("shop").mkdir(parents=True)
     with patch("boxmunge.docker.compose_logs_capture",
-               return_value=f"web  | {ESC}]0;title\x07line one\nweb  | {ESC}[2Kline two"):
+               return_value=(f"web  | 2026-12-09T10:00:00Z {ESC}]0;title\x07line one\n"
+                             f"web  | 2026-12-09T10:00:01Z {ESC}[2Kline two")):
         log_cmd.run_log(paths, project="shop", containers=True)
     out = capsys.readouterr().out
-    assert ESC not in out and "web  | line one\nweb  | line two" in out
+    assert ESC not in out and "web  | 12-09 10:00:00.000  line one\nweb  | 12-09 10:00:01.000  line two" in out
 
 
 def test_pre_deploy_output_is_cleaned_when_printed(tmp_path, capsys) -> None:

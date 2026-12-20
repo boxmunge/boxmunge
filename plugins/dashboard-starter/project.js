@@ -387,6 +387,14 @@
     const sc = BM.cache.peek(paths.security(name))?.supply_chain;
     return Array.isArray(sc) ? [...new Set(sc.map(s => s.service).filter(Boolean))] : [];
   }
+  /* project.logs lines arrive time-ordered as "YYYY-MM-DD HH:MM:SS.mmm service  | message"
+     (Docker's own receive time, UTC); a line without that head is a continuation or foreign text. */
+  const LOG_LINE = /^\d{4}-(\d\d-\d\d) (\d\d:\d\d:\d\d)\.\d+ (\S+)\s+\| (.*)$/;
+  function logRow(line) {
+    const m = LOG_LINE.exec(line);
+    return m ? `<div class="logrow"><span class="logt t3" title="UTC">${esc(m[1])} ${esc(m[2])}</span> <span class="logsvc-name t2">${esc(m[3])}</span> ${esc(m[4])}</div>`
+             : `<div class="logrow">${esc(line)}</div>`;
+  }
   function renderLogs(container, name) {
     if (!BM.store.catalog) {                         // a deep link can open the sheet before the catalog arrives
       container.innerHTML = `<span class="skel"></span>`;
@@ -407,7 +415,7 @@
       try {
         const d = await BM.cache.read(paths.logs(name, sel?.value || null), {force, maxAge: 10000});
         const lines = Array.isArray(d?.lines) ? d.lines : String(d?.lines ?? "").split("\n");
-        out.innerHTML = lines.length && lines.some(Boolean) ? `<div class="logtext mono">${esc(lines.slice(-200).join("\n"))}</div>` : `<div class="empty">No log lines yet.</div>`;
+        out.innerHTML = lines.length && lines.some(Boolean) ? `<div class="logtext mono">${lines.slice(-200).map(logRow).join("")}</div>` : `<div class="empty">No log lines yet.</div>`;
         out.scrollTop = out.scrollHeight;
       } catch (e) {
         out.innerHTML = `<div class="empty">${esc(e.refused ? "Logs are not shared with the dashboard for this project any more." : BM.words.say(e.message, "Could not read the logs."))}</div>`;

@@ -40,14 +40,14 @@ class LiveHost:
 
     def container_logs(self, project: str, service: str | None, tail: int) -> str:
         """Raises DockerError when docker compose cannot read the logs."""
-        from boxmunge.docker import compose_logs_capture
+        from boxmunge.log_merge import compose_logs_merged, format_api
         compose_files = ["compose.yml"]
         if self._paths.project_compose_override(project).exists():
             compose_files.append("compose.boxmunge.yml")
-        return compose_logs_capture(
+        return format_api(compose_logs_merged(
             self._paths.project_dir(project), service=service, tail=tail,
             compose_files=compose_files, project_name=project,
-        )
+        ))
 
     def caddy_runtime_log(self, since_minutes: int) -> str:
         """Raises DockerError when the log cannot be read."""
