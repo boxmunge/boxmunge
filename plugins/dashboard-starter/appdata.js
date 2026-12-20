@@ -186,7 +186,10 @@
     try { value = typeof d?.json === "string" ? JSON.parse(d.json) : d?.json ?? null; } catch { throw new Error("The app sent data that could not be read."); }
     return {value, cursor: typeof d?.next_cursor === "string" ? d.next_cursor : null};
   }
-  const sayErr = e => e?.refused ? "No access" : BM.words.say(e?.message, "Could not read this.");
+  /** A project state that leaves no production app to read (staged only, paused, offline): the box's own words, not a fault. */
+  const offline = e => e?.code === "conflict" && typeof e.details?.state === "string";
+  const UNKNOWN = "Could not read the app's data. Open the project's logs to see why.";
+  const sayErr = e => e?.refused ? "No access" : BM.words.say(e?.message, UNKNOWN);
 
   /** One App section per project root. hooks.visible() says whether the section is on screen. */
   function section(project, el, hooks = {}) {
@@ -210,7 +213,8 @@
       const filter = fs.length ? `<button class="btn ibtn sm ghost" type="button" data-app-filter="${esc(d.name)}" aria-label="Filter ${esc(label)}"${tip("Choose what to show", "Filter")}>${ic("sliders", "sm")}</button>` : "";
       const head = many || filter ? `<div class="subh">${many ? esc(label) : ""}<span class="meta">${filter}</span></div>` : "";
       let body;
-      if (st.error) body = `<div class="problem c-warn">${ic("warn")}<span class="grow">${esc(st.error)}</span></div>`;
+      if (st.error) body = st.offline ? `<div class="problem c-info">${ic("info")}<span class="grow">${esc(st.error)}</span></div>`
+        : `<div class="problem c-warn">${ic("warn")}<span class="grow">${esc(st.error)}</span></div>`;
       else if (st.value === undefined) body = st.needsArgs ? `<div class="empty">Choose a filter to show this.</div>` : `<span class="skel"></span>`;
       else body = render(st.value, label);
       const more = st.cursor != null && !st.error ? `<div class="foot"><button class="btn sm ghost" type="button" data-app-more="${esc(d.name)}"${st.more ? " disabled" : ""}>${st.more ? `<span class="spin"></span>` : ic("down", "sm")}More</button></div>` : "";
@@ -222,7 +226,8 @@
       let body;
       if (!BM.store.catalog) body = `<div class="panel"><span class="skel"></span></div>`;
       else if (!BM.store.can("app.catalog", project) || catErr?.refused) body = `<div class="panel empty">No access to app data <a class="allow" href="${esc(BM.router.href(project, "settings", "access"))}"${tip("Let this dashboard read the app's data.")}>Allow ›</a></div>`;
-      else if (catErr && !catalog) body = `<div class="panel problem c-warn">${ic("warn")}<span class="grow">${esc(sayErr(catErr))}</span></div>`;
+      else if (catErr && !catalog) body = offline(catErr) ? `<div class="panel problem c-info" data-state="${esc(catErr.details.state)}">${ic("info")}<span class="grow">${esc(sayErr(catErr))}</span></div>`
+        : `<div class="panel problem c-warn">${ic("warn")}<span class="grow">${esc(sayErr(catErr))}</span></div>`;
       else if (!catalog) body = `<div class="panel"><span class="skel"></span></div>`;
       else if (!catalog.data?.length) body = acts.length ? "" : `<div class="panel empty"${tip("Apps can share counts, tables and buttons here by declaring them in their manifest.")}>No app data</div>`;
       else body = `<div class="panel appdata">${catalog.data.map(d => itemHtml(d, catalog.data.length > 1)).join("")}</div>`;
@@ -243,8 +248,8 @@
       if (!st.args && fs.some(f => f.required)) { st.needsArgs = true; return; }
       const path = dataPath(project, d.name, st.args);
       if (!force) { const hit = BM.cache.peek(path); if (hit) { try { Object.assign(st, page(hit), {error: null}); } catch (e) { st.error = e.message; } } }
-      try { Object.assign(st, page(await BM.cache.read(path, {force})), {error: null}); }
-      catch (e) { if (st.value === undefined || e.refused) st.error = sayErr(e); }
+      try { Object.assign(st, page(await BM.cache.read(path, {force})), {error: null, offline: false}); }
+      catch (e) { if (st.value === undefined || e.refused || offline(e)) { st.error = sayErr(e); st.offline = offline(e); if (offline(e)) st.value = undefined; } }
     }
     async function refresh({force = false, data = true} = {}) {
       if (!BM.store.catalog || !BM.store.can("app.catalog", project)) { draw(); return; }
@@ -309,5 +314,5 @@
     return s;
   }
 
-  BM.appdata = {render, merge, summarise, valueHtml, kindOf, cellHtml, stamp, label, fields, parseSchema, page, section, NO_ACCESS, PK_NOTE};
+  BM.appdata = {sayErr, offline, render, merge, summarise, valueHtml, kindOf, cellHtml, stamp, label, fields, parseSchema, page, section, NO_ACCESS, PK_NOTE};
 })();

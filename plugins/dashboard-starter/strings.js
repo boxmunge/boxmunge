@@ -126,7 +126,8 @@
   const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g;
   function say(text, fallback = "Something went wrong.") {
     let t = String(text ?? "").replace(CONTROL, " ");
-    t = t.replace(/`[^`]*`/g, "").replace(/\{[^{}]*\}/g, "").replace(/(?<!\w)\/(?:[\w.-]+\/)+[\w.-]*/g, "");
+    t = t.replace(/`[^`]*`/g, "").replace(/\{[^{}]*\}/g, "").replace(/(?<!\w)\/(?:[\w.-]+\/)+(?:[\w-]|\.(?=[\w-]))*/g, "")   // a path, never the full stop after it
+      .replace(/:\s*(?=[.!?]|$)/g, "");                                         // "not found: <path>." reads "not found."
     const sentences = t.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean)
       .filter(s => !/\bsudo\b|\bssh\b|boxmunge-server|over SSH|deploy shell|\brun\s*[.:]?$/i.test(s));
     t = sentences.slice(0, 2).join(" ").replace(/\s+/g, " ").replace(/\s+([.,;:])/g, "$1").trim();

@@ -14,7 +14,7 @@
   function lane() { return reading < READS ? (reading++, Promise.resolve()) : new Promise(r => queue.push(r)); }
   function release() { const next = queue.shift(); if (next) next(); else reading--; }
   class ApiError extends Error {
-    constructor(message, status, code) { super(message); this.status = status; this.code = code; }
+    constructor(message, status, code, details) { super(message); this.status = status; this.code = code; this.details = details || null; }
     get refused() { return this.status === 403; }
   }
   async function envelope(response) {
@@ -22,7 +22,7 @@
     const text = await response.text();
     let body;
     try { body = JSON.parse(text); } catch { throw new ApiError(`The box answered HTTP ${response.status} without data.`, response.status, "bad_response"); }
-    if (!response.ok || !body.ok) throw new ApiError(body.error?.message || `The box refused this (HTTP ${response.status}).`, response.status, body.error?.code);
+    if (!response.ok || !body.ok) throw new ApiError(body.error?.message || `The box refused this (HTTP ${response.status}).`, response.status, body.error?.code, body.error?.details);
     return body.data;
   }
   async function get(path) {

@@ -1293,6 +1293,13 @@ message directly. Codes are `app_timeout` (deadline), `app_unreachable` (private
 listener/identity unavailable), `app_too_large` (declared response limit),
 `app_bad_response` (invalid HTTP/JSON/schema), `app_rejected` (app refused the
 request or relay admission failed), and `app_not_declared` (missing declaration).
+A project with no production app to read answers `conflict` (409) with
+`details.state`: `staged` (only a staged release, never made live),
+`not_deployed`, `paused`, `quarantined` or `stopped` (stopped by the health
+monitor). Its message is plain and complete; show it as a state, not a fault.
+`app.catalog` says so for `staged` and `not_deployed`; `app.data` says so when
+the listener cannot be reached while production is meant to be down. Staged
+releases cannot be read: staging has no admin listener of its own.
 Authorization, parameter and approval refusals keep the normal API codes.
 For forwarded JSON responses, the dashboard starter's proxy preserves apid's HTTP
 status: 202 for a job start and apid's own 4xx/5xx for errors, with `ok` matching
