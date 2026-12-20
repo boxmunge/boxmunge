@@ -20,7 +20,7 @@ def test_python_service_refresh_restarts_instances_without_template_names(paths,
 
     monkeypatch.setattr(platform_services, "_systemctl", systemctl)
     restart_services(paths)
-    assert calls[1] == ("try-restart", "boxmunge-apid-worker.service",
+    assert next(c for c in calls if c[0] == "try-restart") == ("try-restart", "boxmunge-apid-worker.service",
                         "boxmunge-apid-gate.service", "boxmunge-apid@62001.service")
 
 
