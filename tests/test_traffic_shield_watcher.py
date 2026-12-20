@@ -269,22 +269,23 @@ def test_a_missing_crowdsec_is_a_reason_per_source():
 
 def test_one_thread_for_many_readers_and_a_crash_is_reported_then_restarted():
     clock = [0.0]
-    started = threading.Event()
+    release, reported = threading.Event(), threading.Event()
 
     class Broken(Sources):
         def scrape(self):
-            started.set()
+            assert release.wait(30)
             raise RuntimeError("bug")
     failures = []
-    w = Watcher(Broken(), clock=lambda: clock[0], on_failure=failures.append, backoff=30.0)
+
+    def on_failure(message):
+        failures.append(message)
+        reported.set()  # the watcher has already cleared its thread
+    w = Watcher(Broken(), clock=lambda: clock[0], on_failure=on_failure, backoff=30.0)
     w.traffic()
     w.traffic()
     assert w.threads_started == 1
-    assert started.wait(5)
-    for _ in range(100):
-        if failures and w._thread is None:
-            break
-        threading.Event().wait(0.02)
+    release.set()
+    assert reported.wait(30)
     assert failures == ["RuntimeError: bug"]
     with pytest.raises(SamplerFailed):
         w.traffic()
