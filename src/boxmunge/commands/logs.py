@@ -8,9 +8,8 @@ use `log` to query structured deploy/check/rollback events.
 import subprocess
 import sys
 
-from boxmunge.docker import (
-    DockerError, compose_logs, compose_logs_capture,
-)
+from boxmunge.docker import DockerError, compose_logs
+from boxmunge.log_merge import compose_logs_merged, format_cli
 from boxmunge.fs_nofollow import read_text_nofollow
 from boxmunge.paths import (
     STAGING_SUFFIX, BoxPaths, InvalidProjectName, validate_project_name,
@@ -83,8 +82,8 @@ def cmd_logs(args: list[str]) -> None:
         # postscript if read-only-fs errors are detected. The capture
         # delay is bounded by `--tail=N` and is imperceptible at the
         # default tail=100.
-        output = compose_logs_capture(target.cwd, service=service, tail=tail,
-                                      **target.kwargs())
+        output = format_cli(compose_logs_merged(
+            target.cwd, service=service, tail=tail, **target.kwargs()))
         print(output, end="" if output.endswith("\n") else "\n")
         _append_writable_postscript(output)
     except DockerError as e:

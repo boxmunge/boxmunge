@@ -82,6 +82,7 @@
 .logbar .logmeta{flex:1;font-size:var(--bm-size-2)}
 .logbar .logsvc+.logmeta{flex:none}
 .logs{max-height:60vh;overflow-y:auto;border-radius:var(--bm-r-md);background:var(--bm-code-bg);border:var(--bm-bw) solid var(--bm-surface-border)}
+.logt{font-variant-numeric:tabular-nums}
 .logtext{white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--bm-s3);font-size:var(--bm-size-2);line-height:1.5}
 
 @media (max-width:1100px){

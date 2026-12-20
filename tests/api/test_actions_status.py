@@ -156,14 +156,14 @@ def test_live_host_check_uses_collect_check(paths, monkeypatch) -> None:
 def test_live_host_logs_use_the_override_when_present(paths, monkeypatch) -> None:
     seen = {}
 
-    def capture(project_dir, service=None, tail=100, compose_files=None, *, project_name):
-        seen.update(service=service, tail=tail, files=compose_files, name=project_name)
-        return "line\n"
+    def capture(project_dir, service=None, tail=100, compose_files=None, *, project_name, timestamps=False):
+        seen.update(service=service, tail=tail, files=compose_files, name=project_name, timestamps=timestamps)
+        return "web-1  | 2026-12-09T10:11:12.123Z line\n"
     monkeypatch.setattr("boxmunge.docker.compose_logs_capture", capture)
     (paths.projects / "shop").mkdir()
     (paths.projects / "shop" / "compose.boxmunge.yml").write_text("services: {}\n")
-    assert LiveHost(paths).container_logs("shop", "web", 7) == "line\n"
-    assert seen == {"service": "web", "tail": 7, "name": "shop",
+    assert LiveHost(paths).container_logs("shop", "web", 7).splitlines() == ["2026-12-09 10:11:12.123 web-1  | line"]
+    assert seen == {"service": "web", "tail": 7, "name": "shop", "timestamps": True,
                     "files": ["compose.yml", "compose.boxmunge.yml"]}
 
 

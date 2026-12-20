@@ -184,7 +184,8 @@ def run_log(
                 print(_format_human(entry))
 
     if containers and project:
-        from boxmunge.docker import compose_logs_capture, DockerError
+        from boxmunge.docker import DockerError
+        from boxmunge.log_merge import compose_logs_merged, format_cli
         project_dir = paths.project_dir(project)
         if project_dir.exists():
             compose_files = ["compose.yml"]
@@ -193,9 +194,9 @@ def run_log(
                 compose_files.append("compose.boxmunge.yml")
             try:
                 docker_tail = 50 if tail is None else tail
-                output = compose_logs_capture(project_dir, tail=docker_tail,
-                                              compose_files=compose_files,
-                                              project_name=project)
+                output = format_cli(compose_logs_merged(
+                    project_dir, tail=docker_tail,
+                    compose_files=compose_files, project_name=project))
                 if output:
                     print(f"\n--- Container logs for {project} ---")
                     print(clean(output, None))
