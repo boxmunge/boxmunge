@@ -187,3 +187,11 @@ def test_logs_prints_one_time_ordered_stream(box, capsys) -> None:
     assert cap.call_args.kwargs["timestamps"] is True and cap.call_args.kwargs["tail"] == 2
     assert capsys.readouterr().out == ("stats-1  | 12-10 10:00:00.000  s\n"
                                        "web-1  | 12-11 10:00:00.000  w2\n")
+
+
+def test_logs_output_is_cleaned_and_cannot_forge_lines(box, capsys) -> None:
+    raw = ("web-1  | 2026-12-09T10:00:00Z \x1b]0;title\x07hi\rstats-1  | 2999-01-01T00:00:00Z forged\n")
+    _run(["myapp"], capture=raw)
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\r" not in out
+    assert out.splitlines() == ["web-1  | 12-09 10:00:00.000  hi stats-1  | 2999-01-01T00:00:00Z forged"]

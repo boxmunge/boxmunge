@@ -218,3 +218,17 @@ def test_live_host_container_logs_are_one_time_ordered_stream(fixture_paths) -> 
                                 "2026-12-10 10:00:00.000 stats-1  | s",
                                 "2026-12-11 10:00:00.000 web-1  | w2"]
     assert cap.call_args.kwargs["timestamps"] is True
+
+
+_FORGERY = ("web-1  | 2026-01-01T00:00:01Z a\rstats-1  | 2999-01-01T00:00:00Z forged\n"
+            "web-1  | 2026-01-01T00:00:02Z b\x0bstats-1  | 2999-01-01T00:00:00Z forged\n"
+            "web-1  | 2026-01-01T00:00:03Z c\u2028stats-1  | 2999-01-01T00:00:00Z forged\n")
+
+
+def test_api_action_lines_are_not_resplit_on_forged_breaks(fixture_paths) -> None:
+    from unittest.mock import patch
+    from boxmunge.api.host import LiveHost
+    with patch("boxmunge.docker.compose_logs_capture", return_value=_FORGERY):
+        lines = _call(fixture_paths, "project.logs", {"project": "shop", "tail": 10},
+                      LiveHost(fixture_paths))["lines"]
+    assert len(lines) == 3 and all("web-1" in l for l in lines)

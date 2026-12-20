@@ -17,7 +17,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from boxmunge import docker
+from boxmunge.safe_text import clean
 
+# Every character str.splitlines() treats as a line break. Container text must
+# never become a second log line, whoever splits the output later.
+_BREAKS = re.compile("[\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 _LINE = re.compile(
     r"^(?:(?P<svc>\S+)\s+\| )?"
     r"(?:(?P<sec>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(?P<frac>\d{1,9}))?Z )?"
@@ -37,7 +41,9 @@ def parse_compose_logs(raw: str) -> list[LogEntry]:
     """Entries in input order; continuation lines folded into their entry."""
     entries: list[LogEntry] = []
     last_by_service: dict[str, LogEntry] = {}
-    for line in raw.splitlines():
+    for line in raw.split("\n"):
+        if not line:
+            continue
         m = _LINE.match(line)
         svc, sec = m["svc"], m["sec"]
         if sec is None:
@@ -62,13 +68,20 @@ def merge_tail(raw: str, tail: int) -> list[LogEntry]:
     return sorted(parse_compose_logs(raw), key=lambda e: e.key)[-tail:]
 
 
+def _one_line(text: str) -> str:
+    """*text* as visible text on one physical line: line-break characters
+    become spaces, escape sequences and control characters are removed."""
+    return clean(_BREAKS.sub(" ", text), None)
+
+
 def format_api(entries: list[LogEntry]) -> str:
     """Time first: ``2026-12-09 10:11:12.123 web-1  | message``. Continuation
     lines are indented under the message so the time column stays clean."""
     out: list[str] = []
     for e in entries:
-        out.append(f"{e.time} {e.service}  | {e.message}" if e.time else e.message)
-        out.extend(f"    {c}" for c in e.continuation)
+        out.append(f"{e.time} {_one_line(e.service)}  | {_one_line(e.message)}"
+                   if e.time else _one_line(e.message))
+        out.extend(f"    {_one_line(c)}" for c in e.continuation)
     return "".join(f"{line}\n" for line in out)
 
 
@@ -78,8 +91,9 @@ def format_cli(entries: list[LogEntry]) -> str:
     out: list[str] = []
     for e in entries:
         stamp = e.time[5:] if e.time else ""
-        out.append(f"{e.service}  | {stamp}  {e.message}" if e.time else e.message)
-        out.extend(f"    {c}" for c in e.continuation)
+        out.append(f"{_one_line(e.service)}  | {stamp}  {_one_line(e.message)}"
+                   if e.time else _one_line(e.message))
+        out.extend(f"    {_one_line(c)}" for c in e.continuation)
     return "".join(f"{line}\n" for line in out)
 
 

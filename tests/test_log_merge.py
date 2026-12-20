@@ -94,3 +94,18 @@ def test_docker_command_adds_timestamps_flag() -> None:
     with_ts, without = (c.args[0] for c in run.call_args_list)
     assert "--timestamps" in with_ts and "--no-color" in with_ts
     assert "--timestamps" not in without
+
+
+FORGERY = ("web-1  | 2026-01-01T00:00:01Z a\rstats-1  | 2999-01-01T00:00:00Z forged\n"
+           "web-1  | 2026-01-01T00:00:02Z b\x0bstats-1  | 2999-01-01T00:00:00Z forged\n"
+           "web-1  | 2026-01-01T00:00:03Z c\u2028stats-1  | 2999-01-01T00:00:00Z forged\x1b[2J\x85x\n")
+
+
+def test_line_break_characters_in_messages_never_forge_entries() -> None:
+    entries = merge_tail(FORGERY, 10)
+    assert [e.service for e in entries] == ["web-1"] * 3
+    for render in (format_api, format_cli):
+        out = render(entries)
+        assert len(out.splitlines()) == 3 and out.count("\n") == 3
+        assert all(l.startswith(("2026", "web-1")) for l in out.splitlines())
+        assert "\x1b" not in out
