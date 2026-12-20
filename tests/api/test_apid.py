@@ -281,6 +281,7 @@ API_FRONTENDS = frozenset({
     "userns/autocommit.py",  # records root's automatic commit in the action audit log
     "admin_manifest.py",  # closed app schemas and trusted declared risk
     "app_bridge.py",  # audited signing relay and pinned plans
+    "app_offline.py",  # app_bridge's typed refusals (AppError conflict) for a project with no running app
     "app_event_hub.py",  # root-managed read-only fanout; never invokes app actions
     "app_event_parser.py",  # shared bounded API JSON parser for untrusted SSE bodies
     "app_health.py",  # SSH health uses the existing read-only host API for private listener checks
