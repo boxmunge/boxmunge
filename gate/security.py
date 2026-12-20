@@ -184,9 +184,7 @@ def wall_forward(gate, host, headers, secret):
 
 
 def wall_exchange(gate, host, headers, query):
-    if any(part.strip().startswith(SESSION_COOKIE+'=') for part in headers.get('Cookie', '').split(';')):
-        return 403, {}, (b'This browser is signed in as the owner. Sign out first, '
-                         b'then open the status screen link.')
+    # An owner session in this browser is neither read nor changed: screen routes ignore it.
     values = query.get('code', [])
     if set(query) != {'code'} or len(values) != 1 or not re.fullmatch(r'[A-Z2-7]{4}(?:-[A-Z2-7]{4}){2}', values[0]):
         return 400, {}, b'This status screen link is invalid. Create a new one.'

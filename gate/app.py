@@ -367,6 +367,14 @@ class Gate:
             return 403, {}, b"Cross-origin UI request refused. Open the dashboard directly and try again."
         session = read_cookie(headers, SESSION_COOKIE)
         screen = read_cookie(headers, WALL_COOKIE)
+        from gate.wall_paths import screen_only
+        uris = headers.get_all("X-Forwarded-Uri", []) if hasattr(headers, "get_all") else [headers.get("X-Forwarded-Uri")]
+        if screen_only(uris):
+            # Screen routes act as the screen only; an owner session in the same browser is ignored.
+            if not screen:
+                return 403, {}, b"Open this status screen from its pairing link."
+            from gate.security import wall_forward
+            return wall_forward(self, host, headers, screen)
         if len(session) != 43:
             if screen:
                 from gate.security import wall_forward
@@ -427,7 +435,7 @@ class Gate:
                     b'<p><a href="/">Sign in again</a></p></html>')
             result = self._apid("session.exchange", {"host": host, "code": values[0],
                                                   "nonce_hash": hashlib.sha256(nonce.encode()).hexdigest()})
-            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": [cookie(SESSION_COOKIE, result["session"]), cookie(LOGIN_COOKIE, "", clear=True, same_site="Lax"), cookie(WALL_COOKIE, "", clear=True)]}, (ASSETS / "session.html").read_bytes()
+            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": [cookie(SESSION_COOKIE, result["session"]), cookie(LOGIN_COOKIE, "", clear=True, same_site="Lax")]}, (ASSETS / "session.html").read_bytes()
         if method == "GET" and path == "/__boxmunge/session.js" and host in self.hosts:
             return 200, {"Content-Type": "text/javascript"}, (ASSETS / "session.js").read_bytes()
         if method == "POST" and path == "/__boxmunge/logout" and host in self.hosts:

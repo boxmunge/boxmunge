@@ -49,6 +49,15 @@ WALL_PATTERNS = tuple(_pattern(path) for path in WALL_FILE_TABLE)
 WALL_ALIASES = {path: file for path, file in WALL_FILE_TABLE.items() if not file.startswith('@')}
 
 
+SCREEN_ONLY_PREFIXES = ('/wall/', '/api/wall/')
+
+
+def screen_only(uris):
+    """True when any forwarded URI is a screen-only route: the gate then decides from
+    the screen cookie alone and never from an owner session in the same browser."""
+    return any(isinstance(uri, str) and uri.startswith(SCREEN_ONLY_PREFIXES) for uri in uris)
+
+
 def wall_path_allowed(uri):
     if (not isinstance(uri, str) or not re.fullmatch(r'[a-z0-9/._-]+', uri)
             or '//' in uri or '..' in uri):

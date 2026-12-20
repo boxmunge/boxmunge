@@ -32,6 +32,7 @@ $("approve").addEventListener("click", async () => {
       body: JSON.stringify({approval_id: identifier})});
     $("message").textContent = "Approved (test). The result arrives on your dashboard's existing event stream.";
     if (result.return_to) location.replace(result.return_to);
+    else setTimeout(() => window.close(), 800);
   } catch (error) { $("message").textContent = error.message; }
 });
 start().catch((error) => { $("message").textContent = error.message; });

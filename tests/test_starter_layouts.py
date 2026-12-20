@@ -435,7 +435,7 @@ def test_status_screen_assets_tokens_and_narrow_keyboard_controls():
     # Controls come from app.css (.btn/.ibtn, 40 px targets under 640 px); the list only lays them out.
     assert re.search(r'@media \(max-width:640px\)\{.*?\.scr-acts \.ibtn\{width:var\(--bm-ctl-h\);height:var\(--bm-ctl-h\)', css, re.S)
     assert re.search(r'\.scr-l\{[^}]*overflow-wrap:anywhere', css)
-    assert re.search(r'\.scr-link code\{[^}]*overflow-wrap:anywhere', css)
+    assert re.search(r'\.scr-code\{[^}]*overflow-wrap:anywhere', css)
     assert re.search(r'\.scr-sub\{[^}]*flex-wrap:wrap', css)
 
 
@@ -455,7 +455,7 @@ def test_status_screen_text_controls_errors_and_focus_have_aa_contrast(theme, mo
     css = (ASSETS / 'screens.css').read_text()
     # The one-time pairing link sits on code-bg in the theme's text colour (both checked above);
     # the list is token-only so every theme keeps that contrast.
-    assert re.search(r'\.scr-link code\{[^}]*background:var\(--bm-code-bg\)', css)
+    assert re.search(r'\.scr-code\{[^}]*background:var\(--bm-code-bg\)', css)
     assert '.scr-err{' in css
     assert not re.search(r'#[0-9a-fA-F]{3,6}\b|rgba?\(', css)
     assert min(contrast(text, surface) for surface in surfaces(tokens)) >= 3

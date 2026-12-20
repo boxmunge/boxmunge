@@ -104,7 +104,7 @@ const JOB = '01BX5ZZKBKACTAV9WEVGEMMVRZ';
     assert.equal(h.opened.length, 1, 'the popup opens synchronously inside run()');
     await h.flush();
     const req = h.sent('/api/approval')[0].body;
-    assert.deepEqual(JSON.parse(JSON.stringify(req)), {action: 'project.pause', params: {project: 'shop'}, return_to: '/#/p/shop'});
+    assert.deepEqual(JSON.parse(JSON.stringify(req)), {action: 'project.pause', params: {project: 'shop'}}, 'no return_to: the gate closes its passkey window');
     assert.equal(h.popup.replaced, 'https://auth.example.com/approve/' + ID(0));
     assert.ok(h.A.pending, 'waiting for the passkey');
     h.BM.emit('approval', {approval_id: ID(0), status: 'pending', expires: 1});

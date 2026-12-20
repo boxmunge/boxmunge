@@ -65,8 +65,10 @@ $("continue").addEventListener("click", async () => {
     if (purpose === "login") {
       location.replace("https://" + host + "/__boxmunge/session?" + new URLSearchParams({code: result.code}));
     } else if (purpose === "approve") {
-      $("message").textContent = "Approved. Return to your dashboard to follow the job.";
+      $("message").textContent = "Approved. You can close this window; your dashboard continues the action.";
+      // Without return_to this is the dashboard's passkey window: close it rather than leave it open.
       if (result.return_to) location.replace(result.return_to);
+      else setTimeout(() => window.close(), 800);
     } else $("message").textContent = "Passkey enrolled. You can close this page and open your dashboard.";
   } catch (error) {
     $("message").textContent = error.message + " Reload this page to start a new attempt.";

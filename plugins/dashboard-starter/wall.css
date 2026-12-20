@@ -5,7 +5,6 @@ body.bm{margin:0;min-height:100vh;padding:var(--bm-s4) var(--bm-s5);font-size:va
 .wall-header,.wall-footer{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--bm-s2) var(--bm-s4);padding-block:var(--bm-s3)}
 .wall-header .bm-h2{font-size:var(--bm-size-5)}
 .wall-header p,.wall-footer{font-size:var(--bm-size-2);color:var(--bm-text-2)}
-.wall-footer a{color:var(--bm-text-3)}
 #wall-grid{display:grid;gap:var(--bm-s3);grid-auto-rows:minmax(140px,auto)}
 #wall-grid .bm-panel{padding:var(--bm-s3) var(--bm-s4);border-radius:var(--bm-r-md);background:var(--bm-surface-solid);color:var(--bm-text);box-shadow:none}
 #wall-grid .bm-panel__title,#wall-grid .bm-small,#wall-grid .bm-panel__src{font-size:var(--bm-size-2);color:var(--bm-text-2)}

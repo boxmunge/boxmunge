@@ -101,15 +101,63 @@ def test_ended_clears_cookie_without_login_redirect():
     assert b'This status screen was turned off by the owner.' in body and 'Location' not in response
 
 
-def test_exchange_and_owner_refusal():
+def test_exchange_pairs_alongside_an_owner_session():
     gate, calls = setup_gate({'session': SECRET})
     status, response, body = gate.handle('GET', '/__boxmunge/wall?code=ABCD-ABCD-ABCD', headers(), b'')
     assert status == 200 and b'/__boxmunge/wall/session.js' in body
     assert 'Location' not in response
     assert '__Host-boxmunge-wall=' in response['Set-Cookie'] and 'Max-Age=34560000' in response['Set-Cookie']
-    status, _, body = gate.handle('GET', '/__boxmunge/wall?code=ABCD-ABCD-ABCD', headers(owner=True), b'')
-    assert status == 403 and b'Sign out first' in body
-    assert calls == ['wall.exchange']
+    # Signed in as the owner too: pairing succeeds, and the owner session is neither read nor changed.
+    status, response, body = gate.handle('GET', '/__boxmunge/wall?code=ABCD-ABCD-ABCD', headers(owner=True), b'')
+    assert status == 200 and b'/__boxmunge/wall/session.js' in body
+    assert response['Set-Cookie'].startswith('__Host-boxmunge-wall=') and 'boxmunge-session' not in response['Set-Cookie']
+    assert calls == ['wall.exchange', 'wall.exchange']
+
+
+SCREEN_ROUTES = ['/wall/', '/wall/main.js', '/wall/theme/custom.css', '/api/wall/layout', '/api/wall/panel/cpu-1']
+
+
+@pytest.mark.parametrize('uri', SCREEN_ROUTES)
+def test_both_cookies_screen_routes_act_as_the_screen_only(uri):
+    gate, calls = setup_gate()
+    status, response, _ = gate.handle('GET', '/forward-auth', headers(uri, owner=True), b'')
+    assert status == 200 and response == {'X-Boxmunge-Wall': 'office', 'X-Boxmunge-Wall-Expires': EXPIRES}
+    assert calls == ['wall.check'], 'the owner session is never checked on a screen route'
+
+
+@pytest.mark.parametrize('uri', ['/wall/../api/actions', '/wall/a.js?v=1', '/api/wall/panel/1bad', '/wall/editor.js'])
+def test_both_cookies_bad_screen_routes_are_refused_not_owner(uri):
+    gate, calls = setup_gate()
+    status, response, _ = gate.handle('GET', '/forward-auth', headers(uri, owner=True), b'')
+    assert status == 403 and 'X-Boxmunge-Session-Proof' not in response and calls == []
+
+
+@pytest.mark.parametrize('uri', SCREEN_ROUTES)
+def test_owner_alone_gets_no_screen_route(uri):
+    gate, calls = setup_gate()
+    h = headers(uri)
+    h.replace_header('Cookie', '__Host-boxmunge-session='+SECRET)
+    status, response, body = gate.handle('GET', '/forward-auth', h, b'')
+    assert status == 403 and response == {} and b'pairing link' in body and calls == []
+
+
+def test_repeated_forwarded_uri_naming_a_screen_route_never_uses_the_owner():
+    gate, calls = setup_gate()
+    h = headers('/api/actions', owner=True)
+    h['X-Forwarded-Uri'] = '/api/wall/layout'
+    status, response, _ = gate.handle('GET', '/forward-auth', h, b'')
+    assert status == 403 and 'X-Boxmunge-Session-Proof' not in response and calls == []
+
+
+@pytest.mark.parametrize('uri,method', [('/', 'GET'), ('/favicon.ico', 'GET'), ('/api/actions', 'POST'),
+                                        ('/api/layouts', 'GET'), ('/index.html', 'GET')])
+def test_both_cookies_dashboard_routes_act_as_the_owner_only(uri, method):
+    gate, calls = setup_gate()
+    h = headers(uri, method, owner=True)
+    h['Origin'] = 'https://ui.example.com'
+    status, response, _ = gate.handle('GET', '/forward-auth', h, b'')
+    assert status == 200 and set(response) == {'X-Boxmunge-Session-Proof'}
+    assert calls == ['session.check'], 'the screen cookie is never checked on a dashboard route'
 
 
 def test_caddy_strips_spoofs_before_auth_and_copies_mode():
@@ -158,14 +206,14 @@ def test_malformed_apid_wire_response_is_unavailable(monkeypatch, raw):
     assert gate.handle('GET', '/forward-auth', headers(), b'')[0] == 503
 
 
-def test_owner_signin_clears_screen_cookie():
+def test_owner_signin_leaves_screen_cookie():
     gate, _ = setup_gate({'session': SECRET})
     h = headers()
     del h['Cookie']
     h['Cookie'] = '__Host-boxmunge-wall='+SECRET+'; __Host-boxmunge-login-nonce='+SECRET
     status, response, _ = gate.handle('GET', '/__boxmunge/session?code=login', h, b'')
     assert status == 200
-    assert any(c.startswith('__Host-boxmunge-wall=') and 'Max-Age=0' in c for c in response['Set-Cookie'])
+    assert not any(c.startswith('__Host-boxmunge-wall=') for c in response['Set-Cookie'])
 
 
 def test_leave_screen_mode_and_ended_footer_link():
@@ -204,7 +252,11 @@ def test_invalid_owner_cookie_with_screen_cookie_uses_screen_mode():
     gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, b'g'*32, TOKEN)
     status, response, _ = gate.handle('GET', '/forward-auth', headers(owner=True), b'')
     assert status == 200 and response == {'X-Boxmunge-Wall': 'office', 'X-Boxmunge-Wall-Expires': EXPIRES}
-    assert calls == ['session.check', 'wall.check']
+    assert calls == ['wall.check'], 'screen routes never consult the owner session'
+    # Outside screen routes an ended owner session still falls back to the screen.
+    status, response, _ = gate.handle('GET', '/forward-auth', headers('/', owner=True), b'')
+    assert status == 303 and response['Location'] == '/wall/'
+    assert calls == ['wall.check', 'session.check']  # the screen check is reused from the cache
 
 
 @pytest.mark.parametrize('fields', [

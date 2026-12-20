@@ -244,8 +244,8 @@
   async function requestApproval(p) {
     try {
       const ui = await BM.store.loadUi();
-      const approval = await BM.http.post("/api/approval", {action: p.spec.action, params: approvalParams(p.spec),
-        return_to: location.pathname + location.search + location.hash});
+      // No return_to: the gate then closes its passkey window instead of loading a second dashboard in it.
+      const approval = await BM.http.post("/api/approval", {action: p.spec.action, params: approvalParams(p.spec)});
       const href = approveUrl(ui, approval, location.origin);
       if (pending !== p) return;                 // cancelled meanwhile; the unused approval expires
       p.id = approval.approval_id;

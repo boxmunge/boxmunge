@@ -64,6 +64,9 @@ catch-up. The operator can inspect or revoke browser sessions over SSH with `ui 
 Plain-text refusals use `text/plain; charset=utf-8`; JSON errors retain their JSON
 content type and status-screen pages use HTML. Reopening a used pairing link with
 a still-valid screen cookie navigates to `/wall/` without changing that cookie.
+Screen routes (`/__boxmunge/wall*`, `/wall/`, `/api/wall/`) are decided by the screen
+cookie alone and ignore an owner session in the same browser; all other routes use
+the owner session, so one browser can hold both without either borrowing the other.
 Without a valid screen cookie, the page asks the owner for a new pairing link.
 
 

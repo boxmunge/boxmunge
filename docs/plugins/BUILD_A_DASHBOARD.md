@@ -236,7 +236,8 @@ measure Internet reachability.
    an approval, and check its returned URL against `/v1/ui`'s exact gate origin and the returned approval ID. The
    gate shows apid's plan and performs the passkey step. If you supply
    `return_to`, its page must accept a top-level GET document navigation from
-   another site: the gate sends the browser back from its own host. Keep
+   another site: the gate sends the browser back from its own host. Without it,
+   the gate closes the popup after approval. Keep
    same-origin checks on API, stream, asset and mutation routes.
 6. Wait for the exact approval ID to become `approved` on the dashboard's existing
    SSE stream. A single GET of `/api/approvals` catches up after reconnect. The gate

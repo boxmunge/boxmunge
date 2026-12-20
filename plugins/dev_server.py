@@ -333,8 +333,12 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
                 self.send_header(name, value)
         if self.path.startswith("/fixture-approve/"):
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        # A screen page may fetch only the screen API, so a browser also signed in as the owner
+        # never sends owner requests from it.
+        connect = (self.server.origin + "/api/wall/" if screen_request(getattr(self, "headers", {}))
+                   else "'self'")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
-                         "style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; "
+                         f"style-src 'self'; connect-src {connect}; img-src 'self'; font-src 'self'; "
                          "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
                          "form-action 'none'")
         self.end_headers()

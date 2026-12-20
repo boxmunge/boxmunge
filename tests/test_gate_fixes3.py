@@ -58,12 +58,12 @@ def serve(gate, target, h):
     return sent, handler.wfile.getvalue()
 
 
-@pytest.mark.parametrize('case', ['owner_exchange', 'wall_route', 'cross_origin', 'signed_out', 'unknown_page', 'unavailable'])
+@pytest.mark.parametrize('case', ['owner_on_screen_route', 'wall_route', 'cross_origin', 'signed_out', 'unknown_page', 'unavailable'])
 def test_plain_text_refusal_content_type(case):
     gate, _ = setup_gate(OSError('offline') if case == 'unavailable' else None)
     target, h = '/forward-auth', headers('/api/layouts' if case == 'wall_route' else '/wall/')
-    if case == 'owner_exchange':
-        target, h = '/__boxmunge/wall?code=ABCD-ABCD-ABCD', headers(owner=True)
+    if case == 'owner_on_screen_route':
+        h.replace_header('Cookie', '__Host-boxmunge-session='+SECRET)
     elif case == 'cross_origin':
         h['Origin'] = 'https://other.example.com'
     elif case == 'signed_out':
