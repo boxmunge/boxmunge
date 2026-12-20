@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from boxmunge import ui_claim
-from boxmunge.api.login_challenges import LIFETIME
 from boxmunge.api.result import ActionError
 from boxmunge.api.ui_api import GateApiApp, UiService
 from boxmunge.api.webauthn import ChallengeExpired, VerificationError, decode, encode
