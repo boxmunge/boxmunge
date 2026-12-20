@@ -68,3 +68,80 @@ assert.equal(p.get('message').textContent, 'Approved. Go back to your dashboard 
 '''
     result = subprocess.run(["node", "-e", script], text=True, capture_output=True, timeout=10)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+_LOGIN_HARNESS = r'''
+const vm = require('node:vm'), fs = require('node:fs'), assert = require('node:assert/strict');
+const source = fs.readFileSync('gate/static/gate.js', 'utf8');
+const b64 = 'A'.repeat(43);
+function page(completions, reject) {
+  const elements = new Map(), timers = [], calls = [], prompts = [], navigated = [];
+  const get = id => { if (!elements.has(id)) elements.set(id, {listeners: {}, addEventListener(n, f) { this.listeners[n] = f; }}); return elements.get(id); };
+  const context = {document: {getElementById: get}, location: {pathname: '/login', search: '?host=ui.example.com&nonce_hash=' + '0'.repeat(64), replace: u => navigated.push(u)},
+    sessionStorage: {getItem() {}, setItem() {}},
+    navigator: {credentials: {get: async o => { prompts.push(o); if (reject) throw new Error('NotAllowedError: internal detail'); return {rawId: new Uint8Array(1).buffer,
+      response: {clientDataJSON: new Uint8Array(1).buffer, authenticatorData: new Uint8Array(1).buffer, signature: new Uint8Array(1).buffer}}; }}},
+    fetch: async (path) => { calls.push(path);
+      if (path === '/api/context') return {ok: true, json: async () => ({csrf: 'x', hosts: ['ui.example.com']})};
+      if (path === '/api/login.start') return {ok: true, json: async () => ({id: 'tok' + calls.length, publicKey: {challenge: b64, allowCredentials: [{type: 'public-key', id: b64}]}})};
+      const next = completions.shift(); return {ok: next.ok, json: async () => next.body}; },
+    setTimeout: (fn, ms) => timers.push({fn, ms}), URLSearchParams, Uint8Array, atob, btoa, console};
+  vm.runInNewContext(source, context);
+  return {get, timers, calls, prompts, navigated};
+}
+async function settle() { for (let i = 0; i < 5; i++) await new Promise(setImmediate); }
+async function open(completions, reject) {
+  const p = page(completions, reject); await settle(); p.timers[0].fn(); await settle(); return p;
+}
+'''
+
+
+def run_node(body):
+    result = subprocess.run(["node", "-e", _LOGIN_HARNESS + "(async()=>{" + body + "})().catch(e=>{console.error(e);process.exitCode=1})"],
+                            text=True, capture_output=True, timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_login_challenge_is_fetched_on_click_not_at_page_load():
+    run_node(r'''
+const p = await open([{ok: true, body: {code: 'c1'}}]);
+assert.equal(p.calls.includes('/api/login.start'), false);
+await p.get('continue').listeners.click(); await settle();
+assert.deepEqual(p.calls.filter(c => c.includes('login')), ['/api/login.start', '/api/login.complete']);
+assert.match(p.navigated[0], /code=c1/);
+''')
+
+
+def test_login_expired_challenge_restarts_once_then_stops():
+    run_node(r'''
+const expired = {ok: false, body: {error: 'Login challenge expired; start again.', code: 'challenge_expired'}};
+let p = await open([expired, {ok: true, body: {code: 'c2'}}]);
+await p.get('continue').listeners.click(); await settle();
+assert.equal(p.calls.filter(c => c === '/api/login.start').length, 2);
+assert.equal(p.prompts.length, 2);
+assert.match(p.navigated[0], /code=c2/);
+p = await open([expired, expired]);
+await p.get('continue').listeners.click(); await settle();
+assert.equal(p.calls.filter(c => c === '/api/login.start').length, 2);
+assert.equal(p.navigated.length, 0);
+assert.equal(p.get('continue').disabled, false);
+''')
+
+
+def test_login_other_failures_show_a_short_plain_message_without_retrying():
+    run_node(r'''
+let p = await open([{ok: false, body: {error: 'Passkey signature is invalid; start a new ceremony.'}}]);
+await p.get('continue').listeners.click(); await settle();
+assert.equal(p.calls.filter(c => c === '/api/login.start').length, 1);
+assert.equal(p.get('message').textContent, 'Passkey signature is invalid; start a new ceremony.');
+assert.equal(p.get('continue').disabled, false);
+p = await open([], true);
+await p.get('continue').listeners.click(); await settle();
+assert.equal(p.get('message').textContent, 'Sign-in did not complete. Try again.');
+assert.equal(p.get('continue').disabled, false);
+''')
+
+
+def test_sign_in_page_gives_no_operational_hints():
+    html = open("gate/static/index.html").read()
+    assert "ui passkeys" not in html and "SSH" not in html

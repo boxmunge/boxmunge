@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from gate.client import APID_TIMEOUT, ApidRefused, AppearanceUnreadable
+from gate.client import APID_TIMEOUT, ApidRefused, AppearanceUnreadable, ChallengeExpired
 from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, WALL_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
                            cookie, proof, read_cookie)
 
@@ -640,7 +640,8 @@ class Handler(BaseHTTPRequestHandler):
         except GateContractError as exc:
             status, headers, payload = 500, {"Content-Type": "application/json"}, json.dumps({"error": str(exc)}).encode()
         except (ValueError, TypeError, KeyError) as exc:
-            status, headers, payload = 400, {"Content-Type": "application/json"}, json.dumps({"error": str(exc)}).encode()
+            doc = {"error": str(exc), **({"code": "challenge_expired"} if isinstance(exc, ChallengeExpired) else {})}
+            status, headers, payload = 400, {"Content-Type": "application/json"}, json.dumps(doc).encode()
         except OSError:
             status, headers, payload = 503, {"Content-Type": "application/json"}, b'{"error":"The gate cannot reach apid. Inspect its systemd service over SSH."}'
         self.send_response(status)
