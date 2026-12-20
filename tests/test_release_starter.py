@@ -253,6 +253,8 @@ def test_a_new_tag_is_built_pushed_and_signed_at_this_commit(tmp_path, version, 
     assert build[build.index('--file') + 1] == 'plugins/dashboard-starter/Dockerfile'
     assert build[-1] == '.' and '--push' in build
     assert build[build.index('--tag') + 1] == tag
+    # One signed index serves amd64 and arm64 boxes.
+    assert build[build.index('--platform') + 1] == 'linux/amd64,linux/arm64'
     digest_file = tmp_path / 'dashboard-starter.digest'
     if fail:
         assert proc.returncode != 0
@@ -338,6 +340,21 @@ def test_the_starter_must_pull_and_verify_without_credentials(tmp_path, version,
 def test_the_anonymous_check_refuses_without_a_recorded_digest(tmp_path):
     proc, actual, _ = _run(tmp_path, ANONYMOUS)
     assert proc.returncode != 0 and actual == []
+
+
+def test_the_starter_builds_for_arm64_without_emulation() -> None:
+    """The release builds the arm64 image on an amd64 runner with no QEMU:
+    that holds only while no build step executes inside the image. The base
+    is pinned by its index digest, so each platform resolves its own base."""
+    lines = [line.split(None, 1) for line in
+             (REPO / 'plugins/dashboard-starter/Dockerfile').read_text().splitlines()
+             if line.strip() and not line.lstrip().startswith('#')]
+    instructions = {words[0].upper() for words in lines}
+    assert 'RUN' not in instructions, ('a RUN step needs arm64 emulation in the release '
+                                       '(docker/setup-qemu-action, pinned) before it can ship')
+    assert instructions <= {'FROM', 'WORKDIR', 'COPY', 'LABEL', 'ENV', 'USER', 'EXPOSE', 'ENTRYPOINT'}
+    (base,) = [words[1] for words in lines if words[0].upper() == 'FROM']
+    assert '@sha256:' in base
 
 
 def test_ci_builds_the_starter_like_the_release_without_credentials() -> None:
