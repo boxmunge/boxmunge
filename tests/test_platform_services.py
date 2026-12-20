@@ -49,3 +49,32 @@ def test_plugin_heal_failures_do_not_fail_apply_or_prevent_service_refresh(paths
     assert upgrade_cmd._start_timers(paths, 6, 6) == 0
     assert events == ["heal", "reported", "apis"]
     assert fake_timers.events == ["timers restarted"]
+
+
+def _fake(calls, failing=()):
+    def systemctl(*args):
+        calls.append(args)
+        return SimpleNamespace(returncode=1 if args[0] in failing else 0, stdout="")
+    return systemctl
+
+
+def test_active_worker_socket_starts_the_usage_recording_worker(paths, monkeypatch):
+    calls = []
+    monkeypatch.setattr(platform_services, "_systemctl", _fake(calls, failing=("is-enabled",)))
+    restart_services(paths)
+    assert calls.index(("is-active", "--quiet", "boxmunge-apid-worker.socket")) < calls.index(
+        ("start", "boxmunge-apid-worker.service"))
+
+
+def test_inactive_worker_socket_leaves_the_worker_stopped(paths, monkeypatch):
+    calls = []
+    monkeypatch.setattr(platform_services, "_systemctl", _fake(calls, failing=("is-enabled", "is-active")))
+    restart_services(paths)
+    assert not any(call[0] == "start" for call in calls)
+
+
+def test_worker_that_cannot_start_fails_the_refresh(paths, monkeypatch):
+    calls = []
+    monkeypatch.setattr(platform_services, "_systemctl", _fake(calls, failing=("is-enabled", "start")))
+    with pytest.raises(platform_services.ControlError, match="usage history"):
+        restart_services(paths)

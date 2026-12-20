@@ -51,3 +51,12 @@ def test_socket_files_are_recorded_and_templates_are_not_enabled_without_instanc
     for name in ("boxmunge-apid@.socket", "boxmunge-apid-gate.socket"):
         text = Path("systemd", name).read_text()
         assert "SocketMode=0600" in text and "RemoveOnStop=yes" in text
+
+
+def test_worker_socket_starts_the_worker_so_usage_is_recorded_from_boot():
+    socket = Path("systemd/boxmunge-apid-worker.socket").read_text()
+    service = Path("systemd/boxmunge-apid-worker.service").read_text()
+    assert "Wants=boxmunge-apid-worker.service" in socket
+    assert "WantedBy=sockets.target" in socket
+    # Stopping or disabling the socket (ui teardown) still stops the worker.
+    assert "Requires=boxmunge-apid-worker.socket" in service and "[Install]" not in service
