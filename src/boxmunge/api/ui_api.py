@@ -13,7 +13,7 @@ from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp, ok_body
 from boxmunge.api.timefmt import format_utc
-from boxmunge.api.webauthn import VerificationError
+from boxmunge.api.webauthn import ChallengeExpired, ClaimOff, VerificationError
 from boxmunge.state import StateError
 
 
@@ -63,7 +63,7 @@ class UiService:
                 if name.startswith("wall."):
                     # Retryable, and the gate keeps the screen's pairing for `ui enable`.
                     raise ActionError(ErrorCode.UNAVAILABLE, ui_claim.screen_refusal())
-                raise VerificationError(ui_claim.refusal(self.auth.paths))
+                raise ClaimOff(ui_claim.refusal(self.auth.paths))
         identifier = params.get("id")
         if name == "login.complete":
             identifier = hashlib.sha256(identifier.encode()).hexdigest()
@@ -81,6 +81,9 @@ class UiService:
                 from boxmunge.api.login_alerts import failed
                 failed(self.auth.paths, params.get("address", "unknown"))
             if not quiet:
+                if name == "login.complete":
+                    # Fixed code from the exception type; never from its text or the request.
+                    metadata = {**metadata, "reason": getattr(exc, "reason", "other")}
                 outcome(self.audit, self.auth.paths, "gate", action, "failed", metadata)
             raise
         if name not in ("session.check", "appearance.get", "wall.check", "wall.exchange"):
@@ -114,7 +117,7 @@ class UiService:
             # any session exists. A window that closed meanwhile refuses it.
             from boxmunge import ui_claim
             if ui_claim.claim(self.auth.paths) == ui_claim.OFF:
-                raise VerificationError(ui_claim.refusal(self.auth.paths))
+                raise ClaimOff(ui_claim.refusal(self.auth.paths))
             return {"code": self.sessions.issue_code(result["credential"], p["host"], pending["payload"]["nonce_hash"])}
         if name == "session.exchange":
             return {"session": self.sessions.exchange(p["code"], p["host"], p["nonce_hash"])}
@@ -183,7 +186,9 @@ class GateApiApp(ApiApp):
             params = parse(body.decode()) if body else {}
             return 200, ok_body(self.service.call(path.removeprefix("/v1/gate/"), params))
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
-            raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
+            # The gate page restarts a login only for this reason.
+            details = {"reason": "challenge_expired"} if isinstance(exc, ChallengeExpired) else None
+            raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc), details) from exc
         except StateError as exc:
             raise ActionError(ErrorCode.FORBIDDEN, STATE_REFUSAL) from exc
 

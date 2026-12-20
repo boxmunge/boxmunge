@@ -13,7 +13,7 @@ async function call(operation, params) {
   const response = await fetch("/api/" + operation, {method: "POST", credentials: "same-origin",
     headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf}, body: JSON.stringify(params)});
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "The gate refused this step. Reload and try again.");
+  if (!response.ok) throw Object.assign(new Error(result.error || "The gate refused this step. Reload and try again."), {code: result.code, fromGate: true});
   return result;
 }
 async function prepare() {
@@ -27,7 +27,7 @@ async function prepare() {
     $("title").textContent = "Sign in to " + host;
     nonceHash = new URLSearchParams(location.search).get("nonce_hash");
     if (!/^[0-9a-f]{64}$/.test(nonceHash || "")) throw new Error("Open the dashboard to start a browser-bound login.");
-    options = await call("login.start", {host, nonce_hash: nonceHash});
+    // The challenge is fetched when the owner acts: a page left open must not hold a stale one.
   } else if (purpose === "enroll") {
     token = new URLSearchParams(location.hash.slice(1)).get("token");
     history.replaceState(null, "", location.pathname);
@@ -43,7 +43,6 @@ async function prepare() {
     options = await call("approval.options", {id: identifier});
     $("plan").textContent = options.plan; $("plan").hidden = false;
   } else throw new Error("Unknown passkey page. Open your dashboard's login link.");
-  identifier = options.id;
 }
 /* A popup the dashboard opened closes itself; window.close() does nothing in a tab the
    operator opened, so that page links back to the dashboard instead. */
@@ -61,21 +60,31 @@ function approvedWithoutReturn(dashboard) {
 }
 $("continue").disabled = true;
 prepare().then(() => new Promise((resolve) => setTimeout(resolve, 1500))).then(() => { $("continue").disabled = false; }).catch((error) => { $("message").textContent = error.message; });
+async function ceremony() {
+  if (purpose === "login") options = await call("login.start", {host, nonce_hash: nonceHash});
+  const publicKey = {...options.publicKey, challenge: decode(options.publicKey.challenge)};
+  if (publicKey.allowCredentials) publicKey.allowCredentials = publicKey.allowCredentials.map((c) => ({...c, id: decode(c.id)}));
+  if (publicKey.user) publicKey.user = {...publicKey.user, id: decode(publicKey.user.id)};
+  const creating = purpose === "enroll";
+  const credential = await navigator.credentials[creating ? "create" : "get"]({publicKey});
+  const r = credential.response;
+  if (creating && !r.getAuthenticatorData) throw new Error("This browser cannot return passkey registration data. Update it and run ui enroll again.");
+  const response = {rawId: encode(credential.rawId), clientDataJSON: encode(r.clientDataJSON),
+    authenticatorData: encode(creating ? r.getAuthenticatorData() : r.authenticatorData)};
+  if (!creating) response.signature = encode(r.signature);
+  return call((purpose === "approve" ? "approval" : purpose) + ".complete",
+    {id: options.id, response, ...(creating ? {token} : purpose === "login" ? {host, nonce_hash: nonceHash} : {})});
+}
 $("continue").addEventListener("click", async () => {
   $("continue").disabled = true;
+  $("message").textContent = "";
   try {
-    const publicKey = {...options.publicKey, challenge: decode(options.publicKey.challenge)};
-    if (publicKey.allowCredentials) publicKey.allowCredentials = publicKey.allowCredentials.map((c) => ({...c, id: decode(c.id)}));
-    if (publicKey.user) publicKey.user = {...publicKey.user, id: decode(publicKey.user.id)};
-    const creating = purpose === "enroll";
-    const credential = await navigator.credentials[creating ? "create" : "get"]({publicKey});
-    const r = credential.response;
-    if (creating && !r.getAuthenticatorData) throw new Error("This browser cannot return passkey registration data. Update it and run ui enroll again.");
-    const response = {rawId: encode(credential.rawId), clientDataJSON: encode(r.clientDataJSON),
-      authenticatorData: encode(creating ? r.getAuthenticatorData() : r.authenticatorData)};
-    if (!creating) response.signature = encode(r.signature);
-    const result = await call((purpose === "approve" ? "approval" : purpose) + ".complete",
-      {id: identifier, response, ...(creating ? {token} : purpose === "login" ? {host, nonce_hash: nonceHash} : {})});
+    let result;
+    try { result = await ceremony(); } catch (error) {
+      // A challenge that ran out while the passkey prompt sat open: ask for a fresh one, once.
+      if (purpose !== "login" || error.code !== "challenge_expired") throw error;
+      result = await ceremony();
+    }
     if (purpose === "login") {
       location.replace("https://" + host + "/__boxmunge/session?" + new URLSearchParams({code: result.code}));
     } else if (purpose === "approve") {
@@ -84,6 +93,10 @@ $("continue").addEventListener("click", async () => {
       else approvedWithoutReturn(result.dashboard);
     } else $("message").textContent = "Passkey enrolled. You can close this page and open your dashboard.";
   } catch (error) {
-    $("message").textContent = error.message + " Reload this page to start a new attempt.";
+    if (purpose === "login") {
+      // Short and plain; the owner can simply try again on this page.
+      $("message").textContent = error.fromGate ? error.message : "Sign-in did not complete. Try again.";
+      $("continue").disabled = false;
+    } else $("message").textContent = error.message + " Reload this page to start a new attempt.";
   }
 });
