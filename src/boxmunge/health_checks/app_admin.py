@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Report failed app admin directory restoration and worker socket activation."""
+"""Report failed app admin directory restoration, worker socket activation,
+and a worker that is not running (it records the usage history from boot)."""
 import os
 import subprocess
 
@@ -8,8 +9,10 @@ from boxmunge.health_checks.jobs_runner import ShowFailed, parse_show
 
 UNIT = 'boxmunge-app-admin.service'
 SOCKET = 'boxmunge-apid-worker.socket'
+WORKER = 'boxmunge-apid-worker.service'
 FIX = f'sudo systemctl reset-failed {UNIT} && sudo boxmunge-server ui app-keys heal'
 SOCKET_FIX = f'sudo systemctl reset-failed {SOCKET} && sudo systemctl start {SOCKET}'
+WORKER_FIX = f'sudo systemctl reset-failed {WORKER} && sudo systemctl start {WORKER}'
 
 
 class KeysUnreadable(Exception):
@@ -28,7 +31,7 @@ def has_app_keys(paths):
 
 def unit_state():
     try:
-        done = subprocess.run(['systemctl', 'show', UNIT, SOCKET, '-p', 'Id', '-p', 'ActiveState', '-p', 'Result'],
+        done = subprocess.run(['systemctl', 'show', UNIT, SOCKET, WORKER, '-p', 'Id', '-p', 'ActiveState', '-p', 'Result'],
                               capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ShowFailed(str(exc)) from exc
@@ -55,6 +58,11 @@ def check_app_admin(paths, *, show=unit_state):
     if failures:
         return HealthCheck('app-admin', 'error',
                            '; '.join(failures))
+    worker = states.get(WORKER, {})
+    if socket.get('ActiveState') == 'active' and worker.get('ActiveState') in ('inactive', 'failed'):
+        why = f'failed ({worker.get("Result", "unknown")})' if worker['ActiveState'] == 'failed' else 'not running'
+        return HealthCheck('app-admin', 'warn', f'{WORKER} is {why}, so the usage history is not being recorded '
+                           f'until a request starts it. Remedy: {WORKER_FIX}; journalctl -u {WORKER}')
     if socket.get('ActiveState') == 'inactive':
         try:
             keyed = has_app_keys(paths)

@@ -985,8 +985,10 @@ for 30 seconds and then start a fresh run. The preview adapters relay
 project's share of the box's CPU time and web traffic over `24h`, `7d` or `30d`
 (`window`, required). It answers totals, not rates: to draw a share, divide a
 row by its section's sum (the projects plus `other`). The API worker records
-the history from the metrics sampler and the traffic watcher and keeps it in
-`state/usage-history.json` across restarts, in 5-minute buckets for the last
+the history from the metrics sampler and the traffic watcher. While the UI is
+enabled the worker runs from boot, whether or not anyone calls the API, and
+the `app-admin` health check warns when it is not running. The worker keeps
+the history in `state/usage-history.json` across restarts, in 5-minute buckets for the last
 24 hours and 1-hour buckets for 30 days, so a window's edge is accurate to one
 bucket. It saves every 5 minutes and on a clean stop, so an unclean stop (a
 killed worker, power loss) loses up to the last 5 minutes. A process other
