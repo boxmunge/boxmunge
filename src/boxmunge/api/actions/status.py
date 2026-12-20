@@ -37,6 +37,8 @@ PLATFORM_INFO = obj({
 
 STATUS_ROW = obj({
     "project": STRING,
+    # "plugin": an installed plugin's own project (the dashboard's, say); "project": everything else.
+    "kind": enum("project", "plugin"),
     "status": enum(*ROW_STATES),
     "last_check": NULLABLE_TIMESTAMP,
     "deployed_at": NULLABLE_TIMESTAMP,
@@ -85,8 +87,11 @@ def _platform_info(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]
 
 def status_rows(paths: BoxPaths, projects: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
     """status.get's rows, computed now."""
+    from boxmunge.domain_index import plugin_project
     snapshot = collect_status(paths) if projects is None else collect_status(paths, projects=projects)
-    return [_status_row(row, paths) for row in snapshot.rows]
+    # A plugin's own project, by its manifest and registration; unreadable registrations leave it a plain project.
+    return [{**_status_row(row, paths), "kind": "plugin" if plugin_project(paths, row["project"]) else "project"}
+            for row in snapshot.rows]
 
 
 def _status_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
