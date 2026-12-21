@@ -69,6 +69,7 @@ from boxmunge.notify import notify
 from boxmunge.pause import is_paused
 from boxmunge.state import StateError
 from boxmunge.paths import BoxPaths
+from boxmunge.printable_text import one_line
 from boxmunge.release_policies import ReleasePolicyError, release_policies
 from boxmunge.release_target import (
     DeployRefused, ReleaseTarget, production_target, resolved_services,
@@ -77,6 +78,11 @@ from boxmunge.release_target import (
 
 class QuarantineRefused(DeployRefused):
     """The release cannot ship as a quarantine's fix; nothing was started."""
+
+
+def _safe(text: str) -> str:
+    """Scanner and image text is a publisher's: one printable line, so it cannot forge output lines."""
+    return one_line(text, 200)
 
 
 def _blocking_lines(scan: ProjectScan, image_id: str) -> list[str]:
@@ -89,11 +95,12 @@ def _blocking_lines(scan: ProjectScan, image_id: str) -> list[str]:
         hits = [f.finding for f in d.findings if f.disposition == Disposition.QUARANTINE]
         if not hits:
             continue
-        where = (f"the built image {d.image_ref}" if d.image_ref == image_id
-                 else f"recorded build base {d.image_ref} (it may be a build-stage-only base)")
+        ref = _safe(d.image_ref)
+        where = (f"the built image {ref}" if d.image_ref == image_id
+                 else f"recorded build base {ref} (it may be a build-stage-only base)")
         lines.append(f"  in {where}:")
-        lines.extend(f"    {f.cve_id}: {f.package} {f.installed_version}, "
-                     f"{'fixed in ' + f.fixed_version if f.fixed_version else 'no fix available'}"
+        lines.extend(f"    {_safe(f.cve_id)}: {_safe(f.package)} {_safe(f.installed_version)}, "
+                     f"{'fixed in ' + _safe(f.fixed_version) if f.fixed_version else 'no fix available'}"
                      for f in sorted(hits, key=lambda f: (f.cve_id, f.package)))
     return lines
 

@@ -308,6 +308,7 @@ def test_removal_without_project_directory_or_record_purges_a_foreign_volume(bac
     # project directory or its record; remove --purge must still finish.
     volumes = _fake_volumes(monkeypatch, {"other": "volume"})
     monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("no Compose file, nothing to bring down"))
+    monkeypatch.setattr("boxmunge.docker_containers.project_containers", lambda name: [])
     ownership.runtime(paths, "dashboard").mkdir(parents=True)
     assert not paths.project_dir("dashboard").exists() and not ownership.marker(paths, "dashboard").exists()
     backend.remove("dashboard", _volume_entry(), {}, purge=True)
@@ -336,3 +337,14 @@ def test_removal_without_record_still_refused_when_the_project_directory_exists(
     monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("unowned project reached Docker"))
     with pytest.raises(ValueError, match="ownership record is missing"):
         backend.remove("dashboard", entry(), {})
+
+
+def test_removal_without_compose_file_refuses_while_its_containers_run(backend, paths, monkeypatch):
+    from types import SimpleNamespace
+    _fake_volumes(monkeypatch, {})
+    ownership.runtime(paths, "dashboard").mkdir(parents=True)
+    monkeypatch.setattr("boxmunge.docker_containers.project_containers",
+                        lambda name: [SimpleNamespace(name="dashboard-ui-1", running=True),
+                                      SimpleNamespace(name="dashboard-old-1", running=False)])
+    with pytest.raises(ValueError, match=r"containers are running: dashboard-ui-1\. As root, stop them"):
+        backend.remove("dashboard", _volume_entry(), {}, purge=True)

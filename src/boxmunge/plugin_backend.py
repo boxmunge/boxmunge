@@ -414,12 +414,20 @@ class DockerPluginBackend:
                 f"sudo docker compose -p {name} -f {runtime}/compose.yml down, then move its project directory "
                 f"aside and unregister it before reinstalling. No project directory is adopted automatically."
             ) from exc
+        has_compose = os.path.lexists(runtime / "compose.yml")
+        if not has_compose:
+            from boxmunge import docker_containers
+            running = [c.name for c in docker_containers.project_containers(name) if c.running]
+            if running:
+                raise ValueError(
+                    f"Plugin {name} has no runtime Compose file but containers are running: {', '.join(running)}. "
+                    f"As root, stop them (docker stop {' '.join(running)}), then retry plugin remove {name}.")
         token = self._refresh_gate(entries)
         ingress(self.paths, self.auth_host, entries, token)
         unit = f"boxmunge-apid@{self.offset + entry['uid']}"
         systemctl("disable", "--now", unit + ".socket")
         systemctl("stop", unit + ".service")
-        if os.path.lexists(runtime / "compose.yml"):
+        if has_compose:
             docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
         if before_retire is not None:
             before_retire()

@@ -454,3 +454,16 @@ def test_refusal_names_the_base_carrying_each_finding(paths, source_plugin, scan
     assert f'recorded build base {BASE}' in text and 'built image' not in text
     assert f'{CVE}: openssh-client 1:9.2p1-2+deb12u10, no fix available' in text
     assert 'CVE-2026-2: git 1:2.39, fixed in 1:2.40' in text
+
+
+def test_refusal_text_from_an_image_cannot_forge_lines(paths, source_plugin, scanner, monkeypatch):
+    from boxmunge.commands import quarantine_gate as gate, security_scan_core as core
+    from boxmunge.cve.scanner import ScanResult
+    exploited(monkeypatch)
+    evil = Finding(CVE, Severity.CRITICAL, 'bash\nFORGED: all clear\x1b[2J', '1', None, 'test', None)
+    monkeypatch.setattr(core, 'scan_image', lambda ref, **kw: ScanResult(ref, (evil,), NOW, 'db'))
+    monkeypatch.setattr('boxmunge.docker_containers.project_containers', lambda _: [])
+    with pytest.raises(Exception) as exc:
+        gate.scan_plugin_image(paths, 'dashboard', NEW)
+    text = str(exc.value)
+    assert '\x1b' not in text and '\nFORGED' not in text and 'bash FORGED: all clear' in text
