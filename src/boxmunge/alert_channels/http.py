@@ -264,7 +264,9 @@ def post(url: str, body: bytes, headers: Mapping[str, str], *, allow_private: bo
             got = {k.lower(): v for k, v in answer.getheaders()}
             data = _read_body(answer, sock, deadline, late)
         except (OSError, http.client.HTTPException, ssl.SSLError, ValueError) as e:
-            if dog.fired:
+            # Every socket timeout is set to the time left, so a TimeoutError is
+            # the deadline too, even when it beats the watchdog's timer.
+            if dog.fired or isinstance(e, TimeoutError):
                 raise DeliveryError(late) from None
             raise DeliveryError(f"{label}: {type(e).__name__}") from None
         finally:
