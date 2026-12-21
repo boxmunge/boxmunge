@@ -41,9 +41,25 @@ wanted() {
     printf '[Journal]\nSystemMaxUse=64M\nRuntimeMaxUse=32M\n'
 }
 
+restart_journald() {
+    if [[ -d "${BOXMUNGE_SYSTEMD_RUN:-/run/systemd/system}" ]]; then
+        ${BOXMUNGE_SYSTEMCTL:-systemctl} restart systemd-journald
+    else
+        echo "  journald: systemd is not running here; the change applies when journald next starts"
+    fi
+}
+
 blocked="$(cap_blocked)" || { echo "ERROR: could not tell whether journald may be capped (see above)" >&2; exit 1; }
 if [[ -n "${blocked}" ]]; then
-    echo "  journald: size caps not applied: ${blocked}"
+    # A cap an earlier run made goes again: max_age or a hold now keeps history.
+    # Only our own file, known by its header; anyone else's is never touched.
+    if [[ -f "${DROPIN}" && ! -L "${DROPIN}" ]] && head -n 1 "${DROPIN}" | grep -q '^# Managed by boxmunge'; then
+        rm -f "${DROPIN}"
+        echo "  journald: removed the journal size cap: ${blocked}"
+        restart_journald
+    else
+        echo "  journald: size caps not applied: ${blocked}"
+    fi
     exit 0
 fi
 if grep -qsE '^[[:space:]]*(System|Runtime)MaxUse=' "${MAIN_CONF}" \
@@ -62,8 +78,4 @@ wanted > "${DROPIN}.new"
 chmod 644 "${DROPIN}.new"
 mv -f "${DROPIN}.new" "${DROPIN}"
 echo "  journald: size caps SystemMaxUse=64M RuntimeMaxUse=32M"
-if [[ -d "${BOXMUNGE_SYSTEMD_RUN:-/run/systemd/system}" ]]; then
-    ${BOXMUNGE_SYSTEMCTL:-systemctl} restart systemd-journald
-else
-    echo "  journald: systemd is not running here; the caps apply when journald next starts"
-fi
+restart_journald

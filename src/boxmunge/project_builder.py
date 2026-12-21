@@ -132,10 +132,16 @@ def _memory_limit() -> str:
     return f"{max(BUILD_MEMORY_FLOOR_MB, mb // BUILD_MEMORY_STEP_MB * BUILD_MEMORY_STEP_MB)}m"
 
 
-def _oom_killed(worker: str) -> bool:
-    """Whether the worker was killed for hitting its memory cap (docker's
-    OOMKilled, or exit 137). An inspect that fails says no: it must not hide
-    the build's own error."""
+_OOM_ERROR_MARKS = ('exit code: 137', 'signal: killed')
+
+
+def _oom_killed(worker: str, error: str = '') -> bool:
+    """Whether the build was killed for hitting the worker's memory cap:
+    docker's OOMKilled for the worker (preferred), its exit 137, or, for a
+    build step killed inside a worker that kept running, the build's own
+    error text. An inspect that fails says no: it must not hide the error."""
+    if any(mark in error.lower() for mark in _OOM_ERROR_MARKS):
+        return True
     done = run(['docker', 'container', 'inspect', '--format', '{{.State.OOMKilled}} {{.State.ExitCode}}',
                 worker], capture=True, check=False)
     fields = (done.stdout or '').split()
@@ -380,7 +386,7 @@ def session(project: str, *, builder: str | None = None) -> Iterator[str]:
     try:
         yield name
     except Exception as e:
-        if _oom_killed(name):
+        if _oom_killed(name, str(e)):
             raise DockerError(
                 f"The build used more than its {_memory_limit()[:-1]} MB memory cap (half this box's "
                 f"RAM, swap included); build off-box or on a larger box. The build said:\n{e}") from e

@@ -665,3 +665,18 @@ def test_a_failed_build_that_hit_the_memory_cap_says_so(monkeypatch, state, name
     text = str(caught.value)
     assert ('used more than its 2048 MB memory cap' in text and 'off-box or on a larger box' in text) is named
     assert 'exit code 137' in text
+
+
+@pytest.mark.parametrize('error', ['process "/bin/sh -c make" did not complete successfully: exit code: 137',
+                                   'step failed: signal: killed'])
+def test_a_build_step_killed_in_a_running_worker_names_the_cap(monkeypatch, error):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+
+    def run(cmd, **kw):
+        if cmd[1:3] == ['container', 'inspect'] and '--format' in cmd:
+            return done('false 0')   # the worker itself is fine
+        return fake(cmd, **kw)
+    _use(monkeypatch, run)
+    with pytest.raises(DockerError, match='used more than its 2048 MB memory cap'):
+        with builders.session('shop'):
+            raise DockerError(error)

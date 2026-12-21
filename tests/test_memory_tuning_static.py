@@ -219,3 +219,28 @@ def test_an_unreadable_gate_fails_the_caps_noisily(tmp_path) -> None:
                   BOXMUNGE_JOURNALD_CONF=str(tmp_path / "j.conf"),
                   BOXMUNGE_JOURNAL_CAP_GATE=str(_caps_gate(tmp_path, "", 1)))
     assert result.returncode != 0 and not list(conf_dir.iterdir())
+
+
+def test_a_cap_we_made_goes_when_max_age_or_a_hold_now_blocks_it(tmp_path) -> None:
+    result, dropin, log = _journald(tmp_path)
+    assert dropin.exists()
+    why = "logging.max_age is set in boxmunge.yml"
+    again = _run("journald-caps.sh", BOXMUNGE_JOURNALD_CONF_DIR=str(dropin.parent),
+                 BOXMUNGE_JOURNALD_CONF=str(tmp_path / "journald.conf"),
+                 BOXMUNGE_SYSTEMCTL=str(tmp_path / "systemctl"),
+                 BOXMUNGE_SYSTEMD_RUN=str(tmp_path / "run"),
+                 BOXMUNGE_JOURNAL_CAP_GATE=str(_caps_gate(tmp_path, why)))
+    assert f"removed the journal size cap: {why}" in again.stdout
+    assert not dropin.exists() and log.read_text().count("restart") == 2
+
+
+def test_a_file_without_our_header_is_never_removed_when_blocked(tmp_path) -> None:
+    conf_dir = tmp_path / "d"
+    conf_dir.mkdir()
+    theirs = conf_dir / "50-boxmunge-size.conf"
+    theirs.write_text("[Journal]\nSystemMaxUse=1G\n")
+    result = _run("journald-caps.sh", BOXMUNGE_JOURNALD_CONF_DIR=str(conf_dir),
+                  BOXMUNGE_JOURNALD_CONF=str(tmp_path / "j.conf"),
+                  BOXMUNGE_JOURNAL_CAP_GATE=str(_caps_gate(tmp_path, "a preservation hold is open (h1)")))
+    assert result.returncode == 0 and "size caps not applied" in result.stdout
+    assert theirs.read_text() == "[Journal]\nSystemMaxUse=1G\n"
