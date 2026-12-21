@@ -67,13 +67,18 @@ def helper_call(paths: Any, verb: str, args: dict[str, Any]) -> dict[str, Any]:
     """The helper's answer for *verb* (the deploy-side identity client)."""
     try:
         from boxmunge import identity_client
-    except ImportError as e:
+    except ModuleNotFoundError as e:
+        if e.name != "boxmunge.identity_client":
+            raise
         raise ActionError(ErrorCode.FAILED,
                           "identity support is not installed in this release") from e
     try:
         return identity_client.call(paths, verb, args)
     except identity_client.IdentityHelperError as e:
-        raise ActionError(_REFUSAL_CODES[e.kind], str(e)) from e
+        code = _REFUSAL_CODES.get(getattr(e, "kind", None))
+        if code is None:
+            raise ActionError(ErrorCode.FAILED, f"{e} (unclassified helper error)") from e
+        raise ActionError(code, str(e)) from e
 
 
 def _call(ctx: ActionContext, verb: str, args: dict[str, Any]) -> dict[str, Any]:

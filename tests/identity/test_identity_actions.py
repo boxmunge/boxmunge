@@ -59,9 +59,44 @@ def test_a_helper_refusal_maps_by_kind_and_keeps_its_text(box, monkeypatch, kind
 def test_a_missing_identity_client_is_a_clear_failure(box, monkeypatch) -> None:
     import sys
     monkeypatch.setitem(sys.modules, "boxmunge.identity_client", None)
+    monkeypatch.delattr("boxmunge.identity_client", raising=False)
     with pytest.raises(ActionError) as e:
         run(box, "realms", {})
     assert e.value.code is ErrorCode.FAILED and "not installed" in e.value.message
+
+
+@pytest.mark.parametrize("kind", [None, "novel"])
+def test_an_unclassified_helper_error_is_a_failure(box, monkeypatch, kind) -> None:
+    import sys
+    import types
+
+    class Plain(Exception):
+        pass
+
+    def refuse(paths, verb, args):
+        err = Plain("It broke. Fix: retry.")
+        if kind:
+            err.kind = kind
+        raise err
+    stub = types.SimpleNamespace(call=refuse, IdentityHelperError=Plain)
+    monkeypatch.setitem(sys.modules, "boxmunge.identity_client", stub)
+    with pytest.raises(ActionError) as e:
+        run(box, "realms", {})
+    assert e.value.code is ErrorCode.FAILED
+    assert e.value.message == "It broke. Fix: retry. (unclassified helper error)"
+
+
+def test_another_import_error_propagates(box, monkeypatch) -> None:
+    import builtins
+    real = builtins.__import__
+
+    def fake(name, *a, **k):
+        if name == "boxmunge" and a and a[2] and "identity_client" in a[2]:
+            raise ModuleNotFoundError("No module named 'zlib_missing'", name="zlib_missing")
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", fake)
+    with pytest.raises(ModuleNotFoundError):
+        identity.helper_call(box, "realms", {})
 
 
 def test_a_nested_secret_fails_the_call(box, helper) -> None:
