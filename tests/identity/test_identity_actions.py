@@ -31,6 +31,24 @@ class Helper:
         return self.answers[verb]
 
 
+class IdentityHelperError(Exception):
+    """Stands in for identity_client.IdentityHelperError (P4)."""
+
+
+def test_a_helper_refusal_becomes_a_failure_with_its_text(box, monkeypatch) -> None:
+    import sys
+    import types
+
+    def refuse(paths, verb, args):
+        raise IdentityHelperError("Realm shop is retired. Fix: remove identity: and deploy.")
+    stub = types.SimpleNamespace(call=refuse, IdentityHelperError=IdentityHelperError)
+    monkeypatch.setitem(sys.modules, "boxmunge.identity_client", stub)
+    monkeypatch.setattr("boxmunge.identity_client", stub, raising=False)
+    with pytest.raises(ActionError) as e:
+        run(box, "realms", {})
+    assert e.value.code is ErrorCode.FAILED and "Fix: remove identity:" in e.value.message
+
+
 @pytest.fixture
 def helper(monkeypatch) -> Helper:
     stub = Helper()

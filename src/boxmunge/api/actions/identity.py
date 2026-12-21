@@ -63,7 +63,10 @@ SECRET_KEYS = frozenset({"client_secret", "secret", "token", "invite_token"})
 def helper_call(paths: Any, verb: str, args: dict[str, Any]) -> dict[str, Any]:
     """The helper's answer for *verb* (the deploy-side identity client)."""
     from boxmunge import identity_client
-    return identity_client.call(paths, verb, args)
+    try:
+        return identity_client.call(paths, verb, args)
+    except identity_client.IdentityHelperError as e:
+        raise ActionError(ErrorCode.FAILED, str(e)) from e
 
 
 def _call(ctx: ActionContext, verb: str, args: dict[str, Any]) -> dict[str, Any]:
