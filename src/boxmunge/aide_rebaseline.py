@@ -8,7 +8,8 @@ and the daily report is noisy. The rebuild is only safe if the database is not
 hiding anything: `aide --check` runs with the NEW rules against the old
 database, and the database is rebuilt (`aide --init`, then moved into place,
 as Debian's aideinit does) only when every difference it reports is under a
-path the new rules exclude or under boxmunge's own root (an upgrade). Any other
+path the new rules exclude, under boxmunge's own root, or a file the installer
+writes (aide_paths: the upgrade itself changes those). Any other
 difference might be a real change that rebuilding would bless, so the database
 is left alone and the root record says so; the AIDE health row shows it.
 
@@ -24,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from boxmunge import root_record
+from boxmunge.aide_paths import installer_writes
 from boxmunge.paths import BoxPaths
 
 AIDE = os.environ.get("BOXMUNGE_AIDE", "aide")
@@ -73,10 +75,11 @@ def _exclusions() -> list[re.Pattern[str]]:
 
 
 def outside(paths_found: list[str], root: Path) -> list[str]:
-    """The paths neither excluded by the new rules nor under boxmunge's root."""
+    """The paths neither excluded by the new rules, nor under boxmunge's root, nor files the installer writes."""
     exclusions = _exclusions()
     return [p for p in paths_found
-            if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")]
+            if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")
+            and not installer_writes(p)]
 
 
 def _db_paths() -> tuple[Path, Path]:

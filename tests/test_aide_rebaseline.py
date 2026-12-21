@@ -95,6 +95,20 @@ def test_a_difference_outside_those_paths_refuses_and_keeps_the_database(box) ->
     assert record["status"] == "refused" and record["examples"] == ["/etc/passwd"]
 
 
+def test_files_the_installer_writes_do_not_stop_the_rebuild(box) -> None:
+    status, message = box(report(added=["/etc/systemd/system/boxmunge-apid.service", "/etc/sudoers.d/boxmunge-deploy"],
+                                 changed=["/etc/systemd/system", "/etc/sudoers.d", "/usr/local/bin/boxmunge-server",
+                                          "/var/lib/docker/x"]), rc=7)
+    assert status == "rebuilt", message
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "/etc/ssh/sshd_config", "/etc/sudoers", "/etc/systemd/system/sshd.service"])
+def test_a_change_to_a_file_the_installer_does_not_write_refuses(box, path) -> None:
+    status, message = box(report(added=["/etc/systemd/system/boxmunge-apid.service"], changed=[path]), rc=5)
+    assert status == "refused" and box.record()["examples"] == [path]
+    assert box.db.read_text() == "old"
+
+
 def test_no_differences_leaves_the_database_alone(box) -> None:
     status, _ = box(report())
     assert status == "current" and box.db.read_text() == "old" and "--init" not in box.log.read_text()
