@@ -14,9 +14,8 @@
 # a re-run of this installer is how an interrupted first install is finished.
 set -euo pipefail
 
-# 0.12.10 includes migration recovery, timer fixes and the project-lock wait.
-UPGRADE_FLOOR="0.12.10"
-BRIDGE_RELEASE="0.12.10"
+UPGRADE_FLOOR="0.13.2"
+BRIDGE_RELEASE="0.13.2"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 RECORD="${BOXMUNGE_ROOT}/config/version"
 

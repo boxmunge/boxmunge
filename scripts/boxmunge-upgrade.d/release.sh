@@ -416,6 +416,7 @@ cmd_repair_deps() {
 # Refuse source registrations while the active release can still explain them.
 # 0.13.0's reader rejects them before its dry run can name the plugin.
 source_plugins_guard_target() {
+    identity_guard_target "$1"  # P8b moves this call beside the other guards
     [[ "${1%%[-+]*}" == 0.13.0 ]] || return 0
     semver_lt "$1" "$(installed_version)" || return 0
     local reason
@@ -431,5 +432,25 @@ except Exception as exc:
     raise SystemExit(line(f'Cannot check source plugins before downgrading: {exc}'))
 PYPLUGIN
 )" || die "$reason. No downgrade was started and no blocklist entry was made. Inspect plugin registrations as supervisor before retrying."
+    [[ -z "$reason" ]] || die "$reason"
+}
+
+# Refuse a downgrade below the rollback-safety floor while a project uses identity.
+# Older releases would regenerate its Caddy site without the gate.
+identity_guard_target() {
+    semver_lt "$1" "$(installed_version)" || return 0
+    local reason
+    reason="$(BM_ROOT="$BOXMUNGE_ROOT" BM_TARGET="$1" "$(active_venv)/bin/python" - <<'PYIDENT' 2>&1
+import os
+from pathlib import Path
+from boxmunge.paths import BoxPaths
+from boxmunge.identity.downgrade import identity_downgrade_refusal
+from boxmunge.safe_text import line
+try:
+    print(identity_downgrade_refusal(BoxPaths(root=Path(os.environ['BM_ROOT'])), os.environ['BM_TARGET']))
+except Exception as exc:
+    raise SystemExit(line(f'Cannot check identity before downgrading: {exc}'))
+PYIDENT
+)" || die "$reason. No downgrade was started and no blocklist entry was made. Fix that, then retry."
     [[ -z "$reason" ]] || die "$reason"
 }

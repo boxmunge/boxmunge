@@ -29,27 +29,12 @@ import sys
 from typing import Any
 
 from boxmunge import identity_client
+from boxmunge.identity.uses import gated_routes, uses_identity  # noqa: F401  (re-exported)
 from boxmunge.log import log_error
 from boxmunge.release_target import DeployRefused
 
 # The commands whose --dns-pending the preflight honours, by deploy component.
 _DNS_COMMAND = {"promote": "promote"}
-
-
-def gated_routes(manifest: dict[str, Any]) -> list[tuple[str, str]]:
-    """(service, path) of every route with a `gate:`."""
-    found = []
-    services = manifest.get("services")
-    for name, svc in (services.items() if isinstance(services, dict) else ()):
-        routes = svc.get("routes") if isinstance(svc, dict) else None
-        for route in routes if isinstance(routes, list) else ():
-            if isinstance(route, dict) and "gate" in route:
-                found.append((str(name), str(route.get("path"))))
-    return found
-
-
-def uses_identity(manifest: dict[str, Any]) -> bool:
-    return "identity" in manifest or bool(gated_routes(manifest))
 
 
 def box_has_identity(paths) -> bool:

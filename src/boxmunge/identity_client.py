@@ -18,14 +18,16 @@ import os
 import subprocess
 from datetime import datetime, timezone
 
+from boxmunge.identity.uses import uses_identity
 from boxmunge.paths import validate_project_name
 from boxmunge.release_target import DeployRefused
 from boxmunge.safe_text import line
+from boxmunge.upgrade_floor import ROLLBACK_SAFETY_FLOOR as _FLOOR
 
 HELPER = "boxmunge-identity"
 TIMEOUT_SECONDS = 60
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
-ROLLBACK_SAFETY_FLOOR = (0, 13, 4)
+ROLLBACK_SAFETY_FLOOR = tuple(int(n) for n in _FLOOR.split("."))
 _KINDS = {65: "refused", 66: "missing"}
 _STDOUT_LIMIT = 4 * 1024 * 1024
 
@@ -188,17 +190,6 @@ def _deploy_refused(what: str, err: IdentityHelperError) -> DeployRefused:
 
 # ---- deploy verbs ---------------------------------------------------------------
 
-def _manifest_uses_identity(manifest: dict) -> bool:
-    if "identity" in manifest:
-        return True
-    services = manifest.get("services")
-    for svc in (services.values() if isinstance(services, dict) else ()):
-        routes = svc.get("routes") if isinstance(svc, dict) else None
-        if any(isinstance(r, dict) and "gate" in r for r in (routes if isinstance(routes, list) else ())):
-            return True
-    return False
-
-
 def _release_manifest(paths, project: str, staging: bool) -> dict:
     from boxmunge.manifest import load_manifest
     if staging:
@@ -252,7 +243,7 @@ def ensure(paths, project: str, *, staging: bool) -> None:
     from boxmunge.manifest import ManifestError
     from boxmunge.upgrade_state import UpgradeStateUnreadable
     try:
-        uses = _manifest_uses_identity(_release_manifest(paths, project, staging))
+        uses = uses_identity(_release_manifest(paths, project, staging))
         refusal = probation_refusal(paths) if uses else None
     except (ManifestError, UpgradeStateUnreadable) as exc:
         raise DeployRefused([f"Identity setup refused: {exc}. Nothing was changed. Fix it and deploy "

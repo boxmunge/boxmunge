@@ -40,7 +40,7 @@ REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 BASE = "python:3.13-slim"
 INSTALLED = UPGRADE_FLOOR  # at the floor, running this tree's shim
-NEXT = "0.13.0"       # a breaking release after it: this tree, numbered so
+NEXT = "0.14.0"       # a breaking release after it: this tree, numbered so
 PREREQUISITES = ("bootstrap/upgrade-floor.sh", "bootstrap/python-floor.sh",
                   "bootstrap/compose-version.sh", "bootstrap/engine-version.sh")
 # The box's Docker CLI and Compose come from Docker's apt repository, as
