@@ -76,6 +76,10 @@ def generate_caddy_config(manifest: dict[str, Any]) -> str:
     Routes are ordered by specificity (most specific path first).
     Each host gets the same set of routes. A manifest with gated routes
     (identity:) gets the gate lines of identity.caddy_gate on every host.
+    Route order is by path length, so a longer route inside a gated prefix
+    (/admin/public* under a gated /admin*) takes its requests with its own
+    gate or none; validation warns (caddy_gate.route_order_warnings). A
+    gated route that would not be generated refuses the site (ValueError).
     """
     return _site(manifest, manifest["hosts"], lambda alias: alias, None)
 
@@ -96,6 +100,7 @@ def _site(manifest: dict[str, Any], hosts: list[str], alias_of: Callable[[str], 
     if spec is not None:
         lines.extend(caddy_gate.host_lines())
 
+    emitted: set[tuple[str, str]] = set()
     for path, alias, port in get_all_routes(manifest):
         upstream = f"{alias_of(alias)}:{port}"
         if spec is not None and (problem := caddy_gate.reserved_path_problem(path)):
@@ -104,8 +109,16 @@ def _site(manifest: dict[str, Any], hosts: list[str], alias_of: Callable[[str], 
         if spec is None:
             lines.append(f"        reverse_proxy {upstream}")
         else:
-            lines.extend(caddy_gate.route_lines(upstream, gated.get((path, alias))))
+            rid = gated.get((path, alias))
+            if rid is not None:
+                emitted.add((path, alias))
+            lines.extend(caddy_gate.route_lines(upstream, rid))
         lines.append("    }")
+    # Never serve a gated route without its gate: every one must have been emitted.
+    if missing := sorted(set(gated) - emitted):
+        raise ValueError("Gated routes were not generated, so the site is refused rather than "
+                         "served ungated: " + ", ".join(f"{a} {p}" for p, a in missing)
+                         + ". Report this; check the routes' paths and services.")
 
     lines.append("}")
     lines.append("")

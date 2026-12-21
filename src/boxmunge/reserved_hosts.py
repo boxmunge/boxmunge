@@ -3,7 +3,8 @@
 
 The UI gate's passkey sign-in host (auth_host in config/ui.json), every
 registered plugin's UI host (config/plugins.yml), in any phase, and every
-identity realm's auth host (config/identity/realms.json). Caddy routes them
+identity realm's auth host (config/identity-auth-hosts.json, derived from
+root's realms.json so deploy can read it). Caddy routes them
 to the gate or the identity service; a project serving one could take passkey sign-in or a
 plugin's dashboard to its own app. Plugin install already refuses a host a
 project serves (plugin_backend.preflight); this is the other direction:
@@ -68,20 +69,19 @@ def held(paths: BoxPaths) -> dict[str, Holder]:
                 f"give the plugin another host first (plugin install with its current version, "
                 f"publisher and --host OTHER_HOST), or remove it with sudo boxmunge-server "
                 f"plugin remove {name}"))
-    if os.path.lexists(paths.config / "identity" / "realms.json"):
-        from boxmunge.identity import realms
-        try:
-            auth_hosts = realms.auth_hosts(paths)
-        except StateError as e:
-            raise ReservedHostsUnreadable(
-                f"{str(e).rstrip('.')}. Project hosts cannot be checked against identity "
-                f"auth hosts until it can be read") from e
-        for host, realm in sorted(auth_hosts.items()):
-            holders.setdefault(normalise(host), Holder(
-                f"the sign-in host of identity realm {realm} (realms.json)",
-                f"sign-in for realm {realm}",
-                f"move the realm's projects to another auth host first (an identity migration), "
-                f"or retire the realm with sudo boxmunge-server identity retire {realm}"))
+    from boxmunge.identity import auth_host_list
+    try:   # deploy-readable; missing: no realm has an auth host
+        auth_hosts = auth_host_list.read(paths)
+    except StateError as e:
+        raise ReservedHostsUnreadable(
+            f"{str(e).rstrip('.')}. Project hosts cannot be checked against identity "
+            f"auth hosts until it can be read") from e
+    for host, realm in sorted(auth_hosts.items()):
+        holders.setdefault(normalise(host), Holder(
+            f"the sign-in host of identity realm {realm} ({auth_host_list.NAME})",
+            f"sign-in for realm {realm}",
+            f"move the realm's projects to another auth host first (an identity migration), "
+            f"or retire the realm with sudo boxmunge-server identity retire {realm}"))
     return holders
 
 

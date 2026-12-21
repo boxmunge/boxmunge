@@ -15,7 +15,7 @@ import yaml
 
 from boxmunge import caddy, reserved_hosts
 from boxmunge.api import policy
-from boxmunge.identity import auth_sites, caddy_gate, gate_probe, realms
+from boxmunge.identity import auth_host_list, auth_sites, caddy_gate, gate_probe, realms
 from boxmunge.identity.membership import gate_route_id
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -94,15 +94,58 @@ def test_auth_hosts_are_reserved(box):
     assert why and "sign-in host of identity realm shop" in why and "identity retire shop" in why
 
 
-def test_no_realms_file_reads_nothing(box):
+def test_derived_list_is_written_with_realms(box):
+    _save_realm(box)
+    listed = auth_host_list.path(box)
+    assert os.stat(listed).st_mode & 0o777 == 0o640
+    assert auth_host_list.read(box) == {"auth.example.com": "shop"}
+    before = listed.stat().st_mtime_ns
+    _save_realm(box)                                  # same hosts: not rewritten
+    assert listed.stat().st_mtime_ns == before
+    _save_realm(box, "login.example.com")
+    assert auth_host_list.read(box) == {"login.example.com": "shop"}
+    realms.save_realm(box, "shop", None)
+    assert auth_host_list.read(box) == {}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads through any mode")
+def test_held_as_a_non_owner_still_sees_auth_hosts(box):
+    """As deploy: realms.json's 0700 directory cannot be entered at all."""
+    _save_realm(box)
+    os.chmod(realms.identity_dir(box), 0)
+    try:
+        why = reserved_hosts.refusal(box, "blog", ["auth.example.com"])
+    finally:
+        os.chmod(realms.identity_dir(box), 0o700)
+    assert why and "sign-in host of identity realm shop" in why
+
+
+def test_no_list_reads_nothing(box):
     assert reserved_hosts.held(box) == {}
 
 
-def test_unreadable_realms_refuses(box):
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads through any mode")
+def test_unreadable_list_refuses(box):
     _save_realm(box)
-    os.chmod(realms.realms_path(box), 0o644)
+    os.chmod(auth_host_list.path(box), 0)
     why = reserved_hosts.refusal(box, "blog", ["blog.example.com"])
-    assert why and "0600" in why and "identity auth hosts" in why
+    assert why and "cannot be read" in why and "identity auth hosts" in why
+
+
+def test_linked_list_refuses(box, tmp_path):
+    target = tmp_path / "elsewhere.json"
+    target.write_text('{"schema_version": 1, "auth_hosts": {}}')
+    auth_host_list.path(box).symlink_to(target)
+    why = reserved_hosts.refusal(box, "blog", ["blog.example.com"])
+    assert why and "cannot be read" in why
+
+
+@pytest.mark.parametrize("body", ['{"schema_version": 1}', "[]", "{", '{"schema_version": 2, "auth_hosts": {}}',
+                                  '{"schema_version": 1, "auth_hosts": {"a.example.com": 3}}'])
+def test_malformed_list_refuses(box, body):
+    auth_host_list.path(box).write_text(body)
+    why = reserved_hosts.refusal(box, "blog", ["blog.example.com"])
+    assert why and auth_host_list.NAME in why and "identity reconcile" in why
 
 
 # --- the Caddy approval probe hook ---------------------------------------------

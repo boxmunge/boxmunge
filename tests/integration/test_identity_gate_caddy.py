@@ -31,6 +31,15 @@ STUB = Path(__file__).with_name("identity_stub_front.py")
 GATE, TXN = "__Host-bm-gate", "__Host-bm-gate-txn"
 PROD, STAGING, AUTH = "shop.example.com", "staging.shop.example.com", "auth.example.com"
 CDN_CLIENT = "203.0.113.9"
+BLOG, PLAIN = "blog.example.com", "plain.example.com"
+# Sites with no catch-all route, one with identity and one without: what
+# Caddy does with a path no route matches, and with errors, must not differ.
+BLOG_M = {"schema_version": 5, "project": "blog", "hosts": [BLOG],
+          "services": {"web": {"port": 8000, "routes": [{"path": "/api*"},
+                                                        {"path": "/admin*", "gate": True}]}},
+          "identity": {"auth_host": AUTH}}
+PLAIN_M = {"schema_version": 3, "project": "plain", "hosts": [PLAIN],
+           "services": {"web": {"port": 8000, "routes": [{"path": "/api*"}]}}}
 ROUTES = [(PROD, "/admin/x"), (STAGING, "/admin/x"), (PROD, "/ws/x")]
 LABEL = "boxmunge.test=identity-gate-caddy"   # every container and network this module makes
 
@@ -44,7 +53,7 @@ for req in json.loads(sys.argv[1]):
                            server_hostname=req["host"])
     head = f"{req.get('method', 'GET')} {req['path']} HTTP/1.1\r\nHost: {req['host']}\r\n"
     head += "".join(f"{k}: {v}\r\n" for k, v in req.get("headers", []))
-    sock.sendall((head + "Connection: close\r\n\r\n").encode("latin-1"))
+    sock.sendall((head + "Connection: close\r\n\r\n" + req.get("body", "")).encode("latin-1"))
     data = b""
     while True:
         try:
@@ -81,8 +90,9 @@ def stack(request, tmp_path_factory):
     (tmp / "idp").mkdir()
     (tmp / "idp" / "proxy-token").write_text(token + "\n")
     m = c.manifest()
-    sites = (caddy_gen.generate_caddy_config(m)
-             + caddy_gen.generate_staging_caddy_config(m) + auth_sites.generate([AUTH]))
+    sites = (caddy_gen.generate_caddy_config(m) + caddy_gen.generate_staging_caddy_config(m)
+             + caddy_gen.generate_caddy_config(BLOG_M) + caddy_gen.generate_caddy_config(PLAIN_M)
+             + auth_sites.generate([AUTH]))
     assert token not in sites
     # The test network stands in for boxmunge-idp-ingress and boxmunge-proxy.
     unmodified = sites
@@ -102,7 +112,8 @@ def stack(request, tmp_path_factory):
               "-v", f"{STUB}:/stub.py:ro", "-v", f"{tmp / 'idp'}:/idp:ro",
               PY, "python3", "-I", "/stub.py", "front", "/idp/proxy-token"])
         _run(["docker", "run", "-d", *label, "--name", app, "--network", net,
-              *[a for alias in ("shop-web", "shop-live", "shop-staging-web", "shop-staging-live")
+              *[a for alias in ("shop-web", "shop-live", "shop-staging-web", "shop-staging-live",
+                                "blog-web", "plain-web")
                 for a in ("--network-alias", alias)],
               "-v", f"{STUB}:/stub.py:ro", PY, "python3", "-I", "/stub.py", "app"])
         _run(["docker", "run", "-d", *label, "--name", cad, "--network", net,
@@ -273,3 +284,28 @@ def test_idp_down_is_503_never_the_app(stack):
         assert public["status"] == 200                      # ungated routes unaffected
     finally:
         _run(["docker", "start", stack["front"]])
+
+
+# --- errors and unmatched paths behave as on a site without identity ---------------
+
+def test_unmatched_path_as_without_identity(stack):
+    blog, plain = _send(stack, [_req(BLOG, "/nothing"), _req(PLAIN, "/nothing")])
+    assert (blog["status"], blog["body"]) == (plain["status"], plain["body"]), (blog, plain)
+
+
+def test_oversized_gate_request_is_413(stack):
+    big = "x" * (17 * 1024)
+    (resp,) = _send(stack, [_req(PROD, "/__boxmunge/gate/callback", [("Content-Length", str(len(big)))],
+                                 method="POST", body=big)])
+    assert resp["status"] == 413, resp
+
+
+def test_app_down_is_502_gated_or_not(stack):
+    _run(["docker", "stop", "-t", "1", stack["app"]])
+    try:
+        resps = _send(stack, [_req(PROD, "/"), _req(PROD, "/admin/x"), _req(STAGING, "/admin/x"),
+                              _req(BLOG, "/api/x"), _req(BLOG, "/admin/x"), _req(PLAIN, "/api/x")])
+        assert [r["status"] for r in resps] == [502] * 6, resps
+        assert all(caddy_gate.DOWN_MESSAGE not in r["body"] for r in resps)
+    finally:
+        _run(["docker", "start", stack["app"]])

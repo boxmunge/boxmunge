@@ -34,9 +34,11 @@ from boxmunge.identity.model import (
 )
 
 IDP_NETWORK = "boxmunge-idp-ingress"
-# Network-qualified, so Docker's DNS answers it from the IdP network alone and
-# no project service on boxmunge-proxy can answer as front.
-FRONT_UPSTREAM = f"boxmunge-idp-front.{IDP_NETWORK}:7441"
+FRONT_HOST = "boxmunge-idp-front"
+# Network-qualified, so Docker's DNS answers it from the IdP network alone.
+# A name on boxmunge-proxy spelt like it could still answer Caddy's lookup:
+# proxy_names refuses those (front_name_problem).
+FRONT_UPSTREAM = f"{FRONT_HOST}.{IDP_NETWORK}:7441"
 TOKEN_MOUNT = "/etc/caddy/idp/proxy-token"
 TOKEN_HEADER = "X-Idp-Proxy"
 GATE_PATH = f"{RESERVED_ROUTE_PREFIX}/gate/*"
@@ -70,6 +72,18 @@ COOKIE_TIDY = r"^[ \t;,]+"
 SET_COOKIE_STRIP = f"^[^{_TCHAR}]*{_NAMES}([^{_TCHAR}].*)?$"
 
 
+def front_name_problem(name: str) -> str | None:
+    """Why a DNS name on boxmunge-proxy could be taken for front's, or None:
+    front's own name, or any dotted name under it or under the IdP network
+    (Docker compares names without case)."""
+    n = name.lower().rstrip(".")
+    if n == FRONT_HOST or n.startswith(FRONT_HOST + ".") or n.endswith("." + IDP_NETWORK) \
+            or n == IDP_NETWORK:
+        return (f"{name} on boxmunge-proxy could answer Caddy's lookup of the identity service "
+                f"({FRONT_HOST}.{IDP_NETWORK}). Rename the service.")
+    return None
+
+
 def spec_of(manifest: dict[str, Any]) -> IdentitySpec | None:
     """The manifest's validated identity spec, or None when it declares
     neither `identity:` nor a route `gate:`. Raises ValueError naming every
@@ -97,6 +111,50 @@ def _any_gate(manifest: dict[str, Any]) -> bool:
     return False
 
 
+def _covers(outer: str, inner: str) -> bool:
+    """Whether requests matching route path `inner` can also match `outer`
+    (Caddy compares paths without case; `*` only at the end)."""
+    o, i = outer.lower(), inner.lower()
+    o_pre, i_pre = o.endswith("*"), i.endswith("*")
+    o0, i0 = o.rstrip("*"), i.rstrip("*")
+    if o_pre and i_pre:
+        return i0.startswith(o0) or o0.startswith(i0)
+    if o_pre:
+        return i0.startswith(o0)
+    if i_pre:
+        return o0.startswith(i0)
+    return o0 == i0
+
+
+def route_order_warnings(manifest: dict[str, Any]) -> list[str]:
+    """Caddy tries a site's routes longest path first (manifest.get_all_routes),
+    so a longer route that overlaps a gated one takes those requests with its
+    own gate, or none. Valid, so a warning naming both routes. A manifest
+    whose identity settings do not parse (refused elsewhere) gets none."""
+    from boxmunge.identity.manifest import parse
+    spec, errors = parse(manifest)
+    if errors or spec is None or not spec.gated:
+        return []
+    gates = {(g.service, g.path): tuple(sorted(g.roles)) for g in spec.gated}
+    routes = []
+    for name, svc in (manifest.get("services") or {}).items():
+        for route in (svc.get("routes") or []) if isinstance(svc, dict) else []:
+            path = route.get("path", "/") if isinstance(route, dict) else route
+            if isinstance(path, str):
+                routes.append((name, path))
+    out = []
+    for (gsvc, gpath), roles in sorted(gates.items()):
+        for svc, path in routes:
+            if len(path) <= len(gpath) or not _covers(gpath, path) or gates.get((svc, path)) == roles:
+                continue
+            how = ("without a gate" if (svc, path) not in gates
+                   else f"with its own gate (roles {list(gates[(svc, path)]) or 'any member'})")
+            out.append(f"Route {path} (service {svc}) is longer than the gated route {gpath} (service "
+                       f"{gsvc}), so Caddy sends the requests both match to {path}, {how}. Gate {path} "
+                       f"the same way, or choose a path outside {gpath}.")
+    return out
+
+
 def gated_routes(spec: IdentitySpec | None, project: str) -> dict[tuple[str, str], str]:
     """(path, service alias) -> route id, for each gated route."""
     if spec is None:
@@ -115,6 +173,14 @@ def front_headers(pad: str, *, gate_host: bool) -> list[str]:
     return lines + ([f"{pad}header_up -Authorization"] if gate_host else [])
 
 
+def transport_lines(pad: str) -> list[str]:
+    """Bounded waits on front: a hung front gives an error, never a held request."""
+    return [f"{pad}transport http {{",
+            f"{pad}    dial_timeout 3s",
+            f"{pad}    response_header_timeout 10s",
+            f"{pad}}}"]
+
+
 def host_lines() -> list[str]:
     """Site-level lines for a gated host: the header strip, front's own
     paths, and the 503 for a gate check that could not run."""
@@ -125,6 +191,7 @@ def host_lines() -> list[str]:
               "        request_body {", "            max_size 16KB", "        }",
               f"        reverse_proxy {FRONT_UPSTREAM} {{"]
     lines += front_headers("            ", gate_host=True)
+    lines += transport_lines("            ")
     lines += ["        }", "    }",
               "    handle_errors {",
               f"        @{PENDING_VAR} vars {PENDING_VAR} 1",
@@ -144,10 +211,7 @@ def forward_auth_lines(rid: str, pad: str) -> list[str]:
             *front_headers(inner, gate_host=True),
             # A plain GET: a WebSocket upgrade is the app's, not front's.
             f"{inner}header_up -Upgrade",
-            f"{inner}transport http {{",
-            f"{inner}    dial_timeout 3s",
-            f"{inner}    response_header_timeout 10s",
-            f"{inner}}}",
+            *transport_lines(inner),
             f"{pad}}}",
             f"{pad}vars {PENDING_VAR} 0"]
 

@@ -328,6 +328,8 @@ def validate_manifest(
                 )
 
     errors.extend(identity_problems(manifest))
+    from boxmunge.identity.caddy_gate import route_order_warnings
+    warnings.extend(route_order_warnings(manifest))
 
     # Security block — optional. Validates project-level and per-service blocks.
     from boxmunge.security_overlay import (

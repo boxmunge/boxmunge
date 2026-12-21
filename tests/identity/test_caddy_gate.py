@@ -200,3 +200,34 @@ def test_gate_at_schema_3_is_refused():
     m["schema_version"] = 3
     with pytest.raises(ValueError, match="schema_version: 5"):
         caddy.generate_caddy_config(m)
+
+
+# --- fail closed on generation, route order ------------------------------------
+
+def test_a_gated_route_never_left_ungated(monkeypatch):
+    real = caddy_gate.gated_routes
+    monkeypatch.setattr(caddy_gate, "gated_routes",
+                        lambda spec, project: {**real(spec, project), ("/nowhere*", "shop-web"): "g-x"})
+    with pytest.raises(ValueError, match="refused rather than served ungated: shop-web /nowhere"):
+        caddy.generate_caddy_config(c.manifest())
+
+
+def test_longer_route_inside_a_gate_warns():
+    from boxmunge.manifest import validate_manifest
+    m = c.manifest()
+    m["services"]["web"]["routes"].append({"path": "/admin/public*"})
+    m["services"]["live"]["routes"].append({"path": "/admin/live*", "gate": {"roles": ["admin"]}})
+    warnings = caddy_gate.route_order_warnings(m)
+    assert len(warnings) == 1 and "Route /admin/public* (service web)" in warnings[0]
+    assert "without a gate" in warnings[0] and "/admin*" in warnings[0]
+    m["services"]["web"]["routes"].append({"path": "/ADMINISTRATION"})
+    assert len(caddy_gate.route_order_warnings(m)) == 2      # Caddy compares without case
+    assert any("/admin/public*" in w for w in validate_manifest(m, c.PROJECT)[1])
+
+
+def test_no_order_warning_without_overlap():
+    assert caddy_gate.route_order_warnings(c.manifest()) == []
+    m = c.manifest()
+    m["services"]["web"]["routes"].append({"path": "/administrators-guide-longer"})
+    m["services"]["web"]["routes"][1]["path"] = "/admin/*"
+    assert caddy_gate.route_order_warnings(m) == []

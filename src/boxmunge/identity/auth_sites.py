@@ -18,11 +18,13 @@ from boxmunge import ui_sites
 from boxmunge.caddy import _access_log_lines
 from boxmunge.docker import CaddyConfigRejected, caddy_reload_locked
 from boxmunge.fileutil import durable_unlink
-from boxmunge.identity.caddy_gate import FRONT_UPSTREAM, front_headers
+from boxmunge.identity.caddy_gate import FRONT_UPSTREAM, front_headers, transport_lines
 from boxmunge.ui_config import validate_host
 
 NAME = "boxmunge-identity.conf"
 NOT_FOUND = "Not found."
+# Sign-in, token and passkey requests are small; front bounds them itself too.
+MAX_BODY = "64KB"
 
 
 def site(paths):
@@ -43,8 +45,9 @@ def generate(auth_hosts: Iterable[str]) -> str:
         # query: it stays out of the persistent access log.
         lines = ['                request>uri regexp "^([^?]{0,1000}).*$" "${1}"'
                  if "request>uri regexp" in line else line for line in lines]
-        lines += ["    handle /r/* {", f"        reverse_proxy {FRONT_UPSTREAM} {{",
-                  *front_headers("            ", gate_host=False),
+        lines += ["    handle /r/* {", "        request_body {", f"            max_size {MAX_BODY}",
+                  "        }", f"        reverse_proxy {FRONT_UPSTREAM} {{",
+                  *front_headers("            ", gate_host=False), *transport_lines("            "),
                   "        }", "    }",
                   "    handle {", f'        respond "{NOT_FOUND}" 404', "    }"]
         sites.append("\n".join([*lines, "}", ""]))
