@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`identity restore` with an off-box store: newer heads, signatures, re-baselining, placing safely."""
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from boxmunge.commands.identity_restore import Refused
+from boxmunge.identity import auth_host_list, host_paths
+from boxmunge.identity.backup_store import _JOURNAL_KEYS, _check
+from boxmunge.identity.idp_runtime import HostRuntime, PlaceError
+from boxmunge.identity.journal_ship import read_state, tick
+from boxmunge.identity.offbox_seal import SealRefused
+from boxmunge.identity.project_restore import realm_lines
+from boxmunge.identity.root_dir import RootDir, RootDirError
+from tests.identity.backup_fakes import FakeRuntime
+from tests.identity.test_identity_restore import Run, _finalise_args, _rebuilt, _snapshot
+from tests.identity.test_reconcile import manifest
+
+
+@pytest.fixture
+def ibox(tmp_path, monkeypatch):
+    from tests.identity.backup_box import IdentityBox
+    box = IdentityBox(tmp_path, monkeypatch)
+    box.deploy("shop", manifest("shop"))
+    return box
+
+
+def _rolled_back(ibox):
+    """Snapshot at head N, two more users shipped (N+2), then the box rolled back to N."""
+    snap = _snapshot(ibox)
+    old_head = ibox.store.head("shop")
+    for _ in range(2):
+        ibox.fake.add_user("shop")
+    ibox.later(minutes=5)
+    tick(ibox.backups())
+    ibox.store.set_head(old_head)
+    ibox.fake.realms["shop"].journal = ibox.fake.realms["shop"].journal[:old_head["seq"]]
+    return snap, old_head
+
+
+def test_a_rolled_back_box_is_checked_against_the_newer_off_box_head_and_yes_refuses(ibox):
+    snap, old_head = _rolled_back(ibox)
+    off = ibox.sealer.unseal(ibox.offbox.files["shop/head.json"], "shop/head.json").record
+    run = Run(ibox)
+    with pytest.raises(Refused, match="--yes stops here"):
+        run("shop", snap, "--yes")
+    assert "is older than the off-box one" in run.text()
+    assert _finalise_args(ibox)[0]["expected_journal_head"] == {"seq": off["seq"], "hash": off["hash"]}
+    assert ibox.fake.realms["shop"].state == "awaiting_finalise"
+
+
+def test_a_rolled_back_box_finalises_once_the_owner_types_the_realm(ibox):
+    snap, old_head = _rolled_back(ibox)
+    run = Run(ibox, answers=["shop", "shop"])
+    assert run("shop", snap) == 0
+    retry = _finalise_args(ibox)[-1]
+    assert retry["accept_journal_gap"] is True
+    assert retry["expected_journal_head"] == {"seq": old_head["seq"], "hash": old_head["hash"]}
+    assert "can't be re-applied" in run.text() and ibox.fake.realms["shop"].state == "ready"
+
+
+def test_a_restore_adopts_the_off_box_records_it_checked(ibox):
+    snap = _snapshot(ibox)
+    ibox.store.root.remove_name("state.json")                          # a rebuilt box's empty record
+    assert Run(ibox)("shop", snap, "--yes") == 0
+    state = read_state(ibox.store)
+    off = ibox.sealer.unseal(ibox.offbox.files["shop/head.json"], "shop/head.json").record
+    assert state["offbox_head"]["shop"] == {"seq": off["seq"], "hash": off["hash"]}
+    assert set(state["offbox_latest"]) == {"shop", "_instance"} and state["uploaded"] == []
+    ibox.fake.add_user("shop")
+    ibox.later(minutes=5)
+    state, _ = tick(ibox.backups())
+    assert state["errors"] == [], state["errors"]
+
+
+def test_an_unsigned_off_box_head_stops_the_restore(ibox):
+    snap = _snapshot(ibox)
+    ibox.offbox.files["shop/head.json"] = b'{"realm": "shop", "seq": 1}'
+    with pytest.raises(SealRefused, match="unsigned"):
+        Run(ibox)("shop", snap, "--yes")
+    assert _finalise_args(ibox) == []
+
+
+def test_records_signed_by_an_unknown_key_need_the_typed_realm(ibox):
+    from boxmunge import backup_signing_key as bk
+    snap = _snapshot(ibox)
+    bk.rotate(ibox.paths, distrust_old=True)
+    run = Run(ibox)
+    with pytest.raises(Refused, match="--yes stops here"):
+        run("shop", snap, "--yes")
+    assert "which this box doesn't trust" in run.text() and _finalise_args(ibox) == []
+    run = Run(ibox, answers=["shop", "shop"])
+    assert run("shop", snap) == 0
+    assert run.asked[0].startswith("Type the realm name (shop) to use records signed by that key")
+
+
+def test_a_rebuilt_box_places_the_newer_off_box_journal(ibox):
+    snap = _snapshot(ibox)
+    realm_id = ibox.fake.realms["shop"].realm_id
+    where = ibox.store.journals("shop")
+    [older] = [r for r in ibox.store.journal_records("shop") if r["role"] == "latest"]
+    saved = {n: (where.path / n).read_bytes() for n in (older["file"] + ".age", older["file"] + ".json")}
+    ibox.fake.add_user("shop")
+    ibox.later(minutes=5)
+    tick(ibox.backups())
+    for r in ibox.store.journal_records("shop"):                          # the box's own copy is the older one
+        ibox.store.remove(where, r["file"])
+    for name, body in saved.items():
+        where.write(name, body)
+    newest = ibox.sealer.unseal(ibox.offbox.files["shop/journal/latest.jsonl.json"], "shop/journal/latest.jsonl.json")
+    assert newest.record["last_seq"] > older["last_seq"]
+    runtime = _rebuilt(ibox, keep_journals=True)
+    run = Run(ibox, runtime=runtime)
+    assert run("shop", snap, "--yes") == 0
+    assert "Fetched shop/journal/latest.jsonl from the off-box copy." in run.text()
+    placed = runtime.placed_journals[f"{realm_id}.jsonl"]
+    assert placed[newest.record["last_seq"] - 1]["hash"] == newest.record["last_hash"]
+
+
+# ---- placing a snapshot ----------------------------------------------------------------
+
+class FailingPlace(FakeRuntime):
+    def __init__(self, fake, intact):
+        super().__init__(fake)
+        self.intact = intact
+
+    def place_snapshot(self, realm_id, plain_fd):
+        self.calls.append("place_snapshot")
+        raise PlaceError("disk full", intact=self.intact)
+
+
+@pytest.mark.parametrize("intact", [True, False])
+def test_a_failed_place_starts_the_service_only_if_the_old_store_is_intact(ibox, intact):
+    snap = _snapshot(ibox)
+    runtime = FailingPlace(ibox.fake, intact)
+    with pytest.raises((PlaceError, Refused)) as raised:
+        Run(ibox, runtime=runtime)("shop", snap, "--yes")
+    if intact:
+        assert runtime.calls == ["stop", "place_snapshot", "start"]
+    else:
+        assert runtime.calls == ["stop", "place_snapshot"] and "left stopped" in str(raised.value)
+
+
+def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):
+    stores = host_paths.realm_stores_dir(ibox.paths)
+    for name, body in (("rlm_x.sqlite", b"old"), ("rlm_x.sqlite-wal", b"w"), ("rlm_x.sqlite-shm", b"s")):
+        (stores / name).write_bytes(body)
+    runtime = HostRuntime(ibox.paths)
+    unreadable = os.open(stores / "rlm_x.sqlite-shm", os.O_WRONLY)
+    with pytest.raises(PlaceError) as raised:                           # the copy fails: nothing touched
+        runtime.place_snapshot("rlm_x", unreadable)
+    os.close(unreadable)
+    assert raised.value.intact and sorted(p.name for p in stores.iterdir()) == [
+        "rlm_x.sqlite", "rlm_x.sqlite-shm", "rlm_x.sqlite-wal"]
+    (stores / "new").write_bytes(b"snapshot")
+    src = os.open(stores / "new", os.O_RDONLY)
+    try:
+        runtime.place_snapshot("rlm_x", src)
+    finally:
+        os.close(src)
+    assert (stores / "rlm_x.sqlite").read_bytes() == b"snapshot"
+    assert not (stores / "rlm_x.sqlite-wal").exists() and not (stores / "rlm_x.sqlite-shm").exists()
+
+
+# ---- names ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "/", "a\0b"])
+def test_root_dir_refuses_names_that_are_not_one_component(ibox, name):
+    where = RootDir(ibox.store.root.base, "backups")
+    with pytest.raises(RootDirError):
+        where.open_read(name)
+    with pytest.raises(RootDirError):
+        where.child(name)
+
+
+@pytest.mark.parametrize("file", ["../../etc/passwd", "latest.jsonl/..", "x.jsonl", "journal-instance-1.jsonl"])
+def test_a_record_naming_a_file_boxmunge_never_writes_is_refused(file):
+    record = {k: None for k in _JOURNAL_KEYS} | {"file": file, "realm": "shop"}
+    with pytest.raises(RootDirError, match="not a name boxmunge writes"):
+        _check(record, _JOURNAL_KEYS, "test record")
+
+
+# ---- the project restore's line ---------------------------------------------------------
+
+def test_project_restore_compares_the_realm_not_just_the_host(ibox):
+    ibox.deploy("blog", manifest("blog", realm="zine"))                  # same auth host, another realm
+    assert auth_host_list.read(ibox.paths) == {"auth.example.com": "shop"}
+    [line] = realm_lines(ibox.paths, "blog")
+    assert "its users are current" not in line and "identity restore zine" in line

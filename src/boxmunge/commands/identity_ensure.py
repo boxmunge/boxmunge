@@ -28,7 +28,7 @@ from boxmunge.identity import realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal, UnixSocketTransport
 from boxmunge.identity.helper_args import (
     DATA_VERBS, DEPLOY_USER, EXIT_BUSY, EXIT_MISSING, EXIT_REFUSED, EXIT_TRANSPORT, EXIT_USAGE, OWNER_VERBS,
-    PROBE_VERB, ROOT_VERBS, HelperError, Request, parse_argv, read_name_hint)
+    PROBE_VERB, ROOT_VERBS, TYPED_VERBS, HelperError, Request, parse_argv, read_name_hint)
 from boxmunge.identity.provision import Outcome, ProvisionRefused, Provisioner, staging_before_production
 from boxmunge.identity.reconcile import ReconcileRefused
 from boxmunge.identity.release_source import (
@@ -228,11 +228,11 @@ DEPLOY = {"ensure": ensure, "commit": commit, "revert": revert, "leave": leave}
 
 def _ask_tty(prompt: str) -> str:
     from boxmunge.commands.confirm import ask
-    typed = ask("identity retire", prompt.removesuffix(": "),
-                retry="run it in an interactive SSH session: sudo boxmunge-server identity retire <realm>")
+    typed = ask("identity", prompt.removesuffix(": "),
+                retry="run it in an interactive SSH session: sudo boxmunge-server identity <verb> <realm>")
     if typed is None:
-        raise HelperError(EXIT_REFUSED, "retire asks you to type the realm name, and nothing was typed.",
-                          "Run it in an interactive SSH session: sudo boxmunge-server identity retire <realm>")
+        raise HelperError(EXIT_REFUSED, "This step asks you to type the realm name, and nothing was typed.",
+                          "Run it in an interactive SSH session: sudo boxmunge-server identity <verb> <realm>")
     return typed
 
 
@@ -263,7 +263,7 @@ def run(paths, req: Request, *, idp_factory=None, ask=_ask_tty) -> int:
     if req.verb in ROOT_VERBS:
         from boxmunge.commands.identity_admin_cmd import ROOT
         idp = idp_factory()
-        args = (paths, idp, req.realm, who) + ((ask,) if req.verb == "retire" else ())
+        args = (paths, idp, req.realm, who) + ((ask,) if req.verb in TYPED_VERBS else ())
         lines, notices = ROOT[req.verb](*args)
         for text in lines:
             print(text)
@@ -304,6 +304,6 @@ def main(argv: list[str] | None = None, *, paths=None, idp_factory=None, ask=_as
 
 
 if __name__ == "__main__":
-    if (sys.argv[1:2] or [""])[0] not in ("retire", PROBE_VERB):   # interactive, or minutes of Docker
+    if (sys.argv[1:2] or [""])[0] not in TYPED_VERBS + (PROBE_VERB,):   # interactive, or minutes of Docker
         _bound_runtime()
     sys.exit(main())

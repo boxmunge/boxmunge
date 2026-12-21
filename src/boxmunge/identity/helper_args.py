@@ -22,7 +22,9 @@ EXIT_BUSY = 75
 
 PROJECT_VERBS = ("ensure", "commit", "revert", "leave", "membership", "status", "rotate")
 REALM_VERBS = ("invite", "members", "disable", "enable", "reinvite")
-ROOT_VERBS = ("reconcile", "retire", "prune")
+ROOT_VERBS = ("reconcile", "retire", "prune", "offbox-adopt")
+# Root verbs that ask the owner to type the realm name (they keep stdin).
+TYPED_VERBS = ("retire", "offbox-adopt")
 # The owner's gate probe of the running Caddy (writes the record identity deploys need).
 PROBE_VERB = "probe"
 OWNER_VERBS = ROOT_VERBS + (PROBE_VERB,)
@@ -53,6 +55,7 @@ _USAGE = {
     "members": "members <realm>", "disable": "disable <realm> <user_id>",
     "enable": "enable <realm> <user_id>", "reinvite": "reinvite <realm> <user_id> [--ttl SECONDS]",
     "reconcile": "reconcile <realm>", "retire": "retire <realm>", "prune": "prune <realm>",
+    "offbox-adopt": "offbox-adopt <realm>",
 }
 
 

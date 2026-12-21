@@ -65,7 +65,7 @@ def test_wrapper_refuses_verbs_and_shapes(wrapper, args):
     assert result.stderr.startswith("boxmunge-identity: ")
 
 
-@pytest.mark.parametrize("verb", ["reconcile", "retire", "prune"])
+@pytest.mark.parametrize("verb", ["reconcile", "retire", "prune", "offbox-adopt"])
 def test_wrapper_refuses_root_verbs_for_deploy(wrapper, verb):
     result = _run(wrapper, [verb, "shop"])
     assert result.returncode == 64 and "owner's step" in result.stderr
@@ -78,11 +78,13 @@ def test_wrapper_runs_helper_with_clean_env_and_closed_stdin(stubbed):
                                           "stdin="]
 
 
-def test_wrapper_keeps_stdin_only_for_retire(stubbed):
+def test_wrapper_keeps_stdin_only_for_typed_verbs(stubbed):
     result = _run(stubbed, ["retire", "shop"], sudo_user="admin")
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines()[1] == "stdin=secret input"
     assert _run(stubbed, ["prune", "shop"], sudo_user="admin").stdout.splitlines()[1] == "stdin="
+    adopt = _run(stubbed, ["offbox-adopt", "shop"], sudo_user="admin")
+    assert adopt.returncode == 0 and adopt.stdout.splitlines()[1] == "stdin=secret input"   # the typed name
 
 
 # ---- argument validation in Python ---------------------------------------------------
@@ -337,6 +339,18 @@ def test_retire_needs_the_typed_name(box, capsys):
 
 def test_retire_refuses_yes_flags(box):
     assert box.run("retire", "shop", "--yes") == 64
+
+
+def test_offbox_adopt_is_the_owners_and_refuses_without_an_off_box_destination(box, monkeypatch, capsys):
+    assert box.run("offbox-adopt", "shop", "--yes") == 64
+    monkeypatch.setenv("SUDO_USER", "deploy")
+    assert box.run("offbox-adopt", "shop") == 64
+    monkeypatch.delenv("SUDO_USER")
+    box.paths.config_file.write_text("hostname: box.example.com\n")
+    capsys.readouterr()
+    rc = helper.main(["offbox-adopt", "shop"], paths=box.paths, idp_factory=lambda: AdminClient(box.fake),
+                     ask=lambda prompt: "shop")
+    assert rc == 65 and "No off-box destination is configured" in capsys.readouterr().err
 
 
 def test_prune_purges_disabled_roles_and_keeps_agreement(box, capsys):

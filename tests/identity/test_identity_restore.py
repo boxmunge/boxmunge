@@ -27,7 +27,7 @@ class Run:
         self.answers = list(answers)
         self.runtime = runtime or FakeRuntime(ibox.fake)
         self.restore = Restore(ibox.paths, AdminClient(ibox.fake), self.runtime, ibox.store,
-                               offbox or ibox.offbox, self._ask, self.notices.append,
+                               offbox or ibox.offbox, ibox.sealer, self._ask, self.notices.append,
                                out=self.out.append)
 
     def _ask(self, prompt):
@@ -101,7 +101,7 @@ def test_a_rejected_finalise_leaves_the_realm_paused_and_serving_nothing(two):
     snap = _snapshot(two)
     head = two.store.head("shop")
     two.store.set_head({**head, "hash": "e" * 64})
-    run = Run(two)
+    run = Run(two, offbox=NoOffbox())
     with pytest.raises(Refused, match="stays paused"):
         run("shop", snap, "--yes")
     assert two.fake.realms["shop"].state == "awaiting_finalise"
@@ -164,10 +164,12 @@ def _rebuilt(ibox, *, keep_journals: bool):
     new = ExportingIdp(old.export_dir)
     new.snapshots, new.bodies, new.applied = old.snapshots, old.bodies, old.applied
     ibox.fake = new
-    if not keep_journals:
+    if not keep_journals:           # and no journal copy off-box either
         for owner in ("shop", "_instance"):
             for r in ibox.store.journal_records(owner):
                 ibox.store.remove(ibox.store.journals(owner), r["file"])
+            for rel in [k for k in ibox.offbox.files if k.startswith(f"{owner}/journal/")]:
+                del ibox.offbox.files[rel]
     return FakeRuntime(new, journals=set())
 
 
