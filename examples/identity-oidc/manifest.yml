@@ -1,0 +1,31 @@
+schema_version: 5
+project: shop
+source: bundle
+hosts:
+  - shop.example.com
+
+identity:
+  # Required. A host you point at this box in DNS; boxmunge gives it its own
+  # certificate. Fixed once the realm exists: it cannot be changed later.
+  auth_host: auth.example.com
+  # No `realm:` line, so the realm is named after the project: "shop".
+  roles: [member, admin]
+  oidc:
+    service: web
+    callback_paths: [/auth/callback]
+    post_logout_paths: [/]
+
+services:
+  web:
+    port: 8000
+    routes:
+      - path: /
+      - path: /admin*
+        gate: {roles: [admin]}   # only realm members holding the admin role
+    smoke: boxmunge-scripts/smoke.sh
+    limits:
+      memory: 128m
+      cpus: "0.5"
+
+backup:
+  type: none

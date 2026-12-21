@@ -316,7 +316,7 @@ boxmunge validates `manifest.yml` on every deploy and rejects invalid manifests 
 
 `manifest.yml` is read up to 1 MiB and a larger file is refused; a bundle's manifest is capped lower, at 256 KiB.
 
-1. **`schema_version`**, when present, must be an unquoted integer from 1 to the newest version this boxmunge supports (currently 3). Absent means 1. An older schema is migrated to the current one when boxmunge reads the manifest; an upgrade also rewrites a bundle project's file, but never a git project's, which you update in the repository.
+1. **`schema_version`**, when present, must be an unquoted integer from 1 to the newest version this boxmunge supports (currently 5). Version 4 is skipped for projects (use 5). `identity:` and a route `gate:` need 5; nothing else does. Absent means 1. An older schema is migrated to the current one when boxmunge reads the manifest; an upgrade also rewrites a bundle project's file, but never a git project's, which you update in the repository.
 2. **`id` is required** (a ULID). Generated automatically by `boxmunge bundle` if missing from the source manifest. boxmunge does not check its format, but a deploy is refused when the id differs from the one the project first deployed with, or when another project already uses it.
 3. **`project` is required** and must exactly match the project's directory name. A mismatch is an error. Project names are lowercase letters, digits, and hyphens (1-63 characters, starting with a letter or digit). Names ending in `-staging` are reserved, because boxmunge runs a project's staging copy as `<project>-staging`; `caddy` and `system` are reserved for the platform's own Compose stacks. A project under one of those names cannot be managed; fleet commands report it and carry on. New projects also cannot use `boxmunge` or names beginning `boxmunge-`. An existing registration in that namespace keeps working, including deploy, stage, backup and restore, except for the exact collisions described below. Such a registration can only come from the deploy shell, which can edit `projects.txt` or place `projects/<name>/manifest.yml` before the registry exists; the API, MCP and plugins cannot create one. Readiness and health recommend a planned move to an ordinary name without requiring one. Readiness blocks an upgrade if the project name equals an actual platform Compose project (including `boxmunge-gate`), or if a routed production or staging alias exactly equals an actual platform container name (for example, project `boxmunge` with service `gate` produces `boxmunge-gate`). The message names the project, service and conflicting name and gives steps to rename the service. Deploy and stage enforce the same exact checks, and plugin installation refuses a name that would collide with an existing production or staged alias. Mere use of the namespace does not block. A project sharing a platform Compose project must move its data to a different project name before deploying; do not use Compose down or project-delete on the shared name, because either could remove platform containers.
    A project-name move is a data migration, never an automatic rename. Retain a verified backup and the old signed snapshots, register an ordinary name, update the source manifest's `project` field and assign a new project ULID (remove `id` before bundling). Deploy it on a temporary non-conflicting hostname. Move the application's data using its backup/restore procedure. Signed snapshots stay bound to the old project name; changing their filename does not make them snapshots of the new project. Verify routes and a new backup/restore, then plan the hostname cutover before retiring the old project; use the inspected-container procedure above if it shares a platform Compose project. For an exact alias collision, renaming the offending service in both source `manifest.yml` and `compose.yml`, preserving its persistent volume declarations and updating references, is usually enough; stage and verify it before promoting.
@@ -330,6 +330,7 @@ boxmunge validates `manifest.yml` on every deploy and rejects invalid manifests 
 10. **Per-service `smoke` is strongly recommended.** Each service can declare a `smoke: boxmunge-scripts/smoke.sh` field. The script is exec'd inside the running container, so `localhost:PORT` naturally works. boxmunge warns if no services have a smoke test.
 11. **`deploy` must be a mapping, and `deploy.pre_deploy`, when set, a string** that splits into words the way a shell would (balanced quotes). It runs without a shell, so `&&`, pipes and redirects belong in a script that `pre_deploy` names.
 12. **`staging`**, when set, must be a mapping. `staging.copy_data` is `true`/`false` or `{sources: {...}}` mapping each staged store (a compose volume key, a `writable.persistent` name, or `./path`) to a production store or `null`. Other keys under `staging` draw a warning.
+13. **`identity:`** and a route-level **`gate:`**, when present, need `schema_version: 5`, and are checked as described in "`identity:` (optional)" below. At schema 5 an unknown top-level key is refused, naming the key (below 5 it is a warning). A plugin manifest may contain neither.
 
 ---
 
@@ -441,6 +442,44 @@ user to compare: a numeric user over existing data another user owns is refused 
 (add `USER` to the Dockerfile) or a `security.user`. container-update does not recreate a
 service that runs as its image's user when a new image changes that `USER`; it alerts, and the
 next deploy decides.
+
+---
+
+## `identity:` (optional)
+
+Sign-in for the people who use the project's apps. Opt-in, schema 5. The full guide is IDENTITY.md; this section is the manifest contract.
+
+```yaml
+schema_version: 5
+identity:
+  auth_host: auth.example.com     # REQUIRED. Where people sign in. Fixed once the realm exists.
+  realm: shop                     # Optional. Default: the project name. Name an existing realm to join it.
+  brand: {...}                    # Optional. The realm's look; every member project must agree.
+  roles: [member, admin]          # Role definitions. Declaring one assigns it to nobody.
+  oidc:                           # Optional. Register this project's app as an OIDC client.
+    service: web                  # The service that receives the OIDC_* variables.
+    callback_paths: [/auth/callback]
+    post_logout_paths: [/]
+services:
+  web:
+    routes:
+      - path: /
+      - path: /admin*
+        gate: {roles: [admin]}    # `gate: true` lets any realm member in
+```
+
+- **`auth_host`** is a valid hostname, not a wildcard, not any project's host and not a reserved host. Deploy runs the DNS preflight on it. It cannot be changed after first provisioning.
+- **`realm`** matches `[a-z0-9][a-z0-9-]{0,62}` with no `--` and no trailing `-`; `platform`, `boxmunge`, `admin` and `system` are reserved. Projects that name the same realm, with the same `auth_host`, share users and sessions (IDENTITY.md, "Single sign-on across your apps"). To join an existing realm the name must be written explicitly.
+- **`gate`** on a route is `true` or `{roles: [...]}`; each role must be in the project's `roles`. Route paths under `/__boxmunge/` are reserved. The gate applies to production and staging.
+- **`oidc`** paths are matched byte for byte against the project's own hosts and their `staging.` forms.
+- A project with `identity:` and a `caddy.staging.override.conf` is refused, and a project with a gated route and a `caddy.override.conf` is refused, because an override replaces the generated site and the gate would not apply.
+- Removing `identity:` and deploying makes the project leave its realm. The last member project cannot leave that way (`identity retire`, IDENTITY.md).
+
+### Environment delivered for `identity:`
+
+When `oidc` is declared, boxmunge writes `projects/<project>/identity.env` (staging: `identity-staging.env`) with `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`, and the generated overlay injects it into the `oidc.service` container only. Production never receives the staging file and staging never receives the production file. Do not name it in `compose.yml` or `env_file`, do not edit it and do not bundle it: it is written by root, replaced on rotation, and left out of backups, restores, stashes and staging data copies on purpose.
+
+A gated route needs nothing in the app. The gate passes no identity headers and strips its own cookies before the request reaches the service.
 
 ---
 
@@ -719,7 +758,7 @@ curl -sf --max-time 5 http://localhost:8000/healthz > /dev/null
 
 ## Environment File Conventions
 
-boxmunge uses two environment files per project, both injected via the generated compose overlay into the containers of every service the manifest declares (with the host-level `secrets.env` set by `secrets set --host`, which reaches every project):
+boxmunge uses two environment files per project (a third, `identity.env`, only for a project with `identity.oidc`), both injected via the generated compose overlay into the containers of every service the manifest declares (with the host-level `secrets.env` set by `secrets set --host`, which reaches every project):
 
 ### secrets.env (CLI-managed)
 
@@ -731,6 +770,10 @@ secrets set myapp SECRET_KEY=supersecretvalue
 ```
 
 Do not edit `secrets.env` manually. The CLI handles file creation, permissions, and format. Secrets set via the CLI are available to containers on the next deploy, byte for byte as set: `$`, `#`, quotes and spaces are not interpreted (a value ending in an odd run of backslashes cannot be stored that way and is refused).
+
+### identity.env (boxmunge-managed, only with `identity.oidc`)
+
+`OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` for the service named in `identity.oidc.service`. Written and rotated by boxmunge; see "`identity:` (optional)". Staging has its own `identity-staging.env` with its own client.
 
 ### project.env (ships with bundle)
 
