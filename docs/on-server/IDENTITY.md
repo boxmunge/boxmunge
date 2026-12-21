@@ -58,7 +58,7 @@ An agent with deploy access can do all of this from the manifest and the deploy 
    ```
 
 4. **Deploy as usual** (`prod-deploy <project>`). The first deploy that declares `identity:` starts the identity service, creates the realm and gives it its sign-in site at `https://<auth_host>/r/<realm>`. Deploy production first: a staging copy joins the realm production created.
-5. **Enrol the first admin.** Enrolment is by invite link: a one-time `<issuer>/invite#tngiv_...` URL. The part after `#` is the secret and is never sent to a server, so keep the whole link. The first link is a realm-admin link; whoever opens it registers a passkey and can then invite everyone else from the realm's admin page. A link expires after 72 hours by default.
+5. **Enrol the first admin.** Enrolment is by invite link: a one-time `<issuer>/invite#tngiv_...` URL. The part after `#` is the secret and is never sent to a server, so keep the whole link. The first link is a realm-admin link; whoever opens it registers a passkey and can then invite everyone else from the realm's admin page. A link expires after 72 hours by default. The deploy output names the command that creates it.
 6. **Invite everyone else** from the realm's admin page.
 7. **If the app uses OIDC**, read `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_APP_ORIGIN` from the service's environment (see "OIDC login for an app").
 
@@ -132,7 +132,7 @@ What the app sees:
 
 **Sign-out of a gated site.** `/__boxmunge/gate/signout` on any gated host shows a confirmation page; confirming ends the person's realm session (they are signed out of every app in the realm).
 
-**Gate probe.** After Caddy loads the new site and before the deploy is recorded, a probe checks the result through Caddy: a request with no cookie must get the sign-in redirect (not an error), the realm's discovery document must show the expected issuer, and the cookie handling above must hold. If it fails, the project's site is replaced with the maintenance page (`503`) and the deploy fails, naming the fix. Separately, identity deploys are refused until the running Caddy build has passed the gate probe (`sudo boxmunge-identity probe` runs it; the refusal names it).
+**Gate probe.** After Caddy loads the new site and before the deploy is recorded, a probe checks the result through Caddy: a request with no cookie must get the sign-in redirect (not an error), the realm's discovery document must show the expected issuer, and the cookie handling above must hold. If it fails, the project's site is replaced with the maintenance page (`503`) and the deploy fails, naming the fix. Separately, identity deploys are refused until the running Caddy build has passed the gate probe (`sudo /opt/boxmunge/bin/boxmunge-identity probe` runs it; the refusal names it).
 
 **Route order.** Caddy tries a site's routes longest path first, so a longer route inside a gated prefix takes its requests with its own gate or none. For example, `/admin/public` takes requests before a gated `/admin*`. Validation warns and names both routes; gate the longer route the same way or move it outside the prefix.
 
@@ -225,7 +225,7 @@ identity:
 - Without an explicit `realm:`, a project may only **create** a realm of its own name. If one already has members, deploy stops: "Realm forum already has member projects blog, shop. To join it, write identity.realm: forum; otherwise choose another realm name."
 - A different `auth_host` or a different brand (see below) from another member is refused, naming both projects.
 - Each member project has **its own OIDC client and secret**. A project may use only the roles its own manifest declares.
-- Joining prints a notice, writes an audit line and sends a Pushover notice. If a role you declare already exists in the realm the notice says so: "Role admin already exists in realm shop and is assigned to 3 users; forum will see them as admin."
+- Joining prints a notice, writes an audit line and sends a Pushover notice if Pushover is configured. If a role you declare already exists in the realm the notice says so: "Role admin already exists in realm shop and is assigned to 3 users; forum will see them as admin."
 - Several realms can share one auth host. They then share its origin, and a person signed in to one realm is still prompted for another.
 
 ### Leaving a realm
@@ -238,7 +238,7 @@ Remove `identity:` and deploy. At the end of a healthy deploy, the project's OID
 
 ### Roles in a shared realm
 
-The realm's active roles are the union of the roles its member projects declare. A role no member declares any longer is **disabled**, not deleted: it stops appearing in tokens and cannot be assigned, but its assignments are kept. Declaring it again turns it back on with its assignments (deploy says so and sends a notice). That makes a typo or a failed deploy harmless. Disabled roles are purged after 30 days, with a health warning 7 days ahead; `sudo boxmunge-server identity prune <realm>` purges them at once.
+The realm's active roles are the union of the roles its member projects declare. A role no member declares any longer is **disabled**, not deleted: it stops appearing in tokens and cannot be assigned, but its assignments are kept. Declaring it again turns it back on with its assignments (deploy says so and sends a notice). That makes a typo or a failed deploy harmless. `sudo boxmunge-server identity prune <realm>` purges disabled roles and their assignments.
 
 Nothing is ever removed because it was left out. Removals happen only when a deploy commits a leave, or when the owner runs a named command.
 
@@ -290,7 +290,7 @@ Images are uploaded by the deploy that carries the brand, and unreferenced image
 ## Upgrades and rollback
 
 - Upgrading boxmunge on a box that does not use identity changes nothing about identity: no container, no site, no prompt.
-- **Rolling boxmunge back with identity in use.** Rolling back to 0.13.4 or later is safe: the older code refuses to regenerate such a project, its site keeps working, and its gated routes answer `503` rather than reaching the app. Releases before 0.13.4 predate identity and would publish gated routes when they regenerate a site, so remove `identity:` and route `gate:` and redeploy before rolling back to one.
+- **Rolling boxmunge back with identity in use.** Rolling back to 0.13.4 or later is safe: the older code refuses to regenerate such a project, its site keeps working, and its gated routes answer `503` rather than reaching the app.
 - While an upgrade is in probation, deploying `identity:` or a gated route is refused: "Managed identity can be deployed once this upgrade leaves probation (<time>)."
 
 ---

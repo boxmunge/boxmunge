@@ -23,6 +23,7 @@ from flask import Flask, abort, redirect, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 APP_ORIGIN = os.environ["OIDC_APP_ORIGIN"]  # scheme + host, written by boxmunge in identity.env
+ISSUER = os.environ["OIDC_ISSUER"]              # the issuer boxmunge configured; never taken from the response
 CLIENT_ID = os.environ["OIDC_CLIENT_ID"]
 TOKEN_SLACK = 30                            # refresh this many seconds before expiry
 
@@ -37,7 +38,7 @@ oauth.register(
     name="idp",
     client_id=CLIENT_ID,
     client_secret=os.environ["OIDC_CLIENT_SECRET"],
-    server_metadata_url=f"{os.environ['OIDC_ISSUER']}/.well-known/openid-configuration",
+    server_metadata_url=f"{ISSUER}/.well-known/openid-configuration",
     client_kwargs={"scope": "openid profile", "code_challenge_method": "S256"},
 )
 
@@ -120,11 +121,14 @@ def login():
 
 @app.get("/auth/callback")
 def callback():
-    # RFC 9207: the issuer that answered must be the one we asked. Authlib checks
+    # RFC 9207: the issuer that answered must be the one configured. Authlib checks
     # the ID token's own `iss` claim, but not this response parameter.
-    if request.args.get("iss") != oauth.idp.load_server_metadata()["issuer"]:
+    if request.args.get("iss") != ISSUER:
         abort(400, "Sign-in response came from an unexpected issuer.")
-    token = oauth.idp.authorize_access_token()  # checks state, PKCE and the ID token
+    try:
+        token = oauth.idp.authorize_access_token()  # checks state, PKCE and the ID token
+    except OAuthError as error:
+        abort(400, f"Sign-in failed ({error.error}). Start again from the sign-in link.")
     claims = token["userinfo"]
     sid = secrets.token_urlsafe(32)
     SESSIONS[sid] = {
