@@ -279,6 +279,57 @@ without a valid certificate until DNS is right. Caddy retries the certificate by
 HSTS from its old hosting cannot be clicked through a certificate error in a browser that
 remembers it, so the gap is a hard outage for those visitors.
 
+### IPv6 and HTTP/3
+
+boxmunge serves dual-stack (IPv4 plus IPv6) boxes. Caddy's published ports (80/tcp,
+443/tcp, and 443/udp for HTTP/3) are on its own Docker network, `boxmunge-edge`. Only Caddy
+joins it, and it is Caddy's top-priority (`gw_priority`) network. Install and upgrade make it
+with `bootstrap/caddy-edge.sh`.
+
+- **IPv6 on the edge network.** When the kernel has IPv6 on and Docker's `ip6tables` is on (the
+  default since Docker 27), the network is dual-stack on the fixed ULA `fd62:6d65:6467::/64`.
+  Docker then forwards IPv6 visitors to Caddy with their own address, as it does IPv4 visitors.
+  CrowdSec judges and bans each visitor, the dashboard's sign-in limit counts each IPv6 /64 on
+  its own, and apps see the visitor in `X-Forwarded-For`.
+- **IPv4 only.** If the kernel's IPv6 is off, or `daemon.json` sets `"ip6tables": false` (or
+  `"iptables": false`), the network is IPv4 only. Install says so, and no daemon setting is
+  changed.
+- **What does not change.** The ULA is not in CrowdSec's allowlist: only the box itself ever
+  connects from its gateway (a loopback check). The projects' shared `boxmunge-proxy` network is
+  unchanged: apps get no IPv6.
+
+`health` (`ipv6-edge`) checks the path on a box with a public IPv6 address: that Caddy has an
+IPv6 address on `boxmunge-edge`, that `ip6tables` is on, and that `[::1]:443` answers. It warns
+only when a site's AAAA record points at this box. A box with no public IPv6 address shows `ok`.
+
+**The upgrade to 0.13.6** makes the network and recreates Caddy once, which refuses connections
+on 80 and 443 for a few seconds. No other container restarts. If Caddy does not start on the new
+definition, install puts back the one it ran before (`caddy/compose.yml.previous`), and the next
+upgrade tries again.
+
+**IPv6 added after install.** A box whose network was made IPv4 only, and which has since gained
+IPv6, keeps working; `health` warns if an AAAA record points here. Recreating the network stops
+Caddy for a few seconds. Run as supervisor:
+
+```
+sudo docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml down
+sudo docker network rm boxmunge-edge
+sudo docker network create --ipv6 --subnet fd62:6d65:6467::/64 --label com.boxmunge.network=edge boxmunge-edge
+sudo docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml up -d
+```
+
+**HTTP/3, UFW and Docker.** Caddy advertises HTTP/3 (`alt-svc: h3`) and serves it on 443/udp
+over both families.
+
+- **UFW rules do not govern ports Docker publishes.** Docker forwards those ports (DNAT) before
+  UFW's input rules apply. This is true on IPv4 always, and on IPv6 when `boxmunge-edge` has IPv6.
+  So closing 80, 443 or 443/udp in UFW does not close them for those visitors.
+- **The `443/udp` rule.** Install adds it, and `health` (`ufw`) expects it. It is what admits IPv6
+  HTTP/3 on a box whose edge network is IPv4 only, where IPv6 reaches Caddy through
+  docker-proxy on the host.
+- **CrowdSec's bans still apply.** They are enforced on the forward hook as well as the input hook,
+  so they cover every path.
+
 ### Hosts behind a CDN: client addresses and CrowdSec
 
 Behind a proxying CDN the address Caddy sees on the connection is the CDN's, so CrowdSec would judge

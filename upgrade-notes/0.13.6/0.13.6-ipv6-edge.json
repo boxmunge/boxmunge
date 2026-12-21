@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-ipv6-edge",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "IPv6 visitors reach Caddy with their own address, and HTTP/3 is served",
+ "change": "Caddy's ports move to its own Docker network, boxmunge-edge: dual-stack on fd62:6d65:6467::/64 where the kernel has IPv6 and Docker's ip6tables is on, else IPv4 only. IPv6 visitors used to reach Caddy as one internal address, unseen by CrowdSec, sharing the sign-in limit, and shown to apps as that gateway. Now each is its own visitor (sign-in limit per /64). 443/udp is published, so the advertised HTTP/3 is served, and UFW gets 443/udp. daemon.json and dockerd are untouched, and so are boxmunge-proxy and the apps. Caddy is recreated once (80 and 443 refuse for a few seconds). If it does not start, install puts caddy/compose.yml.previous back and the next upgrade retries. health has a new ipv6-edge row: it warns when a site's AAAA record points here but IPv6 visitors would not reach Caddy as themselves. UFW does not govern ports Docker publishes (OPERATIONS.md, IPv6 and HTTP/3).",
+ "verify": "On a box with IPv6, docker network inspect boxmunge-edge shows EnableIPv6 true and fd62:6d65:6467::/64. docker inspect boxmunge-caddy lists boxmunge-edge and boxmunge-proxy. health shows ipv6-edge ok and ufw ok, and sudo ufw status lists 443/udp. docker logs boxmunge-caddy shows IPv6 visitors' own addresses, with no 172.x. curl --http3-only answers. Downgrade: Caddy stays on boxmunge-edge until an older install.sh runs, and that run takes IPv6 visitors back to one shared address.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
