@@ -316,3 +316,13 @@ def test_no_generic_yes_or_ack_flag_on_other_commands(args):
     with pytest.raises(SystemExit) as e:
         userns_cmd.cmd_userns(args)
     assert e.value.code == 2
+
+
+def test_check_on_a_born_remapped_box_says_so_before_anything_else(paths, monkeypatch, capsys) -> None:
+    """A fresh install records its offset and never migrated: no ui or inventory refusal first."""
+    from boxmunge.userns.offset import RANGE, REMAP_NAME
+    paths.config_file.write_text(f"userns:\n  name: {REMAP_NAME}\n  offset: {RANGE}\n")
+    (paths.config / "ui.json").write_text("{}")
+    monkeypatch.setattr(userns_cmd, "take_inventory", lambda p: pytest.fail("inventoried"))
+    assert userns_cmd.run_check(paths) == 0
+    assert capsys.readouterr().out == "VERDICT: already remapped; nothing to migrate\n"
