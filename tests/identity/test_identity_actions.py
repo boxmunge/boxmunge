@@ -10,7 +10,7 @@ import json
 import pytest
 
 from boxmunge.api.actions import build_registry, identity
-from boxmunge.api.principal import Principal, PrincipalKind, Tier
+from boxmunge.api.principal import Principal, Tier
 from boxmunge.api.result import ActionError, ErrorCode
 from tests.api.fakes import make_invoker, read_audit
 from tests.test_domain_index import deploy
