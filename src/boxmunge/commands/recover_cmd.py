@@ -18,6 +18,8 @@ rather than silently doing the wrong thing.
 from __future__ import annotations
 
 import sys
+
+from boxmunge.cmd_hint import cmd_hint
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -57,7 +59,7 @@ def _held_by_lift(project_name: str, paths: BoxPaths) -> bool:
         return False
     if block.reason is BlockReason.PAUSED:
         why = (f"Project '{project_name}' is paused, not monitor-stopped. "
-               f"Use: boxmunge resume {project_name}")
+               f"Use: {cmd_hint(f'resume {project_name}')}")
     elif is_paused(project_name, paths):
         why = paused_refusal(project_name, block)   # and quarantined, or migrating
     else:
