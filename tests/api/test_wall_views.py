@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Status screen projections construct fresh closed objects."""
 import json
+from pathlib import Path
 
 import pytest
 
+from boxmunge.paths import BoxPaths
 from plugins import wall_views
 
 G = wall_views.GENERIC_REASON
@@ -111,7 +113,7 @@ def test_panel_rejects_extra_read_params_and_bounds_jobs():
 
 def test_screen_health_names_functions_never_products():
     from boxmunge.commands.health_cmd import _checks
-    names = [name for name, _ in _checks(None)]
+    names = [name for name, _ in _checks(BoxPaths(root=Path('/nonexistent')))]
     checks = [{'name': name, 'status': 'ok', 'detail': 'secret'} for name in names] + [{'name': 'brand-new', 'status': 'warn'}]
     text = json.dumps(wall_views.project('health.get', {'healthy': True, 'exit_code': 0, 'checks': checks}))
     for product in ('ufw', 'crowdsec', 'fail2ban', 'aide', 'caddy', 'docker', 'sshd', 'secret'):
@@ -121,9 +123,9 @@ def test_screen_health_names_functions_never_products():
 
 def test_every_health_check_is_classified_for_screens():
     from boxmunge.commands.health_cmd import _checks
-    unclassified = [name for name, _ in _checks(None) if name not in wall_views.LABEL_OF]
+    unclassified = [name for name, _ in _checks(BoxPaths(root=Path('/nonexistent'))) if name not in wall_views.LABEL_OF]
     assert not unclassified, f'Add these health checks to wall_views.CHECK_LABELS: {unclassified}'
-    assert all(name in {n for n, _ in _checks(None)} for name in wall_views.LABEL_OF), 'stale label entry'
+    assert all(name in {n for n, _ in _checks(BoxPaths(root=Path('/nonexistent')))} for name in wall_views.LABEL_OF), 'stale label entry'
 
 
 def test_shared_labels_merge_to_the_worst_status():
