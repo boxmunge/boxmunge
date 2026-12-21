@@ -73,7 +73,7 @@ if (( first )); then
         : # a fresh bootstrap's database is built under the rules; nothing to rebuild
     elif "${SYSTEMCTL}" is-active --quiet boxmunge-aide-rebaseline.service; then
         echo "  AIDE: the database rebuild is already running"
-    elif "${SYSTEMD_RUN}" --unit=boxmunge-aide-rebaseline --property=Nice=19 \
+    elif "${SYSTEMD_RUN}" --unit=boxmunge-aide-rebaseline --collect --property=Nice=19 \
             --property=IOSchedulingClass=idle --no-block "${SERVER}" _aide-rebaseline; then
         echo "  AIDE: rebuilding its database under boxmunge's rules in the background"
     else

@@ -60,7 +60,7 @@ def box(paths, tmp_path, monkeypatch):
     out = tmp_path / "report.txt"
     log = tmp_path / "aide-calls"
     aide = tmp_path / "fake-aide"
-    aide.write_text(f'#!/bin/sh\necho "$@" >> {log}\ncase "$3" in\n'
+    aide.write_text(f'#!/bin/sh\necho "$@" >> {log}\nfor a; do last=$a; done\ncase "$last" in\n'
                     f'--check) cat {out}; exit "$(cat {tmp_path}/rc)";;\n'
                     f'--init) echo new > {db_dir}/aide.db.new; exit 0;;\n'
                     f'--compare) cat {tmp_path}/compare 2>/dev/null || cat {out}; exit "$(cat {tmp_path}/rc)";;\nesac\n')
@@ -185,12 +185,14 @@ def test_changes_made_between_the_check_and_the_init_are_not_blessed(box) -> Non
     status, message = box(report(changed=["/var/lib/docker/x"]), rc=4)
     assert status == "refused" and box.record()["examples"] == ["/etc/passwd"]
     assert box.db.read_text() == "old", "the old database is kept"
+    assert not box.db.with_name("aide.db.new").exists(), "a refused new database is removed"
 
 
 def test_a_clean_comparison_replaces_the_database(box) -> None:
     box.compare(report(changed=["/var/lib/docker/x"]))
     assert box(report(changed=["/var/lib/docker/x"]), rc=4)[0] == "rebuilt"
     assert "--compare" in box.log.read_text() and box.db.read_text() == "new\n"
+    assert f"-B database_new=file:{box.db.with_name('aide.db.new')} --compare" in box.log.read_text()
 
 
 def test_a_move_across_filesystems_is_recorded_and_the_old_database_kept(box, monkeypatch) -> None:

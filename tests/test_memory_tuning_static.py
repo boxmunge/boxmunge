@@ -367,7 +367,7 @@ def test_aide_rules_file_name_has_no_dot_and_the_old_one_is_removed(tmp_path) ->
 def test_the_first_time_the_rules_take_effect_a_background_rebaseline_starts_once(tmp_path) -> None:
     result, conf, runs = _dropin(tmp_path)
     assert result.returncode == 0, result.stderr
-    assert runs.strip() == ("--unit=boxmunge-aide-rebaseline --property=Nice=19 --property=IOSchedulingClass=idle "
+    assert runs.strip() == ("--unit=boxmunge-aide-rebaseline --collect --property=Nice=19 --property=IOSchedulingClass=idle "
                             "--no-block /opt/bm/env-b/bin/boxmunge-server _aide-rebaseline")
     assert not (tmp_path / "up" / "marker").exists(), "the rebuild writes the marker when it has a verdict"
     (tmp_path / "runs").unlink()

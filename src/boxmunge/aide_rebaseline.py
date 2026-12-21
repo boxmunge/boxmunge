@@ -175,11 +175,13 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
         return _done(paths, "refused", REFUSED, stray)
     if not found:
         return _done(paths, "current", "the AIDE database already matches boxmunge's rules")
+    replaced = False
     try:
         init = _run("--init")
         if init.returncode != 0 or not db_out.is_file():
             return _done(paths, "failed", f"aide --init failed (exit {init.returncode}); the old database was kept")
-        compare = _run("--compare")
+        # --compare reads database_new; stock aide.conf may not set it, so name it here.
+        compare = _run("-B", f"database_new=file:{db_out}", "--compare")
         changed, problem_ = _differences(compare, root, "comparison of the new database")
         if problem_:
             return _done(paths, "failed", f"{problem_}. The old database was kept")
@@ -190,10 +192,15 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
         st = db.stat()
         os.chown(db_out, st.st_uid, st.st_gid)
         os.replace(db_out, db)
+        replaced = True
     except subprocess.TimeoutExpired:
         return _done(paths, "failed", "the AIDE database build did not finish in time; the old database was kept")
     except OSError as e:
         return _done(paths, "failed", f"the new AIDE database could not be moved into place ({e}); the old one was kept")
+    finally:
+        if not replaced:
+            # A database that was not accepted must not linger: health would count it as present.
+            db_out.unlink(missing_ok=True)
     return _done(paths, "rebuilt", f"the AIDE database was rebuilt under boxmunge's rules ({len(found)} "
                                   "difference(s) from the old one, all in Docker data or boxmunge's own files)")
 
