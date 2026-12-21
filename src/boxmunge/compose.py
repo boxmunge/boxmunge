@@ -368,7 +368,10 @@ def identity_env_file(paths: BoxPaths, manifest: dict[str, Any], *,
     other services get secrets.env but not this), and only when root has
     written the file. Production reads identity.env, relative to the project
     dir; staging reads identity-staging.env by absolute path; neither ever
-    the other's. None for a manifest without an OIDC client."""
+    the other's. None for a manifest without an OIDC client. A missing file is
+    left out here (a scratch render runs before the ensure that writes it);
+    the deploy and the stage refuse to go on without it after their ensure
+    (identity_deploy.require_env_file)."""
     if "identity" not in manifest:
         return None
     from boxmunge.identity import env_files

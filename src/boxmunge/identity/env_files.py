@@ -12,10 +12,10 @@ from __future__ import annotations
 import grp
 import os
 import re
-import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from boxmunge.fs_nofollow import read_bytes_nofollow
 from boxmunge.fs_walk import open_dir_path
 
 PRODUCTION_FILE = "identity.env"
@@ -30,7 +30,7 @@ _READ_LIMIT = 4096
 class OidcEnv:
     issuer: str
     client_id: str
-    client_secret: str
+    client_secret: str = field(repr=False)   # never in a repr, a log line or a traceback
     app_origin: str   # scheme plus the primary host (staging: its staging. form)
 
     def render(self) -> bytes:
@@ -91,28 +91,31 @@ def write(paths, project: str, staging: bool, env: OidcEnv) -> None:
         os.close(dir_fd)
 
 
+class EnvFileMalformed(ValueError):
+    """The file isn't what `write` writes (a regular file of KEYS lines). It is root's
+    derived state: provisioning mints again and rewrites it, saying so."""
+
+
 def read(paths, project: str, staging: bool) -> dict[str, str] | None:
-    """The file's settings, or None when it doesn't exist. Never follows a link."""
-    dir_fd = open_dir_path(paths.project_dir(project))
+    """The file's settings, or None when it doesn't exist. Read by root in a directory
+    deploy can write, so with the no-follow reader: a link, FIFO, device or extra
+    hard link is refused at open (never blocks), and the size is capped."""
+    path = env_path(paths, project, staging)
     try:
-        try:
-            fd = os.open(file_name(staging), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
-        except FileNotFoundError:
-            return None
-        with os.fdopen(fd, "rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                raise ValueError(f"{env_path(paths, project, staging)} is not a regular file")
-            raw = f.read(_READ_LIMIT + 1)
-    finally:
-        os.close(dir_fd)
-    if len(raw) > _READ_LIMIT:
-        raise ValueError(f"{env_path(paths, project, staging)} is too large")
+        raw = read_bytes_nofollow(path, limit=_READ_LIMIT)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise EnvFileMalformed(f"{path} can't be read as a regular file ({exc})") from exc
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise EnvFileMalformed(f"{path} is not UTF-8") from None
     out = {}
-    for text in raw.decode("utf-8").splitlines():
-        key, sep, value = text.partition("=")
-        if not sep or key not in KEYS:
-            raise ValueError(f"{env_path(paths, project, staging)} has an unexpected line; "
-                             "it is rewritten by the next identity ensure")
+    for number, line in enumerate(text.splitlines(), 1):
+        key, sep, value = line.partition("=")
+        if not sep or key not in KEYS or key in out:
+            raise EnvFileMalformed(f"{path} line {number} is not one of {', '.join(KEYS)}")
         out[key] = value
     return out
 

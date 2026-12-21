@@ -44,6 +44,12 @@ def box(paths, monkeypatch):
     return paths
 
 
+def _delivers(paths, project, staging=False):
+    """What a successful ensure leaves behind for an OIDC client: its env file."""
+    from boxmunge.identity.env_files import env_path
+    env_path(paths, project, staging).write_text("OIDC_ISSUER=x\n")
+
+
 def _identity_box(paths):
     (paths.config / "identity").mkdir(mode=0o700)
 
@@ -53,7 +59,8 @@ def calls(monkeypatch):
     seen: list[tuple] = []
     for verb in ("ensure", "commit", "revert", "leave"):
         monkeypatch.setattr(identity_client, verb,
-                            lambda paths, project, *, _v=verb, **kw: seen.append((_v, project, kw)))
+                            lambda paths, project, *, _v=verb, **kw: seen.append((_v, project, kw))
+                            or (_v == "ensure" and _delivers(paths, project, kw.get("staging", False))))
     return seen
 
 
@@ -79,9 +86,18 @@ def _generate(paths, manifest, component="deploy"):
 
 def test_ensure_runs_before_caddy(box, calls, config_steps, monkeypatch):
     monkeypatch.setattr(identity_client, "ensure",
-                        lambda paths, project, *, staging: config_steps.append(f"ensure:{staging}"))
+                        lambda paths, project, *, staging: config_steps.append(f"ensure:{staging}")
+                        or _delivers(paths, project))
     _generate(box, GATED)
     assert config_steps == ["ensure:False", "caddy", "overlay"]
+
+
+def test_an_ensure_that_delivers_no_env_file_fails_the_deploy(box, calls, config_steps, monkeypatch):
+    """compose leaves a missing identity.env out; the deploy must not start the app without it."""
+    monkeypatch.setattr(identity_client, "ensure", lambda paths, project, *, staging: None)
+    with pytest.raises(DeployRefused, match="identity.env doesn't exist"):
+        _generate(box, GATED)
+    assert config_steps == [] and ("revert", "shop", {}) in calls
 
 
 def test_failed_ensure_stops_the_deploy_before_caddy_is_written(box, calls, config_steps, monkeypatch):
@@ -143,7 +159,8 @@ def test_auth_host_dns_refusal_names_the_exact_records(box, monkeypatch, capsys)
 def test_dns_pending_goes_ahead(box, monkeypatch):
     _dns_says_elsewhere(monkeypatch)
     seen = []
-    monkeypatch.setattr(identity_client, "ensure", lambda p, project, *, staging: seen.append(project))
+    monkeypatch.setattr(identity_client, "ensure",
+                        lambda p, project, *, staging: seen.append(project) or _delivers(p, project))
     with dns_pending(True):
         assert identity_deploy.before_caddy(box, "shop", GATED, "promote") is True
     assert seen == ["shop"]
@@ -316,7 +333,8 @@ class FakeRealm:
 
     def install(self, monkeypatch):
         monkeypatch.setattr(identity_client, "ensure",
-                            lambda p, project, *, staging: setattr(self, "pending", "shop"))
+                            lambda p, project, *, staging: setattr(self, "pending", "shop")
+                            or _delivers(p, project))
         monkeypatch.setattr(identity_client, "commit", lambda p, project: self._commit())
         monkeypatch.setattr(identity_client, "revert", lambda p, project: setattr(self, "pending", None))
         monkeypatch.setattr(identity_client, "membership", lambda p, project: self.committed)

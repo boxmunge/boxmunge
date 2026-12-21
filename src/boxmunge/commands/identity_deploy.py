@@ -124,10 +124,25 @@ def before_caddy(paths, project: str, manifest: dict[str, Any], component: str) 
             auth_host_dns(paths, project, spec.auth_host, component)
     try:
         identity_client.ensure(paths, project, staging=False)
+        require_env_file(paths, project, manifest, staging=False)
     except DeployRefused as refused:
         revert_after(paths, project, refused)   # whatever it staged before refusing
         raise
     return True
+
+
+def require_env_file(paths, project: str, manifest: dict[str, Any], *, staging: bool) -> None:
+    """After a successful ensure, a release with an OIDC client has its env file:
+    compose.identity_env_file leaves a missing one out of the overlay, so a
+    missing file here would start the app without its sign-in settings."""
+    if "identity" not in manifest or _spec(manifest).oidc is None:
+        return
+    from boxmunge.identity.env_files import env_path
+    path = env_path(paths, project, staging)
+    if not os.path.lexists(path):
+        raise DeployRefused([f"The identity helper reported success but {path} doesn't exist, so "
+                             f"{project}'s OIDC service would start without its sign-in settings. Deploy "
+                             f"again; if it repeats, run boxmunge identity status {project} and report it."])
 
 
 def revert_after(paths, project: str, failure: BaseException) -> None:

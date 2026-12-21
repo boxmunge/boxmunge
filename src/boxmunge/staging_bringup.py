@@ -188,6 +188,8 @@ def ensure_staging_identity(paths: BoxPaths, project: str, manifest: dict[str, A
             f"(staging then gets the generated, gated site), or remove identity: and the route "
             f"gate: from the manifest, then stage again."])
     identity_client.ensure(paths, project, staging=True)
+    from boxmunge.commands.identity_deploy import require_env_file
+    require_env_file(paths, project, manifest, staging=True)
 
 
 def _probe_ok(paths: BoxPaths, project: str, manifest: dict[str, Any]) -> bool:

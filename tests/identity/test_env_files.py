@@ -79,8 +79,28 @@ def test_symlink_is_not_followed(paths, tmp_path):
     target = tmp_path / "elsewhere"
     target.write_text("OIDC_ISSUER=x\n")
     (paths.project_dir("shop") / "identity.env").symlink_to(target)
-    with pytest.raises(OSError):
+    with pytest.raises(env_files.EnvFileMalformed):
         env_files.read(paths, "shop", False)
+
+
+def test_fifo_is_refused_at_once(paths):
+    import os
+    os.mkfifo(paths.project_dir("shop") / "identity.env")   # would block a plain open
+    with pytest.raises(env_files.EnvFileMalformed, match="regular file"):
+        env_files.read(paths, "shop", False)
+
+
+@pytest.mark.parametrize("body", ["OIDC_ISSUER=x\nEVIL=1\n", "no equals\n",
+                                  "OIDC_ISSUER=x\nOIDC_ISSUER=y\n", "OIDC_ISSUER=\xff\n"])
+def test_malformed_file_names_its_line(paths, body):
+    (paths.project_dir("shop") / "identity.env").write_bytes(body.encode("latin-1"))
+    with pytest.raises(env_files.EnvFileMalformed):
+        env_files.read(paths, "shop", False)
+
+
+def test_repr_never_shows_the_secret():
+    assert PROD.client_secret not in repr(PROD)
+    assert PROD.client_id in repr(PROD)
 
 
 def test_app_origin_needs_a_host():

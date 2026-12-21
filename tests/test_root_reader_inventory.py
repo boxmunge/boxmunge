@@ -51,6 +51,7 @@ def _sites(helpers: set[str], *, read_only: bool = False) -> set[Site]:
 
 # Readers whose refusals are tested somewhere other than a row above.
 ELSEWHERE: dict[Site, str] = {
+    ("identity/env_files.py", "read"): "identity/test_env_files.py (identity.env read by root's identity helper: no-follow, FIFO refused at once, 4 KiB cap, malformed rewritten)",
     ("identity/membership.py", "_image_sha256"): "identity/test_ensure.py, identity/test_identity_ensure_wrapper.py (brand images: no-follow, 64 KiB cap, empty refused)",
     ("identity/release_source.py", "read_image"): "identity/test_identity_ensure_wrapper.py (brand images read from the release tree with the no-follow cap)",
     ("identity/gate_probe.py", "last_result"): "identity/test_gate_probe.py (root-written probe record; malformed refused)",

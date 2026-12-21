@@ -77,9 +77,11 @@ def seen(paths, monkeypatch):
     paths.project_dir("shop").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(identity_client, "_run", _no_helper)
     calls: list[tuple] = []
+    from boxmunge.identity.env_files import env_path
     for verb in ("ensure", "revert"):
         monkeypatch.setattr(identity_client, verb,
-                            lambda paths, project, _v=verb, **kw: calls.append((_v, project, kw)))
+                            lambda paths, project, _v=verb, **kw: calls.append((_v, project, kw))
+                            or (_v == "ensure" and env_path(paths, project, True).write_text("x\n")))
     monkeypatch.setattr(staging_bringup, "_bring_up",
                         lambda paths, project, manifest, **kw: calls.append(("bring_up", project)) or 0)
     return calls
