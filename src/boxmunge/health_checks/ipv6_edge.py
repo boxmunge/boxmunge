@@ -38,7 +38,7 @@ PROBE_TIMEOUT = 5.0
 SUMMARY = "Visitors who use IPv6 are not handled properly on this box."
 DOC = 'OPERATIONS.md, "IPv6 and HTTP/3"'
 UP = ("docker compose -f /opt/boxmunge/caddy/compose.yml "
-      "-f /opt/boxmunge/caddy/compose.override.yml up -d")
+      "-f /opt/boxmunge/caddy/compose.override.yml up -d --force-recreate")
 
 
 class _Unknown(Exception):
@@ -129,7 +129,7 @@ def edge_problems(networks: dict[str, Any], daemon: dict[str, Any],
                         f"Docker restarts every container)")
     if not userland_proxy_off(daemon) and not (answers or loopback_answers)():
         problems.append(f"nothing answers on [::1]:443, so IPv6 visitors may get no answer "
-                        f"(restart Caddy as supervisor: sudo {UP})")
+                        f"(recreating Caddy needs root, the supervisor's shell: {UP})")
     return problems
 
 

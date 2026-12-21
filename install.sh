@@ -365,7 +365,7 @@ refresh_caddy() {
     # platform reserves (boxmunge caddy_site_guard).
     if ! "${venv}/bin/boxmunge-server" _caddy-sites-check; then
         note_incomplete "Caddy was not recreated from the new caddy/compose.yml: a site file names" \
-            "a reserved host (see the ERROR above). Remove it, then: sudo ${CADDY_UP}"
+            "a reserved host (see the ERROR above). Remove it, then run install.sh again"
         return 0
     fi
     ${CADDY_UP} && return 0
@@ -379,8 +379,7 @@ refresh_caddy() {
         return 0
     fi
     note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); the" \
-        "previous container, if any, keeps running. Start it as supervisor once the cause is" \
-        "fixed: sudo ${CADDY_UP}"
+        "previous container, if any, keeps running. Fix the cause and run install.sh again"
 }
 
 # Grandfather (supply_chain.grandfather): each running registry service's digest

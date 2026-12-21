@@ -184,6 +184,7 @@ def test_an_ipv4_only_network_on_an_ipv6_box_is_left_with_the_commands(box: Box)
     assert (f"docker network create --ipv6 --subnet {SIX} --label {edge_network.EDGE_LABEL} "
             f"boxmunge-edge") in proc.stderr
     assert "compose.override.yml down" in proc.stderr
+    assert "sudo" not in proc.stderr and "needs root" in proc.stderr   # root said once, not a sudo chain
 
 
 def test_an_ipv4_only_network_on_an_ipv4_box_is_fine(box: Box) -> None:
@@ -352,6 +353,7 @@ def test_exhausted_address_pools_are_named(box: Box) -> None:
     # Never a bare prune: it would remove paused or stopped projects' networks.
     assert "docker network rm <name>" in proc.stderr and "docker network ls" in proc.stderr
     assert "not docker network prune" in proc.stderr
+    assert "sudo" not in proc.stderr and "needs root" in proc.stderr
 
 
 def test_another_create_failure_is_shown_as_docker_said(box: Box) -> None:

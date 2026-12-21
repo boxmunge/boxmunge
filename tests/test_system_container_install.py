@@ -275,7 +275,7 @@ def test_a_failed_caddy_start_is_noted_not_fatal_at_once(tmp_path: Path, from_sh
     assert "rest of the install" in proc.stdout
     assert proc.returncode == (0 if from_shim else 1), proc.stderr
     assert "Caddy was not started from the new caddy/compose.yml" in proc.stderr
-    assert "caddy/compose.yml -f " in proc.stderr and "caddy/compose.override.yml up -d" in proc.stderr
+    assert "run install.sh again" in proc.stderr and "sudo" not in proc.stderr
     assert not _fingerprint_kept(tmp_path)
 
 
@@ -308,13 +308,13 @@ def test_a_successful_recreate_keeps_the_new_definition(tmp_path: Path) -> None:
         "services: {old: {}}\n")
 
 
-def test_a_failed_rollback_too_names_the_command(tmp_path: Path) -> None:
+def test_a_failed_rollback_too_says_to_run_install_again(tmp_path: Path) -> None:
     proc = _policy(tmp_path, from_shim=1, script_rc=0, caddy_rc=1,
                    running="services: {old: {}}\n")
     assert proc.returncode == 0
     assert "Caddy was not started from the new caddy/compose.yml" in proc.stderr
     assert "runs its previous definition again" not in proc.stderr
-    assert "compose.override.yml up -d" in proc.stderr
+    assert "run install.sh again" in proc.stderr and "sudo" not in proc.stderr
 
 
 @pytest.mark.parametrize("from_shim", [0, 1])

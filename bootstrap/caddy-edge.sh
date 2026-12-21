@@ -91,7 +91,7 @@ edge_state() {
 
 recreate_hint() {
     local compose="docker compose -f ${CADDY_DIR}/compose.yml -f ${CADDY_DIR}/compose.override.yml"
-    echo "sudo ${compose} down && sudo docker network rm ${EDGE_NETWORK} && sudo docker network create --ipv6 --subnet ${EDGE_SUBNET6} --label ${EDGE_LABEL} ${EDGE_NETWORK} && sudo ${compose} up -d"
+    echo "${compose} down && docker network rm ${EDGE_NETWORK} && docker network create --ipv6 --subnet ${EDGE_SUBNET6} --label ${EDGE_LABEL} ${EDGE_NETWORK} && ${compose} up -d"
 }
 
 # keep_ra_route: the RA-learned IPv6 default route survives forwarding.
@@ -127,7 +127,7 @@ create() {
     local err
     if ! err="$(docker network create "$@" --label "${EDGE_LABEL}" "${EDGE_NETWORK}" 2>&1 >/dev/null)"; then
         if [[ "${err}" == *"address pool"* || "${err}" == *"non-overlapping"* ]]; then
-            fail "Docker has no free IPv4 subnet left for the '${EDGE_NETWORK}' network: every range in its default address pools is in use (${err}). Remove networks you know are unused (list them with sudo docker network ls, remove each with sudo docker network rm <name>; not docker network prune, which also removes paused or stopped projects' networks), or add a range to \"default-address-pools\" in ${DAEMON_JSON} (restarting Docker restarts every container), then run install.sh again"
+            fail "Docker has no free IPv4 subnet left for the '${EDGE_NETWORK}' network: every range in its default address pools is in use (${err}). This needs root (the supervisor's shell, no other way): remove networks you know are unused (list them with docker network ls, remove each with docker network rm <name>; not docker network prune, which also removes paused or stopped projects' networks), or add a range to \"default-address-pools\" in ${DAEMON_JSON} (restarting Docker restarts every container), then run install.sh again"
         fi
         fail "Docker could not create the '${EDGE_NETWORK}' network: ${err}"
     fi
@@ -168,11 +168,11 @@ else
     done
     six="${six# }"
     if [[ "${ipv6}" == true && "${six}" != "${EDGE_SUBNET6}" ]]; then
-        fail "Docker network '${EDGE_NETWORK}' has the IPv6 subnet '${six}', not ${EDGE_SUBNET6}: boxmunge did not make it. Remove it (sudo docker network rm ${EDGE_NETWORK}, with Caddy stopped) and run install.sh again"
+        fail "Docker network '${EDGE_NETWORK}' has the IPv6 subnet '${six}', not ${EDGE_SUBNET6}: boxmunge did not make it. Removing it needs root, with Caddy stopped (docker network rm ${EDGE_NETWORK}); then run install.sh again"
     elif [[ "${ipv6}" == true && -n "${blocker}" ]]; then
         echo "WARNING: Docker network '${EDGE_NETWORK}' has IPv6, but ${blocker}: IPv6 visitors reach Caddy from the network's gateway, all as one address. Undo that setting, or recreate the network IPv4 only (health: ipv6-edge)." >&2
     elif [[ "${ipv6}" != true && -z "${blocker}" ]]; then
-        echo "WARNING: Docker network '${EDGE_NETWORK}' is IPv4 only, though this box can give it IPv6: IPv6 visitors reach Caddy all as one internal address. To give it IPv6 (Caddy restarts once): $(recreate_hint)" >&2
+        echo "WARNING: Docker network '${EDGE_NETWORK}' is IPv4 only, though this box can give it IPv6: IPv6 visitors reach Caddy all as one internal address. To give it IPv6, recreate the network at a quiet time; it stops Caddy for a few seconds and needs root (the supervisor's shell, no other way): $(recreate_hint)" >&2
     else
         echo "Docker network '${EDGE_NETWORK}' already exists — skipping."
     fi

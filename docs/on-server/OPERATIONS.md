@@ -344,21 +344,22 @@ upgrade tries again.
   falls back to HTTP/2 by itself.
 - **No free Docker subnet.** The network takes its IPv4 subnet from Docker's default address
   pools. On a box where every range is in use (many project networks), install stops with a
-  message naming `default-address-pools`. Remove networks you know are unused (`sudo docker network ls`, then
-  `sudo docker network rm <name>`; not `docker network prune`, which also removes the networks of
+  message naming `default-address-pools`. Removing networks needs root (the supervisor's shell): list them with `docker network ls`, then
+  remove the ones you know are unused with `docker network rm <name>` (not `docker network prune`, which also removes the networks of
   paused or stopped projects),
   or add a range to `default-address-pools` in `/etc/docker/daemon.json`. Restarting Docker
   restarts every container, so do that at a quiet time. Then run install again.
 
 **IPv6 added after install.** A box whose network was made IPv4 only, and which has since gained
 IPv6, keeps working; `health` warns if an AAAA record points here. Recreating the network stops
-Caddy for a few seconds. Run as supervisor:
+Caddy for a few seconds, at a quiet time, and needs root (the supervisor's shell; there is no
+boxmunge command for it):
 
 ```
-sudo docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml down
-sudo docker network rm boxmunge-edge
-sudo docker network create --ipv6 --subnet fd62:6d65:6467::/64 --label com.boxmunge.network=edge boxmunge-edge
-sudo docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml up -d
+docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml down
+docker network rm boxmunge-edge
+docker network create --ipv6 --subnet fd62:6d65:6467::/64 --label com.boxmunge.network=edge boxmunge-edge
+docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml up -d
 ```
 
 **HTTP/3, UFW and Docker.** Caddy advertises HTTP/3 (`alt-svc: h3`) and serves it on 443/udp
