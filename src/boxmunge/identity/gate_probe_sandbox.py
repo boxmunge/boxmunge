@@ -29,7 +29,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -40,9 +40,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boxmunge.docker_run import docker_env
+from boxmunge.fs_tree import rmtree_nofollow
+from boxmunge.fs_walk import open_dir_path
 from boxmunge.identity import gate_probe_http
 from boxmunge.identity.gate_probe_checks import (
-    APP_COOKIE, STUB_PASS, STUB_TOKEN, STUB_XFF, AuthTarget, GateTarget,
+    APP_COOKIE, GATE_CALLBACK, SIGN_IN_REQUIRED, STUB_ISSUER, STUB_PASS, STUB_TOKEN, STUB_XFF,
+    AuthTarget, GateTarget,
 )
 from boxmunge.identity.gate_probe_http import Request, Response
 from boxmunge.identity.membership import gate_route_id
@@ -57,7 +60,7 @@ PROBE_HOST = "gate-probe.boxmunge.invalid"
 PROBE_AUTH_HOST = "auth-probe.boxmunge.invalid"
 PROBE_REALM = "gate-probe"
 PROBE_PATH = "/gate-probe"
-PROBE_TARGET = GateTarget(PROBE_HOST, PROBE_PATH, gate_route_id("probe", PROBE_PATH))
+PROBE_TARGET = GateTarget(PROBE_HOST, PROBE_PATH, gate_route_id("probe", PROBE_PATH), STUB_ISSUER)
 PROBE_AUTH = AuthTarget(PROBE_AUTH_HOST, PROBE_REALM)
 TIMEOUT = 60          # seconds for one docker or client call
 READY_WAIT = 30.0     # seconds the client waits for the listener and certificates
@@ -101,9 +104,10 @@ def stub_sites() -> str:
         f"    @discovery path_regexp disc {disc}",
         # Braces that are JSON, not placeholders, are escaped for Caddy's replacer.
         r'    respond @discovery `\{"issuer":"https://{http.request.host}/r/{re.disc.1}"\}` 200',
+        # Front's answers (contract §5.1 row 6): navigation to /authorize, else 401 JSON.
         "    @nav header Sec-Fetch-Mode navigate",
-        "    redir @nav https://probe.invalid/authorize 302",
-        "    respond 401",
+        f"    redir @nav {STUB_ISSUER}/authorize?redirect_uri=https://{{http.request.host}}{GATE_CALLBACK} 302",
+        rf'    respond `\{{"error":"{SIGN_IN_REQUIRED}"\}}` 401',
         "}", "",
         f"http://:{ECHO_PORT} {{",
         '    header +Set-Cookie "__Host-bm-gate=evil; Path=/; Secure; HttpOnly"',
@@ -115,8 +119,10 @@ def stub_sites() -> str:
 
 
 def synthetic_sites() -> str:
-    """A gated site and an auth site built from identity.caddy_gate's lines."""
-    from boxmunge.identity import caddy_gate
+    """A gated site and an auth site built from identity.caddy_gate's lines.
+    Raises ModuleNotFoundError naming boxmunge.identity.caddy_gate while the
+    gate generator (parcel P2) is not installed: the probe records that."""
+    import boxmunge.identity.caddy_gate as caddy_gate
     if caddy_gate.FRONT_UPSTREAM != f"{FRONT_NAME}:{FRONT_PORT}":
         raise SandboxError(f"the gate's upstream is {caddy_gate.FRONT_UPSTREAM}, but the probe's stub "
                            f"front answers as {FRONT_NAME}:{FRONT_PORT}; update gate_probe_sandbox")
@@ -142,20 +148,46 @@ def _cdn_lines(paths: BoxPaths) -> list[str]:
     return caddyfile_trust(text) or []
 
 
+_CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _create(dir_fd: int, name: str, text: str) -> None:
+    """A new file beneath `dir_fd`: never an existing name, never through a link.
+    World-readable: a remapped daemon's container root is no host user (a
+    probe token, never the box's own)."""
+    fd = os.open(name, _CREATE, 0o644, dir_fd=dir_fd)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+        os.fchmod(f.fileno(), 0o644)
+
+
 def _write(workdir: Path, paths: BoxPaths, token: str) -> None:
-    probe = workdir / "probe"
-    idp = workdir / "idp"
-    for d in (probe, idp):
-        d.mkdir(mode=0o755)
-    files = {workdir / "Caddyfile": caddyfile(_cdn_lines(paths)), workdir / "hosts": hosts_file(),
-             probe / "stubs.conf": stub_sites(), probe / "synthetic.conf": synthetic_sites(),
-             idp / "proxy-token": token}
-    for path, text in files.items():
-        path.write_text(text, encoding="utf-8")
-        # A remapped daemon's container root is no host user: world-readable
-        # (a probe token, never the box's own).
-        path.chmod(0o644)
-    workdir.chmod(0o755)
+    """The probe's files, made beneath a descriptor of the fresh workdir,
+    which must be this process's own 0700 directory (mkdtemp's)."""
+    files = {"Caddyfile": caddyfile(_cdn_lines(paths)), "hosts": hosts_file(),
+             "probe/stubs.conf": stub_sites(), "probe/synthetic.conf": synthetic_sites(),
+             "idp/proxy-token": token}
+    top = open_dir_path(workdir)
+    try:
+        st = os.fstat(top)
+        if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
+            raise SandboxError(f"the probe's scratch {workdir} is not this process's own 0700 directory")
+        subdirs = {}
+        try:
+            for sub in ("probe", "idp"):
+                os.mkdir(sub, 0o755, dir_fd=top)
+                subdirs[sub] = os.open(sub, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                       dir_fd=top)
+                os.fchmod(subdirs[sub], 0o755)
+            for rel, text in files.items():
+                sub, _, name = rel.rpartition("/")
+                _create(subdirs[sub] if sub else top, name, text)
+        finally:
+            for fd in subdirs.values():
+                os.close(fd)
+        os.fchmod(top, 0o755)
+    finally:
+        os.close(top)
 
 
 def _docker(argv: list[str]) -> subprocess.CompletedProcess:
@@ -231,7 +263,28 @@ def throwaway(paths: BoxPaths, image: str, token: str) -> Iterator[Transport]:
         if started.returncode:
             last = (started.stderr.strip().splitlines() or ["(no output)"])[-1][:300]
             raise SandboxError(f"docker could not start Caddy {image} for the gate probe: {last}")
+        # The client enters /proc/<pid>/ns/net: the container is kept (never
+        # restarted: no restart policy) until the finally below removes it.
         yield _client(_pid(name, image))
     finally:
-        _docker(["rm", "-f", name])
-        shutil.rmtree(workdir, ignore_errors=False)
+        leftovers = _cleanup(name, workdir)
+    if leftovers:
+        raise SandboxError("; ".join(leftovers))
+
+
+def _cleanup(name: str, workdir: Path) -> list[str]:
+    """Remove the container and the scratch; what could not be removed.
+    Never raises, so a failure inside the probe is not masked by its cleanup."""
+    left = []
+    try:
+        removed = _docker(["rm", "-f", name])
+        if removed.returncode and "No such container" not in removed.stderr:
+            left.append(f"docker could not remove the probe container {name}: "
+                        f"{(removed.stderr.strip().splitlines() or ['(no output)'])[-1][:300]}")
+    except SandboxError as e:
+        left.append(f"removing the probe container {name}: {e}")
+    try:
+        rmtree_nofollow(workdir, missing_ok=True)
+    except OSError as e:
+        left.append(f"the probe's scratch {workdir} could not be removed: {e}")
+    return left
