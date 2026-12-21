@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Root's identity entry, refreshed with the other helpers on install and upgrade.
+# The wrapper checks the verb and the shape of its first argument; the Python
+# helper validates every argument again. Root-only verbs are refused for the
+# deploy user. Only retire keeps the terminal on stdin (it asks for the typed
+# realm name); every other verb runs with stdin closed.
+set -euo pipefail
+: "${BOXMUNGE_ROOT:?}"
+rm -f "${BOXMUNGE_ROOT}/bin/.boxmunge-identity."*
+tmp="$(mktemp "${BOXMUNGE_ROOT}/bin/.boxmunge-identity.XXXXXX")"
+trap 'rm -f "${tmp}"' EXIT
+cat > "${tmp}" <<'WRAPPER'
+#!/bin/sh
+die() { echo "boxmunge-identity: $1" >&2; exit 64; }
+[ "$#" -ge 1 ] || die 'use: boxmunge-identity <verb> ...'
+case "$1" in
+    realms) [ "$#" -eq 1 ] || die 'realms takes no arguments' ;;
+    ensure|commit|revert|leave|membership|status|rotate|invite|members|disable|enable|reinvite) ;;
+    reconcile|retire|prune)
+        [ "${SUDO_USER:-}" != deploy ] \
+            || die "$1 is the owner's step; as the supervisor run: sudo boxmunge-server identity $1 <realm>" ;;
+    *) die "unknown verb: use one of realms ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune" ;;
+esac
+if [ "$1" != realms ]; then
+    [ "$#" -ge 2 ] || die "$1 needs a project or realm name"
+    case "$2" in ''|-*|*[!a-z0-9-]*)
+        die 'project and realm names must be lowercase letters, digits and hyphens' ;;
+    esac
+fi
+cd / || exit 70
+if [ "$1" = retire ]; then
+    exec /usr/bin/env -i LC_ALL=C PYTHONSAFEPATH=1 PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+        ${SUDO_UID:+"SUDO_UID=$SUDO_UID"} ${SUDO_USER:+"SUDO_USER=$SUDO_USER"} \
+        /opt/boxmunge/env-active/bin/python -I -m boxmunge.commands.identity_ensure "$@"
+fi
+exec /usr/bin/env -i LC_ALL=C PYTHONSAFEPATH=1 PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+    ${SUDO_UID:+"SUDO_UID=$SUDO_UID"} ${SUDO_USER:+"SUDO_USER=$SUDO_USER"} \
+    /opt/boxmunge/env-active/bin/python -I -m boxmunge.commands.identity_ensure "$@" </dev/null
+WRAPPER
+chmod 755 "${tmp}"
+mv -f "${tmp}" "${BOXMUNGE_ROOT}/bin/boxmunge-identity"
