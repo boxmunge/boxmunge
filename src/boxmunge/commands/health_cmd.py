@@ -345,6 +345,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("caddy", check_caddy_container),
         ("gate", _in("gate", "check_gate", paths)),
         ("ui-walls", _in("walls", "check_walls", paths)),
+        ("identity", _in("identity", "check_identity", paths)),
         ("system-container", lambda: check_system_container(paths)),
         ("permissions", lambda: check_file_permissions(paths)),
         ("age-key", lambda: check_age_key(paths)),
