@@ -179,7 +179,7 @@ Operator only (as root, not in the deploy shell):
 Internal (run by the upgrade shim, a timer, the job runner or a deploy, not by hand):
 app-keys, plugin-consent, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _plugin-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
-_caddy-trust-apply, _caddy-metrics-apply, _caddy-sites-check, _crowdsec-apply,
+_caddy-trust-apply, _caddy-metrics-apply, _caddy-sites-check, _caddy-ingress-restore, _crowdsec-apply,
 _kev-prime, _backup-key-ensure
 
 Options (run 'help <command>' to see exactly which a command accepts):

@@ -104,7 +104,7 @@ NOT_OPERATOR_COMMANDS: frozenset[str] = frozenset({
     "init-host", "userns", "staging-teardown-all", "app-keys", "plugin-consent",
     "_discover-update", "_audit-rotate", "_run-job", "_job-runner",
     "_plugin-runner", "_supply-chain-caddy-seed", "_supply-chain-grandfather",
-    "_caddy-trust-apply", "_caddy-metrics-apply", "_caddy-sites-check", "_crowdsec-apply",
+    "_caddy-trust-apply", "_caddy-metrics-apply", "_caddy-sites-check", "_caddy-ingress-restore", "_crowdsec-apply",
     "_kev-prime", "_backup-key-ensure", "_audit-seal",
 })
 

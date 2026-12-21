@@ -58,6 +58,7 @@ from boxmunge.commands.caddy_seed_cmd import cmd_supply_chain_caddy_seed
 from boxmunge.commands.caddy_trust_cmd import cmd_caddy_trust_apply
 from boxmunge.commands.caddy_metrics_cmd import cmd_caddy_metrics_apply
 from boxmunge.commands.caddy_sites_check_cmd import cmd_caddy_sites_check
+from boxmunge.commands.caddy_ingress_restore_cmd import cmd_caddy_ingress_restore
 from boxmunge.commands.crowdsec_apply_cmd import cmd_crowdsec_apply
 from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
 from boxmunge.commands.hold_cmd import cmd_hold
@@ -150,6 +151,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_caddy-trust-apply": cmd_caddy_trust_apply,
     "_caddy-metrics-apply": cmd_caddy_metrics_apply,
     "_caddy-sites-check": cmd_caddy_sites_check,
+    "_caddy-ingress-restore": cmd_caddy_ingress_restore,
     "_crowdsec-apply": cmd_crowdsec_apply,
     "_backup-key-ensure": cmd_backup_key_ensure,
     "_kev-prime": cmd_kev_prime,

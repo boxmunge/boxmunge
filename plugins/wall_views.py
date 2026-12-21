@@ -28,8 +28,8 @@ CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'Backups': 'backup-freshness backup-signing offsite-backup offsite-retention retention-bounds retention-holds age-key',
     'Containers': 'docker docker-userns docker-patching system-container project-containers build-userns '
                   'security-profiles container-updates',
-    'Web server': 'caddy cdn-trust reserved-hosts',
-    'Dashboard': 'gate ui-walls ui-sites dashboard-version dashboard-claim appearance plugin-runner plugin-scan '
+    'Web server': 'caddy cdn-trust reserved-hosts ipv6-edge',
+    'Dashboard': 'gate ui-walls ui-sites caddy-ingress dashboard-version dashboard-claim appearance plugin-runner plugin-scan '
                  'plugin-storage plugin-access app-admin',
     'Projects': 'lifecycle config-drift registry overlay-regen',
     'Vulnerability scanning': 'cve-scan kev-watch cve-hardening autofix-queue',

@@ -163,7 +163,7 @@ def test_the_socket_lives_in_the_config_volume_every_release_mounts():
     caddy = compose["services"]["caddy"]
     assert "caddy_config:/config" in caddy["volumes"]
     assert "    bind unix//config/boxmunge-metrics.sock" in SITE_REGION
-    assert caddy["ports"] == ["80:80", "443:443"]
+    assert caddy["ports"] == ["80:80", "443:443", "443:443/udp"]
 
 
 def test_misplaced_regions_are_put_back_in_their_places():

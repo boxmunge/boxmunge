@@ -27,11 +27,33 @@ class TestCheckUFW:
             returncode=0,
             stdout=(
                 "Status: active\n922/tcp ALLOW\n"
-                "80/tcp ALLOW\n443/tcp ALLOW\n"
+                "80/tcp ALLOW\n443/tcp ALLOW\n443/udp ALLOW\n"
             ),
         )
         check = check_ufw(ssh_port=922)
         assert check.status == "ok"
+
+    @patch("boxmunge.health_checks.hardening.os.geteuid", return_value=0)
+    @patch("boxmunge.health_checks.hardening.subprocess.run")
+    def test_http3_rule_missing_warns(self, mock_run: MagicMock, _euid) -> None:
+        """bootstrap/caddy-edge.sh adds 443/udp; HTTP/3 over IPv6 through
+        docker-proxy needs it."""
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout="Status: active\n922/tcp ALLOW\n80/tcp ALLOW\n443/tcp ALLOW\n",
+        )
+        check = check_ufw(ssh_port=922)
+        assert check.status == "warn"
+        assert check.detail == "Missing rules: HTTP/3 (443/udp)"
+
+    @patch("boxmunge.health_checks.hardening.os.geteuid", return_value=0)
+    @patch("boxmunge.health_checks.hardening.subprocess.run")
+    def test_http3_off_needs_no_udp_rule(self, mock_run: MagicMock, _euid) -> None:
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout="Status: active\n922/tcp ALLOW\n80/tcp ALLOW\n443/tcp ALLOW\n",
+        )
+        assert check_ufw(ssh_port=922, http3=False).status == "ok"
 
     @patch("boxmunge.health_checks.hardening.os.geteuid", return_value=0)
     @patch("boxmunge.health_checks.hardening.subprocess.run")
@@ -64,7 +86,7 @@ class TestCheckUFW:
         )
         mock_run.return_value = MagicMock(
             returncode=0,
-            stdout="Status: active\n922/tcp\n80/tcp\n443/tcp\n",
+            stdout="Status: active\n922/tcp\n80/tcp\n443/tcp\n443/udp\n",
         )
         check = check_ufw(ssh_port=922)
 

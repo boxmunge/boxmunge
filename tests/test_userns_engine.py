@@ -593,3 +593,76 @@ def test_a_refused_first_scan_journals_no_setid_list(monkeypatch, tmp_path) -> N
             en.shift_journalled(j, tree, Direction.FORWARD, lambda: pytest.fail("journalled"),
                                 str(tree))
     assert str(tree) not in j.setid and scans == [False, False]
+
+
+# --- the networks the remapped daemon needs --------------------------------
+
+def _network_calls(monkeypatch, existing=()):
+    calls = []
+
+    class R:
+        def __init__(self, out=""):
+            self.stdout = out
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:3] == ["docker", "network", "ls"]:
+            name = cmd[-1][len("name=^"):-1]
+            return R("id\n" if name in existing else "")
+        return R()
+    monkeypatch.setattr(en, "_run", run)
+    return calls
+
+
+EDGE = {"driver": "bridge", "ipv6": True, "options": {},
+        "labels": {"com.boxmunge.network": "edge"},
+        "ipam": {"Config": [{"Subnet": "172.20.0.0/16", "Gateway": "172.20.0.1"},
+                            {"Subnet": "fd62:6d65:6467::/64", "Gateway": "fd62:6d65:6467::1"}]}}
+
+
+def test_the_edge_network_is_recreated_with_its_ipv6(monkeypatch) -> None:
+    """Caddy's compose file needs boxmunge-edge on the remapped daemon, with
+    the same subnets and IPv6, or its recreate fails."""
+    calls = _network_calls(monkeypatch)
+    en._edge_network(Inventory("overlay2", "", "/var/lib/docker", "29.9.0", edge_network=EDGE))
+    assert calls[-1] == ["docker", "network", "create", "--driver", "bridge", "--ipv6",
+                         "--subnet", "172.20.0.0/16", "--gateway", "172.20.0.1",
+                         "--subnet", "fd62:6d65:6467::/64", "--gateway", "fd62:6d65:6467::1",
+                         "--label", "com.boxmunge.network=edge", "boxmunge-edge"]
+
+
+def test_an_edge_network_made_before_a_crash_is_kept(monkeypatch) -> None:
+    calls = _network_calls(monkeypatch, existing=("boxmunge-edge",))
+    en._edge_network(Inventory("overlay2", "", "/var/lib/docker", "29.9.0", edge_network=EDGE))
+    assert not [c for c in calls if c[:3] == ["docker", "network", "create"]]
+
+
+def test_the_proxy_network_gets_no_ipv6(monkeypatch) -> None:
+    calls = _network_calls(monkeypatch)
+    en._network(Inventory("overlay2", "", "/var/lib/docker", "29.9.0", network={
+        "driver": "bridge", "ipv6": False, "ipam": {"Config": [{"Subnet": "172.18.0.0/16"}]}}))
+    assert calls[-1] == ["docker", "network", "create", "--driver", "bridge",
+                         "--subnet", "172.18.0.0/16", "boxmunge-proxy"]
+
+
+@pytest.mark.parametrize(("edge", "journalled", "made"), [
+    (EDGE, {}, True),
+    (EDGE, {"network:boxmunge-edge": "created"}, False),   # a resume
+    ({}, {}, False),                                          # a box without one
+])
+def test_rebuild_makes_the_edge_network_once(paths, monkeypatch, tmp_path, edge, journalled,
+                                             made) -> None:
+    events = []
+    monkeypatch.setattr(en, "_network", lambda inv: events.append("network"))
+    monkeypatch.setattr(en, "_edge_network", lambda inv: events.append("edge"))
+    monkeypatch.setattr(en, "load_all", lambda *a: events.append("load"))
+    monkeypatch.setattr(en, "pull_approved", lambda *a: None)
+    monkeypatch.setattr(en, "remap_image_pins", lambda *a: None)
+    monkeypatch.setattr(en, "remap_patch_records", lambda *a: None)
+    inv = Inventory("overlay2", "", str(tmp_path / "docker"), "29.9.0", edge_network=edge)
+    j = Journal(FORWARD, "switched", S, items={"network": "created", **journalled})
+    save_journal(paths, j)
+    en._rebuild(paths, j, inv, tmp_path / "img", lambda: save_journal(paths, j))
+    assert ("edge" in events) is made
+    if edge:
+        assert j.items["network:boxmunge-edge"] == "created"

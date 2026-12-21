@@ -327,6 +327,15 @@ def _ssh_port(paths: BoxPaths) -> int:
         return 922
 
 
+def _http3(paths: BoxPaths) -> bool:
+    """Whether Caddy publishes 443/udp (http3.enabled); UFW then needs the rule."""
+    from boxmunge.config import ConfigError, load_config
+    try:
+        return load_config(paths)["http3"]["enabled"]
+    except ConfigError:
+        return True
+
+
 # String-based on purpose, not a direct CHECKS tuple: probation reads the whole report, so one
 # unimportable module fails only its row (test_an_unimportable_module_fails_its_check_with_exit_2).
 def _in(module: str, func: str, *args, **kwargs) -> Callable[[], HealthCheck]:
@@ -406,7 +415,9 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("reserved-hosts", _in("reserved_hosts", "check_reserved_hosts", paths)),
         ("ui-sites", _in("ui_sites", "check_ui_sites", paths)),
         ("cdn-trust", _in("cdn_trust", "check_cdn_trust", paths)),
-        ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths))()),
+        ("caddy-ingress", _in("caddy_ingress", "check_caddy_ingress", paths)),
+        ("ipv6-edge", _in("ipv6_edge", "check_ipv6_edge", paths)),
+        ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths), http3=_http3(paths))()),
         ("crowdsec", _in("hardening", "check_crowdsec")),
         ("crowdsec-bouncer", _in("host_defences", "check_crowdsec_bouncer")),
         ("crowdsec-firewall", _in("host_defences", "check_crowdsec_firewall")),

@@ -35,6 +35,7 @@ from boxmunge.system_container import CONTAINER_NAME
 from boxmunge.userns.offset import docker_info, driver_type
 
 PROXY_NETWORK = "boxmunge-proxy"
+EDGE_NETWORK = "boxmunge-edge"  # edge_network.EDGE_NETWORK; Caddy's, recreated like the proxy's
 CONTAINERD_STORE = "io.containerd.snapshotter.v1"
 
 
@@ -103,6 +104,7 @@ class Inventory:
     volumes: list[VolumeEntry] = field(default_factory=list)
     images: list[ImageEntry] = field(default_factory=list)
     network: dict[str, Any] = field(default_factory=dict)
+    edge_network: dict[str, Any] = field(default_factory=dict)  # {} when there is none
     projects: list[str] = field(default_factory=list)
     record_data: list[str] = field(default_factory=list)
     remapped: bool = False  # the daemon already runs containers in a user namespace
@@ -229,21 +231,30 @@ def _record_data(paths: BoxPaths, projects: list[str],
     return out
 
 
-def _networks() -> tuple[dict[str, Any], list[str]]:
-    """The proxy network's settings ({} when there is none) and the host
-    interfaces of the bridge networks, from one listing of every network."""
+def _settings(doc: dict[str, Any]) -> dict[str, Any]:
+    return {"driver": doc.get("Driver"), "ipam": doc.get("IPAM") or {},
+            "options": doc.get("Options") or {}, "labels": doc.get("Labels") or {},
+            "ipv6": doc.get("EnableIPv6") is True}
+
+
+def _networks() -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """The proxy and edge networks' settings ({} for one there is not) and
+    the host interfaces of the bridge networks, from one listing of every
+    network."""
     ids = _run(["docker", "network", "ls", "-q", "--no-trunc"], capture=True).stdout.split()
     proxy: dict[str, Any] = {}
+    edge: dict[str, Any] = {}
     bridges = []
     for doc in _json(["docker", "network", "inspect", *ids]) if ids else []:
         if doc.get("Name") == PROXY_NETWORK:
-            proxy = {"driver": doc.get("Driver"), "ipam": doc.get("IPAM") or {},
-                     "options": doc.get("Options") or {}, "labels": doc.get("Labels") or {}}
+            proxy = _settings(doc)
+        if doc.get("Name") == EDGE_NETWORK:
+            edge = _settings(doc)
         if doc.get("Driver") != "bridge" or doc.get("Name") == "bridge":
             continue  # "bridge" is docker0: every daemon on the host uses the same one
         name = (doc.get("Options") or {}).get("com.docker.network.bridge.name")
         bridges.append(name or f"br-{doc['Id'][:12]}")
-    return proxy, sorted(bridges)
+    return proxy, edge, sorted(bridges)
 
 
 def _containerd(info: dict[str, Any]) -> dict[str, str]:
@@ -300,11 +311,12 @@ def take_inventory(paths: BoxPaths) -> Inventory:
                                       if c.image_id == d["Id"] and "@sha256:" in c.image_ref}))
               for d in (_json(["docker", "image", "inspect", *image_ids]) if image_ids else [])]
     projects = sorted(load_registered_projects(paths))
-    network, bridges = _networks()
+    network, edge_network, bridges = _networks()
     return Inventory(driver=str(info.get("Driver")), driver_type=driver_type(info),
                      root=str(info.get("DockerRootDir")),
                      server_version=str(info.get("ServerVersion")),
                      containers=containers, volumes=volumes, images=images, network=network,
+                     edge_network=edge_network,
                      projects=projects, record_data=_record_data(paths, projects, containers),
                      remapped="name=userns" in (info.get("SecurityOptions") or []),
                      bridges=bridges, **_containerd(info))
