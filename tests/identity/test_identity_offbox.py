@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 
 import pytest
 
@@ -248,3 +249,83 @@ def test_a_run_that_cannot_start_is_recorded_for_health(ibox):
     state = read_state(ibox.store)
     assert state["failures"] == [{"realm": None, "message": "boxmunge.yml can't be read"}]
     assert state["offbox_latest"]                                         # the rest of the record is kept
+
+
+# ---- signing scope, both ways ----------------------------------------------------------
+
+def test_a_project_sidecar_never_unseals_as_an_identity_record(ibox):
+    import hashlib
+    import json as _json
+
+    from boxmunge import backup_signing as bs
+    from boxmunge import backup_signing_key as bk
+    body = _json.dumps({"rel": "shop/head.json", "record": ibox.store.head("shop") if ibox.store.head("shop") else {},
+                        "payload": None}, sort_keys=True, separators=(",", ":"))
+    key, record = bk.load_signer(ibox.paths)
+    stmt = bs.Statement(v=1, scope=bs.project_scope("shop"), name="head.json",
+                        sha256=hashlib.sha256(body.encode()).hexdigest(), size=len(body), box=record.box,
+                        created="2026-12-20T10:00:00Z", adopted=False, signed_at="2026-12-20T10:00:00Z")
+    sidecar = bs.encode_sidecar(bs.canonical(stmt), key, bs.sign(ibox.paths.backup_signing_key, stmt))
+    raw = _json.dumps({"v": 1, "body": body, "sidecar": sidecar.decode()}).encode()
+    with pytest.raises(SealRefused, match="signed for another object"):
+        ibox.sealer.unseal(raw, "shop/head.json")
+
+
+def test_an_identity_record_never_verifies_as_a_project_snapshot(ibox):
+    import json as _json
+
+    from boxmunge import backup_signing as bs
+    from boxmunge import backup_signing_key as bk
+    from boxmunge.snapshot_trust import SnapshotRefused, _match
+    tick(ibox.backups())
+    sidecar = bs.parse_sidecar(_json.loads(ibox.offbox.files["shop/head.json"])["sidecar"].encode())
+    stmt = bs.verify(sidecar, bk.trusted_keys(ibox.paths, []))
+    assert stmt.scope == bs.IDENTITY_SCOPE
+    with pytest.raises(SnapshotRefused) as refused:
+        _match(stmt, "shop", "head.json", stmt.size, sidecar.key, bk.read_record(ibox.paths))
+    assert refused.value.reason == "wrong-scope"
+
+
+# ---- survey, locking and the skip record -------------------------------------------------
+
+def test_a_bad_snapshot_record_is_skipped_with_a_warning_but_a_bad_head_stops_the_survey(ibox):
+    tick(ibox.backups())
+    shutil.rmtree(ibox.store.root.path / "shop" / "snapshots")             # a rebuilt box
+    [name] = [k for k in ibox.offbox.files if k.startswith("shop/snapshots/") and k.endswith(".json")]
+    good = ibox.offbox.files[name]
+    ibox.offbox.files["shop/snapshots/planted.json"] = b"{}"
+    view = survey(ibox.store, ibox.offbox, ibox.sealer, "shop")
+    assert len(view.snapshots) == 1 and "planted.json" in view.warnings[0]
+    ibox.offbox.files["shop/head.json"] = good
+    with pytest.raises(SealRefused):
+        survey(ibox.store, ibox.offbox, ibox.sealer, "shop")
+
+
+def test_a_skipped_tick_is_recorded_until_one_runs(ibox):
+    tick(ibox.backups())
+    with ibox.store.lock(0, "identity restore"):
+        tick(ibox.backups())
+        ibox.later(minutes=5)
+        tick(ibox.backups())
+    since = read_state(ibox.store)["skipped_since"]
+    assert since == "2026-12-20T10:00:00Z"                                  # the first skip, kept
+    tick(ibox.backups())
+    assert read_state(ibox.store)["skipped_since"] is None
+
+
+def test_adopt_asks_before_it_takes_the_lock_and_refuses_a_change_meanwhile(ibox):
+    tick(ibox.backups())
+    ibox.store.root.remove_name("state.json")
+
+    def ask(prompt):
+        with ibox.store.lock(0, "a tick"):                                  # not held while asking
+            pass
+        return "shop"
+    assert adopt(ibox.store, ibox.offbox, ibox.sealer, "shop", ask, lambda t: None)
+
+    def ask_and_change(prompt):
+        ibox.offbox.files["shop/head.json"] = Sealer(ibox.paths).seal(
+            "shop/head.json", {**ibox.store.head("shop"), "seq": 77, "hash": "d" * 64}, None)
+        return "shop"
+    with pytest.raises(AdoptRefused, match="changed while you were confirming"):
+        adopt(ibox.store, ibox.offbox, ibox.sealer, "shop", ask_and_change, lambda t: None)

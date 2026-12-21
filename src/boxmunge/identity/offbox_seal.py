@@ -10,9 +10,9 @@ journal copy's record, `latest.jsonl.json`, `head.json`) is an envelope:
 path under `_identity/`, the record, and the sha256 and size of the `.age`
 payload beside it as uploaded (null for a head). `sidecar` is a project
 backup's sidecar (backup_signing.encode_sidecar): a statement in scope
-"host" naming the object's file name and the body's sha256 and size, signed
+"identity" naming the object's file name and the body's sha256 and size, signed
 by the box's root-only Ed25519 key (backup_signing_key) with ssh-keygen in
-the backup-signature namespace. Scope "host" keeps it from ever passing as a
+the backup-signature namespace. Scope "identity" keeps it from ever passing as a
 project snapshot's sidecar, and a project sidecar from ever passing as this.
 
 Unsealing one checks the envelope's shape, the signature over the exact
@@ -68,7 +68,7 @@ class Sealer:
         try:
             key, public = load_signer(self.paths)
             now = utc_text()
-            stmt = bs.Statement(v=bs.FORMAT_VERSION, scope=bs.HOST_SCOPE, name=_basename(rel),
+            stmt = bs.Statement(v=bs.FORMAT_VERSION, scope=bs.IDENTITY_SCOPE, name=_basename(rel),
                                 sha256=hashlib.sha256(body.encode()).hexdigest(), size=len(body.encode()),
                                 box=public.box, created=now, adopted=False, signed_at=now)
             sidecar = bs.encode_sidecar(bs.canonical(stmt), key, bs.sign(self.paths.backup_signing_key, stmt))
@@ -113,7 +113,7 @@ class Sealer:
         except SshKeygenError as exc:
             raise SealRefused(f"The off-box identity record {rel} could not be checked: {exc}") from exc
         body = doc["body"].encode("ascii", errors="replace")
-        if stmt.scope != bs.HOST_SCOPE or stmt.name != _basename(rel) \
+        if stmt.scope != bs.IDENTITY_SCOPE or stmt.name != _basename(rel) \
                 or (stmt.sha256, stmt.size) != (hashlib.sha256(body).hexdigest(), len(body)):
             raise refuse("is signed for another object")
         parsed = json.loads(body)
@@ -127,6 +127,11 @@ def _payload_ok(payload: object) -> bool:
     return payload is None or (isinstance(payload, dict) and set(payload) == {"sha256", "bytes"}
                                and isinstance(payload["sha256"], str) and len(payload["sha256"]) == 64
                                and type(payload["bytes"]) is int and payload["bytes"] >= 0)
+
+
+def fingerprint_prefix(fingerprint: str) -> str:
+    """What the owner types to accept a key: the first 8 characters after `SHA256:`."""
+    return fingerprint.removeprefix("SHA256:")[:8]
 
 
 def untrusted_notice(signers: set[tuple[str, str]]) -> str:

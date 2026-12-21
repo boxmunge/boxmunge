@@ -29,6 +29,7 @@ from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.system_container import SystemContainerError
 
+SKIPPED = "tick-skipped.json"
 SNAPSHOT_EVERY = timedelta(hours=24)
 EXPORT_EVERY = timedelta(hours=24)
 # age runs in the system container (SystemContainerError, BackupError for a missing key).
@@ -47,11 +48,17 @@ def tick(backups: Backups) -> tuple[dict | None, list[str]]:
     """One run; (the state written, or None when skipped; lines for the journal). Snapshot and export
     failures are recorded per realm and the rest still runs; whatever stops a
     run is recorded in the state too, so health sees it. A run that finds the
-    lock held (a restore, an off-box adopt or pre-upgrade snapshots) skips."""
+    lock held (a restore, an off-box adopt or pre-upgrade snapshots) skips, and
+    records since when in SKIPPED (beside state.json, which the holder owns), so
+    health sees shipping paused; the next run that goes ahead clears it."""
     try:
         with backups.store.lock(0, "the identity journal tick"):
+            if backups.store.root.has(SKIPPED):
+                backups.store.root.remove_name(SKIPPED)
             return _tick(backups)
     except BackupsBusy as exc:
+        skipped = backups.store.read_json(SKIPPED, {"since": None, "reason": None})
+        backups.store.write_json(SKIPPED, {"since": skipped["since"] or rfc3339(backups.now()), "reason": str(exc)})
         return None, [f"Skipped: {exc}"]
 
 
@@ -123,8 +130,11 @@ def record_failure(store, message: str) -> None:
 
 
 def read_state(store) -> dict:
-    """The last tick's record, for root's health check."""
-    return store.read_json(STATE, empty_state())
+    """The last tick's record, for root's health check, with `skipped_since`: when runs
+    started skipping because the lock was held (None while they run)."""
+    state = store.read_json(STATE, empty_state())
+    state["skipped_since"] = store.read_json(SKIPPED, {"since": None, "reason": None})["since"]
+    return state
 
 
 def main() -> int:

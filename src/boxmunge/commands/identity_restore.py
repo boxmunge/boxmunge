@@ -8,9 +8,10 @@ owner's explicit step and never runs unattended:
 2. with an off-box destination, the off-box head and journal copies are
    always read and checked against their signatures (restore_source); a
    record signed by a key this box doesn't trust is used only once the owner
-   types the realm name;
+   types the first 8 characters of its fingerprint;
 3. under the realm lock: stop the three containers, place the snapshot, and
-   on a rebuilt box (no journal for the realm) the newest journal copies;
+   the newest journal copies: on a rebuilt box (no journal for the realm),
+   and over a rolled-back journal when the newer copy extends it;
    start; the realm is then `awaiting_finalise` and serves nothing. A place
    that fails starts the containers again only if the old store is intact;
 4. `restore.finalise` with the newer of the box's and the off-box journal
@@ -24,7 +25,9 @@ owner's explicit step and never runs unattended:
 6. names the step that recreates each member's OIDC service, which reads
    its new secret only when its container is created (a redeploy).
 
-The identity backup lock is held throughout, so the shipping tick skips.
+Every question before the place is asked first; only then is the identity
+backup lock taken, for the work (the shipping tick skips meanwhile and
+records since when).
 """
 from __future__ import annotations
 
@@ -40,11 +43,13 @@ from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
 from boxmunge.identity.offbox import Offbox, OffboxError
 from boxmunge.identity.offbox_adopt import baseline
-from boxmunge.identity.offbox_seal import Sealer, SealRefused, untrusted_notice
+from boxmunge.identity.journal_copies import JournalCopyError
+from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefix, untrusted_notice
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
 from boxmunge.identity.restore_source import (
-    SourceRefused, View, apply, checked_plain, listing, newest_journal, pick_snapshot, survey)
+    SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot,
+    survey)
 from boxmunge.identity.root_dir import RootDirError
 
 USAGE = ("sudo boxmunge-server identity restore <realm> (<snapshot> | --pre-upgrade) "
@@ -202,28 +207,60 @@ class Restore:
             return self.idp.call("restore.finalise", {**call, "accept_journal_gap": True})
 
     def _place(self, args: Args, record: dict) -> bool | None:
-        """Place the snapshot (and journals on a rebuilt box); see _finalise for the result."""
+        """Place the snapshot, and the newest journal copies where the box has none (a rebuilt
+        box) or where the box's journal is older and the copy extends it (a rolled-back box);
+        see _finalise for the result."""
         realm_id = record["realm_id"]
         placed: bool | None = None
         plain = checked_plain(self.store, self.store.snapshots(args.realm), record)
-        journals: list[tuple[str, int]] = []
+        journals: list[tuple[str, int, bool]] = []
         try:
+            pairs = ((args.realm, f"{realm_id}.jsonl"), (INSTANCE, "instance.jsonl"))
             if not self.runtime.has_journal(f"{realm_id}.jsonl"):
-                for owner, name in ((args.realm, f"{realm_id}.jsonl"), (INSTANCE, "instance.jsonl")):
+                for owner, name in pairs:
                     copy = newest_journal(self.store, owner)
                     if copy is None or self.runtime.has_journal(name):
                         continue
-                    journals.append((name, checked_plain(self.store, *copy)))
+                    journals.append((name, checked_plain(self.store, *copy), False))
                 self.out(f"This box has no journal for realm {args.realm}: placing the newest copies "
-                         f"({', '.join(n for n, _ in journals) or 'none found'}).")
-                placed = any(n == f"{realm_id}.jsonl" for n, _ in journals)
+                         f"({', '.join(n for n, _, _ in journals) or 'none found'}).")
+                placed = any(n == f"{realm_id}.jsonl" for n, _, _ in journals)
+            else:
+                for owner, name in pairs:
+                    newer = self._newer_journal(owner, name)
+                    if newer is not None:
+                        journals.append((name, newer, True))
             self._swap(args, realm_id, plain, journals)
         finally:
-            for fd in [plain] + [fd for _, fd in journals]:
+            for fd in [plain] + [fd for _, fd, _ in journals]:
                 os.close(fd)
         return placed
 
-    def _swap(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int]]) -> None:
+    def _newer_journal(self, owner: str, name: str) -> int | None:
+        """The decrypted newest copy of a journal the box still has, when it is newer than the
+        box's journal and extends it (holds the box's last line); else None and the box's
+        journal stays (finalise's gap prompt then decides)."""
+        copy = newest_journal(self.store, owner)
+        if copy is None or not self.runtime.has_journal(name):
+            return None
+        try:
+            here = self.runtime.journal_head(name)
+        except JournalCopyError as exc:
+            self.out(f"journal/{name} on this box can't be read as a journal ({exc}); it is left alone.")
+            return None
+        if copy[1]["last_seq"] <= here[0]:
+            return None
+        fd = checked_plain(self.store, *copy)
+        if extends(fd, here) is None:
+            os.close(fd)
+            self.out(f"journal/{name} on this box (to entry {here[0]}) is older than the newest copy (to entry "
+                     f"{copy[1]['last_seq']}), but the copy doesn't extend it, so it is left alone.")
+            return None
+        self.out(f"journal/{name} on this box ends at entry {here[0]}: placing the newer copy (to entry "
+                 f"{copy[1]['last_seq']}), which extends it.")
+        return fd
+
+    def _swap(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]]) -> None:
         """Stop, place, start. When placing fails, the containers start again only if the
         realm's old store is intact; otherwise they stay stopped and the owner is told."""
         intact = True
@@ -235,8 +272,8 @@ class Restore:
                 intact = exc.intact
                 raise
             intact = False
-            for name, fd in journals:
-                self.runtime.place_journal(name, fd)
+            for name, fd, replace in journals:
+                self.runtime.place_journal(name, fd, replace=replace)
         except BaseException as exc:
             if intact:
                 self.runtime.start()
@@ -248,33 +285,50 @@ class Restore:
                 from exc
         self.runtime.start()
 
+    def _accept_keys(self, args: Args, view: View) -> None:
+        """Records signed by keys this box doesn't trust: each key's fingerprint is shown and
+        the owner types its first 8 characters (never with --yes)."""
+        signers = view.untrusted()
+        self.out(untrusted_notice(signers))
+        stays = "Nothing was restored."
+        for fingerprint, _box in sorted(signers):
+            if args.yes:
+                raise Refused(f"Off-box records are signed by key {fingerprint}, which this box doesn't trust. "
+                              f"Accepting it needs the owner at the terminal, so --yes stops here. {stays}",
+                              f"Run the restore again without --yes: {USAGE}")
+            typed = self.ask(f"Type the first 8 characters of {fingerprint} after SHA256: to use records signed "
+                             f"by it: ")
+            if typed is None or typed.strip() != fingerprint_prefix(fingerprint):
+                raise Refused(f"Key {fingerprint} wasn't accepted. {stays}",
+                              "Compare the fingerprint with your recovery notes, then run the restore again, or "
+                              "put back the previous box's signing key and record first.")
+
     def run(self, args: Args) -> int:
-        with self.store.lock(LOCK_WAIT, "identity restore"):
-            return self._run(args)
-
-    def _sources(self, args: Args) -> View:
-        """The checked off-box records, accepted by the owner when signed by an unknown key."""
-        view = survey(self.store, self.offbox, self.sealer, args.realm)
-        if view.untrusted():
-            self.out(untrusted_notice(view.untrusted()))
-            self._accept(args, "Off-box records signed by a key this box doesn't trust.",
-                         "to use records signed by that key", "Nothing was restored.")
-        for rel in apply(self.store, self.offbox, view, args.realm):
-            self.out(f"Fetched {rel} from the off-box copy.")
-        return view
-
-    def _run(self, args: Args) -> int:
+        """Read and check everything, ask every question, then hold the store lock only for
+        the work (the shipping tick skips meanwhile and records that it did)."""
         entry = self._check_realm(args.realm)
-        view = self._sources(args)
+        view = survey(self.store, self.offbox, self.sealer, args.realm)
+        for warning in view.warnings:
+            self.out(f"WARNING: {warning}")
+        if view.untrusted():
+            self._accept_keys(args, view)
+        records = candidates(self.store, view, args.realm)
         if args.snapshot is None and not args.pre_upgrade:
             self.out(f"Snapshots of realm {args.realm} (newest first):")
-            for text in listing(self.store, args.realm) or ["  none"]:
+            for text in listing(records) or ["  none"]:
                 self.out(text)
             raise Refused("Name the snapshot to restore, or --pre-upgrade.", USAGE)
-        record = pick_snapshot(self.store, args.realm, args.snapshot)
+        record = pick_snapshot(records, args.realm, args.snapshot)
         members = members_of(self.paths, args.realm, entry)
         head, behind = self._head(args, view)
         self._confirm(args, record, members)
+        with self.store.lock(LOCK_WAIT, "identity restore"):
+            for rel in apply(self.store, self.offbox, view, args.realm):
+                self.out(f"Fetched {rel} from the off-box copy.")
+            return self._restore(args, view, record, members, head, behind)
+
+    def _restore(self, args: Args, view: View, record: dict, members, head: dict | None,
+                 behind: dict | None) -> int:
         with realm_lock(self.paths, args.realm, "identity restore"):
             journal_placed = self._place(args, record)
             status = wait_for_realm(self.idp, args.realm)

@@ -177,7 +177,15 @@ class FakeRuntime:
         body = _read(plain_fd)
         self.placed = next(f for f, b in self.fake.bodies.items() if b == body)
 
-    def place_journal(self, name: str, plain_fd: int) -> None:
+    def journal_head(self, name: str) -> tuple[int, str]:
+        if name == "instance.jsonl":
+            lines = self.fake._instance_lines()
+        else:
+            lines = next(r.journal for r in self.fake.realms.values() if f"{r.realm_id}.jsonl" == name)
+        return (lines[-1]["seq"], lines[-1]["hash"]) if lines else (0, ZERO)
+
+    def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None:
+        assert replace == (name in self.journals), f"{name}: replace={replace}"
         self.calls.append(f"place_journal {name}")
         self.placed_journals[name] = [json.loads(x) for x in _read(plain_fd).splitlines()]
         self.journals.add(name)

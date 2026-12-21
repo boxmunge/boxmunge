@@ -39,8 +39,9 @@ class Runtime(Protocol):
     def stop(self) -> None: ...
     def start(self) -> None: ...
     def has_journal(self, name: str) -> bool: ...
+    def journal_head(self, name: str) -> tuple[int, str]: ...
     def place_snapshot(self, realm_id: str, plain_fd: int) -> None: ...
-    def place_journal(self, name: str, plain_fd: int) -> None: ...
+    def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None: ...
 
 
 def _copy(src: int, dst: int) -> int:
@@ -105,10 +106,18 @@ class HostRuntime:
             raise PlaceError(f"the old store's -wal or -shm file in {stores.path} could not be removed: {exc}",
                              intact=False) from exc
 
-    def place_journal(self, name: str, plain_fd: int) -> None:
-        """A journal copy at journal/<name>, only where none is (a rebuilt box, §9.2.3)."""
+    def journal_head(self, name: str) -> tuple[int, str]:
+        """(last seq, last hash) of the journal at journal/<name>; JournalCopyError if it isn't one."""
+        from boxmunge.identity.backup import JOURNAL_LIMIT
+        from boxmunge.identity.journal_copies import parse
+        parsed = parse(self._journals().read(name, JOURNAL_LIMIT), f"journal/{name}")
+        return parsed.last_seq, parsed.last_hash
+
+    def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None:
+        """A journal copy at journal/<name>: where none is (a rebuilt box, §9.2.3), or with
+        `replace` over a rolled-back journal the copy extends (the restore checked that)."""
         journals = self._journals()
-        with journals.new_file(name, replace=False, mode=0o600, owner=journals.owner()) as fd:
+        with journals.new_file(name, replace=replace, mode=0o600, owner=journals.owner()) as fd:
             _copy(plain_fd, fd)
 
 

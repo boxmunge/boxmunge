@@ -57,27 +57,40 @@ def adopt(store: Store, offbox, sealer, realm: str, ask: Callable[[str], str],
     """`identity offbox-adopt <realm>`: check the realm's (and the instance journal's)
     off-box records, show them against this box's, and adopt them once the owner
     types the realm name. Raises AdoptRefused, SealRefused, OffboxError, BackupsBusy."""
-    from boxmunge.identity.offbox_seal import untrusted_notice
+    from boxmunge.identity.offbox_seal import fingerprint_prefix, untrusted_notice
     from boxmunge.identity.restore_source import survey
     if not offbox.configured:
         raise AdoptRefused("No off-box destination is configured (backup_remote), so there is nothing to adopt.",
                            "Set backup_remote in boxmunge.yml first.")
+    view = survey(store, offbox, sealer, realm, snapshots=False)          # read-only: no lock while asking
+    if view.head is None and not view.journals:
+        raise AdoptRefused(f"The off-box store holds no journal head or journal copy for realm {realm}.",
+                           "Nothing to adopt; the next shipping tick writes them.")
+    out(f"Off-box identity records of realm {realm}, checked against their signatures:")
+    for text in _describe(store.read_json(STATE, empty_state()), view, realm):
+        out(text)
+    if view.untrusted():
+        out(untrusted_notice(view.untrusted()))
+        for fingerprint, _box in sorted(view.untrusted()):
+            typed = ask(f"Type the first 8 characters of {fingerprint} after SHA256: to accept that key: ")
+            if typed.strip() != fingerprint_prefix(fingerprint):
+                raise AdoptRefused(f"Key {fingerprint} wasn't accepted. Nothing was adopted.",
+                                   "Compare the fingerprint with your recovery notes, then run offbox-adopt again.")
+    out("Adopting them makes this box overwrite them from now on, as its own.")
+    typed = ask(f"Type the realm name ({realm}) to adopt these off-box records: ")
+    if typed.strip() != realm:
+        raise AdoptRefused(f"The typed name {typed.strip()!r} is not {realm}. Nothing was adopted.",
+                           f"Run offbox-adopt again and type {realm} exactly.")
     with store.lock(LOCK_WAIT, "identity offbox-adopt"):
-        view = survey(store, offbox, sealer, realm, snapshots=False)
-        if view.head is None and not view.journals:
-            raise AdoptRefused(f"The off-box store holds no journal head or journal copy for realm {realm}.",
-                               "Nothing to adopt; the next shipping tick writes them.")
-        out(f"Off-box identity records of realm {realm}, checked against their signatures:")
-        for text in _describe(store.read_json(STATE, empty_state()), view, realm):
-            out(text)
-        if view.untrusted():
-            out(untrusted_notice(view.untrusted()))
-        out("Adopting them makes this box overwrite them from now on, as its own.")
-        typed = ask(f"Type the realm name ({realm}) to adopt these off-box records: ")
-        if typed.strip() != realm:
-            raise AdoptRefused(f"The typed name {typed.strip()!r} is not {realm}. Nothing was adopted.",
-                               f"Run offbox-adopt again and type {realm} exactly.")
-        return baseline(store, view, realm)
+        again = survey(store, offbox, sealer, realm, snapshots=False)
+        if _shown(again) != _shown(view):
+            raise AdoptRefused(f"The off-box records of realm {realm} changed while you were confirming. "
+                               f"Nothing was adopted.", "Run offbox-adopt again and check what it shows.")
+        return baseline(store, again, realm)
+
+
+def _shown(view: View) -> tuple:
+    return (view.head and view.head.record, sorted((o, j.record, j.payload) for o, j in view.journals.items()))
 
 
 class AdoptRefused(Exception):

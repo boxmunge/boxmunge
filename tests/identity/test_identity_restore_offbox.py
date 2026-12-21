@@ -27,21 +27,44 @@ def ibox(tmp_path, monkeypatch):
     return box
 
 
-def _rolled_back(ibox):
-    """Snapshot at head N, two more users shipped (N+2), then the box rolled back to N."""
+def _rolled_back(ibox, *, offbox_journal: bool):
+    """Snapshot at head N, two more users shipped (N+2), then the box rolled back to N: its
+    journal, head and own journal copy. `offbox_journal=False` also loses the off-box copy."""
     snap = _snapshot(ibox)
     old_head = ibox.store.head("shop")
+    where = ibox.store.journals("shop")
+    [older] = [r for r in ibox.store.journal_records("shop") if r["role"] == "latest"]
+    saved = {n: (where.path / n).read_bytes() for n in (older["file"] + ".age", older["file"] + ".json")}
     for _ in range(2):
         ibox.fake.add_user("shop")
     ibox.later(minutes=5)
     tick(ibox.backups())
     ibox.store.set_head(old_head)
+    for r in ibox.store.journal_records("shop"):
+        ibox.store.remove(where, r["file"])
+    for name, body in saved.items():
+        where.write(name, body)
     ibox.fake.realms["shop"].journal = ibox.fake.realms["shop"].journal[:old_head["seq"]]
+    if not offbox_journal:
+        for rel in [k for k in ibox.offbox.files if k.startswith("shop/journal/")]:
+            del ibox.offbox.files[rel]
     return snap, old_head
 
 
-def test_a_rolled_back_box_is_checked_against_the_newer_off_box_head_and_yes_refuses(ibox):
-    snap, old_head = _rolled_back(ibox)
+def test_a_rolled_back_box_places_the_newer_off_box_journal_that_extends_its_own(ibox):
+    snap, old_head = _rolled_back(ibox, offbox_journal=True)
+    realm_id = ibox.fake.realms["shop"].realm_id
+    off = ibox.sealer.unseal(ibox.offbox.files["shop/head.json"], "shop/head.json").record
+    run = Run(ibox)
+    assert run("shop", snap, "--yes") == 0
+    assert f"place_journal {realm_id}.jsonl" in run.runtime.calls and "which extends it" in run.text()
+    [args] = _finalise_args(ibox)
+    assert args["expected_journal_head"] == {"seq": off["seq"], "hash": off["hash"]}
+    assert "accept_journal_gap" not in args and ibox.fake.realms["shop"].state == "ready"
+
+
+def test_a_rolled_back_box_without_an_extending_copy_is_checked_against_the_off_box_head(ibox):
+    snap, old_head = _rolled_back(ibox, offbox_journal=False)
     off = ibox.sealer.unseal(ibox.offbox.files["shop/head.json"], "shop/head.json").record
     run = Run(ibox)
     with pytest.raises(Refused, match="--yes stops here"):
@@ -52,7 +75,7 @@ def test_a_rolled_back_box_is_checked_against_the_newer_off_box_head_and_yes_ref
 
 
 def test_a_rolled_back_box_finalises_once_the_owner_types_the_realm(ibox):
-    snap, old_head = _rolled_back(ibox)
+    snap, old_head = _rolled_back(ibox, offbox_journal=False)
     run = Run(ibox, answers=["shop", "shop"])
     assert run("shop", snap) == 0
     retry = _finalise_args(ibox)[-1]
@@ -83,17 +106,22 @@ def test_an_unsigned_off_box_head_stops_the_restore(ibox):
     assert _finalise_args(ibox) == []
 
 
-def test_records_signed_by_an_unknown_key_need_the_typed_realm(ibox):
+def test_records_signed_by_an_unknown_key_need_its_fingerprint_typed(ibox):
     from boxmunge import backup_signing_key as bk
+    from tests.snapshot_signing_helpers import key_of
     snap = _snapshot(ibox)
+    old = key_of(ibox.paths.backup_signing_key).fingerprint
     bk.rotate(ibox.paths, distrust_old=True)
     run = Run(ibox)
     with pytest.raises(Refused, match="--yes stops here"):
         run("shop", snap, "--yes")
     assert "which this box doesn't trust" in run.text() and _finalise_args(ibox) == []
-    run = Run(ibox, answers=["shop", "shop"])
+    assert old in run.text()
+    with pytest.raises(Refused, match="wasn't accepted"):
+        Run(ibox, answers=["shop"])("shop", snap)                          # the realm name isn't enough
+    run = Run(ibox, answers=[old.removeprefix("SHA256:")[:8], "shop"])
     assert run("shop", snap) == 0
-    assert run.asked[0].startswith("Type the realm name (shop) to use records signed by that key")
+    assert run.asked[0].startswith(f"Type the first 8 characters of {old}")
 
 
 def test_a_rebuilt_box_places_the_newer_off_box_journal(ibox):
@@ -189,3 +217,16 @@ def test_project_restore_compares_the_realm_not_just_the_host(ibox):
     assert auth_host_list.read(ibox.paths) == {"auth.example.com": "shop"}
     [line] = realm_lines(ibox.paths, "blog")
     assert "its users are current" not in line and "identity restore zine" in line
+
+
+def test_the_restore_asks_its_questions_before_it_takes_the_store_lock(ibox):
+    snap = _snapshot(ibox)
+    run = Run(ibox, answers=["shop"])
+    asked = run._ask
+
+    def ask(prompt):
+        with ibox.store.lock(0, "a tick"):                                  # a tick could run meanwhile
+            pass
+        return asked(prompt)
+    run.restore.ask = ask
+    assert run("shop", snap) == 0

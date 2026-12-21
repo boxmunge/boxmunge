@@ -7,9 +7,10 @@ head and the latest journal copies (the realm's and the instance's), and
 the newer of the box's and the off-box one is used: a box rolled back to an
 older image has older local copies. Every off-box record is signed
 (offbox_seal) and checked before anything is used: `survey` reads and
-checks them, the restore asks the owner about records signed by a key this
-box doesn't trust, and only then `apply` downloads the payloads (each
-checked against the signed hash). Nothing on the box is overwritten: missing
+checks them without the store lock (a bad snapshot record is skipped with a
+warning; a bad head or journal copy refuses), the restore asks the owner its
+questions, and only then, under the lock, `apply` downloads the payloads
+(each checked against the signed hash). Nothing on the box is overwritten: missing
 snapshots, head and journals land in the store, and a journal copy newer
 than the box's own lands beside it in `<owner>/fetched/`.
 """
@@ -23,7 +24,7 @@ from boxmunge.identity.backup_store import INSTANCE, Store, check_record
 from boxmunge.identity.offbox import Offbox
 from boxmunge.identity.offbox_seal import ENVELOPE_LIMIT, Opened, Sealer, SealRefused
 from boxmunge.identity.offbox_ship import LATEST, digest_fd, download_bytes, download_digest
-from boxmunge.identity.root_dir import RootDir
+from boxmunge.identity.root_dir import RootDir, RootDirError
 
 
 class SourceRefused(Exception):
@@ -36,6 +37,7 @@ class View:
     snapshots: list[Opened] = field(default_factory=list)   # only those the box lacks
     head: Opened | None = None
     journals: dict[str, Opened] = field(default_factory=dict)   # owner -> latest.jsonl's record
+    warnings: list[str] = field(default_factory=list)          # snapshot records skipped
 
     def untrusted(self) -> set[tuple[str, str]]:
         every = self.snapshots + list(self.journals.values()) + ([self.head] if self.head else [])
@@ -61,7 +63,12 @@ def survey(store: Store, offbox: Offbox, sealer: Sealer, realm: str, *, snapshot
     if snapshots and not store.snapshot_records(realm):
         for name in offbox.names(f"{realm}/snapshots"):
             if name.endswith(".json") and not name.startswith("."):
-                view.snapshots.append(_open(offbox, sealer, f"{realm}/snapshots/{name}", "snapshot", realm))
+                # One bad snapshot record is skipped, so a planted one can't block a rebuild's
+                # restore from the good ones; a bad head or journal copy still stops it.
+                try:
+                    view.snapshots.append(_open(offbox, sealer, f"{realm}/snapshots/{name}", "snapshot", realm))
+                except (SealRefused, RootDirError) as exc:
+                    view.warnings.append(f"Skipped the off-box snapshot record {name}: {exc}")
     if "head.json" in offbox.names(realm):
         view.head = _open(offbox, sealer, f"{realm}/head.json", "head", realm)
     for owner in (realm, INSTANCE):
@@ -112,10 +119,16 @@ def apply(store: Store, offbox: Offbox, view: View, realm: str) -> list[str]:
     return fetched
 
 
-def pick_snapshot(store: Store, realm: str, name: str | None) -> dict:
+def candidates(store: Store, view: View, realm: str) -> list[dict]:
+    """The realm's snapshot records on the box and those off-box the box lacks, oldest first."""
+    have = {r["file"] for r in store.snapshot_records(realm)}
+    return sorted(store.snapshot_records(realm) + [o.record for o in view.snapshots if o.record["file"] not in have],
+                  key=lambda r: (r["taken_at"], r["file"]))
+
+
+def pick_snapshot(records: list[dict], realm: str, name: str | None) -> dict:
     """The snapshot record: `name` (the file as `identity restore <realm>` lists it), or
     the newest pre-upgrade snapshot when `name` is None."""
-    records = store.snapshot_records(realm)
     if name is None:
         pre = [r for r in records if r["kind"] == "pre-upgrade"]
         if not pre:
@@ -129,9 +142,9 @@ def pick_snapshot(store: Store, realm: str, name: str | None) -> dict:
                         f"identity restore {realm}")
 
 
-def listing(store: Store, realm: str) -> list[str]:
+def listing(records: list[dict]) -> list[str]:
     return [f"  {r['file']}  ({r['kind']}, taken {r['taken_at']}, journal entry {r['journal_head']['seq']})"
-            for r in reversed(store.snapshot_records(realm))]
+            for r in reversed(records)]
 
 
 def checked_plain(store: Store, where: RootDir, record: dict) -> int:
@@ -153,6 +166,28 @@ def checked_plain(store: Store, where: RootDir, record: dict) -> int:
 def latest_journal(store: Store, owner: str) -> dict | None:
     latest = [r for r in store.journal_records(owner) if r["role"] == "latest"]
     return latest[-1] if latest else None
+
+
+def extends(plain_fd: int, head: tuple[int, str]) -> int | None:
+    """The copy's last seq when the decrypted journal copy holds `head` (seq, hash) and goes
+    past it; else None. Read from the start, left at offset 0."""
+    from boxmunge.identity.backup import JOURNAL_LIMIT
+    from boxmunge.identity.journal_copies import JournalCopyError, parse
+    chunks, size = [], 0
+    while chunk := os.read(plain_fd, 1 << 20):
+        chunks.append(chunk)
+        size += len(chunk)
+        if size > JOURNAL_LIMIT:
+            return None
+    os.lseek(plain_fd, 0, os.SEEK_SET)
+    try:
+        parsed = parse(b"".join(chunks), "journal copy")
+    except JournalCopyError:
+        return None
+    seq, digest = head
+    if parsed.last_seq > seq and (seq == 0 or parsed.hashes.get(seq) == digest):
+        return parsed.last_seq
+    return None
 
 
 def newest_journal(store: Store, owner: str) -> tuple[RootDir, dict] | None:
