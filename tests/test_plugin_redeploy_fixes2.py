@@ -448,7 +448,7 @@ def test_purge_retry_after_volume_deleted(monkeypatch):
     from boxmunge import plugin_removal as removal, plugin_storage as storage
     volume = [storage.name('dashboard')]
     monkeypatch.setattr(storage, '_docker', lambda *a: '\n'.join(volume))
-    def purge(*args):
+    def purge(*args, **kwargs):
         volume.clear()
         raise OSError('interrupted after deleting volume')
     monkeypatch.setattr(storage, 'purge', purge)
