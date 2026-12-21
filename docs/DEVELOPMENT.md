@@ -341,6 +341,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `supply_chain/inflight.py` | `read_inflight` | `supply-chain/inflight/<target>.json`, the previous approvals of a container update in progress (left by one that was interrupted) | `state/` |
 | `cve/quarantine.py` | `read_quarantine_state` | `deploy/<p>.quarantined.json` | `state/` |
 | `cve/scan_state.py` | `scan_problem` | `scans/<p>.json` | `state/` |
+| `cve/scan_state.py` | `never_scanned` | `scans/<p>.json` | `state/` |
 | `cve/scan_cache.py` | `get` | `scans/cache/<image ID>.json`, the deploy guard's Trivy results by image | `state/` |
 | `bind_sources.py` | `_load_record` | a project's bind-source record | `state/` |
 | `run_as.py` | `read_users` | a project's users record | `state/` |

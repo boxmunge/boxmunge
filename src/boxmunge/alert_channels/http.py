@@ -240,11 +240,14 @@ def post(url: str, body: bytes, headers: Mapping[str, str], *, allow_private: bo
     host = parts.hostname
     assert host, "url_problem accepted a URL without a host"
     port = parts.port or (443 if https else 80)
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
     limit = _deadline.get()
-    if limit is not None:
-        deadline = min(deadline, limit)
-    late = f"{label}: no whole answer within {timeout:g} s"
+    allowed = timeout
+    if limit is not None and limit < deadline:
+        # The caller's shorter limit is the real one: say that, not the call timeout.
+        deadline, allowed = limit, round(max(0.0, limit - started), 1)
+    late = f"{label}: no whole answer within {allowed:g} s"
     addresses = _resolve_by(host, port, deadline, label)
     if not addresses:
         raise DeliveryError(f"{label}: the host resolves to no address")

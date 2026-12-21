@@ -51,14 +51,15 @@ window.BM = window.BM || {};
       "UserID" is "User ID". A split that would leave a one-letter word is no split ("iPhone", "IPv6", "OAuth" stay).
       Names already in words keep their words ("Server Name"); header style stays as it is ("X-Forwarded-For"). */
   const upFirst = t => t.charAt(0).toUpperCase() + t.slice(1);
+  const idWord = t => t.replace(/\bid\b/gi, "ID");
   function humanise(name) {
     const s = String(name || "").trim();
-    if (/\s/.test(s)) return upFirst(s);
+    if (/\s/.test(s)) return idWord(upFirst(s));
     if (s.includes("-") && /[A-Z]/.test(s)) return s;
-    if (/[_-]/.test(s)) return upFirst(s.replace(/[_-]+/g, " ").trim());
+    if (/[_-]/.test(s)) return idWord(upFirst(s.replace(/[_-]+/g, " ").trim()));
     const words = s.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(" ");
     if (words.length > 1 && words.some(w => w.length === 1)) return s;
-    return upFirst(words.map((w, i) => i && /^[A-Z][a-z]/.test(w) ? w.toLowerCase() : w).join(" "));
+    return idWord(upFirst(words.map((w, i) => i && /^[A-Z][a-z]/.test(w) ? w.toLowerCase() : w).join(" ")));
   }
 
   /* ---------- event bus ---------- */

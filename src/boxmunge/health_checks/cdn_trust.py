@@ -28,7 +28,8 @@ APPLY = "sudo boxmunge-server _caddy-trust-apply"
 
 def check_cdn_trust(paths: BoxPaths) -> HealthCheck:
     try:
-        trust = cdn_trust.cdn_trust(load_config(paths, reads=("cdn",)))
+        config = load_config(paths, reads=("cdn", "http3"))
+        trust, http3 = cdn_trust.cdn_trust(config), cdn_trust.http3_enabled(config)
         proxied = cdn_trust.proxied_hosts(paths)
     except (ConfigError, cdn_trust.CdnTrustError, ManifestError, ProjectRegistryError,
             StateError) as e:
@@ -47,7 +48,7 @@ def check_cdn_trust(paths: BoxPaths) -> HealthCheck:
         held = cdn_trust.caddyfile_trust(paths.caddyfile.read_text(encoding="utf-8"))
     except (OSError, cdn_trust.CdnTrustError) as e:
         return HealthCheck(NAME, "warn", f"cannot read the Caddyfile's trusted proxies: {e}")
-    if held != cdn_trust.trust_region(trust):
+    if held != cdn_trust.trust_region(trust, http3):
         return HealthCheck(NAME, "warn", f"boxmunge.yml's 'cdn' block is not in the Caddyfile "
                                          f"yet; run: {APPLY}")
     if cdn_trust.ALLOWLIST.parent.is_dir() and not cdn_trust.ALLOWLIST.exists():

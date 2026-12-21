@@ -112,6 +112,11 @@ def record_deploy_state(
         "digests": digests_doc(digests),
         "meta": meta,
     }
+    # Set once, on the first deploy only, and never moved. A project deployed before
+    # this was kept stays without it: its age is unknown, so it is never "young".
+    first = current.get("first_deployed_at") or (now_iso if "current_ref" not in current else None)
+    if first is not None:
+        new_state["first_deployed_at"] = first
     # This deploy paired (or chose not to pair) its rollback target with a
     # snapshot; one data chown took for it is spent either way.
     new_state.pop(PENDING_SNAPSHOT, None)

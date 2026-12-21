@@ -135,17 +135,21 @@ def _memory_limit() -> str:
 _OOM_ERROR_MARKS = ('exit code: 137', 'signal: killed')
 
 
-def _oom_killed(worker: str, error: str = '') -> bool:
+def _oom_killed(worker: str, error: str = '') -> str | None:
     """Whether the build was killed for hitting the worker's memory cap:
-    docker's OOMKilled for the worker (preferred), its exit 137, or, for a
-    build step killed inside a worker that kept running, the build's own
-    error text. An inspect that fails says no: it must not hide the error."""
-    if any(mark in error.lower() for mark in _OOM_ERROR_MARKS):
-        return True
+    "certain" when docker set OOMKilled on the worker; "likely" when only
+    its exit 137 or, for a build step killed inside a worker that kept
+    running, the build's own error text says so (a plain SIGKILL or a
+    timeout kill reads the same); None otherwise. An inspect that fails
+    says nothing: it must not hide the error."""
     done = run(['docker', 'container', 'inspect', '--format', '{{.State.OOMKilled}} {{.State.ExitCode}}',
                 worker], capture=True, check=False)
     fields = (done.stdout or '').split()
-    return len(fields) == 2 and (fields[0] == 'true' or fields[1] == '137')
+    if len(fields) == 2 and fields[0] == 'true':
+        return 'certain'
+    if (len(fields) == 2 and fields[1] == '137') or any(mark in error.lower() for mark in _OOM_ERROR_MARKS):
+        return 'likely'
+    return None
 
 
 def _spec(remapped: bool, ids: BuildIds) -> str:
@@ -386,9 +390,10 @@ def session(project: str, *, builder: str | None = None) -> Iterator[str]:
     try:
         yield name
     except Exception as e:
-        if _oom_killed(name, str(e)):
+        oom = _oom_killed(name, str(e))
+        if oom:
             raise DockerError(
-                f"The build used more than its {_memory_limit()[:-1]} MB memory cap (half this box's "
+                f"The build {'most likely ' if oom == 'likely' else ''}used more than its {_memory_limit()[:-1]} MB memory cap (half this box's "
                 f"RAM, swap included); build off-box or on a larger box. The build said:\n{e}") from e
         raise
     finally:

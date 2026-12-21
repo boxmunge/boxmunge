@@ -667,6 +667,21 @@ def test_a_failed_build_that_hit_the_memory_cap_says_so(monkeypatch, state, name
     assert 'exit code 137' in text
 
 
+@pytest.mark.parametrize('state, certain', [('true 137', True), ('false 137', False)])
+def test_only_oomkilled_makes_the_cap_certain(monkeypatch, state, certain):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+
+    def run(cmd, **kw):
+        if cmd[1:3] == ['container', 'inspect'] and '--format' in cmd:
+            return done(state)
+        return fake(cmd, **kw)
+    _use(monkeypatch, run)
+    with pytest.raises(DockerError) as caught:
+        with builders.session('shop'):
+            raise DockerError('exit code: 137')
+    assert str(caught.value).startswith('The build used more' if certain else 'The build most likely used more')
+
+
 @pytest.mark.parametrize('error', ['process "/bin/sh -c make" did not complete successfully: exit code: 137',
                                    'step failed: signal: killed'])
 def test_a_build_step_killed_in_a_running_worker_names_the_cap(monkeypatch, error):

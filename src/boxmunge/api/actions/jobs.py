@@ -37,7 +37,7 @@ def wire_job(record):
 
 JOBS_LIMIT_DEFAULT = 50
 JOB_ID_PARAM: dict[str, Any] = {"type": "string", "pattern": JOB_ID_PATTERN,
-                                "description": "Job id (a ULID)."}
+                                "description": "Job ID (a ULID)."}
 
 
 def _jobs_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:

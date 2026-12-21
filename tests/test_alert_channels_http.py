@@ -144,9 +144,10 @@ def test_one_deadline_covers_the_headers(net, monkeypatch):
 def test_within_tightens_the_deadline(net, monkeypatch):
     _drip(net, monkeypatch)
     started = time.monotonic()
-    with http.within(0.2), pytest.raises(DeliveryError):
+    with http.within(0.2), pytest.raises(DeliveryError) as e:
         post(URL, b"{}", {}, allow_private=False)
     assert time.monotonic() - started < 2
+    assert "within 0.2 s" in e.value.reason and "10 s" not in e.value.reason   # the real limit, not the call timeout
 
 
 def test_slow_dns_is_given_up_on(net, monkeypatch):
