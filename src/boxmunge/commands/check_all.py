@@ -93,6 +93,9 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
                              lambda: retry_pending(paths))[0]:
                 worst = max(worst, 1)
                 soak_bad.append("backup adoption failed")
+            from boxmunge.worker_heal import heal
+            # Like the firewall drop record: a failure is logged, and does not fail the tick.
+            _pre_pass(paths, "the dashboard worker heal", lambda: heal(paths))
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
