@@ -382,10 +382,17 @@ def test_under_the_shim_the_incomplete_steps_are_handed_to_it(tmp_path: Path) ->
     assert "Caddy was not recreated from the new caddy/compose.yml" in out.read_text()
 
 
+def test_a_failed_ingress_restore_with_no_previous_definition_says_so(tmp_path: Path) -> None:
+    proc = _policy(tmp_path, from_shim=1, script_rc=0, restore_rc=1)
+    assert "no previous one existed to keep" in proc.stderr
+    assert "previous definition is kept" not in proc.stderr
+
+
 def test_the_shim_ends_an_incomplete_install_with_a_warning_not_plain_success() -> None:
     shim = (REPO / "scripts" / "boxmunge-upgrade").read_text()
     end = shim[shim.index('if [[ -n "$SYSTEM_INCOMPLETE" ]]'):]
     assert end.index("did not complete") < end.index("complete, probation started") < end.index("exit 0")
+    assert "send_notification" in end[:end.index("else")]   # alerted, not only logged
 
 
 def test_a_site_file_naming_a_reserved_host_leaves_caddy_running_unrecreated(tmp_path: Path) -> None:

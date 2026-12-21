@@ -202,5 +202,5 @@ def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
         except (OSError, subprocess.SubprocessError) as e:
             raise CrowdsecPolicyError(
                 f"CrowdSec's files were written ({', '.join(changed)}) but are not live: "
-                f"reloading CrowdSec (systemctl try-reload-or-restart) failed ({e}). Run 'sudo systemctl restart crowdsec'; if it will not start, see 'journalctl -u crowdsec'.") from e
+                f"reloading CrowdSec (systemctl try-reload-or-restart) failed ({e}). Restarting CrowdSec (systemctl restart crowdsec) needs root; if it will not start, see 'journalctl -u crowdsec'.") from e
     return changed

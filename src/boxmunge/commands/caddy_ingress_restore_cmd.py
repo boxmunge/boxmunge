@@ -16,9 +16,12 @@ COMMAND = "_caddy-ingress-restore"
 def cmd_caddy_ingress_restore(args: list[str]) -> None:
     from boxmunge.commands.argv import parse_args
     parse_args(COMMAND, args)
+    import yaml
+
     from boxmunge.plugin_host import restore_ingress_networks
+    from boxmunge.state import StateError
     try:
         restore_ingress_networks(BoxPaths())
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, StateError, yaml.YAMLError) as e:
         print(f"ERROR: the UI's networks were not put back in caddy/compose.yml: {e}", file=sys.stderr)
         sys.exit(1)

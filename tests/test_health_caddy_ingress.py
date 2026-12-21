@@ -35,3 +35,18 @@ def test_error_when_caddy_cannot_be_inspected(paths, monkeypatch):
         raise ipv6_edge._Unknown("no container")
     monkeypatch.setattr(ipv6_edge, "caddy_networks", boom)
     assert row.check_caddy_ingress(paths).status == "error"
+
+
+def test_the_restore_command_reports_state_and_yaml_errors_as_one_line(monkeypatch, capsys):
+    import pytest
+    import yaml
+    from boxmunge.commands.caddy_ingress_restore_cmd import cmd_caddy_ingress_restore
+    from boxmunge.state import StateError
+    for exc in (StateError("bad state"), yaml.YAMLError("bad yaml")):
+        def boom(paths, exc=exc):
+            raise exc
+        monkeypatch.setattr(plugin_host, "restore_ingress_networks", boom)
+        with pytest.raises(SystemExit) as e:
+            cmd_caddy_ingress_restore([])
+        assert e.value.code == 1
+        assert capsys.readouterr().err.startswith("ERROR: the UI's networks were not put back")

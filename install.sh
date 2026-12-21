@@ -354,10 +354,16 @@ refresh_caddy() {
     # them back, or the recreated Caddy cannot reach the gate and the
     # dashboard answers 502. Even with no Caddy running yet, the file is right.
     if ! "${venv}/bin/boxmunge-server" _caddy-ingress-restore; then
-        [[ ! -f "${CADDY_PREVIOUS}" ]] || cp -p "${CADDY_PREVIOUS}" "${BOXMUNGE_ROOT}/caddy/compose.yml"
-        note_incomplete "Caddy was not recreated: the dashboard's networks could not be put back in" \
-            "caddy/compose.yml (see the ERROR above), so the previous definition is kept." \
-            "Fix the cause and run install.sh again"
+        if [[ -f "${CADDY_PREVIOUS}" ]]; then
+            cp -p "${CADDY_PREVIOUS}" "${BOXMUNGE_ROOT}/caddy/compose.yml"
+            note_incomplete "Caddy was not recreated: the dashboard's networks could not be put back in" \
+                "caddy/compose.yml (see the ERROR above), so the previous definition is kept." \
+                "Fix the cause and run install.sh again"
+        else
+            note_incomplete "Caddy was not recreated: the dashboard's networks could not be put back in" \
+                "caddy/compose.yml (see the ERROR above), which now holds the release's own" \
+                "definition (no previous one existed to keep). Fix the cause and run install.sh again"
+        fi
         return 0
     fi
     docker inspect boxmunge-caddy >/dev/null 2>&1 || return 0
@@ -521,8 +527,8 @@ apply_crowdsec_policy() {
         && "${venv}/bin/boxmunge-server" _crowdsec-apply || rc=$?
     if [[ "${rc}" != 0 ]]; then
         note_incomplete "the crowdsec block of boxmunge.yml and the 401/403 tuning were not" \
-            "applied (see above and follow the advice given there; if CrowdSec failed to reload, run:" \
-            "sudo systemctl restart crowdsec, and see journalctl -u crowdsec)"
+            "applied (see above and follow the advice given there; a CrowdSec that failed to reload needs" \
+            "root to restart it, and journalctl -u crowdsec says why)"
     fi
 }
 # Last, the firewall bouncer: registered and pulling, then its bans dropped on input and forward.

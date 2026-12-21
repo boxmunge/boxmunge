@@ -138,7 +138,7 @@ def test_failed_reload_raises_saying_files_are_written_not_live(box, monkeypatch
     def fail(*a, **k):
         raise cp.subprocess.CalledProcessError(1, "systemctl")
     monkeypatch.setattr(cp.subprocess, "run", fail)
-    with pytest.raises(cp.CrowdsecPolicyError, match="written.*not live.*sudo systemctl restart crowdsec"):
+    with pytest.raises(cp.CrowdsecPolicyError, match="written.*not live.*systemctl restart crowdsec.*needs root"):
         cp.apply(box, crowdsec_dir=box.cs)
     assert box.allowlist.exists() and box.scenario.read_text() == cp.scenario_file_text()
 
@@ -213,7 +213,7 @@ def test_the_box_itself_is_whitelisted_over_ipv6_as_over_ipv4(box) -> None:
     cp.apply(box, crowdsec_dir=box.cs)
     doc = yaml.safe_load(box.self_allowlist.read_text())
     assert doc["name"] == "boxmunge/self-allowlist"
-    assert doc["whitelist"]["ip"] == ["fd62:6d65:6467::1", "203.0.113.10", "2001:db8::10"]
+    assert doc["whitelist"]["ip"] == ["fd62:6d65:6467::1", "2001:db8::10"]
 
 
 def test_a_box_that_cannot_tell_its_addresses_still_whitelists_the_gateway(box, monkeypatch) -> None:

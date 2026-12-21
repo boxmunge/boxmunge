@@ -192,7 +192,11 @@ fi
 if command -v ufw >/dev/null; then
     if [[ "${http3}" == true ]]; then
         ufw allow 443/udp comment "HTTP/3" >/dev/null
-    elif ufw show added | grep -qF "allow 443/udp comment 'HTTP/3'"; then
-        ufw delete allow 443/udp >/dev/null
+    else
+        # Captured first: grep -q exits early and could SIGPIPE ufw under pipefail.
+        added="$(ufw show added)"
+        if grep -qF "allow 443/udp comment 'HTTP/3'" <<<"${added}"; then
+            ufw delete allow 443/udp >/dev/null
+        fi
     fi
 fi

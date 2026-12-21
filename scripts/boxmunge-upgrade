@@ -414,6 +414,9 @@ write_probation(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_PREV_SLOT']
         log "WARN: Upgrade to $version is applied and on probation, but these install steps did not complete:"
         printf '%s' "$SYSTEM_INCOMPLETE" >&2
         log "Fix each as it says; the next upgrade runs install.sh again. Check with: boxmunge doctor"
+        # Under auto-update nobody reads the log: raise it as an alert too.
+        send_notification "boxmunge upgrade applied, install incomplete" \
+            "Updated to $version, but install steps did not complete: ${SYSTEM_INCOMPLETE//$'\n'/ } Check with: boxmunge doctor" 1
     else
         log "Upgrade to $version complete, probation started"
     fi

@@ -298,8 +298,11 @@ with `bootstrap/caddy-edge.sh`.
   changed.
 - **What does not change.** The ULA is not in CrowdSec's allowlist, except the network's
   gateway (`fd62:6d65:6467::1`, which is how a loopback check on `[::1]` reaches Caddy): install
-  whitelists it and the box's own public addresses, as CrowdSec's defaults already do for the
-  box's loopback and private IPv4 addresses, so the box cannot ban itself. The projects' shared `boxmunge-proxy` network is
+  whitelists it and the box's own public IPv6 addresses (not IPv4: behind NAT one may be shared,
+  and IPv4 hairpin traffic arrives from the private gateway, which CrowdSec's defaults already
+  allow), so the box cannot ban itself over IPv6. If `ip6tables` is later turned off, IPv6
+  visitors all appear as that gateway and so cannot be banned apart (or at all); the `ipv6-edge`
+  warning covers this. The projects' shared `boxmunge-proxy` network is
   unchanged: apps get no IPv6.
 
 `health` (`ipv6-edge`) checks the path on a box with a public IPv6 address: that Caddy has an
