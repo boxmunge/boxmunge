@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import shutil
 import subprocess
 from pathlib import Path
@@ -31,12 +32,13 @@ case "$1 $2" in
   "network ls") [ -f "$EDGE_STATE" ] && echo boxmunge-edge; exit 0 ;;
   "network inspect") cat "$EDGE_STATE"; exit 0 ;;
   "network create")
+    if [ "${EDGE_CREATE_RC:-0}" != 0 ]; then echo "$EDGE_CREATE_ERR" >&2; exit "$EDGE_CREATE_RC"; fi
     if [[ " $* " == *" --ipv6 "* ]]; then
       printf 'true|%s %s \n' "$EDGE_V4" "$EDGE_SIX" > "$EDGE_STATE"
     else
       printf 'false|%s \n' "$EDGE_V4" > "$EDGE_STATE"
     fi
-    exit "${EDGE_CREATE_RC:-0}" ;;
+    exit 0 ;;
 esac
 exit 1
 """
@@ -48,10 +50,22 @@ class Box:
         self.bin = tmp / "bin"
         self.bin.mkdir()
         for name, body in (("docker", FAKE_DOCKER),
-                           ("ufw", '#!/bin/sh\necho "ufw $*" >> "$EDGE_CALLS"\n')):
+                           ("ufw", '#!/bin/sh\necho "ufw $*" >> "$EDGE_CALLS"\n'),
+                           ("ip", '#!/bin/sh\necho "ip $*" >> "$EDGE_CALLS"\n'
+                                  'printf "%s" "${EDGE_ROUTE:-[]}"\n'),
+                           ("sysctl", '#!/bin/sh\necho "sysctl $*" >> "$EDGE_CALLS"\n'),
+                           ("ss", '#!/bin/sh\nprintf "%s" "$EDGE_SS"\n')):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
         (self.bin / "jq").symlink_to(shutil.which("jq"))
+        (self.bin / "python3").symlink_to(sys.executable)   # with PyYAML, as on a box
+        self.root = tmp / "root"
+        (self.root / "config").mkdir(parents=True)
+        self.conf = tmp / "conf"
+        (self.conf / "eth0").mkdir(parents=True)
+        (self.conf / "eth0" / "accept_ra").write_text("1\n")
+        self.dropin = tmp / "90-boxmunge-ipv6-ra.conf"
+        self.extra: dict[str, str] = {}
         self.calls = tmp / "calls"
         self.state = tmp / "state"
         self.sysctl = tmp / "disable_ipv6"
@@ -61,13 +75,16 @@ class Box:
     def network(self, ipv6: bool, six: str = SIX) -> None:
         self.state.write_text(f"true|{V4} {six} \n" if ipv6 else f"false|{V4} \n")
 
-    def run(self, ufw: bool = True, create_rc: int = 0) -> subprocess.CompletedProcess:
+    def run(self, ufw: bool = True, create_rc: int = 0,
+            create_err: str = "") -> subprocess.CompletedProcess:
         if not ufw:
             (self.bin / "ufw").unlink()
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "EDGE_CALLS": str(self.calls),
                "EDGE_STATE": str(self.state), "EDGE_V4": V4, "EDGE_SIX": SIX,
                "DAEMON_JSON": str(self.daemon), "IPV6_SYSCTL": str(self.sysctl),
-               "BOXMUNGE_ROOT": "/opt/boxmunge", "EDGE_CREATE_RC": str(create_rc)}
+               "BOXMUNGE_ROOT": str(self.root), "EDGE_CREATE_RC": str(create_rc),
+               "EDGE_CREATE_ERR": create_err, "IPV6_CONF": str(self.conf),
+               "RA_DROPIN": str(self.dropin), **self.extra}
         return subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=env)
 
     def logged(self) -> list[str]:
@@ -240,7 +257,7 @@ def test_install_makes_the_network_before_caddy_is_recreated() -> None:
     install = (REPO / "install.sh").read_text()
     assert install.index("\nensure_caddy_edge\ngrandfather_digests\nrefresh_caddy\n") > 0
     body = install[install.index("ensure_caddy_edge() {"):install.index("\nensure_caddy_edge\n")]
-    assert 'bash "${SCRIPT_DIR}/bootstrap/caddy-edge.sh" && return 0' in body
+    assert 'bash "${SCRIPT_DIR}/bootstrap/caddy-edge.sh" || rc=$?' in body
     assert "note_incomplete" in body
 
 
@@ -251,3 +268,111 @@ def test_a_fresh_install_makes_it_before_caddys_first_start() -> None:
     first_up = init.index('caddy/compose.override.yml" up -d')
     ufw = init.index("ufw --force enable")
     assert ufw < proxy < edge < first_up
+
+
+# --- router advertisements (forwarding makes Linux ignore them) -------------
+
+RA_ROUTE = '[{"dst":"default","gateway":"fe80::1","dev":"eth0","protocol":"ra"}]'
+
+
+def test_an_ra_learned_route_keeps_working_once_docker_forwards(box: Box) -> None:
+    box.extra["EDGE_ROUTE"] = RA_ROUTE
+    proc = box.run()
+    assert proc.returncode == 0, proc.stderr
+    assert box.dropin.read_text().endswith("net.ipv6.conf.eth0.accept_ra = 2\n")
+    assert "sysctl -q -w net.ipv6.conf.eth0.accept_ra=2" in box.logged()
+    assert "router advertisements" in proc.stdout and "accept_ra = 2" in proc.stdout
+    # before the network that turns forwarding on
+    calls = box.logged()
+    assert calls.index("sysctl -q -w net.ipv6.conf.eth0.accept_ra=2") < calls.index(box.creates()[0])
+
+
+def test_a_vlan_interface_name_is_written_as_sysctl_wants(box: Box) -> None:
+    (box.conf / "eth0.100").mkdir()
+    (box.conf / "eth0.100" / "accept_ra").write_text("1\n")
+    box.extra["EDGE_ROUTE"] = RA_ROUTE.replace('"eth0"', '"eth0.100"')
+    assert box.run().returncode == 0
+    assert "net.ipv6.conf.eth0/100.accept_ra = 2" in box.dropin.read_text()
+
+
+@pytest.mark.parametrize(("route", "accept_ra"), [
+    ('[{"dst":"default","gateway":"2001:db8::1","dev":"eth0","protocol":"static"}]', "1"),
+    ('[{"dst":"default","gateway":"2001:db8::1","dev":"eth0"}]', "1"),
+    (RA_ROUTE, "2"),
+    (RA_ROUTE, "0"),
+    ("[]", "1"),
+])
+def test_static_routes_and_other_settings_are_left_alone(box: Box, route, accept_ra) -> None:
+    box.extra["EDGE_ROUTE"] = route
+    (box.conf / "eth0" / "accept_ra").write_text(accept_ra + "\n")
+    proc = box.run()
+    assert proc.returncode == 0, proc.stderr
+    assert not box.dropin.exists()
+    assert not any(c.startswith("sysctl") for c in box.logged())
+
+
+def test_an_ipv4_only_box_never_looks_at_routes(box: Box) -> None:
+    box.sysctl.write_text("1\n")
+    box.extra["EDGE_ROUTE"] = RA_ROUTE
+    assert box.run().returncode == 0
+    assert not box.dropin.exists() and not any(c.startswith("ip ") for c in box.logged())
+
+
+def test_the_ra_fix_is_idempotent(box: Box) -> None:
+    box.extra["EDGE_ROUTE"] = RA_ROUTE
+    assert box.run().returncode == 0
+    (box.conf / "eth0" / "accept_ra").write_text("2\n")   # as sysctl -w left it
+    proc = box.run()
+    assert proc.returncode == 0 and "router advertisements" not in proc.stdout
+
+
+# --- Docker's address pools --------------------------------------------------
+
+def test_exhausted_address_pools_are_named(box: Box) -> None:
+    proc = box.run(create_rc=1, create_err="Error response from daemon: all predefined address "
+                   "pools have been fully subnetted")
+    assert proc.returncode == 1
+    assert "default-address-pools" in proc.stderr and "no free IPv4 subnet" in proc.stderr
+
+
+def test_another_create_failure_is_shown_as_docker_said(box: Box) -> None:
+    proc = box.run(create_rc=1, create_err="Error response from daemon: boom")
+    assert proc.returncode == 1
+    assert "could not create" in proc.stderr and "boom" in proc.stderr
+    assert "default-address-pools" not in proc.stderr
+
+
+# --- UDP 443 held by something else -----------------------------------------
+
+WG = "UNCONN 0 0 0.0.0.0:443 0.0.0.0:*\n"
+DOCKER = 'UNCONN 0 0 [::]:443 [::]:* users:(("docker-proxy",pid=7,fd=4))\n'
+
+
+def test_udp_443_held_by_another_service_stops_before_the_recreate(box: Box) -> None:
+    box.extra["EDGE_SS"] = WG + DOCKER
+    proc = box.run()
+    assert proc.returncode == 3
+    assert "other than Docker already listens on UDP port 443" in proc.stderr
+    assert "http3: {enabled: false}" in proc.stderr and "0.0.0.0:443" in proc.stderr
+    assert "docker-proxy" not in proc.stderr
+    assert len(box.creates()) == 1   # the network and the rule are still in place
+
+
+def test_docker_proxy_on_udp_443_is_caddys_own(box: Box) -> None:
+    box.extra["EDGE_SS"] = DOCKER
+    assert box.run().returncode == 0
+
+
+def test_with_http3_off_a_held_udp_443_is_fine(box: Box) -> None:
+    (box.root / "config" / "boxmunge.yml").write_text("hostname: h\nhttp3: {enabled: false}\n")
+    box.extra["EDGE_SS"] = WG
+    proc = box.run()
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_install_leaves_caddy_alone_when_udp_443_is_held() -> None:
+    install = (REPO / "install.sh").read_text()
+    edge = install[install.index("ensure_caddy_edge() {"):install.index("\nensure_caddy_edge\n")]
+    assert "3) CADDY_UDP_BUSY=1" in edge
+    refresh = install[install.index("refresh_caddy() {"):install.index("\nrefresh_caddy\n")]
+    assert refresh.index('[[ "${CADDY_UDP_BUSY:-0}" -eq 0 ]] || return 0') < refresh.index("cp ")

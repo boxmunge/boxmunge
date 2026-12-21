@@ -22,6 +22,19 @@
 # one that is IPv4 only on a box that could have IPv6 gets a WARNING with the
 # commands. One with another IPv6 subnet was not made by boxmunge: exit 1.
 #
+# Router advertisements: a Docker IPv6 network turns on
+# net.ipv6.conf.all.forwarding, and a forwarding host ignores RAs on an
+# interface whose accept_ra is 1. A box whose IPv6 default route was learned
+# from RAs (SLAAC VPSes) would lose it when its lifetime runs out. So before
+# the edge gets IPv6, that interface gets accept_ra 2 (accept RAs while
+# forwarding), now and in a sysctl.d file boxmunge owns. A static route, or
+# accept_ra 0 or 2, is left as it is.
+#
+# UDP 443: a host process holding it (WireGuard, another QUIC server) makes
+# Caddy's recreate fail. Then this exits 3 with the fix, `http3: {enabled:
+# false}` in boxmunge.yml (Caddy's override then leaves 443/udp out), and
+# install.sh leaves Caddy running as it is.
+#
 # UFW: `443/udp` is allowed. Docker's DNAT bypasses UFW, so on the DNAT paths
 # (IPv4 always, IPv6 on a dual-stack edge) the rule documents what is served;
 # it is what admits IPv6 QUIC where docker-proxy relays it (an IPv4-only edge).
@@ -33,6 +46,10 @@ EDGE_LABEL="com.boxmunge.network=edge"
 DAEMON_JSON="${DAEMON_JSON:-/etc/docker/daemon.json}"
 IPV6_SYSCTL="${IPV6_SYSCTL:-/proc/sys/net/ipv6/conf/all/disable_ipv6}"
 CADDY_DIR="${BOXMUNGE_ROOT:-/opt/boxmunge}/caddy"
+CONFIG="${BOXMUNGE_ROOT:-/opt/boxmunge}/config/boxmunge.yml"
+IPV6_CONF="${IPV6_CONF:-/proc/sys/net/ipv6/conf}"
+RA_DROPIN="${RA_DROPIN:-/etc/sysctl.d/90-boxmunge-ipv6-ra.conf}"
+EXIT_UDP_BUSY=3
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -77,15 +94,61 @@ recreate_hint() {
     echo "sudo ${compose} down && sudo docker network rm ${EDGE_NETWORK} && sudo docker network create --ipv6 --subnet ${EDGE_SUBNET6} --label ${EDGE_LABEL} ${EDGE_NETWORK} && sudo ${compose} up -d"
 }
 
+# keep_ra_route: the RA-learned IPv6 default route survives forwarding.
+keep_ra_route() {
+    local route dev proto key value
+    route="$(ip -6 -j route show default | jq -r '.[0] // empty | "\(.dev) \(.protocol // "")"')"
+    [[ -n "${route}" ]] || return 0
+    dev="${route%% *}"
+    proto="${route#* }"
+    [[ "${proto}" == ra ]] || return 0
+    [[ -r "${IPV6_CONF}/${dev}/accept_ra" ]] || return 0
+    value="$(cat "${IPV6_CONF}/${dev}/accept_ra")"
+    [[ "${value}" == 1 ]] || return 0
+    local slash=/   # sysctl writes a dot in a name as /
+    key="net.ipv6.conf.${dev//./${slash}}.accept_ra"
+    printf '# boxmunge (bootstrap/caddy-edge.sh): keep the IPv6 default route that\n# router advertisements give %s once Docker turns on IPv6 forwarding.\n%s = 2\n' \
+        "${dev}" "${key}" > "${RA_DROPIN}"
+    sysctl -q -w "${key}=2"
+    echo "IPv6: ${dev} gets its default route from router advertisements, which Linux ignores once Docker forwards IPv6; set ${key} = 2 (in ${RA_DROPIN}) so the route is kept."
+}
+
+# create [--ipv6 --subnet ...]: make the network, naming the fix when
+# Docker has no IPv4 subnet left to give it.
+create() {
+    local err
+    if ! err="$(docker network create "$@" --label "${EDGE_LABEL}" "${EDGE_NETWORK}" 2>&1 >/dev/null)"; then
+        if [[ "${err}" == *"address pool"* || "${err}" == *"non-overlapping"* ]]; then
+            fail "Docker has no free IPv4 subnet left for the '${EDGE_NETWORK}' network: every range in its default address pools is in use (${err}). Remove networks no longer used (sudo docker network prune), or add a range to \"default-address-pools\" in ${DAEMON_JSON} (restarting Docker restarts every container), then run install.sh again"
+        fi
+        fail "Docker could not create the '${EDGE_NETWORK}' network: ${err}"
+    fi
+}
+
+# udp_443_holders: what on the host, other than Docker, listens on UDP 443.
+udp_443_holders() {
+    ss -Hlunp 'sport = :443' | grep -v '"docker-proxy"' || true
+}
+
+http3_enabled() {
+    [[ -e "${CONFIG}" ]] || { echo true; return 0; }
+    python3 -I -c 'import sys, yaml
+c = yaml.safe_load(open(sys.argv[1])) or {}
+h = c.get("http3") if isinstance(c, dict) else None
+print("false" if isinstance(h, dict) and h.get("enabled") is False else "true")' "${CONFIG}"
+}
+
 blocker="$(ipv6_blocker)"
+if [[ -z "${blocker}" ]]; then
+    keep_ra_route
+fi
 state="$(edge_state)"
 if [[ "${state}" == missing ]]; then
     if [[ -z "${blocker}" ]]; then
-        docker network create --ipv6 --subnet "${EDGE_SUBNET6}" --label "${EDGE_LABEL}" \
-            "${EDGE_NETWORK}" >/dev/null
+        create --ipv6 --subnet "${EDGE_SUBNET6}"
         echo "Docker network '${EDGE_NETWORK}' created (IPv4 and IPv6 ${EDGE_SUBNET6})."
     else
-        docker network create --label "${EDGE_LABEL}" "${EDGE_NETWORK}" >/dev/null
+        create
         echo "Docker network '${EDGE_NETWORK}' created, IPv4 only: ${blocker}."
     fi
 else
@@ -109,4 +172,10 @@ fi
 
 if command -v ufw >/dev/null; then
     ufw allow 443/udp comment "HTTP/3" >/dev/null
+fi
+
+holders="$(udp_443_holders)"
+if [[ -n "${holders}" && "$(http3_enabled)" == true ]]; then
+    echo "ERROR: something on this box other than Docker already listens on UDP port 443 (a WireGuard tunnel or another QUIC server, say), so Caddy cannot take it for HTTP/3 and would not start on its new definition. Caddy keeps running as it is. Either move that service to another port, or turn HTTP/3 off: add 'http3: {enabled: false}' to ${CONFIG} and run install.sh again (Caddy then publishes 80 and 443/tcp only; browsers that try HTTP/3 fall back to HTTP/2 by themselves). What listens: ${holders}" >&2
+    exit "${EXIT_UDP_BUSY}"
 fi

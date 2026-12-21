@@ -342,3 +342,36 @@ def test_the_command_needs_the_floor(box: BoxPaths, monkeypatch) -> None:
     with pytest.raises(SystemExit) as e:
         _run_cmd(monkeypatch, box, [], root=True)
     assert e.value.code == 2
+
+
+def _config(paths: BoxPaths, text: str) -> None:
+    paths.config_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.config_file.write_text("hostname: box.example.com\n" + text)
+
+
+def test_http3_on_by_default_publishes_what_compose_yml_says(box: BoxPaths) -> None:
+    _config(box, "")
+    seed(box, FLOOR, T0)
+    assert "ports" not in _override(box)["services"]["caddy"]
+
+
+def test_http3_off_leaves_udp_443_out(box: BoxPaths) -> None:
+    """For a box where another service holds UDP 443 (bootstrap/caddy-edge.sh):
+    Compose's !override replaces compose.yml's ports instead of adding to them."""
+    _config(box, "http3: {enabled: false}\n")
+    seed(box, FLOOR, T0)
+    text = (box.caddy / "compose.override.yml").read_text()
+    assert text.endswith('    ports: !override\n      - "80:80"\n      - "443:443"\n')
+
+    class Loader(yaml.SafeLoader):
+        pass
+    Loader.add_constructor("!override", lambda loader, node: loader.construct_sequence(node))
+    doc = yaml.load(text, Loader=Loader)  # noqa: S506 -- SafeLoader subclass
+    assert doc["services"]["caddy"]["ports"] == ["80:80", "443:443"]
+    assert doc["services"]["caddy"]["image"] == f"docker.io/library/caddy@{FLOOR_DIGEST}"
+
+
+def test_a_malformed_http3_setting_refuses_to_render(box: BoxPaths) -> None:
+    _config(box, "http3: {enabled: maybe}\n")
+    with pytest.raises(StateError, match="http3"):
+        seed(box, FLOOR, T0)

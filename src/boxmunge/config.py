@@ -41,6 +41,9 @@ DEFAULTS: dict[str, Any] = {
     # The installer makes /swapfile on a box without swap (bootstrap/swap.sh)
     # unless managed is false (a fresh install's `install.sh --no-swap` writes it).
     "swap": {"managed": True},
+    # HTTP/3 on 443/udp (caddy_digest.render leaves the port out when false,
+    # for a box where something else holds UDP 443).
+    "http3": {"enabled": True},
     # First-seen cooldown for unattended image changes, in hours (0 = off, max 72).
     "security": {"cooldown_hours": 24},
     # Docker Engine, containerd/runc and the CLI plugins: patched in the
@@ -53,6 +56,7 @@ BOOLEAN_BLOCKS = {
     "auto_update": ("breakfix", "auto_update: {breakfix: true}"),
     "version_check": ("enabled", "version_check: {enabled: true}"),
     "swap": ("managed", "swap: {managed: true}"),
+    "http3": ("enabled", "http3: {enabled: true}"),
 }
 
 REQUIRED_FIELDS = ["hostname"]
