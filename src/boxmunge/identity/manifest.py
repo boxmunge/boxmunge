@@ -81,7 +81,8 @@ def _plain_path_problem(path: object) -> str | None:
     if not isinstance(path, str) or not _PLAIN_PATH_RE.fullmatch(path) or "//" in path:
         return ("must be a plain path starting with '/', using only letters, digits, "
                 "'.', '_', '~', '-' and '/' (no '*')")
-    if path == RESERVED_ROUTE_PREFIX or path.startswith(RESERVED_ROUTE_PREFIX + "/"):
+    lowered = path.lower()  # Caddy matches paths case-insensitively
+    if lowered == RESERVED_ROUTE_PREFIX or lowered.startswith(RESERVED_ROUTE_PREFIX + "/"):
         return f"must not be under {RESERVED_ROUTE_PREFIX}/, which boxmunge owns"
     return None
 

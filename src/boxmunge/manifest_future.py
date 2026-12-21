@@ -73,6 +73,19 @@ def newest_schema(manifest: dict[str, Any]) -> int:
     return CURRENT_PLUGIN_SCHEMA_VERSION if "plugin" in manifest else MAX_SCHEMA_VERSION
 
 
+# A stored project manifest at schema 4 is refused like a too-new one, but
+# upgrading boxmunge does not help: 4 is unassigned for projects.
+SCHEMA_4_REASON = ("this project's manifest uses schema_version 4, which project manifests "
+                   "skip; use schema_version 5")
+SCHEMA_4_ACTION = "redeploy the project with schema_version 5 (upgrading boxmunge will not help)"
+NEWER_ACTION = "upgrade boxmunge or redeploy a compatible manifest"
+
+
+def action_for(reason: str) -> str:
+    """What to do about a stored manifest `stored_problem` called newer."""
+    return SCHEMA_4_ACTION if reason == SCHEMA_4_REASON else NEWER_ACTION
+
+
 def stored_problem(manifest: dict[str, Any]) -> tuple[str, str] | None:
     """Why a stored manifest cannot be read by this boxmunge, or None.
 
@@ -88,6 +101,8 @@ def stored_problem(manifest: dict[str, Any]) -> tuple[str, str] | None:
         return "corrupt", (f"its schema_version {version!r} is not a positive integer, "
                            f"which no boxmunge writes")
     newest = newest_schema(manifest)
+    if version == 4 and "plugin" not in manifest:  # schema 4 is the plugin schema: unassigned for projects
+        return "newer", SCHEMA_4_REASON
     if version > newest:
         return "newer", (f"this project's manifest uses schema_version {version}, newer "
                          f"than this boxmunge supports (up to {newest})")

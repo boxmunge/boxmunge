@@ -3,7 +3,7 @@
 
 import json
 
-from boxmunge.manifest import CURRENT_SCHEMA_VERSION
+from boxmunge.manifest import MAX_SCHEMA_VERSION
 from boxmunge.version import get_build_version, parse_version_string
 
 # Minimum client version this server will accept.
@@ -18,7 +18,7 @@ def run_handshake() -> dict:
     return {
         "server_version": semver,
         "min_client_version": MIN_CLIENT_VERSION,
-        "schema_version": CURRENT_SCHEMA_VERSION,
+        "schema_version": MAX_SCHEMA_VERSION,
     }
 
 

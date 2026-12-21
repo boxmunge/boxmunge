@@ -164,13 +164,15 @@ def test_oidc_parses_and_is_checked() -> None:
                      ({**oidc, "callback_paths": []}, "must not be empty"),
                      ({**oidc, "callback_paths": ["/a*"]}, "plain path"),
                      ({**oidc, "callback_paths": ["/__boxmunge/x"]}, "boxmunge owns"),
+                     ({**oidc, "callback_paths": ["/__BoxMunge/gate/callback"]}, "boxmunge owns"),
                      ({**oidc, "extra": 1}, "is not a known field"),
                      ({"service": "web"}, "must be a list of strings")]:
         errs = errors_of(with_identity(oidc=bad))
         assert any(why in e for e in errs), (bad, errs)
 
 
-@pytest.mark.parametrize("path", ["/__boxmunge/x", "/__boxmunge/*", "/__boxmunge*", "/__boxmunge"])
+@pytest.mark.parametrize("path", ["/__boxmunge/x", "/__boxmunge/*", "/__boxmunge*", "/__boxmunge",
+                                  "/__BoxMunge/gate/callback", "/__BOXMUNGE*"])
 def test_routes_under_boxmunge_prefix_are_refused(path: str) -> None:
     m = make()
     m["services"]["web"]["routes"].append({"path": path})
@@ -186,7 +188,7 @@ def test_a_similar_prefix_is_allowed() -> None:
 
 def test_gate_headers_and_cookie_contract() -> None:
     assert model.GATE_STRIP_HEADERS == ("X-Original-URL", "X-Rewrite-URL",
-                                        "X-Forwarded-Uri", "X-Forwarded-Method")
+                                        "X-Forwarded-Host", "X-Forwarded-Uri", "X-Forwarded-Method")
     assert model.GATE_STRIP_HEADER_PREFIXES == ("X-Boxmunge-",)
     assert model.GATE_COOKIE == "__Host-bm-gate"
     assert model.GATE_COOKIES == ("__Host-bm-gate", "__Host-bm-gate-txn")
@@ -253,6 +255,8 @@ def test_image_files_are_checked_where_the_bundle_exists(tmp_path: Path) -> None
                                          "favicon": "identity/fav.png"}))
     assert any("no such file" in e for e in image_problems(spec, tmp_path))
     (tmp_path / "identity").mkdir()
+    (tmp_path / "identity" / "logo.svg").write_bytes(b"")
+    assert any("is empty" in e for e in image_problems(spec, tmp_path))
     (tmp_path / "identity" / "logo.svg").write_bytes(b"<svg/>")
     (tmp_path / "identity" / "fav.png").write_bytes(b"x" * (64 * 1024 + 1))
     errs = image_problems(spec, tmp_path)

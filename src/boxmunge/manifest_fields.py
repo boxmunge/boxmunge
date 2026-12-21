@@ -77,7 +77,8 @@ def route_path_problem(path: object) -> str | None:
             "must start with '/' and contain only letters, digits, '.', '_', "
             "'~', '-' and '/', with an optional trailing '*' (e.g. /api/*)"
         )
-    if path.startswith(RESERVED_ROUTE_PREFIX + "/") or path.rstrip("*") == RESERVED_ROUTE_PREFIX:
+    lowered = path.lower()  # Caddy matches paths case-insensitively
+    if lowered.startswith(RESERVED_ROUTE_PREFIX + "/") or lowered.rstrip("*") == RESERVED_ROUTE_PREFIX:
         return (f"must not be under {RESERVED_ROUTE_PREFIX}/, which boxmunge owns. "
                 f"Choose another path")
     return None
