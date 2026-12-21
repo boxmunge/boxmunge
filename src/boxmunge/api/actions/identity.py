@@ -162,20 +162,21 @@ def _rotate(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 def _action(name: str, summary: str, params: dict[str, Any], result: dict[str, Any], handler,
             *, optional: tuple[str, ...] = (), agent: bool = False, project: bool = False,
-            cli: str) -> Action:
+            ) -> Action:
     return Action(
         name=name, tier=Tier.GOVERN, summary=summary, params=obj(params, optional=optional),
-        result=result, handler=handler, locks=("project",) if project else (), cli=cli,
+        result=result, handler=handler, locks=("project",) if project else (), cli=None,
+        # P7b sets cli="identity" when it adds the command.
         mcp=agent, agent_allowed=agent, risk=Risk.HIGH,
         kinds=_SSH_KINDS if agent else frozenset({PrincipalKind.OPERATOR}))
 
 
 ACTIONS = (
     _action("identity.realms", "List the realms on this box, with their member projects.",
-            {}, REALMS, _read("realms", REALMS, "realms"), agent=True, cli="identity"),
+            {}, REALMS, _read("realms", REALMS, "realms"), agent=True),
     _action("identity.status", "Show a project's realm, client, roles and brand.",
             {"project": PROJECT}, STATUS, _read("status", STATUS), project=True, agent=True,
-            cli="identity"),
+           ),
     _action("identity.rotate_secret",
             "Rotate a project's OIDC client secret into its identity.env (staging: the "
             "<project>-staging client, into identity-staging.env). The secret is never returned. The previous secret stays valid for an hour unless "
@@ -183,7 +184,7 @@ ACTIONS = (
             {"project": PROJECT, "staging": BOOLEAN, "revoke_previous": BOOLEAN,
              "revoke_sessions": BOOLEAN},
             ROTATED, _rotate, optional=("staging", "revoke_previous", "revoke_sessions"), project=True,
-            cli="identity"),
+           ),
     _action("identity.invite",
             "Create an invite link for a realm. The link is a bearer enrolment link, "
             "returned once.",
@@ -191,20 +192,20 @@ ACTIONS = (
              "realm_admin": BOOLEAN, "ttl_seconds": TTL,
              "name_hint": {"type": "string", "minLength": 1, "maxLength": 64}},
             INVITED, _invite, optional=("roles", "realm_admin", "ttl_seconds", "name_hint"),
-            cli="identity"),
+           ),
     _action("identity.members",
             "List a realm's users and pending invites. Personal data: terminal only.",
-            {"realm": REALM}, MEMBERS, _with_realm("members", MEMBERS), cli="identity"),
+            {"realm": REALM}, MEMBERS, _with_realm("members", MEMBERS)),
     _action("identity.disable", "Disable a realm user: ends their sessions and refresh families.",
             {"realm": REALM, "user_id": USER}, MEMBER_CHANGED,
-            _with_realm("disable", MEMBER_CHANGED), cli="identity"),
+            _with_realm("disable", MEMBER_CHANGED)),
     _action("identity.enable", "Enable a disabled realm user.",
             {"realm": REALM, "user_id": USER}, MEMBER_CHANGED,
-            _with_realm("enable", MEMBER_CHANGED), cli="identity"),
+            _with_realm("enable", MEMBER_CHANGED)),
     _action("identity.reinvite",
             "Reissue a realm user's enrolment: removes their passkeys, ends their sessions "
             "and returns a new invite link, once.",
             {"realm": REALM, "user_id": USER, "ttl_seconds": TTL}, REINVITED,
             _with_realm("reinvite", REINVITED), optional=("ttl_seconds",),
-            cli="identity"),
+           ),
 )
