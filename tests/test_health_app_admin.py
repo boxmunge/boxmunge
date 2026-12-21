@@ -20,15 +20,28 @@ def test_unreadable_state_warns(paths):
     assert check_app_admin(paths, show=show).status == 'warn'
 
 
-def test_failed_worker_socket_is_reported_without_ui(paths):
-    from boxmunge.health_checks.app_admin import UNIT
-    check = check_app_admin(paths, show=lambda: {
+def _failed_socket(paths):
+    return check_app_admin(paths, show=lambda: {
         UNIT: {'ActiveState': 'active'},
         'boxmunge-apid-worker.socket': {'ActiveState': 'failed', 'Result': 'resources'}})
-    assert check.status == 'error'
+
+
+def test_failed_worker_socket_is_pending_while_root_still_retries(paths, monkeypatch):
+    monkeypatch.setattr('os.geteuid', lambda: 0)
+    check = _failed_socket(paths)
+    assert check.status == 'warn'
     assert 'boxmunge-apid-worker.socket failed (resources)' in check.detail
-    assert 'sudo systemctl reset-failed boxmunge-apid-worker.socket' in check.detail
-    assert 'sudo systemctl start boxmunge-apid-worker.socket' in check.detail
+    assert 'restarts it every 5 minutes' in check.detail and 'sudo' not in check.detail
+
+
+def test_failed_worker_socket_asks_for_action_only_after_healing_gave_up(paths, monkeypatch):
+    from boxmunge import worker_heal
+    monkeypatch.setattr('os.geteuid', lambda: 0)
+    monkeypatch.setattr(worker_heal, 'failures', lambda p: 3)
+    check = _failed_socket(paths)
+    assert check.status == 'error'
+    assert 'stopped trying' in check.detail and 'journalctl -u boxmunge-apid-worker.socket' in check.detail
+    assert 'sudo' not in check.detail
 
 
 def test_probe_includes_worker_socket(monkeypatch):
@@ -90,13 +103,13 @@ def _worker(state, result='success'):
 def test_stopped_worker_behind_active_socket_warns_usage_is_not_recorded(paths):
     check = check_app_admin(paths, show=_worker('inactive'))
     assert check.status == 'warn' and 'not running' in check.detail and 'usage history' in check.detail
-    assert 'sudo systemctl start boxmunge-apid-worker.service' in check.detail
+    assert 'restarts it every 5 minutes' in check.detail and 'sudo' not in check.detail
 
 
 def test_failed_worker_warns_with_its_result(paths):
     check = check_app_admin(paths, show=_worker('failed', 'exit-code'))
     assert check.status == 'warn' and 'failed (exit-code)' in check.detail
-    assert 'reset-failed boxmunge-apid-worker.service' in check.detail
+    assert 'restarts it every 5 minutes' in check.detail and 'sudo' not in check.detail
 
 
 def test_running_or_starting_worker_is_ok(paths):
