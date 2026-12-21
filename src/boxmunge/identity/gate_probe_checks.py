@@ -7,8 +7,10 @@ throwaway Caddy). A judge returns the problems one answer shows, each
 naming its check and the fix.
 
 Checks (names as recorded):
-- gate-answer: a gated route asked with no cookie gets front's 302
-  (navigation) or 401 (anything else), never a 503 or 400;
+- gate-answer: a gated route asked with no cookie gets front's answers
+  exactly (contract §5.1 row 6, §5.2): a navigation gets 302 to
+  `<issuer>/authorize` with `redirect_uri=https://<host>/__boxmunge/gate/callback`,
+  anything else 401 with JSON `error` `sign_in_required`; never a 503 or 400;
 - issuer: the auth host's discovery document names the realm's issuer;
 - cookie-strip: the contract's cookie vectors 2, 4, 5, 7 and 8 sent to a
   stub echo app through the gate: no gate cookie reaches it, the case
@@ -24,7 +26,8 @@ from __future__ import annotations
 import ipaddress
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from urllib.parse import parse_qs, urlsplit
 
 from boxmunge.identity.gate_probe_http import Request, Response
 from boxmunge.identity.model import GATE_COOKIES
@@ -43,6 +46,10 @@ STUB_XFF, STUB_TOKEN = "X-Probe-Xff", "X-Probe-Token"
 # reaches the stub echo app. Only the throwaway's stub front reads it.
 STUB_PASS = ("X-Gate-Probe", "pass")
 APP_COOKIE = "app_probe"
+# The realm the throwaway's stub front redirects every navigation to.
+STUB_ISSUER = "https://auth-probe.boxmunge.invalid/r/gate-probe"
+SIGN_IN_REQUIRED = "sign_in_required"
+GATE_CALLBACK = "/__boxmunge/gate/callback"
 # Revert the Caddy approval. No boxmunge command does this yet: the text is
 # defined here alone, so naming the command is a one-line change.
 REVERT_HINT = ("revert the Caddy approval (no boxmunge command reverts one yet: report the Caddy "
@@ -71,6 +78,7 @@ class GateTarget:
     host: str
     path: str
     route_id: str
+    issuer: str   # the realm's issuer, whose /authorize a navigation must be sent to
 
     @property
     def where(self) -> str:
@@ -156,7 +164,7 @@ def _gate_judge(target: GateTarget, nav: bool, expected: int) -> Judge:
         if resp.error:
             return [_no_answer(GATE_ANSWER, target.where, resp)]
         if resp.status == expected:
-            return []
+            return _exact_problems(target, kind, resp, nav)
         if resp.status in range(200, 300):
             return [Problem(GATE_ANSWER, f"{GATE_ANSWER} check: {kind} with no sign-in reached "
                                          f"{target.where} ({resp.status}): the gate is not in front "
@@ -170,6 +178,33 @@ def _gate_judge(target: GateTarget, nav: bool, expected: int) -> Judge:
                                      f"check the identity service's health and the project's site "
                                      f"file, then redeploy.")]
     return judge
+
+
+def _exact_problems(target: GateTarget, kind: str, resp: Response, nav: bool) -> list[Problem]:
+    """Front's 302 or 401 is only front's when it says what front says."""
+    fix = ("Fix: the gated route must reach the identity service through the generated gate "
+           "lines; remove any caddy.override.conf and redeploy, and check the realm with "
+           "boxmunge identity status.")
+    if nav:
+        location = resp.header("Location") or ""
+        parts = urlsplit(location)
+        want = f"{target.issuer}/authorize"
+        callback = parse_qs(parts.query).get("redirect_uri", [])
+        if f"{parts.scheme}://{parts.netloc}{parts.path}" != want or parts.fragment \
+                or callback != [f"https://{target.host}{GATE_CALLBACK}"]:
+            return [Problem(GATE_ANSWER, f"{GATE_ANSWER} check: {kind} with no sign-in to {target.where} "
+                                         f"was sent to {location[:200]!r}, not to {want} with redirect_uri "
+                                         f"https://{target.host}{GATE_CALLBACK}. {fix}")]
+        return []
+    try:
+        error = json.loads(resp.body).get("error")
+    except (ValueError, AttributeError):
+        error = None
+    if error != SIGN_IN_REQUIRED:
+        return [Problem(GATE_ANSWER, f"{GATE_ANSWER} check: {kind} with no sign-in to {target.where} got "
+                                     f"401 without the identity service's error {SIGN_IN_REQUIRED} "
+                                     f"({resp.body.strip()[:120]!r}). {fix}")]
+    return []
 
 
 def issuer_steps(target: AuthTarget) -> list[Step]:
@@ -272,7 +307,9 @@ def stub_steps(gate: Sequence[GateTarget], auth: Sequence[AuthTarget], token: st
     """Every check through a throwaway Caddy whose front and app are stubs."""
     steps: list[Step] = []
     for target in gate:
-        steps += [(req, reflected(j, token, target.where)) for req, j in gate_steps(target)]
+        # The stub front sends every navigation to the stub realm's /authorize.
+        stubbed = replace(target, issuer=STUB_ISSUER)
+        steps += [(req, reflected(j, token, target.where)) for req, j in gate_steps(stubbed)]
     for host in sorted({t.host for t in gate}):
         steps += front_path_steps(host, token)
     for target in auth:
