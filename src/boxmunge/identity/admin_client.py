@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import socket
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -59,19 +60,33 @@ class UnixSocketTransport:
         self.path = path
 
     def exchange(self, line: bytes, timeout: float) -> bytes:
+        """`timeout` bounds the whole exchange (connect, send and every read), not
+        each read: a service trickling bytes can't hold the caller past it."""
+        deadline = time.monotonic() + timeout
+
+        def remaining() -> float:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise socket.timeout("the exchange's deadline passed")
+            return left
+
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
+            sock.settimeout(remaining())
             try:
                 sock.connect(self.path)
+            except socket.timeout:
+                raise
             except OSError as exc:
                 raise IdentityRefusal(
                     "connect", "internal", None,
                     f"Can't reach the identity service at {self.path} ({exc.strerror or exc}).",
                     "Start it with: sudo boxmunge-server identity enable, then check boxmunge health.",
                 ) from exc
+            sock.settimeout(remaining())
             sock.sendall(line)
             buf = bytearray()
             while not buf.endswith(b"\n"):
+                sock.settimeout(remaining())
                 chunk = sock.recv(65536)
                 if not chunk:
                     break
