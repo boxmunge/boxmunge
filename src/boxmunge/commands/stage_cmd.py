@@ -30,7 +30,7 @@ from boxmunge.compose_path_hints import print_commit_notices
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.git_slot import GitRefError, fetch, materialise, resolve_ref
 from boxmunge.git_target import recorded_target, require_target_files
-from boxmunge.identity import register_project_identity
+from boxmunge.project_identity import register_project_identity
 from boxmunge.intake import (
     IntakeError, check_installable, extract_candidate, incoming_workspace,
     report_refusal, validate_release_tree,

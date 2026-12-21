@@ -31,7 +31,7 @@ from boxmunge.cve.quarantine import is_quarantined
 from boxmunge.dns_preflight import release_ready
 from boxmunge.docker import CaddyConfigRejected, caddy_reload, DockerError
 from boxmunge.fileutil import project_lock, LockError
-from boxmunge.identity import register_project_identity
+from boxmunge.project_identity import register_project_identity
 from boxmunge.intake import (
     IntakeError, check_installable, extract_candidate, incoming_workspace,
     report_refusal, validate_release_tree,
