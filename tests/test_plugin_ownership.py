@@ -278,3 +278,73 @@ def test_provision_rechecks_registration_before_creating_ownership(backend, path
     assert not paths.project_dir("dashboard").exists()
     assert not ownership.marker(paths, "dashboard").exists()
     assert not (ownership.runtime(paths, "dashboard") / "compose.yml").exists()
+
+
+def _volume_entry():
+    return {**entry(), "data_limit_bytes": 256 * 1024**2, "release": {
+        "publisher": {"issuer": "https://issuer.example", "subject": "publisher"}}}
+
+
+def _fake_volumes(monkeypatch, labels):
+    from boxmunge import plugin_storage as storage
+    import json
+    name = storage.name("dashboard")
+    volumes, calls = {name: {"Name": name, "Driver": "local", "Options": {}, "Labels": labels}}, []
+    def docker(*args):
+        calls.append(args)
+        if args[:2] == ("volume", "ls"):
+            return "\n".join(volumes)
+        if args[:2] == ("volume", "inspect"):
+            return json.dumps([volumes[args[-1]]])
+        assert args[:2] == ("volume", "rm")
+        del volumes[args[-1]]
+        return ""
+    monkeypatch.setattr(storage, "_docker", docker)
+    return volumes
+
+
+def test_removal_without_project_directory_or_record_purges_a_foreign_volume(backend, paths, monkeypatch):
+    # An install that failed at the volume-identity check never created the
+    # project directory or its record; remove --purge must still finish.
+    volumes = _fake_volumes(monkeypatch, {"other": "volume"})
+    monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("no Compose file, nothing to bring down"))
+    monkeypatch.setattr("boxmunge.docker_containers.project_containers", lambda name: [])
+    ownership.runtime(paths, "dashboard").mkdir(parents=True)
+    assert not paths.project_dir("dashboard").exists() and not ownership.marker(paths, "dashboard").exists()
+    backend.remove("dashboard", _volume_entry(), {}, purge=True)
+    assert not volumes
+    assert not ownership.marker(paths, "dashboard").exists()
+
+
+def test_removal_without_purge_still_refuses_a_foreign_volume_and_names_the_route(backend, paths, monkeypatch):
+    volumes = _fake_volumes(monkeypatch, {"other": "volume"})
+    from boxmunge import plugin_storage as storage
+    with pytest.raises(storage.VolumeIdentityError, match="plugin remove dashboard --purge"):
+        storage.purge("dashboard", _volume_entry())
+    assert volumes
+
+
+def test_purge_says_which_mismatched_volume_it_removes(backend, paths, monkeypatch, capsys):
+    _fake_volumes(monkeypatch, {})
+    backend.remove("dashboard", _volume_entry(), {}, purge=True)
+    out = capsys.readouterr().out
+    assert "boxmunge-plugin-dashboard-data" in out and "did not match" in out
+
+
+def test_removal_without_record_still_refused_when_the_project_directory_exists(backend, paths, monkeypatch):
+    add_project("dashboard", paths)
+    paths.project_dir("dashboard").mkdir()
+    monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("unowned project reached Docker"))
+    with pytest.raises(ValueError, match="ownership record is missing"):
+        backend.remove("dashboard", entry(), {})
+
+
+def test_removal_without_compose_file_refuses_while_its_containers_run(backend, paths, monkeypatch):
+    from types import SimpleNamespace
+    _fake_volumes(monkeypatch, {})
+    ownership.runtime(paths, "dashboard").mkdir(parents=True)
+    monkeypatch.setattr("boxmunge.docker_containers.project_containers",
+                        lambda name: [SimpleNamespace(name="dashboard-ui-1", running=True),
+                                      SimpleNamespace(name="dashboard-old-1", running=False)])
+    with pytest.raises(ValueError, match=r"containers are running: dashboard-ui-1\. As root, stop them"):
+        backend.remove("dashboard", _volume_entry(), {}, purge=True)

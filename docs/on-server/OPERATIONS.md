@@ -5351,9 +5351,10 @@ commands below instead of legacy grant overrides.
 
 `sudo boxmunge-server plugin remove NAME` revokes access before removing routes, sockets and
 containers. It retains `/data`; add `--purge` to delete that volume explicitly.
-Project files and backups remain for inspection in either case. Retained data is bound to its
+Project files and backups remain for inspection in either case; the command lists what it kept
+under `config/plugin-runtime/NAME/` (the retired project files and Compose file), which `--purge` does not delete. Retained data is bound to its
 original publisher, so changing publisher after removal requires manual inspection and deletion
-of that volume. An install that fails after its pending registration is
+of that volume (`plugin remove NAME --purge` deletes a volume that fails the identity check, naming it first). An install that fails after its pending registration is
 published stays unadmitted and visible in `plugin list`. Earlier validation
 failures create no new registration; fix the reported error and rerun install.
 Retry installation or removal for a listed failed entry.

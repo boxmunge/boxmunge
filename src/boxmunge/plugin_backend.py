@@ -393,11 +393,15 @@ class DockerPluginBackend:
                 durable_unlink(ownership.marker(self.paths, name))
             return
         try:
-            if os.path.lexists(project):
+            has_project = os.path.lexists(project)
+            if has_project:
                 ownership.require(self.paths, name)
-            else:
+            elif os.path.lexists(ownership.marker(self.paths, name)):
                 ownership.record(self.paths, name)
-            if not os.path.lexists(runtime / "compose.yml"):
+            # No project directory: nothing to adopt or retire, so a missing
+            # record (an install that failed before creating it) blocks nothing.
+            # Likewise a Compose file is required only beside a project directory.
+            if has_project and not os.path.lexists(runtime / "compose.yml"):
                 raise ValueError("The plugin runtime Compose file is missing.")
         except (OSError, ValueError) as exc:
             raise ValueError(
@@ -410,12 +414,21 @@ class DockerPluginBackend:
                 f"sudo docker compose -p {name} -f {runtime}/compose.yml down, then move its project directory "
                 f"aside and unregister it before reinstalling. No project directory is adopted automatically."
             ) from exc
+        has_compose = os.path.lexists(runtime / "compose.yml")
+        if not has_compose:
+            from boxmunge import docker_containers
+            running = [c.name for c in docker_containers.project_containers(name) if c.running]
+            if running:
+                raise ValueError(
+                    f"Plugin {name} has no runtime Compose file but containers are running: {', '.join(running)}. "
+                    f"As root, stop them (docker stop {' '.join(running)}), then retry plugin remove {name}.")
         token = self._refresh_gate(entries)
         ingress(self.paths, self.auth_host, entries, token)
         unit = f"boxmunge-apid@{self.offset + entry['uid']}"
         systemctl("disable", "--now", unit + ".socket")
         systemctl("stop", unit + ".service")
-        docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
+        if has_compose:
+            docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
         if before_retire is not None:
             before_retire()
         if os.path.lexists(project):
@@ -433,4 +446,5 @@ class DockerPluginBackend:
         # Fully removed: its host is free again, so drop its held (503) site.
         ingress(self.paths, self.auth_host, {n: e for n, e in entries.items() if n != name}, token)
         plugin_removal.record(self.paths, name, entry, purge)
-        durable_unlink(ownership.marker(self.paths, name))
+        if os.path.lexists(ownership.marker(self.paths, name)):
+            durable_unlink(ownership.marker(self.paths, name))

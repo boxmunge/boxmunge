@@ -23,11 +23,11 @@ def clear(paths, name):
 
 
 def purge_data(name, entry):
-    # A prior attempt may already have deleted the volume before stopping.
+    # Only reached for an explicit --purge. A prior attempt may already have deleted the volume before stopping.
     target = storage.name(name)
     existing = storage._docker('volume', 'ls', '--filter', 'name=^' + target + '$', '--format', '{{.Name}}').splitlines()
     if target in existing:
-        storage.purge(name, entry)
+        storage.purge(name, entry, discard_mismatched=True)
 
 
 def finish_unregistered(paths, name, purge):

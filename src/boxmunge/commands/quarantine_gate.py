@@ -69,6 +69,7 @@ from boxmunge.notify import notify
 from boxmunge.pause import is_paused
 from boxmunge.state import StateError
 from boxmunge.paths import BoxPaths
+from boxmunge.printable_text import one_line
 from boxmunge.release_policies import ReleasePolicyError, release_policies
 from boxmunge.release_target import (
     DeployRefused, ReleaseTarget, production_target, resolved_services,
@@ -77,6 +78,31 @@ from boxmunge.release_target import (
 
 class QuarantineRefused(DeployRefused):
     """The release cannot ship as a quarantine's fix; nothing was started."""
+
+
+def _safe(text: str) -> str:
+    """Scanner and image text is a publisher's: one printable line, so it cannot forge output lines."""
+    return one_line(text, 200)
+
+
+def _blocking_lines(scan: ProjectScan, image_id: str) -> list[str]:
+    """One line per scanned target with quarantine-level findings: the built
+    image, or a recorded build base (`ref@digest`; the ledger does not say
+    whether it is the build stage), then each CVE with package, installed and
+    fixed version."""
+    lines = []
+    for d in scan.decisions:
+        hits = [f.finding for f in d.findings if f.disposition == Disposition.QUARANTINE]
+        if not hits:
+            continue
+        ref = _safe(d.image_ref)
+        where = (f"the built image {ref}" if d.image_ref == image_id
+                 else f"recorded build base {ref} (it may be a build-stage-only base)")
+        lines.append(f"  in {where}:")
+        lines.extend(f"    {_safe(f.cve_id)}: {_safe(f.package)} {_safe(f.installed_version)}, "
+                     f"{'fixed in ' + _safe(f.fixed_version) if f.fixed_version else 'no fix available'}"
+                     for f in sorted(hits, key=lambda f: (f.cve_id, f.package)))
+    return lines
 
 
 def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str, *, registry: bool = False) -> ProjectScan:
@@ -95,11 +121,10 @@ def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str, *, registry: 
                                   audit_only=True, registry=registry)
     except (ScannerError, ProjectScanError, StateError, OSError) as exc:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan: {exc}") from exc
-    blocking = sorted({f.finding.cve_id for d in scan.decisions for f in d.findings
-                       if f.disposition == Disposition.QUARANTINE})
-    if blocking:
-        raise ProjectScanError(f"Plugin {plugin}: image {image_id} is still quarantinable "
-                               f"({', '.join(blocking)}); ship a fixed release")
+    lines = _blocking_lines(scan, image_id)
+    if lines:
+        raise ProjectScanError(f"Plugin {plugin}: refused, quarantine-level findings in:\n" + "\n".join(lines)
+                               + "\nShip a fixed release; the image a finding sits in is named above.")
     if not scan.complete:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan; refusing image change: "
                                    + "; ".join([*scan.incomplete_reasons(), *scan.warnings]))
