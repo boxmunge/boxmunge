@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`config/identity/realms.json`: which projects belong to which realm.
+
+Derived state (brief §4.1): rebuilt by `identity reconcile`, never restored,
+never in a backup or the upgrade stash, and not a grant format. Root owns it
+(root:root 0600 in a root-only 0700 directory). Every read checks owner, mode
+and file type without following links; every write is atomic with a directory
+fsync. Any shape it doesn't recognise is refused, naming reconcile: a missing,
+stale or truncated file never leads to a removal.
+
+Shape: {"schema_version": 1, "realms": {realm: Entry}}, where Entry is
+{id, auth_host, brand_digest, brand_assets, state, revision, members, intent}
+and members maps project -> {client_id, staging_client_id, deployed, pending,
+state}. `deployed` and `pending` are identity blocks (`membership.block_for`)
+taken from root-held releases, or null.
+"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+
+from boxmunge.fs_walk import open_dir_path
+from boxmunge.state import StateError
+
+SCHEMA_VERSION = 1
+FILE_NAME = "realms.json"
+_ENTRY_KEYS = {"id", "auth_host", "brand_digest", "brand_assets", "state", "revision", "members", "intent"}
+_MEMBER_KEYS = {"client_id", "staging_client_id", "deployed", "pending", "state"}
+_MEMBER_STATES = ("active", "adopted")
+_INTENT_KEYS = {"op", "project", "block_digest", "started", "release", "created_clients"}
+_REALM_STATES = ("ready", "retired")
+_READ_LIMIT = 4 * 1024 * 1024
+
+
+class RealmsFileError(Exception):
+    """realms.json is missing, unreadable or not in the shape this release writes."""
+
+
+def identity_dir(paths) -> Path:
+    return paths.config / "identity"
+
+
+def realms_path(paths) -> Path:
+    return identity_dir(paths) / FILE_NAME
+
+
+def _reconcile_fix(realm: str | None) -> str:
+    target = realm or "<realm>"
+    return f"Nothing was changed. Run: sudo boxmunge-server identity reconcile {target}"
+
+
+def _open_identity_dir(paths, create: bool) -> int:
+    parent = open_dir_path(paths.config)
+    try:
+        if create:
+            try:
+                os.mkdir("identity", 0o700, dir_fd=parent)
+            except FileExistsError:
+                pass
+        fd = os.open("identity", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+    finally:
+        os.close(parent)
+    st = os.fstat(fd)
+    if st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        os.close(fd)
+        raise RealmsFileError(f"{identity_dir(paths)} must be owned by root with mode 0700 "
+                              f"(found uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):04o}). "
+                              f"Run: sudo chown root:root {identity_dir(paths)} && "
+                              f"sudo chmod 0700 {identity_dir(paths)}")
+    return fd
+
+
+def load(paths) -> dict | None:
+    """The parsed file, or None when it doesn't exist. Anything else wrong raises."""
+    try:
+        dir_fd = _open_identity_dir(paths, create=False)
+    except FileNotFoundError:
+        return None
+    try:
+        try:
+            fd = os.open(FILE_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise RealmsFileError(f"{realms_path(paths)} can't be opened ({exc.strerror}). "
+                                  f"{_reconcile_fix(None)}") from exc
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o600 \
+                    or st.st_nlink != 1:
+                raise RealmsFileError(f"{realms_path(paths)} must be a regular root-owned file with mode 0600. "
+                                      f"{_reconcile_fix(None)}")
+            raw = f.read(_READ_LIMIT + 1)
+    finally:
+        os.close(dir_fd)
+    if len(raw) > _READ_LIMIT:
+        raise RealmsFileError(f"{realms_path(paths)} is larger than {_READ_LIMIT} bytes. {_reconcile_fix(None)}")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RealmsFileError(f"{realms_path(paths)} is not valid JSON (truncated?). {_reconcile_fix(None)}") from None
+    problem = shape_problem(data)
+    if problem:
+        raise RealmsFileError(f"{realms_path(paths)}: {problem}. {_reconcile_fix(None)}")
+    return data
+
+
+def empty() -> dict:
+    return {"schema_version": SCHEMA_VERSION, "realms": {}}
+
+
+def shape_problem(data) -> str | None:
+    if not isinstance(data, dict) or set(data) != {"schema_version", "realms"}:
+        return "top level must be exactly {schema_version, realms}"
+    if data["schema_version"] != SCHEMA_VERSION or isinstance(data["schema_version"], bool):
+        return f"schema_version {data['schema_version']!r} is not {SCHEMA_VERSION}"
+    if not isinstance(data["realms"], dict):
+        return "realms must be a mapping"
+    for name, entry in data["realms"].items():
+        if not isinstance(entry, dict) or set(entry) != _ENTRY_KEYS:
+            return f"realm {name} must have exactly {sorted(_ENTRY_KEYS)}"
+        if entry["state"] not in _REALM_STATES or not isinstance(entry["revision"], int):
+            return f"realm {name} has an unknown state or a non-integer revision"
+        if not isinstance(entry["brand_assets"], list) or not isinstance(entry["members"], dict):
+            return f"realm {name} has malformed brand_assets or members"
+        if entry["intent"] is not None and (not isinstance(entry["intent"], dict)
+                                            or set(entry["intent"]) != _INTENT_KEYS):
+            return f"realm {name} has a malformed intent"
+        for project, member in entry["members"].items():
+            if not isinstance(member, dict) or set(member) != _MEMBER_KEYS or member["state"] not in _MEMBER_STATES:
+                return f"realm {name} member {project} is malformed"
+            for key in ("deployed", "pending"):
+                if member[key] is not None and not isinstance(member[key], dict):
+                    return f"realm {name} member {project} {key} must be a block or null"
+    return None
+
+
+def save(paths, data: dict) -> None:
+    """Write atomically: temp file, fsync, rename, directory fsync."""
+    problem = shape_problem(data)
+    if problem:
+        raise ValueError(f"refusing to write realms.json: {problem}")
+    body = (json.dumps(data, indent=2, sort_keys=True) + "\n").encode()
+    dir_fd = _open_identity_dir(paths, create=True)
+    tmp = f".{FILE_NAME}.{os.urandom(6).hex()}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                     dir_fd=dir_fd)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(body)
+                f.flush()
+                os.fchmod(f.fileno(), 0o600)
+                os.fsync(f.fileno())
+            os.rename(tmp, FILE_NAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
+            raise
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def new_entry(realm_id: str, auth_host: str, revision: int) -> dict:
+    return {"id": realm_id, "auth_host": auth_host, "brand_digest": None, "brand_assets": [],
+            "state": "ready", "revision": revision, "members": {}, "intent": None}
+
+
+def new_member(client_id: str | None, staging_client_id: str | None, state: str = "active") -> dict:
+    return {"client_id": client_id, "staging_client_id": staging_client_id,
+            "deployed": None, "pending": None, "state": state}
+
+
+def realm_of(data: dict, project: str) -> str | None:
+    """The realm `project` is a member of (deployed or pending), or None."""
+    found = [name for name, entry in data["realms"].items() if project in entry["members"]]
+    if len(found) > 1:
+        raise RealmsFileError(f"project {project} is a member of several realms ({', '.join(sorted(found))}). "
+                              f"{_reconcile_fix(found[0])}")
+    return found[0] if found else None
+
+
+def auth_hosts(paths) -> dict[str, str]:
+    """Auth host -> realm name for every realm on the box (P2 reserves these).
+
+    Raises StateError when realms.json is unreadable or malformed. A missing
+    file is also StateError: callers check that the file exists first.
+    """
+    try:
+        data = load(paths)
+    except (RealmsFileError, OSError) as exc:
+        raise StateError(str(exc)) from exc
+    if data is None:
+        raise StateError(f"{realms_path(paths)} does not exist.")
+    out: dict[str, str] = {}
+    for name, entry in sorted(data["realms"].items()):
+        out.setdefault(entry["auth_host"], name)
+    return out
