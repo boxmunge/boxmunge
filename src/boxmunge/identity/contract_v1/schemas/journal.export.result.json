@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/journal.export.result.json",
+  "title": "journal.export result",
+  "type": "object",
+  "properties": {
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "pattern": "^journal-(instance|rlm_[0-7][0-9a-hjkmnp-tv-z]{25})-\\d{8}T\\d{6}Z\\.jsonl$"
+          },
+          "journal": {
+            "type": "string",
+            "pattern": "^(instance|rlm_[0-7][0-9a-hjkmnp-tv-z]{25})$"
+          },
+          "last_seq": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+          },
+          "last_hash": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/sha256",
+            "description": "Hash of the last entry (64 zeros for an empty journal)."
+          },
+          "sha256": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/sha256"
+          },
+          "bytes": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+          }
+        },
+        "required": [
+          "file",
+          "journal",
+          "last_seq",
+          "last_hash",
+          "sha256",
+          "bytes"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "files"
+  ],
+  "additionalProperties": false
+}

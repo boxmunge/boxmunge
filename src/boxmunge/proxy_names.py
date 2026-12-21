@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from boxmunge.capabilities import normalise_cap
+from boxmunge.identity.caddy_gate import front_name_problem
 from boxmunge.log import log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import InvalidProjectName, validate_project_name
@@ -284,6 +285,8 @@ def merged_problems(model: dict[str, Any], mine: Holder, *,
                     f"service {name} joins {PROXY_NETWORK} in the model the project runs, "
                     f"but boxmunge routes no such service. Remove {PROXY_NETWORK} from "
                     f"its networks in compose.yml.")
+            elif clash := [p for p in map(front_name_problem, (name, mine.alias(name))) if p]:
+                problems += [f"service {name}: {p}" for p in clash]
             elif set(aliases or ()) != {mine.alias(name)}:
                 problems.append(
                     f"service {name} has the aliases {sorted(aliases or ())} on "

@@ -5,6 +5,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from boxmunge.commands import identity_deploy
 from boxmunge.cve.autofix_record import (
     clear_autofixing, clear_failed, clear_records, remove_queue_entry,
 )
@@ -72,6 +73,10 @@ def record_deploy_state(
     the ledger still approves the one before, so the next restart is
     refused by the digest check, naming the redeploy, which records both
     again. Nothing runs digests the box did not approve.
+
+    Last, a staged identity membership change is committed when ``meta``
+    records the switch as deployed, else reverted (identity_deploy.settle;
+    no helper call on a box without identity).
     """
     state_path = paths.project_deploy_state(project_name)
     current = read_state(state_path)
@@ -120,6 +125,8 @@ def record_deploy_state(
     clear_release_overrides(paths, project_name)
     record_release(paths, project_name, digests, "promote" if component == "promote"
                    else "deploy", datetime.now(timezone.utc))
+    # Membership changes commit only once the switch is recorded deployed (§4.1).
+    identity_deploy.settle(paths, project_name, meta)
 
 
 def _was_running(paths: BoxPaths, project_name: str, state_path: Path,
@@ -293,7 +300,10 @@ def smoke_ok(
     project_name: str, paths: BoxPaths, project_dir: Path, manifest: dict,
     compose_files: list[str],
 ) -> bool:
-    """Run per-service smoke tests inside the containers. False on failure."""
+    """The gate probe for gated routes, then per-service smoke tests inside the
+    containers. False on failure; a failed gate probe is never downgraded."""
+    if not identity_deploy.gate_probe_ok(paths, project_name, manifest):
+        return False
     has_smoke = any(svc.get("smoke") for svc in manifest.get("services", {}).values())
     if not has_smoke:
         return True

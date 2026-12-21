@@ -196,6 +196,8 @@ COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {
     "offsite_probe.py:_remove": (1, "rm -f of the probe's temp config inside the "
         "boxmunge-system container's private /tmp tmpfs, run as deploy in the container: no "
         "host path is touched"),
+    "identity/gate_probe_sandbox.py:_cleanup": (1, "docker rm -f of the probe's own container, "
+        "by name: rm is docker's subcommand, and no host path is named"),
 }
 
 ARCHIVES_ALLOWED: dict[str, tuple[int, str]] = {

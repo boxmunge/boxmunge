@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/keys.rotate.args.json",
+  "title": "keys.rotate args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_slug"
+    },
+    "retire_previous_now": {
+      "type": "boolean",
+      "description": "Optional (default false)."
+    }
+  },
+  "required": [
+    "realm"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/keys.rotate.result.json",
+  "title": "keys.rotate result",
+  "type": "object",
+  "properties": {
+    "active_kid": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/kid"
+    },
+    "retiring_kid": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/kid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next_kid": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/kid"
+    }
+  },
+  "required": [
+    "active_kid",
+    "retiring_kid",
+    "next_kid"
+  ],
+  "additionalProperties": false
+}

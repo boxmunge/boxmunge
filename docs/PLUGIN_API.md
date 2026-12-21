@@ -751,6 +751,28 @@ heal never adopts such a project implicitly. Repairs report inactive or busy ent
 and continue with other plugins. Repair failures never roll back a platform upgrade. Every slot
 apply refreshes running API services and the enabled gate independently of plugin registrations.
 
+## Application identity actions (operator only)
+
+The registry defines these govern-tier actions for operator callers over SSH
+(`boxmunge identity`). No plugin can be granted any of them, and they are
+absent from the plugin catalogue. Each calls the root identity helper over SSH
+only; any other route answers `unavailable`. Only `identity.realms` and
+`identity.status` are open to agents (MCP). `identity.invite` and
+`identity.reinvite` return a one-time bearer enrolment link, and
+`identity.members` returns personal data, so none of them is ever open to an
+agent.
+
+| Action | Parameters | Returns |
+|---|---|---|
+| `identity.realms` | none | the realms on the box, each with its member projects |
+| `identity.status` | `project` | the project's realm, client, roles and brand |
+| `identity.rotate_secret` | `project`, `staging`?, `revoke_previous`?, `revoke_sessions`? | the new client's ids; the secret goes to the project's `identity.env` and is never returned |
+| `identity.invite` | `realm`, `roles`?, `realm_admin`?, `ttl_seconds`?, `name_hint`? | the enrolment link, returned once, and its expiry |
+| `identity.members` | `realm` | the realm's users and pending invites |
+| `identity.disable` | `realm`, `user_id` | the user's state and what was ended |
+| `identity.enable` | `realm`, `user_id` | the user's state |
+| `identity.reinvite` | `realm`, `user_id`, `ttl_seconds`? | a new enrolment link, once |
+
 ## Reference dashboards
 
 The [starter and badge](../plugins/README.md) run locally or as reviewed plugin

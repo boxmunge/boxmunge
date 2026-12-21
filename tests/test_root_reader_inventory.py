@@ -51,6 +51,14 @@ def _sites(helpers: set[str], *, read_only: bool = False) -> set[Site]:
 
 # Readers whose refusals are tested somewhere other than a row above.
 ELSEWHERE: dict[Site, str] = {
+    ("identity/env_files.py", "read"): "identity/test_env_files.py (identity.env read by root's identity helper: no-follow, FIFO refused at once, 4 KiB cap, malformed rewritten)",
+    ("identity/membership.py", "_image_sha256"): "identity/test_ensure.py, identity/test_identity_ensure_wrapper.py (brand images: no-follow, 64 KiB cap, empty refused)",
+    ("identity/release_source.py", "read_image"): "identity/test_identity_ensure_wrapper.py (brand images read from the release tree with the no-follow cap)",
+    ("identity/gate_probe.py", "last_result"): "identity/test_gate_probe.py (root-written probe record; malformed refused)",
+    ("identity/gate_probe.py", "running_image"): "identity/test_gate_probe.py (approved Caddy digest from the override, bounded no-follow read)",
+    ("identity/auth_host_list.py", "read"): "identity/test_caddy_gate_platform.py (deploy-readable auth-host list: no-follow, 1 MiB cap, link, unreadable and malformed refused)",
+    ("identity/auth_host_list.py", "write"): "identity/test_caddy_gate_platform.py (the same list, read before an unchanged rewrite is skipped)",
+    ("identity/gate_probe_sandbox.py", "_cdn_lines"): "identity/test_gate_probe.py (trusted-CDN lines copied into the throwaway probe only)",
     ("commands/app_keys_ensure.py", "ensure"): "test_app_keys_ensure.py (bounded registry; links, FIFO, oversize and missing registry refused before key access)",
     ("plugin_spool_retention.py", "trim"): "test_plugin_redeploy_fixes2.py (bounded no-follow reads in root-held result directory; symlink targets remain untouched)",
     ("plugin_spool.py", "claims"): "test_plugin_redeploy.py (bounded no-follow claims; duplicate keys, links and special files refused)",
@@ -152,6 +160,7 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 # rise fails. A lower count is welcome, and the baseline may be lowered to
 # match when convenient.
 RAW_READS: dict[str, int] = {
+    "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
@@ -180,8 +189,9 @@ RAW_READS: dict[str, int] = {
     "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install
     "theme_package.py": 1,  # shipped theme_spdx.json: deploy cannot write the install
     "theme_values.py": 2,  # shipped theme_tokens.json and theme_limits.json: same root-held install
-    # The release bundle's floor and root:deploy caddy/compose.yml in root:deploy 0750 caddy/
-    "supply_chain/caddy_digest.py": 1,
+    # The release bundle's floor, root:deploy caddy/compose.yml and root's own
+    # compose.override.yml (the identity gate probe's "is this a switch"), in root:deploy 0750 caddy/
+    "supply_chain/caddy_digest.py": 2,
     # The pyproject.toml of the bundle or checkout being built or installed (its CLI)
     "release_version.py": 1,
     "readiness.py": 1, "upgrade_floor.py": 1,
