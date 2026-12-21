@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/realm.tombstone.result.json",
+  "title": "realm.tombstone result",
+  "type": "object",
+  "properties": {
+    "realm_id": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_id"
+    },
+    "tombstoned_at": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "realm_id",
+    "tombstoned_at"
+  ],
+  "additionalProperties": false
+}

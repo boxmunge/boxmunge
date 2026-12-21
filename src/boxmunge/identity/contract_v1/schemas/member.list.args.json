@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/member.list.args.json",
+  "title": "member.list args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_slug"
+    }
+  },
+  "required": [
+    "realm"
+  ],
+  "additionalProperties": false
+}

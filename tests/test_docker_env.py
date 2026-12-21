@@ -38,6 +38,8 @@ _SPAWN_MODULES = set(_SPAWNERS) | {"asyncio.subprocess"}
 # A new spawn site fails test_every_spawn_is_classified until it is one or
 # the other. "?" is a program the scan cannot read from the source.
 NOT_DOCKER = {
+    ("identity_client.py", "_run", "?"): "fixed identity helper wrapper, directly or via sudo -n with a fixed environment; never invokes Docker",
+    ("identity_client.py", "slot_version", "?"): "runs a slot's boxmunge-server --version with a fixed environment; never invokes Docker",
     ("app_keys_client.py", "ensure", "?"): "fixed app-key wrapper, directly or via sudo -n with a scrubbed environment; its remap checks construct their own Docker environment",
     ("ui_enable.py", "enable_as_deploy", "sudo"): "deploy's ui enable: sudo -n of root's fixed boxmunge-ui wrapper with a fixed environment; root's enable builds its own Docker environment",
     ("consent_snapshot_client.py", "update", "?"): "root consent snapshot wrapper, directly or via sudo -n with a fixed environment; only publishes/removes root metadata, never invokes Docker",

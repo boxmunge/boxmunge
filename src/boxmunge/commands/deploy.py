@@ -12,7 +12,7 @@ from boxmunge.consent_snapshot_client import update as update_consent_snapshot
 from boxmunge.admin_startup import warn_unstable_admin
 from boxmunge.plugin_name_reuse import print_project_name_reuse_notices
 from boxmunge.bind_sources import BindSourceError
-from boxmunge.commands import deploy_handover, deploy_storage
+from boxmunge.commands import deploy_handover, deploy_storage, identity_deploy
 from boxmunge.commands.release_config import (
     decide_release_users, generate_release_config, promote_candidates,
 )
@@ -31,7 +31,7 @@ from boxmunge.cve.quarantine import is_quarantined
 from boxmunge.dns_preflight import release_ready
 from boxmunge.docker import CaddyConfigRejected, caddy_reload, DockerError
 from boxmunge.fileutil import project_lock, LockError
-from boxmunge.identity import register_project_identity
+from boxmunge.project_identity import register_project_identity
 from boxmunge.intake import (
     IntakeError, check_installable, extract_candidate, incoming_workspace,
     report_refusal, validate_release_tree,
@@ -233,12 +233,16 @@ def _start_release(
     rc = run_pre_deploy_hook(project_name, paths, manifest)
     if rc != 0:
         return rc
+    configured = False
     try:
         generate_release_config(project_name, paths, manifest, component, decision.users,
                                 decision.digests)
+        configured = True
         if decision.clearance is not None:
             require_unchanged(paths, decision.clearance)
     except (OSError, ValueError, DeployRefused) as e:
+        if configured:   # a failed generate_release_config reverted its own ensure
+            identity_deploy.settle(paths, project_name, None)
         print(f"ERROR: {project_name} was not started ({production_now(paths, project_name)})."
               f" Fix the following and deploy again:\n{e}", file=sys.stderr)
         if decision.clearance is not None:
@@ -336,6 +340,7 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
     if clearance is None and is_quarantined(project_name, paths):
         print(f"ERROR: {project_name} is CVE-quarantined and the images of {actual_ref} "
               f"were not scanned; nothing was started.", file=sys.stderr)
+        identity_deploy.settle(paths, project_name, None)
         raise NotStarted(f"the images of {actual_ref} were not scanned")
     started_at = time.monotonic()
     info = commit_info(paths, project_name, actual_ref, component)
@@ -350,6 +355,7 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
             deploy_handover.not_started(project_name)
         if clearance is not None:
             keep_quarantined(paths, project_name)
+        identity_deploy.settle(paths, project_name, None)   # nothing recorded: revert now
         raise
     if handover and started:
         deploy_handover.end(paths, project_name, manifest, component)
@@ -365,6 +371,8 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
                                 digests=digests, component=component,
                                 meta=release_meta(component, rc, started_at, info))
             update_consent_snapshot(paths, "publish", project_name)
+        else:   # a failed first deploy records nothing, so settle never ran: revert now
+            identity_deploy.settle(paths, project_name, None)
     if rc != 0:
         if clearance is not None:
             keep_quarantined(paths, project_name)

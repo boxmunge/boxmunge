@@ -52,7 +52,7 @@ STARTS = {
     ("cve/quarantine.py", "lift_quarantine"): RUNS_OVERLAY,
     ("production_stopped.py", "start_stopped"): RUNS_OVERLAY,
     ("staging_bringup.py", "_prepare_storage"): STAGING,
-    ("staging_bringup.py", "bring_up_staging"): STAGING,
+    ("staging_bringup.py", "_bring_up"): STAGING,
 }
 
 

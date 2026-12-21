@@ -476,6 +476,11 @@ BOX_OWNED_ENTRIES: dict[str, str] = {
     "caddy.staging.override.conf": "it replaces the generated staging Caddy config "
                                    "verbatim, so only an operator may place it, "
                                    "directly on the server",
+    "identity.env": "root writes the OIDC client settings on the server at deploy; "
+                    "rotate the secret with 'identity rotate-secret <project>'",
+    "identity-staging.env": "root writes staging's OIDC client settings on the server "
+                            "at stage; rotate it with 'identity rotate-secret <project> "
+                            "--staging'",
 }
 
 # Entries boxmunge itself creates in a project directory.

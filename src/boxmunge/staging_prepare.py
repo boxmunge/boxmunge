@@ -14,7 +14,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from boxmunge.fs_tree import mkdir_nofollow
-from boxmunge.compose import generate_staging_compose_override, load_user_compose
+from boxmunge.identity import env_files
+from boxmunge.compose import (
+    generate_staging_compose_override, identity_env_file, load_user_compose,
+)
 from boxmunge.compose_mounts import (
     file_entries, has_env_substitution, path_within, project_rel,
 )
@@ -63,13 +66,15 @@ def write_staging_overlay(paths: BoxPaths, project: str, manifest: dict[str, Any
                           digests: ReleaseDigests | None) -> dict:
     """Write staging's overlay, running the `digests` the stage resolved
     (None before they are: the stage's pull and model read its tags);
-    returns the resolved user compose model."""
+    returns the resolved user compose model. Staging's OIDC service reads
+    identity-staging.env, never production's identity.env."""
     user_compose = load_user_compose(release / "compose.yml", project)
     approvals = digests.overlay() if digests is not None else {}
     # mode=0o644: read by `docker compose` in deploy and root contexts.
     atomic_write_text(dest_dir / STAGING_OVERLAY, generate_staging_compose_override(
         manifest, env_files=env_files_for_staging(paths, project, release) or None,
-        user_compose=user_compose, users=users, **approvals), mode=0o644)
+        user_compose=user_compose, users=users,
+        identity_env=identity_env_file(paths, manifest, staging=True), **approvals), mode=0o644)
     return user_compose
 
 
@@ -203,6 +208,23 @@ def precheck_candidate(paths: BoxPaths, project: str, manifest: dict[str, Any],
         require_staging_files(staging, paths.project_dir(project), set())
 
 
+# The OIDC client settings: root writes each, and a copy would put production's
+# secret beside staging's data (or an old secret over a rotated one).
+IDENTITY_ENV_FILES = (env_files.PRODUCTION_FILE, env_files.STAGING_FILE)
+
+
+def refuse_identity_env_copy(plan: CopyPlan) -> None:
+    """Refuse a data copy that would carry either identity env file."""
+    found = sorted({store.key for pair in plan.pairs for store in pair if store.kind == "bind"
+                    and store.key[2:].split("/", 1)[0] in IDENTITY_ENV_FILES})
+    if found:
+        raise StagingDataError(
+            f"staging.copy_data would copy {', '.join(found)}, the OIDC client settings root "
+            f"writes for each environment; staging gets its own identity-staging.env. Stop "
+            f"mounting the file as a data store (identity.oidc.service receives it as an "
+            f"env_file), or map it to null in staging.copy_data.sources.")
+
+
 def check_staging_storage(paths: BoxPaths, project: str,
                           manifest: dict[str, Any]) -> CopyPlan | None:
     """Validate the slot's staging files, prove staging disjoint from
@@ -224,6 +246,8 @@ def check_staging_storage(paths: BoxPaths, project: str,
         else:
             print("  Planning the copy of production data...")
             plan = plan_staging_copy(paths, project, manifest, prod, staging)
+    if plan is not None:
+        refuse_identity_env_copy(plan)
     copied = {dest.ref for _, dest in plan.pairs if dest.kind == "bind"} if plan else set()
     require_staging_files(staging, paths.project_dir(project), copied)
     return plan

@@ -4,13 +4,21 @@
 The journaled Caddy staging site, the storage check (validation, isolation
 against production, the copy plan), the optional data copy into staging's
 own stores, `compose up` of `<project>-staging` from the slot, the Caddy
-reload and the staging smoke.
+reload, the identity gate probe and the staging smoke.
+
+Identity (a release with `identity:` or a route `gate:`): before the Caddy
+site, the D-G refusal and `identity ensure --staging`, which mints the
+`<project>-staging` client into identity-staging.env (production must have
+joined the realm first). Every staging teardown (a failed stage, unstage,
+promote) removes that client again (identity_deploy.remove_staging_client).
 """
 from __future__ import annotations
 
+import os
 import sys
 from typing import TYPE_CHECKING, Any
 
+from boxmunge import identity_client
 from boxmunge.fs_nofollow import mkdir_p_deploy
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.caddy import generate_staging_caddy_config
@@ -20,6 +28,7 @@ from boxmunge.commands import (
     deploy_checks, deploy_images, deploy_storage, security_regression_guard,
 )
 from boxmunge.commands.chown_staging import rechownable
+from boxmunge.commands.identity_deploy import gated_routes, uses_identity
 from boxmunge.compose_guard import compose_up_checked
 from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.commands.quarantine_gate import Clearance, clear_release, verify_started
@@ -166,13 +175,58 @@ def _reload_caddy(paths: BoxPaths, project: str) -> bool:
     return True
 
 
+def ensure_staging_identity(paths: BoxPaths, project: str, manifest: dict[str, Any]) -> None:
+    """D-G, then the staging client. Raises DeployRefused; whatever the helper
+    minted before refusing goes with the stage's teardown."""
+    if not uses_identity(manifest):
+        return
+    override = paths.project_staging_caddy_override(project)
+    if os.path.lexists(override):
+        raise DeployRefused([
+            f"{override.name} replaces the generated staging site, so the staging gate and "
+            f"staging's own sign-in client would not apply. Remove {override} from the server "
+            f"(staging then gets the generated, gated site), or remove identity: and the route "
+            f"gate: from the manifest, then stage again."])
+    identity_client.ensure(paths, project, staging=True)
+    from boxmunge.commands.identity_deploy import require_env_file
+    require_env_file(paths, project, manifest, staging=True)
+
+
+def _probe_ok(paths: BoxPaths, project: str, manifest: dict[str, Any]) -> bool:
+    """The gate probe of staging's gated routes, once its site is live."""
+    if not gated_routes(manifest):
+        return True
+    from boxmunge.identity.gate_probe import probe_deploy
+    print("  Probing staging's gated routes through Caddy...")
+    try:
+        probe_deploy(paths, project, manifest, staging=True)
+    except DeployRefused as e:
+        print(f"  ERROR: The staging gate probe failed:\n{e}", file=sys.stderr)
+        log_error("stage", f"Staging gate probe failed: {e}", paths, project=project)
+        return False
+    print("  Gate probe passed.")
+    return True
+
+
 def bring_up_staging(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
                      pull: bool, access: StagingAccess) -> int:
     """Run staging from the slot, its site protected as `access` decided.
     Returns 0, or 1 with the failure reported (the caller tears the stage
-    down)."""
-    release = release_dir(slot_dir(paths, project))
+    down, which also removes its staging identity client)."""
     print(f"Staging {project}...")
+    try:
+        ensure_staging_identity(paths, project, manifest)
+    except DeployRefused as e:
+        print(f"  ERROR: Staging cannot start as it is:\n{e}", file=sys.stderr)
+        print("  Staging was not started.", file=sys.stderr)
+        log_error("stage", f"Stage refused: {e}", paths, project=project)
+        return 1
+    return _bring_up(paths, project, manifest, pull=pull, access=access)
+
+
+def _bring_up(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
+              pull: bool, access: StagingAccess) -> int:
+    release = release_dir(slot_dir(paths, project))
     # Journaled like production's site: if Caddy rejects it, the reload
     # restores the last accepted config instead of leaving it to break the
     # next reload of every project.
@@ -213,7 +267,7 @@ def bring_up_staging(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
             print(f"  ERROR: Staging does not run what was scanned: {e}", file=sys.stderr)
             log_error("stage", f"Stage refused after the start: {e}", paths, project=project)
             return 1
-    if not _reload_caddy(paths, project):
+    if not _reload_caddy(paths, project) or not _probe_ok(paths, project, manifest):
         return 1
     if any(svc.get("smoke") for svc in manifest.get("services", {}).values()):
         print("  Running smoke tests in containers...")

@@ -46,8 +46,9 @@ RECORD_VERSION = 2
 # (CONTROL_DIRS) are guarded by the bind-mount rules, not by content
 # hashing. secrets.env is not hashed either: `secrets set` rewrites it
 # between deploys, and its values reach only the containers' environments;
-# the bind-mount rules keep containers off it.
-_UNHASHED = frozenset({"secrets.env"})
+# the bind-mount rules keep containers off it. Nor are the identity env
+# files, which root rewrites on a secret rotation between deploys.
+_UNHASHED = frozenset({"secrets.env", "identity.env", "identity-staging.env"})
 _CONTROL_FILES = tuple(
     e for e in CONTROL_ENTRIES
     if e not in CONTROL_DIRS and e not in _UNHASHED
