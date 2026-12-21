@@ -48,14 +48,21 @@ def handle_block(site: str, path: str | None) -> str:
 
 
 _OP = re.compile(r'^\s*header_(up|down) (\S+) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"$')
+# A deferred response op (`header >Field "re" "repl"`): what the client gets.
+_DEFERRED = re.compile(r'^\s*header >(\S+) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"$')
 
 
 def rewrites(block: str) -> list[tuple[str, str, str, str]]:
-    """(direction, field, regex, replacement) of each regex header op in the
-    app's reverse_proxy of a handle block, in order."""
-    proxy = block[block.rindex("reverse_proxy "):]
+    """(direction, field, regex, replacement) of each regex header op on the
+    app's request (reverse_proxy header_up) and its response (a deferred
+    `header >` op before the app's reverse_proxy), in order."""
+    app_at = block.rindex("reverse_proxy ")
     found = []
-    for line in proxy.split("\n"):
+    for line in block[:app_at].split("\n"):
+        m = _DEFERRED.match(line)
+        if m:
+            found.append(("down", m.group(1), m.group(2), m.group(3)))
+    for line in block[app_at:].split("\n"):
         m = _OP.match(line)
         if m:
             found.append((m.group(1), m.group(2), m.group(3), m.group(4)))

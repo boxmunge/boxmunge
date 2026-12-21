@@ -63,7 +63,10 @@ COOKIE_STRIP = f"(^|[^{_TCHAR}])[ \\t]*{_NAMES}([^{_TCHAR}][^;]*|$)"
 COOKIE_TIDY = r"^[ \t;,]+"
 # Response `Set-Cookie` (per line): a line whose cookie name (or, for a
 # nameless cookie, whose value) is a gate cookie becomes empty, which a
-# browser ignores. Caddy cannot delete one line among several.
+# browser ignores. Caddy cannot delete one line among several. Applied by a
+# deferred `header` op, not reverse_proxy's header_down: Caddy (2.11) skips
+# header_down on a WebSocket 101, which would let an app plant a gate cookie
+# on an upgrade; a deferred op runs when any response, 101 included, is written.
 SET_COOKIE_STRIP = f"^[^{_TCHAR}]*{_NAMES}([^{_TCHAR}].*)?$"
 
 
@@ -150,12 +153,14 @@ def forward_auth_lines(rid: str, pad: str) -> list[str]:
 
 
 def app_proxy_lines(upstream: str, pad: str) -> list[str]:
-    """The app's reverse_proxy on a gated host, gate cookies stripped both ways."""
+    """The app's reverse_proxy on a gated host, gate cookies stripped both
+    ways. The Set-Cookie op comes first: inside a `route` it then wraps only
+    the app's response, never front's answer to the gate check."""
     inner = pad + "    "
-    return [f"{pad}reverse_proxy {upstream} {{",
+    return [f'{pad}header >Set-Cookie "{SET_COOKIE_STRIP}" ""',
+            f"{pad}reverse_proxy {upstream} {{",
             f'{inner}header_up Cookie "{COOKIE_STRIP}" ""',
             f'{inner}header_up Cookie "{COOKIE_TIDY}" ""',
-            f'{inner}header_down Set-Cookie "{SET_COOKIE_STRIP}" ""',
             f"{pad}}}"]
 
 

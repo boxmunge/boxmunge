@@ -8,9 +8,9 @@ carries `X-Test-Deny` (the test's "no gate session"), else 200. Every other path
 request. Every request front receives is appended to /tmp/seen.jsonl, which
 the test reads back.
 
-app (port 8000): echoes the request as JSON (method, path, every header
-line). `?set=<n>` adds the n-th Set-Cookie set below. A WebSocket upgrade is
-answered 101 with the same echo in an `X-Echo` header and the same
+app (ports 8000 and 9000: the sample manifest's web and live services):
+echoes the request as JSON (method, path, every header line). `?set=<n>`
+adds the n-th Set-Cookie set below. A WebSocket upgrade is answered 101 with the same echo in an `X-Echo` header and the same
 Set-Cookie lines, then closed.
 """
 import base64
@@ -97,4 +97,7 @@ if __name__ == "__main__":
             Front.token = f.read().rstrip("\n")
         ThreadingHTTPServer(("0.0.0.0", 7441), Front).serve_forever()
     else:
+        import threading
+        threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", 9000), App).serve_forever,
+                         daemon=True).start()
         ThreadingHTTPServer(("0.0.0.0", 8000), App).serve_forever()

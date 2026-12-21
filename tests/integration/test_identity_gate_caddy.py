@@ -32,6 +32,7 @@ GATE, TXN = "__Host-bm-gate", "__Host-bm-gate-txn"
 PROD, STAGING, AUTH = "shop.example.com", "staging.shop.example.com", "auth.example.com"
 CDN_CLIENT = "203.0.113.9"
 ROUTES = [(PROD, "/admin/x"), (STAGING, "/admin/x"), (PROD, "/ws/x")]
+LABEL = "boxmunge.test=identity-gate-caddy"   # every container and network this module makes
 
 _CLIENT = r'''
 import json, socket, ssl, sys
@@ -84,35 +85,45 @@ def stack(request, tmp_path_factory):
              + caddy_gen.generate_staging_caddy_config(m) + auth_sites.generate([AUTH]))
     assert token not in sites
     # The test network stands in for boxmunge-idp-ingress and boxmunge-proxy.
+    unmodified = sites
     sites = sites.replace(caddy_gate.FRONT_UPSTREAM, f"{front}:7441")
     trust = trust_region(CdnTrust(("127.0.0.1/32",), "X-Client-IP")) if request.param == "cdn" else []
-    caddyfile = tmp / "Caddyfile"
-    caddyfile.write_text("\n".join(["{", "    admin off", "    local_certs", *trust, "}", sites]))
-    for f in (caddyfile, tmp / "idp" / "proxy-token"):
+    caddyfile, generated = tmp / "Caddyfile", tmp / "generated.caddyfile"
+    head = ["{", "    admin off", "    local_certs", *trust, "}"]
+    caddyfile.write_text("\n".join([*head, sites]))
+    # As generated (front's real network name): what `caddy adapt` checks.
+    generated.write_text("\n".join([*head, unmodified]))
+    for f in (caddyfile, generated, tmp / "idp" / "proxy-token"):
         f.chmod(0o644)
+    label = ["--label", f"{LABEL}-{tag}"]
     try:
-        _run(["docker", "network", "create", "--internal", net])
-        _run(["docker", "run", "-d", "--name", front, "--network", net,
+        _run(["docker", "network", "create", *label, "--internal", net])
+        _run(["docker", "run", "-d", *label, "--name", front, "--network", net,
               "-v", f"{STUB}:/stub.py:ro", "-v", f"{tmp / 'idp'}:/idp:ro",
               PY, "python3", "-I", "/stub.py", "front", "/idp/proxy-token"])
-        _run(["docker", "run", "-d", "--name", app, "--network", net,
+        _run(["docker", "run", "-d", *label, "--name", app, "--network", net,
               *[a for alias in ("shop-web", "shop-live", "shop-staging-web", "shop-staging-live")
                 for a in ("--network-alias", alias)],
               "-v", f"{STUB}:/stub.py:ro", PY, "python3", "-I", "/stub.py", "app"])
-        _run(["docker", "run", "-d", "--name", cad, "--network", net,
-              "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro", "-v", f"{tmp / 'idp'}:/etc/caddy/idp:ro",
+        _run(["docker", "run", "-d", *label, "--name", cad, "--network", net,
+              "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro",
+              "-v", f"{generated}:/etc/caddy/generated.caddyfile:ro", "-v", f"{tmp / 'idp'}:/etc/caddy/idp:ro",
               CADDY])
         _run(["docker", "exec", cad, "sh", "-c", "for i in $(seq 50); do nc -z 127.0.0.1 443 "
               "&& exit 0; sleep 0.2; done; exit 1"])
-        yield {"mode": request.param, "caddy": cad, "front": front, "token": token, "sites": sites}
+        yield {"mode": request.param, "caddy": cad, "front": front, "app": app, "token": token,
+               "sites": sites, "label": label}
     finally:
         for name in (cad, app, front):
             _run(["docker", "rm", "-f", name], check=False)
         _run(["docker", "network", "rm", net], check=False)
+        left = _run(["docker", "ps", "-aq", "--filter", f"label={LABEL}-{tag}"], check=False).stdout
+        assert not left.strip(), f"containers left behind: {left}"
 
 
 def _send(stack, reqs):
-    return json.loads(_run(["docker", "run", "--rm", "--network", f"container:{stack['caddy']}", PY,
+    return json.loads(_run(["docker", "run", "--rm", *stack["label"], "--network",
+                            f"container:{stack['caddy']}", PY,
                             "python3", "-I", "-c", _CLIENT, json.dumps(reqs)]).stdout)
 
 
@@ -160,6 +171,7 @@ def test_cookie_vectors(stack, host, path):
                                         ("14", ["app_session"]), ("nameless", ["keep"])])
 def test_set_cookie_vectors(stack, host, path, which, kept):
     (resp,) = _send(stack, [_req(host, f"{path}?set={which}")])
+    assert resp["status"] in (200, 101), resp            # the app answered
     lines = [v.strip() for k, v in resp["headers"] if k.lower() == "set-cookie"]
     names = [n for n in map(c.set_cookie_name, lines) if n is not None]
     assert names == kept
@@ -210,10 +222,39 @@ def test_token_only_from_the_mount(stack):
 
 # --- fail closed --------------------------------------------------------------------
 
-@pytest.mark.parametrize("path", ["/ADMIN", "//admin/x", "/%2e/admin/x", "/Admin/x", "/admin%2Fx"])
-def test_path_variants_stay_gated(stack, path):
+PATH_VARIANTS = ["/ADMIN", "/Admin/x", "//admin/x", "///admin/x", "/%2e/admin/x", "/./admin/x",
+                 "/x/../admin/x", "/%61dmin/x", "/%41DMIN/x", "/admin%2Fx", "/admin%2fx", "/admin/",
+                 "/admin;x", "/admin%00", "/ws/x", "/WS"]
+
+
+@pytest.mark.parametrize("host", [PROD, STAGING])
+@pytest.mark.parametrize("path", PATH_VARIANTS)
+def test_path_variants_stay_gated(stack, host, path):
+    (resp,) = _send(stack, [_req(host, path, [("X-Test-Deny", "1")])])
+    assert resp["status"] in (400, 401), (path, resp)    # never the app's 200
+    if resp["status"] == 401:
+        assert "sign_in_required" in resp["body"]
+
+
+@pytest.mark.parametrize("path", ["/__BoxMunge/gate/signout", "/__BOXMUNGE/gate/x", "/__boxmunge/GATE/x",
+                                  "//__boxmunge/gate/x", "/%5F%5Fboxmunge/gate/x"])
+def test_reserved_prefix_case_variants_go_to_front(stack, path):
+    _seen(stack)
     (resp,) = _send(stack, [_req(PROD, path, [("X-Test-Deny", "1")])])
-    assert resp["status"] == 401 and "sign_in_required" in resp["body"]
+    seen = _seen(stack)
+    assert resp["status"] == 200 and len(seen) == 1, (path, resp, seen)
+    assert json.loads(resp["body"])["path"] == seen[0]["path"]   # front's echo, not the app's
+
+
+def test_caddy_adapts_the_generated_config(stack):
+    r = _run(["docker", "exec", stack["caddy"], "caddy", "adapt", "--config",
+              "/etc/caddy/generated.caddyfile", "--adapter", "caddyfile", "--validate"], check=False)
+    assert r.returncode == 0, r.stderr
+    adapted = json.loads(r.stdout)
+    text = json.dumps(adapted)
+    assert "/gate/check?route=g-50593ac22e94aef485e2" in text
+    assert caddy_gate.FRONT_UPSTREAM in text and "{file./etc/caddy/idp/proxy-token}" in text
+    assert stack["token"] not in text
 
 
 def test_auth_host_serves_only_r(stack):
