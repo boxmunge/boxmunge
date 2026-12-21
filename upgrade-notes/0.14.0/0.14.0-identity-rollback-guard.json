@@ -1,0 +1,12 @@
+{
+  "id": "0.14.0-identity-rollback-guard",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Rolling back below 0.13.4 is refused while a project uses identity",
+  "change": "Nothing changes for a project until you add `identity:` or a route `gate:` to its manifest. Once a project uses either, boxmunge refuses to downgrade the box to a release below 0.13.4, because those releases would regenerate its Caddy site without the gate and publish the gated routes. The refusal names the projects, makes no blocklist entry and changes nothing. To go back that far, remove `identity:` and every route `gate:` and redeploy; or roll back to 0.13.4 or later, where gated routes stay closed (answering 503) until you upgrade again. A box with no project using identity can roll back freely. Boxes older than 0.13.2 install 0.13.2 first.",
+  "verify": "On a box that uses identity, `sudo /opt/boxmunge/bin/boxmunge-upgrade force-target 0.13.3` refuses and names the projects. On a box that does not, it proceeds as before.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}
