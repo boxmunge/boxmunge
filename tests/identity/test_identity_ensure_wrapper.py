@@ -403,3 +403,17 @@ def test_status_of_a_realm_that_is_not_ready_reports_no_client(box, capsys):
                     "state": "store_too_new", "revision": None, "clients": None, "brand": None}
     out = helper_views.status(box.paths, NotReady(), Request("status", project="shop"))
     assert out["client"] is None and out["staging_client"] is None and out["state"] == "store_too_new"
+
+
+def test_every_run_recreates_the_auth_host_list(box, monkeypatch):
+    """A crash between realms.json and the list, or realms.json restored
+    alone, must not leave deploy's reserved-host check blind."""
+    from boxmunge.identity import auth_host_list, gate_probe_cmd
+    box.deploy("shop", manifest("shop"))
+    listed = auth_host_list.path(box.paths)
+    expected = auth_host_list.read(box.paths)
+    assert expected
+    listed.unlink()
+    monkeypatch.setattr(gate_probe_cmd, "run", lambda paths: [])
+    assert box.run("probe") == 0
+    assert auth_host_list.read(box.paths) == expected

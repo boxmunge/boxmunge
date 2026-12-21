@@ -236,8 +236,21 @@ def _ask_tty(prompt: str) -> str:
     return typed
 
 
+def repair_auth_host_list(paths) -> None:
+    """Rewrite deploy's auth-host list from realms.json (byte-compared, so
+    usually no write). A crash between the two writes, or realms.json put
+    back alone, would otherwise leave deploy's reserved-host check blind
+    until the next realms change."""
+    from boxmunge.identity import auth_host_list
+    with realms.file_lock(paths):
+        data = realms.load(paths)
+        if data is not None:
+            auth_host_list.write(paths, data)
+
+
 def run(paths, req: Request, *, idp_factory=None, ask=_ask_tty) -> int:
     who = actor()
+    repair_auth_host_list(paths)
     idp_factory = idp_factory or (lambda: admin_client(who))
     from boxmunge.identity.notices import deliver
     if req.verb == PROBE_VERB:
