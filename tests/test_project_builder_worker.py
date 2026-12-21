@@ -25,6 +25,7 @@ def _use(monkeypatch, run):
 
 @pytest.fixture(autouse=True)
 def build_account(monkeypatch):
+    monkeypatch.setattr(builders, '_mem_total_kib', lambda: FAKE_MEM_KIB)
     monkeypatch.setattr(builders, 'worker_ids', lambda: IDS)
     monkeypatch.setattr(builders, 'step_ids_problem', lambda steps: None)
 
@@ -114,7 +115,10 @@ class FakeDocker:
 
 
 REGISTERED = ('remote', f'docker-container://{WORKER}')
-CURRENT = builders._spec(True, IDS)
+FAKE_MEM_KIB = 4 * 1024 * 1024
+with pytest.MonkeyPatch.context() as _mp:
+    _mp.setattr(builders, '_mem_total_kib', lambda: FAKE_MEM_KIB)
+    CURRENT = builders._spec(True, IDS)
 
 
 @pytest.fixture
@@ -615,3 +619,32 @@ def test_worker_inspection_failure_leaves_all_resources_unchanged(monkeypatch, o
     assert fake.volumes == {CACHE: OWNER} and fake.running == set()
     assert fake.verbs() == (['info', 'container inspect'] if operation == 'ensure'
                             else ['container inspect'])
+
+
+@pytest.mark.parametrize('kib, limit', [(4 * 1024 * 1024, '2048m'), (1024 * 1024, '512m'), (512 * 1024, '512m')])
+def test_the_worker_is_capped_at_half_the_ram_swap_included_with_a_floor(monkeypatch, kib, limit):
+    monkeypatch.setattr(builders, '_mem_total_kib', lambda: kib)
+    fake = FakeDocker()
+    _use(monkeypatch, fake)
+    builders.ensure('shop')
+    create = next(c for c in fake.calls if c[1:2] == ['create'] and c[2:3] == ['--name'])
+    assert create[create.index('--memory') + 1] == limit
+    assert create[create.index('--memory-swap') + 1] == limit
+
+
+def test_a_worker_made_without_the_cap_is_recreated(monkeypatch):
+    fake = FakeDocker(spec='0123456789abcdef', builder=REGISTERED)
+    _use(monkeypatch, fake)
+    builders.ensure('shop')
+    assert fake.workers == {WORKER: CURRENT}
+
+
+def test_meminfo_is_read_or_refused(monkeypatch, tmp_path):
+    monkeypatch.undo()
+    good = tmp_path / 'meminfo'
+    good.write_text('MemFree: 1 kB\nMemTotal:        2097152 kB\n')
+    monkeypatch.setattr(builders, '_MEMINFO', str(good))
+    assert builders._mem_total_kib() == 2097152 and builders._memory_limit() == '1024m'
+    good.write_text('MemFree: 1 kB\n')
+    with pytest.raises(DockerError, match='MemTotal'):
+        builders._mem_total_kib()

@@ -48,6 +48,11 @@ from boxmunge.paths import BoxPaths, validate_storage_project_name
 BUILDKIT_IMAGE = "moby/buildkit@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be"
 CACHE_RESERVED_MB = 1000
 CACHE_MAX_MB = 5000
+# A build must not take the whole box: half of RAM caps the worker, whose
+# peaks (with dockerd's) reach 1.5 GB on a 4 GB box; swap is capped equally.
+BUILD_MEMORY_FRACTION = 0.5
+BUILD_MEMORY_FLOOR_MB = 512
+_MEMINFO = "/proc/meminfo"
 _STATE_DIR = "/home/user/.local/share/buildkit"
 # The image's runtime directory (its XDG_RUNTIME_DIR and BUILDKIT_HOST) and
 # temporary directory belong to its uid 1000: the worker gets a runtime
@@ -110,10 +115,26 @@ def _owner(ids: BuildIds) -> str:
     return f"{ids[0]}:{ids[1]}"
 
 
+def _mem_total_kib() -> int:
+    with open(_MEMINFO, encoding="ascii") as f:
+        for line in f:
+            fields = line.split()
+            if fields[:1] == ["MemTotal:"] and fields[2:] == ["kB"]:
+                return int(fields[1])
+    raise DockerError(f"Cannot read MemTotal from {_MEMINFO}: the build worker's memory cap is "
+                      f"sized from it.")
+
+
+def _memory_limit() -> str:
+    """The worker's --memory and --memory-swap (docker's size syntax)."""
+    return f"{max(BUILD_MEMORY_FLOOR_MB, int(_mem_total_kib() * BUILD_MEMORY_FRACTION) // 1024)}m"
+
+
 def _spec(remapped: bool, ids: BuildIds) -> str:
     """What a worker is made from; a worker made otherwise is recreated."""
     return hashlib.sha256(json.dumps([BUILDKIT_IMAGE, _BUILDKITD_FLAGS, _SECURITY, _STATE_DIR,
-                                      _RUNTIME_DIR, _TMP_DIR, _id_files(ids, remapped)]
+                                      _RUNTIME_DIR, _TMP_DIR, _id_files(ids, remapped),
+                                      _memory_limit()]
                                      ).encode()).hexdigest()[:16]
 
 
@@ -210,6 +231,7 @@ def _create_worker(project: str, remapped: bool, ids: BuildIds) -> None:
         _ensure_volume(cache, ids, remapped)
         run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped, ids)}',
              '--restart', 'no', '--user', _owner(ids),
+             '--memory', _memory_limit(), '--memory-swap', _memory_limit(),
              *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
              '--tmpfs', f'{_RUNTIME_DIR}:uid={uid},gid={gid},mode=0700', '--env', f'TMPDIR={_TMP_DIR}',
              '--mount', f'type=volume,src={cache},dst={_STATE_DIR},volume-nocopy',
