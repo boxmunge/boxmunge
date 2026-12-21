@@ -532,6 +532,61 @@ See [CVE_POLICY.md](CVE_POLICY.md) for posture tiers, the suppression workflow, 
 
 The action audit log (`/opt/boxmunge/logs/audit.jsonl`) carries the filesystem's append-only attribute, which only root can set or clear. `deploy` writes it (the API daemon, the CLI and MCP all run as `deploy`), but through ordinary file operations it cannot truncate, rewrite, rename or delete it, and rotation runs as root. That stops casual or accidental tampering by code running as `deploy`, and makes tampering by code without root show: `health` reports an error when the log is missing, replaced or has lost the attribute, and only root can clear it. It does not stop a deliberate takeover of `deploy`. `deploy` is in the `docker` group, which is root-equivalent (TRUST_MODEL.md, "What We Don't Isolate"), so whoever controls it can reach root through Docker (a privileged container, say), clear the attribute and rewrite or erase the log, and the health check with it. Nor does the attribute stop false entries: whoever controls `deploy` can append lines that never happened. Read the log as the record of what was appended, trustworthy as long as nothing reached root, not as proof that each line is true. Root never clears the attribute of a log that may be held open: the monthly rotation copies the sealed log to an archive root owns and seals, and creates and seals each new log while `logs/` is closed to other users, so no descriptor opened by another user predates the attribute. On a host that cannot set the attribute (some filesystems and containers), install records this and `health` warns that `deploy` can rewrite the log there. See OPERATIONS.md, "The action audit log".
 
+## The dashboard's Caddy sites are root's
+
+The Caddy sites of the dashboard's sign-in host and of each plugin's dashboard host live in `/opt/boxmunge/caddy/ui-sites/`: a directory owned by root, mode 0755, holding one root-owned file, `boxmunge-ui.conf`. Caddy reads it through a read-only bind mount, and the Caddyfile imports it before the project sites. Project site files, which `deploy` writes, cannot change or remove these sites. A pre-release 0.13 build wrote the file to `caddy/sites/` with the project sites; heal moves it. Writing the file checks the directory's owner and mode, that `caddy/sites/` is sticky and that Caddy mounts the directory, and a file Caddy rejects is put back as Caddy last accepted it.
+
+`caddy/sites/` itself stays `deploy`'s to write, for project sites, with the sticky bit: `deploy` replaces or removes only the site files it owns, which are all of them (boxmunge writes project site files as `deploy` even when it runs as root). No project site may answer for a host the dashboard reserves (the sign-in host, and each plugin's UI host whatever its state): Caddy sorts a site with a path, such as `auth.example.com/*`, ahead of the dashboard's bare `auth.example.com` site, wherever each is. Caddy itself reads the project site files for this check (`caddy adapt`, in the running Caddy container, or in a throwaway one of its image when it is stopped), and every host matcher in what it produces is compared with the reserved hosts, lowercase and without a trailing dot, whatever its path; a host matcher that is not ASCII (write an international name in its `xn--` form) or holds a placeholder is refused too, as is a check that fails or cannot run. Where it runs: every Caddy reload is refused while a file serves a reserved host (or while `ui.json` or `plugins.yml` cannot be read). Once Caddy has reloaded, the files are checked again; a file written in between is renamed out of the import (`<name>.refused-<id>`, kept for inspection) and Caddy reloads without it, which is logged and alerted. install's Caddy recreate and its issuer and email steps are refused the same way; the nightly Caddy container update sets such a file aside before it recreates Caddy, and is refused when the check cannot run; after the user-namespace migration starts Caddy, the files are checked by that Caddy and set aside before its first reload (the check runs after the start because, before it, no Caddy runs on the remapped daemon to read them). Each file set aside is named in one report, logged and alerted, as is one that could not be set aside. Caddy starts that boxmunge does not make, such as its restart policy at boot or a host reboot, or a manual `docker restart` or `docker compose up`, load the site files without this check; health's `reserved-hosts` row is what detects a file found then. `health` names such a file (`reserved-hosts`), and a deploy naming a reserved host is refused before it writes anything. A project wildcard site cannot answer for a reserved host either: each keeps an exact site, which Caddy answers ahead of any wildcard. `health`'s `ui-sites` row warns when any of this drifts.
+
+Where this sits in the trust model:
+
+- The root-only directory and the reserved-host checks keep the sign-in and plugin sites from being changed through project site files.
+- Approvals cover agents and plugins acting through the action API.
+- The `deploy` account is the box owner's, and is root-equivalent: a project's `pre_deploy` hook runs as `deploy`, which can use Docker (TRUST_MODEL.md, "What We Don't Isolate"). So giving an agent or a CI key deploy rights gives it the box; choose what you delegate accordingly.
+
+## Private plugins: source ownership and project exposure
+
+Source plugin code comes from the deploy user: private Git is fetched with that
+account's credentials, or a bundle is unpacked as that account. Root makes a
+bounded, no-follow copy and builds only that tree in the rootless worker.
+The selected subtree must be self-contained; its compose files and app admin
+contract cannot replace the platform template. Image USER and VOLUME settings
+cannot change the generated runtime identity or mounts. Registry plugins retain
+signature/publisher verification; private source plugins use the recorded commit
+or bundle SHA256 and local image ID. Both use the same isolated runtime and gate.
+
+Access comes from the **exposing project**, through its deployed consent, and
+from root's box-side entries, capped by root's policy. Source changes by the
+deploy user cannot expand access. Ordinary project `observe` exposes app data,
+`operate` includes reads and app actions, and `manage` also permits project
+platform actions. A manifest wildcard can only expose observe. Consent is read
+from root-held deployed-release snapshots, never the editable live manifest.
+A deploy user who controls a project's release can change what that project
+exposes on deployment; the plugin cannot expose other projects for itself.
+
+Logs and per-project security results require separate root per-plugin/project
+flags; box-wide security views and ending other sessions require the separate
+per-plugin security flag. Every sensitive read/security use requires a passkey.
+Consent at any level cannot grant those flags or box-wide actions. Approvals
+bind the registered plugin, action, project and parameters and retain their own
+ceremony. Self sign-out is session-owned and independent of plugin access.
+
+Missing/unreadable box consent or malformed policy denies plugin access and
+appears in health. Missing project snapshots contribute no manifest consent;
+default platform reads remain available. See [the access contract](../PLUGIN_API.md#project-consent-and-box-policy-in-0131)
+and [operator controls](OPERATIONS.md#plugin-access-in-0131).
+
+Source plugin images, existing containers and recorded pinned build bases are
+scanned under the balanced policy. Install, redeploy, rollback and heal of a new
+image scan before start and refuse quarantine-level CVEs or incomplete scans.
+Heal of an already-admitted image scans and alerts while keeping it running;
+older images without admission records are treated as admitted-unknown and
+alert. Fleet scans alert and keep plugins running. Automatic plugin quarantine,
+its held 503 and automatic lift are unavailable in 0.13.1; consent is retained.
+Interrupted swap recovery can restore the previously running image after an
+incomplete scan with an alert; a quarantine-level CVE still prevents recovery.
+See [runner recovery](OPERATIONS.md#source-plugin-redeploy-runner).
+
 ## Cooldown
 
 Every registry image a project runs is identified by a digest the box approved,
@@ -716,11 +771,12 @@ Signatures are checked on the way past the cooldown, not on a deploy. A digest a
 
 **How a signature is checked.** The box's pinned cosign (`/usr/local/bin/cosign`, hash-pinned by `bootstrap/cosign.sh`) runs `cosign verify` with the issuer and subject regexp against `<repository>@<digest>`, never a tag. boxmunge then reads cosign's output and checks again that every signature listed is for that repository and digest, from that issuer, with a subject the regexp matches in full and, when the trust names one, from its GitHub source repository. A GitLab CI identity has no such pin here: a GitLab subject names the project's pipeline config (`ci_config_ref_uri`), and an included shared config is not told apart from the project's own, so trust such an identity only when the config it names is the publisher's own. cosign runs with a fixed environment and `SIGSTORE_NO_CACHE=true`, in a fresh, empty home directory made for that one check and deleted after it. No sigstore trust state is kept on disk for anyone to rewrite: the trust anchor is the root embedded in the hash-pinned binary, and every check refreshes the trusted metadata from the sigstore TUF repository.
 
-**Egress.** A check reaches three places, which the box's firewall or proxy must allow (the standard `HTTPS_PROXY`/`NO_PROXY` variables are passed to cosign):
+**Egress.** A check reaches these places, which the box's firewall or proxy must allow (the standard `HTTPS_PROXY`/`NO_PROXY` variables are passed to cosign):
 
 | Host | Why |
 |---|---|
 | the image's registry (`ghcr.io`, `gcr.io`, ...) | the signature is stored beside the image |
+| `pkg-containers.githubusercontent.com` | where `ghcr.io` redirects image and signature layer downloads |
 | `rekor.sigstore.dev` | the transparency log entry of the signature |
 | `tuf-repo-cdn.sigstore.dev` | the sigstore trust root and keys (TUF) |
 

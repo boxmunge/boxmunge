@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Iterable
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_walk import open_dir_path
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_storage_project_name
 
 if TYPE_CHECKING:
     from boxmunge.holds.model import Hold
@@ -170,7 +170,7 @@ def _parse(data: bytes, path: Path, now: datetime) -> OffsiteHolds:
     try:
         written = datetime.fromisoformat(doc["written_at"])
         for project in doc["projects"]:
-            validate_project_name(project)
+            validate_storage_project_name(project)
     except (ValueError, TypeError, InvalidProjectName) as e:
         raise MirrorError(f"{path} is not a version {VERSION} off-site holds mirror") from e
     if written.tzinfo is None or written - now > AHEAD or now - written > MAX_AGE:

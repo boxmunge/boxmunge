@@ -475,3 +475,19 @@ class TestNameRunningBuilds:
                       "sha256:old\tmyapp-web\tmyapp\tweb\tTrue\t/myapp-web-run-1f2e\n")
         named, tags = self._name(monkeypatch, containers, {"sha256:aaa", "sha256:old"})
         assert tags == [["docker", "tag", "sha256:aaa", "boxmunge.invalid/myapp/web"]]
+
+
+def test_image_retention_blanks_compose_identity_labels():
+    """An image carrying Compose's labels must not make the anchor a project container."""
+    from boxmunge.compose_labels import IDENTITY_LABELS, has_identity
+    from boxmunge.docker import create_image_retention
+    calls = []
+    create_image_retention("anchor", "img@sha256:" + "a" * 64,
+                           runner=lambda argv, **kw: calls.append(argv))
+    (argv,) = calls
+    assert argv[:2] == ["docker", "create"] and argv[-1] == "img@sha256:" + "a" * 64
+    blanked = {argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "--label"}
+    assert blanked == {f"{label}=" for label in IDENTITY_LABELS}
+    image_labels = {label: "x" for label in IDENTITY_LABELS}
+    image_labels.update({label: "" for label in IDENTITY_LABELS})  # --label overrides the image's
+    assert not has_identity(image_labels)

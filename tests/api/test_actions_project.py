@@ -7,11 +7,11 @@ import json
 import pytest
 
 from boxmunge.api.dev.fixture_host import FixtureHost
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from tests.api.fakes import StubHost, make_invoker
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 
 
 def _call(paths, name, params, host=None):
@@ -35,6 +35,43 @@ def test_running_project(fixture_paths) -> None:
     assert shop["paused"] is None and shop["quarantine"] is None
 
 
+@pytest.mark.parametrize("backup", [None, {"type": "none"},
+                                  {"type": "custom", "service": "web",
+                                   "dump_command": "dump", "restore_command": "restore"}])
+def test_project_get_exposes_manifest_backup_type(fixture_paths, backup):
+    import yaml
+    path = fixture_paths.project_manifest("shop")
+    manifest = yaml.safe_load(path.read_text())
+    if backup is None:
+        manifest.pop("backup", None)
+    else:
+        manifest["backup"] = backup
+    path.write_text(yaml.safe_dump(manifest))
+    result = _call(fixture_paths, "project.get", {"project": "shop"})
+    assert result["backup_type"] == (backup or {}).get("type", "none")
+
+
+def test_project_without_manifest_has_unknown_backup_type(fixture_paths):
+    assert _call(fixture_paths, "project.get", {"project": "newapp"})["backup_type"] is None
+
+
+@pytest.mark.parametrize("damage", ["yaml", "mapping", "unreadable"])
+def test_bad_manifest_only_removes_backup_type(fixture_paths, damage):
+    before = _call(fixture_paths, "project.get", {"project": "blog"})
+    manifest = fixture_paths.project_manifest("blog")
+    if damage == "unreadable":
+        manifest.unlink()
+        manifest.mkdir()
+    else:
+        manifest.write_text("backup: [" if damage == "yaml" else "[]")
+    result = _call(fixture_paths, "project.get", {"project": "blog"})
+    assert result["backup_type"] is None
+    for key in ("backup_type", "backup_available"):
+        before.pop(key, None)
+        result.pop(key, None)
+    assert result == before
+
+
 def test_paused_quarantined_staged_and_pre_registered(fixture_paths) -> None:
     blog = _call(fixture_paths, "project.get", {"project": "blog"})
     assert blog["lifecycle"] == "paused"
@@ -49,7 +86,7 @@ def test_paused_quarantined_staged_and_pre_registered(fixture_paths) -> None:
     assert wiki["health"]["consecutive_failures"] == 3
     newapp = _call(fixture_paths, "project.get", {"project": "newapp"})
     assert newapp["lifecycle"] == "pre_registered"
-    assert newapp["deploy"] == {"current_ref": None, "deployed_at": None, "history": []}
+    assert newapp["deploy"] == {"current_ref": None, "deployed_at": None, "meta": None, "history": []}
 
 
 def test_an_open_install(fixture_paths) -> None:
@@ -167,7 +204,7 @@ def test_a_registered_project_with_no_directory_yet_is_registered(fixture_paths)
     registry.write_text(registry.read_text() + "fresh\n")
     fresh = _call(fixture_paths, "project.get", {"project": "fresh"})
     assert fresh["lifecycle"] == "registered"
-    assert fresh["deploy"] == {"current_ref": None, "deployed_at": None, "history": []}
+    assert fresh["deploy"] == {"current_ref": None, "deployed_at": None, "meta": None, "history": []}
     assert fresh["paused"] is None and fresh["quarantine"] is None
 
 
@@ -188,3 +225,21 @@ def test_project_view_includes_patch_records(fixture_paths) -> None:
     assert shop["autofixing"]["cves"] == ["CVE-2026-4"]
     blog = _call(fixture_paths, "project.get", {"project": "blog"})
     assert blog["patches"] == [] and blog["autofixing"] is None
+
+
+def test_project_get_shows_release_meta_and_null_for_old_records(fixture_paths) -> None:
+    from boxmunge.state import read_state, write_state
+    path = fixture_paths.project_deploy_state("shop")
+    state = read_state(path)
+    meta = {"by": "agent:mcp(claude)", "via": "deploy", "outcome": "failed", "duration_s": 9,
+            "change": "Fix VAT", "commit": "b" * 40}
+    state["meta"] = meta
+    state["history"][0]["meta"] = {**meta, "outcome": "deployed", "secret": "dropped"}
+    write_state(path, state)
+    deploy = _call(fixture_paths, "project.get", {"project": "shop"})["deploy"]
+    assert deploy["meta"] == meta
+    assert deploy["history"][0]["meta"] == {**meta, "outcome": "deployed"}
+    del state["meta"], state["history"][0]["meta"]
+    write_state(path, state)
+    old = _call(fixture_paths, "project.get", {"project": "shop"})["deploy"]
+    assert old["meta"] is None and old["history"][0]["meta"] is None

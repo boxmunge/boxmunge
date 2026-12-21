@@ -1,0 +1,27 @@
+[Unit]
+Description=boxmunge source plugin root runner
+After=docker.service
+StartLimitIntervalSec=600
+StartLimitBurst=20
+
+[Service]
+Type=exec
+ExecStart=/opt/boxmunge/bin/boxmunge-server _plugin-runner
+# Root is the default user. An explicit User=root/Group=root together with
+# NoNewPrivileges and the seccomp-backed options below makes systemd start the
+# runner without CAP_SETUID, so the source fetch helper cannot become deploy.
+# Trivy keeps its DB with the root CVE scans; buildx keeps its state and
+# registry credentials in root's docker config. bootstrap/systemd-units.sh
+# creates both directories; "-" keeps the unit startable if one is missing.
+Environment=TRIVY_CACHE_DIR=/root/.cache/trivy
+TimeoutStopSec=300
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ReadWritePaths=-/root/.docker -/root/.cache/trivy
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

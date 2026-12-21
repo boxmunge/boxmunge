@@ -12,6 +12,7 @@ from boxmunge import cli
 from boxmunge.commands.readiness_cmd import render_text
 from boxmunge.paths import BoxPaths
 from boxmunge.readiness_contract import Finding, ProjectReadiness, Readiness, parse
+from boxmunge.userns.marker import SHIM, set_marker
 from tests.readiness_helpers import IMAGE, Recorder, add_project, make_box
 
 BLOCK = Finding("box.compose_version", "block", "before", "Compose is too old",
@@ -61,6 +62,25 @@ def test_json_output_parses_with_contract_parse(box, monkeypatch, capsys) -> Non
     assert [p.name for p in readiness.projects] == ["alpha", "shop"]
     assert [f.id for f in readiness.projects[1].findings] == ["project.validate"]
     assert "WARN" in err
+
+
+@pytest.mark.parametrize("argv", [[], ["--json"]], ids=["text", "json"])
+def test_migration_refusal_tells_owner_who_can_recover_it(
+        box, monkeypatch, capsys, argv) -> None:
+    set_marker(box, "userns-migrate (to resume) or userns-rollback")
+    assert _main(argv, monkeypatch) == 1
+    out = capsys.readouterr().out
+    if argv:
+        r = parse(json.loads(out))
+        assert r.result == "blocked" and len(r.box) == 1
+        # The installed shim keeps only this message in its 400-character
+        # readiness summary. Both recovery commands must fit there.
+        out = r.box[0].message
+        assert len("box: " + out) <= 400
+    assert "supervisor" in out
+    assert f"Resume: {SHIM} userns-migrate" in out
+    assert f"or roll back: {SHIM} userns-rollback" in out
+    assert "not on this box" not in out
 
 
 def test_text_lists_box_then_projects_with_remedies() -> None:

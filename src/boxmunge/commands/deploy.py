@@ -4,8 +4,13 @@
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+from boxmunge.deploy_meta import build as release_meta, commit_info, owner
+from boxmunge.consent_snapshot_client import update as update_consent_snapshot
+from boxmunge.admin_startup import warn_unstable_admin
+from boxmunge.plugin_name_reuse import print_project_name_reuse_notices
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.commands import deploy_handover, deploy_storage
 from boxmunge.commands.release_config import (
@@ -62,6 +67,12 @@ def _run_deploy_inner(
     with --pull. `redeploy`: deploy the installed bundle release again;
     without it, no new bundle is refused (deploy_no_bundle)."""
     from boxmunge.commands import deploy_no_bundle as no_bundle
+    from boxmunge.project_registry import require_ordinary_project
+    try:
+        require_ordinary_project(project_name, paths)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     project_dir = paths.project_dir(project_name)
     is_new = not (project_dir / "manifest.yml").exists()
     git = not is_new and (project_dir / "repo").exists()
@@ -326,7 +337,11 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
         print(f"ERROR: {project_name} is CVE-quarantined and the images of {actual_ref} "
               f"were not scanned; nothing was started.", file=sys.stderr)
         raise NotStarted(f"the images of {actual_ref} were not scanned")
+    started_at = time.monotonic()
+    info = commit_info(paths, project_name, actual_ref, component)
     first_deploy = "current_ref" not in read_state(paths.project_deploy_state(project_name))
+    if first_deploy:
+        print_project_name_reuse_notices(paths, project_name)
     handover = deploy_handover.pending(paths, project_name)
     try:
         started = _start(project_name, paths, component, txn, strict)
@@ -347,12 +362,15 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
     finally:
         if rc == 0 or not first_deploy:
             record_deploy_state(paths, project_name, actual_ref, snapshot_name, replaced_ref,
-                                digests=digests, component=component)
+                                digests=digests, component=component,
+                                meta=release_meta(component, rc, started_at, info))
+            update_consent_snapshot(paths, "publish", project_name)
     if rc != 0:
         if clearance is not None:
             keep_quarantined(paths, project_name)
         return rc
 
+    warn_unstable_admin(project_name, manifest)
     log_operation("deploy", f"Deploy completed ref={actual_ref}", paths,
                   project=project_name, detail={"ref": actual_ref})
     print(f"{project_name}: deployed successfully (ref: {actual_ref})")
@@ -509,14 +527,14 @@ def cmd_deploy(args: list[str]) -> None:
               guard.OVERRIDE_FLAG, DNS_PENDING}
     parsed = parse_args("prod-deploy", args, flags=others | {"--abandon"},
                         options={"--ref", guard.REASON_OPTION}, min_positional=1, max_positional=1)
-    project = require_project_name("prod-deploy", parsed.positional[0])
+    project = require_project_name("prod-deploy", parsed.positional[0], paths=BoxPaths())
     if parsed.has("--abandon"):
         if parsed.options or any(parsed.has(f) for f in others):
             usage_error("prod-deploy", "--abandon takes no other options")
         from boxmunge.commands import install_abandon
         sys.exit(install_abandon.run_abandon(project, BoxPaths()))
     paths, reason = BoxPaths(), guard.override_reason("prod-deploy", parsed)
-    with (dns_pending(parsed.has(DNS_PENDING)),
+    with (owner(), dns_pending(parsed.has(DNS_PENDING)),
           prod_deploy_acceptance(paths, project, parsed.has(ACCEPT_FLAG)),
           guard.regression_override(paths, project, reason)):
         sys.exit(run_deploy(project, paths, ref=parsed.get("--ref"),

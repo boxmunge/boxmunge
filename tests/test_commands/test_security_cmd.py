@@ -1946,15 +1946,16 @@ def test_scan_does_not_warn_under_paranoid_posture(
     )
 
 
+@pytest.mark.parametrize("extra_clock_reads", [0, 8])
 def test_scan_per_project_budget_skips_remaining_images(
-    monkeypatch, tmp_path, capsys,
+    monkeypatch, tmp_path, capsys, extra_clock_reads,
 ) -> None:
     """When the first image's scan exhausts the per-project budget, the
     remaining images for that project must be skipped (not invoke
     scan_image) and a warning must be logged.
 
-    Sized fake-clock: each scan_image call advances time.monotonic by an
-    amount large enough to exhaust the 600s budget on the first call.
+    Each scan advances the fake clock beyond the 600s budget. Extra clock
+    reads before scanning do not consume any of that budget.
     """
     import yaml
     from datetime import datetime, timezone
@@ -1993,31 +1994,17 @@ def test_scan_per_project_budget_skips_remaining_images(
         "boxmunge.commands.security_actions.refresh_db", lambda: None,
     )
 
-    # Scripted monotonic clock — patching security_scan_core.time.monotonic
-    # affects time.monotonic for the whole test (the import binding is shared).
-    # Sequence covers ALL time.monotonic() calls during the scan, in order:
-    #   1. cmd_security_scan: start = time.monotonic()                       -> 0
-    #   2. scan_one_project_locked: project_start = time.monotonic()        -> 0
-    #   3. loop iter 0: elapsed = monotonic() - project_start                -> 100   (remaining=500, scan runs)
-    #   4. loop iter 1: elapsed = monotonic() - project_start                -> 700   (remaining=-100, break)
-    #   5. cmd_security_scan: elapsed = monotonic() - start                  -> 800
-    # Subsequent calls (defensive) keep returning the last value.
-    fake_times = iter([0.0, 0.0, 100.0, 700.0, 800.0])
-    last_t = [800.0]
-    def fake_monotonic() -> float:
-        try:
-            v = next(fake_times)
-        except StopIteration:
-            return last_t[0]
-        last_t[0] = v
-        return v
+    # Reading the shared clock does not advance time; only scanning does.
+    now = [0.0]
     monkeypatch.setattr(
-        "boxmunge.commands.security_scan_core.time.monotonic", fake_monotonic,
+        "boxmunge.commands.security_scan_core.time.monotonic", lambda: now[0],
     )
 
     scan_calls: list[str] = []
     def fake_scan(image_ref, *, timeout: int = 300) -> ScanResult:
+        assert timeout == 300
         scan_calls.append(image_ref)
+        now[0] += 700.0
         return ScanResult(
             image_ref=image_ref,
             findings=(),
@@ -2027,6 +2014,16 @@ def test_scan_per_project_budget_skips_remaining_images(
     monkeypatch.setattr(
         "boxmunge.commands.security_scan_core.scan_image", fake_scan,
     )
+
+    from boxmunge.commands import security_scan_core
+    scan_targets = security_scan_core._scan_targets
+
+    def scan_after_clock_reads(*args, **kwargs):
+        for _ in range(extra_clock_reads):
+            security_scan_core.time.monotonic()
+        return scan_targets(*args, **kwargs)
+
+    monkeypatch.setattr(security_scan_core, "_scan_targets", scan_after_clock_reads)
 
     rc = cmd_security_scan([], paths)
     out = capsys.readouterr().out

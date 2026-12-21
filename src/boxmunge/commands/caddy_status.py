@@ -47,6 +47,14 @@ def _sites(paths: BoxPaths) -> tuple[list[dict[str, str]], list[str]]:
             unreadable.append(f"{conf.name}: cannot read: {e}")
             continue
         sites.append({"site": conf.stem, "first_line": first_line})
+    # The UI's sign-in and plugin host sites, root's alone (ui_sites).
+    for conf in sorted(paths.caddy_ui_sites.glob("*.conf")) if paths.caddy_ui_sites.is_dir() else []:
+        try:
+            first_line = read_text_nofollow(conf, limit=MAX_SITE_BYTES).split("\n")[0].strip()
+        except (OSError, UnicodeDecodeError) as e:
+            unreadable.append(f"ui-sites/{conf.name}: cannot read: {e}")
+            continue
+        sites.append({"site": f"ui-sites/{conf.stem}", "first_line": first_line})
     return sites, unreadable
 
 

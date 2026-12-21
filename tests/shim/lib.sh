@@ -246,9 +246,17 @@ echo "systemctl $*" >> "$BOXMUNGE_ROOT/calls"
 state="$BOXMUNGE_ROOT/units/${*: -1}"
 state="${state%.service}"
 case "$1" in
-    show) if [[ -f "$state" ]]; then printf 'LoadState=loaded\nResult=%s\n' "$(cat "$state")"; else printf 'LoadState=not-found\nResult=success\n'; fi ;;
+    show)
+        if [[ "$*" == *NextElapseUSec* ]]; then
+            printf 'NextElapseUSecMonotonic=%s\nNextElapseUSecRealtime=0\n' "${HEALTH_NEXT_ELAPSE:-300000000}"
+        elif [[ "$*" == *ActiveState* && "${*: -1}" == boxmunge-health.service ]]; then
+            printf 'ActiveState=%s\n' "${HEALTH_SERVICE_STATE:-inactive}"
+        elif [[ -f "$state" ]]; then printf 'LoadState=loaded\nResult=%s\n' "$(cat "$state")"; else printf 'LoadState=not-found\nResult=success\n'; fi ;;
+    is-active) exit 0 ;;
     reset-failed) [[ -f "$state" ]] || { echo "Unit ${*: -1} not loaded." >&2; exit 1; }; rm -f "$state" ;;
-    daemon-reload|enable|disable|restart|stop) ;;   # the units a rollback restores or removes (units.sh)
+    list-units|list-unit-files) ;;
+    is-enabled) exit 1 ;;
+    daemon-reload|enable|disable|restart|try-restart|stop) ;;   # the units a rollback restores or removes (units.sh)
     *) echo "systemctl stand-in: unexpected $*" >&2; exit 64 ;;
 esac
 EOF
@@ -291,6 +299,7 @@ new_root() {
     export BOXMUNGE_SUDOERS_FILE="$BOXMUNGE_ROOT/sudoers.d/boxmunge-deploy"
     export BOXMUNGE_SYSTEMD_DIR="$BOXMUNGE_ROOT/etc-systemd"
     mkdir -p "$BOXMUNGE_SYSTEMD_DIR"
+    export BOXMUNGE_ROOT_HOME="$BOXMUNGE_ROOT/root-home"
     for s in a b; do
         mkdir -p "$BOXMUNGE_ROOT/env-$s/bin"
         mock_server "$s" 'exit 0'

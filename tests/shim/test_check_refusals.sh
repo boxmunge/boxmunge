@@ -61,11 +61,22 @@ echo 1.4.0 > "$BOXMUNGE_ROOT/env-a/upgrade-inflight"
 run_check 1.5.0
 refused "check-probation finishes it within minutes; run upgrade-check --version 1.5.0 again after that" \
     "check: an interrupted upgrade is refused, active-slot left as it is"
+HEALTH_NEXT_ELAPSE=infinity run_check 1.5.0
+refused "sudo systemctl restart boxmunge-health.timer" "check: elapsed/infinity names the timer remedy"
+[[ "$JSON" != *"finishes it within minutes"* && "$JSON" == *"supervisor with sudo access (the deploy shell cannot do this)"* ]] \
+    && pass "check: an unscheduled timer promises no automatic recovery and names who can fix it" \
+    || fail "unscheduled refusal: $JSON"
+for state in active activating; do
+    HEALTH_NEXT_ELAPSE=infinity HEALTH_SERVICE_STATE="$state" run_check 1.5.0
+    refused "check-probation finishes it within minutes" "check: a health service that is $state will seed the next run"
+done
 rm "$BOXMUNGE_ROOT/env-a/upgrade-inflight"
 echo a > "$BOXMUNGE_ROOT/upgrade-state/active-slot"
 printf '1.5.0\napply\n0\n' > "$BOXMUNGE_ROOT/env-b/rollback-inflight"
 run_check 1.5.0
 refused "check-probation finishes it within minutes" "check: an interrupted rollback is refused"
+HEALTH_NEXT_ELAPSE=infinity run_check 1.5.0
+refused "sudo systemctl restart boxmunge-health.timer" "check: an interrupted rollback with no timer names the remedy"
 drop_root
 
 box

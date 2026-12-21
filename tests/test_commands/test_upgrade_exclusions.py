@@ -19,7 +19,7 @@ from tests.stage_helpers import V1, staging_docker_off
 @pytest.fixture(autouse=True)
 def _box_at_the_upgrade_floor(paths) -> None:
     """The dry run refuses a box that records no release, or one below the upgrade floor."""
-    paths.version_file.write_text("0.11.12\n")
+    paths.version_file.write_text("0.12.10\n")
 
 
 def _deployed(paths) -> None:
@@ -109,7 +109,8 @@ def test_apply_passes_the_excluded_set_to_the_restart(paths) -> None:
 
 
 def test_the_apply_log_tells_each_kind_of_exclusion_apart(paths) -> None:
-    excluded = Exclusions(install={"b": "why"}, busy=["c"], unreadable={"e": "record"})
+    excluded = Exclusions(install={"b": "why"}, busy=["c"], unreadable={"e": "record"},
+                          newer={"f": "schema 5"})
     from boxmunge.commands.upgrade_steps import ManifestMigration, Regeneration, Restart
     with patch("boxmunge.commands.upgrade_cmd.apply_projects",
                return_value=(ManifestMigration(), Regeneration(), excluded)), \
@@ -120,7 +121,8 @@ def test_the_apply_log_tells_each_kind_of_exclusion_apart(paths) -> None:
             patch("boxmunge.commands.upgrade_cmd.log_operation") as logged:
         assert _run_apply(paths, "0.10.1", "0.11.0") == 0
     assert logged.call_args.kwargs["detail"]["excluded"] == {
-        "open_install": ["b"], "busy": ["c"], "unreadable_record": ["e"]}
+        "open_install": ["b"], "busy": ["c"], "unreadable_record": ["e"],
+        "newer_manifest": ["f"]}
 
 
 def _empty():

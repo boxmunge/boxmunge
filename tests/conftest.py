@@ -1,6 +1,7 @@
 """Shared test fixtures for boxmunge tests."""
 
 import logging
+import os
 
 import pytest
 from pathlib import Path
@@ -89,6 +90,16 @@ def _autofix_probe_without_docker(request, monkeypatch):
     from boxmunge.cve.autofix_build import NotPatchable
     monkeypatch.setattr("boxmunge.commands.autofix_urgent_scan.probe",
                         lambda ref: NotPatchable("unit tier: the image probe is stubbed"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_nft(request, monkeypatch):
+    """Outside the integration tier root's tick finds no nft, iptables-save
+    or ip6tables-save (they share nft.PATH; its firewall drop record says
+    `source unreadable`): never the host's ruleset."""
+    if request.node.get_closest_marker("integration"):
+        return
+    monkeypatch.setattr("boxmunge.firewall_drops.nft.PATH", "")
 
 
 @pytest.fixture(autouse=True)
@@ -466,7 +477,7 @@ def _deploy_guard_off():
     versions = iter(range(1, 1 << 30))
     mp = pytest.MonkeyPatch()
     mp.setattr(security_regression_guard, "guard_release", lambda paths, target, manifest: None)
-    mp.setattr(quarantine_gate, "trivy_version_key", lambda: f"test-db-{next(versions)}")
+    mp.setattr(quarantine_gate, "trivy_version_key", lambda **_kw: f"test-db-{next(versions)}")
     yield real
     mp.undo()
 
@@ -535,7 +546,19 @@ def fake_timers(monkeypatch) -> FakeTimers:
     The tests of SystemdTimers itself stub daemon_ctl._systemctl."""
     fake = FakeTimers([])
     monkeypatch.setattr("boxmunge.commands.upgrade_cmd.SystemdTimers", fake)
+    monkeypatch.setattr("boxmunge.platform_services.restart", lambda paths, **kwargs: None)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def ui_state_test_owner(monkeypatch):
+    from boxmunge.api import root_state
+    monkeypatch.setattr(root_state, "OWNER", os.getuid())
+    monkeypatch.setattr(root_state, "GROUP", os.getgid())
+    # Upgrades to 0.13.1+ run the root-only plugin grant migration.
+    from boxmunge import plugin_policy
+    monkeypatch.setattr(plugin_policy, "OWNER", os.getuid())
+    monkeypatch.setattr(plugin_policy, "GROUP", os.getgid())
 
 
 @pytest.fixture(autouse=True)

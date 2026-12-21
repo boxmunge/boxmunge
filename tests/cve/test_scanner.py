@@ -929,4 +929,125 @@ def test_every_trivy_run_starts_in_a_fixed_readable_directory(monkeypatch):
     for call in (scanner.trivy_version_key, lambda: scanner.scan_image("img@sha256:" + "a" * 64)):
         with pytest.raises(scanner.TrivyNotInstalledError):
             call()
-    assert seen == ["/", "/", "/"]
+    assert seen == ["/", "/", "/", "/"]   # refresh_db asks first whether a DB exists
+
+
+# ---------- the first download, and a DB that is still missing ----------
+
+def _trivy(monkeypatch, *, has_db: bool, download):
+    """A trivy whose `version` names a DB only if has_db; download runs for the refresh."""
+    from boxmunge.cve import scanner
+    seen: list[tuple] = []
+
+    def run(cmd, **kwargs):
+        seen.append((cmd[1], kwargs["timeout"]))
+        if cmd[1] == "version":
+            body = {"Version": "0.58.0"}
+            if has_db:
+                body["VulnerabilityDB"] = {"Version": 2, "UpdatedAt": "2026-12-15T00:00:00Z"}
+            return _make_completed(json.dumps(body))
+        return download()
+
+    monkeypatch.setattr(scanner.subprocess, "run", run)
+    return seen
+
+
+def test_the_first_download_gets_the_longer_timeout(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    seen = _trivy(monkeypatch, has_db=False, download=lambda: _make_completed(""))
+    assert scanner.refresh_db() is None
+    assert seen[-1] == ("image", scanner._FIRST_DB_DOWNLOAD_TIMEOUT)
+
+
+def test_a_box_with_a_db_keeps_the_short_timeout(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    seen = _trivy(monkeypatch, has_db=True, download=lambda: _make_completed(""))
+    scanner.refresh_db()
+    assert seen[-1] == ("image", scanner._DB_REFRESH_TIMEOUT)
+
+
+def test_a_missing_db_after_a_timed_out_download_says_to_retry_not_to_run_a_command(
+        monkeypatch) -> None:
+    from boxmunge.cve import scanner
+
+    def timeout():
+        raise subprocess.TimeoutExpired(cmd=["trivy"], timeout=600)
+
+    _trivy(monkeypatch, has_db=False, download=timeout)
+    reason = scanner.refresh_db()
+    assert reason == "the download timed out after 600s"
+    with pytest.raises(scanner.ScannerError) as raised:
+        scanner.trivy_version_key(refresh_failure=reason)
+    assert str(raised.value) == (
+        "The vulnerability database has not been downloaded yet (the download timed out "
+        "after 600s). Retry the deploy in a few minutes.")
+    assert "download-db-only" not in str(raised.value)
+
+
+def test_a_missing_db_with_no_known_reason_still_reads_plainly(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _trivy(monkeypatch, has_db=False, download=lambda: _make_completed(""))
+    with pytest.raises(scanner.ScannerError, match=r"not been downloaded yet\. Retry"):
+        scanner.trivy_version_key()
+
+
+# ---------- the reason a failed refresh gives ----------
+
+_TRIVY_LOG = "\n".join(f"2026-12-15T22:00:0{i}Z\tINFO\tstep {i}" for i in range(6)) + (
+    "\n2026-12-15T22:00:09Z\tFATAL\tinit error: DB error: failed to download vulnerability DB\x1b[31m: "
+    + "x" * 300)
+
+
+def _failing_download(monkeypatch, *, has_db: bool):
+    def fail():
+        raise subprocess.CalledProcessError(1, ["trivy"], stderr=_TRIVY_LOG)
+
+    _trivy(monkeypatch, has_db=has_db, download=fail)
+
+
+def test_the_reason_is_the_last_error_line_clean_and_capped(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _failing_download(monkeypatch, has_db=False)
+    reason = scanner.refresh_db()
+    assert reason.startswith("the download failed (exit 1): 2026-12-15T22:00:09Z")
+    assert "\n" not in reason and "\x1b" not in reason and "step 3" not in reason
+    assert len(reason) <= len("the download failed (exit 1): ") + 200
+    assert reason.endswith("...")
+
+
+def test_strict_refresh_failure_uses_the_same_clean_capped_reason(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _failing_download(monkeypatch, has_db=False)
+    with pytest.raises(scanner.ScannerError) as raised:
+        scanner.refresh_db(strict=True)
+    reason = str(raised.value)
+    assert reason.startswith("Trivy DB refresh failed (exit 1): 2026-12-15T22:00:09Z")
+    assert "\n" not in reason and "\x1b" not in reason and "step 3" not in reason
+    assert len(reason) <= len("Trivy DB refresh failed (exit 1): ") + 200
+    assert reason.endswith("...")
+
+
+def test_no_existing_db_means_no_continuing_with_existing_db_warning(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _failing_download(monkeypatch, has_db=False)
+    h, records = _captured_records()
+    logging.getLogger("boxmunge").addHandler(h)
+    try:
+        scanner.refresh_db()
+    finally:
+        logging.getLogger("boxmunge").removeHandler(h)
+    assert [r for r in records if r.levelno >= logging.WARNING] == []
+
+
+def test_with_a_db_the_warning_stays_and_is_short(monkeypatch) -> None:
+    from boxmunge.cve import scanner
+    _failing_download(monkeypatch, has_db=True)
+    h, records = _captured_records()
+    logging.getLogger("boxmunge").addHandler(h)
+    try:
+        scanner.refresh_db()
+    finally:
+        logging.getLogger("boxmunge").removeHandler(h)
+    warned = [r for r in records if r.levelno == logging.WARNING]
+    assert len(warned) == 1 and "continuing with existing DB" in warned[0].getMessage()
+    assert "step 3" not in warned[0].getMessage()

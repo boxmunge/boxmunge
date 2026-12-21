@@ -64,7 +64,7 @@ class Box:
         (self.bin / "accounts").write_text("".join(f"{a}\n" for a in accounts))
         if running:
             self.flag("running")
-        self.env = {**os.environ, "BOXMUNGE_ROOT": str(tmp_path),
+        self.env = {**os.environ, "BOXMUNGE_ROOT": str(tmp_path), "CADDY_SITES_CHECK": "true",
                     "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
 
     def flag(self, name: str, text: str = "") -> None:
@@ -174,6 +174,28 @@ def test_an_email_set_elsewhere_leaves_the_accounts_and_never_restarts(tmp_path,
         assert result.stderr.count("WARNING:") == 1 and f"{named} still sets" in result.stderr
     assert box.accounts() == OLD_ACCOUNTS and _restarts(box) == 0
     assert not any(c.startswith("exec boxmunge-caddy rm") for c in box.calls())
+
+
+@pytest.mark.parametrize("tail", [TAIL, "\nimport /etc/caddy/ui-sites/*.conf" + TAIL],
+                         ids=["sites", "with-ui-import"])
+def test_an_email_in_the_ui_sites_also_holds_the_accounts(tmp_path, tail):
+    box = Box(tmp_path, "{\n    cert_issuer acme\n}\n" + tail, OLD_ACCOUNTS, running=True)
+    (tmp_path / "caddy" / "ui-sites").mkdir()
+    named = tmp_path / "caddy" / "ui-sites" / "boxmunge-ui.conf"
+    named.write_text("auth.example.com {\n    tls ops@example.com\n}\n")
+    result = box.run()
+    assert result.returncode == 0, result.stderr
+    assert f"{named} still sets" in result.stderr
+    assert box.accounts() == OLD_ACCOUNTS and _restarts(box) == 0
+
+
+def test_a_site_file_naming_a_reserved_host_stops_every_change_and_the_restart(tmp_path):
+    box = Box(tmp_path, UPGRADED, OLD_ACCOUNTS, running=True)
+    box.env["CADDY_SITES_CHECK"] = "false"
+    result = box.run()
+    assert result.returncode == 1 and "Caddy was not reloaded or restarted" in result.stderr
+    assert box.caddyfile.read_text() == UPGRADED
+    assert box.accounts() == OLD_ACCOUNTS and _restarts(box) == 0
 
 
 def test_site_text_that_only_mentions_email_does_not_count(tmp_path):

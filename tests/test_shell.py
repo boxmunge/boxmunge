@@ -97,7 +97,7 @@ class TestAllowedCommands:
         for cmd in ["help", "status", "version", "prod-deploy", "stage", "promote",
                      "unstage", "inbox", "secrets", "security", "check", "log", "logs",
                      "agent-help", "doctor", "project-add", "project-list",
-                     "project-delete"]:
+                     "project-delete", "plugin-layouts"]:
             assert cmd in ALLOWED_COMMANDS, f"{cmd} not in ALLOWED_COMMANDS"
 
     def test_dropped_commands_not_allowed(self) -> None:
@@ -188,6 +188,8 @@ class TestAllowedCommands:
         # Commands deliberately not exposed to the deploy shell (root-only,
         # or wrappers shell.py routes through sudo to the upgrade shim).
         INTENTIONALLY_RESTRICTED = {
+            "plugin-consent",    # Root-only; deploy uses the narrow sudo helper.
+            "app-keys",          # Root-only; deploy uses the narrow sudo helper.
             "init-host",         # Bootstrap-only, runs as root before deploy user exists.
             "_discover-update",  # Internal JSON dispatcher used by the upgrade shim.
             "_audit-seal",  # Sets the audit log's append-only attribute: root only.
@@ -195,6 +197,8 @@ class TestAllowedCommands:
             "_supply-chain-caddy-seed",  # install.sh's: writes Caddy's root:deploy override.
             "_supply-chain-grandfather",  # root install step
             "_caddy-trust-apply",  # root install step
+            "_caddy-metrics-apply",  # root install step
+            "_caddy-sites-check",  # root install step
             "_crowdsec-apply",  # root install step
             "_backup-key-ensure",  # root install step: writes the root-only signing key
             "_kev-prime",  # root install step
@@ -204,6 +208,7 @@ class TestAllowedCommands:
             "retention",         # Operator-only (root): reads docker's and the journal's files.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.
             "docker-patch",      # Installs the Docker packages: root's (its timer, the supervisor).
+            "_plugin-runner",    # Internal: root source-plugin queue runner.
             "_job-runner",       # Internal: boxmunge-jobs.service's queue runner.
             "stash",             # Root-context only; reached via the upgrade shim.
             "container-update",  # Triggered by systemd timer, not by operators.

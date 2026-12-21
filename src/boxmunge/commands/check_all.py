@@ -52,8 +52,9 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     any other error) is reported on stderr and in the log, and the loop
     carries on with the rest. A host config that cannot be loaded, and a
     pre-pass (docker-userns, backup alerts, certificates, and as root the
-    retry of backup adoptions an upgrade deferred) that fails, are
-    reported the same way.
+    retry of backup adoptions an upgrade deferred and the root health
+    record) that fails, are reported the same way. As root the tick also
+    records firewall drops; that never fails the tick.
 
     Returns the worst per-project status (0 ok, 1 warning, 2 critical),
     at least 1 if any project could not be checked, and 2 if docker-userns
@@ -61,39 +62,46 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     """
     worst = 0
     failed: list[str] = []
+    soak_bad: list[str] = []
     if not read_only and not _host_config_usable(paths):
         worst = 1
+        soak_bad.append("host configuration unusable")
     if not read_only:
         from boxmunge.backup_alerts import alert_backups
         from boxmunge.health_checks.userns import alert_docker_userns
         ran, userns = _pre_pass(paths, "the docker-userns alert",
                                 lambda: alert_docker_userns(paths))
         if not ran:
+            soak_bad.append("docker-userns check failed")
             worst = max(worst, 1)
         elif userns.status == "error":
             worst = 2
         if not _pre_pass(paths, "the backup alerts", lambda: alert_backups(paths))[0]:
             worst = max(worst, 1)
+            soak_bad.append("backup alerts failed")
         from boxmunge.health_checks.retention_holds import alert_retention_holds
         if not _pre_pass(paths, "the hold alerts", lambda: alert_retention_holds(paths))[0]:
             worst = max(worst, 1)
+            soak_bad.append("hold alerts failed")
         if not _watch_certificates(paths):
             worst = max(worst, 1)
+            soak_bad.append("certificate watch failed")
         if running_as_root():
             from boxmunge.backup_adopt import retry_pending
             if not _pre_pass(paths, "the backup adoption retry",
                              lambda: retry_pending(paths))[0]:
                 worst = max(worst, 1)
+                soak_bad.append("backup adoption failed")
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
-        return worst
+        return _finish_tick(paths, read_only, worst, soak_bad)
 
     projects = project_dir_names(paths)
 
     if not projects:
         print("No projects to check.")
-        return worst
+        return _finish_tick(paths, read_only, worst, soak_bad)
 
     # One `docker ps` answers every project's "which containers run each
     # service", taken at the first smoke that needs it. A failed listing is
@@ -101,10 +109,14 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     tick = functools.cache(compose_inventory.running_inventory)
     for name in projects:
         try:
-            worst = max(worst, _check_project(name, paths, read_only, tick))
+            result = _check_project(name, paths, read_only, tick)
+            worst = max(worst, result)
+            if result >= 2:  # finish_tick also checks services that must stay running
+                soak_bad.append(f"{name}: status {result}")
         except Exception as e:  # noqa: BLE001 -- reported, never swallowed: the fleet goes on
             report_project_failure("check-all", name, e, paths)
             failed.append(name)
+            soak_bad.append(f"{name}: check failed")
 
     if failed:
         print(
@@ -113,6 +125,26 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             file=sys.stderr,
         )
         worst = max(worst, 1)
+    return _finish_tick(paths, read_only, worst, soak_bad)
+
+
+def _finish_tick(paths, read_only, worst, soak_bad):
+    if not read_only and running_as_root():
+        _record_firewall_drops(paths)
+        # After the projects: a slow image pull never delays their checks.
+        _update_dashboard(paths)
+        # An unclaimed dashboard switches itself off at its deadline (ui_claim).
+        from boxmunge.ui_claim import expire
+        if not _pre_pass(paths, "the dashboard claim window", lambda: expire(paths))[0]:
+            worst = max(worst, 1)
+        from boxmunge.userns.soak_ledger import finish_tick
+        if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
+            worst = max(worst, 1)
+        # Last, so root's record shows this tick's outcome (a dashboard that
+        # just updated, a claim that just expired), not the one before. Every
+        # step above runs under _pre_pass and cannot stop it being written.
+        if not _write_root_health(paths):
+            worst = max(worst, 1)
     return worst
 
 
@@ -154,6 +186,35 @@ def _recent(stamp: object, now: datetime) -> bool:
         return now - datetime.fromisoformat(stamp) < timedelta(days=1)   # type: ignore[arg-type]
     except (TypeError, ValueError):
         return False
+
+
+def _write_root_health(paths: BoxPaths) -> bool:
+    """Root's health record (root_health): the checks only root can make,
+    for deploy's `health` and `doctor`. One that cannot be written fails the
+    tick, and deploy's `health` says its record is stale; it never holds
+    back the userns soak."""
+    from boxmunge.commands.health_cmd import collect_root_checks
+    from boxmunge.root_health import write_record
+    return _pre_pass(paths, "the root health record",
+                     lambda: write_record(paths, collect_root_checks(paths)))[0]
+
+
+def _record_firewall_drops(paths: BoxPaths) -> None:
+    """Root's record of firewall drops (firewall_drops.record), for the
+    dashboard's shield: nft's counters need root. Its failures are logged
+    once a day and never fail the tick: the shield says the record is
+    stale or missing."""
+    from boxmunge.firewall_drops.record import tick as firewall_tick
+    _pre_pass(paths, "the firewall drop record", lambda: firewall_tick(paths))
+
+
+def _update_dashboard(paths: BoxPaths) -> None:
+    """Root's retry of the dashboard's update to the running release
+    (starter_update.tick). Its failures are its own: recorded, logged and
+    shown by the dashboard-version health check, never this tick's, so a
+    dashboard that cannot update does not hold back the userns soak."""
+    from boxmunge.starter_update import tick as dashboard_tick
+    _pre_pass(paths, "the dashboard update", lambda: dashboard_tick(paths))
 
 
 def _watch_certificates(paths: BoxPaths) -> bool:

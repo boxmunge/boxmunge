@@ -1,11 +1,12 @@
 [project]
 name = "boxmunge-server"
-version = "0.12.11"
+version = "0.13.5"
 description = "Minimalist, agent-friendly VPS hosting framework"
 requires-python = ">=3.11"
 dependencies = [
     "PyYAML>=6.0",
     "bcrypt>=4.0",
+    "cryptography>=50.0.2",
 ]
 
 [project.optional-dependencies]
@@ -17,6 +18,7 @@ boxmunge-server = "boxmunge.cli:main"
 boxmunge-shell = "boxmunge.shell:main"
 boxmunge-sftp = "boxmunge.sftp_receive:main"
 boxmunge-apid = "boxmunge.api.apid:main"
+boxmunge-setupd = "boxmunge.setup_lane.server:main"
 
 [build-system]
 requires = ["setuptools>=68.0"]
@@ -26,12 +28,13 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-boxmunge = ["tui/*.tcss", "sshd/*.conf", "supply_chain/*.yml"]
+boxmunge = ["tui/*.tcss", "sshd/*.conf", "supply_chain/*.yml", "theme_tokens.json", "theme_limits.json", "theme_spdx.json"]
 
 [tool.pytest.ini_options]
 markers = [
     "integration: integration tests requiring Docker",
     "userns_dind: needs a daemon the test can remap and restart (the privileged dind CI job)",
+    "dind_store: needs a real Docker daemon of a known image store, run in the privileged dind job after the userns_dind tests",
     "decides_users: runs deploy's image build, user decision and storage steps (unit tier stubs them otherwise)",
     "deploy_guard: runs the deploy guard's scan of a release's images (stubbed to pass otherwise)",
     "real_signer: calls signer_client's own check and sign (tests/fake_signer.py stands in otherwise)",

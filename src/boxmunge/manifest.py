@@ -8,12 +8,14 @@ import yaml
 
 from boxmunge.backup_command_warnings import backup_command_warnings
 from boxmunge.fileutil import LinkedTargetError, atomic_write_text
+from boxmunge.paths import PLATFORM_NAME, is_platform_name
 from boxmunge.project_yaml import load_project_yaml
 from boxmunge.manifest_fields import (
     SERVICE_NAME_RE, backup_service_problem, backup_type_problem, deploy_problems,
     host_problem, port_problem, proxied_hosts_problems,
     retention_problem, route_path_problem, strategy_problem,
 )
+from boxmunge.manifest_future import reserved_problems, stored_problem, unknown_key_warnings
 from boxmunge.migration import MigrationError, migrate_manifest
 from boxmunge.user_entries import (
     USER_ENTRIES, is_user_entry, split_user_entries, user_entry_problems,
@@ -24,6 +26,19 @@ CURRENT_SCHEMA_VERSION = 3
 
 class ManifestError(Exception):
     """Raised when a manifest file cannot be loaded."""
+
+
+class ManifestTooNew(ManifestError):
+    """A stored manifest written for a newer boxmunge: a schema_version above
+    the newest supported. Loops over
+    every project skip and name such a project; `reason` says why."""
+
+    ACTION = "upgrade boxmunge or redeploy a compatible manifest"
+
+    def __init__(self, reason: str, path: Path) -> None:
+        self.reason = reason
+        super().__init__(f"Unsupported manifest {path}: {reason}. Upgrade boxmunge to use "
+                         f"this manifest, or redeploy a compatible one.")
 
 
 def load_manifest_as_written(path: Path) -> dict[str, Any]:
@@ -57,7 +72,8 @@ def at_current_schema(manifest: dict[str, Any], path: Path) -> dict[str, Any]:
     A git project's manifest.yml is a link into its checkout, which the
     upgrade never rewrites, so it can stay at an older schema indefinitely.
     A schema_version that is not a supported integer is returned unchanged
-    for validate_manifest to report. An absent one means 1, as documented
+    for validate_manifest to report (load_manifest refuses it first). An
+    absent one means 1, as documented
     and as validate_manifest and migrate_manifest read it: deploy writes the
     bundle's manifest as authored, so an unversioned manifest is normal.
     """
@@ -77,9 +93,18 @@ def load_manifest(path: Path) -> dict[str, Any]:
     """Load a manifest.yml file at the current schema (see at_current_schema).
 
     Raises ManifestError, naming the file, if it doesn't exist, can't be
-    read, parsed or migrated.
+    read, parsed or migrated, or if its schema_version is not a positive
+    integer (it passed validation at deploy, so that is damage). Raises
+    ManifestTooNew for one written for a newer boxmunge (manifest_future).
     """
-    return at_current_schema(load_manifest_as_written(path), path)
+    written = load_manifest_as_written(path)
+    problem = stored_problem(written)
+    if problem is not None:  # a stored manifest from a newer boxmunge must never be half-read
+        kind, detail = problem
+        if kind == "corrupt":
+            raise ManifestError(f"Manifest {path} is damaged: {detail}. Redeploy the project.")
+        raise ManifestTooNew(detail, path)
+    return at_current_schema(written, path)
 
 
 def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
@@ -132,24 +157,37 @@ def validate_manifest(
     if not isinstance(manifest, dict):
         errors.append("manifest.yml must be a YAML mapping at the top level")
         return errors, warnings
+    errors.extend(reserved_problems(manifest))
+    warnings.extend(unknown_key_warnings(manifest))
+    from boxmunge.plugin_manifest import CURRENT_PLUGIN_SCHEMA_VERSION, problems as plugin_problems
+    errors.extend(p for p in plugin_problems(manifest) if p not in errors)
+    if "plugin" not in manifest:
+        from boxmunge.plugin_consent_schema import parse_project_consent
+        try:
+            parse_project_consent(manifest.get("plugins"))
+        except ValueError as exc:
+            errors.append(str(exc))
+    from boxmunge.admin_manifest import problems as admin_problems
+    errors.extend(admin_problems(manifest))
     if USER_ENTRIES in manifest:
         errors.append(f"'{USER_ENTRIES}' is boxmunge's own name for the user-only service "
                       f"entries; write those under services:")
 
     # Schema version check
     schema_version = manifest.get("schema_version", 1)
+    max_schema = CURRENT_PLUGIN_SCHEMA_VERSION if "plugin" in manifest else CURRENT_SCHEMA_VERSION
     # bool is a subclass of int: `schema_version: true` must not pass as 1.
     if isinstance(schema_version, bool) or not isinstance(schema_version, int):
         errors.append(
             f"schema_version must be an unquoted integer from 1 to "
-            f"{CURRENT_SCHEMA_VERSION}, got {schema_version!r}. Write it as, "
-            f"for example, schema_version: {CURRENT_SCHEMA_VERSION}."
+            f"{max_schema}, got {schema_version!r}. Write it as, "
+            f"for example, schema_version: {max_schema}."
         )
         return errors, warnings  # Can't validate further
-    if schema_version < 1 or schema_version > CURRENT_SCHEMA_VERSION:
+    if schema_version < 1 or schema_version > max_schema:
         errors.append(
             f"Unsupported schema_version {schema_version!r}. "
-            f"This boxmunge supports schema_version up to {CURRENT_SCHEMA_VERSION}. "
+            f"This boxmunge supports schema_version up to {max_schema}. "
             f"Upgrade boxmunge to use this manifest."
         )
         return errors, warnings  # Can't validate further
@@ -198,6 +236,11 @@ def validate_manifest(
         for svc_name, svc in services.items():
             if not isinstance(svc_name, str) or not SERVICE_NAME_RE.fullmatch(svc_name):
                 errors.append(f"Service name '{svc_name}' is invalid. Must be lowercase alphanumeric with hyphens.")
+            elif is_platform_name(svc_name):
+                errors.append(f"Service name '{svc_name}' is reserved: names starting with "
+                              f"'{PLATFORM_NAME}' belong to boxmunge's own containers, and a "
+                              f"routed service is reachable on boxmunge-proxy by its own name. "
+                              f"Rename the service in manifest.yml and compose.yml.")
             if not isinstance(svc, dict):
                 errors.append(f"Service '{svc_name}' must be a mapping.")
                 continue

@@ -100,6 +100,7 @@ from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.manifest import ManifestError
 from boxmunge.paths import BoxPaths
 from boxmunge.project_inventory import Inventory, classify, project_dir_names
+from boxmunge import plugin_store
 from boxmunge.state import StateError
 
 _COMPONENT = "autofix"
@@ -175,6 +176,8 @@ def nightly_digest(paths: BoxPaths, results: Sequence[dict[str, Any]], done: Col
     attempts += autofix_the_rest(paths, done, only=only, until=until)
     attempts += urgent_unpatched(paths, only=only)
     send_nightly_results(paths, attempts)
+    from boxmunge.api.ui_digest import send_nightly
+    send_nightly(paths)
     return attempts
 
 
@@ -247,6 +250,8 @@ def run_nightly_autofix(paths: BoxPaths, project: str, *, until: datetime,
     soon (`until`) or tonight's container `update` result rules it out;
     None when there is nothing to run. The caller holds the project lock
     (the runner checks)."""
+    if project in plugin_store.installed(paths):
+        return None
     block = is_blocked(project, paths)
     why = _skip_reason(paths, project, block)
     if why is not None:

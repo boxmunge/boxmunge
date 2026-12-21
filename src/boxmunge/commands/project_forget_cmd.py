@@ -10,6 +10,7 @@ of the project do. Operator-only: run it as root, as boxmunge-server.
 """
 import sys
 
+from boxmunge.plugin_consent_snapshot import clear_project as clear_project_consent
 from boxmunge import docker_containers
 from boxmunge.commands.project_delete_cmd import remove_project_state
 from boxmunge.docker import DockerError
@@ -55,6 +56,7 @@ def run_project_forget(project: str, paths: BoxPaths) -> int:
             volumes = docker_containers.project_volumes(project)
             remove_project_state(paths, project)
             remove_project(project, paths)
+            _clear_consent(paths, project)
     except (LockError, DockerError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -79,5 +81,13 @@ def run_project_forget(project: str, paths: BoxPaths) -> int:
 def cmd_project_forget(args: list[str]) -> None:
     from boxmunge.commands.argv import parse_args, require_project_name
     parsed = parse_args("project-forget", args, min_positional=1, max_positional=1)
-    project = require_project_name("project-forget", parsed.positional[0])
+    project = require_project_name("project-forget", parsed.positional[0], paths=BoxPaths())
     sys.exit(run_project_forget(project, BoxPaths()))
+
+
+def _clear_consent(paths, project):
+    try:
+        clear_project_consent(paths, project)
+    except (OSError, ValueError) as exc:
+        print(f"{exc}; project removed but plugin consent not cleared; run "
+              f"`sudo {paths.bin / 'boxmunge-consent-snapshot'} remove {project}`", file=sys.stderr)

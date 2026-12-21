@@ -98,13 +98,23 @@ ALLOWED: dict[str, tuple[int, str]] = {
     "shell.py:handle_scp_upload": (1, _SHELL),
     "supply_chain/verify.py:verify_image": (1, "a private temporary home this process made "
                                                "with mkdtemp"),
-    "api/apid.py:run_dev": (1, "dev mode only (a fixture box, never a real one): the socket "
-                               "the caller named"),
     "api/server.py:UnixHTTPServer.server_bind": (2, _SOCKET),
     "api/server.py:prepare_socket_path": (1, _SOCKET),
 }
 
+_MANIFEST_CHECK = ("the author-run manifest checker (python -m boxmunge.plugin_manifest PATH / admin_manifest PATH) opens read-only the one file its caller names on the command line, on the caller's own machine; it writes nothing and never runs from a root service on a deploy-writable path")
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
+    "plugin_source.py:_staging": (1, "mkdtemp makes an unpredictable root-owned 0700 parent in "
+        "/var/tmp (root-owned sticky directory); mode becomes 0711, still without deploy write "
+        "access, and deploy cannot replace that parent. Only its "
+        "stage child is handed to deploy, through held descriptors; root reads below stage "
+        "through no-follow directory and regular-file descriptors"),
+    "plugin_source.py:build_source": (1, "mkdtemp makes a root-owned 0700 snapshot under "
+        "upgrade-root/, whose root ownership and lack of other writers open_root_lock checked "
+        "before this call; deploy cannot enter, rename or replace the snapshot or its parent"),
+    "manifest_check.py:_read": (1, _MANIFEST_CHECK),
+    "api/ui_api.py:UiService._call": (1, "Sessions.touch refreshes a login session, not Path.touch; "
+                                       "Sessions._write uses atomic_write_text with refuse_link=True"),
     "build_local_images.py:contexts": (1, "mkdtemp makes unique 0700 disk scratch in the "
         "caller's ~/.cache/boxmunge-build (home from the user database, so root's is under /root, "
         "never deploy's tree), each component checked to be the caller's and writable by no one "
@@ -112,7 +122,8 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),
-    "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
+    "cdn_trust.py:write_in_place": (1, _ROOT_CONF),
+    "ui_sites.py:_ensure_import": (1, _ROOT_CONF),  # the Caddyfile, in place
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
     "upgrade_state.py:ensure_upgrade_root": (1, _ROOT_PARENT),
@@ -125,7 +136,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "api/dev/fixture.py:make_fixture": (4, _DEV),
     "api/dev/fixture_projects.py:_write_backups": (3, _DEV),
     "api/dev/fixture_projects.py:_write_dev_data": (2, _DEV),
-    "api/dev/fixture_projects.py:_write_state": (1, _DEV),
+    "api/dev/fixture_projects.py:_write_state": (4, _DEV),
     "api/dev/fixture_projects.py:write_json": (2, _DEV),
     "api/dev/fixture_projects.py:write_project": (3, _DEV),
     "api/server.py:UnixHTTPServer.server_bind": (4, _SOCKET),
@@ -164,11 +175,14 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
 }
 
 ANCHORS_ALLOWED: dict[str, tuple[int, str]] = {
+    "manifest_check.py:_read": (1, _MANIFEST_CHECK),
     "api/audit.py:AuditLog.append": (1, _AUDIT),
     "userns/switch.py:read_daemon_json": (1, _DAEMON_JSON),
     "fs_walk.py:open_dir_path": (2, "the walk's own start, and restart for an absolute link "
                                     "target: / itself"),
     "userns/walk.py:open_parent_nofollow": (1, "/ itself, then every component O_NOFOLLOW"),
+    "traffic_shield/caddy_metrics.py:fetch": (1, "Caddy's metrics socket, O_PATH|O_NOFOLLOW: must "
+                                                 "be a socket, only connected to, never an anchor"),
 }
 
 COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {
@@ -179,6 +193,9 @@ COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {
         "root-only 0700 archive directory; opened no-follow and checked root-owned "
         "regular 0600 before verification"),
     "userns/orphans.py:gnu_tar_problem": (1, "tar --version only: no path is read or written"),
+    "offsite_probe.py:_remove": (1, "rm -f of the probe's temp config inside the "
+        "boxmunge-system container's private /tmp tmpfs, run as deploy in the container: no "
+        "host path is touched"),
 }
 
 ARCHIVES_ALLOWED: dict[str, tuple[int, str]] = {
@@ -186,6 +203,19 @@ ARCHIVES_ALLOWED: dict[str, tuple[int, str]] = {
                                              "project into the bundle it names: a developer's "
                                              "tool, never run by root on deploy's tree"),
 }
+
+# Descriptor-only removals need no by-path exception; keep their boundaries explicit.
+PINNED_REMOVALS = {
+    'app_keys_fs.py:KeyFiles.clear_runtime':
+        'repair/uid-change: pinned socket directory, no-follow stat, non-directories only; test_app_keys_ensure.py',
+}
+
+
+@pytest.mark.parametrize('site', PINNED_REMOVALS)
+def test_pinned_removals_stay_beneath_descriptors(site):
+    assert _found().get(site, 0) == 0, PINNED_REMOVALS[site]
+
+
 def _found(rule=by_path) -> dict[str, int]:
     return found(rule)
 

@@ -51,12 +51,28 @@ def _sites(helpers: set[str], *, read_only: bool = False) -> set[Site]:
 
 # Readers whose refusals are tested somewhere other than a row above.
 ELSEWHERE: dict[Site, str] = {
+    ("commands/app_keys_ensure.py", "ensure"): "test_app_keys_ensure.py (bounded registry; links, FIFO, oversize and missing registry refused before key access)",
+    ("plugin_spool_retention.py", "trim"): "test_plugin_redeploy_fixes2.py (bounded no-follow reads in root-held result directory; symlink targets remain untouched)",
+    ("plugin_spool.py", "claims"): "test_plugin_redeploy.py (bounded no-follow claims; duplicate keys, links and special files refused)",
+    ("plugin_spool.py", "interrupted"): "test_plugin_redeploy.py (interrupted claims are parsed for reporting only, never executed again)",
+    ("plugin_spool.py", "last_result"): "test_plugin_redeploy.py (root-owned results directory; bounded no-follow reads)",
+    ("plugin_spool.py", "progress"): "test_plugin_redeploy.py (bounded no-follow progress; symlinks, hardlinks, FIFO and oversize refused)",
+    ("plugin_spool.py", "_cancel"): "test_plugin_redeploy.py (bounded no-follow pending selectors; unparseable entries left for the runner)",
+    ("supply_chain/plugin_release.py", "_compose_image"): "test_container_update_plugins.py (no-follow read of the plugin's compose.yml, compared with plugins.yml's pin only; a link is refused with a warning)",
+    ("plugin_source.py", "_manifest"): "test_plugin_source.py (bounded manifest in root-held snapshot)",
+    ("plugin_source.py", "build_source"): "test_plugin_source.py (root-held rate stamp; symlink/FIFO/oversize refused)",
+    ("plugin_source.py", "_build_image"): "test_plugin_source.py (bounded image ID in root-held builder output)",
+    ("plugin_artifact.py", "_load_runtime_image"): "test_plugin_source.py (bounded config from root-held image export)",
+    ("api/appearance.py", "theme_ids"): "test_appearance.py (checked bundled token source; symlink/FIFO refused)",
     ("root_record.py", "read_json"): "test_host_patching.py, test_regen_pending.py",
     ("host_patching.py", "reboot_time"): "test_host_patching.py",
     ("host_patching_carry.py", "carry_over_no_auto_updates"): "test_host_patching.py",
     ("health_checks/upgrade_slot.py", "check_upgrade_slot"): "test_health_checks/test_upgrade_slot.py",
     ("health_checks/platform_files.py", "_sudoers"): "test_health_checks/test_platform_files.py",
     ("crowdsec_online_run.py", "capi_deferred"): "test_crowdsec_online.py",
+    ("health_checks/ui_sites.py", "drift"): "test_health_ui_sites.py (the Caddyfile, root's)",
+    ("ui_sites.py", "_read"): "test_ui_sites.py (root's caddy/ui-sites; a link in deploy's caddy/sites refused)",
+    ("ui_sites.py", "_ensure_import"): "test_ui_sites.py (the Caddyfile, root's)",
     ("health_checks/backup_signing.py", "_sudo_entry"): "test_health_checks/test_backup_signing.py",
     ("log_bounds/files.py", "read_config"): "test_log_bounds/test_apply_config.py",
     ("commands/quarantine_gate.py", "lift_after_deploy"): "test_commands/test_quarantine_gate.py",
@@ -64,12 +80,17 @@ ELSEWHERE: dict[Site, str] = {
     ("release_txn.py", "_sha"): "test_release_record_reads.py",
     ("start_alerts.py", "record"): "test_root_state_reads.py (recorded over a link)",
     ("commands/caddy_status.py", "_sites"): "test_remaining_raw_reads.py",
+    ("settings_files.py", "stat_and_text"): "test_commands/test_backup_remote.py, test_setup_lane.py (root's rclone.conf and boxmunge.yml, not deploy-writable; read the same way all the same)",
+    ("settings_files.py", "version"): "test_setup_lane.py (the same two files, hashed for an approval's settings version)",
+    ("api/settings_view.py", "_section"): "api/test_settings_api.py (rclone.conf read by the root apid worker, returned masked)",
+    ("commands/backup_remote_show.py", "_backend"): "test_commands/test_backup_remote.py (rclone.conf, root:deploy 0640; unreadable is shown, not fatal)",
     ("commands/diff_cmd.py", "run_diff"): "test_remaining_raw_reads.py",
     ("commands/logs.py", "_show_boxmunge_logs"): "test_remaining_raw_reads.py",
     ("compose_up_steps.py", "sweep_live_scripts"): "test_remaining_raw_reads.py",
     ("health_checks/projects.py", "_drifted"): "test_remaining_raw_reads.py",
     ("project_yaml.py", "read_project_bytes"): "test_remaining_raw_reads.py",
     ("secrets.py", "_parse"): "test_remaining_raw_reads.py",
+    ("root_health_scrub.py", "_read"): "test_root_health_scrub.py (a linked secrets file raises, so no record is written)",
     ("tui/project_detail.py", "_caddy_text"): "test_remaining_raw_reads.py",
 }
 
@@ -131,14 +152,19 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 # rise fails. A lower count is welcome, and the baseline may be lowered to
 # match when convenient.
 RAW_READS: dict[str, int] = {
+    "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
+    "firewall_drops/record.py": 1,  # /proc/sys/kernel/random/boot_id is kernel-owned: deploy cannot write it
+    "setup_lane/peer.py": 2,  # the peer's /proc/<pid>/cgroup and our pidfd's fdinfo: kernel-owned
     "commands/auto_update_cmd.py": 1, "commands/bundle_cmd.py": 1,
     "commands/doctor.py": 1, "commands/health_cmd.py": 1, "commands/help.py": 1,
+    "commands/backup_remote_cmd.py": 1,  # --key-file: the file the operator names, read as root at their word
     "config.py": 1, "cve/kev_http.py": 1,
     "dns_preflight.py": 1,  # caddy/Caddyfile is root's: deploy cannot write it
     # The Caddyfile (root:deploy 0750 caddy/, root's file) and CrowdSec's allowlist under /etc
     "cdn_trust.py": 3, "health_checks/cdn_trust.py": 1,
+    "ui_sites.py": 1,  # the Caddyfile, rewritten in place (read by read_text_nofollow_or_none first)
     "retention/crowdsec.py": 1,  # /etc/crowdsec/config.yaml(.local): root:root 644, deploy cannot write it
     # /opt/boxmunge/caddy/compose.yml: root:deploy 640 in root:deploy 755 caddy/, deploy cannot write either;
     # /etc/docker/daemon.json: root:root 644
@@ -148,8 +174,12 @@ RAW_READS: dict[str, int] = {
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "health_checks/host_defences.py": 1,  # /proc/swaps is kernel-owned: deploy cannot write it
     "health_checks/build_worker.py": 1,  # /proc/sys is kernel-owned: deploy cannot write it
+    "caddy_metrics_config.py": 1,  # the Caddyfile, root's (caddy/ is root:deploy 0750), rewritten in place
+    "host_metrics/procfs.py": 1,  # /proc, /sys and cgroup files are kernel-owned: deploy cannot write them
     "system_container.py": 1,
     "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install
+    "theme_package.py": 1,  # shipped theme_spdx.json: deploy cannot write the install
+    "theme_values.py": 2,  # shipped theme_tokens.json and theme_limits.json: same root-held install
     # The release bundle's floor and root:deploy caddy/compose.yml in root:deploy 0750 caddy/
     "supply_chain/caddy_digest.py": 1,
     # The pyproject.toml of the bundle or checkout being built or installed (its CLI)

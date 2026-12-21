@@ -33,14 +33,14 @@ def check_offsite_retention(paths: BoxPaths) -> HealthCheck:
         return HealthCheck(NAME, "ok", "not assessed: the host config cannot be loaded "
                                        "(host-config reports it)")
     if not config.get("backup_remote"):
-        return HealthCheck(NAME, "ok", "no off-site remote is set")
+        return HealthCheck(NAME, "ok", "no off-site remote is set (offsite-backup reports it)")
     if config["backup_remote_max_age"] is not None:
         try:
             read_mirror(paths)
         except MirrorError as e:
             return HealthCheck(NAME, "warn", f"off-site expiry is stopped: {e}. Off-site "
-                                             f"expiry needs the daily log-retention job; "
-                                             f"run: sudo boxmunge-server retention-apply")
+                                             f"expiry is set by the daily log-retention run, "
+                                             f"which retries at 04:30")
         return HealthCheck(NAME, "ok", "the off-site archive has an expiry")
     if config["backup_remote_lifecycle"] is not None:
         return HealthCheck(NAME, "ok", "the off-site archive has an expiry")

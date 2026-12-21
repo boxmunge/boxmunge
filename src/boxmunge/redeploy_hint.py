@@ -74,3 +74,53 @@ def deploy_known_good(paths: BoxPaths, project: str) -> str:
     if _is_git(paths, project):
         return f"`prod-deploy {project} --ref <a known-good commit>`"
     return f"upload a known-good bundle, then `prod-deploy {project}`"
+
+
+NAME, ROLE, CHANGE = 'name', 'role', 'change'
+
+
+class IdentityRefusal(ValueError):
+    """A deploy-user bundle refused on identity. `kind` is NAME (it names a
+    different plugin), ROLE, or CHANGE (host, source selector or path)."""
+
+    def __init__(self, message, kind):
+        super().__init__(message)
+        self.kind = kind
+
+
+def remove_then_install(name, source='<source>'):
+    return f'sudo boxmunge-server plugin remove {name}; then sudo boxmunge-server plugin install --source {source}'
+
+
+def identity_refusal_hint(entry, name, kind, request):
+    """Root's next step after a deploy-user bundle is refused on identity.
+    A role, host or source change is accepted by installing the reviewed
+    bundle over the plugin; a name mismatch never echoes the bundle into a
+    root command (it is unvetted code, and install cannot rename it)."""
+    if kind in (ROLE, CHANGE):
+        return ('After reviewing the bundle, root can accept the change with: '
+                + plugin_install_command(entry, name, request))
+    if kind == NAME:
+        return (f"The bundle's manifest names a different plugin than the installed {name}. Fix the manifest "
+                f"name, or remove {name} and install the bundle as its own plugin: "
+                + remove_then_install(name, '<the source you intend to run (the refused bundle only after you have reviewed it)>'))
+    return ('Nothing was changed: the installed plugin keeps running its recorded source, and the publisher must fix the bundle manifest. '
+            f'If you need to reinstall it, root can reinstall the recorded source: {plugin_install_command(entry, name)}')
+
+
+def plugin_install_command(entry, name, request=None):
+    """The root source install needed when a deploy-user selector is refused."""
+    import shlex
+    release = (entry or {}).get('release', {})
+    if release.get('kind') != 'source':
+        return remove_then_install(name)
+    source = release['source'] if len(release['commit_or_sha256']) == 40 else (request or {}).get(
+        'bundle', release.get('selector', {}).get('bundle', release['source']))
+    args = ['sudo', 'boxmunge-server', 'plugin', 'install', '--source', source]
+    if len(release['commit_or_sha256']) == 40:
+        args += ['--path', release['path']]
+        ref = (request or {}).get('ref', release['ref'])
+        if ref:
+            args += ['--ref', ref]
+    args += ['--host', entry['host']]
+    return shlex.join(args)

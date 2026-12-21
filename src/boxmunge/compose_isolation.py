@@ -196,7 +196,7 @@ def _container_name_problem(svc_name: str, svc: dict[str, Any], project: str) ->
     the project. A fixed name could be another project's while that one is
     absent, or boxmunge's own (boxmunge-caddy, which the host's CrowdSec
     follows by name), and no prefix rule is safe: project names may contain
-    hyphens and `boxmunge` is a valid one."""
+    hyphens."""
     if "container_name" not in svc:
         return None
     return (

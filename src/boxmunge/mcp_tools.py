@@ -58,6 +58,13 @@ def _get_paths() -> BoxPaths:
 # Tool functions — each wraps an existing run_* / cmd_* function
 # ---------------------------------------------------------------------------
 
+def _as_agent(run: Callable[[], int]) -> int:
+    """*run* with the releases it switches attributed to the MCP agent (deploy_meta)."""
+    from boxmunge.deploy_meta import agent
+    with agent():
+        return run()
+
+
 def _with_dns_pending(given: bool, run: Callable[[], int]) -> Callable[[], int]:
     """*run* with --dns-pending given or not (dns_preflight)."""
     from boxmunge.dns_preflight import dns_pending
@@ -73,9 +80,9 @@ def _tool_prod_deploy(project: str, ref: str | None = None, dry_run: bool = Fals
                       dns_pending: bool = False) -> dict:
     from boxmunge.commands.deploy import run_deploy
     paths = _get_paths()
-    return capture_tool_call(_with_dns_pending(dns_pending, lambda: run_deploy(
+    return capture_tool_call(_with_dns_pending(dns_pending, lambda: _as_agent(lambda: run_deploy(
         project, paths, ref=ref, no_snapshot=False, dry_run=dry_run,
-        pull=not no_pull, redeploy=redeploy)))
+        pull=not no_pull, redeploy=redeploy))))
 
 
 def _tool_stage(project: str, ref: str | None = None,
@@ -91,8 +98,8 @@ def _tool_promote(project: str, dry_run: bool = False, no_pull: bool = False,
                   dns_pending: bool = False) -> dict:
     from boxmunge.commands.promote_cmd import run_promote
     paths = _get_paths()
-    return capture_tool_call(_with_dns_pending(dns_pending, lambda: run_promote(
-        project, paths, dry_run=dry_run, pull=not no_pull)))
+    return capture_tool_call(_with_dns_pending(dns_pending, lambda: _as_agent(lambda: run_promote(
+        project, paths, dry_run=dry_run, pull=not no_pull))))
 
 
 def _tool_certs_retry(project: str, dns_pending: bool = False) -> dict:
@@ -115,7 +122,7 @@ def _tool_rollback(project: str, confirm: object = False) -> dict:
     from boxmunge.commands.rollback import run_rollback
     paths = _get_paths()
     return capture_tool_call(
-        lambda: run_rollback(project, paths, yes=True))
+        lambda: _as_agent(lambda: run_rollback(project, paths, yes=True)))
 
 
 def _tool_check(project: str, verbose: bool = True) -> dict:

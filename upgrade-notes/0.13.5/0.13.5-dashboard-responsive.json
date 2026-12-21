@@ -1,0 +1,15 @@
+{
+ "id": "0.13.5-dashboard-responsive",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "The dashboard stays responsive with status screens open; closed tabs stop blocking loads",
+ "change": "The dashboard's status, health and job views now come from one shared collector that refreshes in the background and pushes changes to every open tab, so many tabs and status screens no longer each make the box redo the same work. Pages load faster while status screens run, and an open tab costs the box less CPU. Closing a tab or moving away while its reads are still waiting no longer holds up the next page load.",
+ "verify": "Nothing to do. Open the dashboard while a status screen runs: pages load promptly.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#559",
+  "#561"
+ ]
+}

@@ -18,6 +18,7 @@ from typing import Any, Iterator, TYPE_CHECKING
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import open_regular_nofollow, read_text_nofollow
 from boxmunge.fs_walk import deploy_ids, running_as_root
+from boxmunge.lock_file import give_back_to_root
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -217,7 +218,8 @@ def upgrade_lock(paths: BoxPaths, *, wait: float = 0) -> Iterator[None]:
         if owner != os.geteuid():
             raise UpgradeStateError(f"{path} is owned by uid {owner}, not {os.geteuid()}, so "
                                     "another user may be holding it to stall upgrades; refusing "
-                                    "to lock it. Remove it so it can be recreated.")
+                                    "to lock it. Give it back to root as the supervisor, then "
+                                    f"run the command again: {give_back_to_root(path)}")
         deadline = time.monotonic() + wait
         while True:
             try:

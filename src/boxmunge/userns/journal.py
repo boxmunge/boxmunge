@@ -48,6 +48,8 @@ class Journal:
     daemon_json: str | None = None
     daemon_json_owner: list[int] | None = None  # [mode, uid, gid] of the original
     prior_store: dict[str, Any] = field(default_factory=dict)
+    # Persisted before quiesce. containers[].running is the migration-time
+    # baseline for bring-up and the soak; resume retains it via with_running_from.
     inventory: dict[str, Any] = field(default_factory=dict)
     rollback_inventory: dict[str, Any] = field(default_factory=dict)
     items: dict[str, str] = field(default_factory=dict)

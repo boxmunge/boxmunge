@@ -266,7 +266,7 @@ def cmd_recover(args: list[str]) -> None:
     parsed = parse_args(
         "recover", args, flags={"--yes"}, min_positional=1, max_positional=1,
     )
-    project = require_project_name("recover", parsed.positional[0])
+    project = require_project_name("recover", parsed.positional[0], paths=BoxPaths())
     yes = parsed.has("--yes")
     paths = BoxPaths()
     sys.exit(run_recover(project, paths, yes=yes))

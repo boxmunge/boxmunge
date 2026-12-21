@@ -91,6 +91,14 @@ def test_dev_apid_end_to_end(tmp_path, sock_path) -> None:
         ("plugin:webui", "project.rollback", "refused", "forbidden")]
 
 
+def test_apid_samples_metrics_from_startup_so_the_first_read_has_history(tmp_path, sock_path) -> None:
+    with DevApid(tmp_path / "box", sock_path):
+        time.sleep(4)   # readings at 0 s and 2 s make the first sample; nobody has read yet
+        status, body = call(sock_path, "POST", "/v1/actions/metrics.get", {"params": {}})
+    assert status == 200, body
+    assert len(body["data"]["samples"]) >= 1 and body["data"]["since"] is not None
+
+
 def test_a_failing_test_body_still_stops_the_server(tmp_path, sock_path) -> None:
     with pytest.raises(AssertionError, match="body failed"):
         with DevApid(tmp_path / "box", sock_path) as apid:
@@ -241,9 +249,13 @@ def _wait_until_gone(pid: int) -> None:
         time.sleep(0.05)
 
 
-def test_phase_a_installs_no_apid_service() -> None:
-    assert "apid" not in (REPO / "install.sh").read_text()
-    assert [p.name for p in (REPO / "systemd").iterdir() if "apid" in p.name] == []
+def test_apid_units_are_inert_until_explicit_ui_setup() -> None:
+    install = (REPO / "install.sh").read_text()
+    assert 'exec /opt/boxmunge/env-active/bin/boxmunge-apid "$@"' in install
+    assert not any("systemctl" in line and "apid" in line for line in install.splitlines())
+    assert {p.name for p in (REPO / "systemd").iterdir() if "apid" in p.name} == {
+        "boxmunge-apid@.service", "boxmunge-apid@.socket", "boxmunge-apid-gate.service",
+        "boxmunge-apid-gate.socket", "boxmunge-apid-worker.service", "boxmunge-apid-worker.socket"}
 
 
 def test_pyproject_declares_the_entry_point() -> None:
@@ -266,10 +278,39 @@ def _imports_of_the_api(path: Path) -> list[str]:
 
 # Modules outside boxmunge.api that route through it, each added deliberately.
 API_FRONTENDS = frozenset({
+    "userns/autocommit.py",  # records root's automatic commit in the action audit log
+    "admin_manifest.py",  # closed app schemas and trusted declared risk
+    "app_bridge.py",  # audited signing relay and pinned plans
+    "app_offline.py",  # app_bridge's typed refusals (AppError conflict) for a project with no running app
+    "app_event_hub.py",  # root-managed read-only fanout; never invokes app actions
+    "app_event_parser.py",  # shared bounded API JSON parser for untrusted SSE bodies
+    "app_health.py",  # SSH health uses the existing read-only host API for private listener checks
+    "app_keys.py",  # SSH-only private key provisioning and audit
+    "commands/ui_app_keys.py",  # supervisor-only key recovery
+    "commands/app_keys_ensure.py",  # fixed root deploy helper records app-key setup
+    "commands/plugin_layouts_cmd.py",  # read-only layout fetch records its counts in the action audit log
+
+    # The setup helper: the approval binding key (root_state), canonical JSON and closed schemas.
+    "setup_lane/binding.py", "setup_lane/operations.py", "setup_lane/server.py",  # not peer.py
+    "plugin_host.py",  # gate key copies for host provisioning; plugins receive no key files
+    "plugin_store.py",  # root-owned registrations shared with admission/worker readers
+    "plugin_lifecycle.py",  # operator-only lifecycle and grant changes are audited
+    "ui_teardown.py",  # supervisor-only retirement of gate state and units
+    "ui_config.py",  # operator-owned UI setup and audited key provisioning
+    "ui_enable.py",  # supervisor-only lifecycle wrapper catches API errors; enrollment uses ui_cmd
+    "ui_claim.py",  # the claim window's root_state lock and its switch-off audit line
+    "commands/ui_cmd.py",  # SSH-only passkey enrollment and recovery
+    "commands/ui_walls.py",  # root-only screen administration through the local operator API
+    "commands/plugin_cmd.py",  # root-only status screen support changes under the shared store lock
+    "commands/ui_theme.py",  # operator-only theme removal reads the appearance selection under its lock
+    "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans
     "commands/retention_apply_cmd.py",  # retention-apply --purge-now: recorded in the audit log
     "holds/actions.py",  # hold start/renew/end: recorded in the audit log
+    "consent_snapshot_records.py",  # privileged consent snapshot outcomes use the standard audit log records
     "commands/audit_cmd.py",  # _audit-seal / _audit-rotate: root seal and rotation of the audit log
     "health_checks/audit_log.py",  # the audit-log health check reads the seal's state
+    "health_checks/appearance.py",  # read-only warning for an unknown stored box appearance
+    "health_checks/walls.py",  # root-only read of screen freshness and expiry for health
     "health_checks/jobs_runner.py",  # the jobs-runner health check reads the job queue
     "commands/run_job_cmd.py",  # _run-job: the job worker, started by the job runner
     "commands/job_cmd.py",  # job run/show and jobs: the operator's job frontend (Invoker, JobStore)
@@ -280,6 +321,7 @@ API_FRONTENDS = frozenset({
     "commands/supply_chain_decide.py",  # supply-chain pin/unpin/approve/...: decisions for the CLI and MCP
     "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
     "userns/offsite_ack.py",  # migrating without an off-site backup: recorded in the audit log
+    "plugin_grant_migration.py",  # reads the action registry to name the operations legacy operate loses
 })
 
 

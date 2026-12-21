@@ -16,6 +16,9 @@
 #            deploy refuses, and blog, whose image is not on this box (<image>
 #            is, and shop uses it).
 #   noready  $NEXT's CLI has no upgrade-readiness command.
+#   upgrade-floor   0.12.8's real shim checks the normal bootstrap floor.
+#   readiness-floor 0.12.8's real shim checks readiness without prerequisites,
+#                   then targets $NEXT; neither may start migration.
 #
 # Stubbed: the network (curl serves /rel), cosign, and systemd: the
 # stand-in systemd-run runs the unit's command here, as <user> with its
@@ -123,6 +126,10 @@ if [[ -d "$venv/pkg" ]]; then
 fi
 case "$*" in
     --version) echo "boxmunge $(cat "$venv/release")+abc1234" ;;
+    # The fixture has an off-site remote: target's early acknowledgement
+    # probe must pass so the readiness gate decides whether to upgrade.
+    "userns offsite-needed") exit 3 ;;
+    "userns "*) touch /e2e/userns-step-ran; echo "unexpected migration: $*" >&2; exit 64 ;;
     "health --json") echo '{"healthy": true, "exit_code": 0, "checks": [{"name": "docker", "status": "ok", "detail": ""}]}' ;;
     *) echo "live venv stand-in: unexpected boxmunge-server $*" >&2; exit 64 ;;
 esac
@@ -152,8 +159,9 @@ case "$CASE" in
                  echo "cli.py still names upgrade-readiness; the sed above no longer matches" >&2
                  exit 1
              fi ;;
-    blocked) ;;
-    *) echo "usage: upgrade_check_e2e.sh <floor99|blocked|noready> <installed> <image>" >&2; exit 2 ;;
+    readiness-floor) : > "$B/bootstrap/prerequisites" ;;
+    blocked|upgrade-floor) ;;
+    *) echo "usage: upgrade_check_e2e.sh <floor99|blocked|noready|upgrade-floor|readiness-floor> <installed> <image>" >&2; exit 2 ;;
 esac
 tar czf "/rel/boxmunge-$NEXT.tar.gz" -C /rel/src boxmunge
 /relvenv/bin/python - "$INSTALLED" "$NEXT" /rel/upgrade-notes.json <<'EOF'
@@ -180,7 +188,7 @@ if ! group="$(getent group "$gid")"; then groupadd -g "$gid" docker-host; group=
 usermod -aG "${group%%:*}" deploy
 mkdir -p "$R"/{upgrade-state,bin,config,logs,state/deploy,projects,caddy/sites,env-a/boxmunge-docs}
 install -d -m 0770 -g deploy "$R/stashes"
-printf 'hostname: box.example.com\n' > "$R/config/boxmunge.yml"
+printf 'hostname: box.example.com\nbackup_remote: fixture:backups\n' > "$R/config/boxmunge.yml"
 echo "$INSTALLED+abc1234" > "$R/config/version"
 cp -R /mockvenv/bin "$R/env-a/"
 echo "$INSTALLED" > "$R/env-a/release"
@@ -192,6 +200,10 @@ ln -s .docs.seed "$R/docs"
 printf '{"0.11.9": {"reason": "preflight_failed: dry_run", "failed_at": "2026-01-01T00:00:00+00:00"}}' \
     > "$R/upgrade-state/blocklist.json"
 install -m 0755 /bundle/boxmunge/scripts/boxmunge-upgrade "$R/bin/boxmunge-upgrade"
+if [[ "$CASE" == upgrade-floor || "$CASE" == readiness-floor ]]; then
+    install -m 0755 /oldshim/boxmunge-upgrade "$R/bin/boxmunge-upgrade"
+    cp -R /oldshim/boxmunge-upgrade.d "$R/bin/"
+fi
 "$R/bin/boxmunge-upgrade" install-sudoers
 if [[ "$CASE" == blocked ]]; then
     absent="bmtest-absent-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
@@ -218,7 +230,18 @@ as_deploy /relvenv/bin/boxmunge-server upgrade-check --version "$NEXT" --json \
     > /e2e/check.json 2> /e2e/check.err || rc=$?
 echo "CHECK rc=$rc"
 keep check
-if [[ "$CASE" == blocked ]]; then
+if [[ "$CASE" == upgrade-floor || "$CASE" == readiness-floor ]]; then
+    # Render the same verdict with the CLI's renderer, avoiding a second
+    # expensive check and the installed shim's ten-minute rate limit.
+    as_deploy /relvenv/bin/python - <<'EOF' > /e2e/check.txt
+from pathlib import Path
+from boxmunge.upgrade_check_result import parse_check, render_check
+result = parse_check(Path("/e2e/check.json").read_text(), "", 1,
+                     target="0.13.0", installed="0.12.8")
+print(render_check(result))
+EOF
+fi
+if [[ "$CASE" == blocked || "$CASE" == readiness-floor ]]; then
     rc=0
     as_deploy sudo -n "$R/bin/boxmunge-upgrade" target "$NEXT" > /e2e/target.log 2>&1 || rc=$?
     echo "TARGET rc=$rc"
@@ -230,7 +253,13 @@ echo "LIVE=$(readlink "$R/env-active")"
 echo "VERSION_RECORD=$(cat "$R/config/version")"
 echo "STANDBY=$([[ -e "$R/env-b" ]] && echo yes || echo no)"
 echo "CHECK_DIR=$([[ -e "$R/upgrade-check" ]] && echo yes || echo no)"
-for f in check.json check.err check-units.log check-pip.log target.log target-units.log \
+echo "USERNS_STEP_RAN=$([[ -e /e2e/userns-step-ran ]] && echo yes || echo no)"
+echo "USERNS_JOURNAL=$([[ -e "$R/upgrade-root/userns-migration.json" ]] && echo present || echo absent)"
+echo "USERNS_MARKER=$([[ -e "$R/userns-migrating" ]] && echo present || echo absent)"
+if [[ -d /oldshim/boxmunge-upgrade.d ]]; then
+    echo "SHIM_LIBRARIES_UNCHANGED=$(diff -qr /oldshim/boxmunge-upgrade.d "$R/bin/boxmunge-upgrade.d" >/dev/null && echo yes || echo no)"
+fi
+for f in check.json check.txt check.err check-units.log check-pip.log target.log target-units.log \
         target-pip.log alerts.log oplog.log; do
     [[ -e "/e2e/$f" ]] || continue
     echo "--- $f"

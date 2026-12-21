@@ -307,7 +307,14 @@ def release_ready(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
                   command: str, staging: bool = False) -> bool:
     """dns_ready over a release manifest's `hosts` and `proxied_hosts`
     (*staging*: their `staging.` names, a proxied host's staging name
-    proxied too)."""
+    proxied too), after refusing any host the platform holds
+    (reserved_hosts: the UI sign-in host, a plugin's UI host)."""
+    from boxmunge.reserved_hosts import refusal, release_hosts
+    reserved = refusal(paths, project, release_hosts(manifest, staging=staging))
+    if reserved is not None:
+        # Before any skip: --dns-pending and local certificates waive DNS, not this.
+        print(f"ERROR: {command} {project} refused: {reserved}.", file=sys.stderr)
+        return False
     hosts, proxied = manifest.get("hosts"), manifest.get("proxied_hosts", [])
     if staging and isinstance(hosts, list) and isinstance(proxied, list):
         hosts = [STAGING_PREFIX + h for h in hosts if isinstance(h, str)]

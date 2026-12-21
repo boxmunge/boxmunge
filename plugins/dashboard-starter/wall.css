@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Shared panel styles are composed by wall_assets from the shipped components (style.css, starter.css),
+   then this file. A status screen is read from across a room: calm, tight, nothing cut off. */
+body.bm{margin:0;min-height:100vh;padding:var(--bm-s4) var(--bm-s5);font-size:var(--bm-size-4);line-height:var(--bm-lh);color:var(--bm-text)}
+.wall-header,.wall-footer{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--bm-s2) var(--bm-s4);padding-block:var(--bm-s3)}
+.wall-header .bm-h2{font-size:var(--bm-size-5)}
+.wall-header p,.wall-footer{font-size:var(--bm-size-2);color:var(--bm-text-2)}
+#wall-grid{display:grid;gap:var(--bm-s3);grid-auto-rows:minmax(140px,auto)}
+#wall-grid .bm-panel{padding:var(--bm-s3) var(--bm-s4);border-radius:var(--bm-r-md);background:var(--bm-surface-solid);color:var(--bm-text);box-shadow:none}
+#wall-grid .bm-panel__title,#wall-grid .bm-small,#wall-grid .bm-panel__src{font-size:var(--bm-size-2);color:var(--bm-text-2)}
+#wall-grid .bm-stat__value{font-size:calc(var(--bm-size-7)*1.25)}
+#wall-grid .bm-table th,#wall-grid .bm-table td{font-size:var(--bm-size-3);color:var(--bm-text)}
+#wall-grid .bm-check{cursor:default;color:var(--bm-text)}
+#wall-grid .bm-tile__name,#wall-grid .bm-job__open{font:inherit;color:var(--bm-text);cursor:default}
+#wall-grid .bm-tile__name{font-weight:var(--bm-w-medium)}
+#wall-grid .bm-tile:hover{border-color:var(--bm-surface-border)}
+#wall-grid .bm-tile__row,#wall-grid .bm-job__params{display:none}
+/* Status words and detail wrap; the shared starter rules cut them with an ellipsis. */
+#wall-grid :is(.bm-check__name,.bm-check__detail,.bm-tile__name,.bm-job__open,.bm-job__name b,.bm-feed__ev){
+  white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+#wall-grid :is(.bm-tile__name,.bm-job__open,.bm-job__name b,.bm-feed__ev,.bm-feed__proj,.bm-feed time){font-family:var(--bm-font-sans)}
+#wall-grid .bm-job{grid-template-columns:minmax(0,1fr) auto}
+#wall-grid .bm-panel__freshness{font-size:var(--bm-size-2);color:var(--bm-text-2)}
+#wall-state{padding-block:var(--bm-s3);color:var(--bm-text)}
+#wall-state[hidden],.wall-footer [hidden]{display:none}
+@media(max-width:720px){body.bm{padding:var(--bm-s3)}#wall-grid{grid-template-columns:minmax(0,1fr)!important}#wall-grid>.bm-panel{grid-column:1!important;grid-row:auto!important}}
+@media(prefers-reduced-motion:reduce){body.bm,body.bm *,body.bm::after{animation:none!important;transition:none!important}}
+#wall-grid .bm-t3,#wall-grid .bm-chart__x,#wall-grid .bm-chart__y{color:var(--bm-text-2);font-size:var(--bm-size-2)}

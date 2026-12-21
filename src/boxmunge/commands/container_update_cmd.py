@@ -28,7 +28,10 @@ from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.notify import notify
 from boxmunge.pause import pause_incomplete
 from boxmunge.paths import BoxPaths
+from boxmunge.plugin_overlay import PLUGIN_SERVICE
+from boxmunge.state import StateError
 from boxmunge.supply_chain import trust_notices
+from boxmunge.supply_chain.plugin_release import plugin_releases, reconcile_plugin_ledger
 from boxmunge.supply_chain.nightly_notice import TargetOutcome, digest_alert, trust_alert
 
 
@@ -157,6 +160,8 @@ def update_project(paths: BoxPaths, target: UpdateTarget, dry_run: bool,
     the installed release on any base that moved (commands/rebuild_bases)."""
     try:
         with project_lock(target.name, paths):
+            if not dry_run:
+                _reconcile_plugin(paths, target.name)
             result = _update_project_locked(paths, target, dry_run)
             try:
                 rebuild_after_update(paths, target, result, until=nightly_until)
@@ -175,6 +180,20 @@ def update_project(paths: BoxPaths, target: UpdateTarget, dry_run: bool,
         return lock_skipped(paths, target)
     except Exception as e:   # noqa: BLE001 -- reported, never swallowed: the next project goes on
         return _failed(paths, target, e)
+
+
+def _reconcile_plugin(paths: BoxPaths, project: str) -> None:
+    """A registry plugin's ledger brought to the digest root's plugins.yml
+    pins, before the gate judges it (supply_chain.plugin_release). The
+    project lock is held. A failure warns; the gate then judges the
+    ledger as it is."""
+    try:
+        release = plugin_releases(paths).get(project)
+        if release is not None:
+            reconcile_plugin_ledger(paths, project, PLUGIN_SERVICE, release)
+    except (StateError, ValueError, OSError) as e:
+        log_warning("container-update", f"Plugin {project}: its ledger could not be reconciled "
+                    f"with plugins.yml: {e}", paths, project=project)
 
 
 def _update_project_locked(paths: BoxPaths, target: UpdateTarget,

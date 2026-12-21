@@ -26,7 +26,7 @@ def _resolve_secrets(
         project_name = args[0]
         from boxmunge.paths import validate_project_name
         try:
-            validate_project_name(project_name)
+            validate_project_name(project_name, paths=paths)
         except ValueError as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return None, args[1:], None

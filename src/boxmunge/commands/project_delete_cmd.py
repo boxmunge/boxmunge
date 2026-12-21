@@ -16,6 +16,8 @@ import pwd
 import sys
 from pathlib import Path
 
+from boxmunge.plugin_consent_snapshot import clear_project as clear_project_consent
+from boxmunge import consent_snapshot_client
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.fs_tree import rmdir_nofollow, rmtree_nofollow
 from boxmunge.fs_nofollow import unlink_nofollow
@@ -224,6 +226,12 @@ def _remove_project_dir(project_name: str, project_dir: Path) -> None:
 
 def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
     """Tear down and remove the project. Caller holds the project lock."""
+    from boxmunge.project_registry import require_ordinary_project
+    try:
+        require_ordinary_project(project_name, paths)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     refusal = migration_refusal(f"Deleting '{project_name}'", paths)
     if refusal:
         print(f"ERROR: {refusal}", file=sys.stderr)
@@ -309,6 +317,7 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
 
     if is_registered(project_name, paths):
         registry_remove(project_name, paths)
+    _clear_consent(paths, project_name)
 
     log_operation("project-delete", "Project deleted", paths, project=project_name)
     print(f"Project '{project_name}' deleted.")
@@ -341,8 +350,19 @@ def cmd_project_delete(args: list[str]) -> None:
         "project-delete", args, flags={"--yes", "--force"},
         min_positional=1, max_positional=1,
     )
-    project = require_project_name("project-delete", parsed.positional[0])
+    project = require_project_name("project-delete", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     sys.exit(run_project_delete(
         project, paths, yes=parsed.has("--yes"), force=parsed.has("--force"),
     ))
+
+
+def _clear_consent(paths, project):
+    try:
+        if os.geteuid() == 0:
+            clear_project_consent(paths, project)
+        else:
+            consent_snapshot_client.update(paths, "remove", project)
+    except (OSError, ValueError) as exc:
+        print(f"{exc}; project removed but plugin consent not cleared; run "
+              f"`sudo {paths.bin / 'boxmunge-consent-snapshot'} remove {project}`", file=sys.stderr)

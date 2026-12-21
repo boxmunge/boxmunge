@@ -34,5 +34,5 @@ def cmd_certs(args: list[str]) -> None:
     if sub not in SUBCOMMANDS:
         usage_error("certs", f"unknown subcommand {sub!r} (certs takes: "
                              f"{', '.join(SUBCOMMANDS)})")
-    project = require_project_name("certs", name)
+    project = require_project_name("certs", name, paths=BoxPaths())
     sys.exit(run_certs_retry(project, BoxPaths(), pending=parsed.has(FLAG)))

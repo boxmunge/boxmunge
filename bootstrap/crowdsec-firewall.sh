@@ -36,6 +36,9 @@ BLOCK_BEGIN="# BEGIN boxmunge nftables hooks"
 BLOCK_END="# END boxmunge nftables hooks"
 PROBE_IP=192.0.2.1
 VERIFY_SECONDS=60
+# CrowdSec's API can refuse its own machine login for a few seconds after the
+# policy step reloads CrowdSec (the bouncer's key is accepted before that).
+MACHINE_AUTH_SECONDS=30
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -170,12 +173,38 @@ both_hooks_drop() {
     hooks_drop ip crowdsec crowdsec-blacklists && hooks_drop ip6 crowdsec6 crowdsec6-blacklists
 }
 
+# Adds the probe ban. Only a machine-login refusal ("incorrect Username or
+# Password") is retried, for MACHINE_AUTH_SECONDS; any other error, or the same
+# refusal after that, is reported as it came.
+add_probe_ban() {
+    local deadline=$((SECONDS + MACHINE_AUTH_SECONDS)) err waited=0
+    while :; do
+        if err="$(cscli --error decisions add --ip "${PROBE_IP}" --duration 2m \
+                --reason "boxmunge install check" 2>&1 >/dev/null)"; then
+            return 0
+        fi
+        if [[ "${err}" != *"incorrect Username or Password"* ]]; then
+            echo "${err}" >&2
+            return 1
+        fi
+        if (( SECONDS >= deadline )); then
+            echo "${err}" >&2
+            echo "CrowdSec's API still refused its machine login after ${MACHINE_AUTH_SECONDS}s;" \
+                "see 'sudo journalctl -u crowdsec' and 'sudo cscli machines list'" >&2
+            return 1
+        fi
+        if (( ! waited )); then
+            echo "  CrowdSec's API is not accepting its machine login yet (it was just reloaded); waiting up to ${MACHINE_AUTH_SECONDS}s"
+            waited=1
+        fi
+        sleep 2
+    done
+}
+
 # Whether a ban CrowdSec decides reaches the set those chains match: one on a
 # TEST-NET address, deleted again.
 ban_reaches_set() {
-    cscli --error decisions add --ip "${PROBE_IP}" --duration 2m \
-        --reason "boxmunge install check" >/dev/null \
-        || fail "cscli decisions add failed: CrowdSec's API did not take a ban"
+    add_probe_ban || fail "cscli decisions add failed: CrowdSec's API did not take a ban"
     local deadline=$((SECONDS + VERIFY_SECONDS)) found=0
     while (( SECONDS < deadline )); do
         if nft get element ip crowdsec crowdsec-blacklists "{ ${PROBE_IP} }" >/dev/null 2>&1; then

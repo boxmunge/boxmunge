@@ -8,12 +8,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from boxmunge.api.dev.fixture_host import FixtureHost
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, Seen, update_ledger
 from tests.api.fakes import make_invoker
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 A = "sha256:" + "a" * 64
 NOW = datetime.now(timezone.utc)
 

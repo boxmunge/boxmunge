@@ -54,6 +54,8 @@ Inbox & secrets:
   secrets unset <p|--host> K  Remove a secret
 
 Project operations:
+  plugin-layouts NAME [--id LAYOUT]
+                          Fetch edited source-plugin layouts (tar, or one JSON file)
   check <project>         Run the project smoke test
   check-all [--read-only] Check all projects (--read-only skips state writes,
                           Pushover alerts, and compose_down on critical)
@@ -66,6 +68,7 @@ Project operations:
   backup-all              Backup all configured projects
   backup-sync [project]   Copy encrypted backups off-box (expires per backup_remote_max_age)
   backup-key show         The backup signing key, its fingerprint and box ID
+  backup-remote show      The off-site remote, its retention and last sync
   restore <project>       Restore from a backup snapshot
   test-restore <project>  Verify a backup's signature and that it decrypts
   caddy-status            Caddy's sites and each host's certificate (--json)
@@ -77,6 +80,11 @@ Project operations:
   job run <action> [params]  Queue a job action and follow it (--detach: don't)
   job show <id>           One job's record (--events, --json)
   jobs                    Recent jobs (--running, --project P, --json)
+  ui                      Enroll, list and remove passkeys; configure the gate
+  plugin-deploy NAME [--ref REF | --bundle FILE]
+  plugin-rollback NAME
+  plugin-status NAME
+  plugin                  List plugins; install and manage them as supervisor
   console                 Open the boxmunge TUI
 
 Container security & CVE policy:
@@ -118,6 +126,11 @@ Platform updates:
   mcp-serve               Run MCP server (stdio) for AI agent integration
 
 Operator only (as root, not in the deploy shell):
+  app-keys ensure <p>     Deploy helper: set up app keys from recorded service IDs
+  plugin-consent publish <p>
+                          Publish the active release's project consent snapshot
+  plugin-consent remove <p>
+                          Remove its snapshot and project box-consent entries
   auto-update             Check for and apply a platform update now, as the
                           auto-update timer does (deploy shell: upgrade)
   upgrade-readiness       Check this box and its projects against the installed
@@ -138,6 +151,8 @@ Operator only (as root, not in the deploy shell):
   project-forget <p>      Drop a registry entry whose project directory is gone
   unban <ip>              Lift CrowdSec's ban on one address (as root)
   retention [--json]      Show each log's bound and its oldest line (read-only)
+  backup-remote set       Set up off-site backup: probe the bucket, then write
+                          rclone.conf and boxmunge.yml (as root)
   backup-key rotate       A new backup signing key, same box ID (as root;
                           --distrust-old after a deploy compromise)
   retention-apply         Bound the box's logs by logging.max_age now, as the
@@ -148,6 +163,9 @@ Operator only (as root, not in the deploy shell):
                           pruning (as root; OPERATIONS.md)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
+  stash list | restore --latest
+                          List or restore platform state stashes (the
+                          upgrade shim's recovery text names these)
   bundle <dir>            Build a bundle on this machine (the client's
                           'boxmunge bundle' is the usual way)
   boxmunge-upgrade force-target VER
@@ -158,9 +176,10 @@ Operator only (as root, not in the deploy shell):
                           Remap Docker's user namespaces (OPERATIONS.md)
 
 Internal (run by the upgrade shim, a timer or the job runner, not by hand):
-stash, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
-_job-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
-_caddy-trust-apply, _crowdsec-apply, _kev-prime, _backup-key-ensure
+_discover-update, staging-teardown-all, _audit-rotate, _run-job,
+_job-runner, _plugin-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
+_caddy-trust-apply, _caddy-metrics-apply, _caddy-sites-check, _crowdsec-apply,
+_kev-prime, _backup-key-ensure
 
 Options (run 'help <command>' to see exactly which a command accepts):
   -h, --help              Show a command's usage; never runs the command
@@ -291,7 +310,13 @@ def _substitute_hostname(text: str) -> str:
     return text.replace("deploy@<host>:", f"deploy@{hostname}:")
 
 
-def cmd_help(args: list[str]) -> None:
+OPERATOR_HEADING = "Operator only (as root, not in the deploy shell):"
+SHELL_OPERATOR_HEADING = "Operator-only (run as root):"
+SHELL_OPERATOR_NOTE = ("Operator-only: not available in this shell; "
+                       "run as root with sudo boxmunge-server.")
+
+
+def cmd_help(args: list[str], deploy_shell: bool = False) -> None:
     """Show the overview, or one command's usage. Never runs the command.
 
     Usage comes from the static table in ``commands.usage``. Calling a
@@ -308,9 +333,16 @@ def cmd_help(args: list[str]) -> None:
             print(f"ERROR: Unknown command '{args[0]}'. "
                   "Run 'help' for the command list.", file=sys.stderr)
             sys.exit(2)
+        if deploy_shell:
+            from boxmunge.shell import OPERATOR_ONLY_COMMANDS
+            if args[0] in OPERATOR_ONLY_COMMANDS:
+                print(SHELL_OPERATOR_NOTE)
         print(USAGE[args[0]])
         sys.exit(0)
-    print(_substitute_hostname(HELP_TEXT))
+    text = HELP_TEXT
+    if deploy_shell:
+        text = text.replace(OPERATOR_HEADING, SHELL_OPERATOR_HEADING)
+    print(_substitute_hostname(text))
     sys.exit(0)
 
 

@@ -1,0 +1,1730 @@
+{
+ "nftables": [
+  {
+   "metainfo": {
+    "version": "1.1.3",
+    "release_name": "Commodore Bullmoose #4",
+    "json_schema_version": 1
+   }
+  },
+  {
+   "table": {
+    "family": "ip",
+    "name": "filter",
+    "handle": 1
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "INPUT",
+    "handle": 2,
+    "type": "filter",
+    "hook": "input",
+    "prio": 0,
+    "policy": "drop"
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "FORWARD",
+    "handle": 3,
+    "type": "filter",
+    "hook": "forward",
+    "prio": 0,
+    "policy": "drop"
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "OUTPUT",
+    "handle": 4,
+    "type": "filter",
+    "hook": "output",
+    "prio": 0,
+    "policy": "accept"
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-before-logging-input",
+    "handle": 5
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-before-input",
+    "handle": 6
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-after-input",
+    "handle": 7
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-after-logging-input",
+    "handle": 8
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-reject-input",
+    "handle": 9
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-track-input",
+    "handle": 10
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-logging-deny",
+    "handle": 11
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-logging-allow",
+    "handle": 12
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-skip-to-policy-input",
+    "handle": 13
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-not-local",
+    "handle": 14
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-user-input",
+    "handle": 15
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-user-limit",
+    "handle": 16
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-user-limit-accept",
+    "handle": 17
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "ufw-user-logging-input",
+    "handle": 18
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "INPUT",
+    "handle": 101,
+    "expr": [
+     {
+      "counter": {
+       "packets": 9813534,
+       "bytes": 1402208920
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw-before-logging-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "INPUT",
+    "handle": 102,
+    "expr": [
+     {
+      "counter": {
+       "packets": 9813534,
+       "bytes": 1402208920
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw-before-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "INPUT",
+    "handle": 103,
+    "expr": [
+     {
+      "counter": {
+       "packets": 55240,
+       "bytes": 3122004
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw-after-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-before-input",
+    "handle": 110,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "lo"
+      }
+     },
+     {
+      "counter": {
+       "packets": 120004,
+       "bytes": 9001220
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-before-input",
+    "handle": 111,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": [
+        "established",
+        "related"
+       ]
+      }
+     },
+     {
+      "counter": {
+       "packets": 9600112,
+       "bytes": 1380000000
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-before-input",
+    "handle": 112,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "invalid"
+      }
+     },
+     {
+      "counter": {
+       "packets": 3305,
+       "bytes": 170532
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw-logging-deny"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-before-input",
+    "handle": 113,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "invalid"
+      }
+     },
+     {
+      "counter": {
+       "packets": 3305,
+       "bytes": 170532
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-before-input",
+    "handle": 114,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "icmp",
+         "field": "type"
+        }
+       },
+       "right": "echo-request"
+      }
+     },
+     {
+      "counter": {
+       "packets": 8812,
+       "bytes": 512116
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-before-input",
+    "handle": 115,
+    "expr": [
+     {
+      "jump": {
+       "target": "ufw-not-local"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-not-local",
+    "handle": 120,
+    "expr": [
+     {
+      "xt": {
+       "type": "match",
+       "name": "addrtype"
+      }
+     },
+     {
+      "counter": {
+       "packets": 0,
+       "bytes": 0
+      }
+     },
+     {
+      "return": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-not-local",
+    "handle": 121,
+    "expr": [
+     {
+      "xt": {
+       "type": "match",
+       "name": "limit"
+      }
+     },
+     {
+      "counter": {
+       "packets": 41,
+       "bytes": 2460
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw-logging-deny"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-not-local",
+    "handle": 122,
+    "expr": [
+     {
+      "counter": {
+       "packets": 1210,
+       "bytes": 72600
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-before-input",
+    "handle": 116,
+    "expr": [
+     {
+      "counter": {
+       "packets": 78052,
+       "bytes": 4403190
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw-user-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-user-input",
+    "handle": 130,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": 22
+      }
+     },
+     {
+      "counter": {
+       "packets": 30125,
+       "bytes": 1801300
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw-user-limit"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-user-input",
+    "handle": 131,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": 80
+      }
+     },
+     {
+      "counter": {
+       "packets": 12006,
+       "bytes": 720360
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-user-input",
+    "handle": 132,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": 443
+      }
+     },
+     {
+      "counter": {
+       "packets": 25121,
+       "bytes": 1507260
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-user-input",
+    "handle": 133,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": {
+        "prefix": {
+         "addr": "198.51.100.0",
+         "len": 24
+        }
+       }
+      }
+     },
+     {
+      "counter": {
+       "packets": 77,
+       "bytes": 4620
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-user-limit",
+    "handle": 140,
+    "expr": [
+     {
+      "xt": {
+       "type": "match",
+       "name": "limit"
+      }
+     },
+     {
+      "counter": {
+       "packets": 12,
+       "bytes": 720
+      }
+     },
+     {
+      "xt": {
+       "type": "target",
+       "name": "LOG"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-user-limit",
+    "handle": 141,
+    "expr": [
+     {
+      "counter": {
+       "packets": 240,
+       "bytes": 14400
+      }
+     },
+     {
+      "reject": {
+       "type": "icmp",
+       "expr": "port-unreachable"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-user-limit-accept",
+    "handle": 142,
+    "expr": [
+     {
+      "counter": {
+       "packets": 29885,
+       "bytes": 1786900
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-after-input",
+    "handle": 150,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "udp",
+         "field": "dport"
+        }
+       },
+       "right": 137
+      }
+     },
+     {
+      "counter": {
+       "packets": 503,
+       "bytes": 39234
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw-skip-to-policy-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-skip-to-policy-input",
+    "handle": 151,
+    "expr": [
+     {
+      "counter": {
+       "packets": 503,
+       "bytes": 39234
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-logging-deny",
+    "handle": 152,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "invalid"
+      }
+     },
+     {
+      "xt": {
+       "type": "match",
+       "name": "limit"
+      }
+     },
+     {
+      "counter": {
+       "packets": 80,
+       "bytes": 4800
+      }
+     },
+     {
+      "return": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "ufw-logging-deny",
+    "handle": 153,
+    "expr": [
+     {
+      "xt": {
+       "type": "match",
+       "name": "limit"
+      }
+     },
+     {
+      "counter": {
+       "packets": 1022,
+       "bytes": 61320
+      }
+     },
+     {
+      "xt": {
+       "type": "target",
+       "name": "LOG"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "table": {
+    "family": "ip6",
+    "name": "filter",
+    "handle": 19
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "INPUT",
+    "handle": 20,
+    "type": "filter",
+    "hook": "input",
+    "prio": 0,
+    "policy": "drop"
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "FORWARD",
+    "handle": 21,
+    "type": "filter",
+    "hook": "forward",
+    "prio": 0,
+    "policy": "drop"
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "OUTPUT",
+    "handle": 22,
+    "type": "filter",
+    "hook": "output",
+    "prio": 0,
+    "policy": "accept"
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-before-logging-input",
+    "handle": 23
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-before-input",
+    "handle": 24
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-after-input",
+    "handle": 25
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-after-logging-input",
+    "handle": 26
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-reject-input",
+    "handle": 27
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-track-input",
+    "handle": 28
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-logging-deny",
+    "handle": 29
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-logging-allow",
+    "handle": 30
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-skip-to-policy-input",
+    "handle": 31
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-user-input",
+    "handle": 32
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-user-limit",
+    "handle": 33
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-user-limit-accept",
+    "handle": 34
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "filter",
+    "name": "ufw6-user-logging-input",
+    "handle": 35
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "INPUT",
+    "handle": 401,
+    "expr": [
+     {
+      "counter": {
+       "packets": 1200,
+       "bytes": 90000
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw6-before-logging-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "INPUT",
+    "handle": 402,
+    "expr": [
+     {
+      "counter": {
+       "packets": 1200,
+       "bytes": 90000
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw6-before-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "INPUT",
+    "handle": 403,
+    "expr": [
+     {
+      "counter": {
+       "packets": 30,
+       "bytes": 2000
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw6-after-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-before-input",
+    "handle": 410,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "lo"
+      }
+     },
+     {
+      "counter": {
+       "packets": 120004,
+       "bytes": 9001220
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-before-input",
+    "handle": 411,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": [
+        "established",
+        "related"
+       ]
+      }
+     },
+     {
+      "counter": {
+       "packets": 1000,
+       "bytes": 80000
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-before-input",
+    "handle": 412,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "invalid"
+      }
+     },
+     {
+      "counter": {
+       "packets": 4,
+       "bytes": 320
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw6-logging-deny"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-before-input",
+    "handle": 413,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "invalid"
+      }
+     },
+     {
+      "counter": {
+       "packets": 4,
+       "bytes": 320
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-before-input",
+    "handle": 416,
+    "expr": [
+     {
+      "counter": {
+       "packets": 50,
+       "bytes": 3000
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw6-user-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-user-input",
+    "handle": 430,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": 22
+      }
+     },
+     {
+      "counter": {
+       "packets": 5,
+       "bytes": 300
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw6-user-limit"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-user-input",
+    "handle": 431,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": 80
+      }
+     },
+     {
+      "counter": {
+       "packets": 2,
+       "bytes": 120
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-user-input",
+    "handle": 432,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": 443
+      }
+     },
+     {
+      "counter": {
+       "packets": 3,
+       "bytes": 180
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-user-limit",
+    "handle": 440,
+    "expr": [
+     {
+      "xt": {
+       "type": "match",
+       "name": "limit"
+      }
+     },
+     {
+      "counter": {
+       "packets": 12,
+       "bytes": 720
+      }
+     },
+     {
+      "xt": {
+       "type": "target",
+       "name": "LOG"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-user-limit",
+    "handle": 441,
+    "expr": [
+     {
+      "counter": {
+       "packets": 9,
+       "bytes": 540
+      }
+     },
+     {
+      "xt": {
+       "type": "target",
+       "name": "REJECT"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-user-limit-accept",
+    "handle": 442,
+    "expr": [
+     {
+      "counter": {
+       "packets": 5,
+       "bytes": 300
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-after-input",
+    "handle": 450,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "udp",
+         "field": "dport"
+        }
+       },
+       "right": 137
+      }
+     },
+     {
+      "counter": {
+       "packets": 0,
+       "bytes": 0
+      }
+     },
+     {
+      "jump": {
+       "target": "ufw6-skip-to-policy-input"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-skip-to-policy-input",
+    "handle": 451,
+    "expr": [
+     {
+      "counter": {
+       "packets": 0,
+       "bytes": 0
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-logging-deny",
+    "handle": 452,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": "invalid"
+      }
+     },
+     {
+      "xt": {
+       "type": "match",
+       "name": "limit"
+      }
+     },
+     {
+      "counter": {
+       "packets": 80,
+       "bytes": 4800
+      }
+     },
+     {
+      "return": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "filter",
+    "chain": "ufw6-logging-deny",
+    "handle": 453,
+    "expr": [
+     {
+      "xt": {
+       "type": "match",
+       "name": "limit"
+      }
+     },
+     {
+      "counter": {
+       "packets": 1022,
+       "bytes": 61320
+      }
+     },
+     {
+      "xt": {
+       "type": "target",
+       "name": "LOG"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "DOCKER",
+    "handle": 36
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "DOCKER",
+    "handle": 300,
+    "expr": [
+     {
+      "match": {
+       "op": "!=",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "docker0"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "oifname"
+        }
+       },
+       "right": "docker0"
+      }
+     },
+     {
+      "counter": {
+       "packets": 5555,
+       "bytes": 333300
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "filter",
+    "name": "DOCKER-USER",
+    "handle": 37
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "filter",
+    "chain": "DOCKER-USER",
+    "handle": 301,
+    "expr": [
+     {
+      "counter": {
+       "packets": 2000000,
+       "bytes": 900000000
+      }
+     },
+     {
+      "return": null
+     }
+    ]
+   }
+  },
+  {
+   "table": {
+    "family": "ip",
+    "name": "crowdsec",
+    "handle": 38
+   }
+  },
+  {
+   "set": {
+    "family": "ip",
+    "name": "crowdsec-blacklists",
+    "table": "crowdsec",
+    "type": "ipv4_addr",
+    "handle": 500,
+    "flags": [
+     "timeout"
+    ]
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "crowdsec",
+    "name": "crowdsec-input",
+    "handle": 39,
+    "type": "filter",
+    "hook": "input",
+    "prio": 0,
+    "policy": "accept"
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "crowdsec",
+    "chain": "crowdsec-input",
+    "handle": 501,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@crowdsec-blacklists"
+      }
+     },
+     {
+      "counter": {
+       "packets": 6210,
+       "bytes": 372600
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "chain": {
+    "family": "ip",
+    "table": "crowdsec",
+    "name": "crowdsec-forward",
+    "handle": 40,
+    "type": "filter",
+    "hook": "forward",
+    "prio": 0,
+    "policy": "accept"
+   }
+  },
+  {
+   "rule": {
+    "family": "ip",
+    "table": "crowdsec",
+    "chain": "crowdsec-forward",
+    "handle": 502,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "saddr"
+        }
+       },
+       "right": "@crowdsec-blacklists"
+      }
+     },
+     {
+      "counter": {
+       "packets": 1204,
+       "bytes": 72240
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "table": {
+    "family": "ip6",
+    "name": "crowdsec6",
+    "handle": 41
+   }
+  },
+  {
+   "set": {
+    "family": "ip6",
+    "name": "crowdsec6-blacklists",
+    "table": "crowdsec6",
+    "type": "ipv6_addr",
+    "handle": 600,
+    "flags": [
+     "timeout"
+    ]
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "crowdsec6",
+    "name": "crowdsec6-input",
+    "handle": 42,
+    "type": "filter",
+    "hook": "input",
+    "prio": 0,
+    "policy": "accept"
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "crowdsec6",
+    "chain": "crowdsec6-input",
+    "handle": 601,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "right": "@crowdsec6-blacklists"
+      }
+     },
+     {
+      "counter": {
+       "packets": 14,
+       "bytes": 1120
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "chain": {
+    "family": "ip6",
+    "table": "crowdsec6",
+    "name": "crowdsec6-forward",
+    "handle": 43,
+    "type": "filter",
+    "hook": "forward",
+    "prio": 0,
+    "policy": "accept"
+   }
+  },
+  {
+   "rule": {
+    "family": "ip6",
+    "table": "crowdsec6",
+    "chain": "crowdsec6-forward",
+    "handle": 602,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip6",
+         "field": "saddr"
+        }
+       },
+       "right": "@crowdsec6-blacklists"
+      }
+     },
+     {
+      "counter": {
+       "packets": 3,
+       "bytes": 240
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  }
+ ]
+}

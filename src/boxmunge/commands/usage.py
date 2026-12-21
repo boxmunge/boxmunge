@@ -8,10 +8,25 @@ anything else. A test keeps the keys in step with `cli.COMMANDS`.
 """
 
 from boxmunge.commands.usage_hold import HOLD_USAGE
+from boxmunge.commands.usage_plugins import PLUGIN_USAGE
 from boxmunge.commands.usage_retention import RETENTION_APPLY_USAGE
 from boxmunge.commands.usage_supply_chain import SUPPLY_CHAIN_USAGE
 
 USAGE: dict[str, str] = {
+    **PLUGIN_USAGE,
+    "app-keys": """Usage: boxmunge app-keys ensure <project>
+
+Root's deploy helper sets up app keys from the registered project's deployed
+admin service and recorded numeric user. No UID/GID, path or unit arguments
+are accepted. Deploy uses the installed boxmunge-app-keys sudoers helper.
+For explicit repair, use sudo boxmunge-server ui app-keys.""",
+    "plugin-consent": """Usage: boxmunge plugin-consent publish <project>
+       boxmunge plugin-consent remove <project>
+
+Run as root with sudo boxmunge-server plugin-consent. Root publishes consent
+from the project's recorded active release, or removes
+its snapshot and project box-consent entries. No release, path or consent
+can be supplied. Deploy, rollback and delete use the installed sudoers helper.""",
     "help": """\
 Usage: boxmunge help [command]
 
@@ -301,6 +316,12 @@ show: the box's backup signing key (public), its fingerprint, the box ID and
 retired keys: the lines to keep in your recovery notes beside backup.key.
 rotate (root): a new signing key under the same box ID. The old key stays
 trusted at restore, unless --distrust-old (after a deploy compromise).""",
+    "backup-remote": """\
+Usage: boxmunge backup-remote show    (remote, retention, last sync; key ID's last 4 characters)
+       boxmunge backup-remote set [--backend b2|s3] [--bucket B] [--key-id ID] [--key-file F |
+           --key-stdin] [--path P] [--max-age 35d | --lifecycle-external] [--region R]
+           [--provider P] [--endpoint E] [--remote-name N] [--yes]   (root: sudo boxmunge-server)
+set asks for what no flag gives (the key without echo), probes the bucket, then writes both files.""",
     "_backup-key-ensure": """\
 Usage: boxmunge _backup-key-ensure
 
@@ -532,6 +553,22 @@ Internal: make Caddy and CrowdSec follow the `cdn` block of boxmunge.yml
 proxies, and a CrowdSec allowlist of the CDN's ranges. Run by install.sh, as
 root; run it again after editing the block. Exit 3: the Caddyfile has no
 global options block it can edit.""",
+    "_caddy-metrics-apply": """\
+Usage: boxmunge _caddy-metrics-apply
+
+Internal: turn on Caddy's per-host traffic metrics, served on a unix socket in
+Caddy's /config volume only (never a port), for traffic.get. Run by
+install.sh, as root, after Caddy is recreated. Refused, the Caddyfile left as
+it was, when the running Caddy has no /config mount; any failure to reload
+puts the old Caddyfile back. With no Caddy container yet, or a stopped one,
+the file is written and Caddy loads it when it starts. Exit 3: the Caddyfile
+has no global options block it can edit.""",
+    "_caddy-sites-check": """\
+Usage: boxmunge _caddy-sites-check
+
+Internal: exit 1, naming the file, while a site file in caddy/sites names the
+UI sign-in host or a plugin's UI host (or what reserves them cannot be read).
+Run by install.sh before it recreates or reloads Caddy itself. Reads only.""",
     "_kev-prime": """\
 Usage: boxmunge _kev-prime
 
@@ -616,7 +653,8 @@ Usage: boxmunge stash create
        boxmunge stash restore --latest
        boxmunge stash list
 
-Internal: platform state stashes used by the upgrade shim.""",
+Platform state stashes the upgrade shim takes before changing the box. Operator-only:
+run it as root, as boxmunge-server, when the shim's recovery text names it.""",
 }
 
 

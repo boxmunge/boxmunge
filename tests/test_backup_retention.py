@@ -103,3 +103,12 @@ def test_prechown_snapshots_keep_three() -> None:
     from boxmunge.backup import SNAPSHOT_RETENTION
     assert BackupKind("prechown") is BackupKind.PRECHOWN
     assert SNAPSHOT_RETENTION[BackupKind.PRECHOWN] == 3
+
+
+def test_plugin_retention_never_counts_or_prunes_operator_manual_snapshots(tmp_path):
+    from boxmunge.backup import SNAPSHOT_RETENTION
+    manuals = [_make(tmp_path, "myapp", day, BackupKind.MANUAL) for day in range(1, 6)]
+    plugins = [_make(tmp_path, "myapp", day, BackupKind.PLUGIN) for day in range(10, 20)]
+    assert prune_backups(tmp_path, "myapp", BackupKind.PLUGIN, SNAPSHOT_RETENTION[BackupKind.PLUGIN]) == plugins[:-3]
+    assert all(path.exists() for path in manuals + plugins[-3:])
+    assert prune_backups(tmp_path, "myapp", BackupKind.MANUAL, SNAPSHOT_RETENTION[BackupKind.MANUAL]) == []

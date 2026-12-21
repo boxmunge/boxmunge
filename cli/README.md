@@ -68,6 +68,17 @@ server-setup --help` for every option.
 | `remote COMMAND [ARGS...]` | Any other server command, e.g. `remote inbox` |
 | `mcp-serve [--server HOST]` | MCP stdio proxy to the server |
 | `server-setup [user@]host` | Set up a fresh VPS |
+| `ui enable AUTH_HOST --server BOX [--port 922] [--user supervisor]` | Enable the optional UI over supervisor SSH/sudo |
+
+The UI stays off until explicitly enabled. `boxmunge ui enable auth.example.com
+--server box.example.com` uses the existing supervisor SSH account and
+passwordless sudo, with the recorded SSH host key checked. It takes no project
+configuration and does not widen deploy's permissions. The auth hostname must
+point only at this box; the starter's separate UI host also needs valid DNS.
+This server release has no published dashboard-starter pin: enable checks DNS
+and existing configuration, then refuses without changing state and gives a
+manual `plugin install` command requiring a reviewed version and publisher.
+Once enabled, rerunning reports the existing configuration without changing it.
 
 Every command has `--help`. Errors go to stderr and start with `ERROR:`. Exit
 codes: 0 success, 1 failure, 2 usage error, 3 client and server incompatible,

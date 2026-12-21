@@ -168,6 +168,7 @@ The prompt needs a terminal. Over `ssh deploy@<host> <command>` without `-t` the
 ### Flags are strict
 
 - `help <command>` or `<command> --help` shows a command's usage. Neither runs the command.
+- An operator-only command typed in the deploy shell is refused with a plain line that names the form to run as root. `help <command>` for one says so before the usage, and the `help` overview lists them under "Operator-only (run as root)".
 - A flag a command does not implement is an error (exit 2) and nothing runs. Read the usage
   rather than guessing flags.
 - `--dry-run` exists only on `prod-deploy`, `stage`, `promote`, `unstage` and `upgrade`
@@ -186,7 +187,7 @@ The restricted shell does not allow:
 - Running commands as root (`sudo`)
 - Accessing documentation files directly (use `agent-help <topic>` instead)
 - Any command that is not a boxmunge subcommand
-- The operator-only commands and forms: `container-update`, `docker-patch`, `install-txn`,
+- The operator-only commands (run `help` for the full list under "Operator-only (run as root)") and forms: `container-update`, `docker-patch`, `install-txn`,
   host-scope suppressions (`security suppress --host`, `security unsuppress --host`),
   `security scan --apply-held`, `supply-chain skip-cooldown` and
   `supply-chain accept-drift` (they set aside the cooldown or the drift check; never ask for
@@ -338,6 +339,21 @@ What each autofix alert means, and the one step for it:
 5. `promote <project>` -- promote to production
 
 ---
+
+## Keep edited dashboard layouts in source control
+
+For source plugins, run `plugin-layouts NAME` over the deploy key to fetch a
+normalised tar of saved `layouts/<id>.json` overrides. `plugin-layouts NAME
+--id ID` fetches one file's bytes. Status, sizes and hashes go to stderr;
+stdout contains only the tar or JSON. Check SSH success before using the
+result. Fetching a registry plugin requires the supervisor account.
+
+Extract locally into the plugin image's source directory, check the diff and
+run its layout/schema checks, then commit `layouts/` and push or upload the new
+source bundle. Redeploy with `plugin-deploy NAME`; revert the local overrides
+in the editor to use the new shipped layouts. See
+[Fetch edited plugin layouts over SSH](OPERATIONS.md#fetch-edited-plugin-layouts-over-ssh)
+for commands and limits.
 
 ## When In Doubt
 

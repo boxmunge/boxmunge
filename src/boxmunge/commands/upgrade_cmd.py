@@ -15,6 +15,8 @@ Dispatch modes:
 import subprocess
 import sys
 
+from boxmunge.state import StateError
+
 from boxmunge.backup_adopt import adopt_at_upgrade
 from boxmunge.commands.health_cmd import run_health
 from boxmunge.commands.self_test_cmd import run_self_test
@@ -119,7 +121,7 @@ def _migrate_regenerate_reload(
     if regen.refused:
         print("  Refused projects keep their previous configs and containers and "
               "are not restarted. Fix the cause each line names and redeploy.")
-    for name, why in sorted({**excluded.install, **excluded.unreadable}.items()):
+    for name, why in sorted(excluded.left().items()):
         print(f"  LEFT AS IS: {name}: {why}")
     if excluded.busy:
         print(f"  WARNING: Skipped (busy through the wait and a retry; not regenerated): "
@@ -139,8 +141,13 @@ def _restart(paths: BoxPaths, step: int, total: int, refused: dict[str, str],
              excluded: Exclusions) -> Restart:
     print(f"[{step}/{total}] Restarting projects...")
     restart = restart_projects(paths, refused=refused, excluded=excluded.names())
-    if restart.succeeded:
-        print(f"  Restarted: {', '.join(restart.succeeded)}")
+    if restart.restarted:
+        print(f"  Restarted: {', '.join(restart.restarted)}")
+    if restart.unchanged:
+        print(f"  Unchanged (containers kept running): {', '.join(restart.unchanged)}")
+    if restart.changes_unknown:
+        print(f"  Compose applied (container changes could not be determined): "
+              f"{', '.join(restart.changes_unknown)}")
     if restart.skipped_locked:
         print(f"  WARNING: Skipped (locked): {', '.join(restart.skipped_locked)}",
               file=sys.stderr)
@@ -170,7 +177,10 @@ def _finish(paths: BoxPaths, label: str, migrated: ManifestMigration, regen: Reg
             "migrated_in_memory": migrated.in_memory,
             "git_unlinked": sorted(migrated.unlinked),
             "excluded": excluded.by_cause(),
-            "restarted": restart.succeeded,
+            "compose_applied": restart.succeeded,
+            "restarted": restart.restarted,
+            "unchanged": restart.unchanged,
+            "container_changes_unknown": restart.changes_unknown,
             "skipped_locked": restart.skipped_locked,
             "monitor_stopped": restart.monitor_stopped,
             "refused": sorted(regen.refused),
@@ -194,13 +204,39 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     apply needs. A failure makes the shim roll back."""
     print(f"[{step}/{total}] Starting the boxmunge timers...")
     try:
+        from boxmunge.plugin_store import heal_installed
+        heal_installed(paths, republish_ui=False)  # platform_services republishes once after service refresh
+    except Exception as exc:
+        from boxmunge.plugin_report import report
+        report(paths, [f"Plugin repair did not finish: {type(exc).__name__}: {exc}. The platform upgrade continues; run plugin heal over SSH."])
+    try:
+        from boxmunge.platform_services import restart
+        restart(paths, tolerate_ui_failure=True)
         started, disabled = SystemdTimers().restart_enabled()
-    except (ControlError, subprocess.TimeoutExpired) as e:
+    except (ControlError, DockerError, subprocess.TimeoutExpired, OSError, ValueError, StateError) as e:
         return _gate_failed(paths, UpgradeGateError(f"starting the boxmunge timers failed: {e}"))
     print(f"  Started: {', '.join(started) or 'none'}")
     if disabled:
         print(f"  WARNING: Not started (not enabled): {', '.join(disabled)}", file=sys.stderr)
+    _update_dashboard(paths)
     return 0
+
+
+def _update_dashboard(paths: BoxPaths) -> None:
+    """The dashboard starter to this release's version (starter_update), on
+    this release's code: after an upgrade, and after a rollback's re-apply
+    of the older release. The shim holds upgrade.lock, so the health tick's
+    retry waits. Never fails the upgrade, whatever goes wrong in it."""
+    try:
+        from boxmunge.starter_update import update
+        outcome = update(paths)
+    except Exception as e:  # noqa: BLE001 -- a dashboard update must never roll back an upgrade
+        log_error("dashboard-update", f"upgrade could not check the dashboard: {e!r}", paths)
+        print(f"  WARNING: the dashboard update did not run ({type(e).__name__}: {e}); the upgrade "
+              f"goes on and the health tick retries it automatically", file=sys.stderr)
+        return
+    if outcome.line:   # a failure's one line is the log's own stderr echo
+        print(f"  {outcome.line}")
 
 
 def _adopt_snapshots(paths: BoxPaths, replaced: str, header: str) -> None:
@@ -228,7 +264,7 @@ def _apply_log_bounds(paths: BoxPaths, step: int, total: int) -> None:
     nor keeps the timers from starting, whatever goes wrong in it."""
     print(f"[{step}/{total}] Applying log retention bounds...")
     if not running_as_root():
-        print("  Skipped: only root can (sudo boxmunge-server retention-apply)")
+        print("  Skipped: only root can; the daily log-retention run (04:30) applies them")
         return
     try:
         outcome = run_log_bounds(paths)
@@ -236,14 +272,15 @@ def _apply_log_bounds(paths: BoxPaths, step: int, total: int) -> None:
     except Exception as e:   # noqa: BLE001 -- a retention failure must never roll back an upgrade
         log_error("log-retention", f"upgrade --apply could not apply the bounds: {e!r}", paths)
         print(f"  WARNING: applying the log retention bounds failed ({type(e).__name__}: {e}); "
-              f"the upgrade goes on. Run `sudo boxmunge-server retention-apply` to see why",
+              f"the upgrade goes on. The daily log-retention run (04:30) tries again, and "
+              f"health's retention-bounds row shows what it finds",
               file=sys.stderr)
         return
     if not outcome.ok:
         print("  WARNING: the log retention bounds are not all in place (see above). The daily "
               "boxmunge-log-retention run tries again, except a change that made its service "
-              "fail, which it retries a week later; `sudo boxmunge-server retention-apply` "
-              "retries everything now", file=sys.stderr)
+              "fail, which it retries a week later; health's retention-bounds row shows "
+              "what is still missing", file=sys.stderr)
 
 
 def _report_busy(paths: BoxPaths, excluded: Exclusions, restart: Restart) -> None:
@@ -276,6 +313,8 @@ def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
     print(f"  Current: {current_version}")
     print(f"  New:     {new_version}\n")
     try:
+        from boxmunge.plugin_grant_migration import upgrade_access
+        upgrade_access(paths, new_version)
         migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 6)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
@@ -307,10 +346,14 @@ def _run_full(
         return 1
 
     try:
+        from boxmunge.plugin_grant_migration import upgrade_access
+        upgrade_access(paths, new_version)
         migrated, regen, excluded = _migrate_regenerate_reload(paths, 2, 5)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
     restart = _restart(paths, 4, 5, regen.refused, excluded)
+    from boxmunge.plugin_report import republish_after_upgrade
+    republish_after_upgrade(paths)
     prune_stashes(paths, keep=5)
 
     print("\n[5/5] Post-upgrade validation")

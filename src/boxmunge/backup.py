@@ -151,6 +151,7 @@ class BackupKind(enum.Enum):
     NIGHTLY = "nightly"        # backup-all (the 02:00 timer)
     PREDEPLOY = "predeploy"    # prod-deploy's snapshot before it changes anything
     PREUPDATE = "preupdate"    # container-update, before recreating changed images
+    PLUGIN = "plugin"          # plugin API requests; counted separately from operator backups
     MANUAL = "manual"          # `backup <project>`, MCP, console, self-test
     PRERESTORE = "prerestore"  # restore's safety snapshot of the data it replaces
     PREMIGRATE = "premigrate"  # userns-migrate, before any downtime
@@ -164,6 +165,7 @@ SNAPSHOT_RETENTION = {
     BackupKind.PREDEPLOY: 5,
     BackupKind.PREUPDATE: 3,
     BackupKind.MANUAL: 5,
+    BackupKind.PLUGIN: 3,
     BackupKind.PRERESTORE: 3,
     BackupKind.PREMIGRATE: 2,
     BackupKind.PRECHOWN: 3,

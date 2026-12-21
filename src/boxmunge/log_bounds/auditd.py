@@ -64,8 +64,8 @@ def original(text: str, path: Path) -> str:
             raise BoundsError(f"{path}: the line after boxmunge's comment reads {nxt!r}, not "
                               f"{marked['set']!r} as boxmunge set it (edited by hand?); the "
                               f"file is left alone. Put it back, or remove both lines and "
-                              f"restore {marked['was']!r}, then run "
-                              f"`sudo boxmunge-server retention-apply`")
+                              f"restore {marked['was']!r}; "
+                              f"the daily log-retention run (04:30) then applies it")
         if marked["was"] != ABSENT:
             out.append(marked["was"] + "\n")
         i += 2
@@ -91,8 +91,8 @@ def render(base: str, horizon: Horizon | None, path: Path) -> str:
     for key, value in wanted_keys(horizon).items():
         at = keys.get(key, [])
         if len(at) > 1:
-            raise BoundsError(f"{path} sets {key} more than once; leave one, then run "
-                              f"`sudo boxmunge-server retention-apply`")
+            raise BoundsError(f"{path} sets {key} more than once; leave one; "
+                              f"the daily log-retention run (04:30) then applies it")
         new = f"{key} = {value}"
         if at:
             lines[at[0]] = f"{MARK}{new}, replacing: {lines[at[0]].rstrip(chr(10))}\n{new}\n"

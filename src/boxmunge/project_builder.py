@@ -42,7 +42,7 @@ from boxmunge.build_cache import (
     worker_caches,
 )
 from boxmunge.docker_run import DockerError, run
-from boxmunge.paths import BoxPaths, validate_project_name
+from boxmunge.paths import BoxPaths, validate_storage_project_name
 
 # moby/buildkit:v0.35.1-rootless (2026-11-19).
 BUILDKIT_IMAGE = "moby/buildkit@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be"
@@ -71,13 +71,15 @@ _COMPONENT = "build"
 
 
 def builder_name(project: str) -> str:
-    validate_project_name(project)
+    # Storage-level check: path-safe, and accepts registered projects that
+    # predate the reserved platform prefix. Admission happens earlier.
+    validate_storage_project_name(project)
     return f"boxmunge-{project}"
 
 
 def worker_name(project: str) -> str:
     """The worker container's name; also the cache volume's before 0.12.8."""
-    validate_project_name(project)
+    validate_storage_project_name(project)
     return f"boxmunge-build-{project}"
 
 
@@ -287,9 +289,9 @@ def _start(name: str, worker: str) -> None:
                           f"{(logs.stdout or '') + (logs.stderr or '')}{_USERNS_HINT}") from e
 
 
-def ensure(project: str) -> str:
+def ensure(project: str, *, builder: str | None = None) -> str:
     """Start the project's worker, creating or updating it as needed; returns the builder name."""
-    name, worker = builder_name(project), worker_name(project)
+    name, worker = builder or builder_name(project), worker_name(project)
     remapped, ids = _remapped(), worker_ids()
     if not remapped and (problem := step_ids_problem(ids.steps)):
         raise DockerError(f"Cannot start build worker {worker}: {problem}.")
@@ -333,14 +335,14 @@ def _stop(project: str, name: str) -> None:
 
 
 @contextmanager
-def session(project: str) -> Iterator[str]:
+def session(project: str, *, builder: str | None = None) -> Iterator[str]:
     """Start the project's builder for one build and stop it afterwards.
 
     A stopped worker holds no memory; its cache volume survives the stop, so
     the next build starts warm within seconds. Callers hold the project lock
     for the whole build, so no other build of this project shares the worker
     while it stops."""
-    name = ensure(project)
+    name = ensure(project, builder=builder) if builder is not None else ensure(project)
     try:
         yield name
     finally:

@@ -55,7 +55,7 @@ def cmd_test_restore(args: list[str]) -> None:
     from boxmunge.commands.restore import trust_options
     parsed = parse_args("test-restore", args, flags={"--allow-unsigned"},
                         options={"--trust-key"}, min_positional=1, max_positional=2)
-    project = require_project_name("test-restore", parsed.positional[0])
+    project = require_project_name("test-restore", parsed.positional[0], paths=BoxPaths())
     snapshot = parsed.positional[1] if len(parsed.positional) > 1 else None
     trust = trust_options("test-restore", parsed)
     paths = BoxPaths()

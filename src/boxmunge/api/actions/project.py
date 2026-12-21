@@ -11,18 +11,22 @@ from boxmunge.api.actions._common import (
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
+from boxmunge.api.risk import Risk
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import (
     BOOLEAN, INTEGER, NULLABLE_INTEGER, NULLABLE_STRING, STRING, arr, enum, nullable, obj,
 )
 from boxmunge.api.timefmt import NULLABLE_TIMESTAMP, TIMESTAMP, utc_timestamp
+from boxmunge.backup_source import backup_available
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.commands.inbox_cmd import collect_inbox
 from boxmunge.commands.status import HEALTH_STATES
 from boxmunge.cve.autofix_record import read_autofixing, read_records
 from boxmunge.cve.quarantine import read_quarantine_state
+from boxmunge.deploy_meta import OUTCOMES, view as release_meta_view
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.git_target import recorded_target
+from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.pause import read_paused_state
 from boxmunge.project_registry import is_registered
 from boxmunge.paths import BoxPaths
@@ -36,8 +40,22 @@ LIFECYCLES = ("registered", "pre_registered", "staged", "quarantined", "paused",
 INSTALL_VIEW = nullable(obj({"id": STRING, "source": enum(*SOURCES), "ref": STRING,
                              "phase": enum(*PHASES, *ABANDON_PHASES)}))
 
+# How a release came to run (deploy_meta): null for a release recorded before this existed.
+RELEASE_META = obj({
+    "by": NULLABLE_STRING,          # the principal that asked; null when not attributed
+    "via": STRING,                  # deploy, promote, rollback, ...
+    "outcome": enum(*OUTCOMES),
+    "duration_s": NULLABLE_INTEGER,
+    "change": NULLABLE_STRING,      # commit subject (git projects)
+    "commit": NULLABLE_STRING,      # full commit SHA (git projects)
+})
+
 PROJECT_VIEW = obj({
     "project": STRING,
+    # The deployed manifest's backup label; null when unavailable.
+    "backup_type": NULLABLE_STRING,
+    # Whether the backup action accepts the backup configuration.
+    "backup_available": BOOLEAN,
     # The manifest's repository path (manifest.yml unless registered with
     # another); null for a project that is not a git project.
     "git_manifest": NULLABLE_STRING,
@@ -51,8 +69,10 @@ PROJECT_VIEW = obj({
     "deploy": obj({
         "current_ref": NULLABLE_STRING,
         "deployed_at": NULLABLE_TIMESTAMP,
+        "meta": nullable(RELEASE_META),
         "history": arr(obj({
             "ref": STRING, "deployed_at": NULLABLE_TIMESTAMP, "snapshot": NULLABLE_STRING,
+            "meta": nullable(RELEASE_META),
         })),
     }),
     "staging": obj({"active": BOOLEAN, "id": NULLABLE_STRING, "ref": NULLABLE_STRING,
@@ -70,7 +90,8 @@ CHECK_RESULT = obj({
     "exit_code": INTEGER,
     "status": enum("ok", "warning", "critical", "unknown"),
     "smoke": obj({"status": enum("ok", "warning", "critical"), "message": STRING}),
-}, optional=("smoke",))
+    "admin": obj({"status": enum("ok", "warning"), "message": STRING}),
+}, optional=("smoke", "admin"))
 
 BUNDLE = obj({"name": STRING, "project": STRING, "size": INTEGER, "mtime": TIMESTAMP})
 
@@ -108,8 +129,16 @@ def _project_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
         raise StateError(f"Health state {paths.project_health_state(name)} has the status "
                          f"{health_status!r}; boxmunge writes one of {', '.join(HEALTH_STATES)}")
     deploy_file = paths.project_deploy_state(name)
+    backup_type = None
+    if deployed:
+        try:
+            backup_type = (load_manifest(paths.project_manifest(name)).get("backup") or {}).get("type", "none")
+        except ManifestError:
+            pass
     return {
         "project": name,
+        "backup_type": backup_type,
+        "backup_available": backup_available(paths, name),
         "git_manifest": (recorded_target(paths, name).manifest
                          if (project_dir / "repo").is_dir() else None),
         "lifecycle": _lifecycle(name, paths, has_dir=has_dir, deployed=deployed,
@@ -125,11 +154,13 @@ def _project_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
         "deploy": {
             "current_ref": deploy.get("current_ref"),
             "deployed_at": utc_timestamp(deploy.get("deployed_at"), f"{deploy_file} deployed_at"),
+            "meta": release_meta_view(deploy.get("meta")),
             "history": [
                 {"ref": entry["ref"],
                  "deployed_at": utc_timestamp(entry.get("deployed_at") or None,
                                               f"{deploy_file} history deployed_at"),
-                 "snapshot": entry.get("snapshot") or None}
+                 "snapshot": entry.get("snapshot") or None,
+                 "meta": release_meta_view(entry.get("meta"))}
                 for entry in deploy.get("history", [])
             ],
         },
@@ -190,7 +221,7 @@ ACTIONS = (
         name="project.health", tier=Tier.OBSERVE,
         summary="Run the project's smoke checks now and report the worst result.",
         params=obj({"project": PROJECT_PARAM}), result=CHECK_RESULT,
-        handler=_project_health, cli="check", mcp=True,
+        handler=_project_health, cli="check", mcp=True, risk=Risk.LOW,
     ),
     Action(
         name="inbox.list", tier=Tier.OBSERVE,

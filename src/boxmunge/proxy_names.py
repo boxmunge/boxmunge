@@ -185,7 +185,7 @@ def _deployed(paths: BoxPaths) -> list[str]:
     names = []
     for name in project_dir_names(paths):
         try:
-            validate_project_name(name)
+            validate_project_name(name, paths=paths)
         except InvalidProjectName:
             continue  # not a project's directory (doctor reports it)
         names.append(name)

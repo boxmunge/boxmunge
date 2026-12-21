@@ -98,7 +98,7 @@ def cmd_security_resume(args: list[str], paths: BoxPaths) -> int:
     from boxmunge.commands.argv import parse_args, require_project_name
     parsed = parse_args("security", args, flags={ACCEPT_FLAG},
                         min_positional=1, max_positional=1)
-    project = require_project_name("security", parsed.positional[0])
+    project = require_project_name("security", parsed.positional[0], paths=paths)
 
     if not is_quarantined(project, paths):
         _err(f"ERROR: project '{project}' is not quarantined.")

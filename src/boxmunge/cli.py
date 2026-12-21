@@ -13,6 +13,7 @@ from boxmunge.commands.console import cmd_console
 from boxmunge.commands.backup_cmd import cmd_backup, cmd_backup_all
 from boxmunge.commands.backup_sync_cmd import cmd_backup_sync
 from boxmunge.commands.backup_key_cmd import cmd_backup_key, cmd_backup_key_ensure
+from boxmunge.commands.backup_remote_cmd import cmd_backup_remote
 from boxmunge.commands.caddy_status import cmd_caddy_status
 from boxmunge.commands.certs_cmd import cmd_certs
 from boxmunge.commands.check import cmd_check
@@ -55,6 +56,8 @@ from boxmunge.commands.discover_update_cmd import cmd_discover_update
 from boxmunge.commands.audit_cmd import cmd_audit_rotate, cmd_audit_seal
 from boxmunge.commands.caddy_seed_cmd import cmd_supply_chain_caddy_seed
 from boxmunge.commands.caddy_trust_cmd import cmd_caddy_trust_apply
+from boxmunge.commands.caddy_metrics_cmd import cmd_caddy_metrics_apply
+from boxmunge.commands.caddy_sites_check_cmd import cmd_caddy_sites_check
 from boxmunge.commands.crowdsec_apply_cmd import cmd_crowdsec_apply
 from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
 from boxmunge.commands.hold_cmd import cmd_hold
@@ -75,9 +78,20 @@ from boxmunge.commands.install_txn_cmd import cmd_install_txn
 from boxmunge.commands.staging_teardown_cmd import cmd_staging_teardown_all
 from boxmunge.commands.userns_cmd import cmd_userns
 from boxmunge.commands.version_cmd import cmd_version
+from boxmunge.commands.ui_cmd import cmd_ui
+from boxmunge.commands.plugin_deploy_cmd import cmd_plugin_deploy, cmd_plugin_rollback, cmd_plugin_status
+from boxmunge.commands.plugin_layouts_cmd import cmd_plugin_layouts
+from boxmunge.commands.plugin_runner_cmd import cmd_plugin_runner
+from boxmunge.commands.plugin_cmd import cmd_plugin
+from boxmunge.commands.plugin_consent_cmd import cmd_plugin_consent
+from boxmunge.commands.app_keys_ensure import cmd_app_keys
 
 # Command registry: name -> handler function
 COMMANDS: dict[str, Callable[[list[str]], None]] = {
+    "ui": cmd_ui,
+    "plugin": cmd_plugin,
+    "plugin-consent": cmd_plugin_consent,
+    "app-keys": cmd_app_keys,
     "help": cmd_help,
     "agent-help": cmd_agent_help,
     "init-host": cmd_init_host,  # explains that init-host is the shell bootstrap
@@ -98,6 +112,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "backup-all": cmd_backup_all,
     "backup-sync": cmd_backup_sync,
     "backup-key": cmd_backup_key,
+    "backup-remote": cmd_backup_remote,
     "restore": cmd_restore,
     "validate": cmd_validate,
     "caddy-status": cmd_caddy_status,
@@ -133,6 +148,8 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_supply-chain-caddy-seed": cmd_supply_chain_caddy_seed,
     "_supply-chain-grandfather": cmd_supply_chain_grandfather,
     "_caddy-trust-apply": cmd_caddy_trust_apply,
+    "_caddy-metrics-apply": cmd_caddy_metrics_apply,
+    "_caddy-sites-check": cmd_caddy_sites_check,
     "_crowdsec-apply": cmd_crowdsec_apply,
     "_backup-key-ensure": cmd_backup_key_ensure,
     "_kev-prime": cmd_kev_prime,
@@ -144,6 +161,11 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "job": cmd_job,
     "jobs": cmd_jobs,
     "_job-runner": cmd_job_runner,
+    "_plugin-runner": cmd_plugin_runner,
+    "plugin-deploy": cmd_plugin_deploy,
+    "plugin-rollback": cmd_plugin_rollback,
+    "plugin-status": cmd_plugin_status,
+    "plugin-layouts": cmd_plugin_layouts,
     "upgrade-readiness": cmd_upgrade_readiness,
     "mcp-serve": cmd_mcp_serve,
     "project-add": cmd_project_add,
@@ -169,7 +191,7 @@ UNWIND_ON_SIGTERM = frozenset({
     "backup", "backup-all", "restore", "test-restore", "self-test",
     "check", "check-all", "security", "container-update", "upgrade", "auto-update", "userns",
     "docker-patch",
-    "_run-job", "certs", "supply-chain",
+    "_run-job", "_plugin-runner", "plugin-layouts", "certs", "supply-chain",
 })
 
 

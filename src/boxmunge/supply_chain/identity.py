@@ -71,9 +71,9 @@ def registry_identified(repository: str, repo_digests: Iterable[str], *,
     """The registry digest a local image is, for `repository`, or None when
     it cannot be said without the network (`probe` None on the containerd
     store) or the image records none. On the containerd store, `probe`
-    confirms the candidate, unless it is `known`: a digest the box already
-    confirmed for this very image (the ledger approves it with this image
-    ID), which an offline redeploy must not need the registry for.
+    confirms the candidate, unless it is `known`: a registry digest the
+    box already approved, which an offline redeploy must not need the
+    registry for. Local image IDs can change across store migrations.
     Unconfirmed when the registry does not serve the candidate, or cannot
     be asked. Raises ValueError for several candidates and nothing to
     choose (refs.repo_digest_for), DockerError when Docker cannot say which

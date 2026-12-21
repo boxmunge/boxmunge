@@ -78,7 +78,7 @@ class SystemdDaemon:
 class SystemdTimers:
     """Timers are disabled, not only stopped, for the downtime: a reboot
     then starts none of them on a box in between two daemons. The journal
-    holds which were enabled; those are enabled and re-armed again."""
+    holds which were enabled; those are enabled and started again."""
 
     def state(self) -> dict[str, bool]:
         return {t: _systemctl("is-enabled", "--quiet", t).returncode == 0
@@ -96,19 +96,22 @@ class SystemdTimers:
             result = _systemctl("enable", "--now", *enabled)
             if result.returncode != 0:
                 raise ControlError(f"re-enabling timers {enabled} failed: {result.stderr.strip()}")
-            # enable --now leaves an already-active, elapsed timer without
-            # a next elapse. Restart every restored timer, including ones
-            # whose unit is unchanged.
-            result = _systemctl("restart", *enabled)
-            if result.returncode != 0:
-                raise ControlError(f"re-arming timers {enabled} failed: {result.stderr.strip()}")
+            if "boxmunge-health.timer" in enabled:
+                # Health is safe to repeat; do not replay backups, updates or
+                # commits. Queue it: restore runs under the migration locks,
+                # and a oneshot check must not hold up their release. The
+                # migration's final check-all also ticks after those locks.
+                result = _systemctl("start", "--no-block", "boxmunge-health.service")
+                if result.returncode != 0:
+                    raise ControlError(f"starting boxmunge-health.service failed: "
+                                       f"{result.stderr.strip()}")
 
     def restart_enabled(self) -> tuple[list[str], list[str]]:
         """Restart every enabled boxmunge timer and the job runner's path
         unit, so each runs on the schedule or watch its unit file now holds.
         A disabled one is left as it is (a userns migration cut short leaves
         them so). Returns (restarted, disabled)."""
-        units = (*BOXMUNGE_TIMERS, JOBS_PATH_UNIT)
+        units = (*BOXMUNGE_TIMERS, JOBS_PATH_UNIT, "boxmunge-plugin-runner.path")
         enabled = [u for u in units if _systemctl("is-enabled", "--quiet", u).returncode == 0]
         disabled = [u for u in units if u not in enabled]
         if enabled:
@@ -116,4 +119,9 @@ class SystemdTimers:
             if result.returncode != 0:
                 raise ControlError(f"systemctl restart {' '.join(enabled)} failed: "
                                    f"{result.stderr.strip()}")
+            if "boxmunge-health.timer" in enabled:
+                result = _systemctl("start", "--no-block", "boxmunge-health.service")
+                if result.returncode != 0:
+                    raise ControlError(f"starting boxmunge-health.service failed: "
+                                       f"{result.stderr.strip()}")
         return enabled, disabled

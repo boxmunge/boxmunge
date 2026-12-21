@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Status screens list inside Settings. Token-only; app.css supplies .btn .ibtn .pk .rows .empty .mono. */
+.scr{display:flex;flex-direction:column;gap:var(--bm-s2);min-width:0}
+.scr-h{display:flex;align-items:center;justify-content:space-between;gap:var(--bm-s2);font-size:var(--bm-size-2)}
+.scr-list{border:var(--bm-bw) solid var(--bm-surface-border);border-radius:var(--bm-r-sm)}
+.scr-row{display:flex;align-items:center;gap:var(--bm-s2);padding:var(--bm-s2) var(--bm-s3);min-width:0}
+.scr-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.scr-l{font-weight:var(--bm-w-medium);overflow-wrap:anywhere}
+.scr-sub{display:flex;flex-wrap:wrap;gap:2px var(--bm-s3);font-size:var(--bm-size-2);color:var(--bm-text-2)}
+.scr-acts{display:flex;gap:2px;flex:none}
+.scr-end:hover{color:var(--bm-danger)}
+.scr .empty{padding:var(--bm-s2) 0}
+.scr-err{display:flex;align-items:flex-start;gap:var(--bm-s2);font-size:var(--bm-size-2)}
+.scr-pair{display:flex;flex-direction:column;gap:var(--bm-s2);padding:var(--bm-s3);border-radius:var(--bm-r-sm);
+  border:var(--bm-bw) solid color-mix(in srgb,var(--bm-ok) 45%,transparent);background:color-mix(in srgb,var(--bm-ok) 7%,transparent)}
+.scr-pair-h{display:flex;align-items:center;gap:var(--bm-s2)}
+.scr-pair-h .ic{color:var(--bm-ok)}
+.scr-pair-h .btn{margin-left:auto}
+.scr-pair p{font-size:var(--bm-size-2)}
+.scr-entry>.scr-pair{margin:0 var(--bm-s3) var(--bm-s3)}
+.scr-code{display:block;min-width:0;overflow-wrap:anywhere;font-size:var(--bm-size-2);padding:var(--bm-s1) var(--bm-s2);
+  border-radius:var(--bm-r-sm);background:var(--bm-code-bg);user-select:all}
+.scr-pair-acts{display:flex;flex-wrap:wrap;gap:var(--bm-s2)}
+.scr-pair-acts a.btn{text-decoration:none}
+@media (max-width:640px){.scr-row{align-items:flex-start}.scr-acts .ibtn{width:var(--bm-ctl-h);height:var(--bm-ctl-h)}}

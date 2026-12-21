@@ -38,6 +38,7 @@ def _required(parsed, option: str, verb: str, why: str) -> str:
 
 
 def trust_params(verb: str, args: list[str]) -> dict[str, Any]:
+    from boxmunge.paths import BoxPaths
     parsed = parse_args(COMMAND, args, flags={HOST}, options=VALUE_OPTIONS,
                         min_positional=1, max_positional=2)
     host = parsed.has(HOST)
@@ -45,7 +46,7 @@ def trust_params(verb: str, args: list[str]) -> dict[str, Any]:
         usage_error(COMMAND, "trust takes --host <name>, or <project> <name>")
     params: dict[str, Any] = {}
     if not host:
-        params["project"] = require_project_name(COMMAND, parsed.positional[0])
+        params["project"] = require_project_name(COMMAND, parsed.positional[0], paths=BoxPaths())
     params["name"] = parsed.positional[-1]
     for option, key in IDENTITY_OPTIONS.items():
         params[key] = _required(parsed, option, verb, "the signing identity to trust")
@@ -64,11 +65,12 @@ def trust_params(verb: str, args: list[str]) -> dict[str, Any]:
 
 
 def untrust_params(verb: str, args: list[str]) -> dict[str, Any]:
+    from boxmunge.paths import BoxPaths
     parsed = parse_args(COMMAND, args, flags={HOST}, min_positional=1, max_positional=2)
     host = parsed.has(HOST)
     if len(parsed.positional) != (1 if host else 2):
         usage_error(COMMAND, "untrust takes --host <decision id>, or <project> <decision id>")
     params: dict[str, Any] = {"id": parsed.positional[-1]}
     if not host:
-        params["project"] = require_project_name(COMMAND, parsed.positional[0])
+        params["project"] = require_project_name(COMMAND, parsed.positional[0], paths=BoxPaths())
     return params

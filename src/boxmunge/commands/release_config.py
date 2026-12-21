@@ -10,14 +10,16 @@ every service's user (deploy_images) and records nothing. Every release's images
 a known-exploited CVE (security_regression_guard), then, for a
 CVE-quarantined project, by its gate (quarantine_gate); so a refusal leaves
 its install abandonable.
-generate_release_config writes the Caddy site and the overlay with those
-users and digests, then the users record; the switch approves the digests
+generate_release_config records the users, ensures any admin keys, then writes
+the Caddy site and overlay with those users and digests; the switch approves the digests
 (deploy_steps.record_deploy_state). promote_candidates, at the
 switch, moves the built names onto the candidates the users were decided
 from, just before the start, which does not build.
 """
 from __future__ import annotations
 
+import os
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +28,7 @@ from typing import Any
 import yaml
 
 from boxmunge import docker_containers, user_drift
+from boxmunge.bind_sources import BindSourceError
 from boxmunge.caddy import prepare_caddy_config
 from boxmunge.commands import deploy_images, security_regression_guard
 from boxmunge.commands.deploy_images import CANDIDATE, candidate_name
@@ -64,11 +67,20 @@ def _candidate_overlay(text: str, user_compose: dict[str, Any], project: str) ->
 
 
 def _render_scratch(paths: BoxPaths, manifest: dict, user_compose: dict[str, Any],
-                    overlay: Path, approvals: dict[str, Any]) -> None:
+                    overlay: Path, approvals: dict[str, Any], *,
+                    users: dict[str, ServiceUser] | None = None) -> None:
     """The release's overlay, with candidate names and `approvals` (its
-    digests and bases), into the scratch file its build reads."""
+    digests and bases), into the scratch file its build reads. Until
+    `users` are decided, emit no user override. Host admin mounts are added
+    only by the final release render after app-key setup."""
+    # Build and scan without host-only mounts; the final release render checks
+    # the binding after root has ensured it from the recorded user decision.
+    scratch_manifest = {key: value for key, value in manifest.items() if key != "admin"}
+    if "admin" in manifest:
+        print("  Admin socket UID/GID check deferred: scratch render before app key setup.")
     overlay.write_text(_candidate_overlay(
-        render_compose_override(paths, manifest, user_compose, installing=True, **approvals),
+        render_compose_override(paths, scratch_manifest, user_compose, users=users, installing=True,
+                                users_unresolved=users is None, **approvals),
         user_compose, manifest["project"]))
 
 
@@ -116,6 +128,8 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
                 render=lambda digests: _render_scratch(paths, manifest, user_compose, overlay,
                                                        digests.overlay()),
                 refetch=user_drift.held_back(paths, project_name), recorded=recorded)
+            _render_scratch(paths, manifest, user_compose, overlay, prep.digests.overlay(),
+                            users=prep.users)
             try:
                 security_regression_guard.guard_release(paths, target, manifest)
                 if not is_quarantined(project_name, paths):
@@ -129,8 +143,36 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
                     raise refused.with_extra(f"Removing its candidate images failed "
                                              f"too: {e}") from e
                 raise
-    except (RunAsError, ComposeResolveError, ComposeError) as e:
+    except (RunAsError, ComposeResolveError, ComposeError, BindSourceError) as e:
         raise DeployRefused([str(e)]) from e
+
+
+_UNREADABLE = object()
+
+
+def _restore_record(paths, project: str, previous, failure: BaseException) -> None:
+    """Put the users record back as it was (None: there was none). A record
+    that could not be read before is left as the new, valid one. A failed
+    restore is added to the refusal being raised, never replacing it."""
+    if previous is _UNREADABLE:
+        return
+    from boxmunge.fileutil import durable_unlink
+    from boxmunge.run_as import write_users
+    try:
+        if previous is not None:
+            write_users(paths, project, previous)
+        else:
+            try:
+                durable_unlink(paths.project_users_record(project))
+            except FileNotFoundError:
+                pass
+    except OSError as exc:
+        note = f"and the previous users record could not be restored: {exc}"
+        if isinstance(failure, DeployRefused):
+            failure.problems[-1] = f"{failure.problems[-1]} {note}"
+            failure.args = ("\n".join(f"- {p}" for p in failure.problems),)
+        else:
+            print(f"  WARNING: {note}", file=sys.stderr)
 
 
 def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
@@ -138,22 +180,47 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
                             digests: ReleaseDigests) -> None:
     """Write the release's Caddy site and compose overlay (not yet live)
     with `users`, its `digests` and none of the replaced release's image
-    pins, then record the users (the switch approves the digests). A paused project (awaiting this deploy:
-    deploy_handover) keeps its maintenance site until its start has run.
-    Raises OSError or ValueError."""
-    if is_paused(project_name, paths):
-        if not awaiting_deploy(project_name, paths):
-            raise ValueError(f"{project_name} is paused and its pause was not handed to a "
-                             f"deploy (resume --no-start); nothing may prepare a release")
-        print("  Caddy config: the maintenance page stays until the containers start.")
-    else:
-        print("  Generating Caddy config...")
-        prepare_caddy_config(paths, manifest)
-    print("  Generating compose overlay...")
-    prepare_compose_override(paths, manifest, component=component, users=users or None,
-                             installing=True, **digests.overlay())
-    deploy_images.record_release_users(paths, production_target(paths, project_name),
-                                       manifest, users, component=component)
+    pins. Record users and ensure app keys before writing configs (the switch
+    approves the digests). A paused project awaiting this deploy keeps its
+    maintenance site until its start has run. Raises OSError, ValueError or
+    DeployRefused."""
+    from boxmunge.reserved_hosts import refusal, release_hosts
+    reserved = refusal(paths, project_name, release_hosts(manifest))
+    if reserved is not None:
+        # Every path that prepares a release (deploy, promote, rollback) ends here.
+        raise ValueError(reserved)
+    paused = is_paused(project_name, paths)
+    if paused and not awaiting_deploy(project_name, paths):
+        raise ValueError(f"{project_name} is paused and its pause was not handed to a "
+                         f"deploy (resume --no-start); nothing may prepare a release")
+    # The record is live state, not part of an abandonable transaction: if
+    # anything after it fails, the running release's records must still agree.
+    # A record deploy could not read is simply replaced, as it always was.
+    from boxmunge.run_as import read_users
+    try:
+        previous = (read_users(paths, project_name)
+                    if os.path.lexists(paths.project_users_record(project_name)) else None)
+    except RunAsError:
+        previous = _UNREADABLE
+    try:
+        deploy_images.record_release_users(paths, production_target(paths, project_name),
+                                           manifest, users, component=component)
+        if "admin" in manifest:
+            from boxmunge.admin_manifest import contract
+            from boxmunge.app_keys_client import ensure
+            owner = users.get(contract(manifest)["service"])
+            ensure(paths, project_name, owner.owner_ids() if owner else None)
+        if paused:
+            print("  Caddy config: the maintenance page stays until the containers start.")
+        else:
+            print("  Generating Caddy config...")
+            prepare_caddy_config(paths, manifest)
+        print("  Generating compose overlay...")
+        prepare_compose_override(paths, manifest, component=component, users=users,
+                                 installing=True, **digests.overlay())
+    except BaseException as failure:
+        _restore_record(paths, project_name, previous, failure)
+        raise
 
 
 def promote_candidates(paths: BoxPaths, project_name: str) -> None:

@@ -19,7 +19,8 @@ from boxmunge.paths import BoxPaths
 
 PER_PROJECT_METHODS = sorted(
     name for name, fn in inspect.getmembers(BoxPaths, inspect.isfunction)
-    if name.startswith("project_") or name == "is_project_pre_registered"
+    if (name.startswith("project_") or name == "is_project_pre_registered")
+    and len(inspect.signature(fn).parameters) > 1  # takes a project name
 )
 
 BAD_NAMES = [

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""bootstrap/systemd-units.sh installs the systemd units and starts the
-timers. `systemctl enable --now` leaves a running timer on the schedule it
-loaded, so a timer whose unit file changed is restarted, and only that one."""
+"""Manual installs restart changed triggers. During an upgrade, every active
+timer is re-armed after reload; new inactive triggers wait until apply."""
 from __future__ import annotations
 
 import os
@@ -15,6 +14,8 @@ SCRIPT = REPO / "bootstrap" / "systemd-units.sh"
 TIMERS = sorted(p.name for p in (REPO / "systemd").glob("*.timer"))
 PATHS = sorted(p.name for p in (REPO / "systemd").glob("*.path"))
 ENABLED = sorted(TIMERS + PATHS)
+# The setup helper's socket: on every box, started even under the shim (it runs nothing unasked).
+SETUPD = "enable --now boxmunge-setupd.socket"
 
 
 def _run(tmp_path: Path, bundle: Path, **env: str) -> list[str]:
@@ -22,7 +23,12 @@ def _run(tmp_path: Path, bundle: Path, **env: str) -> list[str]:
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "systemctl.log"
     stub = bin_dir / "systemctl"
-    stub.write_text(f'#!/usr/bin/env bash\necho "$*" >> "{log}"\n')
+    stub.write_text('#!/usr/bin/env bash\n'
+                    'if [[ "$1" == is-active ]]; then\n'
+                    '  case " ${ACTIVE_TIMERS:-} " in *" ${*: -1} "*) exit 0 ;; *) exit 3 ;; esac\n'
+                    'fi\n'
+                    f'echo "$*" >> "{log}"\n'
+                    'if [[ "$1" == restart && "${FAIL_TIMER_RESTART:-0}" == 1 ]]; then exit 1; fi\n')
     stub.chmod(0o755)
     log.write_text("")
     dest = tmp_path / "etc-systemd"
@@ -36,7 +42,8 @@ def _run(tmp_path: Path, bundle: Path, **env: str) -> list[str]:
         env["BOXMUNGE_ROOT"] = str(tmp_path)
     subprocess.run(["bash", str(SCRIPT), str(bundle)], check=True, capture_output=True,
                    env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                        "BOXMUNGE_SYSTEMD_DIR": str(dest), **env})
+                        "BOXMUNGE_SYSTEMD_DIR": str(dest),
+                        "BOXMUNGE_ROOT_HOME": str(tmp_path / "root-home"), **env})
     return log.read_text().splitlines()
 
 
@@ -53,6 +60,7 @@ def test_installs_every_unit_and_enables_every_timer(tmp_path) -> None:
     installed = sorted(p.name for p in (tmp_path / "etc-systemd").iterdir())
     assert installed == sorted(p.name for p in (REPO / "systemd").iterdir())
     assert calls[:2] == ["daemon-reload", "enable --now " + " ".join(ENABLED)]
+    assert calls[-1] == SETUPD
 
 
 def test_installs_the_path_unit_and_enables_it(tmp_path) -> None:
@@ -60,10 +68,11 @@ def test_installs_the_path_unit_and_enables_it(tmp_path) -> None:
     job; its service has no [Install] and is never enabled itself."""
     calls = _run(tmp_path, _bundle(tmp_path))
     dest = tmp_path / "etc-systemd"
-    assert PATHS == ["boxmunge-jobs.path"]
+    assert PATHS == ["boxmunge-jobs.path", "boxmunge-plugin-runner.path"]
     assert (dest / "boxmunge-jobs.path").is_file() and (dest / "boxmunge-jobs.service").is_file()
     enabled = calls[1].split()
     assert "boxmunge-jobs.path" in enabled and "boxmunge-jobs.service" not in enabled
+    assert "boxmunge-plugin-runner.path" in enabled and "boxmunge-plugin-runner.service" not in enabled
 
 
 def test_a_changed_path_unit_is_restarted_so_its_watch_applies(tmp_path) -> None:
@@ -71,7 +80,8 @@ def test_a_changed_path_unit_is_restarted_so_its_watch_applies(tmp_path) -> None
     _run(tmp_path, bundle)
     changed = bundle / "systemd" / "boxmunge-jobs.path"
     changed.write_text(changed.read_text() + "# changed\n")
-    assert _run(tmp_path, bundle)[-1] == "restart boxmunge-jobs.path"
+    assert _run(tmp_path, bundle)[-3:] == [
+        "restart boxmunge-jobs.path", "start --no-block boxmunge-health.service", SETUPD]
 
 
 def test_units_record_includes_path_units(tmp_path) -> None:
@@ -104,7 +114,39 @@ def test_a_changed_timer_is_restarted_so_its_schedule_applies(tmp_path) -> None:
     changed = bundle / "systemd" / "boxmunge-backup.timer"
     changed.write_text(changed.read_text().replace("OnCalendar=", "OnCalendar=*-*-* 05:00\n#"))
     calls = _run(tmp_path, bundle)
-    assert calls[-1] == "restart boxmunge-backup.timer"
+    assert calls[-3:] == ["restart boxmunge-backup.timer",
+                          "start --no-block boxmunge-health.service", SETUPD]
+
+
+def test_upgrade_rearms_every_active_timer_immediately_after_reload(tmp_path):
+    bundle = _bundle(tmp_path)
+    _run(tmp_path, bundle)
+    installed = tmp_path / "etc-systemd" / "boxmunge-health.timer"
+    installed.write_text(installed.read_text().replace("OnActiveSec=2min\n", ""))
+    active = "boxmunge-backup.timer boxmunge-health.timer"
+    calls = _run(tmp_path, bundle, FROM_UPGRADE_SHIM="1", ACTIVE_TIMERS=active)
+    assert "OnActiveSec=2min" in installed.read_text()
+    assert calls[0] == "daemon-reload"
+    # Backup's unit is unchanged: reload still requires re-arming it. New
+    # inactive timers remain deferred, so they cannot run on the old code.
+    assert calls == ["daemon-reload", "restart " + active, "enable " + " ".join(ENABLED), SETUPD]
+    assert not any(c.startswith("start ") for c in calls)
+
+
+def test_installer_and_shim_share_the_timer_rearm_helper() -> None:
+    import re
+    shim = (REPO / "scripts" / "boxmunge-upgrade.d" / "units.sh").read_text()
+    pattern = r"^rearm_active_timers\(\) \{.*?^\}"
+    assert re.search(pattern, SCRIPT.read_text(), re.M | re.S)[0] == re.search(
+        pattern, shim, re.M | re.S)[0]
+
+
+def test_failed_timer_rearm_stops_the_installer_before_it_can_return_to_swap(tmp_path):
+    with pytest.raises(subprocess.CalledProcessError):
+        _run(tmp_path, _bundle(tmp_path), FROM_UPGRADE_SHIM="1",
+             ACTIVE_TIMERS="boxmunge-health.timer", FAIL_TIMER_RESTART="1")
+    assert (tmp_path / "systemctl.log").read_text().splitlines() == [
+        "daemon-reload", "restart boxmunge-health.timer"]
 
 
 def test_install_sh_installs_the_units_through_it() -> None:
@@ -221,7 +263,7 @@ def test_under_the_shim_an_unknown_live_slot_fails_loudly(tmp_path, active) -> N
     assert b"not env-a or env-b" in raised.value.stderr
 
 
-def test_under_the_shim_the_units_are_enabled_and_never_started(tmp_path) -> None:
+def test_under_the_shim_inactive_triggers_are_enabled_and_never_started(tmp_path) -> None:
     """Run by the upgrade shim, before the swap: a new Persistent= timer
     started here fires at once on the previous release's code. `upgrade
     --apply` restarts them all, last, on this release's."""
@@ -230,7 +272,7 @@ def test_under_the_shim_the_units_are_enabled_and_never_started(tmp_path) -> Non
     changed = bundle / "systemd" / "boxmunge-backup.timer"
     changed.write_text(changed.read_text().replace("OnCalendar=", "OnCalendar=*-*-* 05:00\n#"))
     calls = _run(tmp_path, bundle, FROM_UPGRADE_SHIM="1")
-    assert calls == ["daemon-reload", "enable " + " ".join(ENABLED)]
+    assert calls == ["daemon-reload", "enable " + " ".join(ENABLED), SETUPD]
     assert (tmp_path / "etc-systemd" / "boxmunge-backup.timer").read_text() == changed.read_text()
 
 
@@ -241,4 +283,61 @@ def test_the_units_started_are_those_the_apply_restarts() -> None:
     text = SCRIPT.read_text()
     block = text[text.index("STARTED_UNITS=(\n"):]
     started = block[len("STARTED_UNITS=(\n"):block.index("\n)\n")].split()
-    assert sorted(started) == sorted([*BOXMUNGE_TIMERS, JOBS_PATH_UNIT]) == ENABLED
+    assert sorted(started) == sorted([*BOXMUNGE_TIMERS, JOBS_PATH_UNIT, "boxmunge-plugin-runner.path"]) == ENABLED
+
+
+@pytest.mark.parametrize("record_path", [False, True], ids=["floor", "0.12"])
+def test_completes_an_older_shims_record_before_replacing_live_units(tmp_path, record_path) -> None:
+    dest = tmp_path / "etc-systemd"
+    dest.mkdir()
+    record = tmp_path / "env-a" / "boxmunge-systemd"
+    # Released shims atomically publish a link to a versioned directory.
+    generation = record.parent / ".boxmunge-systemd.OLD"
+    generation.mkdir(parents=True)
+    record.symlink_to(generation.name)
+    for name in ("boxmunge-health.timer", "boxmunge-health.service"):
+        (dest / name).write_text("old " + name)
+        (record / name).write_text("old " + name)
+    for name in ("boxmunge-legacy.socket", "boxmunge-legacy.path"):
+        (dest / name).write_text("old " + name)
+    if record_path:  # 0.12 records paths but still does not know sockets.
+        (record / "boxmunge-legacy.path").write_bytes((dest / "boxmunge-legacy.path").read_bytes())
+    before = {p.name: p.read_bytes() for p in dest.iterdir()}
+    bundle = _bundle(tmp_path)
+    _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
+    assert {p.name: p.read_bytes() for p in record.iterdir()} == before
+    # A repeated installer must not record the new release's files as old.
+    _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
+    assert {p.name: p.read_bytes() for p in record.iterdir()} == before
+
+
+def test_partial_install_does_not_pollute_a_legacy_record_on_retry(tmp_path) -> None:
+    dest = tmp_path / "etc-systemd"
+    dest.mkdir()
+    record = tmp_path / "env-a" / "boxmunge-systemd"
+    # Released shims atomically publish a link to a versioned directory.
+    generation = record.parent / ".boxmunge-systemd.OLD"
+    generation.mkdir(parents=True)
+    record.symlink_to(generation.name)
+    for name in ("boxmunge-health.timer", "boxmunge-health.service"):
+        (dest / name).write_text("old " + name)
+        (record / name).write_text("old " + name)
+    before = {p.name: p.read_bytes() for p in record.iterdir()}
+    bundle = _bundle(tmp_path)
+    _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
+    assert {p.name: p.read_bytes() for p in record.iterdir()} == before
+    # Legacy snapshot has no paths/sockets, but now the live files are new.
+    _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
+    assert {p.name: p.read_bytes() for p in record.iterdir()} == before
+
+
+def test_install_creates_the_plugin_runner_writable_root_dirs(tmp_path):
+    """The runner's ReadWritePaths need both dirs to exist; an existing one keeps its mode."""
+    home = tmp_path / "root-home"
+    (home / ".docker").mkdir(parents=True)
+    (home / ".docker").chmod(0o755)
+    _run(tmp_path, _bundle(tmp_path))
+    assert (home / ".cache" / "trivy").is_dir()
+    assert ((home / ".cache" / "trivy").stat().st_mode & 0o777) == 0o700
+    assert ((home / ".cache").stat().st_mode & 0o777) == 0o700
+    assert ((home / ".docker").stat().st_mode & 0o777) == 0o755

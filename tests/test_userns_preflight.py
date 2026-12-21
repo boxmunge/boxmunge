@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -305,11 +306,44 @@ def test_a_registry_that_does_not_answer_is_refused_before_any_downtime(paths, q
     assert "up.example" not in text.split("NOTE")[0]
 
 
-def test_an_interrupted_upgrade_is_refused(paths, quiet) -> None:
+@pytest.mark.parametrize("next_elapse,state,scheduled", [
+    ("300000000", "inactive", True),
+    ("infinity", "inactive", False),
+    ("0", "failed", False),
+    ("n/a", "inactive", False),
+    ("", "inactive", False),
+    ("infinity", "active", True),
+    ("infinity", "activating", True),
+])
+def test_an_interrupted_upgrade_is_refused(paths, quiet, monkeypatch,
+                                          next_elapse, state, scheduled) -> None:
+    def systemctl(cmd, **kwargs):
+        assert kwargs["timeout"] == 5
+        output = (f"NextElapseUSecMonotonic={next_elapse}\nNextElapseUSecRealtime=0\n"
+                  if cmd[-1].endswith(".timer") else f"ActiveState={state}\n")
+        return subprocess.CompletedProcess(cmd, 0, output)
+    monkeypatch.setattr(pf.subprocess, "run", systemctl)
     (paths.root / "env-b").mkdir()
     (paths.root / "env-b" / "upgrade-inflight").write_text("1.5.0")
     text = _run(paths, _inv(quiet)).text()
     assert "an upgrade or its rollback was interrupted" in text and "env-b/upgrade-inflight" in text
+    assert ("check-probation finishes it within minutes" in text) == scheduled
+    assert ("sudo systemctl restart boxmunge-health.timer" in text) != scheduled
+    if not scheduled:
+        assert "supervisor with sudo access (the deploy shell cannot do this)" in text
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError(), subprocess.TimeoutExpired("systemctl", 5)])
+def test_interrupted_upgrade_with_unreadable_timer_requires_supervisor(paths, quiet, monkeypatch,
+                                                                      failure):
+    def systemctl(*args, **kwargs):
+        raise failure
+    monkeypatch.setattr(pf.subprocess, "run", systemctl)
+    (paths.root / "env-b").mkdir()
+    (paths.root / "env-b" / "upgrade-inflight").touch()
+    text = _run(paths, _inv(quiet)).text()
+    assert "sudo systemctl restart boxmunge-health.timer" in text
+    assert "finishes it within minutes" not in text
 
 
 @pytest.mark.parametrize("direction", [FORWARD, ROLLBACK])

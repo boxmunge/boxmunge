@@ -31,6 +31,7 @@ src/boxmunge/            server package
   mcp_server.py          MCP tool registry (_TOOL_DEFS); mcp_tools.py holds the handlers
   paths.py               every on-box path, derived from one root (BoxPaths)
   manifest.py            manifest loading and validation; migration.py upgrades old schemas
+  manifest_future.py     keys reserved for a later boxmunge, and the top-level keys this one reads
   compose.py             generates the compose overlay (networking, env, limits)
   security_overlay.py    per-service container hardening
   compose_validate.py    rejects unsafe user compose files, checked on the resolved model from
@@ -65,6 +66,8 @@ services/version-check/  the public update-discovery service (itself deployed as
 upgrade-notes/           what each release asks of projects and boxes (see "Upgrade notes")
 tests/                   server tests; tests/integration/ uses real Docker; tests/vm/ boots a VM
 ```
+
+The plugin manifest schema (CURRENT_PLUGIN_SCHEMA_VERSION, now 4) must not reach 5 without revisiting the 0.14 identity schema (project `identity:` and route `gate:` will require schema_version 5).
 
 ## How a command works
 
@@ -102,7 +105,7 @@ MCP still keep their own tables, so adding a command means touching several plac
    `docs/on-server/OPERATIONS.md`. Tests fail until every registered command has a usage entry
    and a line in `help`.
 6. If it only reads state, give it `--json`.
-7. Validate every project name with `boxmunge.paths.validate_project_name` before use.
+7. Validate every project name with `boxmunge.paths.validate_project_name` before use. Pass `paths=paths` when addressing an existing project, so registered historical names in the `boxmunge-` namespace remain usable; omit it for a new name. Storage-only code uses `validate_storage_project_name` and never creates a registration.
    `BoxPaths` also validates names when it builds a project path, so an invalid name raises rather
    than resolving outside the project.
 
@@ -214,6 +217,11 @@ The `deploy` user can put anything at a name under `state/`, `projects/<p>/`, `i
 those names from timers (health, scan, auto-update), so every such read goes through
 `fs_nofollow`, and every lock file keeps one identity for as long as anything might hold it.
 
+The optional security log view (`api/security_views.py:log_page`) uses
+`open_regular_nofollow`, pins the audit inode, caps each line at 256 KiB and each
+scan near 512 KiB, and checks cursor device/inode/offset before seeking. Its
+symlink/FIFO/rotation and paging checks live in `tests/api/test_security_views.py`.
+
 ### Readers
 
 `read_text_nofollow_or_none`, `read_text_nofollow` and `read_bytes_nofollow` open without following
@@ -283,12 +291,20 @@ no record: use `read_text_nofollow_or_none` for that, never `Path.exists()`, whi
 Most JSON state is read through `state.read_state`, which wraps the helper; its callers aren't
 listed.
 
+`app_keys_fs.KeyFiles.clear_runtime` lists the already-pinned socket directory by fd,
+stats entries with `follow_symlinks=False`, and unlinks only non-directories with `dir_fd`.
+It never recurses or reads an entry's contents; link targets and subdirectories stay intact.
+Only ensure's repair and UID-change operations call it, after re-owning the directory;
+the completed operation records removed names. `test_app_keys_ensure.py` exercises these
+boundaries, and `test_root_removal_inventory.py` records this descriptor-only removal site.
+
 Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_LIMIT_BYTES`
 (64 MiB) unless a row says otherwise.
 
 | Module | Functions | Reads | Under |
 |---|---|---|---|
 | `userns/orphans.py` | `_checked_archive` | retained orphan volume archives, opened no-follow as regular single-link files and checked for owner, mode and recorded size before tar verification | root-only `upgrade-root/userns-orphans/` |
+| `readiness.py` | `_userns` | the public `userns-migrating` marker (opened no-follow as a regular file, at most 256 bytes), and the migration journal only when the caller can read the private `upgrade-root/`, through `load_journal`'s owner and mode checks | `state/` marker; root-only `upgrade-root/` |
 | `state.py` | `read_state` | any JSON state record its callers name (deploy, health, paused and more) | `state/` |
 | `project_registry.py` | `_read_text` | `projects.txt`, the registry. Cap: 1 MiB (`REGISTRY_LIMIT_BYTES`) | `state/` |
 | `blocked_update.py` | `read_blocked_state` | `platform-updates.json` | `state/` |
@@ -301,7 +317,10 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `start_alerts.py` | `alerted_recently`, `record`, `forget` | `start-refused/<p>.json` | `state/` |
 | `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |
 | `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check, beneath the same descriptor | `state/` |
-| `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) and `upgrade-root/adopt-pending.json` (the snapshots an upgrade could not adopt yet, retried by root's `check-all`: `backup_adopt`) | `upgrade-root/` |
+| `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) and `upgrade-root/adopt-pending.json` (the snapshots an upgrade could not adopt yet, retried by root's `check-all`: `backup_adopt`); `upgrade-root/plugin-swap.json` and `upgrade-root/plugin-prune.json` hold the root plugin swap and its repeatable image cleanup; `upgrade-root/plugin-ready.json` holds a prepared image waiting for the upgrade lock; `upgrade-root/plugin-images.json` records built image IDs and exact content tags, and `upgrade-root/plugin-removed-<plugin>.json` permits removal to finish after ownership retirement | `upgrade-root/` |
+| `root_health_scrub.py` | `_read` | `config/secrets.env`, `config/rclone/rclone.conf` and `boxmunge.yml` (root's tick, for the values it scrubs from its record; a link, FIFO or parse error raises ScrubSourceError naming only the file, error type and line, so no record is written). Tested in test_root_health_scrub.py |
+| `root_health.py` | `read_trusted` | `state/root-health.json` (deploy's `health` and `doctor`; 256 KiB cap) and `state/firewall-drops.json` (root's tick and the API worker's shield, through `firewall_drops/record.py`'s `load`; 1 MiB cap, refused when dated in the future): single-link regular file only, trusted only when owned by root and not group- or other-writable. Tested in test_root_health.py and test_firewall_drops.py |
+| `host_metrics/usage_store.py` | `read` | `state/usage-history.json`, the API worker's per-project CPU and traffic history (the worker's own load, and `usage.get` in any other process; 16 MiB cap): single-link regular file only, trusted only when owned by root or the reader and not group- or other-writable. A refusal is an error to readers; only the recording worker moves the file aside, with `fs_tree.rename_nofollow`. Tested in test_usage_history.py | `state/` |
 | `host_patching.py` | `reboot_time` | `/etc/apt/apt.conf.d/20auto-upgrades`, the OS reboot time a patch window must not hold | `/etc/` |
 | `host_patching_carry.py` | `carry_over_no_auto_updates` | `boxmunge.yml`, before the upgrade writes the held `host_patching` block of a box without automatic updates | `config/` |
 | `cve/breaker.py` | `read_held`, `alert_pending` | `cve-breaker.json` | `state/` |
@@ -329,6 +348,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `release.py` | `_read_meta` | `.releases/live.json`, `previous.json` | `projects/<p>/` |
 | `overlay_stamp.py` | `read_stamp` | `compose.boxmunge.yml`'s first line, the overlay rules' generation and the release that wrote it (`health`'s `overlay-regen`, `regen_pending`). Cap: 1 MiB | `projects/<p>/` |
 | `image_pins.py` | `_overlay_images` | `compose.boxmunge.yml`, the images a start's pins must run (`pinned_image_problem`) | `projects/<p>/` |
+| `supply_chain/plugin_release.py` | `_compose_image` | a plugin project's `compose.yml`, the image it pins, compared with root's `plugins.yml` before the nightly reconciles the plugin's ledger (the digest always comes from `plugins.yml`) | `projects/<p>/` |
 | `release_keep.py` | `_reads_as` | `.releases/previous.json`, compared before it is rewritten | `projects/<p>/` |
 | `release_txn.py` | `load_txn`, `_sha` | `.releases/install.json` | `projects/<p>/` |
 | `staged_release.py` | `load_slot` | the staging slot's `meta.json` | `projects/<p>/` |
@@ -338,6 +358,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `overlay_users.py` | `_overlay_users` | the generated compose overlay | `projects/<p>/` |
 | `upgrade_state.py` | `_read_json` | `probation.json`, `blocklist.json` | `upgrade-state/` |
 | `upgrade_state.py` | `_read_record` | `blocklist-record.json`, root's record of each version an upgrade blocklisted | `upgrade-root/` |
+| `userns/soak_ledger.py` | `read_private` | root's owner-only 0600 userns records: `userns-soak.json`, check-all's soak health ledger, read by the automatic commit | `upgrade-root/` |
 | `blocklisted_update.py` | `blocklisted_warning` | `blocklisted-update.json`, what auto-update last skipped for the blocklist | `state/` |
 | `blocklisted_update.py` | `_last_alert` | `blocklisted-alert.json`, when that was last alerted | `upgrade-root/` |
 | `health_checks/upgrade_slot.py` | `check_upgrade_slot` | `active-slot` | `upgrade-state/` |
@@ -349,11 +370,43 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `health_checks/projects.py` | `_drifted` | `<p>.conf`, compared with the generated site (capped at the size of a site file) | `caddy/sites/` |
 | `commands/diff_cmd.py` | `run_diff` | `<p>.conf` and `compose.boxmunge.yml`, compared (the site cap; 1 MiB) | `caddy/sites/`, `projects/<p>/` |
 | `commands/caddy_status.py` | `_sites` | each `<p>.conf`'s first line (the site cap) | `caddy/sites/` |
+| `settings_files.py` | `stat_and_text` | `rclone.conf` and `boxmunge.yml`, before `backup-remote set` or the setup helper rewrites them (root's, not deploy-writable; read the same way all the same) | `config/`, `config/rclone/` |
+| `settings_files.py` | `version` | `boxmunge.yml` and `rclone.conf`, hashed for the version a settings approval binds (root's, not deploy-writable; read the same way all the same) | `config/`, `config/rclone/` |
+| `api/settings_view.py` | `_section` | `rclone.conf`'s section for the remote, returned masked by `settings.get` (root's apid worker; read the same way all the same) | `config/rclone/` |
+| `commands/backup_remote_show.py` | `_backend` | `rclone.conf`'s section for the remote, shown masked (root:deploy 0640; unreadable as deploy is shown, not fatal) | `config/rclone/` |
 | `tui/project_detail.py` | `_caddy_text` | `<p>.conf`, shown (the site cap) | `caddy/sites/` |
 | `compose_up_steps.py` | `sweep_live_scripts` | the generated compose overlay, searched for one string (1 MiB) | `projects/<p>/` |
 | `secrets.py` | `_parse` | a project's `secrets.env`. Cap: 1 MiB | `projects/<p>/` |
 | `api/jobs.py` | `_read` | a job's record and events; the record under the job's lock, for `JobStore` (the `jobs.*` actions, and root's `jobs-runner` health check, which reads every record in `queue/`) and for `api/job_writer.py` before a claim, finish or recovery (a record mid-move, one file under both names, is read with its two links) | `state/jobs/`, `state/jobs/queue/` |
 | `api/job_retention.py` | `_finished_at` | a finished job's record: its id and `finished_at` | `state/jobs/` |
+| `api/plans.py` | `file_hash` | release/lifecycle/slot, manifest/Compose and supply-chain inputs for admission state tokens | `projects/`, `state/` |
+| `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
+| `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
+| `ui_claim.py` | `_published_bytes` | root's published copy of the dashboard claim window for deploy's health, refused unless root's and not group or world writable (the authoritative record is read through `api/root_state.py`) | `config/ui-claim.json` |
+| `commands/app_keys_ensure.py` | `ensure` | bounded registered-project input; links, FIFO, oversize and missing registry refused before key access | `state/projects.txt` |
+| `app_keys_fs.py` | `open_file` | regular single-link files beneath pinned no-follow app-key directories; tested in test_app_keys_ensure.py | `config/app-keys/`, `state/app-public-keys/` |
+| `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
+| `plugin_spool_retention.py` | `trim` | Root-owned regular result and progress files, bounded to 16 KiB and read without following links; keep at most 50 per plugin and 512 total result, progress and index entries. Tested in test_plugin_redeploy_fixes2.py | `spool/plugin-requests/results/` |
+| `plugin_spool.py` | `claims`, `interrupted`, `last_result`, `progress`, `_cancel`, `result` | Descriptor-relative, single-link regular files only; 4 KiB requests and progress, 16 KiB results. Interrupted claims supply reporting labels only. Root owns the 0755 spool parent; processing and rejected entries are 0700; queue/staging are root:deploy 1730, results root:deploy 0750 and files 0640. Status uses a bounded per-plugin index; startup expires old records; each drain claims at most 64 entries and logs one malformed-name count; malformed directories are renamed into rejected/. Tested in test_plugin_redeploy.py | `spool/plugin-requests/` |
+| `plugin_source.py` | `_manifest`, `build_source`, `_build_image`, `walk` | Root-held manifest (64 KiB), rate stamp and image ID (128 bytes); deploy's source copied through descriptors, with no links, at most 512 MiB and 20,000 entries. Tested in test_plugin_source.py | `upgrade-root/`, private deploy staging |
+| `plugin_artifact.py` | `_load_runtime_image` | Root-held OCI manifest/config (4 MiB each); remove image-declared volumes before pinning the source image | private image export |
+| `api/plugin_wall.py` | `read` | Root-owned 0600 status screen switch; no-follow reads, tested by READERS in test_root_state_reads.py | `config/ui-state/walls-support/<plugin>.json` |
+| `plugin_ownership.py` | `record` | Root-owned plugin project identity; tested in test_plugin_ownership.py |
+| `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
+| `health_checks/ui_sites.py` | `drift` | the Caddyfile, for the UI sites' import line (root's, not deploy-writable; read the same way all the same) | `caddy/` |
+| `ui_sites.py` | `_read` | the UI's Caddy site file, put back if Caddy rejects the new one (root's, not deploy-writable; read the same way all the same) | `caddy/ui-sites/` |
+| `ui_sites.py` | `_read_with_stat` | a UI site file an earlier build left with the project sites, its content and owner, to put back if Caddy rejects the move (a link or FIFO is refused) | `caddy/sites/` |
+| `ui_sites.py` | `_ensure_import` | the Caddyfile, for its UI sites' import line (root's, not deploy-writable) | `caddy/` |
+| `api/plugin_grants.py` | `_read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
+| `plugin_grant_migration.py` | `_source` | bounded no-follow descriptor under checked root config; registrations validated on the same descriptor before hashing | `config/plugins.yml` |
+| `plugin_policy.py` | `_read_document` | bounded root-owned 0644 policy and box consent, checked through no-follow descriptors | `config/plugin-policy.yml`, `config/plugin-access.yml` |
+| `plugin_consent_snapshot.py` | `_read` | bounded regular-file descriptors beneath checked no-follow directories; snapshot reads also require root ownership and mode 0644 | active deploy records, active release manifests, `config/plugin-consent/<project>.json` |
+| `api/app_worker.py` | `_active_plugin_uids` | checked registration and remap descriptors for the capacity UID cache; unchanged versions are not parsed again | `config/plugins.yml`, `config/boxmunge.yml` |
+| `api/appearance.py` | `theme_ids` | bundled, immutable theme id source, bounded and no-follow | `theme_tokens.json` |
+| `api/root_state.py` | `directory`, `read`, `version` | private state location and checked file descriptors; root owner and mode required | `config/ui-state/*` |
+| `traffic_shield/passkey_failures.py` | `_advance` | failed passkey sign-ins counted from one no-follow audit descriptor, tailed by inode and offset; 256 KiB lines, 32 MiB a pass | `logs/audit.jsonl` |
+| `api/security_views.py` | `log_page` | permission-gated bounded pages from one no-follow audit descriptor; tests refuse symlinks/FIFOs and changed cursors | `logs/audit.jsonl` |
+| `api/ui_keys.py` | `key_bytes` | root-owned admission public/private key and session proof secret, with owner/mode checks | `config/ui-*` |
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |
 | `commands/logs.py` | `_show_boxmunge_logs` | `boxmunge.log` and its archives | `logs/` |
 | `commands/quarantine_gate.py` | `lift_after_deploy` | `<p>.conf`, the site a lift republishes (capped at the size of a site file) | `caddy/sites/` |
@@ -366,6 +419,17 @@ dev mode accepts only with the fixture marker, never a real box, and which no de
 
 `lock_holder.py` (2 reads) takes `/proc/locks` and `/proc/<pid>/cmdline`, kernel files no deploy user
 writes, to name the process holding a project lock (`fileutil.project_lock_wait`).
+
+`theme_package.py` (1 raw read) loads the shipped `theme_spdx.json`; `theme_values.py`
+(2 raw reads) loads the shipped `theme_tokens.json` and `theme_limits.json`. All three are
+beside the modules in the installed package, which deploy cannot write.
+`theme_package.snapshot` also reads the deploy-writable input package (`theme.json`, optional
+`theme.css`, fonts, licences and textures). It reaches the parent with `fs_walk.open_dir_path`,
+opens the package and child directories with `O_DIRECTORY | O_NOFOLLOW`, and reads files
+relative to those held descriptors with `O_NOFOLLOW | O_NONBLOCK`. Each file must be regular;
+per-file, package-size and entry-count limits bound the snapshot, and descriptor stats before
+and after reading refuse a file that changes. These reads already refuse links and FIFOs
+(`tests/test_theme_package.py`), so they need no raw-read allowance.
 
 A project's YAML files go through `project_yaml.load_project_yaml` (`read_project_bytes` for the
 bytes), as the `caddy.read_override` rules: a git project's `manifest.yml` and `compose.yml` are
@@ -476,11 +540,16 @@ There are two kinds, and every new lock is one of them:
 
 | Lock file | Taken with | Guards | Lifetime |
 |---|---|---|---|
+| `upgrade-root/plugin-runner.lock` | `plugin_runner_lock.runner_lock`, root-only 0600, reentrant within one call context | acquired before upgrade, plugins and project locks for removal (120-second bound); runner releases between requests and during reconciliation backoffs | kept for good |
+| `upgrade-root/plugin-images.lock` | `lock_file.root_lock`, root-only 0600 | serialize root image ledger updates | kept for good |
 | `state/<project>.lock` | `fileutil.project_lock` (doesn't wait: `LockError`) | every command that changes the project | kept for good, after `project-delete` and `project-forget` too |
 | `state/secrets-locks/<project>.lock` | `SecretsFile.locked` | writes of the project's secrets file | kept for good, as above |
 | `state/secrets-locks/.host.lock` | `SecretsFile.locked` | writes of the host secrets file | kept for good |
-| `state/.registry.lock` | `fileutil.registry_lock` | read, change and save of `projects.txt` | kept for good |
+| `state/.registry.lock` | `fileutil.registry_lock` | read, change and save of `projects.txt`; the final plugin ownership check, short filesystem publication and name registration share this lock (host setup stays outside) | kept for good |
 | `state/.cve-fleet.lock` | `cve.fleet_lock.fleet_lock`: the KEV watch doesn't wait (skips its tick); the fleet `security scan` blocks until it is free; the watch service's 1h `TimeoutStartSec` bounds that | one fleet-wide CVE run at a time; the urgent autofix queue runs outside it, in `boxmunge-autofix.service` (`commands/autofix_urgent.py` takes each project's lock in turn and leaves a busy one for the next run) | kept for good |
+| `config/ui-state/passkeys.lock` | `api/passkeys.py`, exclusive (blocks) | credential reads/writes and durable signature-counter advancement | kept for good |
+| `config/ui-state/plugin-access.lock` | `plugin_access.py`, exclusive (blocks); root-owned 0600 in root's 0700 directory | load, change and atomically save box consent in `config/plugin-access.yml` | kept for good |
+| `config/ui-state/ui-ceremonies.lock` | `api/ceremonies.py`, exclusive (blocks); before session/passkey locks when both are needed; project resolution releases its project lock before taking this lock | issue/redeem/approve purpose-bound ceremonies; approval input and capacity checks precede consuming its session proof under this lock; counter persistence finishes before approval | kept for good |
 | `state/jobs/<id>.lock` | `api/job_writer.py`, exclusive (blocks; each step is a few small writes), and `JobStore` reads, shared (blocks) | publish, claim, finish and the finishing move of one job's record, and every read of that record | kept with the job's record |
 | `state/.caddy.lock` | `docker.caddy_config_lock`, and `bootstrap/caddy-issuer.sh` and `bootstrap/caddy-acme-contact.sh` (the same python3 wrapper: no-follow, non-blocking open, a regular file only) for their edit, validate and reload or restart, each docker call capped at 60 s | writing Caddy site config and reloading | kept for good |
 | `state/.certs-retry.lock` | `certs_retry._cooldown_lock` (blocks; a small file's read and write), inside the project lock, never across the reload | read, check and write of the box's `certs retry` cooldown, `state/certs-retry.json` | kept for good |
@@ -619,7 +688,22 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    signs `SHA256SUMS` with cosign (keyless, tied to this workflow and tag), creates a draft
    release whose title and notes carry the class marker (and `[breaking]` for a breaking
    release) generated from `releases.json`, verifies the draft carries exactly those markers,
-   and publishes it. Any failure, including signing, fails the workflow. The notes
+   builds and pushes `ghcr.io/boxmunge/dashboard-starter:<version>` from the tagged tree,
+   signs its digest, verifies the exact release identity, and checks with no credentials
+   that the image pulls and verifies anonymously, as a box does, before publishing the
+   release. Any failure, including signing, leaves the release a draft.
+
+   Re-running a failed release run resumes it. Runs for one tag never overlap (a
+   re-run waits for the one before it). The publish job first refuses a release that is
+   already published, or has more than one draft: a published release is never re-run,
+   and an error listing releases stops the job too. After drafting, it checks exactly one
+   release carries the tag. The starter tag is resolved to its digest first. A digest this
+   release already signed at the same commit is reused as it is, not rebuilt or re-signed;
+   one signed for the tag at another commit (the tag was moved) is refused; a missing tag,
+   or a digest cosign reports as having no (matching) signature, is built, pushed and
+   signed. Any other registry or cosign error stops the job without building or replacing
+   anything. Never publish a draft by hand while
+   a run for its tag is in progress or may be re-run. The notes
    are that generated preamble followed by GitHub's generated changelog, the pull requests since
    the previous release. The changelog quotes PR titles, so the workflow turns any marker in it
    into plain text (`[held]` becomes `(held)`) first: a PR title cannot reclassify a release or
@@ -653,6 +737,17 @@ breaking release and never a major version: a box behind a breaking release is t
 hand instead. So mark honestly. A breaking release marked `false` would be installed on boxes
 unattended, and a fix marked `breaking` stops reaching older lines automatically.
 The full trust chain is in `docs/on-server/TRUST_MODEL.md`.
+
+One-time package setup: create `ghcr.io/boxmunge/dashboard-starter` before the first
+release that publishes it. The release job never creates it and never treats a refused
+registry answer as "no image yet": on a package that doesn't exist, its token request or
+tag lookup fails the job with an `::error::` pointing here. To create it, push any small
+placeholder image to that name once with your own token, then in the package settings
+link it to the `boxmunge/boxmunge` repository, give that repository's Actions write
+access, and make the package public. The package must be public so boxes can
+pull it anonymously. If the run stops at the anonymous pull check, make the package public
+and re-run. The re-run reuses the image this run already signed. A release that has been
+published is never re-run.
 
 The client is published to PyPI by `.github/workflows/publish-cli.yml` on a `cli-v*` tag, using
 PyPI Trusted Publishing, so no API token exists anywhere.
@@ -862,6 +957,16 @@ use ES256 or EdDSA, and the authenticator must verify the user.
 
 ### First-time setup
 
+The commands below use the existing registered project `boxmunge-web`. Its historical
+name is grandfathered: secrets, stage/promote, backup and restore keep working on 0.13.
+New registrations cannot use `boxmunge` or the `boxmunge-` prefix. For a new installation,
+choose an ordinary name such as `version-check`, change the source manifest's `project`
+field to match before building its bundle, and use that name in every command below. An existing installation does
+not need renaming. Health and readiness recommend planning a move; readiness only blocks
+when a routed production or staging alias exactly equals a platform container's real name.
+See PROJECT_CONVENTIONS.md, "Manifest Validation Rules", for safe migration steps; old
+signed snapshots remain bound to the old project name.
+
 1. Set the registration code (it is `STATS_SECRET`, at least 32 characters), from the deploy
    shell: `secrets set boxmunge-web STATS_SECRET=<value>`, generating the value with
    `openssl rand -hex 32`.
@@ -953,3 +1058,120 @@ transaction holds a lock it waits for, then it gives up. Restore with `restore b
 which stops the project, runs the restore in the backup service alone and recreates the
 service on the restored data; never run `backup_db.py restore` against the service while it
 serves.
+
+The app transport uses `app_socket.connect` to open a socket with Linux `O_PATH | O_NOFOLLOW`. It checks the inode, link count, owner and mode, then connects through its pinned `/proc/self/fd` path and checks the kernel peer UID/GID. This is a socket connection, not a regular-file reader. The isolated Docker test in `test_admin_socket_transport.py` checks remapping, ownership, recreation and planted links.
+
+## Git-source v2 primitives (not activated for projects)
+
+`git_mirror.py` provides bare-mirror creation/fetch, unambiguous full-SHA resolution and independent
+per-release trees. It reuses `git_slot`'s as-deploy runner, ref validation, filter refusal and detached
+clone path; mirror releases disable object hardlinks and retain no alternates. Callers hold the
+project/source lock and choose managed paths. `PreparedRelease.sha` is the immutable ref a future
+install transaction must record. Existing checkout-based project registration, deployment and host
+hooks remain unchanged. Per-project source keys, optional signed-tag policy, explicit remote-hook
+acceptance and journaled migration/rollback are not wired; do not treat the primitives as a complete
+or enabled Git-source v2 deployment path.
+
+Status screen sessions use the separate `config/ui-state/ui-walls.json` and
+`ui-walls.lock`, through `api/root_state.py`; READERS in
+`tests/test_root_state_reads.py` exercises both this store and the root-owned
+`config/ui-state/walls-support/<plugin>.json` switch. Support is absent, `on` or
+`denied`; only root's `plugin wall <plugin> on` clears a denial. Root support switches and plugin removal take `config/plugins.lock`
+before the session store lock, and support is written
+before a binding. Removal uses `unlink_nofollow`; no process spawn or Docker
+environment inventory entry is added. Existing root reader, removal and
+Docker environment inventory tests cover these helpers. Pairing links contain
+60 random bits. Cookie derivation uses the existing private UI proof key with
+a distinct HMAC domain; only cookie and code hashes are persisted, and an
+exchanged or expired code is refused before derivation.
+
+Apid status screen operations take only `ui-walls.lock`, then re-read the
+active plugin grant and compare its host with the approved plan before writing.
+`api.plugin_wall.enable_for_create` is the only apid support writer: callers hold
+the walls lock, and it changes only absent support to `on`. Root's support
+command alone writes `denied` or replaces it with `on`. The writer inventory
+in `tests/api/test_walls_amendment.py` guards that boundary. `ui teardown`
+deletes the support files too, including root denials.
+Approval checks refuse a busy screen lock immediately before spending approval.
+Create checks the 16-screen cap before issuing approval and again at execution,
+so filling the final slot during the passkey ceremony cannot exceed the cap.
+After consumption, inline execution waits up to two seconds for the screen lock.
+A timeout changes no screen state and explains that retry needs a fresh approval
+because the previous one was consumed.
+All their writes stay in state, logs or config/ui-state, matching the
+apid-worker sandbox.
+
+Each screen records its plugin name. Exchange and every screen check re-read
+that plugin through `PluginGrants` under the walls lock and require an active
+UI registration on the recorded host, with support still `on`. Lifecycle
+cleanup publishes the changed grant first, then holds the walls lock while
+ending both owner sessions and screens.
+
+The browser cookie lasts 400 days. The gate signs its expiry and bearer
+together, bound to the host, and renews it on valid screen responses with
+less than 30 days remaining. Bare cookies are invalid. Cookies whose signatures
+no longer match show a pairing-again page with the owner's next action, including
+after proof-key rotation. Apid receives only the bearer and governs record validity.
+Caddy copies the gate's renewal into a stripped internal request header and
+adds it to the browser response; that renewal header and all cookies are removed
+before proxying to the plugin. Ended screens clear the cookie instead.
+
+The starter hand-off for status screens is the gate's two request headers:
+`X-Boxmunge-Wall: <layout>[@<project>]` and
+`X-Boxmunge-Wall-Expires: <ISO-8601 UTC date-time>`. Apid `wall.check` returns
+exactly `{layout, project, plugin, expires}`; `expires` formats the record's
+server expiry as `YYYY-MM-DDTHH:MM:SSZ` (optional fractional seconds), independent
+of the browser cookie's lifetime. The gate refuses missing or extra fields and
+malformed expiry values, then forwards the expiry unchanged. Caddy strips
+client-sent copies of both headers before forward-auth and copies only the gate's
+values through to the plugin. Owner responses supply neither status screen header.
+The starter uses these trusted headers for its binding and expiry notice; it must
+not infer expiry from cookie age. From seven days before expiry the starter will
+render “This status screen stops on <date>. Extend it from the dashboard.”
+Rendering that footer belongs to the starter serving step.
+
+Reopening a used or stale pairing link checks any existing screen cookie against
+apid. A valid screen returns the same same-origin navigation page as the initial
+exchange, without setting or clearing its cookie. Without a valid screen, the
+page asks the owner for a new pairing link and leaves cookies untouched.
+Root's screen commands preserve validation and refusal messages through the
+operator API; `ui walls list` checks the UI setup predicate before contacting it.
+Owner session checks and screen checks have separate four-slot semaphores;
+ceremonies retain eight slots, keeping the total within apid's sixteen connections.
+
+`gate/wall_paths.py` is the shared status screen path-to-file table. The gate
+and its tests import it; the starter serving step must import `WALL_ALIASES`
+from the same module and copy the module into its image. `@` entries are
+explicit generated handlers, including selected theme assets and the bound
+layout/panel APIs. `wall.html`, `wall.js` and `wall.css` are the serving step's
+page assets; the remaining aliases name existing shipped files. Do not serve
+a directory or add independent permissive path patterns. The gate image and
+source transfer include the module and the same-origin pairing script.
+Screen pages, including the gate's ended and pair-again pages, have nothing to
+click: a wall display has no one to click it. They say "Ask the owner to create
+a new status screen from the dashboard." There is no route that leaves screen
+mode; a GET must not clear the screen cookie. After an ended response, stop
+polling so the screen does not keep requesting sign-in.
+
+Screen and owner identities coexist in one browser. For `/__boxmunge/wall*`
+(pairing) and every `/wall/` and `/api/wall/` route, the gate decides from the
+screen cookie alone: it never reads or changes the owner session there, and an
+owner session without a screen cookie gets a 403 on those routes. Every other
+route uses the owner session exactly as before, so a screen cookie never
+authorizes a dashboard route while the owner is signed in, and owner sign-in no
+longer clears the screen cookie. A paired page cannot send owner requests from
+the same browser: the starter serves screen responses with
+`connect-src <origin>/api/wall/`, so the browser refuses its fetches to any
+other route, and with `Cross-Origin-Opener-Policy: same-origin`, so a screen
+page keeps no opener relation with an owner window. Caddy strips all cookies
+before the plugin.
+
+The starter separates screen reads from the owner's read backlog: `Budget` has
+an independent two-request `wall` lane with four running/waiting requests. Its
+per-server caches coalesce successful wall-safe projections for ten seconds,
+keyed by layout/project/panel and layout revision; source validation and local
+layout loading happen before cache lookup. Neither raw reads nor errors enter
+the cache. Custom-theme compilation is shared for sixty seconds by theme and
+upstream ETags; active appearance uses the ten-second projected cache. Both
+starter images ship `wall_cache.py`. `/api/wall/layout` omits panel `source`;
+rendering uses the projected result shape rather than project/app names.

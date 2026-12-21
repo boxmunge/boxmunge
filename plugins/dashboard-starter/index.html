@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" class="bm" data-theme="graphite" data-mode="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>boxmunge</title>
+  <link rel="icon" href="/icons/box.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/fonts.css">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/home.css">
+  <link rel="stylesheet" href="/share.css">
+  <link rel="stylesheet" href="/project.css">
+  <link rel="stylesheet" href="/settings.css">
+  <link rel="stylesheet" href="/sheets.css">
+  <link rel="stylesheet" href="/screens.css">
+  <script src="/core.js" defer></script>
+  <script src="/store.js" defer></script>
+  <script src="/strings.js" defer></script>
+  <script src="/charts.js" defer></script>
+  <script src="/actions.js" defer></script>
+  <script src="/sheets.js" defer></script>
+  <script src="/shell.js" defer></script>
+  <script src="/share-model.js" defer></script>
+  <script src="/share.js" defer></script>
+  <script src="/home.js" defer></script>
+  <script src="/appdata.js" defer></script>
+  <script src="/project.js" defer></script>
+  <script src="/screens-strings.js" defer></script>
+  <script src="/screens.js" defer></script>
+  <script src="/customise.js" defer></script>
+  <script src="/settings.js" defer></script>
+  <script src="/main.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="rail" id="rail" aria-label="Navigation">
+    <a class="brand" href="#/"><span class="mark"><i class="ic" data-i="box" aria-hidden="true"></i></span><span>boxmunge<small id="rail-host"></small></span></a>
+    <nav class="nav" id="rail-nav" aria-label="Projects"></nav>
+    <button class="btn ghost rail-foot" id="rail-account" type="button" data-tip="Settings, access and sign out"><span class="avatar"><i class="ic" data-i="key" aria-hidden="true"></i></span><span class="who" id="rail-who">Signed in</span><i class="ic sm" data-i="sliders" aria-hidden="true"></i></button>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <a class="brand" href="#/"><span class="mark"><i class="ic" data-i="box" aria-hidden="true"></i></span><span>boxmunge</span></a>
+      <nav class="crumbs" id="crumbs" aria-label="Where you are"></nav>
+      <span class="spacer"></span>
+      <button class="jobpill" id="jobpill" type="button" hidden></button>
+      <button class="live" id="live" type="button" data-state="connecting" aria-pressed="false"><i></i><span>Connecting</span></button>
+      <button class="btn ghost ibtn" id="open-settings" type="button" aria-label="Settings" data-tip="Settings"><i class="ic" data-i="sliders" aria-hidden="true"></i></button>
+    </header>
+    <div class="banner" id="banner" role="status" hidden></div>
+    <div class="wrap">
+      <main class="view" id="v-home" aria-label="Box"></main>
+      <main class="view" id="v-project" aria-label="Project" hidden></main>
+    </div>
+  </div>
+</div>
+<div class="scrim" id="scrim" hidden></div>
+<section class="modal" id="settings" role="dialog" aria-modal="true" aria-labelledby="settings-h" hidden></section>
+<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-h" hidden></aside>
+</body>
+</html>

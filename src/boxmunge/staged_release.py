@@ -158,7 +158,8 @@ def write_slot_digests(slot: Path, staged: SlotDigests) -> None:
     doc = {"version": SLOT_DIGESTS_VERSION, "pull": staged.pull,
            "digests": digests_doc(staged.digests)}
     atomic_write_text(slot / SLOT_DIGESTS, json.dumps(doc, indent=1) + "\n", mode=0o644)
-    if load_slot_digests(slot) != staged:
+    back = load_slot_digests(slot)
+    if back.pull != staged.pull or digests_doc(back.digests) != doc["digests"]:
         raise StateError(f"{slot / SLOT_DIGESTS} does not hold the digests staging runs "
                          f"after it was written")
 

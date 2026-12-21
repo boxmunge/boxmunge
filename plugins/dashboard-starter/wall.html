@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Status screen</title>
+  <link rel="icon" href="/wall/icons/box.svg">
+  <link rel="stylesheet" href="/wall/wall-fonts.css">
+  <link rel="stylesheet" href="/wall/tokens.css">
+  <link rel="stylesheet" href="/wall/style.css">
+  <script defer src="/wall/layout.js"></script>
+  <script defer src="/wall/panels/stat.js"></script>
+  <script defer src="/wall/panels/chart.js"></script>
+  <script defer src="/wall/panels/sparkline.js"></script>
+  <script defer src="/wall/panels/heading.js"></script>
+  <script defer src="/wall/panels/health-strip.js"></script>
+  <script defer src="/wall/panels/status-grid.js"></script>
+  <script defer src="/wall/panels/table.js"></script>
+  <script defer src="/wall/panels/timeline.js"></script>
+  <script defer src="/wall/panels/feed.js"></script>
+  <script defer src="/wall/main.js"></script>
+</head>
+<body id="wall" class="bm" data-theme="graphite" data-mode="dark" data-glass="off">
+  <header class="wall-header"><h1 id="wall-title" class="bm-h2">Status screen</h1><p id="wall-freshness" role="status"></p></header>
+  <main>
+    <p id="wall-state" role="status">Loading this status screen…</p>
+    <section id="wall-grid" class="bm-grid" aria-label="Status screen panels" aria-busy="true"></section>
+  </main>
+  <footer class="wall-footer">
+    <p id="wall-theme-state" role="status" hidden></p>
+    <p id="wall-expiry" hidden></p>
+  </footer>
+</body>
+</html>

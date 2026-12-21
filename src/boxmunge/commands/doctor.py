@@ -11,6 +11,17 @@ from boxmunge.docker_run import docker_env
 from boxmunge.paths import BoxPaths
 
 
+def _root_result(paths: BoxPaths, name: str):
+    """Root's result for health check `name` from root's health record, with
+    its age; a WARN when the record is missing or stale."""
+    from boxmunge.commands.health_cmd import HealthCheck
+    from boxmunge.root_health import root_check
+    found = root_check(paths, name)
+    if found is None:
+        return HealthCheck(name, "skip", "root's health record does not hold this check")
+    return found
+
+
 def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     """Run host health checks. Returns 0 if all pass, 1 if any fail."""
     results = []
@@ -39,25 +50,51 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         check("Config file loads", False, str(e))
         config = None
 
+    if config:
+        from boxmunge.config_values import unsigned_hook_warnings
+        for warning in unsigned_hook_warnings(config.get("webhooks", []), paths.config_file):
+            warn("Webhook signing", warning.message)
+
+    def report(name: str, found) -> None:
+        """A health check's result as a doctor line: ok passes, error
+        fails, warn warns, skip informs."""
+        if found.status in ("ok", "error"):
+            check(name, found.status == "ok", found.detail)
+        elif found.status == "warn":
+            warn(name, found.detail)
+        else:
+            info(name, found.detail)
+
+    from boxmunge.health_checks.appearance import check_appearance
+    try:
+        appearance = check_appearance(paths, for_doctor=True)
+    except PermissionError:
+        if os.geteuid() == 0:
+            raise
+        # Root's health record has it (root_health), as health shows it.
+        report("Box appearance", _root_result(paths, "appearance"))
+    else:
+        if appearance.status == "warn":
+            warn("Box appearance", appearance.detail)
+        elif appearance.status == "error":
+            check("Box appearance", False, appearance.detail)
+
     # deploy's sessions, an SFTP subsystem request included, all run the
     # restricted shell (ForceCommand in 00-boxmunge.conf). Asked of sshd
     # (`sshd -T`, root only), as health does: the main sshd_config's text
-    # says nothing of what a drop-in read first sets.
+    # says nothing of what a drop-in read first sets. Run as deploy, root's
+    # health record gives root's answer.
     from boxmunge.health_checks.sshd import check_sshd_deploy_env
     name = "deploy sessions confined to the restricted shell"
     if os.geteuid() != 0:
-        info(name, "needs root to ask sshd; the operator verifies it with "
-                   "`sudo boxmunge-server health`")
+        report(name, _root_result(paths, "sshd-deploy-env"))
     else:
         try:
             confined = check_sshd_deploy_env()
         except (subprocess.TimeoutExpired, FileNotFoundError) as e:
             warn(name, f"could not ask sshd ({type(e).__name__}: {e})")
         else:
-            if confined.status in ("ok", "error"):
-                check(name, confined.status == "ok", confined.detail)
-            else:
-                warn(name, confined.detail)
+            report(name, confined)
 
     # MCP is part of every install; without it agents cannot operate the box.
     from boxmunge.commands.mcp_serve_cmd import MCP_REPAIR, mcp_import_error
@@ -116,6 +153,9 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         check("Docker Engine version supported", problem is None, problem or "")
         from boxmunge.health_checks.docker_patching import summary
         status, detail = summary(paths)
+        if status == "skip" and os.geteuid() != 0:
+            found = _root_result(paths, "docker-patching")
+            status, detail = found.status, found.detail
         (info if status in ("ok", "skip") else warn)("Docker patching", detail)
 
     # age and rclone run only inside the system container (no host fallback)

@@ -182,7 +182,7 @@ def test_every_command_in_an_alert_ends_its_sentence(
     sent = [a for a in box.alerts if a[0].startswith("Docker patch")]
     assert len(sent) == 3
     for _, body, _ in sent:
-        assert "docker-patch --status." in body
+        assert "(its docker-patching row)." in body
         _commands_end_their_sentence(body)
 
 
@@ -240,7 +240,8 @@ def test_a_held_project_the_restart_could_wake_stops_the_patch(
     assert "shop-web-1" in box.alerts[-1][1] and box.alerts[-1][0] == "Docker patch failed"
     assert "did not change any Docker package" in box.alerts[-1][1]
     assert "tries again in the next maintenance window" in box.alerts[-1][1]
-    assert "sudo boxmunge-server docker-patch --now" in box.alerts[-1][1]
+    # The window retries by itself: the alert says when, not what to run.
+    assert "sudo" not in box.alerts[-1][1]
 
 
 def test_a_daemon_that_fails_its_checks_is_rolled_back(paths: BoxPaths, box: Box) -> None:

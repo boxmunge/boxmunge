@@ -3,8 +3,7 @@
 The host's CrowdSec follows boxmunge-caddy by name, and Docker hands a free
 name to whoever asks first: a project that could name a container would be
 fed Caddy's traffic whenever the real one is absent, or take another
-project's names. No prefix rule is safe (project names contain hyphens, and
-`boxmunge` is a valid one). Real `docker compose config` runs.
+project's names. No prefix rule is safe (project names contain hyphens). Real `docker compose config` runs.
 """
 from __future__ import annotations
 
@@ -30,7 +29,6 @@ def _validate(paths: BoxPaths, svc: dict[str, Any], *, project: str = "myapp",
 @pytest.mark.parametrize(("project", "name"), [
     ("myapp", "boxmunge-caddy"), ("myapp", "other-web-1"), ("myapp", "myapp-web"),
     ("myapp", "myapp-x-web-1"),  # project myapp-x's default name
-    ("boxmunge", "boxmunge-caddy"),
 ])
 @pytest.mark.parametrize("off", [False, True])
 def test_any_container_name_is_refused(paths, project, name, off) -> None:

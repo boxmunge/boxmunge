@@ -68,7 +68,8 @@ def _heredoc(opening: str) -> str:
     ('else\ncat > "${BOXMUNGE_ROOT}/caddy/Caddyfile" <<EOF\n', "cert_issuer acme"),
 ], ids=["self-signed", "lets-encrypt"])
 def test_the_fresh_caddyfile_has_no_email(opening: str, issuer: str) -> None:
-    assert _heredoc(opening) == f"{{\n    {issuer}\n}}\n\nimport /etc/caddy/sites/*.conf\n"
+    assert _heredoc(opening) == (f"{{\n    {issuer}\n}}\n\n"
+                                   "import /etc/caddy/ui-sites/*.conf\nimport /etc/caddy/sites/*.conf\n")
 
 
 def test_the_fresh_boxmunge_yml_has_no_email_and_loads(tmp_path: Path) -> None:

@@ -200,6 +200,6 @@ def cmd_diff(args: list[str]) -> None:
     parsed = parse_args(
         "diff", args, options={"--ref"}, min_positional=1, max_positional=1,
     )
-    project = require_project_name("diff", parsed.positional[0])
+    project = require_project_name("diff", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     sys.exit(run_diff(project, paths, ref=parsed.get("--ref")))

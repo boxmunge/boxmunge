@@ -279,7 +279,7 @@ def _require_job_action(registry: Registry, name: str) -> None:
 def _require_registered(paths: BoxPaths, project: str) -> None:
     from boxmunge.project_registry import ProjectRegistryError, is_registered
     try:
-        validate_project_name(project)
+        validate_project_name(project, paths=paths)
     except InvalidProjectName as e:
         usage_error("jobs", str(e))
     try:

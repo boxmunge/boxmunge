@@ -8,6 +8,8 @@ SPEC_TABLE = {
     "invalid_params": 422, "not_found": 404, "forbidden": 403,
     "approval_required": 401, "approval_invalid": 401, "busy": 409,
     "conflict": 409, "stale_approval": 409, "governed_change": 403,
+    "app_timeout": 504, "app_unreachable": 503, "app_too_large": 502,
+    "app_bad_response": 502, "app_rejected": 502, "app_not_declared": 404,
     "failed": 500, "unavailable": 503,
 }
 

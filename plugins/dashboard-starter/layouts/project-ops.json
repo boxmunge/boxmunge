@@ -1,0 +1,76 @@
+{
+  "format": "boxmunge.layout/1",
+  "id": "project-ops",
+  "title": "Project operations",
+  "scope": "project",
+  "grid": {
+    "columns": 12,
+    "density": "regular"
+  },
+  "panels": [
+    {
+      "id": "release",
+      "type": "table",
+      "title": "Health",
+      "at": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 2
+      },
+      "source": {
+        "box": "project.get",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "timeline",
+      "type": "timeline",
+      "title": "Releases",
+      "at": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 2
+      },
+      "source": {
+        "box": "project.get",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "backups",
+      "type": "table",
+      "title": "Backups",
+      "at": {
+        "x": 0,
+        "y": 2,
+        "w": 12,
+        "h": 2
+      },
+      "source": {
+        "box": "backups.list",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "apps",
+      "type": "app-panels",
+      "title": "App data and actions",
+      "at": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 2
+      },
+      "source": {
+        "box": "app.catalog",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    }
+  ]
+}

@@ -19,6 +19,8 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from boxmunge.consent_snapshot_client import update as update_consent_snapshot
+from boxmunge.deploy_meta import build as release_meta, owner
 from boxmunge.commands.deploy_steps import record_deploy_state
 from boxmunge.commands.deploy_window import (
     WINDOW_ERRORS, candidate_tree_writes, installed_writes, refuse_before_install, refusal,
@@ -227,6 +229,8 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
         print(f"ERROR: Cannot roll back {project_name}: {e}", file=sys.stderr)
         return 1
 
+    if _reserved_refused(paths, project_name, target):
+        return 1
     print(f"Rollback {project_name}:")
     print(f"  Code: {target.ref}" + (f" ({target.note})" if target.note else ""))
     if target.snapshot:
@@ -285,8 +289,19 @@ def rollback_locked(project_name: str, paths: BoxPaths,
         print("ERROR: Deploy state changed before the lock was acquired.",
               file=sys.stderr)
         return 1
+    if _reserved_refused(paths, project_name, target):
+        return 1
     clear_probation_if_active(paths, "rollback")
     return _run_rollback_inner(project_name, paths, target, txn)
+
+
+def _reserved_refused(paths: BoxPaths, project_name: str, target: RollbackTarget) -> bool:
+    from boxmunge.commands.rollback_git import reserved_refusal
+    reason = reserved_refusal(paths, project_name, target)
+    if reason is not None:
+        print(f"ERROR: rollback {project_name} refused: {reason}.\n  Nothing was changed.",
+              file=sys.stderr)
+    return reason is not None
 
 
 def _open_install(project_name: str, paths: BoxPaths) -> tuple[bool, InstallTxn | None]:
@@ -333,6 +348,7 @@ def _finish_rollback(project_name: str, paths: BoxPaths, txn: InstallTxn) -> int
     except (OSError, ReleaseStateError) as e:
         print(f"ERROR: Removing the used rollback target failed: {e}", file=sys.stderr)
         return 1
+    update_consent_snapshot(paths, "publish", project_name)
     close_txn(paths, project_name, txn)
     log_operation("rollback", f"Finished the rollback to {txn.ref} after an interruption",
                   paths, project=project_name)
@@ -579,7 +595,8 @@ def _report_not_started(project_name: str, paths: BoxPaths, target: RollbackTarg
     left_down = is_paused(project_name, paths) or is_monitor_stopped(project_name, paths)
     if restored and not left_down:
         record_deploy_state(paths, project_name, target.ref, None, digests=digests,
-                            component="rollback")
+                            component="rollback", meta=release_meta("rollback", 1, None))
+        update_consent_snapshot(paths, "publish", project_name)
         print(f"ERROR: {target.ref} runs on the restored data ({target.snapshot}): the "
               f"restore started it. Its start for the switch was refused, so it was not "
               f"checked or smoke-tested. Rerun 'rollback {project_name}' once the cause "
@@ -605,9 +622,9 @@ def cmd_rollback(args: list[str]) -> None:
         "rollback", args, flags={"--yes", OVERRIDE_FLAG}, options={REASON_OPTION},
         min_positional=1, max_positional=1,
     )
-    project = require_project_name("rollback", parsed.positional[0])
+    project = require_project_name("rollback", parsed.positional[0], paths=BoxPaths())
     yes = parsed.has("--yes")
 
     paths = BoxPaths()
-    with regression_override(paths, project, override_reason("rollback", parsed)):
+    with owner(), regression_override(paths, project, override_reason("rollback", parsed)):
         sys.exit(run_rollback(project, paths, yes=yes))

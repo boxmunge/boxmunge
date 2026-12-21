@@ -17,12 +17,15 @@ _teardown (in _teardown_after on success).
 """
 from __future__ import annotations
 
+from boxmunge.consent_snapshot_client import update as update_consent_snapshot
+
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from boxmunge.commands.deploy import deploy_eligible
+from boxmunge.deploy_meta import owner
 from boxmunge.commands.deploy_tree import TreeDeploy, deploy_tree_locked
 from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
 from boxmunge.commands.unstage_cmd import teardown_staging_locked
@@ -81,7 +84,7 @@ def run_promote(project: str, paths: BoxPaths, dry_run: bool = False,
 
 
 def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
-                   pull: bool = True) -> int:
+                   pull: bool = True, *, expected=None) -> int:
     """The promote core. Caller holds the project lock; never takes it.
     `pull`: False (--no-pull) builds without --pull even if the stage
     pulled. The bases the stage pinned are its own either way (the slot's
@@ -103,6 +106,13 @@ def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
     if isinstance(verified, int):
         return verified
     manifest, staged = verified
+    if expected is not None:
+        from boxmunge.supply_chain.release_record import parse_digests
+        if (found.resuming or found.meta.id != expected["slot"] or found.meta.ref != expected["ref"]
+                or staged.digests != parse_digests(expected["digests"])):
+            print("ERROR: Approved staged release changed. Nothing was deployed; request a new approval.", file=sys.stderr)
+            return 1
+        staged = replace(staged, digests=parse_digests(expected["digests"]))
     if not found.resuming and not release_ready(paths, project, manifest,
                                                 command="promote"):
         return 1
@@ -183,6 +193,7 @@ def _finish_retired(project: str, paths: BoxPaths, found: _Promotion) -> int:
     left. The slot records how the switch ended, and live.json what runs
     now (a deploy may have replaced it since), so a rerun says both."""
     if found.resuming:
+        update_consent_snapshot(paths, "publish", project)
         close_txn(paths, project, found.txn)
     ref = found.meta.ref
     try:
@@ -426,9 +437,9 @@ def cmd_promote(args: list[str]) -> None:
     parsed = parse_args("promote", args,
                         flags={"--dry-run", "--no-pull", OVERRIDE_FLAG, DNS_PENDING},
                         options={REASON_OPTION}, min_positional=1, max_positional=1)
-    project = require_project_name("promote", parsed.positional[0])
+    project = require_project_name("promote", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
-    with (dns_pending(parsed.has(DNS_PENDING)),
+    with (owner(), dns_pending(parsed.has(DNS_PENDING)),
           regression_override(paths, project, override_reason("promote", parsed))):
         sys.exit(run_promote(project, paths, dry_run=parsed.has("--dry-run"),
                              pull=not parsed.has("--no-pull")))

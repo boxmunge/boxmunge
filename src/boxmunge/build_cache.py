@@ -21,7 +21,7 @@ import json
 from typing import Any
 
 from boxmunge.docker_run import DockerError, run
-from boxmunge.paths import InvalidProjectName, validate_project_name, validate_stored_name
+from boxmunge.paths import InvalidProjectName, validate_storage_project_name
 
 CACHE_LABEL = "boxmunge.build-cache"
 # Marks the one-shot container that gives a new cache volume's root to its
@@ -40,13 +40,13 @@ def _compose_project_label() -> str:
 
 def cache_name(project: str) -> str:
     """The project's build cache volume."""
-    validate_project_name(project)
+    validate_storage_project_name(project)
     return f"{_PREFIX}{project}{_SUFFIX}"
 
 
 def legacy_cache_name(project: str) -> str:
     """Where a release before 0.12.8 kept the project's cache (the worker's name)."""
-    validate_project_name(project)
+    validate_storage_project_name(project)
     return f"{_PREFIX}{project}"
 
 
@@ -67,7 +67,7 @@ def _project_of(name: str, suffix: str) -> bool:
     if not (name.startswith(_PREFIX) and name.endswith(suffix)):
         return False
     try:
-        validate_stored_name(name[len(_PREFIX):len(name) - len(suffix)])
+        validate_storage_project_name(name[len(_PREFIX):len(name) - len(suffix)])
     except InvalidProjectName:
         return False
     return True

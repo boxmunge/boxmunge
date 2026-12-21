@@ -285,14 +285,17 @@ def _code_defect(e: Exception) -> str | None:
     return None
 
 
-def run_guarded(name: str, check: Callable[[], HealthCheck], paths: BoxPaths) -> HealthCheck:
+def run_guarded(name: str, check: Callable[[], HealthCheck], paths: BoxPaths, *,
+                log: bool = True) -> HealthCheck:
     """Run one check so that nothing it raises takes the report down.
 
     A timed-out probe warns, naming the command. A PermissionError from a
-    non-root caller (the deploy shell) is a SKIP: the root health timer gives
-    the verdict. A defect in boxmunge's own code (_code_defect) is an error,
-    so an upgrade's probation rolls the release back. Anything else warns
-    with the exception. Both are logged.
+    non-root caller (the deploy shell) is a SKIP: root's health timer runs the
+    check and collect_health shows its record (root_health). A defect in
+    boxmunge's own code (_code_defect) is an error, so an upgrade's probation
+    rolls the release back. Anything else warns with the exception. Both are
+    logged, unless `log` is False (root's five-minute tick, whose record
+    carries the message instead of a log entry every five minutes).
     """
     try:
         return check()
@@ -300,14 +303,14 @@ def run_guarded(name: str, check: Callable[[], HealthCheck], paths: BoxPaths) ->
         return HealthCheck(name, "warn", timeout_detail(e))
     except Exception as e:  # noqa: BLE001 -- reported below, never swallowed
         if isinstance(e, PermissionError) and os.geteuid() != 0:
-            return HealthCheck(name, "skip", f"needs root ({e}); "
-                               f"`sudo boxmunge-server health` checks it")
+            return HealthCheck(name, "skip", f"needs root ({e}); root's health timer checks it")
         from boxmunge.log import log_error
         defect = _code_defect(e)
         message = (f"the {name} check cannot run: this boxmunge release is broken "
                    f"({defect}; {type(e).__name__}: {e})" if defect else
                    f"the {name} check failed unexpectedly ({type(e).__name__}: {e})")
-        log_error("health", message, paths)
+        if log:
+            log_error("health", message, paths)
         if defect:
             return HealthCheck(name, "error", f"{message}; reinstall or roll back the release")
         return HealthCheck(name, "warn", f"{message}; run `health` again, and report it "
@@ -340,6 +343,8 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
     return [
         ("docker", check_docker_running),
         ("caddy", check_caddy_container),
+        ("gate", _in("gate", "check_gate", paths)),
+        ("ui-walls", _in("walls", "check_walls", paths)),
         ("system-container", lambda: check_system_container(paths)),
         ("permissions", lambda: check_file_permissions(paths)),
         ("age-key", lambda: check_age_key(paths)),
@@ -353,9 +358,16 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("operational-log", _in("operational_log", "check_operational_log", paths)),
         ("audit-log", _in("audit_log", "check_audit_log", paths)),
         ("jobs-runner", _in("jobs_runner", "check_jobs_runner", paths)),
+        ("app-admin", _in("app_admin", "check_app_admin", paths)),
+        ("plugin-runner", _in("plugin_runner", "check_plugin_runner", paths)),
+        ("plugin-scan", _in("plugin_scan", "check_plugin_scan", paths)),
+        ("dashboard-version", _in("dashboard_version", "check_dashboard_version", paths)),
+        ("dashboard-claim", _in("dashboard_claim", "check_dashboard_claim", paths)),
         ("alerts", _in("alerts", "check_alerts", paths)),
+        ("appearance", _in("appearance", "check_appearance", paths)),
         ("host-config", _in("host_config", "check_host_config", paths)),
         ("backup-freshness", _in("backup_freshness", "check_backup_freshness", paths)),
+        ("offsite-backup", _in("offsite_backup", "check_offsite_backup", paths)),
         ("offsite-retention", _in("offsite_retention", "check_offsite_retention", paths)),
         ("retention-bounds", _in("retention_bounds", "check_retention_bounds", paths)),
         ("retention-holds", _in("retention_holds", "check_retention_holds", paths)),
@@ -375,6 +387,10 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("autofix-queue", _in("autofix", "check_autofix_queue", paths)),
         ("service-users", _in("service_users", "check_service_users", paths)),
         ("registry", _in("registry", "check_registry_drift", paths)),
+        ("plugin-storage", _in("plugin_storage", "check_plugin_storage", paths)),
+        ("plugin-access", _in("plugin_access", "check_plugin_access", paths)),
+        ("reserved-hosts", _in("reserved_hosts", "check_reserved_hosts", paths)),
+        ("ui-sites", _in("ui_sites", "check_ui_sites", paths)),
         ("cdn-trust", _in("cdn_trust", "check_cdn_trust", paths)),
         ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths))()),
         ("crowdsec", _in("hardening", "check_crowdsec")),
@@ -396,9 +412,69 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
 
 
 def collect_health(paths: BoxPaths) -> HealthReport:
-    """Run every health check. `health` and the MCP health tool both use this."""
-    return HealthReport(checks=[run_guarded(name, check, paths)
-                                for name, check in _checks(paths)])
+    """Run every health check. `health` and the MCP health tool both use this.
+
+    Run as anyone but root, the checks root alone can make come from root's
+    health record (root_health.merge), with their age."""
+    checks = [run_guarded(name, check, paths) for name, check in _checks(paths)]
+    if os.geteuid() != 0:
+        from boxmunge.root_health import merge
+        checks = merge(checks, paths)
+    return HealthReport(checks=checks)
+
+
+def collect_root_checks(paths: BoxPaths) -> list[HealthCheck]:
+    """Root's tick: run the checks that need root (root_health.ROOT_CHECKS)."""
+    from boxmunge.root_health import ROOT_CHECKS
+    return [run_guarded(name, check, paths, log=False)
+            for name, check in _checks(paths) if name in ROOT_CHECKS]
+
+
+# --- tiers, for apid's live-state collector (api/live_state) ----------------
+
+# Checks that only read a few state or config files: apid's collector runs
+# these every few seconds while a dashboard is open. Every other check (Docker,
+# network, log and file scans, host tools) is slow and runs about once a
+# minute, so a new check can never make that hot path expensive by default.
+FAST_CHECKS = frozenset({
+    "permissions", "age-key", "lifecycle", "self-test", "alerts", "appearance", "offsite-backup",
+    "autofix-queue", "dashboard-claim", "dashboard-version", "host-config",
+    "upgrade-probation", "upgrade-slot", "ui-walls", "platform-updates",
+    "cve-scan", "kev-watch", "cve-hardening",
+})
+TIERS = ("fast", "slow")
+
+
+def check_tier(name: str) -> str:
+    return "fast" if name in FAST_CHECKS else "slow"
+
+
+def run_tier(paths: BoxPaths, tier: str, *, log: Callable[[str], bool],
+             skip_root: bool) -> list[HealthCheck]:
+    """Run one tier's checks (FAST_CHECKS, or the rest), each under
+    run_guarded; `log(name)` says whether that check's failure is logged.
+    With `skip_root`, the root-only checks (root_health.ROOT_CHECKS) are not
+    run: their results come from root's record (assemble)."""
+    if tier not in TIERS:
+        raise ValueError(f"unknown health tier {tier!r}")
+    from boxmunge.root_health import ROOT_CHECKS
+    return [run_guarded(name, check, paths, log=log(name))
+            for name, check in _checks(paths)
+            if check_tier(name) == tier and not (skip_root and name in ROOT_CHECKS)]
+
+
+def assemble(paths: BoxPaths, checks: list[HealthCheck], *,
+             merge_root: bool) -> list[tuple[HealthCheck, object]]:
+    """*checks* in report order. With `merge_root`, root's record replaces
+    what it should and supplies the root checks not run (root_health),
+    whatever this process's uid. Each comes with root's record time (a
+    datetime) when it is root's, else None."""
+    sourced: list[tuple[HealthCheck, object]] = [(check, None) for check in checks]
+    if merge_root:
+        from boxmunge.root_health import merge_sourced
+        sourced = merge_sourced(checks, paths)
+    order = {name: index for index, (name, _) in enumerate(_checks(paths))}
+    return sorted(sourced, key=lambda pair: order.get(pair[0].name, len(order)))
 
 
 def run_health(paths: BoxPaths, *, as_json: bool = False) -> int:

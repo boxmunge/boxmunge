@@ -79,7 +79,7 @@ class ProjectBusy(MigrationError):
     """A project lock stayed held for the whole wait; this run did not start."""
 
 
-MIGRATE_NOT_STARTED = "Nothing has changed; re-run when it has finished."
+MIGRATE_NOT_STARTED = "Re-run when it has finished"
 
 
 @contextmanager

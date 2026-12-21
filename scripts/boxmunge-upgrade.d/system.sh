@@ -11,9 +11,13 @@
 # `target *`, `check *` and `guide *` cannot reach force-target, _check-run
 # or any other subcommand (each verb takes exactly one version), and `auto`
 # and `repair-deps` take no further words. The backup signer
-# (bin/boxmunge-backup-sign, written by install.sh) is the alias's other
-# root entry: `check` takes no further words and `sign *` its project, temp
+# (bin/boxmunge-backup-sign, written by install.sh) is one of the alias's
+# root entries: `check` takes no further words and `sign *` its project, temp
 # and final names, which the signer itself validates (backup_sign_entry).
+# The consent snapshot entry accepts only publish|remove and one validated
+# project name. It reads deployed consent itself; no caller paths or content.
+# The ui entry accepts only `enable` and one auth host, which its wrapper
+# (bootstrap/ui-enable.sh) checks before root's ui enable validates it again.
 # The rule carries its own env_reset, !setenv and secure_path for exactly
 # these commands, so it does not depend on the host's sudoers defaults:
 # env_reset and secure_path give them a reset environment and a fixed PATH,
@@ -25,7 +29,7 @@
 sudoers_rule() {
     cat <<EOF
 # Managed by boxmunge-upgrade install-sudoers; rewritten on every install and upgrade.
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *, $BIN_DIR/boxmunge-backup-sign check, $BIN_DIR/boxmunge-backup-sign sign *
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *, $BIN_DIR/boxmunge-backup-sign check, $BIN_DIR/boxmunge-backup-sign sign *, $BIN_DIR/boxmunge-consent-snapshot publish *, $BIN_DIR/boxmunge-consent-snapshot remove *, $BIN_DIR/boxmunge-app-keys ensure *, $BIN_DIR/boxmunge-ui enable *
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 EOF
@@ -228,6 +232,8 @@ installer_fingerprint() {
 # back) and the operator diagnoses it.
 # Called with --upgrade-shim, install.sh touches no venv: the shim has built
 # the standby from the bundle's hash-pinned requirements already.
+# Its plugin-access bootstrap publishes every project and commits migration
+# before units start. A fingerprint skip is covered by upgrade --apply.
 system_upgrade() {
     local bundle="$1" version="$2" from_version="$3" previous_shim="$4"
     local new_install_sh="$1/install.sh" new_hash current_hash sysup_exit=0
@@ -238,9 +244,24 @@ system_upgrade() {
         preflight_fail "$version" "$from_version" "system_upgrade_failed: install_sh_syntax" \
             "ERROR: bundled install.sh has syntax errors; refusing to run system upgrade" system_upgrade
     fi
-    new_hash="$( (cd "$bundle" && find . \( -path ./install.sh -o -path './bootstrap/*' -o -path './src/boxmunge/sshd/*' -o -path './system/*' -o -path './systemd/*' -o -path ./caddy/compose.yml -o -path './caddy/floor/*' -o -path './caddy/maintenance/*' \) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}')"
+    new_hash="$( (cd "$bundle" && find . \( -path ./install.sh -o -path './bootstrap/*' -o -path './src/boxmunge/sshd/*' -o -path './system/*' -o -path './gate/*' -o -path './systemd/*' -o -path ./caddy/compose.yml -o -path './caddy/floor/*' -o -path './caddy/maintenance/*' \) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}')"
     current_hash="$(installer_fingerprint)" || exit 1
     if [[ "$new_hash" == "$current_hash" ]]; then
+        # Refresh the narrow deploy entry even when the rest of install is skipped.
+        if [[ -f "$bundle/bootstrap/app-keys.sh" ]]; then
+            if ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/app-keys.sh"; then
+                restore_previous_shim "$previous_shim"
+                preflight_fail "$version" "$from_version" "app_keys_helper_failed" \
+                    "ERROR: app key helper refresh failed; aborting upgrade before slot swap" system_upgrade
+            fi
+        fi
+        if [[ -f "$bundle/bootstrap/ui-enable.sh" ]]; then
+            if ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/ui-enable.sh"; then
+                restore_previous_shim "$previous_shim"
+                preflight_fail "$version" "$from_version" "ui_enable_helper_failed" \
+                    "ERROR: ui enable helper refresh failed; aborting upgrade before slot swap" system_upgrade
+            fi
+        fi
         log "install.sh unchanged (${new_hash:0:8}); skipping system upgrade"
         return 0
     fi

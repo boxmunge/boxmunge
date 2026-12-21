@@ -34,7 +34,7 @@ def check_fail2ban(run=_run) -> HealthCheck:
     """fail2ban's sshd jail is running (`fail2ban-client` needs root)."""
     if os.geteuid() != 0:
         return HealthCheck("fail2ban", "skip",
-                           "needs root to ask fail2ban (run `sudo boxmunge-server health`)")
+                           "needs root to ask fail2ban; root's health timer checks it")
     try:
         result = run(["fail2ban-client", "status", "sshd"], timeout=15)
     except FileNotFoundError:
@@ -79,7 +79,7 @@ def check_crowdsec_bouncer(run=_run) -> HealthCheck:
                            f"firewall; `sudo systemctl status {BOUNCER}` says why, then {_RERUN}")
     if os.geteuid() != 0:
         return HealthCheck(name, "skip", f"{BOUNCER} active; its registration needs root to "
-                                         f"check (run `sudo boxmunge-server health`)")
+                                         f"check; root's health timer checks it")
     result = run(["cscli", "bouncers", "list", "-o", "json"], timeout=30)
     if result.returncode != 0:
         why = result.stderr.strip() or f"exit {result.returncode}"
@@ -138,8 +138,7 @@ def check_crowdsec_firewall(run=_run) -> HealthCheck:
     if not _cscli_installed():
         return HealthCheck(name, "skip", "CrowdSec is not installed (--no-crowdsec)")
     if os.geteuid() != 0:
-        return HealthCheck(name, "skip", "needs root to read nftables "
-                                         "(run `sudo boxmunge-server health`)")
+        return HealthCheck(name, "skip", "needs root to read nftables; root's health timer checks it")
     gaps = []
     for family, table, set_ref in BAN_TABLES:
         try:

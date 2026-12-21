@@ -186,6 +186,9 @@ def test_build_and_pull_with_recorded_digests_resolves_nothing(paths, monkeypatc
     """The recorded digests are rendered before the pull, so a missing
     image is fetched by its digest, never by its moved tag."""
     events: list = []
+    from boxmunge.docker_containers import LocalImage
+    monkeypatch.setattr(di.docker_containers, "local_image",
+                        lambda ref: LocalImage(_d(102), (f"{NGINX}@{_d(2)}",)))
     monkeypatch.setattr(di, "_run", lambda cmd, **kw: events.append(("run", cmd[-6:])))
     monkeypatch.setattr(di, "resolve_release_digests",
                         lambda *a, **k: pytest.fail("resolved again"))
@@ -325,8 +328,10 @@ def test_a_rollback_records_refusal_names_its_history_entry_and_no_rollback(path
 @pytest.mark.decides_users
 def test_users_are_decided_from_the_recorded_image_not_the_tag(paths, monkeypatch) -> None:
     """prepare_release_users on a record: image_facts reads repo@digest."""
-    from boxmunge.docker_containers import ImageFacts
+    from boxmunge.docker_containers import ImageFacts, LocalImage
     monkeypatch.setattr(di, "_run", lambda cmd, **kw: None)
+    monkeypatch.setattr(di.docker_containers, "local_image",
+                        lambda ref: LocalImage(_d(9), (f"{NGINX}@{_d(2)}",)))
     read: list[str] = []
     monkeypatch.setattr(di, "image_facts",
                         lambda ref: read.append(ref) or ImageFacts(_d(9), "", ()))

@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from boxmunge import host_config_alert
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError
 from boxmunge.commands.check_all import run_check_all
 from boxmunge.config import ConfigError, load_config
@@ -64,7 +64,7 @@ def _said(paths: BoxPaths, capsys) -> str:
 
     def platform_info():
         invoker = make_invoker(paths)
-        return invoker.invoke("platform.info", {}, Principal.plugin("webui", Tier.OBSERVE)).data
+        return invoker.invoke("platform.info", {}, Principal.plugin("webui")).data
 
     with patch("boxmunge.notify.send_notification", send):
         attempt(lambda: load_config(paths, strict=True), ConfigError)

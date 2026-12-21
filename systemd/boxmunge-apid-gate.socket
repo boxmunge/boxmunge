@@ -1,0 +1,13 @@
+[Unit]
+Description=boxmunge gate API socket
+
+[Socket]
+ListenStream=/run/boxmunge/gate/api.sock
+SocketUser=boxmunge-gate
+SocketGroup=boxmunge-gate
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

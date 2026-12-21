@@ -20,8 +20,11 @@ from __future__ import annotations
 import os
 import pwd
 import re
+import shlex
 import stat
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from collections.abc import Collection
 from typing import TYPE_CHECKING
@@ -34,7 +37,7 @@ from boxmunge.fs_nofollow import (
     chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
 )
 from boxmunge.fs_walk import open_dir_path, running_as_root
-from boxmunge.safe_text import without_credentials
+from boxmunge.safe_text import line, without_credentials
 
 if TYPE_CHECKING:
     from boxmunge.git_target import GitTarget
@@ -74,6 +77,23 @@ _FORCED_CONFIG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"
                   "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never")
 
 
+_SOURCE_FETCH = ContextVar("plugin_source_git", default=False)
+
+
+@contextmanager
+def source_fetch():
+    """Source plugins never fetch a local repository, including via redirects."""
+    token = _SOURCE_FETCH.set(True)
+    try:
+        yield
+    finally:
+        _SOURCE_FETCH.reset(token)
+
+
+def _config():
+    return (*_FORCED_CONFIG, *(("-c", "protocol.file.allow=never") if _SOURCE_FETCH.get() else ()))
+
+
 def _git(args: list[str], cwd: Path, *, timeout: int = 60) -> subprocess.CompletedProcess:
     """git's result; a hang, output that is not UTF-8 or no deploy user to
     run it as root raises GitRefError, so callers handle one error type.
@@ -88,7 +108,7 @@ def _git(args: list[str], cwd: Path, *, timeout: int = 60) -> subprocess.Complet
     try:
         if running_as_root():
             _require_deploy_owned(cwd, deploy_account().pw_uid)
-        return run_as_deploy(["git", *_FORCED_CONFIG, *args], cwd,
+        return run_as_deploy(["git", *_config(), *args], cwd,
                              supplementary_groups=False, timeout=timeout, check=False)
     except NoDeployUser as e:
         raise GitRefError(str(e)) from e
@@ -105,7 +125,7 @@ def _git_bytes(args: list[str], cwd: Path, *, limit: int,
     try:
         if running_as_root():
             _require_deploy_owned(cwd, deploy_account().pw_uid)
-        return read_as_deploy(["git", *_FORCED_CONFIG, *args], cwd,
+        return read_as_deploy(["git", *_config(), *args], cwd,
                               supplementary_groups=False, limit=limit, timeout=timeout)
     except NoDeployUser as e:
         raise GitRefError(str(e)) from e
@@ -197,7 +217,7 @@ def _fetch_hint(repo: Path, stderr: str) -> str:
     return ""
 
 
-def resolve_ref(repo: Path, ref: str) -> str:
+def resolve_ref(repo: Path, ref: str, *, mirror: bool = False) -> str:
     """An operator's ref (--ref, or the manifest's) as a full SHA, from
     origin's refs as the last fetch left them (module docstring)."""
     if not isinstance(ref, str):
@@ -211,7 +231,8 @@ def resolve_ref(repo: Path, ref: str) -> str:
     if ref == "HEAD" or ref.startswith("refs/"):
         raise GitRefError(f"{ref!r} is not a branch or tag name: give a branch or tag of "
                           f"origin, or a full 40-character commit SHA")
-    branch = _commit(repo, f"refs/remotes/origin/{ref}")
+    prefix = "refs/heads" if mirror else "refs/remotes/origin"
+    branch = _commit(repo, f"{prefix}/{ref}")
     tag = _commit(repo, f"refs/tags/{ref}")
     if branch and tag:
         raise GitRefError(f"{ref!r} is both a branch and a tag of origin; give the full "
@@ -253,6 +274,16 @@ def head_sha(repo: Path) -> str:
     if sha is None:
         raise GitRefError(f"{repo} has no HEAD commit")
     return sha
+
+
+def commit_subject(repo: Path, sha: str) -> str:
+    """The first line of commit `sha`'s message, as safe one-line text."""
+    _require_full_sha(sha, "the commit")
+    result = _git(["show", "-s", "--format=%s", "--end-of-options", sha], repo)
+    if result.returncode != 0:
+        raise GitRefError(f"git show {sha} in {repo} failed (exit {result.returncode}): "
+                          f"{result.stderr.strip()}")
+    return line(result.stdout.strip(), 200)
 
 
 def tracked_files(repo: Path, sha: str) -> list[str]:
@@ -357,20 +388,38 @@ def materialise(project_dir: Path, sha: str, release: Path, *, target: GitTarget
     # As root, git runs as deploy: only the clone's own directory is deploy's
     # while root copies into release/, so deploy cannot plant names there.
     chmod_nofollow(release, 0o755)  # whatever root's umask: deploy must reach repo/
-    mkdir_nofollow(clone)
-    chmod_nofollow(clone, 0o755)
-    chown_tree_deploy(clone)
-    result = _git(["clone", "-q", "--local", "--no-checkout", "--template=", "--",
-                   str(source), str(clone)], source, timeout=GIT_TIMEOUT)
-    if result.returncode != 0:
-        raise GitRefError(f"cloning {source} into {clone} failed: {result.stderr.strip()}")
-    _refuse_filters(clone, sha)
-    checkout_detached(clone, sha)
+    clone_commit(source, sha, clone)
     copy_project_entries(project_dir, release, target)
     install_commit_scripts(release, target)
     _refuse_escaping_links(release)
     chown_tree_deploy(release)  # the slot is deploy's, as the user's own stage makes it
     return [SUBMODULE_WARN] if os.path.lexists(clone / ".gitmodules") else []
+
+
+def clone_commit(source: Path, sha: str, clone: Path, *, hardlinks: bool = True,
+                 timeout: int = GIT_TIMEOUT) -> None:
+    """Independent detached clone of an exact commit, without executable config.
+
+    Shared by existing staging and the Git v2 mirror primitive. v2 disables
+    hard links as well as alternates, so even object storage is separate.
+    Caller holds the source/project lock and owns the destination lifecycle.
+    """
+    _require_full_sha(sha, "materialise")
+    if os.path.lexists(clone):
+        raise GitRefError(f"{clone} already exists; choose a new release destination")
+    mkdir_nofollow(clone)
+    chmod_nofollow(clone, 0o755)
+    chown_tree_deploy(clone)
+    separate = [] if hardlinks else ["--no-hardlinks"]
+    result = _git(["clone", "-q", "--local", *separate, "--no-checkout", "--template=", "--",
+                   str(source), str(clone)], source, timeout=timeout)
+    if result.returncode != 0:
+        detail = f"git exited {result.returncode}"  # remote stderr can contain credentials
+        check = f"git -C {shlex.quote(str(source))} fsck"
+        raise GitRefError(f"Cloning the pinned commit failed: {detail}. Run `{check}` "
+                          "as deploy, check source/destination permissions, then repeat the operation.")
+    _refuse_filters(clone, sha)
+    checkout_detached(clone, sha)
 
 
 def _assigns_filter(attributes: str) -> bool:

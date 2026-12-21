@@ -39,3 +39,20 @@ def remap_box(paths, monkeypatch, s: int = S) -> int:
     paths.config_file.write_text(base + f"userns:\n  name: {offset.REMAP_NAME}\n  offset: {s}\n")
     monkeypatch.setattr(offset, "docker_info", lambda: remapped_info(s))
     return s
+
+
+def ready_box(paths, monkeypatch, s: int = S) -> int:
+    """A verified remapped box whose forward migration is committed."""
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+
+    remap_box(paths, monkeypatch, s)
+    save_journal(paths, Journal(FORWARD, "committed", s))
+    return s
+
+
+def ready_dev_box(paths, monkeypatch) -> int:
+    """Marked development fixtures use local keys without remapping stubs."""
+    from boxmunge.api.dev.fixture import require_fixture
+
+    require_fixture(paths.root)
+    return 0

@@ -103,7 +103,7 @@ userns_prepare_ack() {
 userns_read_answer() {
     local answer
     ( : <>/dev/tty ) 2>/dev/null || return 1
-    printf '%s' 'This box has no off-site backup. The migration keeps local pre-migration backups and a 48-hour rollback, but a disk loss during it has no copy elsewhere. Type YES to continue without one: ' >/dev/tty || return 1
+    printf '%s' 'This box has no off-site backup. During the daemon switch every container, including Caddy, stops. Sites will be unreachable (connections refused) for about the printed downtime window per site, usually 2-3 minutes. The migration keeps local pre-migration backups and a 48-hour rollback, but a disk loss during it has no copy elsewhere. Type YES to continue without one: ' >/dev/tty || return 1
     IFS= read -r answer </dev/tty || return 1
     printf '%s' "$answer"
 }
@@ -141,7 +141,7 @@ userns_refused() {
 # Called after the target dry run, before stash. fd 9 remains inherited by
 # the active server, exactly as for the manual userns shim commands.
 userns_upgrade_step() {
-    local version="$1" mode="$2" state out
+    local version="$1" mode="$2" state out line
     remap_required "$version" || return 0
     [[ "$mode" != run ]] || userns_defer_run "$version" "$mode"
     state="$(userns_state)" || userns_refused "$version" "$USERNS_UNREADABLE"
@@ -165,7 +165,16 @@ userns_upgrade_step() {
     fi
     log "Migrating the Docker daemon before the upgrade stash..."
     local rc=0
-    out="$("$(active_venv)/bin/boxmunge-server" userns migrate --upgrade-target "$version" 2>&1)" || rc=$?
+    # Keep stdout in the capture; copy stderr to both it and the operator
+    # as each line arrives. pipefail preserves migrate's refusal status.
+    out="$(
+        exec 3>&1
+        "$(active_venv)/bin/boxmunge-server" userns migrate --upgrade-target "$version" 2>&1 >&3 |
+            while IFS= read -r line || [[ -n "$line" ]]; do
+                printf '%s\n' "$line" >&2
+                printf '%s\n' "$line"
+            done
+    )" || rc=$?
     log "$out"
     userns_add_note "$(userns_step_notes "$out")"
     userns_note_archives "$version"
@@ -175,9 +184,9 @@ userns_upgrade_step() {
         # check), so there is nothing to resume or undo.
         state="$(userns_state)" || state="unreadable"
         case "${state#* }" in
-            ""|rolled-back) userns_refused "$version" "$out; the migration had not started, so nothing changed; re-run the upgrade" ;;
+            ""|rolled-back) userns_refused "$version" "${out%.}; the migration had not started, so nothing changed; re-run the upgrade" ;;
         esac
-        userns_refused "$version" "$out; migration did not finish; run userns-migrate to resume, or userns-rollback, then re-run the upgrade"
+        userns_refused "$version" "${out%.}; migration did not finish; run userns-migrate to resume, or userns-rollback, then re-run the upgrade"
     fi
     log "Checking health after the Docker migration..."
     health_run 180 "$baseline"
