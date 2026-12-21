@@ -47,7 +47,7 @@ def test_an_unloadable_config_is_left_to_host_config(paths: BoxPaths) -> None:
 
 
 def test_registered_fast_and_not_root_only() -> None:
-    assert "offsite-backup" in [name for name, _ in health_cmd._checks(None)]
+    assert "offsite-backup" in [name for name, _ in health_cmd._checks(BoxPaths(root=Path('/nonexistent')))]
     assert health_cmd.check_tier("offsite-backup") == "fast"
     assert "offsite-backup" not in ROOT_CHECKS
 
