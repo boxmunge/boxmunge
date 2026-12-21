@@ -155,7 +155,7 @@ def _invite(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 def _rotate(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     deployed_project(ctx.paths, params["project"])
-    args = {"revoke_previous": False, "revoke_sessions": False, **params}
+    args = {"staging": False, "revoke_previous": False, "revoke_sessions": False, **params}
     data = _call(ctx, "rotate", args)
     return {"project": params["project"], **_pick(data, ROTATED, "rotate")}
 
@@ -177,11 +177,12 @@ ACTIONS = (
             {"project": PROJECT}, STATUS, _read("status", STATUS), project=True, agent=True,
             cli="identity"),
     _action("identity.rotate_secret",
-            "Rotate a project's OIDC client secret into its identity.env. The secret is "
-            "never returned. The previous secret stays valid for an hour unless "
+            "Rotate a project's OIDC client secret into its identity.env (staging: the "
+            "<project>-staging client, into identity-staging.env). The secret is never returned. The previous secret stays valid for an hour unless "
             "revoke_previous is set.",
-            {"project": PROJECT, "revoke_previous": BOOLEAN, "revoke_sessions": BOOLEAN},
-            ROTATED, _rotate, optional=("revoke_previous", "revoke_sessions"), project=True,
+            {"project": PROJECT, "staging": BOOLEAN, "revoke_previous": BOOLEAN,
+             "revoke_sessions": BOOLEAN},
+            ROTATED, _rotate, optional=("staging", "revoke_previous", "revoke_sessions"), project=True,
             cli="identity"),
     _action("identity.invite",
             "Create an invite link for a realm. The link is a bearer enrolment link, "

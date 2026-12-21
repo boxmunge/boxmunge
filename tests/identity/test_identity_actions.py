@@ -131,8 +131,10 @@ def test_rotate_never_carries_a_secret(box, helper) -> None:
     helper.answers["rotate"] = answer
     data = run(box, "rotate_secret", {"project": "shop", "revoke_previous": True})
     assert data["project"] == "shop" and data["families_revoked"] == 2
-    assert helper.calls[0] == ("rotate", {"revoke_previous": True, "revoke_sessions": False,
-                                          "project": "shop"})
+    assert helper.calls[0] == ("rotate", {"staging": False, "revoke_previous": True,
+                                          "revoke_sessions": False, "project": "shop"})
+    run(box, "rotate_secret", {"project": "shop", "staging": True})
+    assert helper.calls[1][1]["staging"] is True
     helper.answers["rotate"] = {**answer, "client_secret": "s3cret"}
     with pytest.raises(ActionError) as e:
         run(box, "rotate_secret", {"project": "shop"})

@@ -766,7 +766,7 @@ agent.
 |---|---|---|
 | `identity.realms` | none | the realms on the box, each with its member projects |
 | `identity.status` | `project` | the project's realm, client, roles and brand |
-| `identity.rotate_secret` | `project`, `revoke_previous`?, `revoke_sessions`? | the new client's ids; the secret goes to the project's `identity.env` and is never returned |
+| `identity.rotate_secret` | `project`, `staging`?, `revoke_previous`?, `revoke_sessions`? | the new client's ids; the secret goes to the project's `identity.env` and is never returned |
 | `identity.invite` | `realm`, `roles`?, `realm_admin`?, `ttl_seconds`?, `name_hint`? | the enrolment link, returned once, and its expiry |
 | `identity.members` | `realm` | the realm's users and pending invites |
 | `identity.disable` | `realm`, `user_id` | the user's state and what was ended |
