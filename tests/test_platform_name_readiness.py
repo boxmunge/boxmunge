@@ -59,7 +59,8 @@ def test_platform_container_name_generators_have_no_uninventoried_sites():
     # boxmunge-build-<project> worker sits on the default bridge, never on
     # boxmunge-proxy, so it has no proxy alias to collide with. The Caddy
     # site check's throwaway (caddy_site_guard) and the CVE autofix probe
-    # (cve/autofix_build) are --network none too.
+    # (cve/autofix_build) and the identity gate probe's throwaway Caddy
+    # (identity/gate_probe_sandbox) are --network none too.
     # docker.create_image_retention uses the checked canonical retention
     # name, never starts the container, and fixes --network none.
     sites = set()
@@ -75,7 +76,7 @@ def test_platform_container_name_generators_have_no_uninventoried_sites():
                 sites.add(path.relative_to("src/boxmunge").as_posix())
     assert sites == {"plugin_overlay.py", "plugin_artifact.py", "data_helper.py", "backup_offline.py",
                      "project_builder.py", "caddy_site_guard.py", "cve/autofix_build.py",
-                     "docker.py"}, (
+                     "docker.py", "identity/gate_probe_sandbox.py"}, (
         "Update platform_names and its generator/Compose drift checks for new container names", sites)
 
 
