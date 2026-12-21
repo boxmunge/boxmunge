@@ -26,6 +26,15 @@ class RootDirError(Exception):
     """A directory or file here is not what this module wrote: (message with the fix)."""
 
 
+def check_name(name: object) -> str:
+    """One path component: never empty, ".", "..", or holding "/" or NUL."""
+    if not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\0" in name:
+        raise RootDirError(f"{name!r} is not a file or directory name (empty, '.', '..', or holding '/' or "
+                           f"NUL), so it was refused. It came from a record this release didn't write: "
+                           f"remove that record, or put back the copy from the off-box store.")
+    return name
+
+
 class RootDir:
     """`base/parts...`; `base` must exist, the parts are made 0700 on demand.
 
@@ -34,7 +43,7 @@ class RootDir:
     """
 
     def __init__(self, base: Path, *parts: str, private: bool = True):
-        self.base, self.parts, self.private = base, parts, private
+        self.base, self.parts, self.private = base, tuple(check_name(p) for p in parts), private
 
     @property
     def path(self) -> Path:
@@ -85,10 +94,11 @@ class RootDir:
             return []
 
     def has(self, name: str) -> bool:
-        return name in self.names()
+        return check_name(name) in self.names()
 
     def open_read(self, name: str) -> int:
         """A descriptor of the regular file `name` (one link, never followed). The caller closes it."""
+        check_name(name)
         with self.fd() as dir_fd:
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
         st = os.fstat(fd)
@@ -118,6 +128,7 @@ class RootDir:
         `replace`), then the directory is fsynced. On any error the temp is
         removed and `name` is untouched."""
         from boxmunge.fs_walk import rename_noreplace
+        check_name(name)
         with self.fd(create=self.private) as dir_fd:
             tmp = f".{name}.{os.urandom(6).hex()}.tmp"
             fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode,
@@ -150,6 +161,7 @@ class RootDir:
                 view = view[os.write(fd, view):]
 
     def remove_name(self, name: str, *, missing_ok: bool = False) -> None:
+        check_name(name)
         with self.fd() as dir_fd:
             try:
                 os.unlink(name, dir_fd=dir_fd)

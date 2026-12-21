@@ -17,7 +17,7 @@ from typing import Protocol
 
 from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
-from boxmunge.identity.root_dir import RootDir
+from boxmunge.identity.root_dir import RootDir, RootDirError
 
 STOP_TIMEOUT = 90
 READY_WAIT_SECONDS = 60
@@ -25,6 +25,14 @@ READY_WAIT_SECONDS = 60
 
 class IdpRuntimeError(Exception):
     """A container step failed: the reason and the fix."""
+
+
+class PlaceError(IdpRuntimeError):
+    """Placing a snapshot failed; `intact` says whether the realm's old store is still whole."""
+
+    def __init__(self, message: str, intact: bool):
+        super().__init__(message)
+        self.intact = intact
 
 
 class Runtime(Protocol):
@@ -80,13 +88,22 @@ class HostRuntime:
         return self._journals().has(name)
 
     def place_snapshot(self, realm_id: str, plain_fd: int) -> None:
-        """data/realms/<realm_id>.sqlite becomes the snapshot; its -wal and -shm go (§9.2.2)."""
+        """data/realms/<realm_id>.sqlite becomes the snapshot; its -wal and -shm go (§9.2.2).
+        The snapshot is renamed into place first: until then the old store and its
+        side files are untouched (PlaceError intact=True); after it, the side files
+        belong to no store and are removed (a failure there is intact=False)."""
         stores = self._stores()
-        owner = stores.owner()
-        with stores.new_file(f"{realm_id}.sqlite", replace=True, mode=0o660, owner=owner) as fd:
-            _copy(plain_fd, fd)
+        try:
+            with stores.new_file(f"{realm_id}.sqlite", replace=True, mode=0o660, owner=stores.owner()) as fd:
+                _copy(plain_fd, fd)
+        except (OSError, RootDirError) as exc:
+            raise PlaceError(f"the snapshot could not be written to {stores.path}: {exc}", intact=True) from exc
+        try:
             for side in ("-wal", "-shm"):
                 stores.remove_name(f"{realm_id}.sqlite{side}", missing_ok=True)
+        except (OSError, RootDirError) as exc:
+            raise PlaceError(f"the old store's -wal or -shm file in {stores.path} could not be removed: {exc}",
+                             intact=False) from exc
 
     def place_journal(self, name: str, plain_fd: int) -> None:
         """A journal copy at journal/<name>, only where none is (a rebuilt box, §9.2.3)."""

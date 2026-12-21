@@ -24,11 +24,17 @@ def realm_lines(paths, project: str) -> list[str]:
     if spec is None or errors:
         return []
     try:
-        held = spec.auth_host in auth_host_list.read(paths)
+        holder = auth_host_list.read(paths).get(spec.auth_host)
     except StateError as exc:
         return [f"Realm {spec.realm} was not restored; its users are current. (WARNING: {exc})"]
-    if held:
+    if holder == spec.realm:
         return [f"Realm {spec.realm} was not restored; its users are current."]
+    if holder is not None:
+        # An auth host can serve several realms, and the list names only the first, so
+        # whether this box holds this one can't be read here (deploy can't read realms.json).
+        return [f"Realm {spec.realm} was not restored: a project restore never changes identity data. If this "
+                f"box has no data for it, restore it with sudo boxmunge-server identity restore {spec.realm} "
+                f"<snapshot>."]
     return [f"This box has no identity data for realm {spec.realm}. Restore it with sudo boxmunge-server "
             f"identity restore {spec.realm} <snapshot>, or rebuild membership with identity reconcile "
             f"{spec.realm} after the identity service has data."]

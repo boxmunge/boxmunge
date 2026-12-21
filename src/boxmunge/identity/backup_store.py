@@ -16,12 +16,18 @@ this layout under `<backup_remote>/_identity/`.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
+import re
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Protocol
 
 from boxmunge.identity import host_paths
+from boxmunge.identity.manifest import realm_name_problem
 from boxmunge.identity.root_dir import RootDir, RootDirError
 
 INSTANCE = "_instance"
@@ -33,6 +39,18 @@ _SNAPSHOT_KEYS = {"file", "realm", "realm_id", "kind", "taken_at", "sha256", "by
 _JOURNAL_KEYS = {"file", "journal", "realm", "last_seq", "last_hash", "sha256", "bytes", "taken_at", "first",
                  "role", "anchor_at"}
 _HEAD_KEYS = {"realm", "realm_id", "seq", "hash", "at"}
+# Stored names: the contract's export names (schemas export.snapshot.result and
+# journal.export.result) with boxmunge's content-hash and kind suffixes, or the
+# off-box `latest.jsonl` a restore fetched.
+_REALM_ID = r"rlm_[0-7][0-9a-hjkmnp-tv-z]{25}"
+REALM_ID = re.compile(_REALM_ID)
+SNAPSHOT_FILE = re.compile(rf"{_REALM_ID}-\d{{8}}T\d{{6}}Z-[0-9a-f]{{12}}-(daily|pre-upgrade)\.sqlite")
+JOURNAL_FILE = re.compile(rf"(journal-(instance|{_REALM_ID})-\d{{8}}T\d{{6}}Z-[0-9a-f]{{12}}|latest)\.jsonl")
+LOCK = ".lock"
+
+
+class BackupsBusy(Exception):
+    """Another run holds the identity backup lock: (message with the fix)."""
 
 
 class Cipher(Protocol):
@@ -54,11 +72,37 @@ class AgeCipher:
         decrypt_file(in_fd, out_fd, self.paths)
 
 
+def _refuse(where: str, what: str) -> RootDirError:
+    return RootDirError(f"{where} is not a record this release wrote ({what}). Remove it, or put back the "
+                        f"copy from the off-box store.")
+
+
+def _owner_ok(value: object) -> bool:
+    return isinstance(value, str) and (value == INSTANCE or not realm_name_problem(value))
+
+
 def _check(record: object, keys: set[str], where: str) -> dict:
+    """The record's keys, and every field later used as a name or path component."""
     if not isinstance(record, dict) or set(record) != keys:
-        raise RootDirError(f"{where} is not a record this release wrote (keys {sorted(keys)}). Remove it, "
-                           f"or put back the copy from the off-box store.")
+        raise _refuse(where, f"keys {sorted(keys)}")
+    if keys == _HEAD_KEYS:
+        names = {"realm": _owner_ok(record["realm"]) and record["realm"] != INSTANCE,
+                 "realm_id": isinstance(record["realm_id"], str) and bool(REALM_ID.fullmatch(record["realm_id"]))}
+    else:
+        pattern = SNAPSHOT_FILE if keys == _SNAPSHOT_KEYS else JOURNAL_FILE
+        names = {"file": isinstance(record["file"], str) and bool(pattern.fullmatch(record["file"])),
+                 "realm": _owner_ok(record["realm"])}
+        if keys == _SNAPSHOT_KEYS:
+            names["realm_id"] = isinstance(record["realm_id"], str) and bool(REALM_ID.fullmatch(record["realm_id"]))
+    wrong = sorted(k for k, ok in names.items() if not ok)
+    if wrong:
+        raise _refuse(where, f"its {', '.join(wrong)} is not a name boxmunge writes")
     return record
+
+
+def check_record(kind: str, record: object, where: str) -> dict:
+    """A record from elsewhere (the off-box store): `kind` is snapshot, journal or head."""
+    return _check(record, {"snapshot": _SNAPSHOT_KEYS, "journal": _JOURNAL_KEYS, "head": _HEAD_KEYS}[kind], where)
 
 
 class Store:
@@ -73,6 +117,10 @@ class Store:
     def journals(self, owner: str) -> RootDir:
         """`owner` is a realm slug, or INSTANCE for the instance journal."""
         return self.root.child(owner, "journal")
+
+    def fetched(self, owner: str) -> RootDir:
+        """A newer off-box journal copy a restore fetched beside the box's own (restore_source)."""
+        return self.root.child(owner, "fetched")
 
     # ---- encrypted payloads ---------------------------------------------------
     def put(self, where: RootDir, name: str, plain_fd: int) -> None:
@@ -100,6 +148,15 @@ class Store:
         except BaseException:
             os.close(out)
             raise
+
+    def lone_payloads(self, where: RootDir) -> list[tuple[str, float]]:
+        """(name, mtime) of each `.age` payload whose record is missing (a crash between the two writes)."""
+        names = set(where.names())
+        out = []
+        with where.fd() as fd:
+            for name in sorted(n for n in names if n.endswith(".age") and n.removesuffix(".age") + ".json" not in names):
+                out.append((name.removesuffix(".age"), os.stat(name, dir_fd=fd, follow_symlinks=False).st_mtime))
+        return out
 
     def remove(self, where: RootDir, name: str) -> None:
         """Remove a payload and its record (the payload first: a lone record is harmless)."""
@@ -143,6 +200,13 @@ class Store:
     def journal_records(self, owner: str) -> list[dict]:
         return self._records(self.journals(owner), _JOURNAL_KEYS)
 
+    def fetched_records(self, owner: str) -> list[dict]:
+        return self._records(self.fetched(owner), _JOURNAL_KEYS)
+
+    def write_fetched_record(self, owner: str, record: dict) -> None:
+        _check(record, _JOURNAL_KEYS, "fetched journal copy record")
+        self._write(self.fetched(owner), record["file"] + ".json", record)
+
     def realms(self) -> list[str]:
         """The realms this store holds anything for."""
         try:
@@ -174,3 +238,27 @@ class Store:
 
     def write_json(self, name: str, data: dict) -> None:
         self._write(self.root, name, data)
+
+    @contextmanager
+    def lock(self, wait: float, holder: str) -> Iterator[None]:
+        """The one lock over state.json and the store: the shipping tick, the
+        pre-upgrade snapshots, a restore and an off-box adopt each hold it
+        throughout. Waits up to `wait` seconds, then raises BackupsBusy."""
+        with self.root.fd(create=True) as dir_fd:
+            fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
+        try:
+            deadline = time.monotonic() + wait
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise BackupsBusy(
+                            f"Another identity backup step (a shipping tick, pre-upgrade snapshots, a restore or "
+                            f"an off-box adopt) holds {self.root.path / LOCK}, so {holder} did not run. Wait for "
+                            f"it to finish, then run {holder} again.") from None
+                    time.sleep(0.5)
+            yield
+        finally:
+            os.close(fd)
