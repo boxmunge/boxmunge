@@ -22,12 +22,16 @@ depend on the Caddy version, so the probe runs wherever either changes:
 - `run_live`, once Caddy has started where the probe could not run first
   (install's seed; identity first enabled on a live digest) and daily: the
   throwaway probe of the running digest, plus the live checks of every
-  realm's gated routes.
+  realm's gated routes. The owner runs it as `probe_command` (the root
+  helper's `probe` verb, gate_probe_cmd.run). Seam for P3 (install seed,
+  first enable) and P6 (daily): call gate_probe_cmd.run, or run_live.
 
 The last image or live result is recorded in config/gate-probe.json (root's,
-0644 in root's config/, so deploy reads it but can't plant or swap it): {digest, ok, failed_check, problems, at}.
-While it records a failure for the digest Caddy runs, identity deploys are
-refused (`deploy_blocked`).
+0644 in root's config/, root:deploy 0750, so deploy reads it but can't plant
+or swap it): {digest, ok, failed_check, problems, at}. Identity deploys are
+refused (`deploy_blocked`, fail closed) unless it records a pass for the
+digest Caddy runs: no record, a failure, or a record of another digest all
+stop them, naming `probe_command`.
 """
 from __future__ import annotations
 
@@ -59,6 +63,7 @@ LIVE_ADDRESS, LIVE_PORT = "127.0.0.1", 443
 # A new site's certificate may still be on its way when the deploy probes.
 LIVE_READY_WAIT = 60.0
 THROWAWAY, TARGETS = "throwaway", "targets"   # checks that could not run at all
+GATE_MODULE = "boxmunge.identity.caddy_gate"   # the gate's line generator (parcel P2)
 _KEYS = {"digest", "ok", "failed_check", "problems", "at"}
 
 Transport = Callable[[list[Request]], list[Response]]
@@ -70,6 +75,11 @@ def live_transport(reqs: list[Request]) -> list[Response]:
 
 def state_path(paths: BoxPaths) -> Path:
     return paths.config / STATE_NAME
+
+
+def probe_command(paths: BoxPaths) -> str:
+    """The exact command that probes the running Caddy and writes the record."""
+    return f"sudo {paths.bin / 'boxmunge-identity'} probe"
 
 
 # Targets.
@@ -90,9 +100,10 @@ def manifest_targets(manifest: dict, *, staging: bool) -> tuple[list[GateTarget]
     if spec is None:
         return [], []
     hosts = site_hosts({"hosts": list(manifest["hosts"])}, staging)
-    gate = [GateTarget(h, probe_path(g.path), gate_route_id(g.service, g.path))
+    auth = AuthTarget(spec.auth_host, spec.realm)
+    gate = [GateTarget(h, probe_path(g.path), gate_route_id(g.service, g.path), auth.issuer)
             for g in spec.gated for h in hosts]
-    return gate, [AuthTarget(spec.auth_host, spec.realm)]
+    return gate, [auth]
 
 
 def fleet_targets(paths: BoxPaths) -> tuple[list[GateTarget], list[AuthTarget]]:
@@ -110,12 +121,13 @@ def fleet_targets(paths: BoxPaths) -> tuple[list[GateTarget], list[AuthTarget]]:
     for name, entry in sorted(data["realms"].items()):
         if entry["state"] != "ready":
             continue
-        auth.append(AuthTarget(entry["auth_host"], name))
+        realm = AuthTarget(entry["auth_host"], name)
+        auth.append(realm)
         for _, member in sorted(entry["members"].items()):
             block = member["deployed"]
             if block is None:
                 continue
-            gate += [GateTarget(h, probe_path(g["path"]), g["route_id"])
+            gate += [GateTarget(h, probe_path(g["path"]), g["route_id"], realm.issuer)
                      for g in block["gated"] for h in block["hosts"]]
     return gate, auth
 
@@ -172,22 +184,34 @@ def last_result(paths: BoxPaths) -> dict | None:
 
 
 def deploy_blocked(paths: BoxPaths) -> str | None:
-    """Why identity deploys are refused now, or None: the last probe of the
-    Caddy digest that runs failed. A record for another digest says nothing
-    about this one (an image probe that refused its switch, say)."""
-    last = last_result(paths)
-    if last is None or last["ok"]:
-        return None
+    """Why identity deploys are refused now, or None. Fail closed: only a
+    recorded pass for the very digest Caddy runs lets them through. No
+    record, a failure, or a record of another digest (an image probe that
+    refused its switch, say) proves nothing about the Caddy that serves. An
+    unreadable or malformed record stops them too, naming it."""
+    command = probe_command(paths)
+    try:
+        last = last_result(paths)
+    except StateError as e:
+        return f"Identity deploys are stopped: {e} Then run {command}."
     try:
         running = running_image(paths)
     except StateError as e:
-        return f"Identity deploys are stopped: the last gate probe failed, and {e}"
+        return (f"Identity deploys are stopped: {e}. Once Caddy runs an approved digest, run "
+                f"{command}.")
+    if last is None:
+        return (f"Identity deploys are stopped: the gate probe has not passed on the Caddy that runs "
+                f"({running}) yet. Run {command}; deploys go ahead once it passes.")
     if last["digest"] != running:
+        return (f"Identity deploys are stopped: the last gate probe ({last['at']}) was of Caddy "
+                f"{last['digest']}, not the Caddy that runs ({running}). Run {command}; deploys go "
+                f"ahead once it passes.")
+    if last["ok"]:
         return None
     first = last["problems"][0] if last["problems"] else "(no detail recorded)"
     return (f"Identity deploys are stopped: the gate probe failed on the Caddy that runs ({running}) "
-            f"at {last['at']}, check {last['failed_check']}: {first} Deploys resume once a probe of "
-            f"this Caddy passes (it runs daily and whenever the Caddy approval changes).")
+            f"at {last['at']}, check {last['failed_check']}: {first} Fix what it names, then run "
+            f"{command}; deploys go ahead once it passes.")
 
 
 # Entry points.
@@ -196,12 +220,12 @@ def probe_deploy(paths: BoxPaths, project: str, manifest: dict, *, staging: bool
                  transport: Transport | None = None) -> None:
     """Probe the project's gated routes and auth host through the box's
     Caddy. Raises DeployRefused naming each failed check and its fix."""
-    blocked = deploy_blocked(paths)
-    if blocked is not None:
-        raise DeployRefused([blocked])
     gate, auth = manifest_targets(manifest, staging=staging)
     if not gate and not auth:
         return
+    blocked = deploy_blocked(paths)
+    if blocked is not None:
+        raise DeployRefused([blocked])
     problems = run_steps(transport or live_transport, live_steps(gate, auth))
     if problems:
         which = f"{project} (staging)" if staging else project
@@ -217,9 +241,25 @@ def _throwaway_problems(paths: BoxPaths, image: str, gate: list[GateTarget],
     try:
         with (sandbox or sandbox_mod.throwaway)(paths, image, token) as transport:
             return run_steps(transport, steps)
+    except ImportError as e:
+        if e.name != GATE_MODULE:
+            return [_unexpected(image, e)]
+        # P2's gate generator is not on this box: no site can be gated, so nothing passes.
+        return [Problem(THROWAWAY, f"{THROWAWAY} check: gate module not installed ({GATE_MODULE} is "
+                                   f"missing), so the gate probe cannot build a gated site for Caddy "
+                                   f"{image}. Fix: upgrade boxmunge to a release that includes the "
+                                   f"identity gate, then run the probe again.")]
     except sandbox_mod.SandboxError as e:
         return [Problem(THROWAWAY, f"{THROWAWAY} check: the gate probe could not run Caddy {image}: {e}. "
                                    f"Fix: keep Caddy on the digest it runs and report the Caddy version.")]
+    except Exception as e:  # noqa: BLE001 - recorded as a failure, never a pass, never unrecorded
+        return [_unexpected(image, e)]
+
+
+def _unexpected(image: str, e: BaseException) -> Problem:
+    return Problem(THROWAWAY, f"{THROWAWAY} check: the gate probe of Caddy {image} failed unexpectedly "
+                              f"({type(e).__name__}: {e}). Fix: report it; identity deploys stay stopped "
+                              f"until a probe passes.")
 
 
 def _fleet_or_problem(paths: BoxPaths) -> tuple[list[GateTarget], list[AuthTarget], list[Problem]]:
