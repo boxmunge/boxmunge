@@ -47,9 +47,10 @@
     for (const n of needs) if (n.project && !out.has(n.project)) out.set(n.project, n);
     return out;
   }
-  function railMarkup(rows, needs, current) {
+  /** `box` is true while the Box page itself is shown (no project, no view). */
+  function railMarkup(rows, needs, current, box = !current) {
     const need = needByProject(needs);
-    return `<a href="#/"${current ? "" : ' aria-current="page"'}>${ic("tiles")}<span class="grow">Box</span></a>` +
+    return `<a href="#/"${box ? ' aria-current="page"' : ""}>${ic("tiles")}<span class="grow">Box</span></a>` +
       (rows.length ? `<div class="nav-h">Projects</div>` : "") +
       rows.map(r => {
         const s = BM.store.projectState(r), n = need.get(r.project);
@@ -69,8 +70,10 @@
   const UI_LABEL = /^(dashboard|dash|ui|admin|boxmunge|status)$/;
   // No adapter route carries the box hostname (platform.info is not relayed): the session's host, else this page's.
   const boxName = () => boxNameOf(BM.store.session?.host || location.hostname);
-  function crumbsMarkup(project) {
-    return project ? `<a class="home-link" href="#/">Box</a><span class="home-link t3" aria-hidden="true">/</span><b>${esc(project)}</b>` : "<b>Box</b>";
+  /** Box, Box / project, or Box / view title. */
+  function crumbsMarkup(project, view) {
+    const name = project || view;
+    return name ? `<a class="home-link" href="#/">Box</a><span class="home-link t3" aria-hidden="true">/</span><b>${esc(name)}</b>` : "<b>Box</b>";
   }
 
   /* ---------- DOM ---------- */
@@ -79,7 +82,7 @@
   const showSystem = () => !!BM.settings?.prefs?.().system;
 
   function rail() {
-    BM.ui.patch(el.nav, railMarkup(BM.store.projects(showSystem()), BM.store.snap.status ? BM.words.needs(BM.store.snap) : [], route.project));
+    BM.ui.patch(el.nav, railMarkup(BM.store.projects(showSystem()), BM.store.snap.status ? BM.words.needs(BM.store.snap) : [], route.project, !route.project && !route.view));
   }
   function host() {
     const h = boxName();
@@ -113,7 +116,7 @@
     el.banner.hidden = !markup;
     BM.ui.patch(el.banner, markup);
   }
-  const openSettings = () => BM.router.go(BM.router.route.project, "settings");
+  const openSettings = () => { const r = BM.router.route; BM.router.go(r.project, "settings", null, r.view); };
 
   function init() {
     const $ = BM.ui.$;
@@ -125,7 +128,7 @@
     });
     el.pill.addEventListener("click", () => {
       const r = BM.router.route;
-      if (el.pill.dataset.job) BM.router.go(r.project, "job", el.pill.dataset.job); else BM.router.go(r.project, "jobs");
+      if (el.pill.dataset.job) BM.router.go(r.project, "job", el.pill.dataset.job, r.view); else BM.router.go(r.project, "jobs", null, r.view);
     });
     el.banner.addEventListener("click", e => { if (e.target.closest("[data-reconnect]")) BM.store.connect(); });
     $("#rail-account").addEventListener("click", openSettings);
@@ -133,6 +136,7 @@
     BM.on("snapshot", () => { rail(); pill(); live(); });
     BM.on("job", pill);
     BM.on("prefs", rail);
+    BM.on("views", () => crumbs());
     BM.on("live", d => { liveDetail = d?.detail || ""; live(); banner(); });
     // The live dot's halo flips with each sample: a beat that only shows real data arriving,
     // drawn in the frame the charts already take (an endless CSS pulse repaints the glass bar every frame).
@@ -141,10 +145,10 @@
     BM.store.loadUi().then(host, () => {});
     rail(); host(); live(); pill(); banner();
   }
+  const crumbs = () => BM.ui.patch(el.crumbs, crumbsMarkup(route.project, route.view && BM.views.titleOf(route.view)));
   function update(next) {
     route = next;
-    BM.ui.patch(el.crumbs, crumbsMarkup(next.project));
-    rail();
+    crumbs(); rail();
   }
   function markExpired() { expired = true; host(); banner(); }
 

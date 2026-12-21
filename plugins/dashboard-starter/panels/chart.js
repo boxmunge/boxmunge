@@ -27,8 +27,7 @@
     }
   }
   function points(data, show) {
-    let value = data;
-    if (show) for (const key of show.split(".")) value = value?.[key];
+    const value = BM.select(data, show);
     if (!Array.isArray(value)) {
       throw new Error("Charts need an array of points. Choose a source with a list of readings, or set the value field to that list.");
     }
@@ -72,9 +71,7 @@
         BM.empty(body, BM.panelStrings.noData);
         body.append(ctx.node("p", BM.panelStrings.waitForData, "bm-small")); return;
       }
-      let source = data;
-      if (panel.show) for (const key of panel.show.split(".")) source = source?.[key];
-      if (source.length > 1000) body.append(ctx.node("p", BM.panelStrings.latestPoints, "bm-small bm-chart__note"));
+      if (BM.select(data, panel.show).length > 1000) body.append(ctx.node("p", BM.panelStrings.latestPoints, "bm-small bm-chart__note"));
       const min = Math.min(...values), max = Math.max(...values), first = Math.min(...times), last = Math.max(...times);
       const includeZero = minimum === "zero" || (kind === "bar" && min === max);
       const low = includeZero ? Math.min(0, min) : min, high = includeZero ? Math.max(0, max) : max;

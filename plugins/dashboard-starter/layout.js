@@ -15,9 +15,9 @@ window.BM = Object.assign(window.BM || {}, (() => {
     readFailed: "The request failed.", readFailedNext: "Refresh or ask the box owner to inspect the plugin logs.",
     projectNotAllowed: project => `Project ${project} is not allowed for this plugin. Ask the box owner to allow it, or choose another source.`,
     damagedDelete: "This layout file is damaged. Download it to keep a copy, then Delete it to start again.",
-    damagedRevert: "This layout file is damaged. Download it to keep a copy, then Revert to restore the shipped layout.",
+    damagedRevert: "This layout file is damaged. Download it to keep a copy, then Reset to restore the original.",
     unsafeDelete: "This layout file cannot be read safely. Download is unavailable. Delete it to start again.",
-    unsafeRevert: "This layout file cannot be read safely. Download is unavailable. Revert to restore the shipped layout.",
+    unsafeRevert: "This layout file cannot be read safely. Download is unavailable. Reset to restore the original.",
     damagedShipped: "This layout file is damaged. Ask the box owner to restore the shipped layout file.",
     unsafeShipped: "This layout file cannot be read safely. Download is unavailable. Ask the box owner to restore the shipped layout file.",
     stale: age => `Stale · ${age}`, unknownAge: "Last update time is unknown",
@@ -43,7 +43,7 @@ window.BM = Object.assign(window.BM || {}, (() => {
   const VERBS = {deploy: "Deploy", rollback: "Roll back", backup: "Back up", restore: "Restore", pause: "Pause", resume: "Resume",
     promote: "Make live", unstage: "Discard staged", rescan: "Vulnerability check on", stage: "Stage", action: "App action on"};
   const BACKUPS = {signed: "Verified", adopted: "Verified", unsigned: "Unsigned"};
-  const READ_NAMES = {"status.get": "Projects", "health.get": "Host checks", "jobs.list": "Recent jobs", "project.get": "Project",
+  const READ_NAMES = {"metrics.get": "Live metrics", "traffic.get": "Traffic", "usage.get": "Usage", "status.get": "Projects", "health.get": "Host checks", "jobs.list": "Recent jobs", "project.get": "Project",
     "backups.list": "Backups", "app.catalog": "App", "security.project": "Vulnerabilities"};
   const ENUM_KEYS = new Set(["status", "state", "health", "lifecycle", "disposition", "posture"]);
   const panelWords = {
@@ -129,7 +129,45 @@ window.BM = Object.assign(window.BM || {}, (() => {
     observer.observe(grid, {subtree: true, childList: true, attributes: true, attributeFilter: ["data-state"]});
   }
   const readRoutes = {"status.get": "/api/status", "health.get": "/api/health", "jobs.list": "/api/jobs",
-    "project.get": "/api/project", "backups.list": "/api/backups", "app.catalog": "/api/app-catalog"};
+    "project.get": "/api/project", "backups.list": "/api/backups", "app.catalog": "/api/app-catalog",
+    "metrics.get": "/api/metrics", "traffic.get": "/api/traffic", "usage.get": "/api/usage"};
+  /** The value a panel's `show` names. A number indexes a list (-1 is the last); a name after a list reads that field of
+      every item, giving [{t, v}] with t the item's `at`: "samples.box.cpu_pct" is the box CPU history. */
+  function select(data, show) {
+    const walk = (value, keys) => {
+      if (!keys.length) return value;
+      const [key, ...rest] = keys;
+      if (Array.isArray(value)) {
+        if (/^-?\d+$/.test(key)) return walk(value.at(Number(key)), rest);
+        return value.map((item, index) => ({t: item?.at ?? index, v: walk(item, keys)}));
+      }
+      return walk(value?.[key], rest);
+    };
+    return show ? walk(data, show.split(".")) : data;
+  }
+  // Ready-made readings for the box sources. `show` for a stat or table, `series` for a chart or sparkline.
+  const READINGS = [
+    {label: "CPU use", source: {box: "metrics.get"}, format: "percent", stat: "samples.-1.box.cpu_pct", series: "samples.box.cpu_pct"},
+    {label: "Memory in use", source: {box: "metrics.get"}, format: "bytes", stat: "samples.-1.box.mem_used_bytes", series: "samples.box.mem_used_bytes"},
+    {label: "Network received per second", source: {box: "metrics.get"}, format: "bytes", stat: "samples.-1.box.net_rx_bytes_per_s", series: "samples.box.net_rx_bytes_per_s"},
+    {label: "Network sent per second", source: {box: "metrics.get"}, format: "bytes", stat: "samples.-1.box.net_tx_bytes_per_s", series: "samples.box.net_tx_bytes_per_s"},
+    {label: "Requests, last 24 hours", source: {box: "traffic.get"}, format: "number", stat: "windows.1.box.requests", series: "windows.1.series.box.requests"},
+    {label: "Server errors (5xx), last 24 hours", source: {box: "traffic.get"}, format: "number", stat: "windows.1.box.status.5xx", series: "windows.1.series.box.5xx"},
+    {label: "Data sent, last 24 hours", source: {box: "traffic.get"}, format: "bytes", stat: "windows.1.box.bytes_out", series: "windows.1.series.box.bytes_out"},
+    {label: "Project load now", source: {box: "metrics.get"}, table: "samples.-1.projects"},
+    {label: "Traffic by project, last 24 hours", source: {box: "traffic.get"}, table: "windows.1.projects"},
+    ...["24h", "7d", "30d"].flatMap(window => [
+      {label: `CPU time by project, ${window}`, source: {box: "usage.get"}, params: {window}, table: "cpu.projects", donut: "cpu_seconds"},
+      {label: `Requests by project, ${window}`, source: {box: "usage.get"}, params: {window}, table: "traffic.projects", donut: "requests"},
+      {label: `Data sent by project, ${window}`, source: {box: "usage.get"}, params: {window}, donut: "bytes_out"}]),
+  ];
+  const READING_SOURCES = new Set(READINGS.map(item => item.source.box));
+  /** Readings a panel type can show: [{label, source, params?, defaults: {show, format?}}]. */
+  function readingsFor(type) {
+    const key = {stat: "stat", chart: "series", sparkline: "series", table: "table", donut: "donut"}[type];
+    return READINGS.filter(item => key && item[key]).map(item => ({label: item.label, source: item.source, ...(item.params ? {params: item.params} : {}),
+      defaults: {show: item[key], ...(item.format && key !== "table" && key !== "donut" ? {format: item.format} : {})}}));
+  }
   const actionNames = ["app.action", "project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"];
   function node(tag, text, className = "") {
     const value = document.createElement(tag); value.className = className;
@@ -301,8 +339,9 @@ window.BM = Object.assign(window.BM || {}, (() => {
     let value;
     if (snap && !(source.box === "jobs.list" && source.project) && context.snapshot?.[snap]) value = context.snapshot[snap];
     else {
-      const suffix = source.project ? "?" + new URLSearchParams({project: source.project}) : "";
-      value = await api(readRoutes[source.box] + suffix);
+      // Box readings carry their own parameters (usage window, metrics limit); other reads take the project only.
+      const query = {...(READING_SOURCES.has(source.box) ? panel.params : {}), ...(source.project ? {project: source.project} : {})};
+      value = await api(readRoutes[source.box] + (Object.keys(query).length ? "?" + new URLSearchParams(query) : ""));
     }
     if (source.project && source.box === "jobs.list") value = {...value, jobs: value.jobs.filter(job => job.project === source.project)};
     return value;
@@ -441,5 +480,5 @@ window.BM = Object.assign(window.BM || {}, (() => {
     }
   }
   function clearAppPages(project) { for (const path of pages.keys()) if (new URLSearchParams(path.split("?")[1]).get("project") === project) pages.delete(path); }
-  return {panelStrings, panelWords, isReadBacklog, readError, retryRead, clearAppPages, register, grant, when, icon, empty, types, readRoutes, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
+  return {panelStrings, panelWords, isReadBacklog, readError, retryRead, clearAppPages, register, grant, when, icon, empty, types, readRoutes, readingsFor, READING_SOURCES, select, actionNames, node, protectedText, get, body, api, backupReason, projectTier, actionAllowed, resolve, renderLayout};
 })());

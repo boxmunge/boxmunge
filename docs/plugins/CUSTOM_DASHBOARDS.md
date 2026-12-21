@@ -425,10 +425,16 @@ The gate never loads your plugin's CSS or JavaScript. Custom-theme installation 
 
 **Decided and already available in 0.13.** The format is
 `boxmunge.layout/1`, with the starter's published `layout.schema.json`.
-Overview and Project operations are the layouts the starter's status screens
-show and its Customise mode edits. A matching
-`/data/layouts/<id>.json` overrides a shipped file; loading never rewrites it.
-Invalid overrides remain visible as errors instead of falling back silently.
+A layout is either a **view** or a **template**. A view is a layout you made
+or changed: any stored layout without `scope`. It is shared on the box (every
+signed-in owner sees every view), the starter's Customise mode edits it, and
+status screens show it. A template is a shipped layout or a layout with
+`scope: "project"`; templates are read-only, and **New view** copies one. A
+matching `/data/layouts/<id>.json` overrides a shipped file; loading never
+rewrites it. Invalid overrides remain visible as errors instead of falling back
+silently. A view never has `scope` and never contains `@scope`: the box refuses
+such a save with a 422 whose first reason names the problem. Each panel names
+its own project, or the box.
 
 | Field | Shape |
 |---|---|
@@ -436,7 +442,7 @@ Invalid overrides remain visible as errors instead of falling back silently.
 | `grid` | `columns` integer 1–12; `density` is `compact` or `regular`. |
 | Panel | Required `id`, `type`, `title`, `at: {x,y,w,h}` and exactly one `source` or `action`. IDs are unique. |
 | Position | Zero-based `x`, `y`; positive `w`, `h`. Width fits the columns; `y` is 0–255 and `h` is 1–64. |
-| Source | `{box: "project.get", project: "@scope"}` or `{app: "shop", data: "summary"}`. Box `project` is optional when the read needs none. |
+| Source | `{box: "project.get", project: "shop"}` or `{app: "shop", data: "summary"}`. Box `project` is optional when the read needs none. A template may use `@scope` in place of the project name. |
 | Action | Platform action string with `params`, or `{app: "shop", name: "refresh_cache"}` with app arguments in `params`. |
 | Display | Optional `show` field path; `format`: `number`, `bytes`, `duration`, `percent`, `time` or `text`. The panel module must support the option. |
 | Live/extension | Optional `live` event name and object `ext`. `live` refreshes the layout in the current starter. |
@@ -479,6 +485,13 @@ projects, app sources/actions and platform `params.project` before permission
 checks. It is not substituted in titles, `ext`, literal app arguments or `live`
 event names.
 
+A view uses a literal project name in each panel instead. **New view** from a
+project template asks which project, and the copy keeps it:
+`POST /api/layouts/<template>/duplicate` takes an optional `project`, which
+replaces every `@scope` and drops `scope`. Status screens bound to a project
+template before 0.13.6 keep running as **legacy** screens until they end; the
+`@scope` path goes in 0.14.
+
 Layouts are data. Titles render as text. No URLs, markup, CSS or scripts are
 allowed, including in metadata. Files are at most 256 KiB and contain at most
 64 panels; duplicate fields, unsafe links and positions outside the grid are
@@ -486,7 +499,7 @@ refused. Unknown types and refused sources/actions show a broken panel with
 a remedy. A layout cannot widen consent or choose an action's risk.
 
 The current renderer supports `health-strip`, `status-grid`, `timeline`, `table`,
-`feed`, `stat`, `heading`, `action` and `app-panels`. Each module registers
+`feed`, `stat`, `chart`, `sparkline`, `donut`, `heading`, `action` and `app-panels`. Each module registers
 `name`, `optionsSchema`, accepted `sources` (`box`, `app`, `action`) and a fixed
 `render` function. A module must be loaded by the frontend to register it.
 A heading still needs a source binding. The catalogue also includes
@@ -594,6 +607,36 @@ Use this checklist for an existing operations dashboard for a family of sites.
    stable publisher pin. `/data` survives normal removal; `--purge` removes it.
    Backups include plugin data.
 
+#### Box readings and the donut
+
+Three box reads can feed panels: `metrics.get` (live box and per-project
+CPU, memory, network and disk), `traffic.get` (requests, status classes and
+bytes, box-wide and per project) and `usage.get` (each project's CPU time,
+requests and data sent over `24h`, `7d` or `30d`). The editor offers them as
+ready-made **Box readings** with a suitable value field and format. A source
+is `{"box": "metrics.get"}`; `project` is optional for `metrics.get` and
+`traffic.get`, and `params` carries `limit` (`metrics.get`, 1–200) or `window`
+(`usage.get`, required, no `project`).
+
+A panel's `show` is a dotted path. A number indexes a list and `-1` is the
+last item (`samples.-1.box.cpu_pct` is the latest CPU reading). A name after a
+list reads that field of every item, which makes a series for a chart or
+sparkline (`samples.box.cpu_pct`, with each point's time taken from the item's
+`at`). The series of `traffic.get` and `metrics.get` are spread across the whole
+window, so label a chart by that window, such as "Requests, last 24 hours".
+
+The `donut` panel shows each project's share of `usage.get`. Its `show` is
+`cpu_seconds` (default), `requests` or `bytes_out`; its `params` is
+`{"window": "24h"}`. The model is the starter's `share-model.js`, the one
+behind the Box page donuts. It draws once per read and never animates, so a
+status screen repaints it only when it polls.
+
+On a status screen these reads pass through closed projections: at most 50
+rows, fixed fields, plain reason words, no firewall or shield counts, and
+staging folded into the `other` figures. A panel the screen cannot show is
+reported per panel by the box (`screen` on `GET /api/layouts`) and the editor
+shows it beside the panel.
+
 Do not add `shareable` fields from early previews. Project-to-project reads
 are not part of the current admin declaration. A multi-project plugin reads
 each authorised project through apid; it does not need that future feature.
@@ -602,12 +645,18 @@ each authorised project through apid; it does not need that future feature.
 
 ### Design mode and layout editing
 
-Customise is the starter's layout editor. It edits the layouts that status
-screens show; the Box and Project screens are designed pages and do not render
-layouts. Open it from **Settings > Layout** (route `#/customise`). It needs a
-window at least 900px wide and otherwise returns you to Settings. It opens full
-screen with editing on, a layout picker, a project picker for project-scoped
-layouts, **Revert** and **Done** (which saves, then closes). The editor offers a
+Customise is the starter's view editor. The **Views** menu in the top bar,
+next to the box name, lists Overview (the Box screen), Projects, your views and
+**New view**. A view opens at `#/v/<id>` with live data, an **Edit** button and
+a label saying how many status screens show it. The Box and Project screens are
+designed pages and do not render layouts. Edit opens `#/customise/<id>` (**Settings >
+Layout** opens `#/customise`, on the first view). Customise needs a window at
+least 900px wide and otherwise returns you to Settings. It opens full screen with
+editing on, a view picker, an editable title, **New view**, **Reset** (or
+**Delete**) and **Done** (which saves, then opens the view). There is no project
+picker: each panel names its own project. Status screens follow every save
+within seconds, so the label "On 2 screens" is the warning that a half-finished
+edit is live. The editor offers a
 grid of up to 12 columns, drag and resize handles, and an **Add a panel** tray
 with plain names and visible instructions. Disabled buttons explain why beside
 the control. Panel settings and Remove stay visible while editing and identify
@@ -618,9 +667,11 @@ cannot overlap panels. Position messages identify the column and row beside
 the panel; refused moves explain the overlap there. Scrolling panel content
 has a visible continuation cue and leaves room for the resize handle.
 
-The source picker groups **Box reads**, **App data** and **Actions**, with
-plain names for box reads and the selected-project binding (`@scope`). It
-offers box reads suited to the panel type; charts and sparklines use app data.
+The source picker groups **Box readings**, **Box reads**, **App data** and
+**Actions**, with plain names. Each panel also shows what a status screen does
+with it: shown, label only (an action), hidden with the box's reason, or "checked
+when you save" while the change is unsaved. The box computes that with the code
+that enforces it. The picker offers sources suited to the panel type.
 There is no default source: choose one before Add. One failed project catalogue
 does not block the form: available projects remain selectable and failed ones
 are listed with a plain reason, without server paths. Actions requiring higher
@@ -642,22 +693,23 @@ the panel or invoking control. The editor uses one announcement region next
 to its bar; confirmations clear after six seconds. Editing needs a container
 at least 720px wide. Narrowing pauses editing, retains the draft and mentions
 unsaved changes only when present. Widening resumes editing and clears the
-width message. Switching layout or project with unsaved changes offers Cancel,
+width message. Switching view with unsaved changes offers Cancel,
 Discard changes and **Save and exit**; a failed save keeps editing open.
 Leaving Customise by another route keeps the changes and says so; open
 Customise again to finish.
 
 Shipped files live in `layouts/`. Saving writes the plugin's own
 `/data/layouts/<id>.json`; loading never rewrites files. **Duplicate** creates a
-local copy with a layout name and title, suggesting `<name>-copy` and
+local copy with a view name and title, suggesting `<name>-copy` and
 “Title copy”. Editing the title derives a layout name until you edit that name
 directly; validation appears beside the fields. Successful duplication names
 the copy. Save changes before duplicating. The layout picker lists layout titles and marks unreadable files.
 **Download** retrieves the saved effective file, including a safely readable
-invalid file. **Revert** removes an override and restores the shipped layout.
-A local-only layout instead offers **Delete**, which permanently deletes that
-layout after confirmation. Both confirmations name the layout; Revert explains
-that saved and unsaved edits are removed and the shipped layout returns.
+invalid file. **Reset** removes a view that shadows a shipped layout and restores the
+original. It deletes the view's changes, and the confirmation says so and how
+many screens will show the original. A view with no original instead offers
+**Delete**, which permanently deletes it after confirmation, naming the screens
+that will then show "removed".
 Revert is disabled when there are no saved or unsaved changes to remove, with
 a visible reason. Download a layout first to keep a copy.
 
@@ -697,7 +749,7 @@ ssh deploy@box plugin-deploy dash --ref main
 ```
 
 Run the source repository's layout/schema checks before committing. After
-redeploying, use **Revert** for each override to select its new shipped copy.
+redeploying, use **Reset** for each override to select its new shipped copy.
 An absent or empty override directory succeeds with an empty tar. A missing
 `--id` file fails. The fetch refuses the whole result, names the entry on
 stderr and leaves stdout empty for links (including hard-link archive members),
@@ -731,9 +783,9 @@ In the table, `L` means a complete layout and `R` means its exact byte revision,
 
 | Route | Request body | Success `data` (HTTP 200) |
 |---|---|---|
-| `GET /api/layouts` | None | `{layouts:[...]}`; records include `id`, `document`, `error`, `override`, `status`, `differs`, `revision`. |
-| `PUT /api/layouts/<id>` | `{layout:L, base_revision:R, merge:true}`; `merge` is optional, defaults false. | `{revision:R}` |
-| `POST /api/layouts/<id>/duplicate` | `{new_id:"copy", title:"Copy"}` | `{id:"copy", revision:R}` |
+| `GET /api/layouts` | None | `{layouts:[...]}`; records include `id`, `kind` (`view` or `template`), `document`, `screen`, `error`, `override`, `status`, `differs`, `revision`. `screen` maps each panel id to `{shown:true}` or `{shown:false, reason}`, and is absent when `document` is null. |
+| `PUT /api/layouts/<id>` | `{layout:L, base_revision:R, merge:true}`; `merge` is optional, defaults false. A body with `scope` or `@scope` is refused (422); a stored template cannot be saved. | `{revision:R}` |
+| `POST /api/layouts/<id>/duplicate` | `{new_id:"copy", title:"Copy", project?:"shop"}`. A scoped template requires `project`; any other layout must omit the key. | `{id:"copy", revision:R}` |
 | `GET /api/layouts/<id>/download` | None | Raw effective file bytes, JSON attachment named `<id>.json`, without an envelope. |
 | `DELETE /api/layouts/<id>` | `{base_revision:R}` | `{revision:R}` after revert, or `{revision:null}` after local-only deletion. |
 
@@ -821,7 +873,7 @@ interactive sessions. SSH layout retrieval is described under
 The starter has two screens. **Box** (`#/`) shows the verdict, what needs the
 owner, a live box strip, projects, activity, traffic and the edge shield.
 **Project** (`#/p/<project>`) shows a grouped action bar, live CPU and memory,
-App, Releases, Backups, Vulnerabilities and Activity. Settings, the job, jobs
+App, Releases, Backups, Vulnerabilities and Activity. A custom **view** (`#/v/<id>`) renders a layout full width. Settings, the job, jobs
 and logs sheets and Customise are overlays appended to the hash, so browser
 Back and approval return reuse them.
 
