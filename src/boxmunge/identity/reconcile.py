@@ -83,23 +83,24 @@ def reconcile(paths, idp: AdminClient, realm: str, *,
                                    f"record can't be rebuilt yet.", "Follow boxmunge health's fix for the realm, "
                                    "then reconcile again.")
         entry = rebuild_entry(status, block_of)
-        try:
-            data = realms.load(paths) or realms.empty()
-        except realms.RealmsFileError as exc:
-            lines.append(f"realms.json could not be read ({exc}); it is rebuilt with realm {realm} only. "
-                         f"Reconcile each other realm too (boxmunge identity realms lists them).")
-            data = realms.empty()
-        for project in entry["members"]:
-            other = next((name for name, e in data["realms"].items()
-                          if name != realm and project in e["members"]), None)
-            if other is not None:
-                raise ReconcileRefused(
-                    f"Project {project} has a client in realm {realm} but realms.json records it in realm "
-                    f"{other}. Nothing was changed.",
-                    f"Reconcile realm {other} first; if {project} belongs to {realm}, remove identity: from "
-                    f"{project}, deploy, and report the stray client.")
-        data["realms"][realm] = entry
-        realms.save(paths, data)
+        with realms.file_lock(paths):   # the whole-file read-check-write, as realms.save_realm
+            try:
+                data = realms.load(paths) or realms.empty()
+            except realms.RealmsFileError as exc:
+                lines.append(f"realms.json could not be read ({exc}); it is rebuilt with realm {realm} only. "
+                             f"Reconcile each other realm too (boxmunge identity realms lists them).")
+                data = realms.empty()
+            for project in entry["members"]:
+                other = next((name for name, e in data["realms"].items()
+                              if name != realm and project in e["members"]), None)
+                if other is not None:
+                    raise ReconcileRefused(
+                        f"Project {project} has a client in realm {realm} but realms.json records it in realm "
+                        f"{other}. Nothing was changed.",
+                        f"Reconcile realm {other} first; if {project} belongs to {realm}, remove identity: "
+                        f"from {project}, deploy, and report the stray client.")
+            data["realms"][realm] = entry
+            realms.save(paths, data)
     lines.append(f"Rebuilt realm {realm} from the identity service (revision {entry['revision']}, "
                  f"auth host {entry['auth_host']}).")
     for project, member in sorted(entry["members"].items()):

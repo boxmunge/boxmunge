@@ -46,10 +46,9 @@ def run_retire(paths, idp: AdminClient, realm: str, actor: str,
         entry = data["realms"].get(realm)
         if entry is None:
             entry = realms.new_entry(result["realm_id"], status["auth_host"], status["revision"] or 0)
-            data["realms"][realm] = entry
         projects = sorted(set(projects) | set(entry["members"]))
         entry["state"], entry["members"], entry["intent"] = "retired", {}, None
-        realms.save(paths, data)
+        realms.save_realm(paths, realm, entry)
         for project in projects:
             if not paths.project_dir(project).is_dir():
                 continue
@@ -73,7 +72,7 @@ def run_prune(paths, idp: AdminClient, realm: str, actor: str) -> tuple[list[str
         entry = (data or realms.empty())["realms"].get(realm)
         if entry is not None:
             entry["revision"] = result["revision"]
-            realms.save(paths, data)
+            realms.save_realm(paths, realm, entry)
     if not result["purged"]:
         return [f"Realm {realm} has no disabled roles; nothing was purged."], []
     purged = [f"Role {p['name']} purged from realm {realm} ({p['assignments_removed']} assignments removed)."

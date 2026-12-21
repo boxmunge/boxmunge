@@ -19,6 +19,9 @@ from __future__ import annotations
 import json
 import os
 import stat
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from boxmunge.fs_walk import open_dir_path
@@ -32,6 +35,8 @@ _MEMBER_STATES = ("active", "adopted")
 _INTENT_KEYS = {"op", "project", "block_digest", "started", "release", "created_clients"}
 _REALM_STATES = ("ready", "retired")
 _READ_LIMIT = 4 * 1024 * 1024
+FILE_LOCK_NAME = "identity-realms-file.lock"
+FILE_LOCK_WAIT_SECONDS = 15
 
 
 class RealmsFileError(Exception):
@@ -164,6 +169,42 @@ def save(paths, data: dict) -> None:
         os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
+
+
+@contextmanager
+def file_lock(paths) -> Iterator[None]:
+    """The box-wide realms.json lock: every read-modify-write of the file holds it.
+
+    Lock order: project -> realm -> realms-file -> caddy. A realm lock alone
+    doesn't serialise the file, which holds every realm: two deploys into two
+    realms would otherwise each save a whole file and lose the other's entry.
+    Held only for one load-merge-save (save_realm), never across an IdP call.
+    """
+    from boxmunge.lock_file import LockBusy, root_lock_bounded
+    deadline = time.monotonic() + FILE_LOCK_WAIT_SECONDS
+    try:
+        with root_lock_bounded(paths, paths.upgrade_root / FILE_LOCK_NAME, deadline):
+            yield
+    except LockBusy:
+        raise RealmsFileError(f"{realms_path(paths)} stayed locked for {FILE_LOCK_WAIT_SECONDS} s by another "
+                              f"identity change. Nothing was changed. Retry in a minute.") from None
+
+
+def save_realm(paths, realm: str, entry: dict | None) -> None:
+    """Save one realm's entry (None: drop it) into the file as it is now.
+
+    Reloads under the file lock and replaces only `realm`, so another realm's
+    concurrent change survives. The caller holds `realm`'s realm lock, so its
+    entry is the only writer of that key. A file that can't be read is refused
+    (RealmsFileError naming reconcile), never replaced.
+    """
+    with file_lock(paths):
+        data = load(paths) or empty()
+        if entry is None:
+            data["realms"].pop(realm, None)
+        else:
+            data["realms"][realm] = entry
+        save(paths, data)
 
 
 def new_entry(realm_id: str, auth_host: str, revision: int) -> dict:
