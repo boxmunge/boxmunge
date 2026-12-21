@@ -268,6 +268,7 @@ def generate_compose_override(
     pins: tuple[ImagePin, ...] = (),
     digests: Mapping[str, str] = _NONE,
     bases: Mapping[str, Mapping[str, str]] = _NONE,
+    identity_env: tuple[str, str] | None = None,
 ) -> str:
     """Generate compose.boxmunge.yml content.
 
@@ -283,9 +284,13 @@ def generate_compose_override(
     `user_compose`: the parsed user compose.yml dict, the same document
     `validate_user_compose` checked. Required: without it the overlay
     could not see compose-only services, and they would run unhardened.
+
+    `identity_env` (identity_env_file): (service, path) of the OIDC client
+    settings, added to that service's env_file after the others.
     """
     return _render_override(manifest, env_files, user_compose, alias_prefix=None,
-                            users=users, pins=pins, digests=digests, bases=bases)
+                            users=users, pins=pins, digests=digests, bases=bases,
+                            identity_env=identity_env)
 
 
 def _render_override(
@@ -297,12 +302,16 @@ def _render_override(
     pins: tuple[ImagePin, ...] = (),
     digests: Mapping[str, str] = _NONE,
     bases: Mapping[str, Mapping[str, str]] = _NONE,
+    identity_env: tuple[str, str] | None = None,
 ) -> str:
     env_file_list = _build_env_file_list(env_files)
     services = _build_service_override(
         manifest, env_file_list, user_compose=user_compose, alias_prefix=alias_prefix,
         users=users,
     )
+    if identity_env is not None:
+        service, path = identity_env
+        services.setdefault(service, {}).setdefault("env_file", []).append(path)
     declared = _user_services(user_compose)
     apply_approved(services, declared, digests, bases)
     for pin in pins:
@@ -350,6 +359,32 @@ def production_env_files(paths: BoxPaths, project_name: str) -> dict[str, str]:
     if paths.project_secrets(project_name).exists():
         env_files["project_secrets"] = "./secrets.env"
     return env_files
+
+
+def identity_env_file(paths: BoxPaths, manifest: dict[str, Any], *,
+                      staging: bool) -> tuple[str, str] | None:
+    """(service, env file) of the project's OIDC client settings: only the
+    service `identity.oidc.service` names gets them (least privilege; the
+    other services get secrets.env but not this), and only when root has
+    written the file. Production reads identity.env, relative to the project
+    dir; staging reads identity-staging.env by absolute path; neither ever
+    the other's. None for a manifest without an OIDC client. A missing file is
+    left out here (a scratch render runs before the ensure that writes it);
+    the deploy and the stage refuse to go on without it after their ensure
+    (identity_deploy.require_env_file)."""
+    if "identity" not in manifest:
+        return None
+    from boxmunge.identity import env_files
+    from boxmunge.identity.manifest import parse
+    spec, errors = parse(manifest)
+    if errors:
+        raise ComposeError("the manifest's identity block is invalid: " + "; ".join(errors))
+    if spec is None or spec.oidc is None:
+        return None
+    path = env_files.env_path(paths, manifest["project"], staging)
+    if not path.exists():
+        return None
+    return spec.oidc.service, str(path) if staging else f"./{env_files.PRODUCTION_FILE}"
 
 
 def recorded_users(paths: BoxPaths, project_name: str, *,
@@ -426,6 +461,7 @@ def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
             users=actual_users,
             pins=() if installing else recorded_pins(paths, project_name),
             digests=digests, bases=bases,
+            identity_env=identity_env_file(paths, manifest, staging=False),
         )
         if "admin" in manifest:
             from boxmunge.admin_overlay import add
@@ -511,6 +547,7 @@ def generate_staging_compose_override(
     users: dict[str, ServiceUser] | None = None,
     digests: Mapping[str, str] = _NONE,
     bases: Mapping[str, Mapping[str, str]] = _NONE,
+    identity_env: tuple[str, str] | None = None,
 ) -> str:
     """Generate compose.boxmunge-staging.yml content.
 
@@ -524,5 +561,5 @@ def generate_staging_compose_override(
     return _render_override(
         manifest, env_files, user_compose,
         alias_prefix=f"{manifest['project']}-staging", users=users,
-        digests=digests, bases=bases,
+        digests=digests, bases=bases, identity_env=identity_env,
     )

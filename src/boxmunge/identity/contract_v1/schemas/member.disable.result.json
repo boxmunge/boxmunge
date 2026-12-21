@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/member.disable.result.json",
+  "title": "member.disable result",
+  "type": "object",
+  "properties": {
+    "user_id": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/user_id"
+    },
+    "state": {
+      "enum": [
+        "active",
+        "disabled"
+      ]
+    },
+    "sessions_ended": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+    },
+    "families_revoked": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+    },
+    "invites_voided": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "user_id",
+    "state",
+    "sessions_ended",
+    "families_revoked",
+    "invites_voided"
+  ],
+  "additionalProperties": false
+}

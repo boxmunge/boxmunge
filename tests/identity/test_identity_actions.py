@@ -80,6 +80,7 @@ def test_an_unclassified_helper_error_is_a_failure(box, monkeypatch, kind) -> No
         raise err
     stub = types.SimpleNamespace(call=refuse, IdentityHelperError=Plain)
     monkeypatch.setitem(sys.modules, "boxmunge.identity_client", stub)
+    monkeypatch.setattr("boxmunge.identity_client", stub, raising=False)
     with pytest.raises(ActionError) as e:
         run(box, "realms", {})
     assert e.value.code is ErrorCode.FAILED

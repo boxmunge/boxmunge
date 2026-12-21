@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/realm.apply.args.json",
+  "title": "realm.apply args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_slug"
+    },
+    "expected_revision": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Required. `0` means \"the realm must not exist yet\". Otherwise it must equal the current revision, or the op is refused with `revision_conflict`."
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "auth_host": {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/host",
+          "description": "Required. Immutable after creation: a different value is refused with `conflict`."
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Required. 1-64 characters after NFC normalisation, with no control characters. May change."
+        },
+        "session": {
+          "type": "object",
+          "properties": {
+            "idle_seconds": {
+              "type": "integer",
+              "minimum": 3600,
+              "maximum": 7776000
+            },
+            "absolute_seconds": {
+              "type": "integer",
+              "minimum": 3600,
+              "maximum": 7776000
+            }
+          },
+          "required": [
+            "idle_seconds",
+            "absolute_seconds"
+          ],
+          "additionalProperties": false,
+          "description": "Optional. When omitted on create, the defaults are 864,000 seconds idle and 2,592,000 absolute; when omitted on update, the current values are kept. Bounds: 3,600 <= idle <= absolute <= 7,776,000."
+        },
+        "brand": {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/brand",
+          "description": "Optional. When omitted on create, the built-in look; when omitted on update, the current brand is kept. When present it replaces the whole brand; {} returns to the built-in look."
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/role_name"
+          },
+          "maxItems": 64,
+          "description": "Optional (default []). Additive. Every listed role becomes active: created if new, re-enabled if disabled (its assignments come back), unchanged if already active. Roles not listed are left as they are. Cap: 64 roles per realm, active and disabled together (`cap_exceeded`)."
+        },
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/label"
+              },
+              "redirect_uris": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/https_redirect_uri"
+                },
+                "maxItems": 16,
+                "uniqueItems": true,
+                "description": "0-16 entries. Replaces the client's previous value when the label already exists."
+              },
+              "post_logout_redirect_uris": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/https_redirect_uri"
+                },
+                "maxItems": 16,
+                "uniqueItems": true,
+                "description": "0-16 entries; same rules as redirect_uris. Replaces the previous value."
+              },
+              "allowed_roles": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/role_name"
+                },
+                "description": "Each must be an active role after this apply. Replaces the previous value."
+              },
+              "gate_routes": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/gate_route"
+                },
+                "maxItems": 256,
+                "description": "Each (host, route_id) is unique within the realm. A gate host belongs to one realm: a route whose host already has gate routes in another realm is refused with `conflict`, naming that realm. The route's `roles` must be a subset of this client's `allowed_roles`; otherwise the op is refused with `invalid_value` and `field` pointing at the role. Replaces the previous value. Cap: 256 gate routes per realm (refused with `cap_exceeded`)."
+              }
+            },
+            "required": [
+              "label",
+              "redirect_uris",
+              "post_logout_redirect_uris",
+              "allowed_roles",
+              "gate_routes"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 32,
+          "description": "Optional (default []). Matched to existing clients by `label`. A listed label that doesn't exist yet creates a new client with a new `client_id`. Clients not listed are left untouched. Cap: 32 clients per realm, not counting the gate client (`cap_exceeded`). A new client with at least one `redirect_uri` must be named in `mint_for`, otherwise `missing_field`."
+        },
+        "remove_clients": {
+          "type": "array",
+          "items": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/client_id"
+          },
+          "description": "Optional. A list of `client_id` values. Each client is removed: its secret is destroyed, its families are revoked, and its gate routes are removed. This is journaled. A `client_id` that doesn't exist is refused with `conflict`. A `client_id` whose client's label also appears in `spec.clients` is refused with `conflict`."
+        },
+        "retire_roles": {
+          "type": "array",
+          "items": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/role_name"
+          },
+          "description": "Optional. Each named active role becomes disabled: it is no longer issued in tokens and no longer assignable, but its assignments are kept and `disabled_at` is recorded. This is journaled. A role that also appears in `spec.roles` is refused. A role still named in any client's `allowed_roles` after this apply is refused, naming the client."
+        }
+      },
+      "required": [
+        "auth_host",
+        "display_name"
+      ],
+      "additionalProperties": false
+    },
+    "mint_for": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/label",
+      "description": "Optional. Naming a client that has no `redirect_uris` (a gate-only client) is refused with `conflict`. A label present in `spec.clients` or already existing. A new secret is minted for that client only. If the client already had a secret, this rotates it: the previous secret stays valid for 3,600 seconds. A client in `spec.clients` that is new and has at least one `redirect_uri` must be named in `mint_for`, otherwise the op is refused with `missing_field`."
+    }
+  },
+  "required": [
+    "realm",
+    "expected_revision",
+    "spec"
+  ],
+  "additionalProperties": false,
+  "description": "The serialised `args` larger than 262,144 bytes is refused with `cap_exceeded` (not expressed here)."
+}

@@ -410,6 +410,12 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |
 | `commands/logs.py` | `_show_boxmunge_logs` | `boxmunge.log` and its archives | `logs/` |
 | `commands/quarantine_gate.py` | `lift_after_deploy` | `<p>.conf`, the site a lift republishes (capped at the size of a site file) | `caddy/sites/` |
+| `identity/gate_probe.py` | `last_result` | the gate probe's record, refused when malformed (256 KiB; root's, not deploy-writable; read the same way all the same) | `config/` |
+| `identity/gate_probe.py` | `running_image` | the approved Caddy digest from the Caddy compose override (root's, not deploy-writable; read the same way all the same) | `caddy/` |
+| `identity/gate_probe_sandbox.py` | `_cdn_lines` | the Caddyfile's trusted-CDN lines, copied into the throwaway probe only (root's, not deploy-writable; read the same way all the same) | `caddy/` |
+| `identity/env_files.py` | `read` | a project's `identity.env` or `identity-staging.env`, read by root's identity helper to decide whether to mint again (4 KiB; a link, FIFO or malformed file is refused and the file minted and written again) | `projects/<p>/` |
+| `identity/membership.py` | `_image_sha256` | a release's brand images, hashed at deploy (64 KiB each; an empty one refused) | `projects/<p>/`, the staged slot |
+| `identity/release_source.py` | `read_image` | a release's brand images, read by root's identity helper for `asset.put` (64 KiB each; an empty one refused) | `projects/<p>/`, the staged slot |
 
 Of the action-API modules, `api/jobs.py` (its reads of `state/jobs/`, `api/job_writer.py`'s included), `api/job_retention.py` and `api/job_events.py` have rows above. Two need
 none: `api/actions/logs.py` reads nothing itself (the operational log goes through

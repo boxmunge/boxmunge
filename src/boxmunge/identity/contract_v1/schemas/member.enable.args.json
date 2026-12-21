@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/member.enable.args.json",
+  "title": "member.enable args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_slug"
+    },
+    "user_id": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/user_id"
+    }
+  },
+  "required": [
+    "realm",
+    "user_id"
+  ],
+  "additionalProperties": false
+}
