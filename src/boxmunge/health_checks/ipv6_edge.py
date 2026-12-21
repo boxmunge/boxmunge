@@ -82,6 +82,19 @@ def daemon_doc(path: Path = Path(DAEMON_JSON)) -> dict[str, Any]:
         raise _Unknown(f"{path} cannot be read: {e}") from e
 
 
+def has_default_route6() -> bool:
+    """Whether the kernel has an IPv6 default route."""
+    try:
+        result = subprocess.run(["ip", "-6", "-j", "route", "show", "default"],
+                                capture_output=True, text=True, check=False, timeout=10)
+    except FileNotFoundError as e:
+        raise _Unknown("`ip` (iproute2) is not installed") from e
+    if result.returncode != 0:
+        raise _Unknown(f"`ip -6 route show default` failed: {result.stderr.strip()[:300]}")
+    routes = json.loads(result.stdout or "[]")
+    return isinstance(routes, list) and len(routes) > 0
+
+
 def loopback_answers() -> bool:
     try:
         with socket.create_connection(("::1", 443), timeout=PROBE_TIMEOUT):
@@ -149,9 +162,17 @@ def check_ipv6_edge(paths: BoxPaths) -> HealthCheck:
     if not here:
         return HealthCheck(NAME, "ok", "this box has no public IPv6 address")
     try:
+        routed = has_default_route6()
         problems = edge_problems(caddy_networks(), daemon_doc())
     except _Unknown as e:
         return HealthCheck(NAME, "warn", f"the IPv6 path to Caddy could not be checked: {e}")
+    if not routed:
+        return HealthCheck(NAME, "warn", (
+            "This box has a public IPv6 address but no IPv6 default route, so it cannot "
+            "reach or answer the IPv6 internet. A route learned from router advertisements "
+            "lapses when the interface ignores them: `sysctl net.ipv6.conf.<interface>.accept_ra` "
+            "must be 2 on a box that forwards IPv6 (install.sh sets it; see OPERATIONS.md, "
+            "\"IPv6 and HTTP/3\")"))
     if not problems:
         return HealthCheck(NAME, "ok", "IPv6 visitors reach Caddy with their own address")
     gap = "; ".join(problems)

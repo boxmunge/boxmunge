@@ -25,6 +25,8 @@ def box(paths, monkeypatch):
     monkeypatch.setattr(m, "caddy_networks", lambda: state["networks"])
     monkeypatch.setattr(m, "daemon_doc", lambda: state["daemon"])
     monkeypatch.setattr(m, "loopback_answers", lambda: state["answers"])
+    state["routed"] = True
+    monkeypatch.setattr(m, "has_default_route6", lambda: state["routed"])
     monkeypatch.setattr("boxmunge.domain_index.collect", lambda p: [ProjectDomains(
         "shop", DEPLOYED, None, (Domain("shop.example.com", "shop", PRODUCTION),
                                  Domain("*.shop.example.com", "shop", PRODUCTION),
@@ -139,3 +141,27 @@ def test_public_ipv6_keeps_only_ipv6(paths, monkeypatch) -> None:
 def test_the_row_is_registered(paths) -> None:
     from boxmunge.commands.health_cmd import _checks
     assert "ipv6-edge" in [name for name, _ in _checks(paths)]
+
+
+def test_a_lost_ipv6_default_route_warns_whatever_the_dns(paths, box, monkeypatch) -> None:
+    box["routed"] = False
+    monkeypatch.setattr(m, "aaaa_here", _no_dns)
+    check = m.check_ipv6_edge(paths)
+    assert check.status == "warn"
+    assert check.detail.startswith("This box has a public IPv6 address but no IPv6 default route")
+    assert "accept_ra" in check.detail
+
+
+@pytest.mark.parametrize(("stdout", "routed"), [
+    ('[{"dst":"default","gateway":"fe80::1","dev":"eth0","protocol":"ra"}]', True),
+    ("[]", False),
+    ("", False),
+])
+def test_the_default_route_reader(monkeypatch, stdout, routed) -> None:
+    import subprocess
+
+    def run(cmd, **kw):
+        assert cmd == ["ip", "-6", "-j", "route", "show", "default"]
+        return subprocess.CompletedProcess(cmd, 0, stdout, "")
+    monkeypatch.setattr(m.subprocess, "run", run)
+    assert m.has_default_route6() is routed
