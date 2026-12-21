@@ -104,6 +104,9 @@ class ProjectScan:
     # What the QUARANTINED alert the fleet run sends adds about autofix
     # (autofix_urgent_scan.UrgentPlan.quarantine_note).
     autofix_note: str | None = None
+    # Plugins: scanned images only a build stage uses; their findings alert
+    # and never block (security_scan_inputs.ImageInventory.build_only).
+    build_only_images: tuple[str, ...] = ()
 
     @property
     def unidentified_services(self) -> tuple[str, ...]:

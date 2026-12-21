@@ -242,6 +242,9 @@ class ImageInventory:
     # Services `up` does not start (inactive profile, zero replicas) that
     # have no container.
     not_started: list[str] = field(default_factory=list)
+    # Scan targets' image refs that only a build stage uses: findings there
+    # alert and do not block (plugin_runtime_base).
+    build_only: set[str] = field(default_factory=set)
 
 
 def scanned_plugins(paths: BoxPaths) -> dict[str, Any]:
@@ -319,13 +322,26 @@ def plugin_inventory(paths: BoxPaths, plugin: str, *,
         raise ProjectScanError(f"Plugin {plugin!r}: {exc}") from exc
     if "ui" not in ledger.bases:
         inventory.unidentified["ui:bases"] = "no recorded build bases; rebuild the plugin"
+    from boxmunge.plugin_runtime_base import runtime_base
+    gating: set[str] = set()
+    try:
+        known, runtime_ref = runtime_base(paths, plugin, selected)
+    except (OSError, ValueError) as exc:
+        raise ProjectScanError(f"Plugin {plugin!r}: its runtime base record is unusable: {exc}") from exc
     for service, bases in ledger.bases.items():
         for ref, base in bases.items():
             label = f"{service}:base:{ref}"
             if base.approved is None:
                 inventory.unidentified[label] = "base has no approved digest"
             else:
-                refs.setdefault(f"{base.repository}@{base.approved.digest}", label)
+                base_ref = f"{base.repository}@{base.approved.digest}"
+                refs.setdefault(base_ref, label)
+                # No record for this image: its runtime base is unknown, so every base gates.
+                if known and ref != runtime_ref:
+                    inventory.build_only.add(base_ref)
+                else:
+                    gating.add(base_ref)
+    inventory.build_only.difference_update(gating)  # one image can sit under two refs
     for service, bases in ledger.untracked.items():
         for base in bases:
             inventory.unidentified[f"{service}:base:{base.from_ref}"] = base.why
