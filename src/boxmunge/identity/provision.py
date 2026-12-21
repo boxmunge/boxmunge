@@ -263,7 +263,7 @@ class Provisioner(MembershipChanges):
         if prior is not None and prior["has_secret"]:
             out.lines.append(f"The previous secret of {label} stays valid for one hour. {project}'s "
                              f"containers pick up the new one when this deploy starts them; if the deploy "
-                             f"stops before that, deploy {project} again within the hour.")
+                             f"stops before that, retry the deploy of {project} within the hour.")
 
     def _needs_mint(self, project, staging, mine, status, block, out: Outcome) -> bool:
         if not mine["redirect_uris"]:

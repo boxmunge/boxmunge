@@ -87,7 +87,7 @@ def load_release(paths, project: str, staging: bool) -> Release:
         raise ReleaseRefused(f"{exc}.", f"Deploy {project} again.", missing=True) from exc
     if manifest.get("project") != project:
         raise ReleaseRefused(f"The release's manifest names project {manifest.get('project')!r}, not {project}.",
-                             f"Fix project: in the manifest and run prod-deploy {project} again.")
+                             f"Fix project: in the manifest and deploy the release again.")
     return Release(project, staging, tree, manifest, release_id(paths, project, staging))
 
 
@@ -160,7 +160,7 @@ def check_auth_host(paths, project: str, auth_host: str, index=None) -> None:
             raise ReleaseRefused(
                 f"Project {entry.project}'s hosts can't be read ({entry.problem}), so identity.auth_host "
                 f"{auth_host} can't be checked against them.",
-                f"Repair {entry.project} (boxmunge health names how), then run prod-deploy {project} again.")
+                f"Repair {entry.project} (boxmunge health names how), then deploy the release again.")
         for domain in entry.domains:
             if domain.environment != PRODUCTION or domain.wildcard:
                 continue

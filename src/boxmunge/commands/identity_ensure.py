@@ -227,10 +227,13 @@ DEPLOY = {"ensure": ensure, "commit": commit, "revert": revert, "leave": leave}
 # ---- entry point --------------------------------------------------------------
 
 def _ask_tty(prompt: str) -> str:
-    if not sys.stdin.isatty():
-        raise HelperError(EXIT_REFUSED, "retire asks you to type the realm name, and there is no terminal.",
+    from boxmunge.commands.confirm import ask
+    typed = ask("identity retire", prompt.removesuffix(": "),
+                retry="run it in an interactive SSH session: sudo boxmunge-server identity retire <realm>")
+    if typed is None:
+        raise HelperError(EXIT_REFUSED, "retire asks you to type the realm name, and nothing was typed.",
                           "Run it in an interactive SSH session: sudo boxmunge-server identity retire <realm>")
-    return input(prompt)
+    return typed
 
 
 def run(paths, req: Request, *, idp_factory=None, ask=_ask_tty) -> int:
