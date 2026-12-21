@@ -57,16 +57,23 @@ TTL: dict[str, Any] = {"type": "integer", "minimum": TTL_MIN, "maximum": TTL_MAX
 COUNT = INTEGER
 TIME = STRING
 
+# IdentityHelperError.kind -> the action refusal code.
+_REFUSAL_CODES = {"refused": ErrorCode.INVALID_PARAMS, "missing": ErrorCode.NOT_FOUND,
+                  "transport": ErrorCode.FAILED}
 SECRET_KEYS = frozenset({"client_secret", "secret", "token", "invite_token"})
 
 
 def helper_call(paths: Any, verb: str, args: dict[str, Any]) -> dict[str, Any]:
     """The helper's answer for *verb* (the deploy-side identity client)."""
-    from boxmunge import identity_client
+    try:
+        from boxmunge import identity_client
+    except ImportError as e:
+        raise ActionError(ErrorCode.FAILED,
+                          "identity support is not installed in this release") from e
     try:
         return identity_client.call(paths, verb, args)
     except identity_client.IdentityHelperError as e:
-        raise ActionError(ErrorCode.FAILED, str(e)) from e
+        raise ActionError(_REFUSAL_CODES[e.kind], str(e)) from e
 
 
 def _call(ctx: ActionContext, verb: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -75,14 +82,24 @@ def _call(ctx: ActionContext, verb: str, args: dict[str, Any]) -> dict[str, Any]
     return helper_call(ctx.paths, verb, args)
 
 
+def _secret_keys(value: Any) -> set[str]:
+    """Every secret-named key at any depth of dicts and lists."""
+    if isinstance(value, dict):
+        found = SECRET_KEYS & set(value)
+        return found.union(*(_secret_keys(v) for v in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_secret_keys(v) for v in value))
+    return set()
+
+
 def _pick(data: dict[str, Any], schema: dict[str, Any], what: str) -> dict[str, Any]:
     """The fields *schema* names, from the helper's answer. A missing field is
     left for the result check to refuse; an extra one is dropped, except a
     secret, which fails the call."""
-    leaked = SECRET_KEYS & set(data)
+    leaked = sorted(_secret_keys(data))
     if leaked:
         raise ActionError(ErrorCode.FAILED,
-                          f"The identity helper returned {sorted(leaked)[0]} for {what}, which "
+                          f"The identity helper returned {leaked[0]} for {what}, which "
                           f"this action never carries. Nothing was shown. This is a boxmunge "
                           f"bug; please report it.")
     return {key: data[key] for key in schema["properties"] if key in data}
@@ -193,7 +210,8 @@ ACTIONS = (
             "returned once.",
             {"realm": REALM, "roles": arr({"type": "string", "pattern": ROLE_PATTERN}),
              "realm_admin": BOOLEAN, "ttl_seconds": TTL,
-             "name_hint": {"type": "string", "minLength": 1, "maxLength": 64}},
+             "name_hint": {"type": "string", "minLength": 1, "maxLength": 64, "secret": True,
+                           "description": "Pre-fills the invitee's name; personal data, never audited."}},
             INVITED, _invite, optional=("roles", "realm_admin", "ttl_seconds", "name_hint"),
            ),
     _action("identity.members",

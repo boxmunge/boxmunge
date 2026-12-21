@@ -34,19 +34,48 @@ class Helper:
 class IdentityHelperError(Exception):
     """Stands in for identity_client.IdentityHelperError (P4)."""
 
+    def __init__(self, message, kind="refused"):
+        super().__init__(message)
+        self.kind = kind
 
-def test_a_helper_refusal_becomes_a_failure_with_its_text(box, monkeypatch) -> None:
+
+@pytest.mark.parametrize("kind, code", [
+    ("refused", ErrorCode.INVALID_PARAMS), ("missing", ErrorCode.NOT_FOUND),
+    ("transport", ErrorCode.FAILED)])
+def test_a_helper_refusal_maps_by_kind_and_keeps_its_text(box, monkeypatch, kind, code) -> None:
     import sys
     import types
 
     def refuse(paths, verb, args):
-        raise IdentityHelperError("Realm shop is retired. Fix: remove identity: and deploy.")
+        raise IdentityHelperError("Realm shop is retired. Fix: remove identity: and deploy.", kind)
     stub = types.SimpleNamespace(call=refuse, IdentityHelperError=IdentityHelperError)
     monkeypatch.setitem(sys.modules, "boxmunge.identity_client", stub)
     monkeypatch.setattr("boxmunge.identity_client", stub, raising=False)
     with pytest.raises(ActionError) as e:
         run(box, "realms", {})
-    assert e.value.code is ErrorCode.FAILED and "Fix: remove identity:" in e.value.message
+    assert e.value.code is code and "Fix: remove identity:" in e.value.message
+
+
+def test_a_missing_identity_client_is_a_clear_failure(box, monkeypatch) -> None:
+    import sys
+    monkeypatch.setitem(sys.modules, "boxmunge.identity_client", None)
+    with pytest.raises(ActionError) as e:
+        run(box, "realms", {})
+    assert e.value.code is ErrorCode.FAILED and "not installed" in e.value.message
+
+
+def test_a_nested_secret_fails_the_call(box, helper) -> None:
+    helper.answers["realms"] = {"realms": [{"realm": "shop", "x": [{"client_secret": "s3cret"}]}]}
+    with pytest.raises(ActionError) as e:
+        run(box, "realms", {})
+    assert "s3cret" not in e.value.message and "client_secret" in e.value.message
+
+
+def test_the_invitee_name_is_not_audited(box, helper) -> None:
+    helper.answers["invite"] = {"invite_id": "inv_x", "url": URL, "expires_at": "2026-12-25T00:00:00Z"}
+    run(box, "invite", {"realm": "shop", "name_hint": "Ada Lovelace"})
+    assert "Ada" not in json.dumps(read_audit(box))
+    assert helper.calls[0][1]["name_hint"] == "Ada Lovelace"
 
 
 @pytest.fixture
