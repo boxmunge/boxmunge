@@ -70,7 +70,7 @@ REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 BASE = "python:3.13-slim"
 # The release under test: this tree, numbered as the release it becomes.
-NEW = "0.13.0"
+NEW = "0.14.0"
 # deploy's sudo rule as this release's shim writes it (sudoers_rule).
 SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 SIGNER = "/opt/boxmunge/bin/boxmunge-backup-sign"
@@ -282,9 +282,9 @@ def test_old_shim_hop_leaves_a_working_shim(
         assert facts["SHIM_IS"] == old_shim, log
         assert facts["LIVE"] == "/opt/boxmunge/env-a" and facts["PROBATION"] == "no", log
         assert facts["VERSION_RECORD"] == f"{installed}+abc1234", log
-        # Upgrades still run: one below 0.13 gets as far as the (absent) download.
+        # Upgrades still run: the next release up gets as far as the (absent) download.
         assert "Failed to download bundle" in facts["run_out"], log
-        # So does one of 0.13 or later: the box is remapped, so the timer has
+        # So does a far later one: the box is remapped, so the timer has
         # no daemon migration to defer (an unremapped box's deferral is
         # tests/shim/test_userns_bridge.sh's).
         assert "Failed to download bundle" in facts["run-next_out"], log
