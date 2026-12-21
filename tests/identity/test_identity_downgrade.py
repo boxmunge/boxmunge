@@ -88,3 +88,35 @@ def test_an_unreadable_manifest_fails_noisily(tmp_path: Path) -> None:
 def test_the_probation_check_and_the_downgrade_refusal_share_one_floor() -> None:
     from boxmunge import identity_client
     assert identity_client.ROLLBACK_SAFETY_FLOOR == tuple(int(n) for n in ROLLBACK_SAFETY_FLOOR.split("."))
+
+
+ODD_SHAPES = {
+    "routeless service": "schema_version: 3\nservices:\n  web:\n    routes:\n      - path: /\n  db:\n    port: 5432\n",
+    "services null": "schema_version: 3\nservices:\n",
+    "services list": "schema_version: 3\nservices:\n  - web\n",
+    "non-dict service": "schema_version: 3\nservices:\n  web: nginx\n",
+    "routes null": "schema_version: 3\nservices:\n  web:\n    routes:\n",
+    "routes not a list": "schema_version: 3\nservices:\n  web:\n    routes: /\n",
+    "non-dict route": "schema_version: 3\nservices:\n  web:\n    routes:\n      - /\n",
+    "manifest not a mapping": "- just\n- a list\n",
+}
+
+
+@pytest.mark.parametrize("shape", ODD_SHAPES)
+def test_odd_manifest_shapes_are_not_identity_and_do_not_raise(tmp_path: Path, shape: str) -> None:
+    paths = _box(tmp_path, odd=ODD_SHAPES[shape])
+    assert identity_downgrade_refusal(paths, "0.13.2") == ""
+
+
+def test_a_routeless_service_beside_a_gated_route_is_still_found(tmp_path: Path) -> None:
+    body = ("schema_version: 5\nservices:\n  db:\n    port: 5432\n  web:\n    routes:\n"
+            "      - path: /a\n        gate: true\n")
+    assert projects_using_identity(_box(tmp_path, shop=body)) == ["shop"]
+
+
+def test_the_deploy_path_and_the_downgrade_share_one_reading() -> None:
+    from boxmunge import identity_client
+    from boxmunge.commands import identity_deploy
+    from boxmunge.identity import uses
+    assert identity_client.uses_identity is uses.uses_identity
+    assert identity_deploy.gated_routes is uses.gated_routes

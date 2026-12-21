@@ -30,6 +30,30 @@ PATH="$FAILVISUDO:$PATH" run_shim force-target 0.13.2
 expect 1 "failed visudo" "a box without identity reaches the normal downgrade checks"
 drop_root
 
+# Manifest shapes that carry no identity must not trip the guard.
+odd=0
+for body in $'schema_version: 3\nservices:\n  db:\n    port: 5432' $'services:' $'services:\n  - web' \
+            $'services:\n  web: nginx' $'services:\n  web:\n    routes:'; do
+    odd=$((odd + 1))
+    new_root a
+    installed 0.14.0
+    project odd "$body"
+    PATH="$FAILVISUDO:$PATH" run_shim force-target 0.13.2
+    expect 1 "failed visudo" "odd manifest shape $odd is not identity"
+    drop_root
+done
+
+# force-target reaches the guard, and a downgrade asks nothing of the user and
+# records no off-site acknowledgement.
+new_root a
+installed 0.14.0
+mock_server a 'echo "$*" >> "$BOXMUNGE_ROOT/server-calls"; exit 0'
+project shop $'schema_version: 5\nidentity:\n  realm: shop'
+run_shim force-target 0.13.3
+expect 1 "remove \`identity:\`" "force-target 0.13.3 reaches the identity guard"
+[[ ! -e "$BOXMUNGE_ROOT/server-calls" ]] && pass "a downgrade runs no userns acknowledgement" || fail "server called: $(cat "$BOXMUNGE_ROOT/server-calls")"
+drop_root
+
 # 0.13.4 is not below the floor: the identity refusal does not apply.
 new_root a
 installed 0.14.0

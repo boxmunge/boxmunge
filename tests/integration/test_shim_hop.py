@@ -20,7 +20,7 @@ bundle's shim must be one self-contained file; the new shim, once installed,
 must wait for the old shim's upgrade and honour the probation it starts. A
 hop whose apply fails after the swap is rolled back by the old shim, which
 must take away the units this release added and put back the ones it
-retired. The floor is 0.12.10. This historical 0.12.8 shim also migrates
+retired. The floor is 0.13.2. This historical 0.12.8 shim also migrates
 Docker user namespaces before the slot switch to 0.13, which the hop's box,
 already remapped (as
 the 0.12.8 shim's `userns-migrate` leaves one), passes through: the shim
@@ -35,13 +35,13 @@ every release from v0.9.2 to v0.10.0 shipped, so also that of a box on
 v0.9.16); v0.9.1 (the shim of every release from v0.7.0 to v0.9.1, whose
 import test reads `boxmunge.__version__`); and v0.6.3 (the same import test,
 and it never runs install.sh); and v0.12.8, extracted from the published
-release bundle (its SHA256SUMS checked). At the 0.12.10 floor, the hop uses
-that historical v0.12.8 shim as a stand-in; it does not test 0.12.10 recovery or its project-lock wait.
+release bundle (its SHA256SUMS checked). At the 0.13.2 floor, the hop uses
+that historical v0.12.8 shim as a stand-in; it does not test 0.13.2 recovery or its project-lock wait.
 The below-floor 0.12.8 case instead uses `git show v0.12.8` to extract the
 complete source shim and its .d libraries, and runs its real target verb.
 
 The bridge release here is a stand-in that ships this tree's built shim as
-0.12.10 rather than the published bridge bundle. Its own pre-flight is not run, so a box
+0.13.2 rather than the published bridge bundle. Its own pre-flight is not run, so a box
 below the bridge's own floor is not refused by it here. The floor cases
 mark 0.13 breaking and omit prerequisites so readiness's floor rule is
 exercised independently of the bootstrap floor script.

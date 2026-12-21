@@ -20,6 +20,7 @@ from typing import Any
 import yaml
 
 from boxmunge.fs_nofollow import read_bytes_following
+from boxmunge.identity.uses import uses_identity
 from boxmunge.paths import BoxPaths
 from boxmunge.release_version import semver_precedence
 from boxmunge.upgrade_floor import ROLLBACK_SAFETY_FLOOR
@@ -32,14 +33,7 @@ def _uses_identity(manifest: Any) -> bool:
     if not isinstance(manifest, dict):
         return False
     schema = manifest.get("schema_version")
-    if "identity" in manifest or (isinstance(schema, int) and schema >= IDENTITY_SCHEMA):
-        return True
-    services = manifest.get("services")
-    for svc in services.values() if isinstance(services, dict) else ():
-        routes = svc.get("routes") if isinstance(svc, dict) else None
-        if any(isinstance(r, dict) and "gate" in r for r in routes if isinstance(routes, list)):
-            return True
-    return False
+    return (isinstance(schema, int) and schema >= IDENTITY_SCHEMA) or uses_identity(manifest)
 
 
 def _manifest_files(paths: BoxPaths, project: str) -> list[Path]:

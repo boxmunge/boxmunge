@@ -27,6 +27,8 @@ userns_prepare_upgrade_ack() {
     local mode="$1"
     shift
     remap_required "$1" || return 0
+    # A downgrade migrates nothing: no prompt, no acknowledgement recorded.
+    ! semver_lt "${1%%+*}" "$(installed_version)" || return 0
     userns_prepare_ack "$1" "${2:-}" "$mode"
 }
 
