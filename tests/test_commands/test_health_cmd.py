@@ -332,7 +332,7 @@ class TestSshPortLookup:
         ok_check = HealthCheck("stub", "ok", "")
         captured_ssh_port: dict[str, int] = {}
 
-        def capture_ufw(ssh_port: int = 922) -> HealthCheck:
+        def capture_ufw(ssh_port: int = 922, http3: bool = True) -> HealthCheck:
             captured_ssh_port["value"] = ssh_port
             return ok_check
 
