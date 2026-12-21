@@ -318,8 +318,10 @@ host whose interface has `accept_ra = 1`. On a box that learns its IPv6 default 
 IPv6. So before making the network, install checks the interface that holds the IPv6 default
 route. If the route came from router advertisements (`proto ra`) and `accept_ra` is 1, install
 sets it to 2 (accept them while forwarding), now and in `/etc/sysctl.d/90-boxmunge-ipv6-ra.conf`,
-and says so. A static route, or `accept_ra` 0 or 2, is left alone. `health` (`ipv6-edge`) warns
-when a box with a public IPv6 address has no IPv6 default route.
+and says so. A static route, or `accept_ra` 0 or 2, is left alone. On a box where systemd-networkd
+(or NetworkManager) handles router advertisements, the kernel's `accept_ra` stays 0 and the
+service keeps the route; there is nothing to set. `health` (`ipv6-edge`) warns when a box with a
+public IPv6 address has no IPv6 default route, and names both cases.
 
 **The upgrade to 0.13.6** makes the network and recreates Caddy once, which refuses connections
 on 80 and 443 for a few seconds. No other container restarts. If Caddy does not start on the new

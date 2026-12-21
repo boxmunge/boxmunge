@@ -170,9 +170,11 @@ def check_ipv6_edge(paths: BoxPaths) -> HealthCheck:
         return HealthCheck(NAME, "warn", (
             "This box has a public IPv6 address but no IPv6 default route, so it cannot "
             "reach or answer the IPv6 internet. A route learned from router advertisements "
-            "lapses when the interface ignores them: `sysctl net.ipv6.conf.<interface>.accept_ra` "
-            "must be 2 on a box that forwards IPv6 (install.sh sets it; see OPERATIONS.md, "
-            "\"IPv6 and HTTP/3\")"))
+            "lapses when they are ignored. Where the kernel handles them (`sysctl "
+            "net.ipv6.conf.<interface>.accept_ra` reads 1 or 2), it must be 2 on a box that "
+            "forwards IPv6; install.sh sets that. Where systemd-networkd or NetworkManager handles "
+            "them, accept_ra stays 0 and is not the cause: look at that service's IPv6 settings for "
+            "the interface (see OPERATIONS.md, \"IPv6 and HTTP/3\")"))
     if not problems:
         return HealthCheck(NAME, "ok", "IPv6 visitors reach Caddy with their own address")
     gap = "; ".join(problems)

@@ -150,6 +150,7 @@ def test_a_lost_ipv6_default_route_warns_whatever_the_dns(paths, box, monkeypatc
     assert check.status == "warn"
     assert check.detail.startswith("This box has a public IPv6 address but no IPv6 default route")
     assert "accept_ra" in check.detail
+    assert "systemd-networkd" in check.detail and "stays 0" in check.detail
 
 
 @pytest.mark.parametrize(("stdout", "routed"), [
