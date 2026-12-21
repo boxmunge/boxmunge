@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Custom views: the top bar Views menu and the view page. Token-only; app.css supplies .btn .menu .empty. */
+.vw-menu{gap:4px;white-space:nowrap}
+.vw-menu[aria-expanded="true"]{color:var(--bm-text);background:color-mix(in srgb,var(--bm-text) 7%,transparent)}
+.vw-list{min-width:220px;max-height:min(70vh,520px);overflow:auto}
+.vw-list button .grow{flex:1;min-width:0}
+.vw-list button[aria-current="page"]{background:color-mix(in srgb,var(--bm-accent) 16%,transparent)}
+.vw-list button[aria-expanded="true"] .ic{transform:rotate(180deg)}
+.vw-projects{display:flex;flex-direction:column;padding-left:var(--bm-s3)}
+.vw-projects[hidden]{display:none}
+.vw-sep{height:var(--bm-bw);margin:4px 2px;background:var(--bm-surface-border)}
+.vw-h{padding:4px 8px 2px;font-size:var(--bm-size-1);color:var(--bm-text-3);text-transform:var(--bm-label-case);letter-spacing:var(--bm-label-track)}
+.vw-hint{margin:0;padding:4px 8px;font-size:var(--bm-size-2);color:var(--bm-text-3);max-width:240px}
+.vw-head{display:flex;align-items:center;gap:var(--bm-s3);flex-wrap:wrap;margin-bottom:var(--bm-s4)}
+.vw-head:empty{display:none}
+.vw-t{display:flex;align-items:baseline;gap:var(--bm-s3);flex-wrap:wrap;flex:1;min-width:0}
+.vw-title{font-size:var(--bm-size-6);font-weight:var(--bm-w-strong);overflow-wrap:anywhere}
+.vw-meta{font-size:var(--bm-size-2)}
+.vw-acts{display:flex;align-items:center;gap:var(--bm-s2)}
+.vw-acts a.btn{text-decoration:none}
+.vw-narrow{font-size:var(--bm-size-2)}
+#vw-note .empty{padding:var(--bm-s3) 0}
+.vw-grid{min-width:0}

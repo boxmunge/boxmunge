@@ -67,21 +67,22 @@ window.BM = window.BM || {};
   function on(name, fn) { if (!handlers.has(name)) handlers.set(name, new Set()); handlers.get(name).add(fn); return () => handlers.get(name).delete(fn); }
   function emit(name, detail) { for (const fn of handlers.get(name) || []) { try { fn(detail); } catch (e) { console.error(e); } } }
 
-  /* ---------- router: #/  #/p/<project>  plus an optional overlay: /settings, /job/<id>, /logs ---------- */
-  const PROJECT = /^[a-z0-9][a-z0-9-]{0,62}$/;
+  /* ---------- router: #/  #/p/<project>  #/v/<view>  plus an optional overlay: /settings, /job/<id>, /logs ---------- */
+  const PROJECT = /^[a-z0-9][a-z0-9-]{0,62}$/, VIEW = /^[a-z][a-z0-9_-]{0,62}$/;
   function parse(hash = location.hash) {
     const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
-    const r = {project: null, overlay: null, arg: null};
+    const r = {project: null, view: null, overlay: null, arg: null};
     if (parts[0] === "p" && PROJECT.test(parts[1] || "")) { r.project = parts[1]; parts.splice(0, 2); }
+    else if (parts[0] === "v" && VIEW.test(parts[1] || "")) { r.view = parts[1]; parts.splice(0, 2); }
     if (["settings", "job", "jobs", "logs", "screens", "customise"].includes(parts[0])) { r.overlay = parts[0]; r.arg = parts[1] || null; }
     return r;
   }
-  function href(project, overlay, arg) {
-    return "#/" + [project ? "p/" + encodeURIComponent(project) : "", overlay || "", arg ? encodeURIComponent(arg) : ""].filter(Boolean).join("/");
+  function href(project, overlay, arg, view) {
+    return "#/" + [project ? "p/" + encodeURIComponent(project) : view ? "v/" + encodeURIComponent(view) : "", overlay || "", arg ? encodeURIComponent(arg) : ""].filter(Boolean).join("/");
   }
   let route = parse();
-  function go(project, overlay, arg) { const h = href(project, overlay, arg); if (location.hash !== h) location.hash = h; else emit("route", route); }
-  function closeOverlay() { go(route.project); }
+  function go(project, overlay, arg, view) { const h = href(project, overlay, arg, view); if (location.hash !== h) location.hash = h; else emit("route", route); }
+  function closeOverlay() { go(route.project, null, null, route.view); }
   window.addEventListener("hashchange", () => { const prev = route; route = parse(); emit("route", {...route, prev}); });
 
   /* ---------- tooltip: one element, macOS-style delay that goes instant once one is showing ---------- */
@@ -139,6 +140,9 @@ window.BM = window.BM || {};
     catch { toast("Copy is blocked here. Select the text instead.", "warn", "warn"); }
   }
 
+  /** Renderer files for layouts (owner views and the editor): shared by the view page and Customise. Order matters. */
+  const PANEL_TYPES = ["stat", "chart", "sparkline", "donut", "heading", "health-strip", "status-grid", "table", "timeline", "feed", "action", "app-panels"];
+  const panelFiles = ["/style.css", "/layout.js", ...PANEL_TYPES.map(name => `/panels/${name}.js`)];
   const loaded = new Map();
   /** Load extra scripts once, in order (used for rare modes such as layout editing). */
   function loadScripts(paths) {
@@ -155,6 +159,7 @@ window.BM = window.BM || {};
 
   Object.assign(BM, {
     ui: {$, $$, esc, ic, tip, patch, when, toast, copy, initTips, refreshTip, loadScripts},
+    panelFiles,
     fmt: {abs, ago, bytes, rate, pct, num, duration, humanise, time},
     on, emit,
     router: {parse, href, go, closeOverlay, get route() { return route; }},

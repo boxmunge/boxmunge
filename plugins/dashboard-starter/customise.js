@@ -124,5 +124,5 @@
     if (root) root.hidden = true;
     if (editor?.dirty) toast("Unsaved layout changes kept. Open Customise to finish.", "edit", "warn");
   }
-  BM.customise = {enter, exit, get open() { return open; }};
+  BM.customise = {enter, exit, MIN_WIDTH, get open() { return open; }};
 })();

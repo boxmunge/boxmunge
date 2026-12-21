@@ -360,7 +360,7 @@ def test_owner_page_loads_its_own_token_only_styles():
     html = (ASSETS / 'index.html').read_text()
     # The owner page loads app.css and the screen sheets; style.css and starter.css serve walls and the editor.
     assert '/style.css' not in html and '/starter.css' not in html
-    for name in ('app.css', 'home.css', 'share.css', 'project.css', 'settings.css', 'sheets.css', 'screens.css'):
+    for name in ('app.css', 'home.css', 'share.css', 'project.css', 'settings.css', 'sheets.css', 'screens.css', 'views.css'):
         assert dev_server.ASSETS['/' + name] == (name, 'text/css; charset=utf-8')
         assert '/' + name in html
         css = (ASSETS / name).read_text()
@@ -368,7 +368,7 @@ def test_owner_page_loads_its_own_token_only_styles():
         assert not re.search(r'#[0-9a-fA-F]{3,8}\b', re.sub(r'#000[0-9a-fA-F]?\b', '', css)), name
         assert not re.search(r'\brgba?\(|\bhsla?\(|@import', css), name
     for name in ('core.js', 'store.js', 'strings.js', 'charts.js', 'actions.js', 'sheets.js', 'shell.js', 'share-model.js', 'share.js', 'schedule.js', 'home.js',
-                 'appdata.js', 'project.js', 'alerts.js', 'settings.js', 'customise.js', 'main.js'):
+                 'appdata.js', 'project.js', 'alerts.js', 'settings.js', 'views.js', 'customise.js', 'main.js'):
         assert dev_server.ASSETS['/' + name] == (name, 'text/javascript; charset=utf-8')
         assert '/' + name in html
     assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css), 'the gate takes theme tokens only'
