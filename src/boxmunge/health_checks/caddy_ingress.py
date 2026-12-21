@@ -28,5 +28,5 @@ def check_caddy_ingress(paths) -> HealthCheck:
     if missing:
         return HealthCheck(NAME, "error",
                            f"Caddy is not attached to {', '.join(missing)}, so the dashboard answers 502. "
-                           "Run plugin heal over SSH to attach it.")
+                           "Reattaching needs root: as the supervisor run `sudo boxmunge-server plugin heal`.")
     return HealthCheck(NAME, "ok", "Caddy is attached to the dashboard's networks")

@@ -412,7 +412,7 @@ write_probation(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_PREV_SLOT']
         # verdict): the release is live and on probation. Exit 1 would read as
         # a failed upgrade and prompt a rollback that fixes none of these.
         log "WARN: Upgrade to $version is applied and on probation, but these install steps did not complete:"
-        printf '%s' "$SYSTEM_INCOMPLETE" >&2
+        printf '%s\n' "$SYSTEM_INCOMPLETE" >&2
         log "Fix each as it says; the next upgrade runs install.sh again. Check with: boxmunge doctor"
         # Under auto-update nobody reads the log: raise it as an alert too.
         send_notification "boxmunge upgrade applied, install incomplete" \

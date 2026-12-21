@@ -27,6 +27,8 @@ def test_error_names_the_missing_network(paths, monkeypatch):
     check = row.check_caddy_ingress(paths)
     assert check.status == "error"
     assert "boxmunge-plugin-d-ingress" in check.detail and "boxmunge-gate-ingress" not in check.detail
+    assert "needs root" in check.detail and "sudo boxmunge-server plugin heal" in check.detail
+    assert "over SSH" not in check.detail
 
 
 def test_error_when_caddy_cannot_be_inspected(paths, monkeypatch):
@@ -50,3 +52,10 @@ def test_the_restore_command_reports_state_and_yaml_errors_as_one_line(monkeypat
             cmd_caddy_ingress_restore([])
         assert e.value.code == 1
         assert capsys.readouterr().err.startswith("ERROR: the UI's networks were not put back")
+
+
+def test_the_shims_incomplete_step_list_ends_in_a_newline():
+    """The next log line must not be glued onto the last step."""
+    from pathlib import Path
+    shim = (Path(__file__).parent.parent / "scripts" / "boxmunge-upgrade").read_text()
+    assert """printf '%s\\n' "$SYSTEM_INCOMPLETE" >&2""" in shim
