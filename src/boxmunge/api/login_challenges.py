@@ -12,7 +12,7 @@ from boxmunge.api.admission import canonical, parse
 from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.sessions import nonce_binding
-from boxmunge.api.webauthn import VerificationError, decode, encode
+from boxmunge.api.webauthn import ChallengeExpired, VerificationError, decode, encode
 from boxmunge.state import StateError
 
 LIFETIME = 120
@@ -70,11 +70,15 @@ class Logins:
                     or type(value["version"]) is not int or value["version"] != 1
                     or value["rp"] != self.rp_id
                     or value["host"] is not None and (not isinstance(value["host"], str) or len(value["host"]) > 253)
-                    or type(value["expires"]) is not int or not self.clock() < value["expires"] <= self.clock() + LIFETIME
+                    or type(value["expires"]) is not int or value["expires"] > self.clock() + LIFETIME
                     or not isinstance(value["random"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["random"])):
                 raise ValueError("invalid payload, host or expiry")
             nonce_binding(value["nonce_hash"])
+            if value["expires"] <= self.clock():
+                raise ChallengeExpired("Login challenge expired; start again.")
             return value
+        except ChallengeExpired:
+            raise
         except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
             raise VerificationError("Login challenge is invalid, expired or for another purpose; start again.") from exc
 

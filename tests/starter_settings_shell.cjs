@@ -49,6 +49,15 @@ assert.deepEqual(plain(S.offsiteParams({...base, lifecycle_external: true})), {b
 assert.equal(S.offsiteParams({...base, backend: 's3', endpoint: ''}).region, 'r');
 assert.throws(() => S.offsiteParams({...base, backend: 's3', region: ' '}), /Region/);
 assert.throws(() => S.offsiteParams({...base, key: ''}), /Secret key/);
+// the S3 provider is sent as chosen (shown in the passkey text); B2 never sends one
+assert.equal(S.offsiteParams({...base, backend: 's3', provider: 'Wasabi'}).provider, 'Wasabi');
+assert.equal('provider' in S.offsiteParams({...base, provider: 'Wasabi'}), false);
+const selected = html => [...html.matchAll(/<option value="([^"]+)"( selected)?/g)].filter(m => m[2]).map(m => m[1]);
+assert.deepEqual(selected(S.providerOptions('')), ['AWS']);
+assert.deepEqual(selected(S.providerOptions('Cloudflare')), ['Cloudflare']);
+assert.match(S.providerOptions(''), /value="Wasabi"/);
+assert.match(S.providerOptions(''), /value="Other"/);
+assert.deepEqual(selected(S.providerOptions('Minio')), ['Minio']);   // a CLI-set provider is kept, not rewritten
 
 // access in words: the level this dashboard has, and only the consent levels it still lacks
 const actions = [{name: 'project.get'}, {name: 'project.deploy'}, {name: 'app.action'}, {name: 'app.catalog'}];

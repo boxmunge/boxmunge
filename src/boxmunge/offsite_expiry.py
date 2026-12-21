@@ -6,7 +6,7 @@ boxmunge computes the exact list; it never runs a blanket
 `rclone delete --min-age`, which could remove a signature on its own or a
 project's newest snapshot.
 
-- Listing: `rclone lsjson` with the copy's own include, so nothing else at
+- Listing: `rclone lsjson` with the copy's own filters, so nothing else at
   the remote is considered, let alone deleted. A listing that fails, cannot
   be parsed, or lacks a snapshot the box still holds (the copy has just put
   it there) is not trusted: nothing is deleted, and it is reported.
@@ -56,11 +56,22 @@ from boxmunge.retention_config import parse_age, setting_problems
 from boxmunge.system_container import RCLONE_CONFIG, SystemContainerError, SystemTools
 
 
-def includes(where: str) -> list[str]:
-    """rclone's include flags for what goes off-site under `where`: each
-    snapshot and its signature (backup.sidecar_path)."""
-    return [arg for suffix in (SNAPSHOT_SUFFIX, SNAPSHOT_SUFFIX + SIDECAR_SUFFIX)
-            for arg in ("--include", f"{where}*{suffix}")]
+def filters(where: str) -> list[str]:
+    """rclone's filter flags for what goes off-site under `where`: each
+    snapshot and its signature (backup.sidecar_path), nothing else.
+
+    Every rule is a `--filter`, in order, first match wins. Dot-directories
+    are excluded first: no project name starts with a dot, and the platform's
+    own (paths.PLUGIN_PROJECT_STAGE, root 0711) cannot be listed by the
+    system container's remapped root. rclone drops a directory a rule
+    excludes from its parent's listing and never opens it; the include
+    below alone admits `/<any>/`, dot-directories too, and opening one
+    fails the copy. `--include` cannot carry this: rclone adds every
+    `--include` before any `--filter`, whatever their order on the line.
+    """
+    snapshots = [arg for suffix in (SNAPSHOT_SUFFIX, SNAPSHOT_SUFFIX + SIDECAR_SUFFIX)
+                 for arg in ("--filter", f"+ {where}*{suffix}")]
+    return ["--filter", "- /.*/", *snapshots, "--filter", "- **"]
 
 
 def remote_join(remote: str, *parts: str) -> str:
@@ -217,7 +228,7 @@ def present_projects(projects_dir: Path) -> set[str]:
 def list_remote(tools: SystemTools, remote: str) -> Listing:
     try:
         listed = tools.run(["rclone", "lsjson", "-R", "--files-only", remote,
-                            *includes(ALL_PROJECTS), "--config", RCLONE_CONFIG])
+                            *filters(ALL_PROJECTS), "--config", RCLONE_CONFIG])
     except SystemContainerError as e:
         raise ExpiryError(f"the remote could not be listed: {e}") from e
     return parse_listing(listed.stdout)
@@ -249,7 +260,7 @@ def delete(tools: SystemTools, paths: BoxPaths, remote: str, todo: Plan) -> None
 def _delete_pass(tools: SystemTools, paths: BoxPaths, remote: str, what: str,
                  targets: list[str]) -> None:
     # The list goes where the system container can read it: projects/, under
-    # a name the copy's include never matches.
+    # a name the copy's filters never match.
     fd, listed = mkstemp_beneath(paths.projects, prefix=".offsite-expiry-", suffix=".txt")
     try:
         with os.fdopen(fd, "w") as out:

@@ -2,6 +2,7 @@
 """metrics.get and the `metrics` messages of /v1/events?metrics=1."""
 import json
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -17,8 +18,11 @@ from boxmunge.api.plugin_grants import PluginGrants
 from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp
+from boxmunge.domain_index import PRODUCTION, STAGING
 from boxmunge.host_metrics import live
 from boxmunge.host_metrics.sampler import Sampler
+from boxmunge.traffic_shield import watcher as traffic_watcher
+from boxmunge.traffic_shield.fixture import FixtureSources as FixtureTraffic
 from tests.api.fakes import StubHost
 from tests.api.test_sse import messages, open_stream
 from tests.api.unix_http import serving
@@ -26,7 +30,7 @@ from tests.api.unix_http import serving
 
 def reading(projects):
     return {"cpu": (100, 1000, 2), "memory": (8000, 6000), "network": (0, 0), "disk_io": (0, 0),
-            "disk_space": (40, 100), "projects": projects}
+            "disk_space": (40, 100), "projects": {PRODUCTION: projects, STAGING: {}}}
 
 
 def filled_sampler(projects=("blog", "shop")) -> Sampler:
@@ -119,9 +123,17 @@ def fast_metrics(monkeypatch):
             samplers[paths.root] = Sampler(live.FixtureSources(paths).read, interval=0.03, window=3.0)
         return samplers[paths.root]
     monkeypatch.setattr(live, "fixture_sampler", fast)
+    watchers = {}
+    def watcher(paths):   # dev apid keeps a usage recorder, so the traffic watcher too
+        if paths.root not in watchers:
+            watchers[paths.root] = traffic_watcher.Watcher(FixtureTraffic(paths))
+        return watchers[paths.root]
+    monkeypatch.setattr(traffic_watcher, "fixture_watcher", watcher)
     yield samplers
     for sampler in samplers.values():
         sampler.stop()
+    for w in watchers.values():
+        w.stop()
 
 
 def test_the_fleet_stream_sends_metrics_only_when_asked(fixture_paths, sock_path, fast_metrics):
@@ -145,6 +157,20 @@ def test_the_fleet_stream_sends_metrics_only_when_asked(fixture_paths, sock_path
         assert response.status == 422
         connection.close()
     assert len(fast_metrics) == 1   # both streams and every poll shared one sampler
+
+
+def test_apid_keeps_the_sampler_running_without_a_viewer(fixture_paths, fast_metrics):
+    from boxmunge.api import apid
+    app = build_dev_app(fixture_paths.root, "dashboard")
+    apid._keep_metrics(app)
+    (sampler,) = fast_metrics.values()
+    deadline = time.monotonic() + 3
+    while len(sampler._samples) < 3 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    status, result = request(app, {})
+    assert status == 200, result
+    assert len(result['data']['samples']) >= 3   # the first read already has history
+    assert sampler.threads_started == 1
 
 
 def test_many_streams_share_one_sampling_thread(fixture_paths, sock_path, fast_metrics):
@@ -217,15 +243,16 @@ def test_the_largest_answer_fits_the_host_api_response_cap(paths):
     from boxmunge.host_metrics import BACKWARDS, CPU_COUNT, NO_PREVIOUS, STARTED, UNREADABLE
 
     class Huge:
-        """450 samples of 2000 projects, every row at its largest."""
+        """450 samples of 2000 projects, every row at its largest, staging copies running."""
 
         def snapshot(self, *, after, limit):
             names = sorted(f"p{i:04d}-" + "x" * 57 for i in range(2000))
             reason = "; ".join((UNREADABLE, NO_PREVIOUS, BACKWARDS, STARTED, CPU_COUNT))
-            rows = [{"project": name, "containers": 999, "cpu_pct": 100.0, "mem_bytes": 2**53 - 1,
-                     "net_rx_bytes_per_s": 2**53 - 1, "net_tx_bytes_per_s": 2**53 - 1,
-                     "disk_read_bytes_per_s": 2**53 - 1, "disk_write_bytes_per_s": 2**53 - 1,
-                     "unavailable": reason} for name in names]
+            part = {"containers": 999, "cpu_pct": 100.0, "mem_bytes": 2**53 - 1,
+                    "net_rx_bytes_per_s": 2**53 - 1, "net_tx_bytes_per_s": 2**53 - 1,
+                    "disk_read_bytes_per_s": 2**53 - 1, "disk_write_bytes_per_s": 2**53 - 1,
+                    "unavailable": reason}
+            rows = [{"project": name, **part, "staging": part} for name in names]
             box = dict.fromkeys(("mem_used_bytes", "mem_total_bytes", "net_rx_bytes_per_s", "net_tx_bytes_per_s",
                                  "disk_read_bytes_per_s", "disk_write_bytes_per_s", "disk_used_bytes",
                                  "disk_total_bytes"), 2**53 - 1)
@@ -238,7 +265,7 @@ def test_the_largest_answer_fits_the_host_api_response_cap(paths):
 
     invoker = Invoker(build_registry(), paths, StubHost(metrics=Huge()), AuditLog(paths.audit_log, create=True))
     data = invoker.invoke('metrics.get', {'limit': 450}, Principal.operator('ssh')).data
-    assert len(data['samples']) == MAX_PROJECT_ROWS // 2000
+    assert len(data['samples']) == MAX_PROJECT_ROWS // 4000
     envelope = json.dumps({"ok": True, "data": {"status": 200, "response": {"ok": True, "data": data}}})
     # About 4.3 MB at the worst row size: well inside the 8 MiB cap.
     assert len(envelope.encode()) < MAX_RESPONSE * 0.6
@@ -255,3 +282,19 @@ def test_the_default_limit_is_five_minutes(installed):
     installed()._invoker._host.metrics_sampler = Recording()
     assert request(installed(), {})[0] == 200
     assert seen == [150]
+
+
+def test_the_fixture_box_runs_staging_beside_production_and_alone(fixture_paths):
+    from boxmunge.host_metrics.samples import build_sample
+    from boxmunge.traffic_shield.fixture import FixtureSources as Traffic
+    clock = [0.0]
+    sources = live.FixtureSources(fixture_paths, clock=lambda: clock[0])
+    first = {**sources.read(), "t": 0.0}
+    clock[0] = 2.0
+    rows = {r["project"]: r for r in build_sample(first, {**sources.read(), "t": 2.0}, 1, "x")["projects"]}
+    # wiki: production and staging both up; blog: paused, so only its staging runs.
+    assert rows["wiki"]["containers"] == 1 and rows["wiki"]["staging"]["containers"] == 1
+    assert rows["blog"]["containers"] == 0 and rows["blog"]["staging"]["mem_bytes"] > 0
+    assert rows["shop"]["staging"] is None
+    mapped = Traffic(fixture_paths).projects()
+    assert mapped[("blog", STAGING)] == ["staging.blog.example.test"] and ("shop", STAGING) not in mapped

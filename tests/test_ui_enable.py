@@ -470,7 +470,14 @@ def test_probation_refuses_before_any_ui_setup_or_write_lock(box, published, con
     before = tree_state(box.root)
     with pytest.raises(StateError, match="stopped at upgrade readiness") as refused:
         ui_cmd.run(["enable", HOST], box)
-    assert "upgrade status" in str(refused.value)
+    # A remedy deploy can run (the deploy shell has no `upgrade status`):
+    # wait until probation ends, or end it now with a backup or deploy.
+    text = str(refused.value)
+    assert "upgrade status" not in text and "Finish by hand" not in text
+    from boxmunge.upgrade_state import read_probation
+    assert f"probation until {read_probation(box)['expires_at']}" in text
+    assert "backup or deploy over SSH" in text and "`backup PROJECT`" in text
+    assert text.endswith(f"Then run `ui enable {HOST}` again.")
     assert tree_state(box.root) == before
     assert not box.upgrade_lock.exists() and published[0].calls == []
 

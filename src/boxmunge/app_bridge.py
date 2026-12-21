@@ -32,7 +32,11 @@ def definition(paths, project, *, absent_is_empty=False):
     """The project's admin contract. A manifest without an admin block declares
     nothing: with absent_is_empty that is an empty contract, otherwise an error."""
     from boxmunge.api.actions._common import existing_project
+    from boxmunge.app_offline import refusal, undeployed
     existing_project(paths, project)
+    state = undeployed(paths, project)
+    if state is not None:   # a known state, not a broken declaration
+        raise refusal(project, "catalog", state)
     try:
         manifest = load_manifest(paths.project_manifest(project))
         if manifest.get("project") != project:
@@ -84,7 +88,9 @@ def relay_errors(function):
         try:
             return function(self, params, *args, **kwargs)
         except AppError as exc:
-            raise AppError(exc.code, project, name, exc.message) from exc
+            error = AppError(exc.code, project, name, exc.message)
+            error.details = exc.details
+            raise error from exc
         except (OSError, StateError, RemapError) as exc:
             raise AppError(ErrorCode.APP_UNREACHABLE, project, name,
                            f"The private app listener is unavailable: {clause(exc)}. Inspect logs {project} over SSH.") from exc
@@ -170,9 +176,18 @@ class AppRelay:
             if len(path) > 8192:
                 raise ActionError(ErrorCode.INVALID_PARAMS, "Encoded data parameters exceed the 8192-byte signed target limit. Send fewer parameters.")
             item = {**item, "path": path}
-        binding = self.keys.binding(params["project"])
-        target = {**item, **binding, "project_id": binding["project"], "method": "GET", "body": ""}
-        return self._request(params, principal.id, target, item.get("response_schema"))
+        try:
+            binding = self.keys.binding(params["project"])
+            target = {**item, **binding, "project_id": binding["project"], "method": "GET", "body": ""}
+            return self._request(params, principal.id, target, item.get("response_schema"))
+        except (AppError, OSError, StateError) as exc:
+            # No listener because production is meant to be down: say so, not a fault.
+            from boxmunge.app_offline import refusal, stopped
+            unreachable = not isinstance(exc, AppError) or exc.code is ErrorCode.APP_UNREACHABLE
+            state = stopped(self.paths, params["project"]) if unreachable else None
+            if state is None:
+                raise
+            raise refusal(params["project"], params["name"], state) from exc
 
     @relay_errors
     def action(self, params, principal, plan, job_id, *, session=None):

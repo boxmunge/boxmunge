@@ -49,6 +49,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from boxmunge import start_alerts
 from boxmunge.dns_preflight import not_needed
+from boxmunge.deploy_meta import automatic
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.printable_text import printable
@@ -72,6 +73,7 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 COMPONENT = "rebuild-bases"
+CONTAINER_UPDATE_UNIT = "boxmunge-container-update"   # the timer that runs a rebuild
 ROLLBACK = "rollback_to_previous"
 # Container-update statuses after which the bases are judged: the update
 # ran to its end and the project runs its approved release.
@@ -139,7 +141,7 @@ def _attempt(paths: BoxPaths, project: str, built_on: Mapping[str, str],
     failed)."""
     from boxmunge.commands.deploy import deploy_eligible, redeploy_installed
     tee = _Tee(sys.stderr)
-    with rebuilding_on(built_on), not_needed(_NO_DNS), redirect_stderr(tee):
+    with automatic(CONTAINER_UPDATE_UNIT), rebuilding_on(built_on), not_needed(_NO_DNS), redirect_stderr(tee):
         if not deploy_eligible(project, paths):
             rc = 1
         elif sha is None:

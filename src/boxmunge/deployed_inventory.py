@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from boxmunge import docker_containers
-from boxmunge.compose_images import is_platform_image
+from boxmunge.compose_images import is_local_image_id, is_platform_image
 from boxmunge.compose_resolve import ComposeResolveError, resolve_deployed_config
 from boxmunge.docker_containers import ProjectContainer
 from boxmunge.docker_run import DockerError
@@ -90,12 +90,13 @@ def startup_image_ref(project: str, svc: DeployedService) -> str:
 def pulled_services(inventory: DeployedInventory) -> dict[str, DeployedService]:
     """The services `up` starts from a registry image, the ones a pull
     refreshes. Build services are excluded, and so is a service running this
-    project's own build by its platform name (boxmunge.invalid/...): no
-    registry serves it, and pulling it fails."""
+    project's own build by its platform name (boxmunge.invalid/...) or a
+    bare local image ID (a source-built plugin's): no registry serves
+    either, and pulling it fails."""
     return {
         name: svc for name, svc in inventory.services.items()
         if svc.expected and svc.image and not svc.buildable
-        and not is_platform_image(svc.image)
+        and not is_platform_image(svc.image) and not is_local_image_id(svc.image)
     }
 
 

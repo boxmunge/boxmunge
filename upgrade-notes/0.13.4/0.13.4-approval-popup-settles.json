@@ -1,0 +1,12 @@
+{
+  "id": "0.13.4-approval-popup-settles",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Dashboard approvals opened in a popup now settle",
+  "change": "In the boxmunge dashboard, an approval opened in a popup could be cancelled by the page within a second, because the browser reported the approval window as closed. A passkey used there then approved nothing. The dashboard now waits for the platform's answer and the stop button reads Cancel approval. If you cancel, close the approval window; an unused approval expires within two minutes. This arrives with the dashboard update. A dashboard you built yourself is not changed.",
+  "verify": "Start an action that needs approval, use the passkey in the popup, and the action runs.",
+  "files": [],
+  "superseded_by": null,
+  "refs": ["#546"]
+}

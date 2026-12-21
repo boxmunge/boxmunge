@@ -523,14 +523,14 @@ def record_release(paths: BoxPaths, project: str, rd: ReleaseDigests, how: How,
     keeps its entry and its seen history."""
     def change(ledger: Ledger) -> Ledger:
         services = {
-            service: _approved(ledger.services.get(service), rd.refs[service], repository,
-                               digest, "compose" if (service, None) in rd.written else how,
-                               now, rd.image_ids[service])
+            service: approved_entry(ledger.services.get(service), rd.refs[service], repository,
+                                    digest, "compose" if (service, None) in rd.written else how,
+                                    now, rd.image_ids[service])
             for service, (repository, digest) in rd.images.items()}
         bases = {
-            service: {ref: _approved(ledger.bases.get(service, {}).get(ref), ref, repository,
-                                     digest, "compose" if (service, ref) in rd.written
-                                     else how, now, None)
+            service: {ref: approved_entry(ledger.bases.get(service, {}).get(ref), ref, repository,
+                                          digest, "compose" if (service, ref) in rd.written
+                                          else how, now, None)
                       for ref, (repository, digest) in refs.items()}
             for service, refs in rd.bases.items()}
         for service, ref in sorted(rd.local):
@@ -541,8 +541,10 @@ def record_release(paths: BoxPaths, project: str, rd: ReleaseDigests, how: How,
     update_ledger(paths, project, change)
 
 
-def _approved(entry: Entry | None, ref: str, repository: str, digest: str, how: How,
-              now: datetime, image_id: str | None) -> Entry:
+def approved_entry(entry: Entry | None, ref: str, repository: str, digest: str, how: How,
+                   now: datetime, image_id: str | None) -> Entry:
+    """`entry` (a fresh one when its ref or repository changed) approving
+    `digest` by `how`; an approval of the same digest keeps its time."""
     if entry is None or entry.ref != ref or entry.repository != repository:
         entry = Entry(ref, repository, None, None, (), None, None)
     if entry.approved is not None and entry.approved.digest == digest:

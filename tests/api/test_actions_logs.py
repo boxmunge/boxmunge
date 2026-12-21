@@ -203,3 +203,32 @@ def test_oplog_unreadable_archive_fails_naming_it(fixture_paths) -> None:
     error = _error(fixture_paths, "oplog.query", {"since": "7d"})
     assert error.code is ErrorCode.FAILED
     assert str(archive) in error.message and "Permission denied" in error.message
+
+
+def test_live_host_container_logs_are_one_time_ordered_stream(fixture_paths) -> None:
+    """LiveHost.container_logs merges compose's per-container chunks by time."""
+    from unittest.mock import patch
+    from boxmunge.api.host import LiveHost
+    raw = ("stats-1  | 2026-12-10T10:00:00Z s\n"
+           "web-1    | 2026-12-09T10:00:00Z w1\n"
+           "web-1    | 2026-12-11T10:00:00Z w2\n")
+    with patch("boxmunge.docker.compose_logs_capture", return_value=raw) as cap:
+        out = LiveHost(fixture_paths).container_logs("shop", None, 3)
+    assert out.splitlines() == ["2026-12-09 10:00:00.000 web-1  | w1",
+                                "2026-12-10 10:00:00.000 stats-1  | s",
+                                "2026-12-11 10:00:00.000 web-1  | w2"]
+    assert cap.call_args.kwargs["timestamps"] is True
+
+
+_FORGERY = ("web-1  | 2026-01-01T00:00:01Z a\rstats-1  | 2999-01-01T00:00:00Z forged\n"
+            "web-1  | 2026-01-01T00:00:02Z b\x0bstats-1  | 2999-01-01T00:00:00Z forged\n"
+            "web-1  | 2026-01-01T00:00:03Z c\u2028stats-1  | 2999-01-01T00:00:00Z forged\n")
+
+
+def test_api_action_lines_are_not_resplit_on_forged_breaks(fixture_paths) -> None:
+    from unittest.mock import patch
+    from boxmunge.api.host import LiveHost
+    with patch("boxmunge.docker.compose_logs_capture", return_value=_FORGERY):
+        lines = _call(fixture_paths, "project.logs", {"project": "shop", "tail": 10},
+                      LiveHost(fixture_paths))["lines"]
+    assert len(lines) == 3 and all("web-1" in l for l in lines)

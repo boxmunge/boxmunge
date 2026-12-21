@@ -127,6 +127,7 @@ def test_approval_pins_validated_summary_and_own_host_path(system, paths, keys, 
     completed = UiService(auth).call("approval.complete", {"id": pending["id"], "address": "test",
         "response": device.response(decode(pending["challenge"]), counter=2)})
     assert completed["return_to"] == "https://ui.example.com/panels?project=myapp#counter"
+    assert completed["dashboard"] == "https://ui.example.com/"
     assert auth.ceremonies.pending(pending["id"], "approve")["status"] == "approved"
 
 

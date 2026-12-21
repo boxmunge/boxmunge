@@ -104,7 +104,7 @@ const JOB = '01BX5ZZKBKACTAV9WEVGEMMVRZ';
     assert.equal(h.opened.length, 1, 'the popup opens synchronously inside run()');
     await h.flush();
     const req = h.sent('/api/approval')[0].body;
-    assert.deepEqual(JSON.parse(JSON.stringify(req)), {action: 'project.pause', params: {project: 'shop'}, return_to: '/#/p/shop'});
+    assert.deepEqual(JSON.parse(JSON.stringify(req)), {action: 'project.pause', params: {project: 'shop'}}, 'no return_to: the gate closes its passkey window');
     assert.equal(h.popup.replaced, 'https://auth.example.com/approve/' + ID(0));
     assert.ok(h.A.pending, 'waiting for the passkey');
     h.BM.emit('approval', {approval_id: ID(0), status: 'pending', expires: 1});
@@ -257,6 +257,8 @@ const JOB = '01BX5ZZKBKACTAV9WEVGEMMVRZ';
     const f = h.A.failure('Backup command exited 1: pg_dump: connection refused', 'project.backup', 'failed');
     assert.ok(f.what && f.next); assert.match(f.raw, /pg_dump/); assert.doesNotMatch(f.what, /pg_dump/);
     assert.equal(h.A.failure('boom', 'project.deploy', 'stale_approval').next, 'The project changed after you approved. Start it again.');
+    for (const action of ['settings.set_offsite', 'settings.clear_alerts'])
+      assert.equal(h.A.failure('boom', action, 'stale_approval').next, 'Your box settings changed after you approved; check them and try again.');
     const words = h.BM.words.failure; h.BM.words.failure = undefined;
     assert.deepEqual({...h.A.failure('It broke. Run `sudo x`.', 'project.deploy')}, {what: 'It broke.', next: 'Check the project, then try again.', raw: 'It broke. Run `sudo x`.'});
     h.BM.words.failure = words;

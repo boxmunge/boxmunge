@@ -47,8 +47,11 @@ not prove the separate app socket mapping required before enabling the app relay
 Forward-auth has its own listener on port 8001; static pages and body requests use port 8000.
 Owner and screen checks each have four reserved apid slots; ceremonies have eight,
 within the shared socket's sixteen-slot limit. Concurrent checks of the same cookie on the
-same host share one apid call, so a page's asset burst costs one slot; nothing is cached past
-that call, so a revoked session or screen fails on the next request. A forward-auth that still
+same host share one apid call, so a page's asset burst costs one slot. Owner checks are never
+cached, so a revoked session fails on the next request. A successful screen check is reused for
+two seconds (`SCREEN_CHECK_TTL`), because a screen loads many static files at once; ending or
+revoking a screen therefore takes effect within two seconds, and a reused check is dropped once the
+screen's expiry has passed. Failed checks are never reused. A forward-auth that still
 finds no slot gets a plain-text 503 saying the box is busy and to reload. Only top-level
 page navigation redirects to login and sets the five-minute nonce cookie; an older browser
 without Fetch Metadata headers also qualifies when it accepts text/html. Requests with
@@ -61,6 +64,9 @@ catch-up. The operator can inspect or revoke browser sessions over SSH with `ui 
 Plain-text refusals use `text/plain; charset=utf-8`; JSON errors retain their JSON
 content type and status-screen pages use HTML. Reopening a used pairing link with
 a still-valid screen cookie navigates to `/wall/` without changing that cookie.
+Screen routes (`/__boxmunge/wall*`, `/wall/`, `/api/wall/`) are decided by the screen
+cookie alone and ignore an owner session in the same browser; all other routes use
+the owner session, so one browser can hold both without either borrowing the other.
 Without a valid screen cookie, the page asks the owner for a new pairing link.
 
 

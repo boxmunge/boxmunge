@@ -54,9 +54,22 @@ window.BM = Object.assign(window.BM || {}, (() => {
       const [label, tone] = map[status] || STATES[status] || [human(status || "unknown"), "stale"];
       return {label, tone};
     },
+    /** A status row's word with its tooltip. The owner dashboard's store knows when a status changed;
+        a status screen goes by deploy time only. "Unknown" just after a deploy reads "Checking…" (strings.js). */
+    project(row) {
+      if (window.BM?.store?.projectState) { const word = window.BM.store.projectState(row); return {label: word.label, tone: word.tone, tip: word.tip, checking: word.key === "checking"}; }
+      const age = Date.now() - Date.parse(row?.deployed_at ?? "");     // NaN when missing; a browser up to 60 s behind still counts
+      if ((row?.status || "unknown") === "unknown" && age >= -60e3 && age < 6 * 60e3)
+        return {label: "Checking…", tone: "info", tip: "It was deployed moments ago. The next health check runs within a few minutes.", checking: true};
+      return {...panelWords.state(row?.status || "unknown"), tip: "", checking: false};
+    },
     check: name => window.BM?.words?.check ? window.BM.words.check(name) : CHECKS[name] || human(name),
     read: name => READ_NAMES[name] || human(name),
-    say: text => window.BM?.words?.say ? window.BM.words.say(text) : String(text ?? ""),
+    /** Server text in plain words. Text that is all command, path or code becomes `fallback` (empty by default):
+        a passing check's detail must never turn into failure words. Callers showing a fault pass their own. */
+    say: (text, fallback = "") => window.BM?.words?.say ? window.BM.words.say(text, fallback) : String(text ?? "") || fallback,
+    /** A box check's detail as whole owner sentences (strings.js); without them, the text as given. */
+    checkDetail: (name, detail) => window.BM?.words?.checkDetail ? window.BM.words.checkDetail(name, detail) : String(detail ?? ""),
     job(job) {
       if (window.BM?.words?.jobTitle) return window.BM.words.jobTitle(job);
       const verb = String(job.action || "job").split(".").pop();
@@ -65,7 +78,7 @@ window.BM = Object.assign(window.BM || {}, (() => {
     reason(error) {
       if (!error) return "";
       const text = typeof error === "string" ? error : error.message || (error.code ? human(error.code) : "It failed.");
-      return panelWords.say(text);
+      return panelWords.say(text, "It failed.");
     },
     /** One short phrase for any value: nested values become counts or a few key: value pairs. */
     summary(value, nested = false) {

@@ -250,7 +250,12 @@ def enable(paths, host, *, all_projects=False):
         enable_as_deploy(paths, host, all_projects=all_projects)
         return
     def stable_platform():
-        _step("upgrade readiness", "upgrade status", lambda: require_stable_platform(paths))
+        # Nothing to finish by hand: the refusal names how the wait ends.
+        try:
+            require_stable_platform(paths)
+        except (ValueError, OSError, StateError) as exc:
+            raise Stopped(f"UI enable stopped at upgrade readiness: {_clause(exc)}. No change was made. "
+                          f"Then run `ui enable {host}` again.") from exc
     # Everything before the pin check is read-only: even lock/audit files must
     # stay absent when this release has no published starter. The platform
     # check (remapping committed, no probation) comes first, so an unremapped

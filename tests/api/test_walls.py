@@ -498,7 +498,9 @@ def test_host_change_after_approval_consumption_cannot_rebind_creation(screens, 
     assert store(paths).listing() == []
 
 
-def test_record_expiry_reaches_gate_and_changes_after_extension(screens, paths):
+def test_record_expiry_reaches_gate_and_changes_after_extension(screens, paths, monkeypatch):
+    import gate.app
+    monkeypatch.setattr(gate.app, 'SCREEN_CHECK_TTL', 0)  # follow apid's answer on every request
     from boxmunge.api.ui_api import UiService
     from gate.app import Gate
     from gate.security import wall_cookie

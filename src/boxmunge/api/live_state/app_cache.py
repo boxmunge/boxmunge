@@ -114,16 +114,17 @@ class _Refresher:
 
 def _error_fields(error: ActionError) -> tuple:
     """What a later read needs to raise the same error: never the instance."""
+    base = (error.code, error.message, copy.deepcopy(error.details))
     if isinstance(error, AppError):
-        return (error.code, error.message, error.project, error.endpoint)
-    return (error.code, error.message)
+        return (*base, error.project, error.endpoint)
+    return base
 
 
 def _fresh_error(fields: tuple) -> ActionError:
-    if len(fields) == 4:
-        code, message, project, endpoint = fields
-        return AppError(code, project, endpoint, message)
-    return ActionError(*fields)
+    code, message, details, *app = fields
+    error = AppError(code, *app, message) if app else ActionError(code, message)
+    error.details = copy.deepcopy(details)
+    return error
 
 
 def _size(value: Any) -> int:
@@ -203,7 +204,7 @@ class AppCache:
             return self._render(fresh, None)
         except BaseException as exc:
             flight.error = exc  # waiters see the same error; later reads, for ERROR_BACKOFF
-            if isinstance(exc, ActionError):   # the code and message only; each later read raises its own
+            if isinstance(exc, ActionError):   # its fields only; each later read raises its own
                 with self.lock:
                     self.failures[key] = (self.clock(), _error_fields(exc))
                     if len(self.failures) > self.max_entries:

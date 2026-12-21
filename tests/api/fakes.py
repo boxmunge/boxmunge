@@ -18,9 +18,12 @@ class StubHost:
     def __init__(self, *, health: dict[str, Any] | None = None,
                  checks: dict[str, dict[str, Any]] | None = None,
                  logs: dict[str, Any] | None = None,
-                 caddy_log: str | Exception = "", metrics: Any = None, watcher: Any = None) -> None:
+                 caddy_log: str | Exception = "", metrics: Any = None, watcher: Any = None,
+                 usage: Any = None) -> None:
         self.metrics_sampler = metrics  # a host_metrics Sampler, or None
         self.watcher = watcher  # a traffic_shield Watcher, or None
+        self.usage_history = usage  # a host_metrics UsageHistory, or None
+        self.usage_kept = self.usage_flushes = 0
         self.health = health or {"healthy": True, "exit_code": 0, "checks": []}
         self.checks = checks or {}
         self.logs = logs or {}
@@ -50,11 +53,24 @@ class StubHost:
     def metrics(self, *, after: int | None, limit: int | None) -> dict[str, Any]:
         return self.metrics_sampler.snapshot(after=after, limit=limit)
 
+    def keep_metrics(self) -> None:
+        if self.metrics_sampler is not None:
+            self.metrics_sampler.keep_running()
+
     def traffic(self) -> dict[str, Any]:
         return self.watcher.traffic()
 
     def shield(self, *, detail: bool = False) -> dict[str, Any]:
         return self.watcher.shield(detail=detail)
+
+    def usage(self, window: str) -> dict[str, Any]:
+        return self.usage_history.report(window)
+
+    def keep_usage(self) -> None:
+        self.usage_kept += 1
+
+    def flush_usage(self) -> None:
+        self.usage_flushes += 1
 
 
 def make_invoker(paths: BoxPaths, *, registry: Registry | None = None,

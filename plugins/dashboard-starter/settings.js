@@ -75,6 +75,15 @@
     for (const k of Object.keys(p)) if (typeof p[k] === "string") { p[k] = p[k].trim(); if (!p[k]) throw new Error(`Fill in ${LABELS[k] || k}.`); }
     return p;
   }
+  // S3 providers by their rclone names (offsite_remote.check_provider; the box defaults to AWS).
+  // B2 users pick the B2 backend. A box set to another name (from the CLI) keeps it.
+  const S3_PROVIDERS = [["AWS", "Amazon S3"], ["Cloudflare", "Cloudflare R2"], ["Wasabi", "Wasabi"], ["Other", "Other S3-compatible"]];
+  /** The Provider select's options, `current` (or AWS) selected. */
+  function providerOptions(current) {
+    const chosen = current || "AWS";
+    const list = S3_PROVIDERS.some(([id]) => id === chosen) ? S3_PROVIDERS : [...S3_PROVIDERS, [chosen, chosen]];
+    return list.map(([id, label]) => `<option value="${esc(id)}"${id === chosen ? " selected" : ""}>${esc(label)}</option>`).join("");
+  }
   const LABELS = {bucket: "Bucket", path: "Path", key_id: "Key ID", key: "Secret key", max_age: "Keep for", region: "Region",
     provider: "Provider", endpoint: "Endpoint", user_key: "User key", app_token: "App token"};
 
@@ -203,11 +212,12 @@
   const secret = (name, label) => field(name, label, "", 'type="password" autocomplete="new-password" required');
   function offsiteForm() {
     const o = boxSettings?.offsite || {}, backend = form.backend || (o.backend === "s3" ? "s3" : "b2"), external = form.external ?? !!o.lifecycle_external;
+    const provider = form.provider || (o.backend === "s3" ? o.provider : "") || "AWS";
     return `<form class="sform" data-form="offsite">
       <div class="line">${seg("backend", [["b2", "B2", "", "Backblaze B2"], ["s3", "S3", "", "Amazon S3 or an S3-compatible store"]], backend)}</div>
       <div class="grid2">${field("bucket", "Bucket", o.bucket || "", "required")}${field("path", "Path", o.path || o.default_path || "", "required")}
       ${field("key_id", "Key ID", "", "required")}${secret("key", "Secret key")}
-      ${backend === "s3" ? field("region", "Region", o.region || "", "required") + field("endpoint", "Endpoint", o.endpoint || "", "placeholder=\"Optional\"") : ""}
+      ${backend === "s3" ? `<label class="field"><span>Provider</span><select class="input" name="provider" required>${providerOptions(provider)}</select></label>` + field("region", "Region", o.region || "", "required") + field("endpoint", "Endpoint", o.endpoint || "", "placeholder=\"Optional\"") : ""}
       ${external ? "" : field("max_age", "Keep for", o.max_age || "35d", "required pattern=\"[0-9]+[dw]\"")}</div>
       <label class="line chk"><input type="checkbox" class="toggle" name="lifecycle_external"${external ? " checked" : ""}><span${tip("The bucket's own lifecycle rule deletes old snapshots, not boxmunge.")}>Bucket handles retention</span></label>
       <div class="line end"><button class="btn sm ghost" type="button" data-cancel>Cancel</button>${pkBtn("Save", "type=\"submit\"", "", "primary")}</div></form>`;
@@ -281,6 +291,7 @@
   }
   /** which: settings|screens; arg "access" with a project opens at that project's Access row, its Allow lines showing. */
   let pendingFocus = null;
+  const SECTION_ARGS = new Set(["alerts", "backups"]);
   function openModal(which = "settings", arg = null, project = null) {
     const focusRow = arg === "access" && project;
     if (focusRow) open.add(project);
@@ -289,6 +300,8 @@
       modal.querySelector("[data-close]").focus({preventScroll: true, focusVisible: false});
     } else if (focusRow) paint("access");
     if (which === "screens") modal.querySelector("#s-screens").scrollIntoView({block: "start"});
+    // #/settings/alerts and #/settings/backups (the home "to set up" list) open at that row.
+    if (which === "settings" && SECTION_ARGS.has(arg)) modal.querySelector(`#s-${arg}`).scrollIntoView({block: "start"});
     if (focusRow) { pendingFocus = project; focusGrant(); }
   }
   /** Scroll to and flash the project's Access row; waits for the catalog when it has not arrived yet. */
@@ -393,6 +406,7 @@
     if (t.dataset.pref === "glass") { store("glass", t.checked ? "on" : "off"); applyMode(); }
     else if (t.dataset.pref === "system") { store("system", t.checked ? "on" : "off"); paint("access"); BM.emit("prefs", prefs()); }
     else if (t.name === "lifecycle_external") { form.external = t.checked; captureAndRepaint(); }
+    else if (t.name === "provider") form.provider = t.value;   // kept across repaints, as backend is
   }
   async function onSubmit(e) {
     const f = e.target.closest("form[data-form]"); if (!f) return;
@@ -428,5 +442,5 @@
   }
 
   BM.settings = {init, open: openModal, close, applyAppearance, prefs,
-    logic: {resolveMode, themeList, offsiteLine, access, pluginName, grantLine, claimLine, offsiteParams}};
+    logic: {resolveMode, themeList, offsiteLine, access, pluginName, grantLine, claimLine, offsiteParams, providerOptions}};
 })();

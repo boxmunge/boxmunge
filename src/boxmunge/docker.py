@@ -232,11 +232,15 @@ def compose_logs_capture(
     project_name: str,
     project_directory: Path | None = None,
     env_file: Path | None = None,
+    timestamps: bool = False,
 ) -> str:
-    """Capture docker compose logs as a string."""
+    """Capture docker compose logs as a string. ``timestamps`` prefixes each
+    message with Docker's RFC3339Nano receive time (see log_merge)."""
     cmd = compose_command(project_name, compose_files,
                           project_directory=project_directory, env_file=env_file)
     cmd.extend(["logs", f"--tail={tail}", "--no-color"])
+    if timestamps:
+        cmd.append("--timestamps")
     if service:
         cmd.extend(["--", service])
     result = _run(cmd, cwd=project_dir, capture=True)

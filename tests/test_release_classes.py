@@ -84,6 +84,14 @@ class TestFeatureRetired:
         with pytest.raises(lint.ReleaseLintError, match="retired"):
             lint.load_pending(files["pending"])
 
+    def test_published_0134_feature_entry_is_history(self, tmp_path):
+        """0.13.4 shipped as "feature"; a later release must still lint."""
+        files = write_tree(tmp_path, "0.13.6", [
+            ("0.13.6", "breakfix"), ("0.13.5", "breakfix"), ("0.13.4", "feature")])
+        plan = lint.plan_release("v0.13.6", files["releases"], files["pyproject"],
+                                 files["pending"])
+        assert plan.release_class == "breakfix"
+
     def test_historical_feature_entries_still_parse(self, tmp_path):
         files = write_tree(tmp_path, "0.13.1", [
             ("0.13.1", "breakfix"), ("0.13.0", "feature", True), ("0.10.0", "feature")])
