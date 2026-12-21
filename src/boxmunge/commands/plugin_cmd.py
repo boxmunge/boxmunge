@@ -80,7 +80,7 @@ def run(args, paths):
     from boxmunge.plugin_runner_lock import runner_lock
     admission = nullcontext()
     if sub == 'remove':
-        parsed_remove = parse_args('plugin', args[1:], min_positional=1, max_positional=1, flags={'--purge'})
+        parsed_remove = parse_args('plugin', args[1:], min_positional=1, max_positional=1, flags={'--purge', '--yes'})
         from boxmunge.paths import validate_project_name
         validate_project_name(parsed_remove.positional[0])
         admission = runner_lock(paths, timeout=120, plugin=parsed_remove.positional[0])
@@ -124,7 +124,7 @@ def run(args, paths):
                                      data_limit_bytes=int(parsed.get("--data-limit-mib")) * 1024**2 if parsed.get("--data-limit-mib") is not None else None)
             print(f"Plugin {record['name']} installed at https://{record['host']}. Sign in with your passkey.")
         elif sub == "remove":
-            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1, flags={"--purge"})
+            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1, flags={"--purge", "--yes"})
             manager = PluginManager(paths, _existing_backend(paths))
             purged = manager.remove(parsed.positional[0], purge=parsed.has("--purge"))
             print("Plugin removed. Its access entries, route, socket and running container are gone. Project files and backups remain for inspection.")
