@@ -25,7 +25,7 @@ FIREWALL_SECTION = {
     "crowdsec": {"packets_5m": 5, "bytes_5m": 300, "interval_s": 300, "per_min": 1.0,
                  "packets_24h": 400, "bytes_24h": 24000, "covered_s": 86400},
     "detail": {"as_of": "2026-12-18T12:00:00Z", "unavailable": [{"source": "bans", "reason": "CrowdSec not installed"}],
-               "ports": {"logged": 3, "top": [{"proto": "TCP", "port": 23, "count": 3}]}, "bans": None}}
+               "ports": {"logged": 3, "unparsed": 0, "top": [{"proto": "TCP", "port": 23, "count": 3}]}, "bans": None}}
 
 
 def test_live_sources_find_the_socket_once_and_again_only_a_minute_after_a_failure(paths, monkeypatch):

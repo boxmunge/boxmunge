@@ -47,8 +47,12 @@ class FutureDated(RecordUnusable):
     """Root's record, dated in the future (a clock stepped back?)."""
 
 
-def run(program: str, args: list[str], *, timeout: float, max_bytes: int) -> str:
+def run(program: str, args: list[str], *, timeout: float, max_bytes: int,
+        env: dict[str, str] | None = None, empty_ok: tuple[int, ...] = ()) -> str:
     """`program`'s stdout, at most `max_bytes` within `timeout` seconds.
+    `env`: its whole environment (PATH is always this module's). `empty_ok`:
+    non-zero exit codes that mean "nothing found" when stdout is empty
+    (journalctl --grep exits 1 when no line matches); they give "".
     Raises SourceError: unreadable when it is missing, fails or times out,
     too large past `max_bytes`."""
     from boxmunge.bounded_run import OutputBudgetExceeded, OutputError, run_bounded
@@ -59,11 +63,14 @@ def run(program: str, args: list[str], *, timeout: float, max_bytes: int) -> str
     try:
         result = run_bounded([binary, *args], timeout=timeout, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             keep=max_bytes, budget=max_bytes)
+                             keep=max_bytes, budget=max_bytes,
+                             env=None if env is None else {**env, "PATH": PATH})
     except OutputBudgetExceeded as e:
         raise SourceError(TOO_LARGE, f"{shown} printed more than {max_bytes} bytes") from e
     except (OutputError, subprocess.TimeoutExpired, OSError) as e:
         raise SourceError(UNREADABLE, f"{shown}: {e}") from e
+    if result.returncode in empty_ok and not (result.stdout or "").strip():
+        return ""
     if result.returncode != 0:
         raise SourceError(UNREADABLE, f"{shown} exited {result.returncode}: "
                                       f"{(result.stderr or '').strip()[-300:]}")

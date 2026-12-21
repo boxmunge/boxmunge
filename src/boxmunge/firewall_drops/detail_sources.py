@@ -42,30 +42,31 @@ ORIGINS = {"crowdsec": "crowdsec", "CAPI": "community", "lists": "lists", "cscli
 
 def ports(text: str) -> dict[str, Any]:
     """The top blocked (proto, port) pairs in UFW's log lines: {top: [{proto,
-    port, count}], logged: lines counted}. A line without PROTO is not a
-    UFW line this knows: ValueError (the whole answer is then unexpected)."""
+    port, count}], logged: lines counted, unparsed: UFW lines without PROTO}.
+    An odd line is counted as unparsed, never guessed at; the rest still count."""
     counts: Counter[tuple[str, int | None]] = Counter()
+    unparsed = 0
     for line in text.splitlines():
         if not _BLOCK.search(line):
             continue
         proto = _PROTO.search(line)
         if proto is None:
-            raise ValueError(f"a UFW line without PROTO: {line[:60]!r}")
+            unparsed += 1
+            continue
         port = _DPT.search(line)
         number = int(port.group(1)) if port else None
         counts[(proto.group(1).upper(), number if number is None or number <= 65535 else None)] += 1
     top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1] or 0))[:TOP_PORTS]
     return {"top": [{"proto": p, "port": n, "count": c} for (p, n), c in top],
-            "logged": sum(counts.values())}
+            "logged": sum(counts.values()), "unparsed": unparsed}
 
 
 def read_ports() -> dict[str, Any]:
     """The last day's blocked ports from the kernel log. Raises root_records.SourceError."""
-    text = root_records.run("journalctl", JOURNAL_ARGS, timeout=JOURNAL_TIMEOUT, max_bytes=JOURNAL_MAX_BYTES)
-    try:
-        return ports(text)
-    except ValueError as e:
-        raise root_records.SourceError(UNEXPECTED, f"journalctl -k: {e}") from e
+    # --grep exits 1 when no line matches: a quiet day, not a failure.
+    text = root_records.run("journalctl", JOURNAL_ARGS, timeout=JOURNAL_TIMEOUT, max_bytes=JOURNAL_MAX_BYTES,
+                            empty_ok=(1,))
+    return ports(text)
 
 
 _BANS_SQL = """

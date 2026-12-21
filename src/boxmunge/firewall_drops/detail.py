@@ -68,6 +68,10 @@ def tick(paths: BoxPaths, *, now: datetime | None = None,
         raise RecordProblem("the firewall detail could not all be read: " + "; ".join(problems))
 
 
+def _text(value: Any, longest: int) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= longest
+
+
 def checked(doc: Any) -> dict[str, Any]:
     """`doc` when it is a record of this version; ValueError otherwise."""
     if set(doc) != {"version", "written_at", *SOURCES, *(f"{s}_unavailable" for s in SOURCES)} \
@@ -79,11 +83,12 @@ def checked(doc: Any) -> dict[str, Any]:
             raise ValueError(f"{source} is neither counts nor a known reason")
     ports, bans = doc["ports"], doc["bans"]
     if ports is not None:
-        if set(ports) != {"top", "logged"} or not root_records.count(ports["logged"]) \
+        if set(ports) != {"top", "logged", "unparsed"} or not root_records.count(ports["logged"]) \
+                or not root_records.count(ports["unparsed"]) \
                 or not isinstance(ports["top"], list) or len(ports["top"]) > detail_sources.TOP_PORTS:
-            raise ValueError("ports is not {top, logged}")
+            raise ValueError("ports is not {top, logged, unparsed}")
         for row in ports["top"]:
-            if set(row) != {"proto", "port", "count"} or not isinstance(row["proto"], str) \
+            if set(row) != {"proto", "port", "count"} or not _text(row["proto"], 12) \
                     or not (row["port"] is None or (root_records.count(row["port"]) and row["port"] <= 65535)) \
                     or not root_records.count(row["count"]):
                 raise ValueError("a port row is not {proto, port, count}")
@@ -92,7 +97,7 @@ def checked(doc: Any) -> dict[str, Any]:
                 or not isinstance(bans["top"], list) or len(bans["top"]) > detail_sources.TOP_BANS:
             raise ValueError("bans is not {top, total}")
         for row in bans["top"]:
-            if set(row) != {"scenario", "origin", "count"} or not isinstance(row["scenario"], str) \
+            if set(row) != {"scenario", "origin", "count"} or not _text(row["scenario"], 120) \
                     or row["origin"] not in _ORIGINS or not root_records.count(row["count"]):
                 raise ValueError("a ban row is not {scenario, origin, count}")
     return doc

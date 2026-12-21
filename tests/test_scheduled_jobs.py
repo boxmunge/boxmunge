@@ -26,6 +26,11 @@ def _trust_this_uid(monkeypatch):
     monkeypatch.setattr(root_health, "TRUSTED_UID", os.getuid())
 
 
+def usec(moment: datetime) -> str:
+    """A timer's USec time as systemctl prints it under TZ=UTC and LC_ALL=C."""
+    return moment.strftime("%a %Y-%m-%d %H:%M:%S UTC")
+
+
 def block(unit: str, **props: str) -> str:
     base = {"Id": unit, "LoadState": "loaded", "ActiveState": "inactive", "Result": "success",
             "ExecMainStatus": "0", "InactiveExitTimestamp": "", "InactiveEnterTimestamp": "",
@@ -38,7 +43,7 @@ def show(**overrides: dict[str, str]) -> str:
     run, its service idle and never run, but for `overrides` (unit -> props)."""
     blocks = []
     for job in JOBS:
-        blocks.append(block(job.timer, **{"ActiveState": "active", "NextElapseUSecRealtime": f"@{AT + 3600}",
+        blocks.append(block(job.timer, **{"ActiveState": "active", "NextElapseUSecRealtime": usec(T0 + timedelta(hours=1)),
                                           **overrides.get(job.timer, {})}))
         blocks.append(block(job.service, **overrides.get(job.service, {})))
     return "\n\n".join(blocks) + "\n"
@@ -107,7 +112,7 @@ def test_malformed_systemctl_output_is_refused(text):
 
 
 def test_a_time_in_another_form_marks_the_record_unexpected_not_guessed():
-    doc = built(show(**{"boxmunge-backup.timer": {"NextElapseUSecRealtime": "Mon 2026-12-21 02:00:00 UTC"}}))
+    doc = built(show(**{"boxmunge-backup.timer": {"NextElapseUSecRealtime": f"@{AT + 60}"}}))
     assert doc["jobs"] == [] and doc["unavailable"] == UNEXPECTED
 
 
@@ -130,7 +135,7 @@ def test_a_missing_unit_block_is_unexpected(monkeypatch):
 def test_the_view_lists_running_first_then_by_next_run_and_validates(paths):
     text = show(**{"boxmunge-log-retention.service": {"ActiveState": "activating",
                                                        "InactiveExitTimestamp": f"@{AT - 30}"},
-                   "boxmunge-kev-watch.timer": {"NextElapseUSecRealtime": f"@{AT + 60}"}})
+                   "boxmunge-kev-watch.timer": {"NextElapseUSecRealtime": usec(T0 + timedelta(minutes=1))}})
     record.tick(paths, now=T0, read=lambda: systemd.parse(text))
     assert (paths.scheduled_jobs.stat().st_mode & 0o777) == 0o600
     view = record.view(paths, T0 + timedelta(minutes=1), lambda *a: None)
@@ -173,3 +178,57 @@ def test_a_record_of_another_shape_is_unexpected(paths, damage):
 
 def test_the_fixture_answer_matches_the_schema():
     assert validate(SCHEDULE, fixture.schedule(AT)) == []
+
+
+# Exactly what systemctl show --timestamp=unix printed on a Debian 13 box: the
+# timer's USec times are not unix stamps, the *Timestamp ones are.
+REAL = """Id=boxmunge-backup.timer
+LoadState=loaded
+ActiveState=active
+NextElapseUSecRealtime=Tue 2026-12-22 02:01:08 UTC
+LastTriggerUSec=Mon 2026-12-21 02:45:35 UTC
+
+Id=boxmunge-backup.service
+LoadState=loaded
+ActiveState=inactive
+Result=success
+ExecMainStatus=0
+ActiveEnterTimestamp=@1797566434
+InactiveExitTimestamp=@1797566434
+InactiveEnterTimestamp=
+
+Id=dailyaidecheck.timer
+LoadState=not-found
+ActiveState=inactive
+NextElapseUSecRealtime=
+LastTriggerUSec=
+"""
+
+
+def test_the_real_debian_13_output_parses():
+    units = systemd.parse(REAL)
+    jobs = {j.timer: j for j in JOBS}
+    entry = systemd.job_state(jobs["boxmunge-backup.timer"], units)
+    assert entry["next_at"] == "2026-12-22T02:01:08+00:00"
+    assert entry["last_trigger_at"] == "2026-12-21T02:45:35+00:00"
+    assert entry["last"]["started_at"] == datetime.fromtimestamp(1797566434, timezone.utc).isoformat()
+    assert entry["last"]["ended_at"] is None
+    assert systemd.job_state(jobs["dailyaidecheck.timer"], {**units, "dailyaidecheck.service": {}}) is None
+
+
+@pytest.mark.parametrize("value", ["@1797566434", "2026-12-22 02:01:08", "Tue 2026-12-22 02:01:08 BST"])
+def test_a_usec_time_in_another_form_is_refused(value):
+    with pytest.raises(ValueError):
+        systemd.usec(value)
+
+
+def test_systemctl_runs_in_utc_and_the_c_locale(monkeypatch):
+    seen = {}
+
+    def run(program, args, **kw):
+        seen.update(kw)
+        return REAL
+    monkeypatch.setattr(root_records, "run", run)
+    with pytest.raises(root_records.SourceError):   # REAL holds only three units
+        systemd.read()
+    assert seen["env"] == {"TZ": "UTC", "LC_ALL": "C"}

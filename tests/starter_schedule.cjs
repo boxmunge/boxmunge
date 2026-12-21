@@ -5,9 +5,9 @@
 // without a running job, and the dot beats from a timer, not an endless CSS animation.
 const vm = require('node:vm'), fs = require('node:fs'), assert = require('node:assert/strict');
 const noop = () => {};
-const timers = [];
+const timers = [], listeners = {};
 const context = {console, Intl, URLSearchParams, location: {hash: '#/'}, addEventListener: noop, matchMedia: () => ({matches: false}),
-  document: {addEventListener: noop, hidden: false}, setTimeout: () => 1, clearTimeout: noop,
+  document: {addEventListener: (k, f) => { (listeners[k] = listeners[k] || []).push(f); }, hidden: false}, setTimeout: () => 1, clearTimeout: noop,
   setInterval: (f, ms) => { timers.push({f, ms}); return timers.length; }, clearInterval: id => { timers[id - 1].cleared = true; }};
 context.window = context; vm.createContext(context);
 for (const f of ['core.js', 'strings.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + f, 'utf8'), context, {filename: f});
@@ -75,6 +75,12 @@ render(el, meta, {...doc, jobs: doc.jobs.slice(1)}, null, true);
 assert.ok(timers[0].cleared, 'no running job: the timer stops');
 render(el, meta, doc, null, false);
 assert.equal(timers.length, 1, 'a hidden screen starts no timer');
+// A hidden tab clears the timer; shown again with a job still running, it starts again.
+const visibility = () => listeners.visibilitychange.forEach(f => f());
+render(el, meta, doc, null, true); assert.equal(timers.length, 2);
+context.document.hidden = true; visibility(); assert.ok(timers[1].cleared, 'hidden: no timer');
+context.document.hidden = false; visibility(); assert.equal(timers.length, 3, 'shown again: the timer restarts');
+assert.ok(!timers[2].cleared);
 
 // No endless CSS animation for the dot, and reduced motion drops the halo.
 const css = fs.readFileSync('plugins/dashboard-starter/home.css', 'utf8');
@@ -85,12 +91,12 @@ assert.match(sched, /prefers-reduced-motion:reduce\)\{\.sched \.beat::after\{dis
 // The firewall line's tooltip says what the drops are: ban kinds by origin and the most blocked ports.
 const src = n => ({packets_5m: 5, bytes_5m: 300, interval_s: 300, per_min: 1, packets_24h: n, bytes_24h: n * 60, covered_s: 86400});
 const detail = {as_of: '2026-12-21T14:00:00Z', unavailable: [],
-  ports: {logged: 2000, top: [{proto: 'UDP', port: 443, count: 1630}, {proto: 'ICMP', port: null, count: 140}]},
+  ports: {logged: 2000, unparsed: 2, top: [{proto: 'UDP', port: 443, count: 1630}, {proto: 'ICMP', port: null, count: 140}]},
   bans: {total: 15102, top: [{scenario: 'crowdsecurity/http-probing', origin: 'community', label: "Probing for pages that don't exist", count: 13272},
     {scenario: 'crowdsecurity/ssh-bf', origin: 'community', label: 'SSH password guessing', count: 1760}]}};
 const fw = context.BM.home.firewall({firewall: {ufw: src(1200), crowdsec: src(34), unavailable: [], detail}});
 assert.match(fw.tip, /^Blocklist: 13,272 Probing for pages that don't exist \(community blocklist\), 1,760 SSH password guessing \(community blocklist\); 15,102 bans in all\./);
-assert.match(fw.tip, /Blocked ports in the last day \(a sample of UFW's log\): UDP 443 \(1\.6k\), ICMP \(140\)\./);
+assert.match(fw.tip, /Blocked ports in the last day \(a sample of UFW's log\): UDP 443 \(1\.6k\), ICMP \(140\)\. 2 log lines were not understood\./);
 assert.equal(context.BM.home.firewallDetail({as_of: null, ports: null, bans: null, unavailable: []}), '');
 assert.doesNotMatch(context.BM.home.firewall({firewall: {ufw: src(1), crowdsec: src(1), unavailable: []}}).tip, /Blocklist/);
 console.log('starter_schedule: ok');

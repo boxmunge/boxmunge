@@ -37,22 +37,35 @@ def test_ports_counts_proto_and_port_never_addresses():
     text = log(("UDP", 443, 7), ("TCP", 23, 3), ("TCP", 22, 3), ("TCP", 3389, 1), ("TCP", 8080, 2), ("TCP", 81, 1))
     text += ICMP + "\n" + "[UFW LIMIT BLOCK] IN=eth0 SRC=203.0.113.1 PROTO=TCP DPT=22\n" + "an unrelated kernel line\n"
     found = detail_sources.ports(text)
-    assert found["logged"] == 19
+    assert found["logged"] == 19 and found["unparsed"] == 0
     assert found["top"] == [{"proto": "UDP", "port": 443, "count": 7}, {"proto": "TCP", "port": 22, "count": 4},
                             {"proto": "TCP", "port": 23, "count": 3}, {"proto": "TCP", "port": 8080, "count": 2},
                             {"proto": "ICMP", "port": None, "count": 1}]
     assert "203.0.113" not in json.dumps(found)
 
 
-def test_a_ufw_line_without_proto_is_refused():
-    with pytest.raises(ValueError):
-        detail_sources.ports("[UFW BLOCK] IN=eth0 SRC=1.2.3.4 DPT=22\n")
-    monkey_text = "[UFW BLOCK] IN=eth0 SRC=1.2.3.4 DPT=22\n"
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(root_records, "run", lambda *a, **k: monkey_text)
-        with pytest.raises(root_records.SourceError) as e:
-            detail_sources.read_ports()
-    assert e.value.reason == UNEXPECTED
+def test_a_ufw_line_without_proto_is_skipped_and_counted():
+    found = detail_sources.ports(log(("TCP", 23, 2)) + "[UFW BLOCK] IN=eth0 SRC=1.2.3.4 DPT=22\n")
+    assert found == {"top": [{"proto": "TCP", "port": 23, "count": 2}], "logged": 2, "unparsed": 1}
+
+
+def test_no_ufw_lines_today_is_empty_not_unreadable(monkeypatch, tmp_path):
+    """journalctl --grep exits 1 when nothing matches; only that, with empty output, is "no lines"."""
+    script = tmp_path / "journalctl"
+    monkeypatch.setattr(root_records, "PATH", str(tmp_path))
+    script.write_text("#!/bin/sh\nexit 1\n")
+    script.chmod(0o755)
+    assert detail_sources.read_ports() == {"top": [], "logged": 0, "unparsed": 0}
+    script.write_text("#!/bin/sh\necho 'Failed to open journal' >&2\nexit 2\n")
+    with pytest.raises(root_records.SourceError) as e:
+        detail_sources.read_ports()
+    assert e.value.reason == UNREADABLE
+    script.write_text("#!/bin/sh\necho '[UFW BLOCK] PROTO=TCP DPT=22'\nexit 1\n")
+    with pytest.raises(root_records.SourceError):     # output with exit 1 is not "nothing found"
+        detail_sources.read_ports()
+    script.write_text("#!/bin/sh\nexit 1\n")
+    with pytest.raises(root_records.SourceError):     # other callers keep every non-zero exit a failure
+        root_records.run("journalctl", [], timeout=5, max_bytes=100)
 
 
 def make_db(path, rows):
@@ -106,7 +119,7 @@ def test_no_database_is_crowdsec_not_installed(tmp_path):
     assert e.value.reason == UNREADABLE
 
 
-PORTS = {"top": [{"proto": "UDP", "port": 443, "count": 1630}], "logged": 1630}
+PORTS = {"top": [{"proto": "UDP", "port": 443, "count": 1630}], "logged": 1630, "unparsed": 0}
 BANS = {"top": [{"scenario": "crowdsecurity/http-probing", "origin": "community", "count": 13272}], "total": 13272}
 
 

@@ -986,12 +986,12 @@ tick refreshes every 15 minutes, counts only, never an address:
 | Field | Meaning |
 |---|---|
 | `as_of` | When root last wrote the record; `null` when there is none |
-| `ports` | `{logged, top}`: UFW's `[UFW BLOCK]` and `[UFW LIMIT BLOCK]` kernel log lines of the last 24 hours this boot (`journalctl -k`, at most 20 seconds and 16 MiB), and the 5 most blocked `{proto, port, count}` (`port` is `null` for ICMP and other protocols without one). UFW rate-limits its log, so these are a sample of the drops, not every one |
+| `ports` | `{logged, unparsed, top}`: UFW's `[UFW BLOCK]` and `[UFW LIMIT BLOCK]` kernel log lines of the last 24 hours this boot (`journalctl -k`, at most 20 seconds and 16 MiB), and the 5 most blocked `{proto, port, count}` (`port` is `null` for ICMP and other protocols without one); `unparsed` counts UFW lines without `PROTO`, left out of `top`. UFW rate-limits its log, so these are a sample of the drops, not every one |
 | `bans` | `{total, top}`: CrowdSec's active bans, and the 8 largest groups `{scenario, label, origin, count}`, counted read-only in CrowdSec's database. `origin`: `crowdsec` (detected on this box), `community` (the community blocklist), `lists` (subscribed blocklists), `manual` (cscli or the console) or `other`; `scenario` and `label` as in `scenarios_24h` |
 | `unavailable` | `{source, reason}` for `ports` or `bans`; that field is `null` |
 
 Reasons: `source unreadable`, `source output too large`, `unexpected source
-format` (a UFW line without `PROTO`, a ban whose end time cannot be read),
+format` (a ban whose end time cannot be read),
 `CrowdSec not installed`, `firewall detail not recorded yet`, `firewall detail
 record stale` (not written in 45 minutes), `firewall detail record not
 trusted`, `firewall detail record dated in the future` and `first reading
@@ -1001,8 +1001,8 @@ pending`.
 
 `schedule.get` is a default read at the observe level. systemd's timers start
 boxmunge's periodic work and a few of the OS's own; root's five-minute health
-tick asks systemd about each (one `systemctl show` with explicit properties, at
-most 10 seconds) and keeps the answer in a record the API worker reads. The
+tick asks systemd about each (one `systemctl show` with explicit properties,
+`TZ=UTC` and `LC_ALL=C`, at most 10 seconds) and keeps the answer in a record the API worker reads. The
 answer is as of that tick: a job that started or ended since shows as it was
 then. The health tick itself is not listed; `as_of` is its last run.
 
@@ -1012,7 +1012,7 @@ then. The health tick itself is not listed; `as_of` is its last run.
 | `jobs` | Running jobs first, then by next run. Each: `unit` (the systemd service), `label` (plain words), `kind` (`boxmunge` or `os`: AIDE's `dailyaidecheck`, `apt-daily`, `apt-daily-upgrade`, listed only when installed), `state`, `started_at` (while running), `last`, `last_trigger_at` (when its timer last fired; kept across reboots, unlike `last`), `next_at` (`null` while its timer is stopped) |
 | `state` | `running`; `scheduled` (its timer waits); `off` (its timer is stopped: it runs only when started by hand); `missing` (a boxmunge timer systemd does not know) |
 | `last` | The last run since boot, `null` if none or while running: `started_at`, `ended_at`, `ok`, `result` (systemd's, with `_` for `-`: `success`, `exit_code`, `signal`, `core_dump`, `timeout`, `watchdog`, `start_limit_hit`, `resources`, `oom_kill`, `exec_condition`, `protocol` or `other`) and `exit_status` (the exit code, or the signal's number) |
-| `unavailable` | `null`, or why `jobs` is empty or old: `source unreadable`, `source output too large`, `unexpected source format` (a time systemd printed in another form, a unit missing from its answer), `schedule not recorded yet`, `schedule record stale` (not written in 15 minutes; the last `jobs` are kept), `schedule record not trusted`, `schedule record dated in the future` |
+| `unavailable` | `null`, or why `jobs` is empty or old: `source unreadable`, `source output too large`, `unexpected source format` (a time systemd printed in another form than `@<seconds>` for `*Timestamp` or `Tue 2026-12-22 02:01:08 UTC` for a timer's next and last run, a unit missing from its answer), `schedule not recorded yet`, `schedule record stale` (not written in 15 minutes; the last `jobs` are kept), `schedule record not trusted`, `schedule record dated in the future` |
 
 The nightly maintenance job runs the CVE scan and then the container update,
 each allowed to fail without failing the job: their own alerts report them.

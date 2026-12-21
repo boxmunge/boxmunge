@@ -42,7 +42,7 @@ FIREWALL_SOURCE = obj({
 })
 FIREWALL_DETAIL = obj({
     "as_of": NULLABLE_TIMESTAMP,
-    "ports": nullable(obj({"logged": INTEGER,
+    "ports": nullable(obj({"logged": INTEGER, "unparsed": INTEGER,
                            "top": arr(obj({"proto": STRING, "port": NULLABLE_INTEGER, "count": INTEGER}))})),
     "bans": nullable(obj({"total": INTEGER, "top": arr(obj({
         "scenario": STRING, "origin": enum("crowdsec", "community", "lists", "manual", "other"),

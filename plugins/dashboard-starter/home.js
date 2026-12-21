@@ -142,7 +142,7 @@
     if (!d) return "";
     const parts = [];
     if (d.bans?.top?.length) parts.push(`Blocklist: ${d.bans.top.slice(0, 3).map(b => `${BM.fmt.num(b.count)} ${b.label} (${BAN_ORIGINS[b.origin] || b.origin})`).join(", ")}${d.bans.total > d.bans.top.slice(0, 3).reduce((n, b) => n + b.count, 0) ? `; ${BM.fmt.num(d.bans.total)} bans in all` : ""}.`);
-    if (d.ports?.top?.length) parts.push(`Blocked ports in the last day (a sample of UFW's log): ${d.ports.top.map(p => `${p.proto}${p.port == null ? "" : " " + p.port} (${compact(p.count)})`).join(", ")}.`);
+    if (d.ports?.top?.length) parts.push(`Blocked ports in the last day (a sample of UFW's log): ${d.ports.top.map(p => `${p.proto}${p.port == null ? "" : " " + p.port} (${compact(p.count)})`).join(", ")}.${d.ports.unparsed ? ` ${BM.fmt.num(d.ports.unparsed)} log lines were not understood.` : ""}`);
     return parts.join(" ");
   }
   /** One Activity row's words from a job. */

@@ -83,7 +83,7 @@ def _firewall(now: float) -> dict[str, Any]:
                 "per_min": round(per_5m / 5, 2), "packets_24h": per_5m * 288,
                 "bytes_24h": per_5m * 288 * size, "covered_s": 86400}
     detail = {"as_of": as_of, "unavailable": [],
-              "ports": {"logged": 2870, "top": [{"proto": "UDP", "port": 443, "count": 1630},
+              "ports": {"logged": 2870, "unparsed": 0, "top": [{"proto": "UDP", "port": 443, "count": 1630},
                                                 {"proto": "TCP", "port": 23, "count": 412},
                                                 {"proto": "TCP", "port": 3389, "count": 298},
                                                 {"proto": "ICMP", "port": None, "count": 140},

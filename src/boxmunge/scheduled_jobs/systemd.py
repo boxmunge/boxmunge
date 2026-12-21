@@ -2,9 +2,12 @@
 """systemd's state of each scheduled job's timer and service (root's tick).
 
 One `systemctl show --timestamp=unix -p ... -- <timers and services>`,
-explicit properties only, at most TIMEOUT seconds. Times print as `@<unix
-seconds>`; an unset time prints empty (or `n/a`). A unit systemd does not
-know still gets a block, with LoadState=not-found.
+explicit properties only, at most TIMEOUT seconds, run with TZ=UTC and
+LC_ALL=C. `--timestamp=unix` applies only to the *Timestamp properties
+(`@<unix seconds>`); a timer's NextElapseUSecRealtime and LastTriggerUSec
+still print as `Tue 2026-12-22 02:01:08 UTC` (verified on Debian 13), hence
+the fixed zone and locale. An unset time prints empty (or `n/a`). A unit
+systemd does not know still gets a block, with LoadState=not-found.
 """
 from __future__ import annotations
 
@@ -32,7 +35,8 @@ def read(jobs: tuple[Job, ...] = JOBS) -> Units:
     """Each unit's properties, by unit name. Raises root_records.SourceError."""
     units = [u for job in jobs for u in (job.timer, job.service)]
     text = root_records.run("systemctl", ["show", "--timestamp=unix", "-p", ",".join(PROPERTIES),
-                                          "--", *units], timeout=TIMEOUT, max_bytes=MAX_BYTES)
+                                          "--", *units], timeout=TIMEOUT, max_bytes=MAX_BYTES,
+                            env={"TZ": "UTC", "LC_ALL": "C"})
     try:
         found = parse(text)
     except ValueError as e:
@@ -76,6 +80,17 @@ def when(value: str) -> str | None:
     return datetime.fromtimestamp(int(match.group(1)), timezone.utc).isoformat()
 
 
+USEC_FORMAT = "%a %Y-%m-%d %H:%M:%S UTC"
+
+
+def usec(value: str) -> str | None:
+    """A timer's USec time (`Tue 2026-12-22 02:01:08 UTC`, under TZ=UTC and
+    LC_ALL=C) as an ISO time; None for unset. ValueError otherwise."""
+    if value in ("", "n/a"):
+        return None
+    return datetime.strptime(value, USEC_FORMAT).replace(tzinfo=timezone.utc).isoformat()
+
+
 def job_state(job: Job, units: Units) -> dict[str, Any] | None:
     """One job's entry in the record; None for an OS job whose timer is not
     installed. ValueError for a time systemd printed in another form."""
@@ -85,8 +100,8 @@ def job_state(job: Job, units: Units) -> dict[str, Any] | None:
                              "last_trigger_at": None, "next_at": None}
     if timer.get("LoadState") != "loaded":
         return entry if job.kind == "boxmunge" else None
-    entry["last_trigger_at"] = when(timer.get("LastTriggerUSec", ""))
-    entry["next_at"] = when(timer.get("NextElapseUSecRealtime", ""))
+    entry["last_trigger_at"] = usec(timer.get("LastTriggerUSec", ""))
+    entry["next_at"] = usec(timer.get("NextElapseUSecRealtime", ""))
     began = when(service.get("InactiveExitTimestamp", ""))
     if service.get("ActiveState") in _RUNNING:
         entry.update(state="running", started_at=began)

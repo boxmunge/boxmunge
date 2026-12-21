@@ -81,12 +81,14 @@
   }
 
   /* ---------- the beat: a halo flip a second, only while something runs and the tab is visible ---------- */
-  let beatTimer = 0, beatEl = null;
-  function beat(el, on) {
-    beatEl = el;
-    if (on && !beatTimer) beatTimer = setInterval(() => { if (!document.hidden && beatEl) beatEl.toggleAttribute("data-beat"); }, 1000);
-    if (!on && beatTimer) { clearInterval(beatTimer); beatTimer = 0; el?.removeAttribute("data-beat"); }
+  let beatTimer = 0, beatEl = null, wanted = false;
+  function tick(on) {
+    if (on && !beatTimer) beatTimer = setInterval(() => beatEl?.toggleAttribute("data-beat"), 1000);
+    if (!on && beatTimer) { clearInterval(beatTimer); beatTimer = 0; beatEl?.removeAttribute("data-beat"); }
   }
+  function beat(el, on) { beatEl = el; wanted = on; tick(on && !document.hidden); }
+  // A hidden tab keeps no timer; it starts again when the tab is shown and a job still runs.
+  document.addEventListener("visibilitychange", () => tick(wanted && !document.hidden));
 
   /** Patch `el` from a schedule.get document (or the error its read raised); `meta` gets "as of HH:MM". */
   function render(el, meta, doc, error, visible) {
