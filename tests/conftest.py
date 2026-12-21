@@ -100,6 +100,9 @@ def _no_real_nft(request, monkeypatch):
     if request.node.get_closest_marker("integration"):
         return
     monkeypatch.setattr("boxmunge.firewall_drops.nft.PATH", "")
+    # Root's other records (root_records: systemctl, journalctl) and CrowdSec's database.
+    monkeypatch.setattr("boxmunge.root_records.PATH", "")
+    monkeypatch.setattr("boxmunge.firewall_drops.detail_sources.DB", Path("/nonexistent/crowdsec.db"))
 
 
 @pytest.fixture(autouse=True)

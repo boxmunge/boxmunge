@@ -18,6 +18,7 @@ ASSETS = {
     "/shell.js": ("shell.js", "text/javascript; charset=utf-8"),
     "/share-model.js": ("share-model.js", "text/javascript; charset=utf-8"),
     "/share.js": ("share.js", "text/javascript; charset=utf-8"),
+    "/schedule.js": ("schedule.js", "text/javascript; charset=utf-8"),
     "/home.js": ("home.js", "text/javascript; charset=utf-8"),
     "/appdata.js": ("appdata.js", "text/javascript; charset=utf-8"),
     "/project.js": ("project.js", "text/javascript; charset=utf-8"),

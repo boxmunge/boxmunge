@@ -82,4 +82,18 @@ def _firewall(now: float) -> dict[str, Any]:
         return {"packets_5m": per_5m, "bytes_5m": per_5m * size, "interval_s": 300,
                 "per_min": round(per_5m / 5, 2), "packets_24h": per_5m * 288,
                 "bytes_24h": per_5m * 288 * size, "covered_s": 86400}
-    return {"as_of": as_of, "ufw": counts(42, 60), "crowdsec": counts(17, 64), "unavailable": []}
+    detail = {"as_of": as_of, "unavailable": [],
+              "ports": {"logged": 2870, "unparsed": 0, "top": [{"proto": "UDP", "port": 443, "count": 1630},
+                                                {"proto": "TCP", "port": 23, "count": 412},
+                                                {"proto": "TCP", "port": 3389, "count": 298},
+                                                {"proto": "ICMP", "port": None, "count": 140},
+                                                {"proto": "TCP", "port": 8080, "count": 96}]},
+              "bans": {"total": 15102, "top": [
+                  {"scenario": "crowdsecurity/http-probing", "origin": "community", "count": 13272,
+                   "label": "Probing for pages that don't exist"},
+                  {"scenario": "crowdsecurity/ssh-bf", "origin": "community", "count": 1760,
+                   "label": "SSH password guessing"},
+                  {"scenario": "crowdsecurity/ssh-bf", "origin": "crowdsec", "count": 70,
+                   "label": "SSH password guessing"}]}}
+    return {"as_of": as_of, "ufw": counts(42, 60), "crowdsec": counts(17, 64), "unavailable": [],
+            "detail": detail}

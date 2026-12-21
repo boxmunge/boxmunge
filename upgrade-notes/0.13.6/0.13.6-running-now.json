@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-running-now",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "The dashboard shows which scheduled jobs are running, and what the firewall drops",
+ "change": "The health tick now also records the scheduled jobs' states (boxmunge's timers, plus AIDE's daily check and apt's refresh and upgrade when present): which are running, how each last ended and when each runs next. The Box screen shows them under Running now, as of the tick's last run (at most five minutes old). It also records what the firewall drops: the ports UFW's log shows blocked most in the last day (a sample: UFW rate-limits its log) and CrowdSec's active bans by kind and origin (its own detections, the community blocklist, subscribed lists, manual), counted read-only in its database. Counts only; no address is kept. For plugin authors: a new default read, schedule.get, and shield.get's firewall section gains detail.",
+ "verify": "Within five minutes of the upgrade the Box screen lists the scheduled jobs and the firewall line's tooltip names the blocked ports and ban kinds. A source that cannot be read says why there and is logged once a day under check-all.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

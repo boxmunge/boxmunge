@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Box (home) screen: verdict, needs-you, box live strip, share by project, projects, activity, traffic and shield.
+/* Box (home) screen: verdict, needs-you, box live strip, share by project, projects, activity, running now
+   (schedule.js), traffic and shield.
    Renders from the store at once and patches one section at a time; canvases are mounted once.
    The summary functions at the top are pure (no DOM) so tests/starter_home.cjs can load them. */
 "use strict";
@@ -131,7 +132,18 @@
     const per = live.map(k => `${FIREWALL_NAMES[k]} ${BM.fmt.num(fw[k].packets_24h)} in 24 h.`).join(" ");
     const part = live.some(k => fw[k].covered_s < 86400 - 600) ? " Counting began less than a day ago." : "";
     const tipText = `${per}${part} UFW counts drops by its rules plus its default deny (the INPUT and FORWARD policy). CrowdSec counts its drops of banned addresses.${why.length ? " " + why.join(" ") : ""}`;
-    return {state: "ok", text: `Firewall drops: ${compact(day)} in 24 h${recent}`, tip: tipText, day, perMin};
+    const what = firewallDetail(fw.detail);
+    return {state: "ok", text: `Firewall drops: ${compact(day)} in 24 h${recent}`, tip: what ? `${what} ${tipText}` : tipText, day, perMin, what};
+  }
+  const BAN_ORIGINS = {crowdsec: "seen here", community: "community blocklist", lists: "subscribed list", manual: "manual", other: "other"};
+  /** What the drops are, from firewall.detail: "Blocklist: 13,272 Probing for pages that don't exist (community
+      blocklist), … · Blocked ports (a sample of UFW's log): UDP 443 (1.6k), …". Empty when there is none to say. */
+  function firewallDetail(d) {
+    if (!d) return "";
+    const parts = [];
+    if (d.bans?.top?.length) parts.push(`Blocklist: ${d.bans.top.slice(0, 3).map(b => `${BM.fmt.num(b.count)} ${b.label} (${BAN_ORIGINS[b.origin] || b.origin})`).join(", ")}${d.bans.total > d.bans.top.slice(0, 3).reduce((n, b) => n + b.count, 0) ? `; ${BM.fmt.num(d.bans.total)} bans in all` : ""}.`);
+    if (d.ports?.top?.length) parts.push(`Blocked ports in the last day (a sample of UFW's log): ${d.ports.top.map(p => `${p.proto}${p.port == null ? "" : " " + p.port} (${compact(p.count)})`).join(", ")}.${d.ports.unparsed ? ` ${BM.fmt.num(d.ports.unparsed)} log lines were not understood.` : ""}`);
+    return parts.join(" ");
   }
   /** One Activity row's words from a job. */
   function jobLine(job) {
@@ -173,7 +185,7 @@
   const M = BM.store.metrics;
   const diskSum = new Array(M.N).fill(null);     // read + write, kept in place so its identity holds
   let el = null, S = {}, visible = false, dirty = true, refreshTimer = 0, pendingTimer = 0;
-  const net = {traffic: null, trafficErr: null, shield: null, shieldErr: null};
+  const net = {traffic: null, trafficErr: null, shield: null, shieldErr: null, schedule: null, scheduleErr: null};
   const rows = new Map();                        // project -> row element (keyed, canvases kept)
   const stagingRows = new Map();                 // project -> its staging line (kept while the row is, hidden when staging is down)
   const showSystem = () => !!BM.settings?.prefs?.().system;
@@ -225,6 +237,10 @@
             <div class="sec-h"><h2>Activity</h2><a class="meta see" href="${BM.router.href(null, "jobs")}">See all${ic("chevr", "sm")}</a></div>
             <div class="panel rows" id="h-activity"></div>
           </section>
+          <section class="sec" aria-label="Running now">
+            <div class="sec-h"><h2>Running now</h2><span class="meta" id="h-sched-meta"></span></div>
+            <div class="panel rows sched" id="h-sched"></div>
+          </section>
           <section class="sec" aria-label="Traffic and shield">
             <div class="sec-h"><h2>Traffic</h2><span class="meta"${tip("Requests to every site on this box.")}>Last 15 min</span></div>
             <div class="panel" id="h-traffic"></div>
@@ -233,7 +249,8 @@
       </div>`;
     S = {verdict: el.querySelector("#h-verdict"), needs: el.querySelector("#h-needs"), setup: el.querySelector("#h-setup"), mxOff: el.querySelector("#h-mx-off"),
       mx: el.querySelector("#h-mx"), mxMeta: el.querySelector("#h-mx-meta"), projects: el.querySelector("#h-projects"), pcount: el.querySelector("#h-pcount"),
-      activity: el.querySelector("#h-activity"), traffic: el.querySelector("#h-traffic")};
+      activity: el.querySelector("#h-activity"), traffic: el.querySelector("#h-traffic"),
+      sched: el.querySelector("#h-sched"), schedMeta: el.querySelector("#h-sched-meta")};
     BM.share.mount(el.querySelector("#h-share-sec"), {onPeriod: pickPeriod});
     for (const c of CELLS) {
       BM.charts.mount(el.querySelector(`canvas[data-c="${c.key}"]`), {kind: "strip", group: "box", series: c.series, color: c.colors, ...c.opts});
@@ -372,6 +389,7 @@
       return `<a class="act c-${l.tone}" href="${BM.router.href(j.project, "job", j.id)}">${ic(l.icon)}<span>${esc(l.title)}${l.sub ? `<span class="sub"${tip(l.subTip)}>${esc(l.sub)}</span>` : ""}</span>${BM.ui.when(l.at)}</a>`;
     }).join("") : `<div class="empty">Nothing has run yet.</div>`);
   }
+  function renderSchedule() { BM.schedule.render(S.sched, S.schedMeta, net.schedule, net.scheduleErr, visible); }
   function waitLine(text, icon = "stale") { return `<div class="tline">${ic(icon, "sm")}<span>${esc(text)}</span></div>`; }
   function renderTraffic() {
     const t = traffic(net.traffic, net.trafficErr), s = shield(net.shield, net.shieldErr);
@@ -403,9 +421,10 @@
     catch (e) { net[key + "Err"] = e; }
   }
   async function refreshNet(force = false) {
-    await Promise.all([fetchOne("/api/traffic", "traffic", force), fetchOne("/api/shield", "shield", force)]);
+    await Promise.all([fetchOne("/api/traffic", "traffic", force), fetchOne("/api/shield", "shield", force),
+      fetchOne("/api/schedule", "schedule", force)]);
     if (!visible) return;
-    renderTraffic(); renderVerdict(); renderShareUsage(false);
+    renderTraffic(); renderSchedule(); renderVerdict(); renderShareUsage(false);
     // The watchers start on the first read and answer "first reading pending"; look once more shortly after.
     const pending = traffic(net.traffic, net.trafficErr).state === "pending" || shield(net.shield, net.shieldErr).state === "pending";
     clearTimeout(pendingTimer);
@@ -473,11 +492,12 @@
     refreshUsage().finally(() => { clearTimeout(share.busyTimer); for (const k of ["web", "cpu"]) BM.share.busy(k, ""); });
   }
 
-  function renderAll() { renderVerdict(); renderNeeds(); renderShareColors(); renderMetrics(); renderShareUsage(false); renderProjects(); renderActivity(); renderTraffic(); dirty = false; }
+  function renderAll() { renderVerdict(); renderNeeds(); renderShareColors(); renderMetrics(); renderShareUsage(false); renderProjects(); renderActivity(); renderSchedule(); renderTraffic(); dirty = false; }
 
   function init(root) {
     el = root; build();
     net.traffic = BM.cache.peek("/api/traffic") ?? null; net.shield = BM.cache.peek("/api/shield") ?? null;
+    net.schedule = BM.cache.peek("/api/schedule") ?? null;
     BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderShareColors(); renderShareUsage(false); renderProjects(); renderActivity(); });
     BM.on("metrics", renderMetrics);
     document.addEventListener("visibilitychange", () => { if (visible && !document.hidden) renderMetrics(); });
@@ -490,7 +510,7 @@
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => { if (visible && !document.hidden) { refreshNet(); refreshUsage(); } }, 60000);
   }
-  function hide() { visible = false; clearInterval(refreshTimer); clearTimeout(pendingTimer); clearTimeout(share.retry); }
+  function hide() { visible = false; BM.schedule.beat(S.sched, false); clearInterval(refreshTimer); clearTimeout(pendingTimer); clearTimeout(share.retry); }
 
-  BM.home = {init, show, hide, verdict, checksState, checks, traffic, shield, firewall, jobLine, usage, rateUnit};
+  BM.home = {init, show, hide, verdict, checksState, checks, traffic, shield, firewall, firewallDetail, jobLine, usage, rateUnit};
 })();
