@@ -138,7 +138,9 @@ def _with_realm(verb: str, schema: dict[str, Any]):
 
     def handler(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
         result = base(params, ctx)
-        return {"realm": params["realm"], **result} if "realm" in schema["properties"] else result
+        echoed = {key: params[key] for key in ("realm", "user_id")
+                  if key in schema["properties"] and key in params}
+        return {**echoed, **result}
     return handler
 
 
@@ -170,17 +172,17 @@ def _action(name: str, summary: str, params: dict[str, Any], result: dict[str, A
 
 ACTIONS = (
     _action("identity.realms", "List the realms on this box, with their member projects.",
-            {}, REALMS, _read("realms", REALMS, "realms"), agent=True, cli="identity realms"),
+            {}, REALMS, _read("realms", REALMS, "realms"), agent=True, cli="identity"),
     _action("identity.status", "Show a project's realm, client, roles and brand.",
             {"project": PROJECT}, STATUS, _read("status", STATUS), project=True, agent=True,
-            cli="identity status"),
+            cli="identity"),
     _action("identity.rotate_secret",
             "Rotate a project's OIDC client secret into its identity.env. The secret is "
             "never returned. The previous secret stays valid for an hour unless "
             "revoke_previous is set.",
             {"project": PROJECT, "revoke_previous": BOOLEAN, "revoke_sessions": BOOLEAN},
             ROTATED, _rotate, optional=("revoke_previous", "revoke_sessions"), project=True,
-            cli="identity rotate-secret"),
+            cli="identity"),
     _action("identity.invite",
             "Create an invite link for a realm. The link is a bearer enrolment link, "
             "returned once.",
@@ -188,20 +190,20 @@ ACTIONS = (
              "realm_admin": BOOLEAN, "ttl_seconds": TTL,
              "name_hint": {"type": "string", "minLength": 1, "maxLength": 64}},
             INVITED, _invite, optional=("roles", "realm_admin", "ttl_seconds", "name_hint"),
-            cli="identity invite"),
+            cli="identity"),
     _action("identity.members",
             "List a realm's users and pending invites. Personal data: terminal only.",
-            {"realm": REALM}, MEMBERS, _with_realm("members", MEMBERS), cli="identity members"),
+            {"realm": REALM}, MEMBERS, _with_realm("members", MEMBERS), cli="identity"),
     _action("identity.disable", "Disable a realm user: ends their sessions and refresh families.",
             {"realm": REALM, "user_id": USER}, MEMBER_CHANGED,
-            _with_realm("disable", MEMBER_CHANGED), cli="identity disable"),
+            _with_realm("disable", MEMBER_CHANGED), cli="identity"),
     _action("identity.enable", "Enable a disabled realm user.",
             {"realm": REALM, "user_id": USER}, MEMBER_CHANGED,
-            _with_realm("enable", MEMBER_CHANGED), cli="identity enable"),
+            _with_realm("enable", MEMBER_CHANGED), cli="identity"),
     _action("identity.reinvite",
             "Reissue a realm user's enrolment: removes their passkeys, ends their sessions "
             "and returns a new invite link, once.",
             {"realm": REALM, "user_id": USER, "ttl_seconds": TTL}, REINVITED,
             _with_realm("reinvite", REINVITED), optional=("ttl_seconds",),
-            cli="identity reinvite"),
+            cli="identity"),
 )
