@@ -63,6 +63,7 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
     server = UnixHTTPServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True,
                             activated_fd=activated_fd)
     live = _enable_live_state(app)
+    _keep_metrics(app)
     stop = _ShutdownRequest(server)
     stop.start_stopper()
     for sig in _STOP_SIGNALS:
@@ -94,6 +95,7 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
         if unwatched:
             raise ServerError(unwatched)
     finally:
+        _flush_usage(app)
         stop.close()
         if live is not None:
             from boxmunge.api import live_state
@@ -108,6 +110,27 @@ def _enable_live_state(app):
         return None
     from boxmunge.api import live_state
     return live_state.enable(invoker.paths, invoker._host, invoker._result_schema_of)
+
+
+def _keep_metrics(app):
+    """Sample host metrics for apid's whole life, so the dashboard's charts
+    open on the last 15 minutes instead of filling from empty. The process
+    that serves plugins' actions (the app worker, or a dev fixture) also
+    records the persisted usage history: one writer of its file."""
+    invoker = getattr(app, "_invoker", None)
+    if invoker is not None:
+        invoker._host.keep_metrics()
+        if app._mode in USAGE_MODES:
+            invoker._host.keep_usage()
+
+
+def _flush_usage(app):
+    invoker = getattr(app, "_invoker", None)
+    if invoker is not None and app._mode in USAGE_MODES:
+        invoker._host.flush_usage()
+
+
+USAGE_MODES = frozenset({"app-worker", "dev"})
 
 
 _STDIN_FD = 0

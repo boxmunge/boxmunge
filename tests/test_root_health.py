@@ -70,6 +70,18 @@ def test_the_tick_writes_the_record_of_root_checks_only(paths, monkeypatch):
                               "detail": "a snapshot is unsigned"}]
 
 
+def test_the_record_comes_after_the_dashboard_update(paths, monkeypatch):
+    """So a dashboard-version WARN the update just cleared does not linger
+    in root's record for another tick."""
+    steps: list[str] = []
+    monkeypatch.setattr(check_all, "running_as_root", lambda: True)
+    monkeypatch.setattr(check_all, "_update_dashboard", lambda p: steps.append("dashboard"))
+    monkeypatch.setattr(check_all, "_write_root_health", lambda p: steps.append("record") or True)
+    monkeypatch.setattr("boxmunge.userns.soak_ledger.finish_tick", lambda *a: None)
+    assert check_all._finish_tick(paths, False, 0, []) == 0
+    assert steps == ["dashboard", "record"]
+
+
 def test_the_read_only_tick_writes_no_record(paths, monkeypatch):
     monkeypatch.setattr(check_all, "running_as_root", lambda: True)
     check_all._finish_tick(paths, True, 0, [])

@@ -96,10 +96,12 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
   buttons.edit = button(bar, S.edit, () => {
     if (narrow || busy || !draft) return;
     if (editing) return leave(() => {});
-    editing = true; clearErrors();
+    editing = true; clearErrors(); warmSources();
     buildTray();
     redraw();
   });
+  // Opening the editor starts the catalogue reads so add-panel menus render from cache.
+  function warmSources() { BM.editorForm.prefetch(api, context().projects, true); }
   function buildTray() { tray.replaceChildren(); for (const type of BM.types.values()) button(tray, S.typeNames[type.name] || type.name, () => openForm(type), "bm-tray__item"); }
   buttons.save = button(bar, S.save, save);
   buttons.download = button(bar, S.download, () => download(false));
@@ -343,7 +345,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     const next = entries[0].contentRect.width < 720; if (next === narrow) return;
     narrow = next;
     if (narrow && editing) { paused = true; stop(); }
-    else if (!narrow && paused) { paused = false; editing = true; buildTray(); redraw(); }
+    else if (!narrow && paused) { paused = false; editing = true; warmSources(); buildTray(); redraw(); }
     else sync();
   }).observe(container);
   sync(); return editor;

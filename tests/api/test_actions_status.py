@@ -25,6 +25,24 @@ def _call(paths, name, params=None):
     return invoker.invoke(name, params or {}, WEBUI).data
 
 
+def test_status_rows_mark_an_installed_plugins_own_project(fixture_paths, monkeypatch) -> None:
+    import os
+    from boxmunge import plugin_store
+    from boxmunge.api.actions.status import status_rows
+    from boxmunge.plugin_store import PluginStore
+    from tests.test_plugin_retry_preflight import _plugin_project
+    monkeypatch.setattr(plugin_store, "installed", lambda p: PluginStore(p, owner=os.getuid()).read())
+    _plugin_project(fixture_paths)
+    with open(fixture_paths.state / "projects.txt", "a") as registry:
+        registry.write("dashboard\n")
+    kinds = {r["project"]: r["kind"] for r in status_rows(fixture_paths)}
+    assert kinds["dashboard"] == "plugin"
+    assert {k for name, k in kinds.items() if name != "dashboard"} == {"project"}
+    # Its registration gone, the same manifest is a plain project's: nothing is hidden on its say-so.
+    PluginStore(fixture_paths, owner=os.getuid()).write({})
+    assert {r["project"]: r["kind"] for r in status_rows(fixture_paths)}["dashboard"] == "project"
+
+
 def test_platform_info(fixture_paths) -> None:
     info = _call(fixture_paths, "platform.info")
     handshake = run_handshake()
@@ -49,7 +67,7 @@ def test_status_get_returns_machine_values_not_display_labels(fixture_paths) -> 
     assert {name: row["status"] for name, row in rows.items()} == {
         "shop": "ok", "blog": "paused", "billing": "quarantined", "wiki": "failing",
         "newapp": "pre_registered"}
-    assert rows["newapp"] == {"project": "newapp", "status": "pre_registered",
+    assert rows["newapp"] == {"project": "newapp", "kind": "project", "status": "pre_registered",
                               "last_check": None, "deployed_at": None,
                               "quarantine": None, "error": None,
                               "patched": None, "autofixing": None,
@@ -138,14 +156,14 @@ def test_live_host_check_uses_collect_check(paths, monkeypatch) -> None:
 def test_live_host_logs_use_the_override_when_present(paths, monkeypatch) -> None:
     seen = {}
 
-    def capture(project_dir, service=None, tail=100, compose_files=None, *, project_name):
-        seen.update(service=service, tail=tail, files=compose_files, name=project_name)
-        return "line\n"
+    def capture(project_dir, service=None, tail=100, compose_files=None, *, project_name, timestamps=False):
+        seen.update(service=service, tail=tail, files=compose_files, name=project_name, timestamps=timestamps)
+        return "web-1  | 2026-12-09T10:11:12.123Z line\n"
     monkeypatch.setattr("boxmunge.docker.compose_logs_capture", capture)
     (paths.projects / "shop").mkdir()
     (paths.projects / "shop" / "compose.boxmunge.yml").write_text("services: {}\n")
-    assert LiveHost(paths).container_logs("shop", "web", 7) == "line\n"
-    assert seen == {"service": "web", "tail": 7, "name": "shop",
+    assert LiveHost(paths).container_logs("shop", "web", 7).splitlines() == ["2026-12-09 10:11:12.123 web-1  | line"]
+    assert seen == {"service": "web", "tail": 7, "name": "shop", "timestamps": True,
                     "files": ["compose.yml", "compose.boxmunge.yml"]}
 
 

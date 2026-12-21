@@ -14,7 +14,7 @@
   function lane() { return reading < READS ? (reading++, Promise.resolve()) : new Promise(r => queue.push(r)); }
   function release() { const next = queue.shift(); if (next) next(); else reading--; }
   class ApiError extends Error {
-    constructor(message, status, code) { super(message); this.status = status; this.code = code; }
+    constructor(message, status, code, details) { super(message); this.status = status; this.code = code; this.details = details || null; }
     get refused() { return this.status === 403; }
   }
   async function envelope(response) {
@@ -22,7 +22,7 @@
     const text = await response.text();
     let body;
     try { body = JSON.parse(text); } catch { throw new ApiError(`The box answered HTTP ${response.status} without data.`, response.status, "bad_response"); }
-    if (!response.ok || !body.ok) throw new ApiError(body.error?.message || `The box refused this (HTTP ${response.status}).`, response.status, body.error?.code);
+    if (!response.ok || !body.ok) throw new ApiError(body.error?.message || `The box refused this (HTTP ${response.status}).`, response.status, body.error?.code, body.error?.details);
     return body.data;
   }
   async function get(path) {
@@ -95,6 +95,17 @@
     snap.status = d.status; snap.jobs = d.jobs; snap.health = healthPending ? snap.health : d.health;
     snap.stale = staleOf(d); snap.at = Date.now();
   }
+  /** A status row's state word: "Checking…" while a just-deployed or resumed project waits for its first health reading. */
+  function projectState(row) {
+    return BM.words.projectState(row, {jobs: snap.jobs?.jobs || []});
+  }
+  // "Checking…" ends on time even when no snapshot comes: look again every 30 s while any project shows it.
+  let settleTimer = 0;
+  function watchSettling() {
+    clearTimeout(settleTimer);
+    if ((snap.status?.projects || []).some(r => projectState(r).key === "checking"))
+      settleTimer = setTimeout(() => { watchSettling(); emit("snapshot", snap); }, 30000);
+  }
   let ui = null, uiPromise = null;
   function loadUi() { uiPromise ||= get("/api/ui").then(d => (ui = d)); return uiPromise; }
 
@@ -108,10 +119,15 @@
     projects: new Map(),
   };
   function projectSeries(name) {
-    if (!metrics.projects.has(name)) metrics.projects.set(name, {cpu: series(), mem: series(), netIn: series(), netOut: series(), containers: null, unavailable: null});
+    const part = () => ({cpu: series(), mem: series(), netIn: series(), netOut: series(), containers: null, unavailable: null});
+    if (!metrics.projects.has(name)) metrics.projects.set(name, {...part(), staging: {...part(), containers: 0}});
     return metrics.projects.get(name);
   }
   const push = (arr, v) => { arr.push(v == null ? null : v); arr.shift(); };
+  /** One environment's figures into its series; a missing part (staging not up, project gone) pushes gaps. */
+  function pushPart(p, row) {
+    push(p.cpu, row?.cpu_pct); push(p.mem, row?.mem_bytes); push(p.netIn, row?.net_rx_bytes_per_s); push(p.netOut, row?.net_tx_bytes_per_s);
+  }
   function addSample(s) {
     if (metrics.seq != null && s.seq <= metrics.seq) return;
     metrics.seq = s.seq; metrics.lastAt = performance.now();
@@ -123,10 +139,11 @@
     const seen = new Set();
     for (const row of s.projects || []) {
       const p = projectSeries(row.project); seen.add(row.project);
-      push(p.cpu, row.cpu_pct); push(p.mem, row.mem_bytes); push(p.netIn, row.net_rx_bytes_per_s); push(p.netOut, row.net_tx_bytes_per_s);
-      p.containers = row.containers; p.unavailable = row.unavailable;
+      pushPart(p, row); p.containers = row.containers; p.unavailable = row.unavailable;
+      // Staging is its own part: null while its containers are not up.
+      pushPart(p.staging, row.staging); p.staging.containers = row.staging?.containers || 0; p.staging.unavailable = row.staging?.unavailable ?? null;
     }
-    for (const [name, p] of metrics.projects) if (!seen.has(name)) { push(p.cpu, null); push(p.mem, null); push(p.netIn, null); push(p.netOut, null); }
+    for (const [name, p] of metrics.projects) if (!seen.has(name)) { pushPart(p, null); pushPart(p.staging, null); p.staging.containers = 0; }
   }
   // The first read fills the history; live samples that land meanwhile wait here, then follow it.
   let held = null;
@@ -171,7 +188,7 @@
     es.addEventListener("snapshot", e => {
       if (source !== es) return;
       applySnapshot(data(e));
-      setState("live"); emit("snapshot", snap);
+      setState("live"); emit("snapshot", snap); watchSettling();
     });
     es.addEventListener("metrics", e => {
       if (source !== es) return;
@@ -211,11 +228,11 @@
   BM.store = {
     snap, metrics, connect, loadCatalog, loadUi, loadSession, backfill, staleOf,
     get catalog() { return catalog; }, get ui() { return ui; }, get session() { return session; }, get live() { return state; },
-    entry, tier, can,
-    /** Projects the owner sees: real ones, minus system and plugin projects unless asked for. */
+    entry, tier, can, projectState,
+    /** Projects the owner sees: their own, plus plugins' own projects (status rows of kind "plugin") when asked for. */
     projects(includeSystem = false) {
       const rows = snap.status?.projects || [];
-      return rows.filter(r => includeSystem || !(r.kind === "plugin" || r.kind === "system" || r.fixture === true));
+      return rows.filter(r => includeSystem || r.kind !== "plugin");
     },
     project(name) { return (snap.status?.projects || []).find(r => r.project === name) || null; },
   };

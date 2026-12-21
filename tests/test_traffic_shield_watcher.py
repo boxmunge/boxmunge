@@ -10,6 +10,7 @@ from boxmunge.api.actions.traffic import SHIELD, TRAFFIC
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import validate
 from boxmunge.api.security_views import shield_view
+from boxmunge.domain_index import PRODUCTION, STAGING
 from boxmunge.host_metrics.sampler import SamplerFailed
 from boxmunge.traffic_shield import NO_CROWDSEC, NOT_ENABLED, NOT_MAPPED, PENDING, Missing, crowdsec
 from boxmunge.traffic_shield.caddy_metrics import HostCounters, Scrape
@@ -49,7 +50,59 @@ def test_live_sources_map_projects_by_manifest_hosts(paths):
     paths.project_manifest("tiny").write_text(MINIMAL_MANIFEST.replace(
         "  - tiny.example.com\n", "  - tiny.example.com\n  - www.tiny.example.com\n"))
     assert LiveSources(paths, warn=lambda *a: None).projects() == {
-        "tiny": ["tiny.example.com", "www.tiny.example.com"]}     # newapp: no manifest yet
+        ("tiny", PRODUCTION): ["tiny.example.com", "www.tiny.example.com"]}     # newapp: no manifest yet
+
+
+def test_live_sources_map_each_plugin_ui_host_to_its_plugin_project(paths, monkeypatch):
+    from types import SimpleNamespace
+    from boxmunge import plugin_store
+    (paths.state / "projects.txt").write_text("dashboard\n")
+    monkeypatch.setattr(plugin_store, "installed", lambda p: {
+        "dashboard": SimpleNamespace(host="UI.Box.example.com."), "gone": SimpleNamespace(host="old.example.com")})
+    assert LiveSources(paths, warn=lambda *a: None).projects() == {("dashboard", PRODUCTION): ["ui.box.example.com"]}
+
+
+def test_unreadable_plugin_registrations_are_warned_and_their_hosts_count_box_wide(paths, monkeypatch):
+    from boxmunge import plugin_store
+    from boxmunge.state import StateError
+    warned = []
+
+    def unreadable(p):
+        raise StateError("Cannot read plugin registrations")
+    (paths.state / "projects.txt").write_text("dashboard\n")
+    monkeypatch.setattr(plugin_store, "installed", unreadable)
+    assert LiveSources(paths, warn=lambda key, detail: warned.append((key, detail))).projects() == {}
+    assert warned == [("plugin hosts", "plugin UI hosts unknown, counted box-wide only: Cannot read plugin registrations")]
+
+
+def test_live_sources_name_the_sign_in_host_as_boxmunges_own(paths, monkeypatch):
+    from boxmunge import ui_config
+    from boxmunge.state import StateError
+    warned = []
+    live = LiveSources(paths, warn=lambda key, detail: warned.append(key))
+    assert live.platform_hosts() == frozenset()                              # no UI set up
+    monkeypatch.setattr(ui_config, "configured", lambda p: True)
+    monkeypatch.setattr(ui_config, "read", lambda p: {"version": 1, "auth_host": "auth.box.example.com"})
+    assert live.platform_hosts() == frozenset({"auth.box.example.com"}) and warned == []
+
+    def unreadable(p):
+        raise StateError("Cannot read UI configuration")
+    monkeypatch.setattr(ui_config, "read", unreadable)
+    assert live.platform_hosts() == frozenset() and warned == ["sign-in host"]
+
+
+def test_live_sources_map_a_running_staging_site_to_its_projects_staging(paths):
+    from boxmunge.staged_release import release_dir, slot_dir
+    (paths.state / "projects.txt").write_text("tiny\n")
+    paths.project_dir("tiny").mkdir(parents=True)
+    paths.project_manifest("tiny").write_text(MINIMAL_MANIFEST)
+    staged = release_dir(slot_dir(paths, "tiny"))
+    staged.mkdir(parents=True)
+    (staged / "manifest.yml").write_text(MINIMAL_MANIFEST.replace("  - tiny.example.com\n", "  - Beta.Tiny.example.com.\n"))
+    paths.caddy_sites.mkdir(parents=True, exist_ok=True)
+    paths.project_staging_caddy_site("tiny").write_text("staging site\n")
+    assert LiveSources(paths, warn=lambda *a: None).projects() == {
+        ("tiny", PRODUCTION): ["tiny.example.com"], ("tiny", STAGING): ["staging.beta.tiny.example.com"]}
 
 
 class Sources:
@@ -57,7 +110,9 @@ class Sources:
         self.count = 0
         self.scrape_result = None
         self.shield_reads = 0
-        self.mapping = {"shop": ["shop.example.com", "www.shop.example.com"], "blog": ["blog.example.com"]}
+        self.mapping = {("shop", PRODUCTION): ["shop.example.com", "www.shop.example.com"],
+                        ("shop", STAGING): ["staging.shop.example.com"], ("blog", PRODUCTION): ["blog.example.com"]}
+        self.platform = frozenset()
 
     def scrape(self):
         if self.scrape_result is not None:
@@ -68,10 +123,14 @@ class Sources:
             "shop.example.com": HostCounters(c, [c - 2, 0, 1, 1], 1000 * c, [c] * 11),
             "www.shop.example.com": HostCounters(1, [1, 0, 0, 0], 10, [1] * 11),
             "ui.example.com": HostCounters(c, [c, 0, 0, 0], 50, [c] * 11),
+            "staging.shop.example.com": HostCounters(2 * c, [2 * c, 0, 0, 0], 5, [2 * c] * 11),
         })
 
     def projects(self):
         return self.mapping
+
+    def platform_hosts(self):
+        return self.platform
 
     def shield(self, now):
         self.shield_reads += 1
@@ -98,9 +157,13 @@ def test_traffic_groups_hosts_by_project_and_matches_its_schema():
     assert fifteen["window"] == "15m" and fifteen["box"]["covered_s"] == 30
     shop = next(row for row in fifteen["projects"] if row["project"] == "shop")
     assert shop["requests"] == 21 and shop["status"] == {"2xx": 21, "3xx": 0, "4xx": 0, "5xx": 0}
-    assert fifteen["box"]["requests"] == 42                         # the UI host counts box-wide only
-    assert set(w._history.window(900, 1797600000.0 + clock[0])[0]) == {"shop.example.com", "_other"}
-    assert next(row for row in fifteen["projects"] if row["project"] == "blog")["requests"] == 0
+    # Its staging site counts apart, never folded into production or the box's other.
+    assert shop["staging"]["requests"] == 42 and shop["staging"]["covered_s"] == 30
+    assert fifteen["box"]["requests"] == 84                         # the UI host counts box-wide only
+    assert set(w._history.window(900, 1797600000.0 + clock[0])[0]) == {
+        "shop.example.com", "staging.shop.example.com", "_other"}
+    blog = next(row for row in fifteen["projects"] if row["project"] == "blog")
+    assert blog["requests"] == 0 and blog["staging"] is None
     assert len(fifteen["series"]) == 3 and data["unavailable"] == []
 
 
@@ -113,7 +176,22 @@ def test_a_host_outside_every_project_is_warned_about_not_dropped():
         w.tick()
         clock[0] += 10.0
     assert warned == ["traffic host ui.example.com"] * 2        # DailyWarnings keeps it to one a day
-    assert w.traffic()["windows"][0]["box"]["requests"] == 28
+    assert w.traffic()["windows"][0]["box"]["requests"] == 56
+
+
+def test_boxmunge_own_hosts_keep_their_row_and_are_not_warned_about():
+    clock, sources, warned, heard = [0.0], Sources(), [], []
+    sources.platform = frozenset({"ui.example.com"})
+    w = Watcher(sources, clock=lambda: clock[0], wall=lambda: 1797600000.0 + clock[0],
+                warn=lambda key, detail: warned.append(key))
+    w._thread = object()
+    w._listener = lambda dt, steps, mapped, platform: heard.append((sorted(steps), platform))
+    for _ in range(3):
+        w.tick()
+        clock[0] += 10.0
+    assert warned == []
+    assert heard == [(["shop.example.com", "staging.shop.example.com", "ui.example.com"], frozenset({"ui.example.com"}))] * 2
+    assert w.traffic()["windows"][0]["box"]["requests"] == 56
 
 
 def test_before_two_scrapes_traffic_is_pending_and_null():
@@ -191,22 +269,23 @@ def test_a_missing_crowdsec_is_a_reason_per_source():
 
 def test_one_thread_for_many_readers_and_a_crash_is_reported_then_restarted():
     clock = [0.0]
-    started = threading.Event()
+    release, reported = threading.Event(), threading.Event()
 
     class Broken(Sources):
         def scrape(self):
-            started.set()
+            assert release.wait(30)
             raise RuntimeError("bug")
     failures = []
-    w = Watcher(Broken(), clock=lambda: clock[0], on_failure=failures.append, backoff=30.0)
+
+    def on_failure(message):
+        failures.append(message)
+        reported.set()  # the watcher has already cleared its thread
+    w = Watcher(Broken(), clock=lambda: clock[0], on_failure=on_failure, backoff=30.0)
     w.traffic()
     w.traffic()
     assert w.threads_started == 1
-    assert started.wait(5)
-    for _ in range(100):
-        if failures and w._thread is None:
-            break
-        threading.Event().wait(0.02)
+    release.set()
+    assert reported.wait(30)
     assert failures == ["RuntimeError: bug"]
     with pytest.raises(SamplerFailed):
         w.traffic()

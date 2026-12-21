@@ -320,6 +320,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) and `upgrade-root/adopt-pending.json` (the snapshots an upgrade could not adopt yet, retried by root's `check-all`: `backup_adopt`); `upgrade-root/plugin-swap.json` and `upgrade-root/plugin-prune.json` hold the root plugin swap and its repeatable image cleanup; `upgrade-root/plugin-ready.json` holds a prepared image waiting for the upgrade lock; `upgrade-root/plugin-images.json` records built image IDs and exact content tags, and `upgrade-root/plugin-removed-<plugin>.json` permits removal to finish after ownership retirement | `upgrade-root/` |
 | `root_health_scrub.py` | `_read` | `config/secrets.env`, `config/rclone/rclone.conf` and `boxmunge.yml` (root's tick, for the values it scrubs from its record; a link, FIFO or parse error raises ScrubSourceError naming only the file, error type and line, so no record is written). Tested in test_root_health_scrub.py |
 | `root_health.py` | `read_trusted` | `state/root-health.json` (deploy's `health` and `doctor`; 256 KiB cap) and `state/firewall-drops.json` (root's tick and the API worker's shield, through `firewall_drops/record.py`'s `load`; 1 MiB cap, refused when dated in the future): single-link regular file only, trusted only when owned by root and not group- or other-writable. Tested in test_root_health.py and test_firewall_drops.py |
+| `host_metrics/usage_store.py` | `read` | `state/usage-history.json`, the API worker's per-project CPU and traffic history (the worker's own load, and `usage.get` in any other process; 16 MiB cap): single-link regular file only, trusted only when owned by root or the reader and not group- or other-writable. A refusal is an error to readers; only the recording worker moves the file aside, with `fs_tree.rename_nofollow`. Tested in test_usage_history.py | `state/` |
 | `host_patching.py` | `reboot_time` | `/etc/apt/apt.conf.d/20auto-upgrades`, the OS reboot time a patch window must not hold | `/etc/` |
 | `host_patching_carry.py` | `carry_over_no_auto_updates` | `boxmunge.yml`, before the upgrade writes the held `host_patching` block of a box without automatic updates | `config/` |
 | `cve/breaker.py` | `read_held`, `alert_pending` | `cve-breaker.json` | `state/` |
@@ -1146,9 +1147,24 @@ layout/panel APIs. `wall.html`, `wall.js` and `wall.css` are the serving step's
 page assets; the remaining aliases name existing shipped files. Do not serve
 a directory or add independent permissive path patterns. The gate image and
 source transfer include the module and the same-origin pairing script.
-`/__boxmunge/wall/footer` renders the shared owner-sign-in link; the starter
-footer must include it (or use `WALL_LEAVE_PATH` from the table). After an
-ended response, stop polling so the screen does not keep requesting sign-in.
+Screen pages, including the gate's ended and pair-again pages, have nothing to
+click: a wall display has no one to click it. They say "Ask the owner to create
+a new status screen from the dashboard." There is no route that leaves screen
+mode; a GET must not clear the screen cookie. After an ended response, stop
+polling so the screen does not keep requesting sign-in.
+
+Screen and owner identities coexist in one browser. For `/__boxmunge/wall*`
+(pairing) and every `/wall/` and `/api/wall/` route, the gate decides from the
+screen cookie alone: it never reads or changes the owner session there, and an
+owner session without a screen cookie gets a 403 on those routes. Every other
+route uses the owner session exactly as before, so a screen cookie never
+authorizes a dashboard route while the owner is signed in, and owner sign-in no
+longer clears the screen cookie. A paired page cannot send owner requests from
+the same browser: the starter serves screen responses with
+`connect-src <origin>/api/wall/`, so the browser refuses its fetches to any
+other route, and with `Cross-Origin-Opener-Policy: same-origin`, so a screen
+page keeps no opener relation with an owner window. Caddy strips all cookies
+before the plugin.
 
 The starter separates screen reads from the owner's read backlog: `Budget` has
 an independent two-request `wall` lane with four running/waiting requests. Its

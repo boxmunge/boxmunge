@@ -94,8 +94,9 @@ def _autofix_probe_without_docker(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_nft(request, monkeypatch):
-    """Outside the integration tier root's tick finds no nft (its firewall
-    drop record says `source unreadable`): never the host's ruleset."""
+    """Outside the integration tier root's tick finds no nft, iptables-save
+    or ip6tables-save (they share nft.PATH; its firewall drop record says
+    `source unreadable`): never the host's ruleset."""
     if request.node.get_closest_marker("integration"):
         return
     monkeypatch.setattr("boxmunge.firewall_drops.nft.PATH", "")

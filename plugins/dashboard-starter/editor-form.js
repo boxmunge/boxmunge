@@ -53,21 +53,51 @@ BM.editorForm = (() => {
       return result;
     };
   }
-  async function bindings(type, context, api) {
+  // Source catalogue cache, one per api function: fetched when the editor opens, reused by every
+  // add-panel click, and refreshed in the background at most once per ttl (or forced on reopen).
+  function createSources(api, now = Date.now, ttl = 60000) {
+    const entries = new Map(), listeners = new Set();
+    function refresh(project) {
+      const entry = entries.get(project) || {state: "loading", catalog: null, error: null, at: 0, promise: null};
+      entries.set(project, entry);
+      if (entry.promise) return entry.promise;
+      entry.promise = (async () => {
+        try {
+          const catalog = await api("/api/app-catalog?" + new URLSearchParams({project}));
+          if (!Array.isArray(catalog.data) || !Array.isArray(catalog.actions)) throw new Error(S.unavailable);
+          Object.assign(entry, {state: "ready", catalog, error: null});
+        } catch (error) { Object.assign(entry, {state: "failed", catalog: null, error}); }
+      })().then(() => {
+        entry.at = now(); entry.promise = null;
+        for (const listener of [...listeners]) listener();
+      });
+      return entry.promise;
+    }
+    return {
+      ensure: (projects, force = false) => Promise.all(projects.map(project => {
+        const entry = entries.get(project);
+        return !entry || force || entry.promise || now() - entry.at >= ttl ? refresh(project) : Promise.resolve();
+      })),
+      view: projects => projects.map(project => ({project, ...(entries.get(project) || {state: "loading"})})),
+      subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    };
+  }
+  const caches = new WeakMap();
+  function sourcesFor(api) { if (!caches.has(api)) caches.set(api, createSources(api)); return caches.get(api); }
+  const wantsCatalogs = type => type.sources.some(source => ["app", "action"].includes(source));
+  const prefetch = (api, projects, force = false) => sourcesFor(api).ensure(projects.map(item => item.project), force);
+  function bindings(type, context, states) {
     const result = [], projects = context.projects.map(item => item.project);
     // Each catalogue failure remains visible without discarding successful reads.
-    const failures = [];
-    const catalogs = (await Promise.all((type.sources.some(source => ["app", "action"].includes(source)) ? projects : []).map(async project => {
-      try {
-        const catalog = await api("/api/app-catalog?" + new URLSearchParams({project}));
-        if (!Array.isArray(catalog.data) || !Array.isArray(catalog.actions)) throw new Error(S.unavailable);
-        return {project, catalog};
-      } catch (error) {
+    const failures = [], catalogs = []; let pending = false;
+    for (const {project, state, catalog, error} of states) {
+      if (state === "ready") catalogs.push({project, catalog});
+      else if (state === "loading") pending = true;
+      else {
         const forbidden = error.code === "forbidden" || error.status === 403 || /forbidden|not allowed|does not allow|grant/i.test(error.message);
         failures.push({label: `${project}: ${forbidden ? S.notAllowed : /timeout|timed out/i.test(error.message) ? S.timeout : S.unavailable}`, detail: forbidden && /Add.*plugins.*allow/i.test(error.message) && !/(?:^|\s)\//.test(error.message) ? error.message : "", group: S.unavailableProjects, needs: true});
-        return null;
       }
-    }))).filter(Boolean);
+    }
     const names = [...projects, ...(context.project && projects.includes(context.project) ? [S.scope] : [])];
     if (type.sources.includes("box")) for (const box of Object.keys(BM.readRoutes)) {
       const accepted = {"health-strip": ["health.get"], "status-grid": ["status.get"], "app-panels": ["status.get"], timeline: ["jobs.list", "project.get"], stat: ["health.get", "project.get"], chart: [], sparkline: [], feed: ["status.get"]}[type.name];
@@ -89,6 +119,7 @@ BM.editorForm = (() => {
         result.push({group: S.actions, label: `${S.actionLabel(item.name)} · ${project === S.scope ? S.selectedProject : project}`, action: item.name, params: {project}, schema: item.params, needs: BM.actionAllowed(item, actual) ? null : "manage"});
       }
     }
+    if (pending) result.push({group: S.appData, label: S.loadingApp, needs: true, pending: true});
     return result.concat(failures);
   }
   async function panel(parent, type, existing, context, api, submit, cancel, failure) {
@@ -96,36 +127,44 @@ BM.editorForm = (() => {
     form.addEventListener("submit", event => event.preventDefault());
     form.append(node("h3", S.formTitle(S.typeNames[type.name] || type.name, existing), "bm-h3"));
     const readTitle = field(form, "title", {type: "string", maxLength: 256}, existing?.title || "", true);
-    const loading = node("p", S.loadingSources, "bm-small"); loading.setAttribute("role", "status");
-    const cancelLoading = node("button", S.cancel, "bm-btn"); cancelLoading.type = "button"; cancelLoading.addEventListener("click", cancel);
-    form.append(loading, cancelLoading); parent.replaceChildren(form); form.setAttribute("aria-busy", "true"); form.querySelector("input")?.focus();
-    const choices = await bindings(type, context, api);
-    if (context.current && !context.current()) return;
-    loading.remove(); cancelLoading.remove(); form.setAttribute("aria-busy", "false");
-    const label = node("label", S.binding, "bm-field"), select = node("select", undefined, "bm-select"); select.name = "binding"; label.append(select); form.append(label);
-    const placeholder = node("option", S.chooseSource); placeholder.value = ""; select.append(placeholder); select.required = true;
-    const groups = new Map();
-    choices.forEach((choice, i) => {
-      if (choice.group === S.unavailableProjects) return;
-      if (!groups.has(choice.group)) { const group = node("optgroup"); group.label = choice.group; groups.set(choice.group, group); select.append(group); }
-      const option = node("option", choice.needs && choice.needs !== true ? `${choice.label} (needs ${choice.needs})` : choice.label);
-      option.value = String(i); option.disabled = !!choice.needs; groups.get(choice.group).append(option);
-    });
-    const index = existing ? choices.findIndex(choice => !choice.needs && JSON.stringify(choice.source || choice.action) === JSON.stringify(existing.source || existing.action) && (!choice.params || choice.params.project === existing.params?.project)) : -1;
-    select.value = index < 0 ? "" : String(index);
-    if (existing && index < 0) {
-      const project = existing.source?.app || existing.source?.project || existing.action?.app || existing.params?.project;
-      const actual = project === S.scope ? context.project : project;
-      const outside = actual !== undefined && actual !== null && !context.projects.some(item => item.project === actual);
-      form.append(node("p", outside ? BM.panelStrings.projectNotAllowed(actual || S.selectedProject) : S.unavailableBinding, "bm-error"));
-    }
-    if (!choices.some(choice => !choice.needs)) form.append(node("p", S.noSources, "bm-small"));
-    const refused = choices.filter(choice => choice.group === S.unavailableProjects);
-    if (refused.length) {
-      const disclosure = node("details", undefined, "bm-editor-source-details");
-      disclosure.append(node("summary", S.projectsUnavailable(refused.length)));
-      for (const choice of refused) disclosure.append(node("p", [choice.label, choice.detail].filter(Boolean).join(". "), "bm-small"));
-      form.append(disclosure);
+    const sources = sourcesFor(api), wanted = wantsCatalogs(type) ? context.projects.map(item => item.project) : [];
+    const settled = sources.ensure(wanted);
+    const label = node("label", S.binding, "bm-field"), select = node("select", undefined, "bm-select"), notes = node("div", undefined, "bm-editor-notes");
+    select.name = "binding"; select.required = true; label.append(select); form.append(label, notes);
+    form.setAttribute("aria-busy", "true"); parent.replaceChildren(form); form.querySelector("input")?.focus();
+    let choices = [], index = -1;
+    const matches = choice => !choice.needs && JSON.stringify(choice.source || choice.action) === JSON.stringify(existing.source || existing.action) && (!choice.params || choice.params.project === existing.params?.project);
+    // Rebuilt in place whenever catalogue state changes; the box-read group never waits on the network.
+    function renderChoices() {
+      const kept = select.value === "" ? null : choices[Number(select.value)], before = select.value;
+      choices = bindings(type, context, sources.view(wanted));
+      const placeholder = node("option", S.chooseSource); placeholder.value = ""; select.replaceChildren(placeholder);
+      const groups = new Map();
+      choices.forEach((choice, i) => {
+        if (choice.group === S.unavailableProjects) return;
+        if (!groups.has(choice.group)) { const group = node("optgroup"); group.label = choice.group; groups.set(choice.group, group); select.append(group); }
+        const option = node("option", choice.needs && choice.needs !== true ? `${choice.label} (needs ${choice.needs})` : choice.label);
+        option.value = String(i); option.disabled = !!choice.needs; groups.get(choice.group).append(option);
+      });
+      index = existing ? choices.findIndex(matches) : -1;
+      const keptIndex = kept ? choices.findIndex(choice => !choice.needs && JSON.stringify([choice.source || choice.action, choice.params]) === JSON.stringify([kept.source || kept.action, kept.params])) : -1;
+      select.value = keptIndex >= 0 ? String(keptIndex) : kept ? "" : index < 0 ? "" : String(index);
+      const waiting = choices.some(choice => choice.pending), refused = choices.filter(choice => choice.group === S.unavailableProjects), next = [];
+      if (existing && index < 0 && !waiting) {
+        const project = existing.source?.app || existing.source?.project || existing.action?.app || existing.params?.project;
+        const actual = project === S.scope ? context.project : project;
+        const outside = actual !== undefined && actual !== null && !context.projects.some(item => item.project === actual);
+        next.push(node("p", outside ? BM.panelStrings.projectNotAllowed(actual || S.selectedProject) : S.unavailableBinding, "bm-error"));
+      }
+      if (!waiting && !choices.some(choice => !choice.needs)) next.push(node("p", S.noSources, "bm-small"));
+      if (refused.length) {
+        const disclosure = node("details", undefined, "bm-editor-source-details");
+        disclosure.append(node("summary", S.projectsUnavailable(refused.length)));
+        for (const choice of refused) disclosure.append(node("p", [choice.label, choice.detail].filter(Boolean).join(". "), "bm-small"));
+        next.push(disclosure);
+      }
+      notes.replaceChildren(...next);
+      return select.value !== before;
     }
     const params = node("fieldset"), options = node("fieldset"); form.append(params, options);
     const preview = node("p", undefined, "bm-small"), localError = node("p", undefined, "bm-error"); form.append(preview, localError);
@@ -171,6 +210,11 @@ BM.editorForm = (() => {
     function checkValue() { try { validate(readOptions()); localError.textContent = ""; add.disabled = false; } catch (error) { localError.textContent = error.message; add.disabled = true; } }
     options.addEventListener("input", checkValue); options.addEventListener("change", checkValue);
     select.addEventListener("change", async () => { try { await update(); } catch { localError.textContent = S.sourceFailed; failure(S.sourceFailed); } });
+    renderChoices();
+    const off = sources.subscribe(() => {
+      if (context.current && !context.current()) return off();
+      if (renderChoices()) update().catch(() => { localError.textContent = S.sourceFailed; failure(S.sourceFailed); });
+    });
     await update();
     form.addEventListener("submit", event => {
       event.preventDefault();
@@ -183,7 +227,10 @@ BM.editorForm = (() => {
         submit(result);
       } catch (error) { localError.textContent = error.message; failure(error.message); }
     });
-    if (!context.current || context.current()) { parent.replaceChildren(form); form.querySelector("input")?.focus(); }
+    await settled; off();
+    if (context.current && !context.current()) return;
+    form.setAttribute("aria-busy", "false");
+    parent.replaceChildren(form); form.querySelector("input")?.focus();
   }
-  return {identifier, title, field, panel};
+  return {identifier, title, field, panel, prefetch, createSources};
 })();

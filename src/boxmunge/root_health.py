@@ -50,9 +50,16 @@ _READ_LIMIT = 256 * 1024
 
 # The checks that need root for some or all of their verdict: as deploy they
 # skip (a PermissionError, or an explicit "needs root") or see only part of
-# what root sees. Root's tick runs these, and only these.
+# what root sees. Root's tick runs these, and only these. apid's worker runs
+# as root but sandboxed (systemd/boxmunge-apid-worker.service: read-only
+# outside state/, logs/ and config/ui-state, three capabilities, no netlink),
+# where a check that takes its root branch misreports, so the live-state
+# collector shows root's record for every check here instead of running it.
+# A check that branches on being root, or runs a root-only tool, belongs
+# here (tests/test_root_checks_guard.py fails otherwise). audit-log is one:
+# as root it gives back a logs/ left closed, which locks upgrade-root/.
 ROOT_CHECKS = frozenset({
-    "age-key", "aide", "app-admin", "appearance", "backup-signing",
+    "age-key", "aide", "app-admin", "appearance", "audit-log", "backup-signing",
     "crowdsec-bouncer", "crowdsec-firewall", "crowdsec-online", "dashboard-version",
     "docker-patching", "docker-userns", "fail2ban", "offsite-retention",
     "overlay-regen", "platform-files", "plugin-runner", "retention-bounds",
@@ -214,6 +221,9 @@ def merge_sourced(live: list[HealthCheck], paths: BoxPaths,
             merged.append((from_root(root, record, now), record.written_at))
         else:
             merged.append((check, None))
+    ran = {check.name for check in live}
+    merged += [(from_root(root, record, now), record.written_at)
+               for name, root in record.checks.items() if name in ROOT_CHECKS and name not in ran]
     return merged
 
 

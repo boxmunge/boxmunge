@@ -51,7 +51,7 @@ def status_token(paths: BoxPaths) -> tuple[Any, ...]:
     supply = paths.supply_chain_dir
     box = tuple(_mtime(path) for path in (
         paths.projects, paths.health_state, paths.deploy_state, paths.state / "autofix",
-        paths.state / "projects.txt", paths.config_file, supply, supply / "ledger",
+        paths.state / "projects.txt", paths.config / "plugins.yml", paths.config_file, supply, supply / "ledger",
         supply / "decisions", supply / "inflight"))
     try:
         names = sorted(entry.name for entry in os.scandir(paths.projects)

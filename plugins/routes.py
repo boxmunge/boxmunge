@@ -18,12 +18,13 @@ SETTINGS_READS = {"/api/settings": "settings.get", "/api/settings/test-alerts": 
 SETTINGS_WRITES = {"/api/settings/" + op.replace("_", "-"): "settings." + op
                    for op in ("set_offsite", "clear_offsite", "set_alerts", "clear_alerts")}
 # Controls that wait on the outside world (an off-site storage probe, a test
-# alert): the adapter runs them one at a time on a read slot, off the control
+# alert, saving alert keys: its Pushover send plus the settings lock can take
+# ~15 s): the adapter runs them one at a time on a read slot, off the control
 # lane. A list so later settings routes (alert channels) can join it. Worst
 # case while one runs: owner reads share the other read slot; live-state reads
 # answer in milliseconds, a cold app-data read in ~0.6 s, so the 6-read
 # backlog clears in ~4 s, well inside the 15 s lane wait.
-SLOW_CONTROLS = ["/api/settings/set-offsite", "/api/settings/test-alerts"]
+SLOW_CONTROLS = ["/api/settings/set-offsite", "/api/settings/test-alerts", "/api/settings/set-alerts"]
 SETTINGS_FIELDS = {
     "settings.set_offsite": ({"backend", "bucket", "path", "key_id", "key"},
                              {"max_age", "lifecycle_external", "region", "provider", "endpoint"}),
@@ -200,6 +201,7 @@ ROUTES = {
     "/api/metrics": ("metrics.get", ()),
     "/api/traffic": ("traffic.get", ()),
     "/api/shield": ("shield.get", ()),
+    "/api/usage": ("usage.get", ("window",)),
 }
 # Optional query fields per read, beyond its required ones.
 OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}, "traffic.get": {"project"},
@@ -207,6 +209,7 @@ OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit
 COUNT = re.compile(r"0|[1-9][0-9]{0,15}")
 # Largest value per numeric query field: a seq cursor (JSON-safe), a sample count, log lines.
 COUNT_MAX = {"after": 2**53 - 1, "limit": 450, "tail": 1000}
+USAGE_WINDOWS = {"24h", "7d", "30d"}
 SERVICE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}")
 # Sensitive reads run on the passkey sign-in session: the adapter forwards the gate's proof.
 SESSION_READS = frozenset({"project.logs", "security.project"})
@@ -257,6 +260,8 @@ def route_api(target: str) -> tuple[str, dict]:
         raise ValueError("Invalid project name; choose a project from the overview.")
     if "id" in params and not JOB.fullmatch(params["id"]):
         raise ValueError("Invalid job id; choose a job from Recent jobs.")
+    if "window" in params and params["window"] not in USAGE_WINDOWS:
+        raise ValueError("window must be 24h, 7d or 30d.")
     if "service" in params and not SERVICE.fullmatch(params["service"]):
         raise ValueError("Invalid service name; choose a service from the project's manifest.")
     for key in ("after", "limit", "tail"):

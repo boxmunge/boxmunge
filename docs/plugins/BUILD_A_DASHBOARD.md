@@ -44,11 +44,11 @@ it when a supervising process closes its input.
 |---|---|
 | `dashboard-starter/index.html` | Page shell: rail, top bar, the Box and Project views, and the Settings and sheet overlays |
 | `dashboard-starter/core.js`, `store.js`, `strings.js` | Helpers and router; one HTTP client, cache, live stream and metrics history; the owner's vocabulary |
-| `dashboard-starter/shell.js`, `home.js`, `project.js`, `appdata.js` | Rail and top bar; the Box screen; the Project screen; app data and app actions |
+| `dashboard-starter/shell.js`, `home.js`, `share-model.js`, `share.js`, `project.js`, `appdata.js` | Rail and top bar; the Box screen; its by-project donuts (pure model, then drawing); the Project screen; app data and app actions |
 | `dashboard-starter/actions.js`, `sheets.js` | Action runner (low-risk on click, passkey through the gate popup, job polling); job, jobs, logs and action sheets |
 | `dashboard-starter/charts.js` | Live canvas charts fed by the store's metrics history |
 | `dashboard-starter/settings.js`, `screens.js`, `customise.js`, `main.js` | Settings modal; status screens; layout editing; boot and routing |
-| `dashboard-starter/app.css`, `home.css`, `project.css`, `settings.css`, `sheets.css` | Owner-screen rules, token-only, without theme selectors |
+| `dashboard-starter/app.css`, `home.css`, `share.css`, `project.css`, `settings.css`, `sheets.css` | Owner-screen rules, token-only, without theme selectors |
 | `dashboard-starter/tokens.css`, `themes.json` | Generated built-in theme values and ids |
 | `dashboard-starter/layouts/*.json`, `layout.schema.json` | Built-in overview and project-scoped layouts, with their format |
 | `dashboard-starter/layout.js`, `panels/`, `editor*.js`, `style.css`, `wall.*` | Layout renderer, panel modules and editor; used by Customise and status screens only |
@@ -94,6 +94,7 @@ download or revert layouts; see the
 | GET `/api/job?id=…` | `job.get` | Job status; the starter polls it while a job it started runs |
 | GET `/api/status`, `/api/health`, `/api/jobs[?project=…]` | `status.get`, `health.get`, `jobs.list` | Fleet state, host checks and recent jobs |
 | GET `/api/metrics`, `/api/traffic`, `/api/shield` | `metrics.get`, `traffic.get`, `shield.get` | Live charts, traffic and the edge shield |
+| GET `/api/usage?window=24h` (`7d`, `30d`) | `usage.get` | Each project's share of CPU and traffic over the window |
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
 | GET `/api/backups?project=…` | `backups.list` | Snapshots and their status |
 | GET `/api/logs?project=…[&service=…][&tail=…]` | `project.logs` | Read-only logs; runs on the passkey sign-in session, needs the root sensitive-read entry |
@@ -235,7 +236,8 @@ measure Internet reachability.
    an approval, and check its returned URL against `/v1/ui`'s exact gate origin and the returned approval ID. The
    gate shows apid's plan and performs the passkey step. If you supply
    `return_to`, its page must accept a top-level GET document navigation from
-   another site: the gate sends the browser back from its own host. Keep
+   another site: the gate sends the browser back from its own host. Without it,
+   the gate closes the popup after approval (or links back, in a tab it cannot close). Keep
    same-origin checks on API, stream, asset and mutation routes.
 6. Wait for the exact approval ID to become `approved` on the dashboard's existing
    SSE stream. A single GET of `/api/approvals` catches up after reconnect. The gate
@@ -320,7 +322,9 @@ at admission and execution; source redeploys cannot expand it. `ui enable`
 (from the deploy shell, no sudo) installs the signed starter without an access
 question and lets it view every project, including later ones and their app
 data (only logs and security findings need separate grants). If nobody signs in
-with a passkey within 24 hours, the dashboard switches itself off. Root access controls
+with a passkey on any dashboard within 24 hours, sign-in switches off for every
+dashboard plugin on the box (see
+[How dashboards share the box](CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box)). Root access controls
 are described in [operations](../on-server/OPERATIONS.md#plugin-access-in-0131).
 
 Enroll a real passkey with `ui enroll` over SSH and open the printed enrollment

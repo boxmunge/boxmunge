@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Box (home) screen: verdict, needs-you, box live strip, projects, activity, traffic and shield.
+/* Box (home) screen: verdict, needs-you, box live strip, share by project, projects, activity, traffic and shield.
    Renders from the store at once and patches one section at a time; canvases are mounted once.
    The summary functions at the top are pure (no DOM) so tests/starter_home.cjs can load them. */
 "use strict";
@@ -8,23 +8,42 @@
   const {say} = BM.words;
 
   /* ---------- pure summaries ---------- */
-  /** The headline from the needs list: text, tone and glyph. */
-  function verdict(needs) {
+  /** Whether a snapshot can vouch for the box: "ok", "pending" (first health pass not in) or "stale" (the box
+      says health, status or jobs, everything the verdict reads, may be out of date), with the box's reason. */
+  function checksState(snap) {
+    if (!snap.health) return {state: "pending"};
+    const stale = (snap.stale || []).find(s => ["health", "status", "jobs"].includes(s.section));
+    return stale ? {state: "stale", reason: stale.reason} : {state: "ok"};
+  }
+  /** The headline from the needs list and the checks' state: text, tone, glyph and tooltip.
+      "All fine" only when nothing needs the owner AND the box checks are in and current. Setup gaps
+      (BM.words.setup) are no need: they only add " · 2 to set up" to "All fine". */
+  function verdict(needs, checksNow = {state: "ok"}, toSetUp = 0) {
     const n = needs.length;
-    if (!n) return {text: "All fine", tone: "ok", icon: "ok"};
-    const tone = needs.some(x => x.tone === "danger") ? "danger" : "warn";
-    return {text: n === 1 ? "1 thing needs you" : `${n} things need you`, tone, icon: "warn"};
+    if (n) {
+      const danger = needs.some(x => x.tone === "danger");
+      const text = danger ? (n === 1 ? "1 thing needs you" : `${n} things need you`) : (n === 1 ? "1 thing needs attention" : `${n} things need attention`);
+      return {text, tone: danger ? "danger" : "warn", icon: danger ? "fail" : "warn", tip: ""};
+    }
+    if (checksNow.state === "pending") return {text: "Checking…", tone: "info", icon: "refresh", tip: "The box checks are running for the first time; this takes a few seconds."};
+    if (checksNow.state === "stale") return {text: "Checks delayed", tone: "warn", icon: "stale", tip: say(checksNow.reason, "The box has not reported for a while.")};
+    if (toSetUp) return {text: `All fine · ${toSetUp} to set up`, tone: "ok", icon: "ok", tip: "Nothing is wrong. The list below has things worth setting up."};
+    return {text: "All fine", tone: "ok", icon: "ok", tip: ""};
   }
   /** Box checks: "12 of 13", with the checks that are not fine named in plain words. */
   function checks(health) {
     const list = health?.checks || [];
     if (!list.length) return null;
-    const bad = list.filter(c => c.status !== "ok");
+    const toneOf = c => BM.words.checkTone(c.status);
+    // A setup gap is no failure: it counts as passing, so the chip never contradicts "All fine".
+    const bad = list.filter(c => toneOf(c) !== "ok" && !BM.words.isSetup(c));
+    const gaps = list.filter(BM.words.isSetup);
     const ok = list.length - bad.length;
-    const tone = bad.some(c => c.status === "fail" || c.status === "error") ? "danger" : bad.length ? "warn" : "ok";
-    const tipText = bad.length
-      ? bad.map(c => `${BM.words.check(c.name)}: ${BM.words.checkDetail(c.name, c.detail) || (c.status === "warn" ? "Needs a look." : "Not fine.")}`).join(" ")
-      : "Every box check passes.";
+    const tone = bad.some(c => toneOf(c) === "danger") ? "danger" : bad.length ? "warn" : "ok";
+    const gapText = gaps.length ? ` To set up: ${gaps.map(c => BM.words.check(c.name)).join(", ")}.` : "";
+    const tipText = (bad.length
+      ? bad.map(c => `${BM.words.check(c.name)}: ${BM.words.checkDetail(c.name, c.detail) || BM.words.NEEDS_LOOK}`).join(" ")
+      : "Every box check passes.") + gapText;
     return {text: `${ok} of ${list.length}`, ok, total: list.length, tone, tip: tipText};
   }
   const TRAFFIC_REASONS = {
@@ -105,11 +124,13 @@
     const day = live.reduce((n, k) => n + fw[k].packets_24h, 0);
     const rated = live.filter(k => fw[k].per_min != null);
     const perMin = rated.reduce((n, k) => n + fw[k].per_min, 0);
-    const mins = Math.round(Math.max(0, ...rated.map(k => fw[k].interval_s || 0)) / 60);
-    const recent = !rated.length ? "" : mins === 5 ? ` \u00b7 ${tenth(perMin)}/min now` : ` \u00b7 ${tenth(perMin)}/min in the last ${mins} min`;
+    const secs = Math.max(0, ...rated.map(k => fw[k].interval_s || 0));
+    const mins = Math.round(secs / 60);
+    // Under a minute between readings the rate is noise (and would read "0 min"): say only the day's count.
+    const recent = !rated.length || secs < 60 ? "" : mins === 5 ? ` \u00b7 ${tenth(perMin)}/min now` : ` \u00b7 ${tenth(perMin)}/min in the last ${mins} min`;
     const per = live.map(k => `${FIREWALL_NAMES[k]} ${BM.fmt.num(fw[k].packets_24h)} in 24 h.`).join(" ");
     const part = live.some(k => fw[k].covered_s < 86400 - 600) ? " Counting began less than a day ago." : "";
-    const tipText = `${per}${part} UFW counts drops by its rules, including its default deny. CrowdSec counts packets from banned addresses. A policy drop outside UFW's chains is not counted.${why.length ? " " + why.join(" ") : ""}`;
+    const tipText = `${per}${part} UFW counts drops by its rules plus its default deny (the INPUT and FORWARD policy). CrowdSec counts its drops of banned addresses.${why.length ? " " + why.join(" ") : ""}`;
     return {state: "ok", text: `Firewall drops: ${compact(day)} in 24 h${recent}`, tip: tipText, day, perMin};
   }
   /** One Activity row's words from a job. */
@@ -122,10 +143,11 @@
       at: job.finished_at || job.started_at || job.created_at};
   }
   /** Whether a project's usage figures mean anything: stopped projects show a dash and a flat line,
-      unless containers still run (a paused app's maintenance page), which is worth saying. */
-  function usage(status, containers) {
-    const r = BM.words.running(status, {containers});
-    return {show: r.live, tip: r.tip};
+      unless containers still run (a paused app's maintenance page), which is worth saying.
+      `staging`: the staging containers running; `staging: true` in the answer adds the staging line. */
+  function usage(status, containers, staging = 0) {
+    const r = BM.words.running(status, {containers, staging: {containers: staging}});
+    return {show: r.live, staging: r.staging, tip: r.tip};
   }
   /** Byte readouts: "4.7 GB" as a number and a small unit. Rates share one unit across values. */
   function sized(text) { const i = text.lastIndexOf(" "); return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<small>${esc(text.slice(i + 1))}</small>`; }
@@ -153,10 +175,11 @@
   let el = null, S = {}, visible = false, dirty = true, refreshTimer = 0, pendingTimer = 0;
   const net = {traffic: null, trafficErr: null, shield: null, shieldErr: null};
   const rows = new Map();                        // project -> row element (keyed, canvases kept)
+  const stagingRows = new Map();                 // project -> its staging line (kept while the row is, hidden when staging is down)
   const showSystem = () => !!BM.settings?.prefs?.().system;
   const FLAT = new Array(M.N).fill(0);
   const DASH_EM = "—";
-  const usageOf = name => usage(BM.store.project(name)?.status, M.projects.get(name)?.containers);
+  const usageOf = name => { const p = M.projects.get(name); return usage(BM.store.project(name)?.status, p?.containers, p?.staging?.containers); };
 
   function cell(key, label, series, format, colors, opts) {
     return {key, label, series, format, colors, opts};
@@ -179,6 +202,7 @@
     el.innerHTML = `
       <header class="verdict" id="h-verdict"></header>
       <section class="panel needs rows" id="h-needs" aria-label="Needs you" hidden></section>
+      <section class="panel needs setup rows" id="h-setup" aria-label="To set up" hidden></section>
       <section class="sec" aria-label="Box resources">
         <div class="sec-h"><h2>Box</h2><span class="meta" id="h-mx-meta" hidden${tip("Hover a chart to read any moment.")}>${ic("chart", "sm")}Last 15 min</span></div>
         <div class="panel">
@@ -190,6 +214,7 @@
           </div>
         </div>
       </section>
+      <section class="sec" aria-label="Share by project" id="h-share-sec"></section>
       <div class="home-grid">
         <section class="sec" aria-label="Projects">
           <div class="sec-h"><h2>Projects</h2><span class="meta" id="h-pcount"></span></div>
@@ -206,9 +231,10 @@
           </section>
         </div>
       </div>`;
-    S = {verdict: el.querySelector("#h-verdict"), needs: el.querySelector("#h-needs"), mxOff: el.querySelector("#h-mx-off"),
+    S = {verdict: el.querySelector("#h-verdict"), needs: el.querySelector("#h-needs"), setup: el.querySelector("#h-setup"), mxOff: el.querySelector("#h-mx-off"),
       mx: el.querySelector("#h-mx"), mxMeta: el.querySelector("#h-mx-meta"), projects: el.querySelector("#h-projects"), pcount: el.querySelector("#h-pcount"),
       activity: el.querySelector("#h-activity"), traffic: el.querySelector("#h-traffic")};
+    BM.share.mount(el.querySelector("#h-share-sec"), {onPeriod: pickPeriod});
     for (const c of CELLS) {
       BM.charts.mount(el.querySelector(`canvas[data-c="${c.key}"]`), {kind: "strip", group: "box", series: c.series, color: c.colors, ...c.opts});
       BM.charts.readout(el.querySelector(`[data-r="${c.key}"]`), {group: "box", series: c.series, format: c.format});
@@ -219,7 +245,8 @@
   function renderVerdict() {
     const snap = BM.store.snap;
     if (!snap.status) { BM.ui.patch(S.verdict, `<span class="skel skel-h"></span>`); return; }
-    const v = verdict(BM.words.needs(snap)), c = checks(snap.health), sh = shield(net.shield, net.shieldErr);
+    // The verdict, the needs list and the checks chip all read snap.health, the same section the checks grid shows.
+    const v = verdict(BM.words.needs(snap), checksState(snap), BM.words.setup(snap).length), c = checks(snap.health), sh = shield(net.shield, net.shieldErr);
     const facts = [];
     if (c) facts.push(`<span class="chip c-${c.tone}"${tip(c.tip, "Box checks")}>${ic("shield")}${esc(c.text)}</span>`);
     if (M.cpus) {
@@ -228,14 +255,24 @@
     }
     if (sh.state === "ok" && sh.active != null)
       facts.push(`<span class="chip"${tip(`Addresses the shield is blocking now. ${sh.attackText} attacks stopped in the last day.`, "Shield")}>${ic("lock")}${esc(sh.banText)}</span>`);
-    BM.ui.patch(S.verdict, `<span class="glyph c-${v.tone}">${ic(v.icon)}</span><h1>${esc(v.text)}</h1><div class="facts">${facts.join("")}</div>`);
+    BM.ui.patch(S.verdict, `<span class="glyph c-${v.tone}">${ic(v.icon)}</span><h1${tip(v.tip)}>${esc(v.text)}</h1><div class="facts">${facts.join("")}</div>`);
   }
   function renderNeeds() {
     const list = BM.store.snap.status ? BM.words.needs(BM.store.snap) : [];
     S.needs.hidden = !list.length;
     BM.ui.patch(S.needs, list.map(n => {
+      const body = `${ic(n.icon, "lead")}<span class="txt"><b>${esc(n.title)}</b><span class="why"${tip(n.tip)}>${esc(n.why)}</span></span>`;
+      if (n.check) return `<div class="need c-${n.tone}">${body}</div>`;     // a box check has no page of its own
       const href = n.claim ? BM.router.href(null, "settings") : BM.router.href(n.project);
-      return `<a class="need c-${n.tone}" href="${href}">${ic(n.icon, "lead")}<span class="txt"><b>${esc(n.title)}</b><span class="why"${tip(n.tip)}>${esc(n.why)}</span></span><span class="btn sm">Open</span></a>`;
+      return `<a class="need c-${n.tone}" href="${href}">${body}<span class="btn sm">Open</span></a>`;
+    }).join(""));
+    // Setup gaps: quieter, and never counted by the verdict. Where Settings covers one, it opens that row.
+    const gaps = BM.store.snap.status ? BM.words.setup(BM.store.snap) : [];
+    S.setup.hidden = !gaps.length;
+    BM.ui.patch(S.setup, gaps.map(g => {
+      const body = `${ic("info", "lead")}<span class="txt"><b>${esc(g.title)}</b><span class="why">${esc(g.why)}</span></span>`;
+      if (!g.section) return `<div class="need c-info">${body}</div>`;
+      return `<a class="need c-info" href="${BM.router.href(null, "settings", g.section)}">${body}<span class="btn sm">Set up</span></a>`;
     }).join(""));
   }
   function renderMetrics() {
@@ -243,7 +280,8 @@
       const r = M.box.diskRead[i], w = M.box.diskWrite[i];
       diskSum[i] = r == null && w == null ? null : (r || 0) + (w || 0);
     }
-    if (!visible) return;
+    if (!visible || document.hidden) return;          // a hidden tab catches up on visibilitychange
+    renderShareMem();
     const hasData = M.box.cpu.some(v => v != null) || M.box.mem.some(v => v != null);
     const off = M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && !hasData ? "The box could not measure its resources just now." : "";
     S.mxOff.hidden = !off; S.mx.hidden = !!off;
@@ -261,17 +299,32 @@
   function makeRow(name) {
     const a = document.createElement("a");
     a.className = "prow"; a.href = BM.router.href(name);
-    a.innerHTML = `<span class="dot"></span><span class="name"><b>${esc(name)}</b><span class="ago"></span></span><span class="state"></span>
-      <span class="spark cpu"><canvas aria-hidden="true"></canvas><span class="v"></span></span>
-      <span class="spark mem"><canvas aria-hidden="true"></canvas><span class="v"></span></span><span class="chev">${ic("chevr", "sm")}</span>`;
-    const ser = key => () => usageOf(name).show ? M.projects.get(name)?.[key] : FLAT;
-    const dim = () => !usageOf(name).show;
-    const shown = f => values => usageOf(name).show ? f(values) : DASH_EM;
+    a.innerHTML = `<span class="dot"></span><span class="name"><b>${esc(name)}</b><span class="ago"></span></span><span class="state"><span class="sw"></span><span class="only" hidden>Only staging is running</span></span>
+      ${sparks()}<span class="chev">${ic("chevr", "sm")}</span>`;
+    mountSparks(a, () => usageOf(name).show, () => M.projects.get(name));
+    return a;
+  }
+  const sparks = () => `<span class="spark cpu"><canvas aria-hidden="true"></canvas><span class="v"></span></span>
+      <span class="spark mem"><canvas aria-hidden="true"></canvas><span class="v"></span></span>`;
+  /** A line's CPU and memory sparklines: `live()` says whether its figures mean anything, `part()` gives its series. */
+  function mountSparks(a, live, part) {
+    const ser = key => () => live() ? part()?.[key] : FLAT;
+    const dim = () => !live();
+    const shown = f => values => live() ? f(values) : DASH_EM;
     const [cc, mc] = a.querySelectorAll("canvas"), [cv, mv] = a.querySelectorAll(".v");
     BM.charts.mount(cc, {kind: "spark", win: 150, series: [ser("cpu")], color: ["series-1"], floor: 5, dim});
     BM.charts.mount(mc, {kind: "spark", win: 150, series: [ser("mem")], color: ["series-2"], range: true, dim});
     BM.charts.readout(cv, {series: [ser("cpu")], format: shown(fPct)});
     BM.charts.readout(mv, {series: [ser("mem")], format: shown(fBytes)});
+  }
+  /** The project's staging line: subordinate, its own state, CPU and memory; shown only while staging runs. */
+  function makeStagingRow(name) {
+    const a = document.createElement("a");
+    a.className = "prow stg"; a.href = BM.router.href(name); a.hidden = true;
+    a.setAttribute("aria-label", `${name}, staging`);
+    a.innerHTML = `<span></span><span class="name"><span class="env">staging</span></span><span class="state"><span class="st c-ok"${tip("Staging's containers are running.")}>Running</span></span>
+      ${sparks()}<span></span>`;
+    mountSparks(a, () => usageOf(name).staging, () => M.projects.get(name)?.staging);
     return a;
   }
   function renderProjects() {
@@ -280,15 +333,16 @@
     for (const s of S.projects.querySelectorAll(".skel")) s.remove();
     BM.ui.patch(S.pcount, String(list.length));
     const keep = new Set(list.map(r => r.project));
-    for (const [name, row] of rows) if (!keep.has(name)) { row.remove(); rows.delete(name); }
+    for (const [name, row] of rows) if (!keep.has(name)) { row.remove(); rows.delete(name); stagingRows.get(name)?.remove(); stagingRows.delete(name); }
     for (const r of list) {
       let row = rows.get(r.project);
       if (!row) { row = makeRow(r.project); rows.set(r.project, row); }
-      const s = BM.words.state(r.status);
+      const s = BM.store.projectState(r);
       row.firstElementChild.className = `dot c-${s.tone}`;
       BM.ui.patch(row.querySelector(".ago"), r.deployed_at ? BM.ui.when(r.deployed_at, "") : "");
-      BM.ui.patch(row.querySelector(".state"), `<span class="st c-${s.tone}"${tip(s.tip)}>${esc(s.label)}</span>`);
-      S.projects.append(row);                    // keeps order; moving a node keeps its canvases
+      BM.ui.patch(row.querySelector(".sw"), `<span class="st c-${s.tone}"${tip(s.tip)}>${esc(s.label)}</span>`);
+      if (!stagingRows.has(r.project)) stagingRows.set(r.project, makeStagingRow(r.project));
+      S.projects.append(row, stagingRows.get(r.project));   // keeps order; moving a node keeps its canvases
     }
     rowTips();
     if (!list.length) BM.ui.patch(S.pcount, "0");
@@ -296,10 +350,13 @@
     if (!list.length && !empty) S.projects.insertAdjacentHTML("beforeend", `<div class="empty">No projects yet.</div>`);
     else if (list.length && empty) empty.remove();
   }
-  /** The usage tooltip on each row's figures (a paused app with running containers says so). */
+  /** The usage tooltip on each row's figures (a paused app with running containers says so), and the
+      staging line, shown while staging runs (live samples, not snapshots, say when it comes and goes). */
   function rowTips() {
     for (const [name, row] of rows) {
-      const t = usageOf(name).tip;
+      const u = usageOf(name), t = u.tip, line = stagingRows.get(name), only = row.querySelector(".only");
+      if (line && line.hidden === u.staging) line.hidden = !u.staging;
+      if (only.hidden === (u.staging && !u.show)) only.hidden = !(u.staging && !u.show);
       for (const sp of row.querySelectorAll(".spark")) {
         if ((sp.getAttribute("data-tip") || "") === t) continue;
         if (t) sp.setAttribute("data-tip", t); else sp.removeAttribute("data-tip");
@@ -348,30 +405,92 @@
   async function refreshNet(force = false) {
     await Promise.all([fetchOne("/api/traffic", "traffic", force), fetchOne("/api/shield", "shield", force)]);
     if (!visible) return;
-    renderTraffic(); renderVerdict();
+    renderTraffic(); renderVerdict(); renderShareUsage(false);
     // The watchers start on the first read and answer "first reading pending"; look once more shortly after.
     const pending = traffic(net.traffic, net.trafficErr).state === "pending" || shield(net.shield, net.shieldErr).state === "pending";
     clearTimeout(pendingTimer);
     if (pending && !force) pendingTimer = setTimeout(() => visible && refreshNet(true), 12000);
   }
 
-  function renderAll() { renderVerdict(); renderNeeds(); renderMetrics(); renderProjects(); renderActivity(); renderTraffic(); dirty = false; }
+  /* ---------- share by project: memory with every live sample; traffic and CPU from usage.get ---------- */
+  const share = {usage: new Map(), memInput: null, busyTimer: 0, retry: 0};   // usage: window -> {doc, err, at}
+  const usagePath = w => `/api/usage?window=${w}`;
+  const clock = t => new Date(t).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+  const lastOf = arr => arr ? arr[arr.length - 1] : null;
+  /** The *System projects* setting decides whether plugins' own projects are rows of their own here too, or
+      fold into System (memory, CPU) and boxmunge (traffic). */
+  function shareProjects() {
+    const users = BM.store.projects(showSystem()), names = new Set(users.map(r => r.project));
+    return {users, names, system: BM.store.projects(true).filter(r => !names.has(r.project))};
+  }
+  function renderShareColors() { BM.share.setColors(BM.shareModel.assignColors(BM.store.projects(showSystem()).map(r => r.project))); }
+  function renderShareMem() {
+    if (!BM.store.snap.status) return;
+    if (BM.charts.live || !share.memInput) {
+      const {users, system} = shareProjects(), used = lastOf(M.box.mem), age = performance.now() - M.lastAt;
+      const staleWhy = M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && age > 10000 ? "No new reading for more than 10 seconds." : "";
+      share.memInput = {used, total: M.box.memTotal, colors: BM.share.colors(),
+        failed: M.failed ? say(M.failed, "Live charts stopped.") : M.seq != null && used == null ? "The box could not measure its memory just now." : "",
+        asOf: used != null && staleWhy ? {time: clock(Date.now() - age), reason: staleWhy} : null,
+        users: users.flatMap(r => {
+          const p = M.projects.get(r.project), u = usageOf(r.project), v = lastOf(p?.mem), sv = lastOf(p?.staging?.mem);
+          const prod = v != null ? {name: r.project, value: v}
+            : u.show ? {name: r.project, value: null, reason: say(p?.unavailable, "No reading yet.")} : {name: r.project, value: 0};
+          if (!u.staging) return [prod];   // staging not up: no row (a stopped staging is not news)
+          return [prod, sv != null ? {name: r.project, env: "staging", value: sv}
+            : {name: r.project, env: "staging", value: null, reason: say(p.staging.unavailable, "No reading yet.")}];
+        }),
+        sys: system.map(r => ({name: r.project, value: lastOf(M.projects.get(r.project)?.mem) ?? 0}))};
+    }
+    BM.share.update("mem", BM.shareModel.memory({...share.memInput, paused: !BM.charts.live, detail: showSystem()}), {entry: true});
+  }
+  function renderShareUsage(entry) {
+    if (!BM.store.snap.status) return;
+    const w = BM.share.period, u = share.usage.get(w) || {}, {names, system} = shareProjects(), t = traffic(net.traffic, net.trafficErr);
+    const stale = u.doc && u.err ? {time: clock(u.at), reason: refusedText(u.err)}
+      : u.doc && Date.now() - u.at > 300000 ? {time: clock(u.at), reason: "These figures have not been refreshed for over 5 minutes."} : null;
+    const common = {doc: u.doc, window: w, users: [...names], systemNames: new Set(system.map(r => r.project)), colors: BM.share.colors(),
+      error: u.err ? refusedText(u.err) : "", stale, detail: showSystem()};
+    BM.share.update("web", BM.shareModel.usage("web", {...common, offText: t.state === "off" ? t.text : ""}), {entry});
+    BM.share.update("cpu", BM.shareModel.usage("cpu", {...common, offText: M.failed ? say(M.failed, "Live charts stopped.") : ""}), {entry});
+  }
+  async function refreshUsage(force = false) {
+    const w = BM.share.period, u = share.usage.get(w) || {};
+    share.usage.set(w, u);
+    try { const doc = await BM.cache.read(usagePath(w), {maxAge: 60000, force}); if (doc !== u.doc) { u.doc = doc; u.at = Date.now(); } u.err = null; }
+    catch (e) { u.err = e; }
+    if (!visible || w !== BM.share.period) return;
+    renderShareUsage(true);
+    // History starts with the upgrade: while a section has no reading yet, look once more shortly after.
+    clearTimeout(share.retry);
+    if (!force && u.doc && !(u.doc.cpu.covered_s && u.doc.traffic.covered_s)) share.retry = setTimeout(() => visible && refreshUsage(true), 15000);
+  }
+  /** A new period: keep the old rings until its figures arrive; past 150 ms, fade them and say it is loading. */
+  function pickPeriod(w) {
+    clearTimeout(share.busyTimer);
+    if (share.usage.get(w)?.doc) renderShareUsage(false);
+    else share.busyTimer = setTimeout(() => { for (const k of ["web", "cpu"]) BM.share.busy(k, `loading ${BM.shareModel.PERIOD[w]}…`); }, 150);
+    refreshUsage().finally(() => { clearTimeout(share.busyTimer); for (const k of ["web", "cpu"]) BM.share.busy(k, ""); });
+  }
+
+  function renderAll() { renderVerdict(); renderNeeds(); renderShareColors(); renderMetrics(); renderShareUsage(false); renderProjects(); renderActivity(); renderTraffic(); dirty = false; }
 
   function init(root) {
     el = root; build();
     net.traffic = BM.cache.peek("/api/traffic") ?? null; net.shield = BM.cache.peek("/api/shield") ?? null;
-    BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderProjects(); renderActivity(); });
+    BM.on("snapshot", () => { if (!visible) { dirty = true; return; } renderVerdict(); renderNeeds(); renderShareColors(); renderShareUsage(false); renderProjects(); renderActivity(); });
     BM.on("metrics", renderMetrics);
-    BM.on("prefs", () => { if (visible) renderProjects(); else dirty = true; });
+    document.addEventListener("visibilitychange", () => { if (visible && !document.hidden) renderMetrics(); });
+    BM.on("prefs", () => { if (visible) { renderProjects(); renderShareColors(); renderShareMem(); renderShareUsage(false); } else dirty = true; });
   }
   function show() {
     visible = true;
     if (dirty) renderAll(); else renderMetrics();
-    refreshNet();
+    refreshNet(); refreshUsage();
     clearInterval(refreshTimer);
-    refreshTimer = setInterval(() => { if (visible && !document.hidden) refreshNet(); }, 60000);
+    refreshTimer = setInterval(() => { if (visible && !document.hidden) { refreshNet(); refreshUsage(); } }, 60000);
   }
-  function hide() { visible = false; clearInterval(refreshTimer); clearTimeout(pendingTimer); }
+  function hide() { visible = false; clearInterval(refreshTimer); clearTimeout(pendingTimer); clearTimeout(share.retry); }
 
-  BM.home = {init, show, hide, verdict, checks, traffic, shield, firewall, jobLine, usage, rateUnit};
+  BM.home = {init, show, hide, verdict, checksState, checks, traffic, shield, firewall, jobLine, usage, rateUnit};
 })();

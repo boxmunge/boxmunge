@@ -1,0 +1,15 @@
+{
+ "id": "0.13.5-staging-visibility",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "A project's staging copy now shows as part of its dashboard entry",
+ "change": "A project that has a staging copy now appears as one entry on the dashboard, with a staging line under it showing its state, CPU and memory. Staging's resource use is no longer counted as System, and shows in the donuts as the project's name followed by staging. Status screens show such a project as Staged. A project with only a staged release says Staging is running; production is not, instead of No containers are running. Its app data panel now says why it cannot be read (staged and not yet live, not deployed, paused, quarantined or stopped) instead of Could not read this. Reading app data from the staging copy itself is not available yet.",
+ "verify": "From the deploy shell run stage <project>, then open the dashboard: the project shows one entry with a staging line, which appears only while staging is running. A staged-only project shows the staging message and a plain reason in its App panel.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#588",
+  "#589"
+ ]
+}

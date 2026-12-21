@@ -41,6 +41,17 @@
 .appdata>.appitem+.appitem,.appitem>.appsub,.appitem>.stats+.appkv{border-top:var(--bm-bw) solid var(--bm-surface-border)}
 .appkv{padding:var(--bm-s3) var(--bm-s4)}
 .tbl-x{overflow-x:auto}
+/* more than 15 rows: their own scroll box, about 15 rows tall, the header row stays put */
+.tbl-x.tall{max-height:min(calc(15 * 2.75em + 2.5em),70vh);overflow:auto;overscroll-behavior:contain}
+.tbl-x.tall thead th{position:sticky;top:0;z-index:1;background:var(--bm-surface-solid);box-shadow:inset 0 calc(-1 * var(--bm-bw)) 0 var(--bm-surface-border)}
+/* app-data cells by column kind: tokens, times and numbers never break mid-word; ids truncate; text wraps at words, two lines */
+/* columns past the right edge: that edge fades, so the table reads as scrollable */
+.tbl-x[data-more]{-webkit-mask-image:linear-gradient(to left,transparent,black 28px);mask-image:linear-gradient(to left,transparent,black 28px)}
+.tbl .cut{display:block;max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbl.wide{width:auto;min-width:min(100%,24rem);max-width:100%}
+.tbl.wide td{overflow-wrap:normal;word-break:normal}
+.tbl td.idc .id{display:block;max-width:20ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--bm-font-mono);font-size:.95em}
+.tbl .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;min-width:20ch;max-width:56ch}
 .vlist{list-style:none;margin:0;padding:0}
 .vlist li{padding:6px var(--bm-s4);border-top:var(--bm-bw) solid var(--bm-surface-border);overflow-wrap:anywhere}
 .subh+.vlist li:first-child{border-top:0}
@@ -48,6 +59,7 @@
 
 /* releases: refs copy on click */
 .bm .ref{border:0;background:none;padding:0;cursor:copy;color:inherit;text-align:left}
+.rel-sub{font-size:var(--bm-size-2);margin-top:2px}
 .ref:hover{text-decoration:underline dotted;text-underline-offset:3px}
 .tbl td.nw{white-space:nowrap}
 
@@ -70,6 +82,7 @@
 .logbar .logmeta{flex:1;font-size:var(--bm-size-2)}
 .logbar .logsvc+.logmeta{flex:none}
 .logs{max-height:60vh;overflow-y:auto;border-radius:var(--bm-r-md);background:var(--bm-code-bg);border:var(--bm-bw) solid var(--bm-surface-border)}
+.logt{font-variant-numeric:tabular-nums}
 .logtext{white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--bm-s3);font-size:var(--bm-size-2);line-height:1.5}
 
 @media (max-width:1100px){
@@ -90,3 +103,11 @@
 @media (max-width:380px){
   .phead .acts .bar{flex-wrap:wrap;justify-content:flex-start}
 }
+
+/* Live: the staging line under production's, quieter and shorter. */
+.stg-live{border-top:var(--bm-bw) solid var(--bm-surface-border)}
+.stg-live .stg-h{padding:var(--bm-s2) var(--bm-s4) 0;font-size:var(--bm-size-1);color:var(--bm-text-3);text-transform:var(--bm-label-case)}
+.stg-live .cell-h .val{font-size:var(--bm-size-3)}
+.stg-live .cell canvas{height:40px}
+/* A live meta wrapped for its tooltip keeps the icon-to-text gap the bare meta has. */
+.sec-h [data-part="livemeta"] > span{display:inline-flex;align-items:center;gap:var(--bm-s2)}

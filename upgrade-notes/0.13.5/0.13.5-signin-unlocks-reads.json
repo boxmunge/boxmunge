@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-signin-unlocks-reads",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Signing in with your passkey unlocks logs and security views for that session",
+ "change": "Signing in to the dashboard with your passkey now also unlocks its read-only sensitive views for that browser session: project logs and security findings, the security summary, the supply-chain summary and per-project view, the session, passkey, sign-in and audit lists, and the shield view, which shows banned addresses with their countries and networks. The unlock lasts as long as the browser session, with its normal idle and absolute limits; there is no passkey prompt per read. Every change to projects, status screens, settings, sessions and passkeys still asks for a fresh passkey. Signing out, ending the session, removing its passkey or removing the plugin ends the unlock at once. A plugin still needs root's grant to read these (plugin access sensitive add, or plugin access security on); with it, it can read them while a signed-in browser uses it. Each read is audited.",
+ "verify": "Sign in and open a project's logs: they load without a second passkey prompt. The audit view lists each read. Downgrade: the older release asks for a passkey on every read again.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#555"
+ ]
+}

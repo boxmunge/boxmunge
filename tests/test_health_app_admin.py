@@ -79,3 +79,36 @@ def test_unreadable_app_keys_directory_skips_not_errors(paths, monkeypatch):
     monkeypatch.setattr(Path, 'iterdir', denied)
     check = check_app_admin(paths, show=INACTIVE)
     assert check.status == 'skip' and check.detail == SKIP_TEXT
+
+
+def _worker(state, result='success'):
+    from boxmunge.health_checks.app_admin import SOCKET, WORKER
+    return lambda: {UNIT: {'ActiveState': 'active'}, SOCKET: {'ActiveState': 'active'},
+                    WORKER: {'ActiveState': state, 'Result': result}}
+
+
+def test_stopped_worker_behind_active_socket_warns_usage_is_not_recorded(paths):
+    check = check_app_admin(paths, show=_worker('inactive'))
+    assert check.status == 'warn' and 'not running' in check.detail and 'usage history' in check.detail
+    assert 'sudo systemctl start boxmunge-apid-worker.service' in check.detail
+
+
+def test_failed_worker_warns_with_its_result(paths):
+    check = check_app_admin(paths, show=_worker('failed', 'exit-code'))
+    assert check.status == 'warn' and 'failed (exit-code)' in check.detail
+    assert 'reset-failed boxmunge-apid-worker.service' in check.detail
+
+
+def test_running_or_starting_worker_is_ok(paths):
+    assert check_app_admin(paths, show=_worker('active')).status == 'ok'
+    assert check_app_admin(paths, show=_worker('activating')).status == 'ok'
+
+
+def test_probe_includes_worker_service(monkeypatch):
+    from boxmunge.health_checks import app_admin
+    from subprocess import CompletedProcess
+    calls = []
+    monkeypatch.setattr(app_admin.subprocess, 'run', lambda cmd, **kw:
+                        calls.append(cmd) or CompletedProcess(cmd, 0, 'Id=boxmunge-apid-worker.service\n', ''))
+    app_admin.unit_state()
+    assert 'boxmunge-apid-worker.service' in calls[0]

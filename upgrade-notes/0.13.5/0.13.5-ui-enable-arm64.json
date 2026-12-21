@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-ui-enable-arm64",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "ui enable now works on arm64 boxes",
+ "change": "The dashboard starter image is now published for arm64 as well as amd64. On an arm64 box ui enable used to fail with no matching manifest for linux/arm64/v8; it now installs and runs the dashboard. Nothing changes on amd64 boxes. During the first stretch after an upgrade, ui enable and plugin installs say when that period ends and that a backup or a deploy over SSH ends it now.",
+ "verify": "On an arm64 box run ui enable: it pulls the starter and the dashboard comes up. If you enabled it in an earlier release on arm64 you could not, so there is nothing to repair.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#594"
+ ]
+}

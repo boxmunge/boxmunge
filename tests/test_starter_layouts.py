@@ -205,7 +205,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_actions_sheets.cjs', 'starter_app_panels.cjs', 'starter_charts.cjs', 'starter_editor.cjs', 'starter_editor_r4.cjs', 'starter_editor_r5.cjs', 'starter_home.cjs', 'starter_layouts.cjs', 'starter_project.cjs', 'starter_read_error_text.cjs', 'starter_reads.cjs', 'starter_render_wait.cjs', 'starter_screens.cjs', 'starter_settings_shell.cjs', 'starter_store.cjs', 'starter_wall.cjs', 'starter_wall_poll.cjs'])
+@pytest.mark.parametrize('script', ['starter_actions_sheets.cjs', 'starter_app_panels.cjs', 'starter_charts.cjs', 'starter_editor.cjs', 'starter_editor_r4.cjs', 'starter_editor_r5.cjs', 'starter_editor_prefetch.cjs', 'starter_home.cjs', 'starter_layouts.cjs', 'starter_live_charts.cjs', 'starter_project.cjs', 'starter_read_error_text.cjs', 'starter_reads.cjs', 'starter_render_wait.cjs', 'starter_screens.cjs', 'starter_settings_shell.cjs', 'starter_share.cjs', 'starter_store.cjs', 'starter_wall.cjs', 'starter_wall_poll.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -360,14 +360,14 @@ def test_owner_page_loads_its_own_token_only_styles():
     html = (ASSETS / 'index.html').read_text()
     # The owner page loads app.css and the screen sheets; style.css and starter.css serve walls and the editor.
     assert '/style.css' not in html and '/starter.css' not in html
-    for name in ('app.css', 'home.css', 'project.css', 'settings.css', 'sheets.css', 'screens.css'):
+    for name in ('app.css', 'home.css', 'share.css', 'project.css', 'settings.css', 'sheets.css', 'screens.css'):
         assert dev_server.ASSETS['/' + name] == (name, 'text/css; charset=utf-8')
         assert '/' + name in html
         css = (ASSETS / name).read_text()
         # Colours come from tokens; only the scrim's and a knob shadow's black are literal.
         assert not re.search(r'#[0-9a-fA-F]{3,8}\b', re.sub(r'#000[0-9a-fA-F]?\b', '', css)), name
         assert not re.search(r'\brgba?\(|\bhsla?\(|@import', css), name
-    for name in ('core.js', 'store.js', 'strings.js', 'charts.js', 'actions.js', 'sheets.js', 'shell.js', 'home.js',
+    for name in ('core.js', 'store.js', 'strings.js', 'charts.js', 'actions.js', 'sheets.js', 'shell.js', 'share-model.js', 'share.js', 'home.js',
                  'appdata.js', 'project.js', 'settings.js', 'customise.js', 'main.js'):
         assert dev_server.ASSETS['/' + name] == (name, 'text/javascript; charset=utf-8')
         assert '/' + name in html
@@ -435,7 +435,7 @@ def test_status_screen_assets_tokens_and_narrow_keyboard_controls():
     # Controls come from app.css (.btn/.ibtn, 40 px targets under 640 px); the list only lays them out.
     assert re.search(r'@media \(max-width:640px\)\{.*?\.scr-acts \.ibtn\{width:var\(--bm-ctl-h\);height:var\(--bm-ctl-h\)', css, re.S)
     assert re.search(r'\.scr-l\{[^}]*overflow-wrap:anywhere', css)
-    assert re.search(r'\.scr-link code\{[^}]*overflow-wrap:anywhere', css)
+    assert re.search(r'\.scr-code\{[^}]*overflow-wrap:anywhere', css)
     assert re.search(r'\.scr-sub\{[^}]*flex-wrap:wrap', css)
 
 
@@ -455,7 +455,7 @@ def test_status_screen_text_controls_errors_and_focus_have_aa_contrast(theme, mo
     css = (ASSETS / 'screens.css').read_text()
     # The one-time pairing link sits on code-bg in the theme's text colour (both checked above);
     # the list is token-only so every theme keeps that contrast.
-    assert re.search(r'\.scr-link code\{[^}]*background:var\(--bm-code-bg\)', css)
+    assert re.search(r'\.scr-code\{[^}]*background:var\(--bm-code-bg\)', css)
     assert '.scr-err{' in css
     assert not re.search(r'#[0-9a-fA-F]{3,6}\b|rgba?\(', css)
     assert min(contrast(text, surface) for surface in surfaces(tokens)) >= 3

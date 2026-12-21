@@ -51,11 +51,12 @@ above. The plugin cannot request access in its own schema-4 manifest.
 | `manage` | Operate plus permitted platform actions on that project. |
 
 Default platform reads need no project consent: `status.get`, `health.get`,
-`jobs.list`, `job.get`, `project.get`, `backups.list`, `metrics.get`, `traffic.get` and
-`shield.get`. This list excludes app
+`jobs.list`, `job.get`, `project.get`, `backups.list`, `metrics.get`, `traffic.get`,
+`shield.get` and `usage.get`. This list excludes app
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
+Box settings, status screens and appearance are open to any plugin with role `ui`, not only the starter; view access to every project, self-update on platform upgrade and the claim window belong to the starter alone. See [How dashboards share the box](plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box).
 
 In an ordinary schema-3 project manifest, merge this block:
 
@@ -364,12 +365,13 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `appearance.get` | none | `theme`, `mode`: box appearance; observe access without all-project coverage |
 | `themes.list` | none | `themes`: `{id, name, version, licence, builtin}` records, with `error` for a broken installed theme |
 | `themes.asset` | `id`, `asset` | Base64 `content`, fixed `content_type`, `sha256`; the GET route returns the decoded bytes |
-| `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
+| `status.get` | `project`? | `projects`: one row per project: `kind` (`plugin` for an installed plugin's own project, such as the dashboard's, else `project`), `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names; unavailable to 0.13.1 plugins |
 | `health.get` | `fresh`? | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`, and from the [live state](#live-state) `tier` fast, slow or root and `checked_at`); `fresh: true` runs every check now instead (seconds, not milliseconds) |
 | `metrics.get` | `project`?, `after`? (seq), `limit`? (1-450, default 150) | Live CPU, memory, network and disk `samples`, box-wide and per project, oldest first; see [Live box metrics](#live-box-metrics) |
 | `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
 | `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
+| `usage.get` | `window` (`24h`, `7d` or `30d`) | Each project's CPU seconds, requests and bytes out over the window, with the rest of the box's, for share-of-box charts; see [Usage history](#usage-history) |
 | `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
@@ -652,7 +654,8 @@ fixed `boxmunge-ui enable *` sudo rule), over supervisor SSH, or through
 boxmunge-cli's supervisor transport. A first enable (or `--all-projects`) writes
 root's `"*"` observe entry for the dashboard (origin `ui enable`) so it views
 every project, including later ones, app data included; a first enable also
-opens a 24-hour claim window that one passkey sign-in closes; see
+opens a 24-hour claim window that one passkey sign-in on any dashboard closes
+(the window covers every dashboard plugin on the box, not only the starter); see
 OPERATIONS.md, "Enable the optional UI". It checks DNS and any existing auth host
 before changing state, then probes anonymous registry access. A release installs
 `ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version
@@ -673,7 +676,10 @@ separately from a connection failure;
 either refusal changes nothing. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify.
 
-`ui setup --auth-host HOST` is the underlying host-key setup command. `ui enroll` creates a
+`ui setup --auth-host HOST` is the underlying host-key setup command. It creates the sign-in keys and host, not the gate; the
+gate is installed with the first plugin. For a box that only runs a custom dashboard, use
+`plugin install --auth-host HOST` and then `ui enroll`: no starter and no claim window.
+See [How dashboards share the box](plugins/CUSTOM_DASHBOARDS.md#how-dashboards-share-the-box). `ui enroll` creates a
 short-lived enrollment link over SSH. `ui passkeys list` and `ui passkeys remove`
 are the operator's recovery tools. The gate exposes narrow enrollment, login and
 approval pages. It never gets passkey-store write access or a signing key.
@@ -785,12 +791,16 @@ whatever the number of dashboards, tabs and status screens. It runs only while s
 reads it or a fleet stream is open, and stops two minutes after the last. Jobs and project
 state are reloaded when their files change (checked every one to two seconds) and every 30
 seconds. Health runs in tiers: quick state checks every 5 seconds, Docker, network and
-log checks every 60 seconds and shortly after a job or project change, and root-only results
-come from root's five-minute health record, with its age in their detail. Each answer carries
+log checks every 60 seconds and shortly after a job or project change. The serving daemon
+never runs the root-only checks itself: their results always come from root's five-minute
+health record, with `tier` root, its time as `checked_at` and its age in their detail. While
+that record is missing or stale, those checks are left out and one `root-health-record`
+warning says why. Each answer carries
 `collected_at` (when it was last confirmed against the files it watches) and `stale`: null when current, otherwise the
 reason it may be out of date (a refresh that failed, or none for a while). Old data is never
 presented as current. Permissions apply per caller on every read, exactly as for a live read.
-`health.get` with `fresh: true` runs every check now and updates the shared copy.
+`health.get` with `fresh: true` runs every check now (the root-only ones still come from
+root's record) and updates the shared copy.
 
 `app.data` answers from a short-lived cache per plugin, project, endpoint, arguments and
 cursor: up to 10 seconds old, then served with `stale: "refreshing"` while one background
@@ -822,10 +832,10 @@ leaves it out. The data is box-wide: every registered project's row is included,
 and a project's row needs no consent from that project (as `status.get` rows).
 One sampler per box serves every caller: it reads the kernel's counters every
 2 seconds (`/proc`, `/sys` and each container's cgroup v2 files; never
-`docker stats`) and keeps 15 minutes of samples. It starts at the first read and
-stops 15 minutes after the last one, so a box nobody watches pays nothing. The
-first read after a quiet spell returns no samples; the first arrives within
-`interval_s`.
+`docker stats`) and keeps 15 minutes of samples. On a box it runs for as long
+as the host service does, watched or not, so the first read returns the last 15
+minutes (less only in the first 15 minutes after the service starts). Each tick
+is a few kernel-file reads per container, so running it unwatched costs little.
 
 The result has `interval_s` (2), `window_s` (900), `since` (when this run of the
 sampler started; older history does not exist), `cpus` and `samples`, oldest
@@ -837,7 +847,7 @@ answer holds fewer samples so it stays within the host API's response size.
 | `seq` | Increases by one per sample. It starts at the host service's start time in Unix seconds, so a cursor from before a restart is always lower. A gap means you missed samples: read them with `after`. |
 | `at` | When the sample was taken (UTC). |
 | `box` | `cpu_pct` (0-100, the whole box), `mem_used_bytes`, `mem_total_bytes`, `net_rx_bytes_per_s`, `net_tx_bytes_per_s` (physical interfaces), `disk_read_bytes_per_s`, `disk_write_bytes_per_s` (physical disks), `disk_used_bytes`, `disk_total_bytes` (the root filesystem) |
-| `projects` | One row per registered project: `project`, `containers` (running), `cpu_pct` (share of the whole box, comparable with `box.cpu_pct`), `mem_bytes` (as `docker stats`), `net_rx_bytes_per_s`, `net_tx_bytes_per_s`, `disk_read_bytes_per_s`, `disk_write_bytes_per_s`, `unavailable` |
+| `projects` | One row per registered project: `project`, `containers` (running), `cpu_pct` (share of the whole box, comparable with `box.cpu_pct`), `mem_bytes` (as `docker stats`), `net_rx_bytes_per_s`, `net_tx_bytes_per_s`, `disk_read_bytes_per_s`, `disk_write_bytes_per_s`, `unavailable`: its production containers. `staging`: `null` while no container of its staging copy runs, else the same fields (`containers` to `unavailable`) for those containers |
 | `unavailable` | `{metric, reason}` for each box metric (`cpu`, `memory`, `network`, `disk_io`, `disk_space`) or `projects` that could not be read |
 
 A value the box cannot measure is `null` with a reason, never `0`. Reasons are
@@ -850,10 +860,14 @@ once a day per source, never to plugins. A missing or malformed kernel file
 nulls that metric; a project row's problems null only the fields they touch.
 Rates are `null` for one sample after a container starts or restarts or a
 counter goes backwards. A project with nothing running has `containers: 0` and
-`null` values with reason `no running containers`. When Docker cannot say which
+`null` values with reason `no running containers`; its staging copy may still
+run, under `staging`. A staging copy belongs to its project (compose project
+`<name>-staging`), never a row of its own, unless a project is registered under
+that very name. When Docker cannot say which
 containers belong to which project, `projects` is empty and `unavailable` names
 `projects`. If the sampler itself fails, `metrics.get` answers `failed` for
-30 seconds and then starts a fresh run.
+30 seconds and then starts a fresh run, with an empty history. Each failure in
+a row doubles that wait, up to 10 minutes; a good reading resets it.
 
 Charts: read history once with `metrics.get`, then open
 `GET /v1/events?metrics=1`. That is the fleet stream with one extra `metrics`
@@ -864,7 +878,7 @@ compare `seq` with the last one you drew and fill any gap with `metrics.get`
 change applies within one interval. If metrics fail on an open stream, it sends
 one `metrics-error` message (`code`, `message`) and no more metrics on that
 connection; fleet snapshots continue. Sizes: about 0.3 KB per sample for the box
-plus about 0.25 KB per project row. Pass `project` to keep one project's row.
+plus about 0.25 KB per project row (twice that while its staging copy runs). Pass `project` to keep one project's row.
 Any other query on an event stream is refused with `invalid_params`.
 
 ### Web traffic and shield
@@ -878,16 +892,22 @@ One watcher per box serves every caller. Nothing is read per request.
 **Traffic** comes from Caddy's own per-host metrics, which boxmunge turns on and
 serves on a unix socket in Caddy's own config volume only (never a port). The watcher reads them every
 10 seconds. Caddy keeps no history, so the watcher keeps 15 minutes in 10-second
-steps and 24 hours in 1-minute steps. It starts at the first read and runs until
-24 hours after the last one. `since` says when this run began. Each window's
+steps and 24 hours in 1-minute steps. It runs for as long as the API worker runs
+(it feeds the [usage history](#usage-history)); in a process that records no
+usage it starts at the first read and runs until 24 hours after the last one.
+`since` says when this run began. Each window's
 `covered_s` says how many of its seconds the history holds. A request counts
 under its project when its host is one of the project's manifest `hosts`. Other
 hosts (the UI, an override's extra names, requests for a host the box does not
-serve) count only in `box`.
+serve) count only in `box`. While a project's staging site is up, requests to
+its `staging.<host>` names count under that project's `staging`, never its
+production figures.
 
 The result has `step_s` (10), `since`, `windows` and `unavailable`. Each window
 has `window` (`15m` or `24h`), `seconds`, `box`, `projects` (one row per
-project with hosts) and `series`:
+project with hosts: its production hosts' figures, and `staging`, `null` unless
+its staging site is up, else the same summary fields for the staging hosts) and
+`series` (production hosts only):
 
 | Field | Meaning |
 |---|---|
@@ -929,15 +949,14 @@ Reasons: `CrowdSec not installed`, `source unreadable`, `source output too large
 
 **Firewall drops.** Reading nftables' counters needs a privilege the API worker
 does not have, so root's five-minute health tick reads them (`nft -j -t list
-ruleset`, at most 10 seconds) and keeps 24 hours of five-minute points in a
+ruleset`, `iptables-save -c` and `ip6tables-save -c`, each at most 10 seconds) and keeps 24 hours of five-minute points in a
 record of its own; the watcher reads that record with the other shield sources.
 `firewall` has `as_of` (when root last wrote the record; `null` when there is
 none), one object per source, and its own `unavailable`. The sources are `ufw`
-(rules in UFW's chains that drop or reject: invalid packets, deny and limit
-rules, and UFW's default deny, which it reaches through its `ufw-skip-to-policy`
-rules; only a drop by a base chain's policy outside UFW's chains carries no
-counter and is not counted) and `crowdsec` (the rules that drop CrowdSec's bans on the input
-and forward hooks). Each has:
+(UFW's rules that drop or reject: invalid packets, deny and limit rules; plus
+UFW's default deny, the `filter` tables' INPUT and FORWARD chain policy, counted
+while it is DROP) and `crowdsec` (the rules that drop CrowdSec's bans on the
+input and forward hooks). Each has:
 
 | Field | Meaning |
 |---|---|
@@ -959,6 +978,45 @@ trusted` (not root's alone), `firewall record dated in the future` and
 `first reading pending`. If the watcher itself fails, both reads answer `failed`
 for 30 seconds and then start a fresh run. The preview adapters relay
 `/api/traffic` (`project`?) and `/api/shield`.
+
+### Usage history
+
+`usage.get` is a default read at the observe level, like `metrics.get`: each
+project's share of the box's CPU time and web traffic over `24h`, `7d` or `30d`
+(`window`, required). It answers totals, not rates: to draw a share, divide a
+row by its section's sum (the projects plus `other`). The API worker records
+the history from the metrics sampler and the traffic watcher. While the UI is
+enabled the worker runs from boot, whether or not anyone calls the API, and
+the `app-admin` health check warns when it is not running. The worker keeps
+the history in `state/usage-history.json` across restarts, in 5-minute buckets for the last
+24 hours and 1-hour buckets for 30 days, so a window's edge is accurate to one
+bucket. It saves every 5 minutes and on a clean stop, so an unclean stop (a
+killed worker, power loss) loses up to the last 5 minutes. A process other
+than the worker answers from the saved file, reread when it changes; if it
+cannot read the file, `usage.get` answers `unavailable` rather than empty
+figures. **The history starts at the upgrade that added it** (0.13.5): until it
+has run a full window, `covered_s` is less than the window.
+
+| Field | Meaning |
+|---|---|
+| `window` | The window asked for |
+| `since` | When this history began: the upgrade, or a fresh start after the file could not be used (the reason is in the operational log, the old file kept beside it as `usage-history.json.corrupt-<time>`) |
+| `covered_s` | The larger of the two sections' `covered_s` |
+| `cpu.projects` | `{project, env, cpu_seconds}`: CPU seconds the project's containers used (one CPU busy for one second is 1); `env` is `production`, or `staging` for its staging copy. One row per project environment with figures, by project then `env` |
+| `cpu.other_seconds` | Box busy CPU time no listed project used: the platform, the kernel, the hypervisor's steal, and any project not listed |
+| `cpu.total_busy_seconds` | The box's busy CPU time; the projects plus `other_seconds` |
+| `cpu.cpus` | The box's CPU count; `null` before the first reading |
+| `cpu.covered_s` | Seconds of the window the CPU history covers. A 2-second step is left out whole when any counter in it cannot be trusted (unreadable, went backwards, or a container started in it), and while the worker was not running |
+| `traffic.projects` | `{project, env, requests, bytes_out}` for requests to the project's manifest `hosts` (`production`) or, while its staging site is up, its `staging.<host>` names (`staging`). A plugin's project row also counts its UI host, such as the dashboard's |
+| `traffic.platform_requests`, `traffic.platform_bytes_out` | boxmunge's own hosts that belong to no plugin: the sign-in (auth) host |
+| `traffic.other_requests`, `traffic.other_bytes_out` | Requests for hosts nothing on the box serves (mostly scanners and bots probing the address, or an override's own host) and any project not listed. Before 0.13.5 rc.7, the sign-in and plugin UI hosts counted here too: history recorded then keeps them in `other` |
+| `traffic.covered_s` | Seconds of the window the traffic history covers; steps taken while Caddy or the host map could not be read are left out |
+
+Only registered projects are listed; a deleted project's figures count in
+`other` until they age out. A plugin sees only the projects it may read; the
+rest count in `other` too, so the sections still add up to the box. A
+project's staging rows go with it: a plugin that may read a project sees both. The
+preview adapters relay `/api/usage?window=24h` (`7d`, `30d`).
 
 ## Risk and the gate trust boundary
 
@@ -1238,6 +1296,13 @@ message directly. Codes are `app_timeout` (deadline), `app_unreachable` (private
 listener/identity unavailable), `app_too_large` (declared response limit),
 `app_bad_response` (invalid HTTP/JSON/schema), `app_rejected` (app refused the
 request or relay admission failed), and `app_not_declared` (missing declaration).
+A project with no production app to read answers `conflict` (409) with
+`details.state`: `staged` (only a staged release, never made live),
+`not_deployed`, `paused`, `quarantined` or `stopped` (stopped by the health
+monitor). Its message is plain and complete; show it as a state, not a fault.
+`app.catalog` says so for `staged` and `not_deployed`; `app.data` says so when
+the listener cannot be reached while production is meant to be down. Staged
+releases cannot be read: staging has no admin listener of its own.
 Authorization, parameter and approval refusals keep the normal API codes.
 For forwarded JSON responses, the dashboard starter's proxy preserves apid's HTTP
 status: 202 for a job start and apid's own 4xx/5xx for errors, with `ok` matching
@@ -1302,7 +1367,10 @@ schemes, backslashes, whitespace and non-ASCII characters are refused, including
 after percent decoding. apid binds the path to the requesting plugin's registered
 hostname in the approval record. After approval, the gate returns there only if
 that hostname is still current. Approval state still arrives on `/v1/events`;
-return navigation supplies no authorization. The starter sends its current path.
+return navigation supplies no authorization. Without `return_to` the gate page
+closes its window after approval if a script opened it, and otherwise links back
+to the plugin's dashboard. The starter omits it, so its passkey popup closes
+instead of loading a second copy of the dashboard.
 
 ### Opt-in security views
 
@@ -1489,6 +1557,10 @@ is rounded down to the minute. `support` is `on`, `denied` (root switched
 status screens off for this plugin, so no screens remain) or `unset` (no screen
 created yet). The listing never includes pairing codes, screen cookies or their
 hashes, or passkey identifiers.
+
+A pairing link also works in a browser signed in as the owner, which then holds
+both identities: `/wall/` and `/api/wall/` routes act only as the screen, every
+other route only as the owner, and pairing leaves the owner session untouched.
 
 Status screens also appear with `kind: "wall"` in the passkey-gated Sessions view.
 Extend and End refuse ids belonging to another plugin host, both when approval

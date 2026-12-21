@@ -50,7 +50,8 @@ JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 # authorized. Lanes sum to HOST_REQUESTS: owner reads and stream opens share
 # READ_LANE, controls have CONTROL_LANE, and screens have their own WALL_LANE
 # and backlog, so they never queue behind owner reads.
-# Slow controls (SLOW_CONTROLS: a storage probe of up to ~10 s, a test alert)
+# Slow controls (SLOW_CONTROLS: a storage probe of up to ~10 s, a test alert,
+# saving alert keys, which sends one)
 # run one at a time on a read slot, never on the control lane: an approval
 # never waits behind one. Status, health and jobs reads answer from apid's
 # live state in milliseconds, so the other read slot keeps up meanwhile.
@@ -330,10 +331,14 @@ class Handler(ScreenRoutes, BaseHTTPRequestHandler):
         for name, value in (headers or {}).items():
             if name != "Cache-Control":
                 self.send_header(name, value)
-        if self.path.startswith("/fixture-approve/"):
+        # A screen page may fetch only the screen API and keeps no opener relation with an owner
+        # window, so a browser also signed in as the owner never acts as the owner from it.
+        screen = screen_request(getattr(self, "headers", {}))
+        if screen or self.path.startswith("/fixture-approve/"):
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        connect = self.server.origin + "/api/wall/" if screen else "'self'"
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
-                         "style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; "
+                         f"style-src 'self'; connect-src {connect}; img-src 'self'; font-src 'self'; "
                          "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
                          "form-action 'none'")
         self.end_headers()

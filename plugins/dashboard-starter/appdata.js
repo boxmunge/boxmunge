@@ -35,26 +35,88 @@
     if (typeof v === "string" && TIME.test(v) && Number.isFinite(Date.parse(v))) return when(v);
     return esc(scalarText(v));
   }
+  /* ---------- pure: what kind of values a column holds, decided from its key and its values ---------- */
+  // Epoch clock values in a sane range (2000-2100), in seconds or milliseconds.
+  const EPOCH_S = [946684800, 4102444800];
+  // Case matters: "LastTs", "createdAt", "updated_at" are times; "Format" and "stat" are not.
+  const TIME_KEY = /(Ts|At|Time|Timestamp|_ts|_at|_time|_TS|_AT|_TIME)$|^(ts|time|timestamp)$/;
+  // "GroupId", "user_id", "ID"; not "paid" or "valid".
+  const ID_KEY = /^(id|Id|ID|uuid|guid)$|Id$|ID$|_id$|_ID$/;
+  const HEXISH = /^(sha256:)?(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}$/i;
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ID_SHOWN = 20, TEXT_LONG = 40, TALL_ROWS = 15;
+  const empty = v => v == null || v === "";
+  /** Milliseconds for an epoch value in range (number or digit string), else NaN. */
+  function epochMs(v) {
+    const n = typeof v === "number" ? v : typeof v === "string" && /^\d{9,13}$/.test(v) ? Number(v) : NaN;
+    if (!Number.isInteger(n)) return NaN;
+    if (n >= EPOCH_S[0] && n <= EPOCH_S[1]) return n * 1000;
+    if (n >= EPOCH_S[0] * 1000 && n <= EPOCH_S[1] * 1000) return n;
+    return NaN;
+  }
+  /** "time" | "id" | "num" | "token" | "text" | "any" for one column's key and values. */
+  function kindOf(key, values) {
+    const vs = values.filter(v => !empty(v));
+    if (TIME_KEY.test(key) && vs.length && vs.every(v => v === 0 || Number.isFinite(epochMs(v)))) return "time";
+    if (ID_KEY.test(key) && vs.every(v => typeof v === "string" || Number.isInteger(v))) return "id";
+    if (vs.length && vs.every(v => typeof v === "string" && (HEXISH.test(v) || UUID.test(v)))) return "id";
+    if (vs.length && vs.every(v => typeof v === "number")) return "num";
+    if (vs.length && vs.every(v => typeof v === "string")) return vs.some(v => v.length > TEXT_LONG && /\s/.test(v)) ? "text" : "token";
+    return "any";
+  }
+  const pad = n => String(n).padStart(2, "0");
+  /** Compact local date and time: "18 Dec 22:34", with the year when it is not this year. */
+  function stamp(ms, now = Date.now()) {
+    const d = new Date(ms), y = d.getFullYear() !== new Date(now).getFullYear() ? ` ${d.getFullYear()}` : "";
+    return `${d.getDate()} ${d.toLocaleString("en-GB", {month: "short"})}${y} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  /** One cell of a known kind as escaped markup; "any" keeps the generic value rendering. */
+  function cellHtml(kind, v) {
+    if (kind === "time") {
+      const ms = epochMs(v);
+      return Number.isFinite(ms) ? `<span class="ts"${tip(new Date(ms).toISOString())}>${esc(stamp(ms))}</span>` : "–";
+    }
+    if (kind === "id" && !empty(v) && isScalar(v)) { const s = String(v); return `<span class="id"${s.length > ID_SHOWN ? tip(s) : ""}>${esc(s)}</span>`; }
+    // A long unbroken string (URL, token, path) is cut short with the whole value on hover, never stretched out.
+    if (typeof v === "string" && v.length > TEXT_LONG && !/\s/.test(v)) return `<span class="cut"${tip(v)}>${esc(v)}</span>`;
+    if (kind === "text" && typeof v === "string" && v) return `<span class="clamp"${v.length > TEXT_LONG ? tip(v) : ""}>${esc(v)}</span>`;
+    return valueHtml(v);
+  }
+  /** A column or field label in words; a time drops its Ts/At/Time suffix ("CertExpiryTs" is "Cert expiry", "Ts" is "Time"). */
+  function label(key, kind) {
+    if (kind !== "time") return humanise(key);
+    const base = String(key).replace(TIME_KEY, "").replace(/[\s_-]+$/, "");
+    return base ? humanise(base) : "Time";
+  }
+  /** Column labels; a time column that would share a label with another keeps its suffix ("Created at"). */
+  function labels(cols, kinds) {
+    const out = cols.map((k, i) => label(k, kinds[i]));
+    return out.map((l, i) => kinds[i] === "time" && out.some((m, j) => j !== i && m === l) ? humanise(cols[i]) : l);
+  }
+  /** The rest of an opening tag plus the label: the raw key on hover when the words differ from it. */
+  const named = (key, l) => `${l === key ? "" : tip(key)}>${esc(l)}`;
+  const CELL_CLASS = {time: "nw", id: "idc", num: "r nw", token: "nw", text: "txt", any: ""};
+
   function columns(rows) {
     const cols = [];
     for (const r of rows) for (const k of Object.keys(r)) if (!cols.includes(k)) { cols.push(k); if (cols.length >= MAX_COLS) return cols; }
     return cols;
   }
-  const numeric = (rows, k) => rows.some(r => typeof r[k] === "number") && rows.every(r => r[k] == null || typeof r[k] === "number");
-  function tableRows(rows, cols) {
-    return rows.slice(0, MAX_ROWS).map(r => `<tr>${cols.map((k, i) => {
-      const cls = numeric(rows, k) ? "r" : "";
-      return `<td${cls ? ` class="${cls}"` : ""}${i ? ` data-l="${esc(humanise(k))}"` : ""}>${valueHtml(r[k])}</td>`;
-    }).join("")}</tr>`).join("");
-  }
+  const attr = cls => cls ? ` class="${cls}"` : "";
   function table(rows, caption) {
-    const cols = columns(rows);
+    const cols = columns(rows), shown = rows.slice(0, MAX_ROWS);
+    const kinds = cols.map(k => kindOf(k, shown.map(r => r[k]))), heads = labels(cols, kinds);
     const more = rows.length > MAX_ROWS ? `<div class="foot t3">Showing ${num(MAX_ROWS)} of ${num(rows.length)}</div>` : "";
+    const body = shown.map(r => `<tr>${cols.map((k, i) => `<td${attr(CELL_CLASS[kinds[i]])}>${cellHtml(kinds[i], r[k])}</td>`).join("")}</tr>`).join("");
     return (caption ? `<div class="subh">${esc(caption)}<span class="meta t3">${esc(plural(rows.length, "row", "rows"))}</span></div>` : "")
-      + `<div class="tbl-x"><table class="tbl"><thead><tr>${cols.map(k => `<th${numeric(rows, k) ? ` class="r"` : ""}>${esc(humanise(k))}</th>`).join("")}</tr></thead>`
-      + `<tbody>${tableRows(rows, cols)}</tbody></table></div>${more}`;
+      + `<div class="tbl-x${shown.length > TALL_ROWS ? " tall" : ""}"><table class="tbl wide"><thead><tr>${cols.map((k, i) => `<th${attr(kinds[i] === "num" ? "r" : "")}${named(k, heads[i])}</th>`).join("")}</tr></thead>`
+      + `<tbody>${body}</tbody></table></div>${more}`;
   }
-  const stat = (label, v) => `<div class="stat"><div class="l">${esc(label)}</div><div class="n">${valueHtml(v)}</div></div>`;
+  const scalarHtml = (key, v) => { const k = kindOf(key, [v]); return k === "time" || k === "id" ? cellHtml(k, v) : valueHtml(v); };
+  /** A tile: a lone value under a given label, or a field labelled and formatted by its key. */
+  const stat = (name, v, key) => key == null
+    ? `<div class="stat"><div class="l">${esc(name)}</div><div class="n">${valueHtml(v)}</div></div>`
+    : `<div class="stat"><div class="l"${named(key, label(key, kindOf(key, [v])))}</div><div class="n">${scalarHtml(key, v)}</div></div>`;
   function list(items, caption) {
     return (caption ? `<div class="subh">${esc(caption)}</div>` : "")
       + `<ul class="vlist">${items.slice(0, MAX_ROWS).map(v => `<li>${valueHtml(v)}</li>`).join("")}</ul>`;
@@ -65,8 +127,8 @@
     const tables = keys.filter(k => isRows(o[k]));
     const lists = keys.filter(k => Array.isArray(o[k]) && o[k].length && o[k].every(isScalar));
     const rest = keys.filter(k => !tiles.includes(k) && !tables.includes(k) && !lists.includes(k));
-    let out = tiles.length ? `<div class="stats">${tiles.map(k => stat(humanise(k), o[k])).join("")}</div>` : "";
-    if (rest.length) out += `<dl class="kv appkv">${rest.map(k => `<dt>${esc(humanise(k))}</dt><dd>${valueHtml(o[k])}</dd>`).join("")}</dl>`;
+    let out = tiles.length ? `<div class="stats">${tiles.map(k => stat(null, o[k], k)).join("")}</div>` : "";
+    if (rest.length) out += `<dl class="kv appkv">${rest.map(k => `<dt${named(k, label(k, kindOf(k, [o[k]])))}</dt><dd>${isScalar(o[k]) ? scalarHtml(k, o[k]) : valueHtml(o[k])}</dd>`).join("")}</dl>`;
     for (const k of tables) out += `<div class="appsub">${table(o[k], humanise(k))}</div>`;
     for (const k of lists) out += `<div class="appsub">${list(o[k], humanise(k))}</div>`;
     return out || `<div class="empty">Nothing yet</div>`;
@@ -124,7 +186,10 @@
     try { value = typeof d?.json === "string" ? JSON.parse(d.json) : d?.json ?? null; } catch { throw new Error("The app sent data that could not be read."); }
     return {value, cursor: typeof d?.next_cursor === "string" ? d.next_cursor : null};
   }
-  const sayErr = e => e?.refused ? "No access" : BM.words.say(e?.message, "Could not read this.");
+  /** A project state that leaves no production app to read (staged only, paused, offline): the box's own words, not a fault. */
+  const offline = e => e?.code === "conflict" && typeof e.details?.state === "string";
+  const UNKNOWN = "Could not read the app's data. Open the project's logs to see why.";
+  const sayErr = e => e?.refused ? "No access" : BM.words.say(e?.message, UNKNOWN);
 
   /** One App section per project root. hooks.visible() says whether the section is on screen. */
   function section(project, el, hooks = {}) {
@@ -148,7 +213,8 @@
       const filter = fs.length ? `<button class="btn ibtn sm ghost" type="button" data-app-filter="${esc(d.name)}" aria-label="Filter ${esc(label)}"${tip("Choose what to show", "Filter")}>${ic("sliders", "sm")}</button>` : "";
       const head = many || filter ? `<div class="subh">${many ? esc(label) : ""}<span class="meta">${filter}</span></div>` : "";
       let body;
-      if (st.error) body = `<div class="problem c-warn">${ic("warn")}<span class="grow">${esc(st.error)}</span></div>`;
+      if (st.error) body = st.offline ? `<div class="problem c-info">${ic("info")}<span class="grow">${esc(st.error)}</span></div>`
+        : `<div class="problem c-warn">${ic("warn")}<span class="grow">${esc(st.error)}</span></div>`;
       else if (st.value === undefined) body = st.needsArgs ? `<div class="empty">Choose a filter to show this.</div>` : `<span class="skel"></span>`;
       else body = render(st.value, label);
       const more = st.cursor != null && !st.error ? `<div class="foot"><button class="btn sm ghost" type="button" data-app-more="${esc(d.name)}"${st.more ? " disabled" : ""}>${st.more ? `<span class="spin"></span>` : ic("down", "sm")}More</button></div>` : "";
@@ -160,7 +226,8 @@
       let body;
       if (!BM.store.catalog) body = `<div class="panel"><span class="skel"></span></div>`;
       else if (!BM.store.can("app.catalog", project) || catErr?.refused) body = `<div class="panel empty">No access to app data <a class="allow" href="${esc(BM.router.href(project, "settings", "access"))}"${tip("Let this dashboard read the app's data.")}>Allow ›</a></div>`;
-      else if (catErr && !catalog) body = `<div class="panel problem c-warn">${ic("warn")}<span class="grow">${esc(sayErr(catErr))}</span></div>`;
+      else if (catErr && !catalog) body = offline(catErr) ? `<div class="panel problem c-info" data-state="${esc(catErr.details.state)}">${ic("info")}<span class="grow">${esc(sayErr(catErr))}</span></div>`
+        : `<div class="panel problem c-warn">${ic("warn")}<span class="grow">${esc(sayErr(catErr))}</span></div>`;
       else if (!catalog) body = `<div class="panel"><span class="skel"></span></div>`;
       else if (!catalog.data?.length) body = acts.length ? "" : `<div class="panel empty"${tip("Apps can share counts, tables and buttons here by declaring them in their manifest.")}>No app data</div>`;
       else body = `<div class="panel appdata">${catalog.data.map(d => itemHtml(d, catalog.data.length > 1)).join("")}</div>`;
@@ -169,15 +236,20 @@
         ? `<a class="allow" href="${esc(BM.router.href(project, "settings", "access"))}"${tip("This dashboard can view the app but not run its actions.")}>View only · Allow ›</a>` : "";
       if (!BM.actions?.busy?.(project)) patch(el.querySelector(".appacts"), acts.map(actionButton).join("") + allow);
       patch(el.querySelector(".appbody"), body);
+      for (const box of el.querySelectorAll(".tbl-x")) moreHint(box);
     }
+    /** data-more marks a table box with columns past its right edge, so the CSS can fade that edge. */
+    const moreHint = box => box.toggleAttribute("data-more", box.scrollWidth - box.clientWidth - box.scrollLeft > 2);
+    el.addEventListener("scroll", e => { if (e.target.classList?.contains("tbl-x")) moreHint(e.target); }, true);
+    addEventListener("resize", () => { for (const box of el.querySelectorAll(".tbl-x")) moreHint(box); });
     async function readItem(d, {force = false} = {}) {
       const st = items.get(d.name) || {}; items.set(d.name, st);
       const {fields: fs} = fields(d.params_schema);
       if (!st.args && fs.some(f => f.required)) { st.needsArgs = true; return; }
       const path = dataPath(project, d.name, st.args);
       if (!force) { const hit = BM.cache.peek(path); if (hit) { try { Object.assign(st, page(hit), {error: null}); } catch (e) { st.error = e.message; } } }
-      try { Object.assign(st, page(await BM.cache.read(path, {force})), {error: null}); }
-      catch (e) { if (st.value === undefined || e.refused) st.error = sayErr(e); }
+      try { Object.assign(st, page(await BM.cache.read(path, {force})), {error: null, offline: false}); }
+      catch (e) { if (st.value === undefined || e.refused || offline(e)) { st.error = sayErr(e); st.offline = offline(e); if (offline(e)) st.value = undefined; } }
     }
     async function refresh({force = false, data = true} = {}) {
       if (!BM.store.catalog || !BM.store.can("app.catalog", project)) { draw(); return; }
@@ -242,5 +314,5 @@
     return s;
   }
 
-  BM.appdata = {render, merge, summarise, valueHtml, fields, parseSchema, page, section, NO_ACCESS, PK_NOTE};
+  BM.appdata = {sayErr, offline, render, merge, summarise, valueHtml, kindOf, cellHtml, stamp, label, fields, parseSchema, page, section, NO_ACCESS, PK_NOTE};
 })();

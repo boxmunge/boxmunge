@@ -242,7 +242,7 @@ def configured(paths, monkeypatch):
 
 
 def _includes(cmd: list[str]) -> list[str]:
-    return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--include"]
+    return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--filter"]
 
 
 OLD, OLDER, NEWEST = name("app", 40), name("app", 60, "22223333"), name("app", 1, "44445555")

@@ -136,7 +136,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "api/dev/fixture.py:make_fixture": (4, _DEV),
     "api/dev/fixture_projects.py:_write_backups": (3, _DEV),
     "api/dev/fixture_projects.py:_write_dev_data": (2, _DEV),
-    "api/dev/fixture_projects.py:_write_state": (1, _DEV),
+    "api/dev/fixture_projects.py:_write_state": (4, _DEV),
     "api/dev/fixture_projects.py:write_json": (2, _DEV),
     "api/dev/fixture_projects.py:write_project": (3, _DEV),
     "api/server.py:UnixHTTPServer.server_bind": (4, _SOCKET),

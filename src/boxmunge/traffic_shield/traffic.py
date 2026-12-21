@@ -24,6 +24,7 @@ DAY = 86400
 MINUTE = 60
 # A step: requests, 2xx, 3xx, 4xx, 5xx, bytes out, then one cumulative count per bound.
 _WIDTH = 6 + len(BOUNDS)
+REQUESTS, BYTES_OUT = 0, 5   # a step's request count and bytes out
 Step = tuple[int, ...]
 
 
@@ -80,6 +81,9 @@ class TrafficHistory:
         self.minutes: deque[tuple[int, float, dict[str, list[int]]]] = deque(maxlen=DAY // MINUTE + 1)
         self.unavailable: Missing | None = None
         self.since: float | None = None
+        # The step the last add() recorded, (seconds, per-host step), or None
+        # when it recorded none: the usage history's feed.
+        self.last_step: tuple[float, dict[str, Step]] | None = None
 
     def add(self, scrape: Scrape | Missing, t: float, at: float, *,
             known: set[str] | None = None) -> set[str]:
@@ -87,6 +91,7 @@ class TrafficHistory:
         not in *known* (when given) is kept as OTHER_HOST, so the history
         holds one row per project host plus one, whatever Caddy labels.
         Returns the hosts folded so (with traffic in this step)."""
+        self.last_step = None
         if isinstance(scrape, Missing):
             self.unavailable = scrape
             return set()
@@ -113,6 +118,7 @@ class TrafficHistory:
                 merged = steps.get(key)
                 steps[key] = step if merged is None else tuple(a + b for a, b in zip(merged, step))
         dt = t - prev_t
+        self.last_step = (dt, steps)
         self.fine.append((at, dt, steps))
         minute = int(at // MINUTE)
         if not self.minutes or self.minutes[-1][0] != minute:

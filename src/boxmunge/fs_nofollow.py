@@ -55,8 +55,25 @@ def open_regular_nofollow(path: Path, flags: int, mode: int = 0o600, *,
         os.close(parent)
 
 
+_REPLACED_RETRIES = 3
+
+
 def _open_regular(name: str, flags: int, mode: int, dir_fd: int, links: int,
                   path: Path) -> int:
+    for _ in range(_REPLACED_RETRIES):
+        fd = _open_checked(name, flags, mode, dir_fd, links, path)
+        if fd is not None:
+            return fd
+    raise OSError(errno.EAGAIN, f"{path} was replaced or removed {_REPLACED_RETRIES} times "
+                  "while being opened; try again")
+
+
+def _open_checked(name: str, flags: int, mode: int, dir_fd: int, links: int,
+                  path: Path) -> int | None:
+    """One open and its checks; None when the file was unlinked after the
+    open (a writer's atomic replace landed in between: st_nlink 0 on a
+    regular file is not tampering, and the descriptor is the old inode, so
+    the caller opens the name again)."""
     try:
         fd = _openat(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, mode, dir_fd)
     except OSError as e:
@@ -67,6 +84,9 @@ def _open_regular(name: str, flags: int, mode: int, dir_fd: int, links: int,
                                         "file; refusing to use it. Remove it so it can be recreated.") from e
         raise _named(e, path) from e
     st = os.fstat(fd)
+    if stat.S_ISREG(st.st_mode) and st.st_nlink == 0:
+        os.close(fd)
+        return None
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != links:
         os.close(fd)
         raise NotPlainFileError(
