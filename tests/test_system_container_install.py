@@ -162,7 +162,7 @@ def _function_body(name: str) -> str:
 
 def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
             seed_rc: int = 0, grandfather_rc: int = 0, caddy_exists: bool = True,
-            link_active: bool = True, check_rc: int = 0, restore_rc: int = 0, caddy_rc_after: int | None = None,
+            link_active: bool = True, check_rc: int = 0, restore_rc: int = 0, env_extra: dict | None = None, caddy_rc_after: int | None = None,
             running: str | None = None) -> subprocess.CompletedProcess:
     """Run the Caddy and boxmunge-system steps, a stand-in for the rest of
     the install, and the final check, as install.sh orders them. The Caddy
@@ -224,7 +224,7 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
         + 'echo "rest of the install"\n'
         + 'fail_if_incomplete\necho "incomplete=[${INCOMPLETE}]"\n')
     return subprocess.run([shutil.which("bash"), str(script)], capture_output=True, text=True,
-                          env={"PATH": f"{stubs}:/usr/bin:/bin"})
+                          env={"PATH": f"{stubs}:/usr/bin:/bin", **(env_extra or {})})
 
 
 REBUILD = "sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build"
@@ -372,6 +372,20 @@ def test_a_failed_ingress_restore_keeps_the_previous_definition_and_does_not_rec
     assert "networks could not be put back" in proc.stderr
     assert "docker compose" not in (tmp_path / "calls").read_text()
     assert (tmp_path / "root" / "caddy" / "compose.yml").read_text() == "services: {previous: {}}\n"
+
+
+def test_under_the_shim_the_incomplete_steps_are_handed_to_it(tmp_path: Path) -> None:
+    """The shim's last line must not claim a plain success (scripts/boxmunge-upgrade)."""
+    out = tmp_path / "incomplete"
+    proc = _policy(tmp_path, from_shim=1, script_rc=0, check_rc=1, env_extra={"BOXMUNGE_INCOMPLETE_FILE": str(out)})
+    assert proc.returncode == 0, proc.stderr
+    assert "Caddy was not recreated from the new caddy/compose.yml" in out.read_text()
+
+
+def test_the_shim_ends_an_incomplete_install_with_a_warning_not_plain_success() -> None:
+    shim = (REPO / "scripts" / "boxmunge-upgrade").read_text()
+    end = shim[shim.index('if [[ -n "$SYSTEM_INCOMPLETE" ]]'):]
+    assert end.index("did not complete") < end.index("complete, probation started") < end.index("exit 0")
 
 
 def test_a_site_file_naming_a_reserved_host_leaves_caddy_running_unrecreated(tmp_path: Path) -> None:

@@ -715,7 +715,11 @@ fail_if_incomplete() {
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/installer-fingerprint.sh" forget
     echo "  Install not marked complete: the next upgrade will run install.sh again" \
          "to retry the steps listed above"
-    [[ "${FROM_UPGRADE_SHIM}" -eq 0 ]] || return 0
+    if [[ "${FROM_UPGRADE_SHIM}" -eq 1 ]]; then
+        # The shim reads this to end its run saying what is incomplete.
+        [[ -z "${BOXMUNGE_INCOMPLETE_FILE:-}" ]] || printf '%s' "${INCOMPLETE}" > "${BOXMUNGE_INCOMPLETE_FILE}"
+        return 0
+    fi
     echo "" >&2
     echo "ERROR: boxmunge is installed, but these steps did not complete (see the WARNINGs above):" >&2
     printf '%s' "${INCOMPLETE}" >&2

@@ -222,6 +222,9 @@ restore_previous_shim() {
 # upgrade would block with the lock held) or the bundle's own hash (root
 # would skip install.sh). A box upgrading from one of those has none here
 # yet, so install.sh runs once, the safe default, and records it.
+# Set by system_upgrade: the steps install.sh noted as incomplete, one per line.
+SYSTEM_INCOMPLETE=""
+
 installer_fingerprint() {
     refuse_symlink "$UPGRADE_ROOT_DIR"
     refuse_symlink "$INSTALLER_HASH_FILE"
@@ -283,12 +286,21 @@ system_upgrade() {
     fi
     bm_log info upgrade "system upgrade started" \
         "{\"new_hash\": \"${new_hash:0:16}\", \"prev_hash\": \"$(printable "${current_hash:0:16}")\"}"
-    bash "$new_install_sh" --upgrade-shim || sysup_exit=$?
+    local incomplete_file="${bundle%/*}/install-incomplete"
+    rm -f "$incomplete_file"
+    BOXMUNGE_INCOMPLETE_FILE="$incomplete_file" bash "$new_install_sh" --upgrade-shim || sysup_exit=$?
     if [[ "$sysup_exit" -ne 0 ]]; then
         bm_log error upgrade "system upgrade failed" "{\"exit_code\": $sysup_exit}"
         restore_previous_shim "$previous_shim"
         preflight_fail "$version" "$from_version" "system_upgrade_failed: install_sh_exit_${sysup_exit}" \
             "ERROR: install.sh failed (exit ${sysup_exit}); aborting upgrade before slot swap" system_upgrade
+    fi
+    # install.sh finished but noted steps it could not complete: the upgrade
+    # goes on (they are not fatal), and its last line says so.
+    if [[ -s "$incomplete_file" ]]; then
+        SYSTEM_INCOMPLETE="$(<"$incomplete_file")"
+        bm_log warn upgrade "system upgrade incomplete" "{\"hash\": \"${new_hash:0:16}\"}"
+        return 0
     fi
     bm_log info upgrade "system upgrade completed" "{\"hash\": \"${new_hash:0:16}\"}"
 }
