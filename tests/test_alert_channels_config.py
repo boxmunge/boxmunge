@@ -4,6 +4,8 @@ and no secret in any log line, record, health detail or outcome."""
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -94,8 +96,8 @@ def test_every_channel_is_sent_and_a_partial_failure_is_still_delivered(paths, n
                for m in errors)
     _no_secret(_everything_said(paths))
     rows = {name: check() for name, check in channel_checks(paths)}
-    assert rows["alert-channel:pushover"].status == "ok"
-    assert rows["alert-channel:tg"].status == "warn" and "HTTP 500" in rows["alert-channel:tg"].detail
+    assert rows["alert-channel-pushover"].status == "ok"
+    assert rows["alert-channel-tg"].status == "warn" and "HTTP 500" in rows["alert-channel-tg"].detail
     assert check_alerts(paths).status == "ok"
 
 
@@ -145,7 +147,7 @@ def test_broken_entry_is_a_config_problem_and_skipped_by_notify(paths, net):
         assert notify(paths, "t", "b", component="health") is True
     assert any(e["level"] == "error" and "Alert channel bad" in e["msg"] for e in _log(paths))
     rows = {name: check() for name, check in channel_checks(paths)}
-    assert rows["alert-channel:bad"].status == "warn"
+    assert rows["alert-channel-bad"].status == "warn"
     assert check_alerts(paths).status == "warn"
 
 
@@ -153,15 +155,15 @@ def test_duplicate_name_is_one_warning_row(paths):
     _write(paths, "hostname: h\nalerts:\n  channels:\n"
                   "    - {name: x, type: ntfy, topic: a}\n    - {name: x, type: ntfy, topic: b}\n")
     rows = [(name, check()) for name, check in channel_checks(paths)]
-    assert [name for name, _ in rows] == ["alert-channel:x"]
+    assert [name for name, _ in rows] == ["alert-channel-x"]
     assert rows[0][1].status == "warn" and "earlier entry" in rows[0][1].detail
 
 
 def test_channel_rows_join_health_and_never_error(paths):
     _write(paths, FULL)
     names = [name for name, _ in _checks(paths)]
-    assert names.index("alerts") + 1 == names.index("alert-channel:pushover")
-    assert "alert-channel:hook" in names
+    assert names.index("alerts") + 1 == names.index("alert-channel-pushover")
+    assert "alert-channel-hook" in names
     assert all(check().status in ("ok", "warn") for _n, check in channel_checks(paths))
     assert {check().detail for _n, check in channel_checks(paths)} == {
         f"{kind}: no alert sent yet (`test-alert` confirms delivery)"
@@ -170,7 +172,7 @@ def test_channel_rows_join_health_and_never_error(paths):
 
 def test_unreadable_config_costs_only_the_channel_rows(paths):
     names = [name for name, _ in _checks(paths)]
-    assert "alerts" in names and not [n for n in names if n.startswith("alert-channel:")]
+    assert "alerts" in names and not [n for n in names if n.startswith("alert-channel-")]
 
 
 def test_pushover_only_config_behaves_as_before(paths):
@@ -217,7 +219,7 @@ def test_a_missing_or_doubtful_record_warns_never_ok(paths, monkeypatch, damage)
     else:
         status.record(paths, "tg", at=now + timedelta(hours=3), ok=True, reason=None)
     rows = {name: check() for name, check in channel_checks(paths)}
-    row = rows["alert-channel:tg"]
+    row = rows["alert-channel-tg"]
     assert row.status == "warn", row
     assert ("is missing" if damage == "removed" else "status unreadable") in row.detail
     tg = next(c for c in alert_channels.channels(load_config(paths))[0] if c.name == "tg")
@@ -228,7 +230,25 @@ def test_a_missing_or_doubtful_record_warns_never_ok(paths, monkeypatch, damage)
 def test_a_new_channel_without_a_record_is_ok_for_a_day(paths):
     _write(paths, FULL)
     rows = {name: check() for name, check in channel_checks(paths)}
-    assert rows["alert-channel:tg"].status == "ok"
+    assert rows["alert-channel-tg"].status == "ok"
     _age_config(paths, 2)
     rows = {name: check() for name, check in channel_checks(paths)}
-    assert rows["alert-channel:tg"].status == "warn"
+    assert rows["alert-channel-tg"].status == "warn"
+
+
+SHIM_HEALTH = Path(__file__).parent.parent / "scripts" / "boxmunge-upgrade.d" / "health.sh"
+
+
+def test_every_health_row_name_passes_the_upgrade_shim_validator(paths):
+    """The shim rolls back an upgrade whose health report has a row name its
+    validator rejects (old shims too), so the pattern is read from the script."""
+    found = re.findall(r're\.fullmatch\(r"([^"]+)", c\["name"\]\)', SHIM_HEALTH.read_text())
+    assert len(found) == 1
+    valid = re.compile(found[0])
+    _write(paths, FULL + "    - {name: bad, type: ntfy, topic: 'has space'}\n"
+                         "    - {name: Up-Per, type: ntfy, topic: t}\n"
+                         "    - {type: ntfy}\n    - 7\n")
+    names = [name for name, _ in _checks(paths)]
+    assert "alert-channel-phone" in names and "alert-channel-bad" in names
+    assert "alert-channels-6" in names and "alert-channels-8" in names
+    assert not [n for n in names if not valid.fullmatch(n)]

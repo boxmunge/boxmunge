@@ -339,7 +339,7 @@ def _in(module: str, func: str, *args, **kwargs) -> Callable[[], HealthCheck]:
 
 
 def _alert_channel_checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
-    """One `alert-channel:<name>` row per alert channel. Enumerating them
+    """One `alert-channel-<name>` row per alert channel. Enumerating them
     reads the config here, not in a row, so a module that cannot be
     imported costs only these rows: the `alerts` row, which imports the
     same module, fails with the reason (and an unreadable config is
