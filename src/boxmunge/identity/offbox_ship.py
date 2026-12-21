@@ -3,8 +3,9 @@
 
 Queued steps, done in this order each run: every `copy`, `latest` and
 `head` step in the order queued, then every `delete`. A copy that fails
-stops the copies (the rest stay queued, the run reports a sync error); a
-delete that fails is a warning, stays queued and is retried next run, and
+stops the copies (the rest stay queued, the run reports a sync error) and
+the deletes wait for the next run, since a delete may drop an older copy a
+pending one replaces; a delete that fails is a warning, stays queued and is retried next run, and
 never holds a copy back. Deletes need delete rights on the remote: with an
 append-only or object-lock credential they fail harmlessly.
 
@@ -97,7 +98,11 @@ class Shipping:
                 break
         # Copies may queue deletes (extra copies beyond the first and newest): same run.
         deletes = list(dict.fromkeys(deletes + [s for s in self.unshipped if s.startswith("delete ")]))
-        self.unshipped = pending
+        if problem is not None:
+            # A delete may drop an older copy a pending one replaces: they wait for the copies.
+            self.unshipped = pending + deletes
+            return problem
+        self.unshipped = []
         failed = []
         for step in deletes:
             rel = step.removeprefix("delete ")
