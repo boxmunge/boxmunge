@@ -111,13 +111,36 @@ def test_the_wrapper_passes_nothing_but_enable_and_one_host(wrapper, args):
     assert result.stderr.startswith("boxmunge-ui: ")
 
 
-def test_the_wrapper_scrubs_the_environment_and_runs_only_ui_enable(wrapper, tmp_path):
-    assert stat.S_IMODE(wrapper.stat().st_mode) == 0o755
-    fake = tmp_path / "python"
+def _local_wrapper(wrapper, tmp_path, *, has_claim: bool):
+    """The wrapper pointed at a fake env-active whose python reports how it
+    was run; `has_claim` says whether that release has boxmunge.ui_claim."""
+    env = tmp_path / "env-active"
+    (env / "bin").mkdir(parents=True)
+    package = env / "lib/python3.13/site-packages/boxmunge"
+    package.mkdir(parents=True)
+    if has_claim:
+        (package / "ui_claim.py").write_text("")
+    fake = env / "bin/python"
     fake.write_text('#!/bin/sh\npwd\necho "args=$*"\nenv | sort\ncat\n')
     fake.chmod(0o755)
     local = tmp_path / "wrapper"
-    local.write_text(wrapper.read_text().replace("/opt/boxmunge/env-active/bin/python", str(fake)))
+    local.write_text(wrapper.read_text().replace("/opt/boxmunge/env-active", str(env)))
+    return local
+
+
+def test_the_wrapper_refuses_a_release_without_deploy_ui_enable(wrapper, tmp_path):
+    """After a failed or rolled-back upgrade the sudo rule and wrapper can
+    outlive the release that made them: an older env-active is refused."""
+    local = _local_wrapper(wrapper, tmp_path, has_claim=False)
+    result = subprocess.run(["sh", str(local), "enable", HOST], env={"PATH": os.environ["PATH"]},
+                            capture_output=True, text=True)
+    assert result.returncode == 64 and result.stdout == ""
+    assert "predates ui enable from the deploy shell" in result.stderr
+
+
+def test_the_wrapper_scrubs_the_environment_and_runs_only_ui_enable(wrapper, tmp_path):
+    assert stat.S_IMODE(wrapper.stat().st_mode) == 0o755
+    local = _local_wrapper(wrapper, tmp_path, has_claim=True)
     result = subprocess.run(["sh", str(local), "enable", HOST], input="hidden input",
                             env={"PATH": os.environ["PATH"], "SUDO_USER": "deploy", "SUDO_UID": "1000",
                                  "PYTHONPATH": "/evil", "HOME": "/evil"},
@@ -158,15 +181,11 @@ def test_theme_install_refuses_without_a_numeric_non_root_caller(wrapper, tmp_pa
     (["theme", "remove", "a" * 32], "-I -m boxmunge ui theme remove " + "a" * 32),
 ])
 def test_the_wrapper_runs_exactly_the_theme_forms(wrapper, tmp_path, args, expected):
-    fake = tmp_path / "python"
-    fake.write_text('#!/bin/sh\necho "args=$*"\nenv | sort\n')
-    fake.chmod(0o755)
-    local = tmp_path / "wrapper"
-    local.write_text(wrapper.read_text().replace("/opt/boxmunge/env-active/bin/python", str(fake)))
+    local = _local_wrapper(wrapper, tmp_path, has_claim=True)
     lines = subprocess.run(["sh", str(local), *args],
                            env={"PATH": os.environ["PATH"], "SUDO_UID": "1000", "PYTHONPATH": "/evil"},
                            capture_output=True, text=True, check=True).stdout.splitlines()
-    assert lines[0] == f"args={expected}"
+    assert lines[1] == f"args={expected}"
     assert "SUDO_UID=1000" in lines and not any(line.startswith("PYTHONPATH=") for line in lines)
 
 

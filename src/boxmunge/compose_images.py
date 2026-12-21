@@ -75,6 +75,17 @@ def is_platform_image(ref: str) -> bool:
     return host.lower() == BUILT_IMAGE_HOST
 
 
+_FULL_IMAGE_ID_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def is_local_image_id(ref: str) -> bool:
+    """True for a bare image ID (`sha256:<64 hex>`): it names one image in
+    this box's local store, such as a source-built plugin's, and no
+    registry serves it, so it is never probed or pulled. Docker would read
+    it as the tag of a `sha256` repository."""
+    return bool(_FULL_IMAGE_ID_RE.fullmatch(ref))
+
+
 def built_image_name(compose_project: str, service: str) -> str:
     """The name the overlay gives a build service's image."""
     return f"{BUILT_IMAGE_HOST}/{compose_project}/{service}"

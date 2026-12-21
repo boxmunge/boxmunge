@@ -33,6 +33,7 @@ import os
 import stat
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.fileutil import atomic_write_bytes
@@ -49,9 +50,16 @@ _READ_LIMIT = 256 * 1024
 
 # The checks that need root for some or all of their verdict: as deploy they
 # skip (a PermissionError, or an explicit "needs root") or see only part of
-# what root sees. Root's tick runs these, and only these.
+# what root sees. Root's tick runs these, and only these. apid's worker runs
+# as root but sandboxed (systemd/boxmunge-apid-worker.service: read-only
+# outside state/, logs/ and config/ui-state, three capabilities, no netlink),
+# where a check that takes its root branch misreports, so the live-state
+# collector shows root's record for every check here instead of running it.
+# A check that branches on being root, or runs a root-only tool, belongs
+# here (tests/test_root_checks_guard.py fails otherwise). audit-log is one:
+# as root it gives back a logs/ left closed, which locks upgrade-root/.
 ROOT_CHECKS = frozenset({
-    "age-key", "aide", "app-admin", "appearance", "backup-signing",
+    "age-key", "aide", "app-admin", "appearance", "audit-log", "backup-signing",
     "crowdsec-bouncer", "crowdsec-firewall", "crowdsec-online", "dashboard-version",
     "docker-patching", "docker-userns", "fail2ban", "offsite-retention",
     "overlay-regen", "platform-files", "plugin-runner", "retention-bounds",
@@ -97,20 +105,11 @@ def read_record(paths: BoxPaths, now: datetime | None = None) -> Record | None:
     """Root's record; None when there is none. Raises RecordUnusable for one
     deploy could have made or changed, or that does not parse."""
     path = paths.root_health
-    try:
-        fd = open_regular_nofollow(path, os.O_RDONLY)
-    except FileNotFoundError:
+    data = read_trusted(path, _READ_LIMIT)
+    if data is None:
         return None
-    except OSError as e:
-        raise RecordUnusable(f"cannot read {path}: {e}") from e
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if st.st_uid != TRUSTED_UID or stat.S_IMODE(st.st_mode) & 0o022:
-            raise RecordUnusable(f"{path} is not root's alone (owner uid {st.st_uid}, mode "
-                                 f"{stat.S_IMODE(st.st_mode):04o}), so it is not trusted")
-        data = f.read(_READ_LIMIT + 1)
     try:
-        doc = json.loads(data[:_READ_LIMIT])
+        doc = json.loads(data)
         if doc["version"] != VERSION:
             raise ValueError(f"version {doc['version']!r}, not {VERSION}")
         written = datetime.fromisoformat(doc["written_at"])
@@ -122,6 +121,24 @@ def read_record(paths: BoxPaths, now: datetime | None = None) -> Record | None:
     if written - (now or datetime.now(timezone.utc)) > FUTURE_SLACK:
         raise RecordUnusable(f"{path} is dated {written.isoformat()}, in the future")
     return Record(written, checks)
+
+
+def read_trusted(path: Path, limit: int) -> bytes | None:
+    """At most `limit` bytes of a record root keeps in deploy's state/; None
+    when there is none. Raises RecordUnusable unless it is a regular, singly
+    linked file owned by root that group and other cannot write."""
+    try:
+        fd = open_regular_nofollow(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise RecordUnusable(f"cannot read {path}: {e}") from e
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if st.st_uid != TRUSTED_UID or stat.S_IMODE(st.st_mode) & 0o022:
+            raise RecordUnusable(f"{path} is not root's alone (owner uid {st.st_uid}, mode "
+                                 f"{stat.S_IMODE(st.st_mode):04o}), so it is not trusted")
+        return f.read(limit + 1)[:limit]
 
 
 def _checks(entries: object) -> dict[str, HealthCheck]:
@@ -204,6 +221,9 @@ def merge_sourced(live: list[HealthCheck], paths: BoxPaths,
             merged.append((from_root(root, record, now), record.written_at))
         else:
             merged.append((check, None))
+    ran = {check.name for check in live}
+    merged += [(from_root(root, record, now), record.written_at)
+               for name, root in record.checks.items() if name in ROOT_CHECKS and name not in ran]
     return merged
 
 

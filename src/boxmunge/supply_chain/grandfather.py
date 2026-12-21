@@ -37,8 +37,9 @@ and keeps it.
   (`<project>-<service>`, from before the platform named its builds),
   which no registry serves.
 - Build services and autofix-patched images run platform names
-  (`boxmunge.invalid/...`), which no registry serves: they are not
-  registry containers, and their bases are the release path's to record.
+  (`boxmunge.invalid/...`), and a source-built plugin runs a bare local
+  image ID: no registry serves either, so they are not registry
+  containers. Build bases are the release path's to record.
 
 An entry grandfathering wrote (`how=grandfather`) is refreshed when the
 service runs another image since (a rollback to a release whose nightly
@@ -64,7 +65,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from boxmunge import docker_containers
-from boxmunge.compose_images import is_platform_image
+from boxmunge.compose_images import is_local_image_id, is_platform_image
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, LockWaitTimeout
 from boxmunge.paths import InvalidProjectName
@@ -254,8 +255,23 @@ def _updated(paths: BoxPaths, target: str, service: str, entry: Entry | None,
         else:
             return None
         result.warnings.append(f"{target}/{service} {mismatch} (how={a.how}); left as it is: "
-                               f"the next start runs the approved digest")
+                               f"{_next_start(paths, target)}")
     return None
+
+
+def _next_start(paths: BoxPaths, target: str) -> str:
+    """What a disagreeing entry comes to. A project's overlay pins the
+    approved digest; a plugin's compose.yml pins its release, which heal and
+    a reboot keep, and the nightly brings the plugin's approval to it."""
+    from boxmunge.plugin_store import installed
+    try:
+        plugin = target in installed(paths)
+    except (OSError, ValueError, StateError) as e:
+        return f"root's plugins.yml cannot be read ({e}), so what the next start runs is unknown"
+    if plugin:
+        return ("the plugin keeps running its pinned release, and tonight's container-update "
+                "brings its approval to that release")
+    return "the next start runs the approved digest"
 
 
 def _identify(r: _Running, probe: Probe | None,
@@ -303,7 +319,7 @@ def _running(target: str) -> tuple[dict[str, _Running], dict[str, str]]:
     skipped: dict[str, str] = {}
     for service, containers in sorted(by_service.items()):
         created = {c.created_from for c in containers}
-        if any(is_platform_image(ref) for ref in created):
+        if any(is_platform_image(ref) or is_local_image_id(ref) for ref in created):
             continue
         if len(created) != 1 or len({c.image_id for c in containers}) != 1:
             skipped[service] = REPLICAS

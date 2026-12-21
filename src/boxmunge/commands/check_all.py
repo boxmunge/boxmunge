@@ -53,7 +53,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     carries on with the rest. A host config that cannot be loaded, and a
     pre-pass (docker-userns, backup alerts, certificates, and as root the
     retry of backup adoptions an upgrade deferred and the root health
-    record) that fails, are reported the same way.
+    record) that fails, are reported the same way. As root the tick also
+    records firewall drops; that never fails the tick.
 
     Returns the worst per-project status (0 ok, 1 warning, 2 critical),
     at least 1 if any project could not be checked, and 2 if docker-userns
@@ -129,8 +130,7 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
 
 def _finish_tick(paths, read_only, worst, soak_bad):
     if not read_only and running_as_root():
-        if not _write_root_health(paths):
-            worst = max(worst, 1)
+        _record_firewall_drops(paths)
         # After the projects: a slow image pull never delays their checks.
         _update_dashboard(paths)
         # An unclaimed dashboard switches itself off at its deadline (ui_claim).
@@ -139,6 +139,11 @@ def _finish_tick(paths, read_only, worst, soak_bad):
             worst = max(worst, 1)
         from boxmunge.userns.soak_ledger import finish_tick
         if not _pre_pass(paths, "the userns soak record", lambda: finish_tick(paths, int(bool(soak_bad)), soak_bad))[0]:
+            worst = max(worst, 1)
+        # Last, so root's record shows this tick's outcome (a dashboard that
+        # just updated, a claim that just expired), not the one before. Every
+        # step above runs under _pre_pass and cannot stop it being written.
+        if not _write_root_health(paths):
             worst = max(worst, 1)
     return worst
 
@@ -192,6 +197,15 @@ def _write_root_health(paths: BoxPaths) -> bool:
     from boxmunge.root_health import write_record
     return _pre_pass(paths, "the root health record",
                      lambda: write_record(paths, collect_root_checks(paths)))[0]
+
+
+def _record_firewall_drops(paths: BoxPaths) -> None:
+    """Root's record of firewall drops (firewall_drops.record), for the
+    dashboard's shield: nft's counters need root. Its failures are logged
+    once a day and never fail the tick: the shield says the record is
+    stale or missing."""
+    from boxmunge.firewall_drops.record import tick as firewall_tick
+    _pre_pass(paths, "the firewall drop record", lambda: firewall_tick(paths))
 
 
 def _update_dashboard(paths: BoxPaths) -> None:

@@ -32,7 +32,8 @@ function boot(routes) {
   return {BM: ctx.BM, calls, sources, release: () => { const p = pending.splice(0); p.forEach(f => f()); }};
 }
 const sample = seq => ({seq, at: '2026-12-19T00:00:00Z', box: {cpu_pct: seq % 100, mem_used_bytes: 1, mem_total_bytes: 2},
-  projects: [{project: 'shop', containers: 1, cpu_pct: 1, mem_bytes: 5}], unavailable: []});
+  projects: [{project: 'shop', containers: 1, cpu_pct: 1, mem_bytes: 5,
+    staging: seq % 2 ? {containers: 2, cpu_pct: 3, mem_bytes: 7, unavailable: null} : null}], unavailable: []});
 
 (async () => {
   // A refused read is remembered: no retry storm until grants change.
@@ -84,6 +85,9 @@ const sample = seq => ({seq, at: '2026-12-19T00:00:00Z', box: {cpu_pct: seq % 10
     assert.equal(cpu[cpu.length - 1], 1451 % 100);
     assert.equal(BM.store.metrics.seq, 1451);
     assert.equal(BM.store.metrics.projects.get('shop').mem.at(-1), 5);
+    // Staging is its own part of the project: its figures while up, gaps and no containers while down.
+    const stg = BM.store.metrics.projects.get('shop').staging;
+    assert.equal(stg.mem.at(-1), 7); assert.equal(stg.containers, 2); assert.equal(stg.mem.at(-2), null);
     assert.equal(BM.store.metrics.cpus, 4);
   }
   // Snapshots, approvals and a dropped stream.
@@ -104,6 +108,16 @@ const sample = seq => ({seq, at: '2026-12-19T00:00:00Z', box: {cpu_pct: seq % 10
     assert.deepEqual(JSON.parse(JSON.stringify(BM.store.snap.stale)), [{section: 'jobs', reason: 'Not refreshed for 40 s.'}]);
     es.fire('snapshot', {ok: true, data: {status: {projects: []}, health: {checks: [{name: 'docker'}], stale: null}, jobs: {jobs: []}}});
     assert.equal(BM.store.snap.health.checks.length, 1); assert.equal(BM.store.snap.stale.length, 0);
+    // Resumed with no health reading yet: the store's jobs anchor "Checking…", not "Unknown"; a status change alone does not.
+    const rows = (status, jobs = []) => ({ok: true, data: {status: {projects: [{project: 'live', status}]}, health: {checks: []}, jobs: {jobs}}});
+    es.fire('snapshot', rows('paused'));
+    es.fire('snapshot', rows('unknown'));
+    assert.equal(BM.store.projectState(BM.store.project('live')).label, 'Unknown', 'a status change alone does not anchor it');
+    es.fire('snapshot', rows('unknown', [{project: 'live', action: 'project.resume', state: 'succeeded', finished_at: new Date().toISOString()}]));
+    const settling = BM.store.projectState(BM.store.project('live'));
+    assert.equal(settling.label, 'Checking…'); assert.equal(settling.key, 'checking'); assert.match(settling.tip, /next health check/);
+    es.fire('snapshot', rows('ok'));            // the health reading lands (and stops the 30 s re-check)
+    assert.equal(BM.store.projectState(BM.store.project('live')).label, 'Running');
     es.fire('approval', {ok: true, data: {approval_id: 'A', status: 'approved'}});
     assert.equal(seen.approval.status, 'approved');
     es.fire('api_error', {ok: false, error: {message: 'API event stream disconnected.'}});
@@ -138,7 +152,16 @@ const sample = seq => ({seq, at: '2026-12-19T00:00:00Z', box: {cpu_pct: seq % 10
     assert.equal(w.running('ok', null).live, true);
     const offline = w.running('quarantined', {containers: 2});
     assert.equal(offline.live, true); assert.match(offline.tip, /^Offline, but 2 containers are still running\.$/);
-    assert.deepEqual({...w.running('ok', {containers: 1})}, {live: true, tip: ''});
+    assert.deepEqual({...w.running('ok', {containers: 1})}, {live: true, tip: '', staging: false});
+    // Staging counts as running: never "No containers are running" while it runs.
+    const stagingOnly = w.running('ok', {containers: 0, staging: {containers: 1}});
+    assert.deepEqual({...stagingOnly}, {live: false, staging: true, tip: 'Staging is running; production is not.'});
+    assert.equal(w.running('paused', {containers: 0, staging: {containers: 1}}).tip, 'Paused: staging is running; production is not.');
+    assert.deepEqual({...w.running('ok', {containers: 1, staging: {containers: 2}})}, {live: true, staging: true, tip: 'Staging is running too.'});
+    assert.equal(w.running('paused', {containers: 1, staging: {containers: 1}}).tip, 'Paused, but 1 container is still running. Staging is running too.');
+    assert.equal(w.running('paused', {containers: 1, staging: {containers: 1}}).still, true);   // the project page still warns
+    assert.equal(w.running('paused', {containers: 1}).still, true);
+    assert.equal(w.running('ok', {containers: 0, staging: {containers: 0}}).tip, 'No containers are running.');
   }
   console.log('starter store: 403 memo, dedupe, read lane, catalog once, metrics backfill order, stream events and plain words hold');
 })().catch(e => { console.error(e); process.exitCode = 1; });

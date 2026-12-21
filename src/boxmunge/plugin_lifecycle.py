@@ -170,6 +170,9 @@ class PluginManager:
                     with locked_platform_projects(self.paths), registry_lock(self.paths):
                         require_plugin_names(self.paths, name, installed_plugins=entries)
                         self.backend.check_provision(name, entry, artifact["manifest"])
+                        # Before registration: a ledger failure refuses with
+                        # nothing changed and never withdraws the running UI.
+                        self.backend.record_ledger(name, entry)
                         entries[name] = entry
                         self.store.write(entries)  # pending names are visible to deploy admission
                         published = True
@@ -322,6 +325,7 @@ class PluginManager:
                             from boxmunge.plugin_storage import DEFAULT_LIMIT
                             entry["data_limit_bytes"] = DEFAULT_LIMIT
                             self.store.write(entries)
+                        self.backend.record_ledger(name, entry)
                         self.backend.provision(name, entry, {"schema_version": 4, "project": name,
                             "plugin": {"name": name, "api": ">=1.0,<2.0", "role": entry["release"]["role"],
                             "routes": {"host": "ui"}}})

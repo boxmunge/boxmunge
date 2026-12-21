@@ -27,8 +27,37 @@ _B64 = re.compile(r"[A-Za-z0-9_-]+")
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 
 
+EXPIRED_CHALLENGE, BAD_SIGNATURE, UNKNOWN_CREDENTIAL = "expired_challenge", "bad_signature", "unknown_credential"
+WRONG_ORIGIN, CLAIM_OFF, OTHER = "wrong_origin", "claim_off", "other"
+REASONS = frozenset({EXPIRED_CHALLENGE, BAD_SIGNATURE, UNKNOWN_CREDENTIAL, WRONG_ORIGIN, CLAIM_OFF, OTHER})
+
+
 class VerificationError(ValueError):
-    """A failed passkey ceremony; start a new challenge before retrying."""
+    """A failed passkey ceremony; start a new challenge before retrying.
+
+    `reason` is the fixed audit code for the failure, chosen by exception
+    type alone, never from credential data or user input."""
+    reason = OTHER
+
+
+class ChallengeExpired(VerificationError):
+    reason = EXPIRED_CHALLENGE
+
+
+class BadSignature(VerificationError):
+    reason = BAD_SIGNATURE
+
+
+class UnknownCredential(VerificationError):
+    reason = UNKNOWN_CREDENTIAL
+
+
+class WrongOrigin(VerificationError):
+    reason = WRONG_ORIGIN
+
+
+class ClaimOff(VerificationError):
+    reason = CLAIM_OFF
 
 
 def encode(value: bytes) -> str:
@@ -137,7 +166,7 @@ def _client(encoded: str, challenge: bytes, rp_id: str, purpose: str) -> bytes:
     if (not isinstance(doc, dict) or doc.get("type") != purpose
             or doc.get("origin") != f"https://{rp_id}"
             or doc.get("crossOrigin", False) is not False or "topOrigin" in doc):
-        raise VerificationError("Wrong WebAuthn type/origin or cross-origin ceremony; start again on the gate.")
+        raise WrongOrigin("Wrong WebAuthn type/origin or cross-origin ceremony; start again on the gate.")
     if not hmac.compare_digest(decode(doc.get("challenge"), maximum=32), challenge):
         raise VerificationError("Challenge does not match; start a new ceremony.")
     if len(challenge) != 32:
@@ -191,7 +220,7 @@ def assertion(response: dict[str, Any], challenge: bytes, rp_id: str,
               credential: RegisteredKey) -> int:
     client = _client(response.get("clientDataJSON"), challenge, rp_id, "webauthn.get")
     if decode(response.get("rawId"), maximum=1024) != decode(credential.credential_id, maximum=1024):
-        raise VerificationError("Unknown credential; enroll this passkey over SSH.")
+        raise UnknownCredential("Unknown credential; enroll this passkey over SSH.")
     raw = decode(response.get("authenticatorData"), maximum=4096)
     counter, _ = _auth(raw, rp_id, registering=False)
     if (counter or credential.counter) and counter <= credential.counter:
@@ -211,5 +240,5 @@ def assertion(response: dict[str, Any], challenge: bytes, rp_id: str,
     except VerificationError:
         raise
     except (InvalidSignature, ValueError, TypeError) as exc:
-        raise VerificationError("Passkey signature is invalid; start a new ceremony.") from exc
+        raise BadSignature("Passkey signature is invalid; start a new ceremony.") from exc
     return counter

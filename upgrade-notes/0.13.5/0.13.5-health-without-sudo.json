@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-health-without-sudo",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "health and doctor in the deploy shell show root's checks, with their age",
+ "change": "Run from the deploy shell, health and doctor now include the checks only root can make, such as SSH settings, the firewall, CrowdSec, fail2ban, backup signing and retention holds. Root's health check runs them every 5 minutes and records the results with secrets removed; health shows each one with how old it is. You no longer need sudo to see the whole box, and most hints telling you to rerun with sudo are gone. If root's record is missing or older than 15 minutes, health shows one warning, root-health-record, instead of old results.",
+ "verify": "Right after the upgrade, root-health-record may say there is no record yet; that clears within 5 minutes. Then run health from the deploy shell: root's checks show their age. sudo boxmunge-server health still runs every check live.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#551"
+ ]
+}

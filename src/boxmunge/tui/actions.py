@@ -43,18 +43,25 @@ def _handlers(project: str, paths: BoxPaths) -> dict[str, Callable[[], int]]:
     from boxmunge.commands.backup_cmd import run_backup
     from boxmunge.commands.deploy import run_deploy
     from boxmunge.commands.rollback import run_rollback
+    from boxmunge.deploy_meta import owner
     from boxmunge.dns_preflight import dns_pending
 
     def pending(redeploy: bool) -> int:
         with dns_pending(True):
             return run_deploy(project, paths, redeploy=redeploy)
+
+    def as_owner(run: Callable[[], int]) -> Callable[[], int]:
+        def call() -> int:
+            with owner():
+                return run()
+        return call
     return {
-        "deploy": lambda: run_deploy(project, paths),
-        "redeploy": lambda: run_deploy(project, paths, redeploy=True),
-        "deploy-dns-pending": lambda: pending(False),
-        "redeploy-dns-pending": lambda: pending(True),
+        "deploy": as_owner(lambda: run_deploy(project, paths)),
+        "redeploy": as_owner(lambda: run_deploy(project, paths, redeploy=True)),
+        "deploy-dns-pending": as_owner(lambda: pending(False)),
+        "redeploy-dns-pending": as_owner(lambda: pending(True)),
         "backup": lambda: run_backup(project, paths),
-        "rollback": lambda: run_rollback(project, paths, yes=True),
+        "rollback": as_owner(lambda: run_rollback(project, paths, yes=True)),
     }
 
 

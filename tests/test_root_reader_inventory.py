@@ -58,6 +58,7 @@ ELSEWHERE: dict[Site, str] = {
     ("plugin_spool.py", "last_result"): "test_plugin_redeploy.py (root-owned results directory; bounded no-follow reads)",
     ("plugin_spool.py", "progress"): "test_plugin_redeploy.py (bounded no-follow progress; symlinks, hardlinks, FIFO and oversize refused)",
     ("plugin_spool.py", "_cancel"): "test_plugin_redeploy.py (bounded no-follow pending selectors; unparseable entries left for the runner)",
+    ("supply_chain/plugin_release.py", "_compose_image"): "test_container_update_plugins.py (no-follow read of the plugin's compose.yml, compared with plugins.yml's pin only; a link is refused with a warning)",
     ("plugin_source.py", "_manifest"): "test_plugin_source.py (bounded manifest in root-held snapshot)",
     ("plugin_source.py", "build_source"): "test_plugin_source.py (root-held rate stamp; symlink/FIFO/oversize refused)",
     ("plugin_source.py", "_build_image"): "test_plugin_source.py (bounded image ID in root-held builder output)",
@@ -154,6 +155,7 @@ RAW_READS: dict[str, int] = {
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
+    "firewall_drops/record.py": 1,  # /proc/sys/kernel/random/boot_id is kernel-owned: deploy cannot write it
     "setup_lane/peer.py": 2,  # the peer's /proc/<pid>/cgroup and our pidfd's fdinfo: kernel-owned
     "commands/auto_update_cmd.py": 1, "commands/bundle_cmd.py": 1,
     "commands/doctor.py": 1, "commands/health_cmd.py": 1, "commands/help.py": 1,

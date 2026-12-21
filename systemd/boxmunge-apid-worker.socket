@@ -1,5 +1,10 @@
 [Unit]
 Description=boxmunge private app signing socket for job workers
+# The worker also records the usage history (state/usage-history.json), so
+# it must run from boot, not from the first request: starting this socket
+# (at boot, or by ui enable) starts the worker too. Stopping or disabling
+# the socket still stops it (the service Requires= the socket).
+Wants=boxmunge-apid-worker.service
 
 [Socket]
 ListenStream=/run/boxmunge/app-worker/api.sock

@@ -78,7 +78,7 @@ def _project_logs(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     except DockerError as e:
         raise ActionError(ErrorCode.UNAVAILABLE,
                           f"Container logs for '{name}' could not be read: {e}") from e
-    return {"project": name, "service": service, "tail": tail, "lines": output.splitlines()}
+    return {"project": name, "service": service, "tail": tail, "lines": output.removesuffix("\n").split("\n") if output else []}
 
 
 def _oplog_query(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:

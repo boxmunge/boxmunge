@@ -6,7 +6,8 @@ BM.register({name: "feed", optionsSchema: {type: "object", additionalProperties:
   const summary = event => {
     const payload = event.payload && typeof event.payload === "object" ? event.payload : event;
     if (payload.dropped !== undefined) return "Some events were missed. Refresh to catch up.";
-    if (typeof payload.message === "string" && payload.message) return W.say(payload.message);
+    const said = typeof payload.message === "string" ? W.say(payload.message) : "";
+    if (said) return said;
     const name = String(event.stream_event || event.type || "").split(".").pop();
     return name ? W.human(name) : "Something changed";
   };

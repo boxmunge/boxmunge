@@ -10,9 +10,11 @@ import secrets
 import threading
 import time
 from datetime import datetime
+from email.message import Message
 from http.cookies import SimpleCookie
 
-from gate.wall_paths import WALL_LEAVE_PATH, wall_path_allowed
+from gate.client import ApidRefused
+from gate.wall_paths import wall_path_allowed
 
 WALL_COOKIE = "__Host-boxmunge-wall"
 WALL_MAX_AGE = 400 * 86400
@@ -114,23 +116,23 @@ class Limits:
             record[1] += 1
 
 
-def wall_footer():
-    return ('<footer><a href="'+WALL_LEAVE_PATH+'">Sign in as the owner on this browser</a></footer>').encode()
-
-
 WALL_UNAVAILABLE = b'The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH.'
 
 
-def wall_ended(*, heading='This status screen was turned off by the owner.', action='', clear=True):
+WALL_NEXT = '<p>Ask the owner to create a new status screen from the dashboard.</p>'
+
+
+def wall_ended(*, heading='This status screen was turned off by the owner.', action=WALL_NEXT, clear=True):
+    # Shown on the display itself: plain text only, nothing to click.
     return 401, {'Content-Type': 'text/html; charset=utf-8',
                  **({'Set-Cookie': cookie(WALL_COOKIE, '', clear=True)} if clear else {})}, (
         b'<!doctype html><html lang="en"><meta charset="utf-8"><title>Status screen unavailable</title>'
-        b'<h1>'+heading.encode()+b'</h1>'+action.encode()+wall_footer()+b'</html>')
+        b'<h1>'+heading.encode()+b'</h1>'+action.encode()+b'</html>')
 
 
 def _one(headers, name):
-    # stdlib HTTP headers preserve duplicates; plain mappings are used by local fixtures.
-    values = headers.get_all(name, []) if hasattr(headers, 'get_all') else ([headers[name]] if name in headers else [])
+    # Request headers are an email.message.Message (http.server's type), which keeps duplicates.
+    values = headers.get_all(name, [])
     return values[0] if len(values) == 1 else None
 
 
@@ -158,6 +160,8 @@ def wall_forward(gate, host, headers, secret):
         return wall_ended(heading='This status screen is not valid.')
     try:
         result = gate.check('wall.check', host, secret)
+    except ApidRefused as exc:
+        return 503, {}, str(exc)[:300].encode()
     except OSError:
         return 503, {}, WALL_UNAVAILABLE
     except ValueError as exc:
@@ -181,15 +185,15 @@ def wall_forward(gate, host, headers, secret):
 
 
 def wall_exchange(gate, host, headers, query):
-    if any(part.strip().startswith(SESSION_COOKIE+'=') for part in headers.get('Cookie', '').split(';')):
-        return 403, {}, (b'This browser is signed in as the owner. Sign out first, '
-                         b'then open the status screen link.')
+    # An owner session in this browser is neither read nor changed: screen routes ignore it.
     values = query.get('code', [])
     if set(query) != {'code'} or len(values) != 1 or not re.fullmatch(r'[A-Z2-7]{4}(?:-[A-Z2-7]{4}){2}', values[0]):
         return 400, {}, b'This status screen link is invalid. Create a new one.'
     gate.limits.attempt(headers.get('X-Real-IP', 'unknown'), 'exchange')
     try:
         result = gate._apid('wall.exchange', {'host': host, 'code': values[0]})
+    except ApidRefused as exc:
+        return 503, {}, str(exc)[:300].encode()
     except OSError:
         return 503, {}, WALL_UNAVAILABLE
     except ValueError as exc:
@@ -198,13 +202,15 @@ def wall_exchange(gate, host, headers, query):
             raise
         screen = read_cookie(headers, WALL_COOKIE)
         if screen:
-            checked = wall_forward(gate, host, {'X-Forwarded-Uri': '/wall/', 'X-Forwarded-Method': 'GET'}, screen)
+            probe = Message()
+            probe['X-Forwarded-Uri'], probe['X-Forwarded-Method'] = '/wall/', 'GET'
+            checked = wall_forward(gate, host, probe, screen)
             if checked[0] == 200:
                 from gate.app import ASSETS
                 return 200, {'Content-Type': 'text/html; charset=utf-8'}, (ASSETS / 'wall-session.html').read_bytes()
             if checked[0] == 503:
                 return checked
-        return wall_ended(heading='This pairing link has been used. Ask the owner for a new one.', clear=False)
+        return wall_ended(heading='This pairing link has been used.', clear=False)
     if (not isinstance(result, dict) or set(result) != {'session'} or not isinstance(result['session'], str)
             or not re.fullmatch('[A-Za-z0-9_-]{43}', result['session'])):
         return 503, {}, WALL_UNAVAILABLE

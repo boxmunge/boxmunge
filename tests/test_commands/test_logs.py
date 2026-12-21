@@ -95,7 +95,7 @@ def box(paths):
 
 
 def _run(args, capture="out\n"):
-    with patch("boxmunge.commands.logs.compose_logs_capture",
+    with patch("boxmunge.docker.compose_logs_capture",
                return_value=capture) as cap, \
             patch("boxmunge.commands.logs.compose_logs") as follow, \
             pytest.raises(SystemExit) as done:
@@ -176,3 +176,22 @@ def test_a_path_shaped_staging_name_never_probes_the_disk(box, capsys) -> None:
     assert rc == 2
     cap.assert_not_called()
     assert "read its logs with" not in capsys.readouterr().err
+
+
+def test_logs_prints_one_time_ordered_stream(box, capsys) -> None:
+    raw = ("stats-1  | 2026-12-10T10:00:00Z s\n"
+           "web-1    | 2026-12-09T10:00:00Z w1\n"
+           "web-1    | 2026-12-11T10:00:00Z w2\n")
+    rc, cap, follow = _run(["myapp", "--tail", "2"], capture=raw)
+    assert rc == 0 and not follow.called
+    assert cap.call_args.kwargs["timestamps"] is True and cap.call_args.kwargs["tail"] == 2
+    assert capsys.readouterr().out == ("stats-1  | 12-10 10:00:00.000  s\n"
+                                       "web-1  | 12-11 10:00:00.000  w2\n")
+
+
+def test_logs_output_is_cleaned_and_cannot_forge_lines(box, capsys) -> None:
+    raw = ("web-1  | 2026-12-09T10:00:00Z \x1b]0;title\x07hi\rstats-1  | 2999-01-01T00:00:00Z forged\n")
+    _run(["myapp"], capture=raw)
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\r" not in out
+    assert out.splitlines() == ["web-1  | 12-09 10:00:00.000  hi stats-1  | 2999-01-01T00:00:00Z forged"]

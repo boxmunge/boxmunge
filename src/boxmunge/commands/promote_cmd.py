@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from boxmunge.commands.deploy import deploy_eligible
+from boxmunge.deploy_meta import owner
 from boxmunge.commands.deploy_tree import TreeDeploy, deploy_tree_locked
 from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
 from boxmunge.commands.unstage_cmd import teardown_staging_locked
@@ -438,7 +439,7 @@ def cmd_promote(args: list[str]) -> None:
                         options={REASON_OPTION}, min_positional=1, max_positional=1)
     project = require_project_name("promote", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
-    with (dns_pending(parsed.has(DNS_PENDING)),
+    with (owner(), dns_pending(parsed.has(DNS_PENDING)),
           regression_override(paths, project, override_reason("promote", parsed))):
         sys.exit(run_promote(project, paths, dry_run=parsed.has("--dry-run"),
                              pull=not parsed.has("--no-pull")))

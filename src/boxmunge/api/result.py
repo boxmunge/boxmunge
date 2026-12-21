@@ -102,6 +102,10 @@ def remote_error(error, default):
     except ValueError:
         code = ErrorCode.FAILED
     message = error.get("message", default)
-    if code.value.startswith("app_") and all(isinstance(error.get(k), str) for k in ("project", "endpoint")):
-        return AppError(code, error["project"], error["endpoint"], message)
+    details = error.get("details") if isinstance(error.get("details"), dict) else None
+    if all(isinstance(error.get(k), str) for k in ("project", "endpoint")) and (
+            code.value.startswith("app_") or code is ErrorCode.CONFLICT):
+        relayed = AppError(code, error["project"], error["endpoint"], message)
+        relayed.details = details
+        return relayed
     return ActionError(code, message)

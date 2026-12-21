@@ -78,6 +78,17 @@ theme)
 *)
     usage ;;
 esac
+# A failed or rolled-back upgrade can leave this wrapper (and its sudo rule)
+# in front of an older release, one without ui enable from the deploy shell.
+# Refuse unless the running release has it: a file test, no code run as root.
+claim=
+for f in /opt/boxmunge/env-active/lib/python3*/site-packages/boxmunge/ui_claim.py; do
+    if [ -f "$f" ]; then claim=1; fi
+done
+if [ -z "$claim" ]; then
+    echo 'boxmunge-ui: the running release (/opt/boxmunge/env-active) predates ui enable from the deploy shell; finish the upgrade to a release that has it, then try again' >&2
+    exit 64
+fi
 cd / || exit 70
 exec /usr/bin/env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     ${SUDO_UID:+"SUDO_UID=$SUDO_UID"} ${SUDO_USER:+"SUDO_USER=$SUDO_USER"} \
