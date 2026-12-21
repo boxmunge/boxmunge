@@ -35,7 +35,7 @@
 # false}` in boxmunge.yml (Caddy's override then leaves 443/udp out), and
 # install.sh leaves Caddy running as it is.
 #
-# UFW: `443/udp` is allowed. Docker's DNAT bypasses UFW, so on the DNAT paths
+# UFW: `443/udp` is allowed, only while Caddy gets UDP 443 (HTTP/3 on). Docker's DNAT bypasses UFW, so on the DNAT paths
 # (IPv4 always, IPv6 on a dual-stack edge) the rule documents what is served;
 # it is what admits IPv6 QUIC where docker-proxy relays it (an IPv4-only edge).
 set -euo pipefail
@@ -178,12 +178,21 @@ else
     fi
 fi
 
-if command -v ufw >/dev/null; then
-    ufw allow 443/udp comment "HTTP/3" >/dev/null
-fi
-
 holders="$(udp_443_holders)"
-if [[ -n "${holders}" && "$(http3_enabled)" == true ]]; then
+http3="$(http3_enabled)"
+if [[ -n "${holders}" && "${http3}" == true ]]; then
     echo "ERROR: something on this box other than Docker already listens on UDP port 443 (a WireGuard tunnel or another QUIC server, say), so Caddy cannot take it for HTTP/3 and would not start on its new definition. Caddy keeps running as it is. Either move that service to another port, or turn HTTP/3 off: add 'http3: {enabled: false}' to ${CONFIG} and run install.sh again (Caddy then publishes 80 and 443/tcp only; browsers that try HTTP/3 fall back to HTTP/2 by themselves). What listens: ${holders}" >&2
     exit "${EXIT_UDP_BUSY}"
+fi
+
+# UFW follows what Caddy is given: the rule opens UDP 443 to the world, so it
+# is added only when Caddy gets the port (reaching here with HTTP/3 on means
+# nothing else holds it), and the one boxmunge added is removed once HTTP/3 is
+# off, so it does not open another service's UDP 443.
+if command -v ufw >/dev/null; then
+    if [[ "${http3}" == true ]]; then
+        ufw allow 443/udp comment "HTTP/3" >/dev/null
+    elif ufw show added | grep -qF "allow 443/udp comment 'HTTP/3'"; then
+        ufw delete allow 443/udp >/dev/null
+    fi
 fi

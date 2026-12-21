@@ -51,7 +51,7 @@ def _run(args: list[str], timeout: int) -> subprocess.CompletedProcess:
     )
 
 
-def check_ufw(ssh_port: int = 922) -> HealthCheck:
+def check_ufw(ssh_port: int = 922, http3: bool = True) -> HealthCheck:
     """Check if UFW firewall is active with expected rules.
 
     ``ufw status`` requires root. When health runs as a non-root user — e.g.
@@ -89,7 +89,7 @@ def check_ufw(ssh_port: int = 922) -> HealthCheck:
                 missing.append("HTTP (80/tcp)")
             if "443/tcp" not in result.stdout:
                 missing.append("HTTPS (443/tcp)")
-            if "443/udp" not in result.stdout:
+            if http3 and "443/udp" not in result.stdout:
                 missing.append("HTTP/3 (443/udp)")
             if missing:
                 return HealthCheck(

@@ -48,6 +48,15 @@ class TestCheckUFW:
 
     @patch("boxmunge.health_checks.hardening.os.geteuid", return_value=0)
     @patch("boxmunge.health_checks.hardening.subprocess.run")
+    def test_http3_off_needs_no_udp_rule(self, mock_run: MagicMock, _euid) -> None:
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout="Status: active\n922/tcp ALLOW\n80/tcp ALLOW\n443/tcp ALLOW\n",
+        )
+        assert check_ufw(ssh_port=922, http3=False).status == "ok"
+
+    @patch("boxmunge.health_checks.hardening.os.geteuid", return_value=0)
+    @patch("boxmunge.health_checks.hardening.subprocess.run")
     def test_inactive(self, mock_run: MagicMock, _euid) -> None:
         mock_run.return_value = MagicMock(
             returncode=0, stdout="Status: inactive\n",

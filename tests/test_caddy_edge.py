@@ -50,7 +50,8 @@ class Box:
         self.bin = tmp / "bin"
         self.bin.mkdir()
         for name, body in (("docker", FAKE_DOCKER),
-                           ("ufw", '#!/bin/sh\necho "ufw $*" >> "$EDGE_CALLS"\n'),
+                           ("ufw", '#!/bin/sh\necho "ufw $*" >> "$EDGE_CALLS"\n'
+                                  '[ "$1" = show ] && printf "%s" "${EDGE_UFW_ADDED:-}"\nexit 0\n'),
                            ("ip", '#!/bin/sh\necho "ip $*" >> "$EDGE_CALLS"\n'
                                   'printf "%s" "${EDGE_ROUTE:-[]}"\nexit "${EDGE_IP_RC:-0}"\n'),
                            ("sysctl", '#!/bin/sh\necho "sysctl $*" >> "$EDGE_CALLS"\n'
@@ -373,7 +374,8 @@ def test_udp_443_held_by_another_service_stops_before_the_recreate(box: Box) -> 
     assert "other than Docker already listens on UDP port 443" in proc.stderr
     assert "http3: {enabled: false}" in proc.stderr and "0.0.0.0:443" in proc.stderr
     assert "docker-proxy" not in proc.stderr
-    assert len(box.creates()) == 1   # the network and the rule are still in place
+    assert len(box.creates()) == 1   # the network is still in place
+    assert "ufw allow 443/udp comment HTTP/3" not in box.logged()   # Caddy is not given the port
 
 
 def test_docker_proxy_on_udp_443_is_caddys_own(box: Box) -> None:
@@ -386,6 +388,21 @@ def test_with_http3_off_a_held_udp_443_is_fine(box: Box) -> None:
     box.extra["EDGE_SS"] = WG
     proc = box.run()
     assert proc.returncode == 0, proc.stderr
+    assert "ufw allow 443/udp comment HTTP/3" not in box.logged()
+
+
+def test_turning_http3_off_removes_the_rule_boxmunge_added(box: Box) -> None:
+    (box.root / "config" / "boxmunge.yml").write_text("http3: {enabled: false}\n")
+    box.extra["EDGE_UFW_ADDED"] = "ufw allow 443/udp comment 'HTTP/3'\n"
+    assert box.run().returncode == 0
+    assert "ufw delete allow 443/udp" in box.logged()
+
+
+def test_turning_http3_off_leaves_an_operators_own_rule(box: Box) -> None:
+    (box.root / "config" / "boxmunge.yml").write_text("http3: {enabled: false}\n")
+    box.extra["EDGE_UFW_ADDED"] = "ufw allow 443/udp comment 'wireguard'\n"
+    assert box.run().returncode == 0
+    assert not any(c.startswith("ufw delete") for c in box.logged())
 
 
 def test_install_leaves_caddy_alone_when_udp_443_is_held() -> None:
