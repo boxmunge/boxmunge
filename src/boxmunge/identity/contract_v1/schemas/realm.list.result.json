@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/realm.list.result.json",
+  "title": "realm.list result",
+  "type": "object",
+  "properties": {
+    "realms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "realm_id": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_id"
+          },
+          "realm": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_slug"
+          },
+          "auth_host": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/host"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_state"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clients": {
+            "anyOf": [
+              {
+                "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "users_active": {
+            "anyOf": [
+              {
+                "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "realm_id",
+          "realm",
+          "auth_host",
+          "display_name",
+          "state",
+          "revision",
+          "clients",
+          "users_active"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "state": {
+              "const": "ready"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "then": {
+          "properties": {
+            "display_name": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "revision": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "clients": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "users_active": {
+              "not": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      },
+      "description": "Sorted by `realm`."
+    }
+  },
+  "required": [
+    "realms"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,403 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/realm.status.result.json",
+  "title": "realm.status result",
+  "type": "object",
+  "properties": {
+    "realm_id": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_id"
+    },
+    "realm": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_slug"
+    },
+    "issuer": {
+      "type": "string"
+    },
+    "auth_host": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/host"
+    },
+    "display_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state": {
+      "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/realm_state"
+    },
+    "revision": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "session": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "idle_seconds": {
+              "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+            },
+            "absolute_seconds": {
+              "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "idle_seconds",
+            "absolute_seconds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "brand": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/brand"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "brand_assets_missing": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/sha256"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "roles": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/role_name"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "disabled"
+                ]
+              },
+              "disabled_at": {
+                "anyOf": [
+                  {
+                    "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "assigned_users": {
+                "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "name",
+              "state",
+              "disabled_at",
+              "assigned_users"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "clients": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/label"
+              },
+              "client_id": {
+                "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/client_id"
+              },
+              "redirect_uris": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/https_redirect_uri"
+                }
+              },
+              "post_logout_redirect_uris": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/https_redirect_uri"
+                }
+              },
+              "allowed_roles": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/role_name"
+                }
+              },
+              "gate_routes": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/gate_route"
+                }
+              },
+              "has_secret": {
+                "type": "boolean"
+              },
+              "secret_rotated_at": {
+                "anyOf": [
+                  {
+                    "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "previous_secret_valid_until": {
+                "anyOf": [
+                  {
+                    "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "label",
+              "client_id",
+              "redirect_uris",
+              "post_logout_redirect_uris",
+              "allowed_roles",
+              "gate_routes",
+              "has_secret",
+              "secret_rotated_at",
+              "previous_secret_valid_until"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "users": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "active": {
+              "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+            },
+            "disabled": {
+              "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+            },
+            "invited": {
+              "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "active",
+            "disabled",
+            "invited"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "realm_admins": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "realm_admins_signable": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "keys": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "active_kid": {
+              "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/kid"
+            },
+            "next_kid": {
+              "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/kid"
+            },
+            "active_since": {
+              "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "active_kid",
+            "next_kid",
+            "active_since"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "finalised_at": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v1/common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "realm_id",
+    "realm",
+    "issuer",
+    "auth_host",
+    "display_name",
+    "state",
+    "revision",
+    "session",
+    "brand",
+    "brand_assets_missing",
+    "roles",
+    "clients",
+    "users",
+    "realm_admins",
+    "realm_admins_signable",
+    "keys",
+    "created_at",
+    "finalised_at"
+  ],
+  "additionalProperties": false,
+  "description": "In states other than `ready`, every field that cannot be read is null (`realm_id`, `realm`, `state`, `issuer` and `auth_host` are never null; in `ready` only disabled_at, secret_rotated_at, previous_secret_valid_until and finalised_at may be null, which this schema does not enforce). `finalised_at` is null when the realm has never been finalised.",
+  "if": {
+    "properties": {
+      "state": {
+        "const": "ready"
+      }
+    },
+    "required": [
+      "state"
+    ]
+  },
+  "then": {
+    "properties": {
+      "revision": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "display_name": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "session": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "roles": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "clients": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "users": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "realm_admins": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "realm_admins_signable": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "keys": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "created_at": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "brand": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "brand_assets_missing": {
+        "not": {
+          "type": "null"
+        }
+      }
+    }
+  }
+}

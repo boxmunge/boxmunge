@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v1/journal.export.args.json",
+  "title": "journal.export args",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}
