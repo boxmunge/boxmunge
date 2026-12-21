@@ -82,12 +82,42 @@ def outside(paths_found: list[str], root: Path) -> list[str]:
             and not installer_writes(p)]
 
 
-def _db_paths() -> tuple[Path, Path]:
+class ConfigError(Exception):
+    """aide.conf could not be resolved to concrete database paths."""
+
+
+def _config_text() -> str:
+    """aide.conf plus the files its `@@x_include DIR REGEX` lines pull in, so a
+    `@@define` or a database_* line in either is seen."""
     text = CONFIG.read_text()
-    def find(key: str, default: Path) -> Path:
-        m = re.search(rf"^\s*{key}=file:(\S+)", text, re.M)
-        return Path(m.group(1)) if m else default
-    return find("database_in", DEFAULT_DB), find("database_out", DEFAULT_DB_NEW)
+    chunks = [text]
+    for directory, regex in re.findall(r"^@@x_include\s+(\S+)\s+(\S+)\s*$", text, re.M):
+        base = Path(directory)
+        if base.is_dir():
+            chunks += [f.read_text() for f in sorted(base.iterdir()) if f.is_file() and re.fullmatch(regex, f.name)]
+    return "\n".join(chunks)
+
+
+def _db_paths() -> tuple[Path, Path, Path]:
+    """database_in, database_out and database_new, with @@{NAME} expanded from the
+    `@@define NAME value` lines. Debian's own aide.conf writes plain paths (checked
+    in aide 0.17, 0.18 and 0.19), but a box's may not. A value still holding `@@`
+    raises ConfigError."""
+    text = _config_text()
+    defines = dict(re.findall(r"^@@define\s+(\S+)\s+(\S+)\s*$", text, re.M))
+
+    def find(key: str, default: Path | None) -> Path:
+        m = re.search(rf"^\s*{key}\s*=\s*file:(\S+)", text, re.M)
+        if not m:
+            if default is None:
+                raise ConfigError(f"{CONFIG} sets no {key}")
+            return default
+        value = re.sub(r"@@\{(\w+)\}", lambda v: defines.get(v.group(1), v.group(0)), m.group(1))
+        if "@@" in value:
+            raise ConfigError(f"{key} is {m.group(1)!r}, which uses a @@ setting boxmunge cannot resolve")
+        return Path(value)
+    out = find("database_out", DEFAULT_DB_NEW)
+    return find("database_in", DEFAULT_DB), out, find("database_new", out)
 
 
 def _record(paths: BoxPaths, status: str, message: str, examples: list[str] | None = None) -> None:
@@ -96,41 +126,74 @@ def _record(paths: BoxPaths, status: str, message: str, examples: list[str] | No
         "at": datetime.now(timezone.utc).isoformat()}, "the AIDE rebaseline record")
 
 
+def _run(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([AIDE, "--config", str(CONFIG), *args], capture_output=True, text=True,
+                          timeout=CHECK_TIMEOUT, check=False)
+
+
+def _differences(report: subprocess.CompletedProcess[str], root: Path, what: str) -> tuple[list[str], str | None]:
+    """The paths in an aide report, or a reason it cannot be trusted (exit status
+    outside AIDE's 0-7, or a summary its lists do not match)."""
+    if report.returncode not in range(8):
+        return [], f"the AIDE {what} failed (exit {report.returncode}): {(report.stderr or report.stdout).strip()[-300:]}"
+    try:
+        return reported_paths(report.stdout), None
+    except ValueError as e:
+        return [], f"the AIDE {what} report could not be read ({e})"
+
+
 def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     """Do the check and, when it is safe, the rebuild. Returns (status, message);
     raises Skipped when AIDE is not there. The record is written for every
-    outcome but a skip."""
+    outcome but a skip. The database is only ever replaced after a second look:
+    `--init` walks the disk again, so what changed since the check is compared
+    (old database against the new) and must pass the same filter."""
     if shutil.which(AIDE) is None or not CONFIG.is_file():
         raise Skipped("AIDE is not installed on this box")
-    db, db_new = _db_paths()
-    if not db.is_file():
-        raise Skipped(f"AIDE has no database at {db}; nothing to rebaseline")
     try:
-        check = subprocess.run([AIDE, "--config", str(CONFIG), "--check"], capture_output=True,
-                               text=True, timeout=CHECK_TIMEOUT, check=False)
+        db, db_out, db_new = _db_paths()
+    except ConfigError as e:
+        return _done(paths, "failed", f"{e}; the AIDE database was not rebuilt")
+    if db_new != db_out:
+        return _done(paths, "failed", f"aide.conf's database_new ({db_new}) is not its database_out ({db_out}), so the "
+                                     "new database cannot be compared before it is used; the old one was kept")
+    if not db.is_file():
+        if not db.parent.is_dir():
+            raise Skipped(f"AIDE has no database directory {db.parent}")
+        return _done(paths, "failed", f"AIDE's database {db} is missing, so its daily check has nothing to compare with; "
+                                     "run aideinit to make one")
+    try:
+        check = _run("--check")
     except subprocess.TimeoutExpired:
         return _done(paths, "failed", f"the AIDE check did not finish within {CHECK_TIMEOUT // 3600} hours; "
                                      "its database was not rebuilt")
-    if check.returncode not in range(8):
-        return _done(paths, "failed", f"the AIDE check failed (exit {check.returncode}): "
-                                     f"{(check.stderr or check.stdout).strip()[-300:]}. Its database was not rebuilt")
-    try:
-        found = reported_paths(check.stdout)
-    except ValueError as e:
-        return _done(paths, "failed", f"the AIDE report could not be read ({e}); its database was not rebuilt")
+    found, problem_ = _differences(check, root, "check")
+    if problem_:
+        return _done(paths, "failed", f"{problem_}. Its database was not rebuilt")
     stray = outside(found, root)
     if stray:
         return _done(paths, "refused", REFUSED, stray)
     if not found:
         return _done(paths, "current", "the AIDE database already matches boxmunge's rules")
-    init = subprocess.run([AIDE, "--config", str(CONFIG), "--init"], capture_output=True, text=True,
-                          timeout=CHECK_TIMEOUT, check=False)
-    if init.returncode != 0 or not db_new.is_file():
-        return _done(paths, "failed", f"aide --init failed (exit {init.returncode}); the old database was kept")
-    shutil.copystat(db, db_new)
-    st = db.stat()
-    os.chown(db_new, st.st_uid, st.st_gid)
-    os.replace(db_new, db)
+    try:
+        init = _run("--init")
+        if init.returncode != 0 or not db_out.is_file():
+            return _done(paths, "failed", f"aide --init failed (exit {init.returncode}); the old database was kept")
+        compare = _run("--compare")
+        changed, problem_ = _differences(compare, root, "comparison of the new database")
+        if problem_:
+            return _done(paths, "failed", f"{problem_}. The old database was kept")
+        stray = outside(changed, root)
+        if stray:
+            return _done(paths, "refused", REFUSED, stray)
+        shutil.copystat(db, db_out)
+        st = db.stat()
+        os.chown(db_out, st.st_uid, st.st_gid)
+        os.replace(db_out, db)
+    except subprocess.TimeoutExpired:
+        return _done(paths, "failed", "the AIDE database build did not finish in time; the old database was kept")
+    except OSError as e:
+        return _done(paths, "failed", f"the new AIDE database could not be moved into place ({e}); the old one was kept")
     return _done(paths, "rebuilt", f"the AIDE database was rebuilt under boxmunge's rules ({len(found)} "
                                   "difference(s) from the old one, all in Docker data or boxmunge's own files)")
 

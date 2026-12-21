@@ -344,7 +344,11 @@ def _dropin(tmp_path, **env):
     run = tmp_path / "systemd-run"
     run.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/runs\n')
     run.chmod(0o755)
-    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(conf), BOXMUNGE_ROOT="/opt/bm",
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text("#!/bin/sh\nexit 3\n")    # is-active: not running
+    systemctl.chmod(0o755)
+    env.setdefault("BOXMUNGE_SERVER", "/opt/bm/env-b/bin/boxmunge-server")
+    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(conf), BOXMUNGE_ROOT="/opt/bm", BOXMUNGE_SYSTEMCTL=str(systemctl),
                   BOXMUNGE_AIDE_MARKER=str(tmp_path / "up" / "marker"), BOXMUNGE_SYSTEMD_RUN=str(run), **env)
     runs = (tmp_path / "runs").read_text() if (tmp_path / "runs").exists() else ""
     return result, conf, runs
@@ -364,11 +368,16 @@ def test_the_first_time_the_rules_take_effect_a_background_rebaseline_starts_onc
     result, conf, runs = _dropin(tmp_path)
     assert result.returncode == 0, result.stderr
     assert runs.strip() == ("--unit=boxmunge-aide-rebaseline --property=Nice=19 --property=IOSchedulingClass=idle "
-                            "--no-block /opt/bm/bin/boxmunge-server _aide-rebaseline")
-    assert (tmp_path / "up" / "marker").exists()
+                            "--no-block /opt/bm/env-b/bin/boxmunge-server _aide-rebaseline")
+    assert not (tmp_path / "up" / "marker").exists(), "the rebuild writes the marker when it has a verdict"
     (tmp_path / "runs").unlink()
     result, conf, runs = _dropin(tmp_path)
-    assert result.returncode == 0 and runs == "", "a later upgrade does not start it again"
+    assert result.returncode == 0 and "_aide-rebaseline" in runs, "a job that never finished runs again"
+    (tmp_path / "up").mkdir()
+    (tmp_path / "up" / "marker").touch()
+    (tmp_path / "runs").unlink()
+    result, conf, runs = _dropin(tmp_path)
+    assert result.returncode == 0 and runs == "", "a later upgrade does not start it once it has finished"
 
 
 def test_a_fresh_bootstrap_builds_its_database_under_the_rules_and_starts_no_rebaseline(tmp_path) -> None:
@@ -377,9 +386,10 @@ def test_a_fresh_bootstrap_builds_its_database_under_the_rules_and_starts_no_reb
 
 
 def test_aide_rules_are_skipped_where_aide_is_absent(tmp_path) -> None:
-    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(tmp_path / "none"))
+    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(tmp_path / "none"), BOXMUNGE_SERVER="/x")
     assert result.returncode == 0 and "not needed" in result.stdout
 
 
-def test_install_writes_the_aide_rules_on_upgrade() -> None:
+def test_install_writes_the_aide_rules_on_upgrade_and_hands_over_the_new_releases_binary() -> None:
     assert 'bash "${SCRIPT_DIR}/bootstrap/aide-dropin.sh"' in INSTALL
+    assert 'BOXMUNGE_SERVER="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server"' in INSTALL

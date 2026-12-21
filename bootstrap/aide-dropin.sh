@@ -14,7 +14,11 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 DIR="${BOXMUNGE_AIDE_CONF_DIR:-/etc/aide/aide.conf.d}"
 MARKER="${BOXMUNGE_AIDE_MARKER:-${BOXMUNGE_ROOT}/upgrade-root/aide-rules-written}"
 SYSTEMD_RUN="${BOXMUNGE_SYSTEMD_RUN:-systemd-run}"
-SERVER="${BOXMUNGE_SERVER:-${BOXMUNGE_ROOT}/bin/boxmunge-server}"
+# install.sh passes the NEW release's own binary: during an upgrade env-active
+# (what bin/boxmunge-server execs) is still the previous release, which has no
+# _aide-rebaseline, and may flip while the job runs.
+SERVER="${BOXMUNGE_SERVER:?set to the new release binary}"
+SYSTEMCTL="${BOXMUNGE_SYSTEMCTL:-systemctl}"
 
 if [[ ! -d "${DIR}" ]]; then
     echo "  AIDE: no ${DIR} on this host; boxmunge rules not needed"
@@ -65,7 +69,11 @@ echo "  AIDE: boxmunge rules in ${DIR}/90_boxmunge"
 # but Docker data and boxmunge's own files differ, and otherwise leaves it and
 # records why for health. Idle priority: the check walks the whole disk.
 if (( first )); then
-    if "${SYSTEMD_RUN}" --unit=boxmunge-aide-rebaseline --property=Nice=19 \
+    if [[ "${BOXMUNGE_AIDE_FRESH:-0}" == 1 ]]; then
+        : # a fresh bootstrap's database is built under the rules; nothing to rebuild
+    elif "${SYSTEMCTL}" is-active --quiet boxmunge-aide-rebaseline.service; then
+        echo "  AIDE: the database rebuild is already running"
+    elif "${SYSTEMD_RUN}" --unit=boxmunge-aide-rebaseline --property=Nice=19 \
             --property=IOSchedulingClass=idle --no-block "${SERVER}" _aide-rebaseline; then
         echo "  AIDE: rebuilding its database under boxmunge's rules in the background"
     else
@@ -73,5 +81,10 @@ if (( first )); then
         exit 1
     fi
 fi
-install -d -m 700 "$(dirname "${MARKER}")"
-touch "${MARKER}"
+# Written here only when there is nothing to rebuild; otherwise the rebuild itself
+# writes it once it has reached a verdict, so a failed or missing job runs again
+# on the next upgrade.
+if [[ "${first}" == 0 || "${BOXMUNGE_AIDE_FRESH:-0}" == 1 ]]; then
+    install -d -m 700 "$(dirname "${MARKER}")"
+    touch "${MARKER}"
+fi
