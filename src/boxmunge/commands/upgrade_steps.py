@@ -163,8 +163,9 @@ def _migrated(project_dir: Path, manifest: dict[str, Any]) -> dict[str, Any] | N
     it is already current. Raises MigrationError if the result is invalid:
     a migration that produces a malformed manifest is a bug, and persisting
     it would only move the failure to the next deploy."""
-    if manifest.get("schema_version", 1) == CURRENT_SCHEMA_VERSION:
-        return None
+    version = manifest.get("schema_version", 1)
+    if type(version) is int and version >= CURRENT_SCHEMA_VERSION:
+        return None  # current, or a newer project schema (5): never rewritten
     migrated = migrate_manifest(manifest, CURRENT_SCHEMA_VERSION)
     errors, _ = validate_manifest(
         migrated, expected_name=project_dir.name, lenient_values=True)

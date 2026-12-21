@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Keys a later boxmunge gives meaning to (`identity:` at the top level,
-`gate:` on a route) are refused at any schema, in project and plugin
-manifests; any other key this boxmunge does not read draws a warning
-naming it, never an error."""
+"""`identity:` at the top level and `gate:` on a route need a project manifest at
+schema_version 5, and are refused in a plugin manifest at any schema; any other
+key this boxmunge does not read draws a warning naming it (an error at schema 5)."""
 from __future__ import annotations
 
 import copy
@@ -38,25 +37,30 @@ def test_the_base_is_valid() -> None:
     assert validate_manifest(copy.deepcopy(BASE), "demo") == ([], [])
 
 
-@pytest.mark.parametrize("schema", [1, 2, 3, 4])
-def test_identity_is_refused_at_any_schema(schema: int) -> None:
+@pytest.mark.parametrize("schema", [1, 2, 3])
+def test_project_identity_below_schema5_names_schema5(schema: int) -> None:
     errors, _ = validate_manifest({**copy.deepcopy(BASE), "schema_version": schema,
                                    "identity": {}}, "demo")
-    assert IDENTITY in errors
+    assert any("`identity:` requires schema_version: 5" in e for e in errors), errors
 
 
-@pytest.mark.parametrize("schema", [1, 2, 3, 4])
-def test_a_route_gate_is_refused_at_any_schema(schema: int) -> None:
+@pytest.mark.parametrize("schema", [1, 2, 3])
+def test_project_route_gate_below_schema5_names_schema5(schema: int) -> None:
     manifest = _gated({**copy.deepcopy(BASE), "schema_version": schema})
     errors, _ = validate_manifest(manifest, "demo", lenient_values=True)
-    assert GATE in errors
+    assert any("A route `gate:` requires schema_version: 5" in e for e in errors), errors
 
 
-def test_both_are_named_once_each() -> None:
+def test_project_schema4_is_refused() -> None:
+    errors, _ = validate_manifest({**copy.deepcopy(BASE), "schema_version": 4}, "demo")
+    assert any("skip schema_version 4; use schema_version 5" in e for e in errors)
+
+
+def test_both_are_refused_below_schema5_without_a_block() -> None:
     manifest = _gated({**copy.deepcopy(BASE), "identity": {}})
-    manifest["services"]["api"] = {"port": 8000, "routes": [{"path": "/api/*", "gate": "x"}]}
     errors, warnings = validate_manifest(manifest, "demo")
-    assert errors.count(IDENTITY) == 1 and errors.count(GATE) == 1
+    assert errors.count("`identity:` requires schema_version: 5, but this manifest has "
+                        "schema_version 3. Set schema_version: 5.") == 1
     assert not any("ignores identity" in w for w in warnings)
 
 
