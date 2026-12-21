@@ -345,7 +345,7 @@ class Invoker:
                           f"internal error while {step}: {type(e).__name__}: {e}", job=job_id)
             raise
         if not published:
-            message = (f"Job id {job_id} for {name} is already taken ({queued} or "
+            message = (f"Job ID {job_id} for {name} is already taken ({queued} or "
                        f"{self._paths.jobs_dir / f'{job_id}.json'} exists). This is a "
                        f"boxmunge bug; please report it.")
             self._outcome(principal, name, safe_params, "failed", ErrorCode.FAILED.value,
