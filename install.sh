@@ -459,6 +459,12 @@ apply_caddy_metrics
 # jail on the systemd journal. Each exits non-zero unless it is in effect.
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/swap.sh" \
     || note_incomplete "the host has no swap (see above); fix the cause and run install.sh again"
+bash "${SCRIPT_DIR}/bootstrap/thp.sh" \
+    || note_incomplete "transparent huge pages were not set to madvise (see above)"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/journald-caps.sh" \
+    || note_incomplete "journald's size caps were not applied (see above)"
+bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh" \
+    || note_incomplete "the AIDE daily check's priority drop-in was not applied (see above)"
 bash "${SCRIPT_DIR}/bootstrap/fail2ban.sh" \
     || note_incomplete "fail2ban's sshd jail is not running (see above); fix the cause and run" \
         "install.sh again"
@@ -493,6 +499,8 @@ if command -v cscli >/dev/null 2>&1; then
         note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \
             "nobody (see above); fix the cause and run install.sh again"
     fi
+    bash "${SCRIPT_DIR}/bootstrap/crowdsec-trim.sh" \
+        || note_incomplete "CrowdSec's unused apache2 and nginx rules were not removed (see above)"
     if bash "${SCRIPT_DIR}/bootstrap/crowdsec-bouncer.sh"; then
         bash "${SCRIPT_DIR}/bootstrap/crowdsec-firewall.sh" \
             || note_incomplete "CrowdSec's bans are not dropped on both the input and forward" \

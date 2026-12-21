@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-crowdsec-trim",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "CrowdSec drops unused apache2 and nginx rules",
+ "change": "Debian's CrowdSec package enables its apache2 and nginx rules even though Caddy is the only web server. Install and upgrade now remove crowdsecurity/apache2 and crowdsecurity/nginx with cscli collections remove (no --force) when that web server's package is not installed, no CrowdSec acquisition file mentions it, and the collection is enabled. Caddy's shared rules (base-http-scenarios, http-cve) stay. A collection cscli refuses to remove is left with a log line. CrowdSec reloads only if something was removed. If Caddy's collection is not installed yet, nothing is removed and the next upgrade retries.",
+ "verify": "cscli collections list shows no crowdsecurity/apache2 or nginx on a box without those servers, and crowdsecurity/caddy, base-http-scenarios and http-cve still enabled. To keep one, install the package or enable it again with cscli collections install; the next upgrade then keeps it if its package or an acquisition file is present.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

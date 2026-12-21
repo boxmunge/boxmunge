@@ -3759,6 +3759,10 @@ off-site archive then grows without bound. A warning only; it stops nothing.
 `logging.docker_max_size` and `logging.docker_max_file` are accepted but read by nothing: the
 Docker daemon's log limits (50m, 5 files) are fixed by the installer.
 
+#### The journal's 64 MB cap
+
+Independent of `logging.max_age`, install and upgrade cap journald at `SystemMaxUse=64M` and `RuntimeMaxUse=32M` (drop-in `/etc/systemd/journald.conf.d/50-boxmunge-size.conf`) to save memory on small boxes. Otherwise the journal is capped at 64 MB, and on the first upgrade journald deletes older archived entries above that, once. The cap is **not applied** while `logging.max_age` is set or any preservation hold is open (the upgrade output says which), nor where you already set `SystemMaxUse` or `RuntimeMaxUse` yourself. With a cap in place, `logging.max_age` cannot keep more than 64 MB of journal; to keep more, set your own `SystemMaxUse`, or remove the drop-in and restart `systemd-journald`.
+
 #### What logging.max_age bounds
 
 With `logging.max_age` set, `sudo boxmunge-server retention-apply` bounds the logs below by age.

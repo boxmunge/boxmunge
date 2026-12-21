@@ -41,6 +41,12 @@ ${BOXMUNGE_ROOT}/config Full
 
 # systemd units
 /etc/systemd/system Full
+
+# Docker's and containerd's data (image layers, volumes): large, constantly
+# changing and not the control plane. A box that already has its database
+# keeps the rules it was built with; this is for databases made from here on.
+!/var/lib/docker
+!/var/lib/containerd
 EOF
 
 echo "Initialising AIDE database (this may take a minute)..."
