@@ -10,7 +10,8 @@ every service's user (deploy_images) and records nothing. Every release's images
 a known-exploited CVE (security_regression_guard), then, for a
 CVE-quarantined project, by its gate (quarantine_gate); so a refusal leaves
 its install abandonable.
-generate_release_config records the users, ensures any admin keys, then writes
+generate_release_config records the users, ensures any admin keys and the
+project's identity (commands/identity_deploy), then writes
 the Caddy site and overlay with those users and digests; the switch approves the digests
 (deploy_steps.record_deploy_state). promote_candidates, at the
 switch, moves the built names onto the candidates the users were decided
@@ -30,7 +31,7 @@ import yaml
 from boxmunge import docker_containers, user_drift
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.caddy import prepare_caddy_config
-from boxmunge.commands import deploy_images, security_regression_guard
+from boxmunge.commands import deploy_images, identity_deploy, security_regression_guard
 from boxmunge.commands.deploy_images import CANDIDATE, candidate_name
 from boxmunge.commands.quarantine_gate import Clearance, QuarantineRefused, clear_release
 from boxmunge.commands.security_regression_guard import SecurityRegressionRefused
@@ -202,6 +203,7 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
                     if os.path.lexists(paths.project_users_record(project_name)) else None)
     except RunAsError:
         previous = _UNREADABLE
+    ensured = False
     try:
         deploy_images.record_release_users(paths, production_target(paths, project_name),
                                            manifest, users, component=component)
@@ -210,6 +212,8 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
             from boxmunge.app_keys_client import ensure
             owner = users.get(contract(manifest)["service"])
             ensure(paths, project_name, owner.owner_ids() if owner else None)
+        # Identity before Caddy: a failed ensure fails the deploy with no site written.
+        ensured = identity_deploy.before_caddy(paths, project_name, manifest, component)
         if paused:
             print("  Caddy config: the maintenance page stays until the containers start.")
         else:
@@ -219,6 +223,8 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
         prepare_compose_override(paths, manifest, component=component, users=users,
                                  installing=True, **digests.overlay())
     except BaseException as failure:
+        if ensured:
+            identity_deploy.revert_after(paths, project_name, failure)
         _restore_record(paths, project_name, previous, failure)
         raise
 
