@@ -3635,7 +3635,7 @@ alerts:
 - webhook: `webhook_url`, and an optional `hmac_secret` (64 hex characters; generate one with
   `openssl rand -hex 32`).
 - Any other key, a missing field, a bad value or a repeated name is a wrong setting: the host
-  config check names it. That entry is skipped and its `alert-channel:<name>` row warns; the
+  config check names it. That entry is skipped and its `alert-channel-<name>` row warns; the
   other channels still send.
 
 **Routing.** Every alert goes to every channel, in parallel. boxmunge's priority is
@@ -3646,7 +3646,7 @@ Slack only adds the `[high]` prefix; a webhook receives the integer as it is.
 **Delivery.** An alert counts as delivered if at least one channel took it. Each channel
 that failed is logged as an error naming the channel, its type and the reason (a status code,
 host or error class, never a URL path or response body). `health` shows one
-`alert-channel:<name>` row per channel: ok, ok but never used, or a warning with the reason
+`alert-channel-<name>` row per channel: ok, ok but never used, or a warning with the reason
 and time of the last failure. The `alerts` row warns when no channel is configured, or when
 every channel's last attempt failed. With no channel configured, the once-a-day warning
 described above still applies.
