@@ -296,8 +296,10 @@ with `bootstrap/caddy-edge.sh`.
 - **IPv4 only.** If the kernel's IPv6 is off, or `daemon.json` sets `"ip6tables": false` (or
   `"iptables": false`), the network is IPv4 only. Install says so, and no daemon setting is
   changed.
-- **What does not change.** The ULA is not in CrowdSec's allowlist: only the box itself ever
-  connects from its gateway (a loopback check). The projects' shared `boxmunge-proxy` network is
+- **What does not change.** The ULA is not in CrowdSec's allowlist, except the network's
+  gateway (`fd62:6d65:6467::1`, which is how a loopback check on `[::1]` reaches Caddy): install
+  whitelists it and the box's own public addresses, as CrowdSec's defaults already do for the
+  box's loopback and private IPv4 addresses, so the box cannot ban itself. The projects' shared `boxmunge-proxy` network is
   unchanged: apps get no IPv6.
 
 `health` (`ipv6-edge`) checks the path on a box with a public IPv6 address: that Caddy has an

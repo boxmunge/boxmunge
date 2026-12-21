@@ -19,6 +19,9 @@ def _config(paths, **extra) -> None:
         {"hostname": "box.example.com", **extra}))
 
 
+SELF = "CrowdSec's allowlist for the box's own addresses"
+
+
 @pytest.fixture
 def box(paths, monkeypatch, tmp_path):
     cs = tmp_path / "crowdsec"
@@ -29,9 +32,12 @@ def box(paths, monkeypatch, tmp_path):
     hub.write_text(HUB_TEXT)
     (cs / "scenarios" / "http-generic-bf.yaml").symlink_to(hub)
     calls = []
+    monkeypatch.setattr("boxmunge.crowdsec_self.box_addresses",
+                        lambda p: (["203.0.113.10", "2001:db8::10"], "test"))
     monkeypatch.setattr(cp.subprocess, "run", lambda *a, **k: calls.append((a, k)))
     paths.cs, paths.calls, paths.hub = cs, calls, hub
     paths.allowlist = cs / "parsers" / "s02-enrich" / "boxmunge-operator-allowlist.yaml"
+    paths.self_allowlist = cs / "parsers" / "s02-enrich" / "boxmunge-self-allowlist.yaml"
     paths.scenario = cs / "scenarios" / "http-generic-bf.yaml"
     return paths
 
@@ -48,7 +54,7 @@ def test_allowlist_splits_ips_and_ranges() -> None:
 def test_apply_writes_all_three_and_reloads_once(box) -> None:
     _config(box, crowdsec={"allowlist": ALLOW})
     changed = cp.apply(box, crowdsec_dir=box.cs)
-    assert changed == ["CrowdSec's operator allowlist", "the generic 401/403 ban length",
+    assert changed == ["CrowdSec's operator allowlist", SELF, "the generic 401/403 ban length",
                        "the generic 401/403 threshold"]
     assert box.allowlist.read_text() == cp.allowlist_text(cp.CrowdsecPolicy(tuple(ALLOW)))
     assert box.scenario.read_text() == cp.scenario_file_text() and not box.scenario.is_symlink()
@@ -73,6 +79,7 @@ def test_removing_the_block_removes_the_allowlist_file_but_keeps_the_tuning(box)
     box.calls.clear()
     _config(box)
     assert cp.apply(box, crowdsec_dir=box.cs) == ["CrowdSec's operator allowlist"]
+    assert box.self_allowlist.exists()
     assert not box.allowlist.exists()
     assert box.scenario.read_text() == cp.scenario_file_text()
     assert len(box.calls) == 1
@@ -81,7 +88,7 @@ def test_removing_the_block_removes_the_allowlist_file_but_keeps_the_tuning(box)
 def test_no_block_still_applies_the_tuning(box) -> None:
     _config(box)
     assert cp.apply(box, crowdsec_dir=box.cs) == [
-        "the generic 401/403 ban length", "the generic 401/403 threshold"]
+        SELF, "the generic 401/403 ban length", "the generic 401/403 threshold"]
     assert not box.allowlist.exists()
 
 
@@ -198,3 +205,23 @@ def test_bad_block_in_config_raises_policy_error(box) -> None:
     _config(box, crowdsec={"allowlist": ["0.0.0.0/0"]})
     with pytest.raises(cp.CrowdsecPolicyError, match="'crowdsec'"):
         cp.apply(box, crowdsec_dir=box.cs)
+
+
+def test_the_box_itself_is_whitelisted_over_ipv6_as_over_ipv4(box) -> None:
+    """[::1] reaches Caddy as the edge gateway; the box's own address as itself."""
+    _config(box)
+    cp.apply(box, crowdsec_dir=box.cs)
+    doc = yaml.safe_load(box.self_allowlist.read_text())
+    assert doc["name"] == "boxmunge/self-allowlist"
+    assert doc["whitelist"]["ip"] == ["fd62:6d65:6467::1", "203.0.113.10", "2001:db8::10"]
+
+
+def test_a_box_that_cannot_tell_its_addresses_still_whitelists_the_gateway(box, monkeypatch) -> None:
+    from boxmunge.box_addresses import BoxAddressError
+
+    def none(paths):
+        raise BoxAddressError("behind NAT")
+    monkeypatch.setattr("boxmunge.crowdsec_self.box_addresses", none)
+    _config(box)
+    cp.apply(box, crowdsec_dir=box.cs)
+    assert yaml.safe_load(box.self_allowlist.read_text())["whitelist"]["ip"] == ["fd62:6d65:6467::1"]

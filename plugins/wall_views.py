@@ -29,7 +29,7 @@ CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'Containers': 'docker docker-userns docker-patching system-container project-containers build-userns '
                   'security-profiles container-updates',
     'Web server': 'caddy cdn-trust reserved-hosts ipv6-edge',
-    'Dashboard': 'gate ui-walls ui-sites dashboard-version dashboard-claim appearance plugin-runner plugin-scan '
+    'Dashboard': 'gate ui-walls ui-sites caddy-ingress dashboard-version dashboard-claim appearance plugin-runner plugin-scan '
                  'plugin-storage plugin-access app-admin',
     'Projects': 'lifecycle config-drift registry overlay-regen',
     'Vulnerability scanning': 'cve-scan kev-watch cve-hardening autofix-queue',
