@@ -138,6 +138,12 @@ class FakeOffbox:
     def download(self, rel: str, fd: int) -> None:
         os.write(fd, self.files[rel])
 
+    def delete(self, rel: str) -> None:
+        from boxmunge.identity.offbox import OffboxError
+        if self.fail:
+            raise OffboxError("remote unreachable")
+        self.files.pop(rel, None)
+
 
 class FakeRuntime:
     """The containers: placing a snapshot hands the matching in-memory realm copy back."""

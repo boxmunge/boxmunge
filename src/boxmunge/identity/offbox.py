@@ -3,9 +3,11 @@
 
 rclone runs in the system container on descriptors (`rcat` to upload,
 `cat` to fetch), so the root-only store never has to be mounted into it.
-The stream is copy-only: nothing off-box is ever deleted by boxmunge (the
-remote's own lifecycle rule governs it), and every payload has a unique
-name. The project snapshot sync and its expiry never list `_identity/`
+It is bounded like the local store: one `latest.jsonl` object per journal,
+overwritten only by a copy that extends it (backup.Backups._ship_latest);
+copies that must be kept (a re-anchor's old journal, a copy that failed the
+extension check) under their own names; and snapshots deleted off-box when
+the local retention prunes them. The project snapshot sync and its expiry never list `_identity/`
 (offsite_expiry.filters matches only `/<project>/backups/`).
 """
 from __future__ import annotations
@@ -31,6 +33,7 @@ class Offbox(Protocol):
     def upload(self, rel: str, fd: int) -> None: ...
     def names(self, rel_dir: str) -> list[str]: ...
     def download(self, rel: str, fd: int) -> None: ...
+    def delete(self, rel: str) -> None: ...
 
 
 class NoOffbox:
@@ -40,7 +43,7 @@ class NoOffbox:
     def _refuse(self, *_args) -> None:
         raise OffboxError("No off-box destination is configured (backup_remote in boxmunge.yml).")
 
-    upload = names = download = _refuse
+    upload = names = download = delete = _refuse
 
 
 @dataclass
@@ -87,6 +90,16 @@ class RcloneOffbox:
         from boxmunge.system_container import RCLONE_CONFIG
         self._pipe(["rclone", "cat", "--config", RCLONE_CONFIG, self._dest(rel)], stdin=subprocess.DEVNULL,
                    stdout=fd)
+
+    def delete(self, rel: str) -> None:
+        """Remove one object this box pruned locally; one already gone is fine."""
+        from boxmunge.system_container import RCLONE_CONFIG, SystemContainerError
+        try:
+            self._tools().run(["rclone", "deletefile", "--config", RCLONE_CONFIG, self._dest(rel)],
+                              timeout=TIMEOUT)
+        except SystemContainerError as exc:
+            if "not found" not in str(exc):
+                raise OffboxError(str(exc)) from exc
 
 
 def from_config(paths) -> Offbox:

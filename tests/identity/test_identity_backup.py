@@ -226,9 +226,14 @@ def test_daily_snapshots_are_thinned_and_pre_upgrade_ones_kept_until_superseded(
     assert pre["file"] in {r["file"] for r in ibox.store.snapshot_records("shop")}
     ibox.later(days=1, seconds=1)
     assert PRE_UPGRADE_GRACE == timedelta(days=14)
-    ibox.backups().prune()
+    backups = ibox.backups()
+    backups.prune()
     assert pre["file"] not in {r["file"] for r in ibox.store.snapshot_records("shop")}
-    assert f"shop/snapshots/{pre['file']}.age" in ibox.offbox.files     # never deleted off-box
+    assert backups.ship() is None
+    assert f"shop/snapshots/{pre['file']}.age" not in ibox.offbox.files   # bounded off-box as well
+    off = {k.rsplit("/", 1)[1] for k in ibox.offbox.files if k.startswith("shop/snapshots/") and k.endswith(".age")}
+    assert off == {r["file"] + ".age" for r in ibox.store.snapshot_records("shop")}
+    assert len(off) == DAILY_KEEP
 
 
 def test_pre_upgrade_prints_progress_per_realm(ibox):
@@ -239,3 +244,51 @@ def test_pre_upgrade_prints_progress_per_realm(ibox):
     assert seen == ["Snapshotting realm 1 of 2: forum…", "Snapshotting realm 2 of 2: shop…"]
     assert {r["kind"] for r in records} == {"pre-upgrade"} and {r["for_pin"] for r in records} == {"sha256:" + "a" * 64}
     assert json.loads(ibox.offbox.files["shop/head.json"])["seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]
+
+
+def _offbox_journal(ibox, owner="shop"):
+    return sorted(k.rsplit("/", 1)[1] for k in ibox.offbox.files if k.startswith(f"{owner}/journal/"))
+
+
+def test_off_box_holds_one_latest_object_per_journal_however_often_it_ships(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    for _ in range(6):
+        ibox.fake.add_user("shop")
+        ibox.later(minutes=5)
+        tick(ibox.backups())
+    assert _offbox_journal(ibox) == ["latest.jsonl.age", "latest.jsonl.json"]
+    assert _offbox_journal(ibox, INSTANCE) == ["latest.jsonl.age", "latest.jsonl.json"]
+    record = json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])
+    assert record["file"] == "latest.jsonl" and record["last_seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]
+    payload = ibox.offbox.files["shop/journal/latest.jsonl.age"]
+    [local] = _latest(ibox.store, "shop")
+    assert payload == ibox.store.journals("shop").read(local["file"] + ".age", 1 << 20)
+
+
+def test_a_broken_copy_goes_off_box_under_its_own_name_and_latest_is_kept(ibox):
+    _broken_case(ibox, lambda journal: [dict(x) for x in journal[:-2]])
+    names = _offbox_journal(ibox)
+    [unverified] = [r for r in ibox.store.journal_records("shop") if r["role"] == "unverified"]
+    assert f"{unverified['file']}.age" in names and "latest.jsonl.age" in names
+    kept = _latest(ibox.store, "shop")[0]
+    assert json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])["last_seq"] == kept["last_seq"]
+
+
+def test_a_reanchor_ships_the_old_copy_under_its_name_before_replacing_latest(ibox):
+    kept, _ = _reanchor(ibox)
+    names = _offbox_journal(ibox)
+    assert f"{kept['file']}.age" in names and f"{kept['file']}.json" in names
+    assert json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])["first"]["event"] == "journal.started"
+
+
+def test_an_off_box_latest_this_box_did_not_write_is_kept_and_named(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    tick(ibox.backups())
+    ibox.offbox.files["shop/journal/latest.jsonl.json"] = json.dumps({"last_seq": 1, "last_hash": "a" * 64}).encode()
+    ibox.fake.add_user("shop")
+    ibox.later(minutes=5)
+    state, _ = tick(ibox.backups())
+    [local] = _latest(ibox.store, "shop")
+    assert f"{local['file']}.age" in _offbox_journal(ibox)
+    assert json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])["last_seq"] == 1     # not overwritten
+    assert any("isn't the one this box last wrote" in e["message"] for e in state["errors"])
