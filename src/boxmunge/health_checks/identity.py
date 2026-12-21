@@ -124,11 +124,11 @@ def _members(name: str, entry: dict, found: _Findings, now: datetime) -> None:
     for project, m in sorted(entry["members"].items()):
         if m["state"] == "adopted" and m["deployed"] is None:
             found.add("warn", f"{project} is in realm {name} but has not been deployed with it.",
-                      f"deploy {project} again, or run sudo boxmunge-server identity prune {name}")
+                      f"deploy the release of {project} again, or run sudo boxmunge-server identity prune {name}")
         elif m["pending"] is not None and m["pending"] != m["deployed"] \
                 and not (fresh and intent["project"] == project):
             found.add("warn", f"{project}'s identity settings are not what is live in realm {name}.",
-                      f"deploy {project} again, or {_reconcile(name)}")
+                      f"deploy the release of {project} again, or {_reconcile(name)}")
 
 
 def _line(name: str, entry: dict, row: dict | None) -> str:
