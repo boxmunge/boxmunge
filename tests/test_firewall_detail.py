@@ -60,6 +60,10 @@ def test_no_ufw_lines_today_is_empty_not_unreadable(monkeypatch, tmp_path):
     with pytest.raises(root_records.SourceError) as e:
         detail_sources.read_ports()
     assert e.value.reason == UNREADABLE
+    script.write_text("#!/bin/sh\necho 'Failed to compile pattern' >&2\nexit 1\n")
+    with pytest.raises(root_records.SourceError) as e:   # exit 1 with a complaint is a failure
+        detail_sources.read_ports()
+    assert e.value.reason == UNREADABLE
     script.write_text("#!/bin/sh\necho '[UFW BLOCK] PROTO=TCP DPT=22'\nexit 1\n")
     with pytest.raises(root_records.SourceError):     # output with exit 1 is not "nothing found"
         detail_sources.read_ports()

@@ -51,8 +51,9 @@ def run(program: str, args: list[str], *, timeout: float, max_bytes: int,
         env: dict[str, str] | None = None, empty_ok: tuple[int, ...] = ()) -> str:
     """`program`'s stdout, at most `max_bytes` within `timeout` seconds.
     `env`: its whole environment (PATH is always this module's). `empty_ok`:
-    non-zero exit codes that mean "nothing found" when stdout is empty
-    (journalctl --grep exits 1 when no line matches); they give "".
+    non-zero exit codes that mean "nothing found" when both stdout and
+    stderr are empty (journalctl --grep exits 1 when no line matches, but
+    also, with a message, on a bad pattern or an unreadable journal); they give "".
     Raises SourceError: unreadable when it is missing, fails or times out,
     too large past `max_bytes`."""
     from boxmunge.bounded_run import OutputBudgetExceeded, OutputError, run_bounded
@@ -69,7 +70,7 @@ def run(program: str, args: list[str], *, timeout: float, max_bytes: int,
         raise SourceError(TOO_LARGE, f"{shown} printed more than {max_bytes} bytes") from e
     except (OutputError, subprocess.TimeoutExpired, OSError) as e:
         raise SourceError(UNREADABLE, f"{shown}: {e}") from e
-    if result.returncode in empty_ok and not (result.stdout or "").strip():
+    if result.returncode in empty_ok and not (result.stdout or "").strip() and not (result.stderr or "").strip():
         return ""
     if result.returncode != 0:
         raise SourceError(UNREADABLE, f"{shown} exited {result.returncode}: "
