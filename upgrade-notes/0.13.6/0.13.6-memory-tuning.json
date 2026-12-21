@@ -1,12 +1,12 @@
 {
- "id": "0.13.6-memory-tuning",
- "scope": "box",
- "when": "after",
- "kind": "fact",
- "title": "Lower memory and IO use on small boxes",
- "change": "The install and upgrade now set transparent huge pages to madvise (a tmpfiles.d entry, boxmunge-thp.conf, and the running kernel; skipped where the kernel has no such file). journald is capped at SystemMaxUse=64M and RuntimeMaxUse=32M by 50-boxmunge-size.conf, and restarts once when it first changes; an operator's own SystemMaxUse or RuntimeMaxUse elsewhere is left alone, and the log-retention drop-in still owns the age bounds. Where Debian's dailyaidecheck.service exists it runs at idle priority (Nice=19, IOSchedulingClass=idle, CPUWeight=20, MemoryHigh=300M); new AIDE databases skip /var/lib/docker and /var/lib/containerd, an existing database keeps its rules. Each project's BuildKit worker is capped at half the host's RAM (at least 512 MB, swap included) and is recreated once, with its cache kept, on the next build.",
- "verify": "cat /sys/kernel/mm/transparent_hugepage/enabled shows [madvise]. journalctl --disk-usage stays under about 64M once the journal rotates. systemctl cat dailyaidecheck.service shows the boxmunge-priority.conf drop-in (if AIDE is installed). docker inspect boxmunge-build-<project> --format '{{.HostConfig.Memory}}' after a build shows about half of MemTotal. Downgrade: the older release leaves these files in place; remove them by hand if unwanted.",
- "files": [],
- "superseded_by": null,
- "refs": []
+  "id": "0.13.6-memory-tuning",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "Lower memory and IO use on small boxes",
+  "change": "The install and upgrade now set transparent huge pages to madvise (a tmpfiles.d entry, boxmunge-thp.conf, and the running kernel; skipped where the kernel has no such file). journald is capped at SystemMaxUse=64M and RuntimeMaxUse=32M by 50-boxmunge-size.conf, and restarts once when it first changes; an operator's own SystemMaxUse or RuntimeMaxUse elsewhere is left alone, and the log-retention drop-in still owns the age bounds. Where Debian's dailyaidecheck.service exists it runs at idle priority (Nice=19, IOSchedulingClass=idle, CPUWeight=20, MemoryHigh=300M); new AIDE databases skip /var/lib/docker and /var/lib/containerd, an existing database keeps its rules. Each project's BuildKit worker is capped at half the host's RAM (at least 512 MB, swap included) and is recreated once, with its cache kept, on the next build. CrowdSec's apache2 and nginx rules (enabled by Debian's package) are removed with `cscli collections remove` when neither package is installed, no CrowdSec acquisition file mentions apache or nginx, and the collection is enabled; caddy's shared rules stay, a collection cscli refuses to remove is left with a log line, and CrowdSec reloads only if something was removed.",
+  "verify": "cat /sys/kernel/mm/transparent_hugepage/enabled shows [madvise]. journalctl --disk-usage stays under about 64M once the journal rotates. systemctl cat dailyaidecheck.service shows the boxmunge-priority.conf drop-in (if AIDE is installed). docker inspect boxmunge-build-<project> --format '{{.HostConfig.Memory}}' after a build shows about half of MemTotal. cscli collections list shows no crowdsecurity/apache2 or nginx on a box without those servers, and crowdsecurity/caddy, base-http-scenarios and http-cve still enabled. Downgrade: the older release leaves these files in place; remove them by hand if unwanted.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
 }

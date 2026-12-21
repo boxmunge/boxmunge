@@ -499,6 +499,8 @@ if command -v cscli >/dev/null 2>&1; then
         note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \
             "nobody (see above); fix the cause and run install.sh again"
     fi
+    bash "${SCRIPT_DIR}/bootstrap/crowdsec-trim.sh" \
+        || note_incomplete "CrowdSec's unused apache2 and nginx rules were not removed (see above)"
     if bash "${SCRIPT_DIR}/bootstrap/crowdsec-bouncer.sh"; then
         bash "${SCRIPT_DIR}/bootstrap/crowdsec-firewall.sh" \
             || note_incomplete "CrowdSec's bans are not dropped on both the input and forward" \

@@ -110,3 +110,65 @@ def test_aide_excludes_docker_data_and_install_runs_the_priority_drop_in() -> No
     aide = (BOOTSTRAP / "aide.sh").read_text()
     assert "\n!/var/lib/docker\n!/var/lib/containerd\n" in aide
     assert 'bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh"' in INSTALL
+
+
+def _trim(tmp_path, enabled, packages=(), acquis="", remove_rc=0):
+    """Run crowdsec-trim.sh against a fake cscli, dpkg-query and systemctl."""
+    import json
+    log = tmp_path / "calls"
+    cscli = tmp_path / "cscli"
+    listing = json.dumps({"collections": [{"name": n, "status": "enabled"} for n in enabled]})
+    cscli.write_text(f'#!/bin/sh\necho "cscli $@" >> {log}\n'
+                     f'[ "$2" = list ] && echo \'{listing}\' && exit 0\nexit {remove_rc}\n')
+    dpkg = tmp_path / "dpkg-query"
+    dpkg.write_text('#!/bin/sh\ncase " ' + " ".join(packages) + ' " in *" $3 "*) echo -n "install ok installed";; '
+                    '*) exit 1;; esac\n')
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text(f'#!/bin/sh\necho "systemctl $@" >> {log}\n')
+    acquis_file, acquis_dir = tmp_path / "acquis.yaml", tmp_path / "acquis.d"
+    acquis_file.write_text(acquis)
+    acquis_dir.mkdir(exist_ok=True)
+    for f in (cscli, dpkg, systemctl):
+        f.chmod(0o755)
+    result = _run("crowdsec-trim.sh", BOXMUNGE_CSCLI=str(cscli), BOXMUNGE_SYSTEMCTL=str(systemctl),
+                  BOXMUNGE_DPKG_QUERY=str(dpkg), BOXMUNGE_ACQUIS_FILE=str(acquis_file),
+                  BOXMUNGE_ACQUIS_DIR=str(acquis_dir))
+    return result, (log.read_text() if log.exists() else "")
+
+
+CADDY_SET = ["crowdsecurity/linux", "crowdsecurity/sshd", "crowdsecurity/caddy",
+             "crowdsecurity/base-http-scenarios", "crowdsecurity/http-cve"]
+
+
+def test_unused_web_server_rules_go_and_caddys_shared_ones_stay(tmp_path) -> None:
+    result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/apache2", "crowdsecurity/nginx"])
+    assert result.returncode == 0, result.stderr
+    assert "removed CrowdSec's nginx rules: nginx is not installed" in result.stdout
+    removes = [line for line in calls.splitlines() if line.startswith("cscli collections remove")]
+    assert removes == ["cscli collections remove crowdsecurity/apache2",
+                       "cscli collections remove crowdsecurity/nginx"]    # no --force, nothing else
+    assert "base-http-scenarios" not in "".join(removes) and "http-cve" not in "".join(removes)
+    assert calls.splitlines()[-1] == "systemctl reload crowdsec"
+
+
+def test_an_installed_server_or_an_acquisition_mention_keeps_its_rules(tmp_path) -> None:
+    result, calls = _trim(tmp_path, ["crowdsecurity/apache2", "crowdsecurity/nginx"],
+                          packages=["nginx"], acquis="filenames:\n  - /var/log/apache2/*.log\n")
+    assert "kept nginx rules: nginx is installed" in result.stdout
+    assert "kept apache2 rules: an acquisition file mentions apache2" in result.stdout
+    assert "remove" not in calls and "reload" not in calls
+
+
+def test_nothing_enabled_means_no_removal_and_no_reload(tmp_path) -> None:
+    result, calls = _trim(tmp_path, CADDY_SET)
+    assert result.returncode == 0 and "remove" not in calls and "reload" not in calls
+
+
+def test_a_refusal_by_cscli_is_logged_and_left_with_no_reload(tmp_path) -> None:
+    result, calls = _trim(tmp_path, ["crowdsecurity/nginx"], remove_rc=1)
+    assert result.returncode == 0 and "cscli would not remove crowdsecurity/nginx" in result.stdout
+    assert "reload" not in calls
+
+
+def test_install_runs_the_crowdsec_trim() -> None:
+    assert 'bash "${SCRIPT_DIR}/bootstrap/crowdsec-trim.sh"' in INSTALL
