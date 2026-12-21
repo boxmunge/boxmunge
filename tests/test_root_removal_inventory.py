@@ -69,6 +69,9 @@ _ROOT_PARENT = "upgrade-root/ itself, made in root's /opt/boxmunge: no link on t
 _DEV = "dev mode's fixture box only (apid --dev refuses a real box), never deploy's tree"
 _PRIVATE_TMP = ("inside a root-private scratch directory this process made with tempfile "
                 "(0700, in root's tmp), which deploy can neither reach nor swap")
+_GATE_PROBE_TMP = ("the gate probe's scratch, made with tempfile.mkdtemp in root's tmp (sticky; "
+                   "root-owned, opened to 0755 only so a remapped container can read it, never "
+                   "writable by another user), so deploy can neither reach nor swap it")
 _SHELL = "the deploy shell runs as deploy: its own session and inbox/.tmp uploads, never root"
 _USERNS = "root's alone (/var/lib/boxmunge-userns, /etc/docker, Docker's data root), under upgrade.lock"
 _AUDIT = ("logs/ is a direct child of root's /opt/boxmunge, opened "
@@ -100,6 +103,7 @@ ALLOWED: dict[str, tuple[int, str]] = {
                                                "with mkdtemp"),
     "api/server.py:UnixHTTPServer.server_bind": (2, _SOCKET),
     "api/server.py:prepare_socket_path": (1, _SOCKET),
+    "identity/gate_probe_sandbox.py:throwaway": (1, _GATE_PROBE_TMP),
 }
 
 _MANIFEST_CHECK = ("the author-run manifest checker (python -m boxmunge.plugin_manifest PATH / admin_manifest PATH) opens read-only the one file its caller names on the command line, on the caller's own machine; it writes nothing and never runs from a root service on a deploy-writable path")
@@ -170,6 +174,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "upgrade_discovery.py:_endpoint_answer": (1, _HTTP),
     "upgrade_discovery.py:_github_releases": (1, _HTTP),
     "webhooks.py:fire_webhook": (1, _HTTP),
+    "identity/gate_probe_sandbox.py:_write": (4, _GATE_PROBE_TMP),
     "fs_nofollow.py:_chmod_beneath": (1, "chmod of /proc/self/fd/<n>: the O_PATH descriptor "
                                          "just opened no-follow and checked"),
 }
@@ -196,6 +201,8 @@ COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {
     "offsite_probe.py:_remove": (1, "rm -f of the probe's temp config inside the "
         "boxmunge-system container's private /tmp tmpfs, run as deploy in the container: no "
         "host path is touched"),
+    "identity/gate_probe_sandbox.py:throwaway": (1, "docker rm -f of the probe's own container, "
+        "by name: rm is docker's subcommand, and no host path is named"),
 }
 
 ARCHIVES_ALLOWED: dict[str, tuple[int, str]] = {

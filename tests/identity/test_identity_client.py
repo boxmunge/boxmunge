@@ -64,9 +64,11 @@ def no_gates(monkeypatch):
     ("reinvite", {"realm": "shop", "user_id": USER, "ttl_seconds": 7200}, ["reinvite", "shop", USER, "--ttl", "7200"]),
 ])
 def test_call_builds_argv_and_parses_one_json_line(paths, monkeypatch, verb, args, argv):
-    rec = Recorder(monkeypatch, stdout=b'{"ok": 1}\n')
+    answer = {"realms": b'{"realms": []}\n',
+              "status": b'{"realm": "shop", "state": "ready", "revision": 1}\n'}.get(verb, b'{"ok": 1}\n')
+    rec = Recorder(monkeypatch, stdout=answer)
     monkeypatch.setattr(client.os, "geteuid", lambda: 1000)
-    assert client.call(paths, verb, args) == {"ok": 1}
+    assert client.call(paths, verb, args) == __import__("json").loads(answer)
     command, kw = rec.calls[0]
     assert command == ["sudo", "-n", str(paths.bin / "boxmunge-identity"), *argv]
     assert kw["env"] == {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
@@ -190,10 +192,12 @@ def test_probation_refusal_stops_ensure(paths, monkeypatch):
 
 
 def test_commit_revert_raise_helper_errors(paths, monkeypatch, capsys):
-    Recorder(monkeypatch, stdout=b"shop left realm shop.\n")
+    rec = Recorder(monkeypatch, stdout=b"shop left realm shop.\n")
     client.commit(paths, "shop")
     client.revert(paths, "shop")
-    assert capsys.readouterr().out.count("left realm") == 2
+    client.revert(paths, "shop", staging=True)
+    assert capsys.readouterr().out.count("left realm") == 3
+    assert [argv[-2:] for argv, _ in rec.calls] == [["commit", "shop"], ["revert", "shop"], ["shop", "--staging"]]
     Recorder(monkeypatch, rc=69, stderr=b"Can't reach it. Fix: Start it.\n")
     with pytest.raises(IdentityHelperError) as caught:
         client.commit(paths, "shop")

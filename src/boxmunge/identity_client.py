@@ -139,7 +139,37 @@ def call(paths, verb: str, args: dict) -> dict:
     """One data verb (realms, status, rotate, invite, members, disable, enable,
     reinvite); the helper's JSON answer. Never logged."""
     argv = _argv(verb, args)
-    return _json(_run(paths, argv), verb)
+    data = _json(_run(paths, argv), verb)
+    problem = count_problem(verb, data)
+    if problem:
+        raise _transport(f"The identity helper's answer to {verb} {problem}",
+                         "Check that the identity service image matches this boxmunge release "
+                         "(boxmunge health), and report it if it does.")
+    return data
+
+
+# The counts a realm must carry unless it awaits finalise or isn't ready (the
+# action schemas allow null for every realm; the per-state rule lives here).
+_COUNTS = {"realms": ("revision", "clients", "users_active"), "status": ("revision",)}
+
+
+def count_problem(verb: str, data: dict) -> str | None:
+    """Why the realms or status answer leaves a count null on a realm that
+    must have it, or None."""
+    from boxmunge.identity.admin_client import NULLABLE_STATES
+    if verb not in _COUNTS:
+        return None
+    rows = data.get("realms") if verb == "realms" else [data]
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        return "has no list of realms."
+    for row in rows:
+        if row.get("state") in NULLABLE_STATES:
+            continue
+        for key in _COUNTS[verb]:
+            if row.get(key) is None:
+                return (f"gives realm {row.get('realm')!r}, which is {row.get('state')!r}, no {key} "
+                        f"(null or missing); only a realm awaiting finalise or not ready may.")
+    return None
 
 
 def _pass_through(result: subprocess.CompletedProcess) -> None:
@@ -240,10 +270,11 @@ def commit(paths, project: str) -> None:
     _pass_through(_run(paths, ["commit", project]))
 
 
-def revert(paths, project: str) -> None:
-    """Drop the project's staged membership change (the deploy failed)."""
+def revert(paths, project: str, *, staging: bool = False) -> None:
+    """Drop the project's staged membership change (the deploy failed), or with
+    `staging`, the staging client a failed stage leaves (and identity-staging.env)."""
     validate_project_name(project)
-    _pass_through(_run(paths, ["revert", project]))
+    _pass_through(_run(paths, ["revert", project, *(["--staging"] if staging else [])]))
 
 
 def leave(paths, project: str) -> None:

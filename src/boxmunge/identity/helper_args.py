@@ -35,13 +35,14 @@ NAME_HINT_MAX = 64
 
 _FLAGS = {
     "ensure": {"--staging"},
+    "revert": {"--staging"},
     "rotate": {"--staging", "--revoke-previous", "--revoke-sessions"},
     "invite": {"--realm-admin"},
 }
 _VALUED = {"invite": {"--role", "--ttl", "--name-hint"}, "reinvite": {"--ttl"}}
 _USAGE = {
     "realms": "realms", "ensure": "ensure <project> [--staging]", "commit": "commit <project>",
-    "revert": "revert <project>", "leave": "leave <project>", "membership": "membership <project>",
+    "revert": "revert <project> [--staging]", "leave": "leave <project>", "membership": "membership <project>",
     "status": "status <project>",
     "rotate": "rotate <project> [--staging] [--revoke-previous] [--revoke-sessions]",
     "invite": "invite <realm> [--role R]... [--realm-admin] [--ttl SECONDS] [--name-hint TEXT]",

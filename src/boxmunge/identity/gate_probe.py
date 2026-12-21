@@ -24,8 +24,8 @@ depend on the Caddy version, so the probe runs wherever either changes:
   throwaway probe of the running digest, plus the live checks of every
   realm's gated routes.
 
-The last image or live result is recorded in state/identity/gate-probe.json
-(root's, readable by deploy): {digest, ok, failed_check, problems, at}.
+The last image or live result is recorded in config/gate-probe.json (root's,
+0644 in root's config/, so deploy reads it but can't plant or swap it): {digest, ok, failed_check, problems, at}.
 While it records a failure for the digest Caddy runs, identity deploys are
 refused (`deploy_blocked`).
 """
@@ -69,7 +69,7 @@ def live_transport(reqs: list[Request]) -> list[Response]:
 
 
 def state_path(paths: BoxPaths) -> Path:
-    return paths.state / "identity" / STATE_NAME
+    return paths.config / STATE_NAME
 
 
 # Targets.
@@ -139,13 +139,12 @@ def running_image(paths: BoxPaths) -> str:
 
 
 def record(paths: BoxPaths, digest: str, problems: list[Problem], now: datetime | None = None) -> dict:
-    """Write the result for `digest` (root's 0644, in a 0755 directory)."""
+    """Write the result for `digest` (root's 0644, in root's config/)."""
     at = (now or datetime.now(timezone.utc)).isoformat().replace("+00:00", "Z")
     failed = sorted({p.check for p in problems})
     doc = {"digest": digest, "ok": not problems, "failed_check": ", ".join(failed) or None,
            "problems": [p.message for p in problems], "at": at}
     path = state_path(paths)
-    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     atomic_write_bytes(path, (json.dumps(doc, indent=2) + "\n").encode(), 0o644,
                        (os.geteuid(), os.getegid()), refuse_link=True)
     return doc

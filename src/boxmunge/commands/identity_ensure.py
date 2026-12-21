@@ -28,7 +28,7 @@ from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRe
 from boxmunge.identity.helper_args import (
     DATA_VERBS, DEPLOY_USER, EXIT_BUSY, EXIT_MISSING, EXIT_REFUSED, EXIT_TRANSPORT, EXIT_USAGE, ROOT_VERBS,
     HelperError, Request, parse_argv)
-from boxmunge.identity.provision import Outcome, ProvisionRefused, Provisioner
+from boxmunge.identity.provision import Outcome, ProvisionRefused, Provisioner, staging_before_production
 from boxmunge.identity.reconcile import ReconcileRefused
 from boxmunge.identity.release_source import (
     ReleaseRefused, active_and_healthy, identity_block, load_release)
@@ -135,6 +135,8 @@ def ensure(paths, idp_factory, req: Request) -> Outcome:
     out = Outcome()
     if block is None and identity_absent(paths):
         return out
+    if req.staging and block is not None and identity_absent(paths):
+        raise ProvisionRefused(staging_before_production(req.project, block["realm"]))
     idp = idp_factory()
     prov = _provisioner(paths, idp, release.read_image)
     if not req.staging:
@@ -154,7 +156,8 @@ def commit(paths, idp_factory, req: Request) -> Outcome:
 def revert(paths, idp_factory, req: Request) -> Outcome:
     if identity_absent(paths):
         return Outcome()
-    return _provisioner(paths, idp_factory()).revert(req.project)
+    prov = _provisioner(paths, idp_factory())
+    return prov.revert_staging(req.project) if req.staging else prov.revert(req.project)
 
 
 def leave(paths, idp_factory, req: Request) -> Outcome:

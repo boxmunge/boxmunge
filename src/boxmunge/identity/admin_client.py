@@ -148,6 +148,9 @@ class AdminClient:
 _STATUS_NULLABLE_WHEN_READY = {"disabled_at", "secret_rotated_at",
                                "previous_secret_valid_until", "finalised_at"}
 _LIST_ROW_READY = ("display_name", "revision", "clients", "users_active")
+# The only states whose counts may be null: a restore awaiting finalise and the
+# not-ready ones. Every other state, `ready` and any the schemas add, must count.
+NULLABLE_STATES = frozenset({"awaiting_finalise", "store_too_new", "journal_too_new"})
 _HEALTH_ROW_READY = ("store_schema", "active_kid", "key_rotation_due_at")
 
 
@@ -184,23 +187,25 @@ def _client_route_problem(clients, ptr: str):
 def result_problem(op: str, result: dict) -> tuple[str, str] | None:
     """The first prose-only rule `result` breaks, as (pointer, what), or None."""
     if op == "realm.status":
-        if result["state"] == "ready":
+        if result["state"] not in NULLABLE_STATES:
             for ptr in _nulls(result, "/result", _STATUS_NULLABLE_WHEN_READY):
-                return (ptr, "is null on a ready realm")
+                return (ptr, f"is null on realm {result['realm']}, which is {result['state']}")
         return (_session_problem(result.get("session"), "/result/session")
                 or _client_route_problem(result.get("clients"), "/result/clients"))
     if op == "realm.list":
         for i, row in enumerate(result["realms"]):
-            if row["state"] == "ready":
+            if row["state"] not in NULLABLE_STATES:
                 for key in _LIST_ROW_READY:
                     if row[key] is None:
-                        return (f"/result/realms/{i}/{key}", "is null on a ready realm")
+                        return (f"/result/realms/{i}/{key}",
+                                f"is null on realm {row['realm']}, which is {row['state']}")
     if op == "health":
         for i, row in enumerate(result["realms"]):
-            if row["state"] == "ready":
+            if row["state"] not in NULLABLE_STATES:
                 for key in _HEALTH_ROW_READY:
                     if row[key] is None:
-                        return (f"/result/realms/{i}/{key}", "is null on a ready realm")
+                        return (f"/result/realms/{i}/{key}",
+                                f"is null on realm {row['realm']}, which is {row['state']}")
     return None
 
 

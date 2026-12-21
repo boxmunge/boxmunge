@@ -16,7 +16,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
-from boxmunge.fs_nofollow import read_bytes_nofollow
 from boxmunge.identity import env_files, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.membership import (
@@ -59,6 +58,12 @@ def _retired(realm: str, when: str | None = None) -> ProvisionRefused:
     at = f" at {when}" if when else ""
     return ProvisionRefused(f"Realm {realm} was retired{at}. Its gated routes answer 503 until you remove "
                             f"identity: from the manifest and deploy, or name another realm.")
+
+
+def staging_before_production(project: str, realm: str) -> str:
+    return (f"Deploy production first: staging joins the realm production created, and {project} is not "
+            f"in realm {realm} yet. Nothing was changed. Deploy {project} with identity: to production, "
+            f"then stage again.")
 
 
 def read_status(idp: AdminClient, realm: str) -> dict | None:
@@ -137,8 +142,7 @@ class Provisioner(MembershipChanges):
                                    f"migration and is refused. Nothing was changed. Leave first (remove "
                                    f"identity: and deploy), then join {realm}.")
         if staging and member_of is None:
-            raise ProvisionRefused(f"Staging for {project} can't join realm {realm} before production does. "
-                                   f"Nothing was changed. Deploy identity: to production first, then stage.")
+            raise ProvisionRefused(staging_before_production(project, realm))
         out = Outcome()
         with realm_lock(self.paths, realm, project):
             data = self._load()

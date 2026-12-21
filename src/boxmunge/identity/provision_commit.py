@@ -156,6 +156,31 @@ class MembershipChanges:
             out.lines.append(f"Reverted {project}'s identity change in realm {realm}.")
         return out
 
+    def revert_staging(self, project: str):
+        """A failed stage: remove the `<project>-staging` client and identity-staging.env.
+        Staging's client serves only the stage that minted it, and a failed stage is
+        torn down, so nothing else uses it; the next stage mints a fresh one."""
+        P = _p()
+        out = P.Outcome()
+        realm = realms.realm_of(self._load(), project)
+        if realm is not None:
+            with P.realm_lock(self.paths, realm, project):
+                data = self._load()
+                entry = data["realms"][realm]
+                member = entry["members"].get(project)
+                cid = member["staging_client_id"] if member else None
+                status = P.read_status(self.idp, realm) if cid else None
+                if cid and status and any(c["client_id"] == cid for c in status["clients"]):
+                    result = self._spec_apply(realm, entry, status, {"remove_clients": [cid]})
+                    entry["revision"] = result["revision"]
+                    out.lines.append(f"Removed the staging sign-in client of {project} from realm {realm}.")
+                if member:
+                    member["staging_client_id"] = None
+                    realms.save(self.paths, data)
+        if env_files.remove(self.paths, project, True):
+            out.lines.append(f"Removed {env_files.file_name(True)} for {project}.")
+        return out
+
     def recover(self, project: str, active_and_healthy: bool):
         """Finish an intent a crash left open: commit if live and healthy, otherwise revert."""
         return self.commit(project) if active_and_healthy else self.revert(project)

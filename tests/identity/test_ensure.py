@@ -268,7 +268,6 @@ def test_host_outside_project_refused(box):
     b["gated"] = []
     b["hosts"] = ["shop.example.com"]
     b["oidc"]["callback_paths"] = ["/cb"]
-    bad = dict(b)
     from boxmunge.identity import membership
     entry = membership.client_entry("shop", b, False)
     entry["redirect_uris"].append("https://evil.example.net/cb")

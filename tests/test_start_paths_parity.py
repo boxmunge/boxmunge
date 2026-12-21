@@ -41,7 +41,7 @@ LIFTS = "renders nothing itself: every caller renders first or is a deploy"
 CALLERS = {
     ("commands/deploy.py", "_start"): DEPLOYS,
     ("staging_bringup.py", "_prepare_storage"): DEPLOYS,
-    ("staging_bringup.py", "bring_up_staging"): DEPLOYS,
+    ("staging_bringup.py", "_bring_up"): DEPLOYS,
     ("commands/resume_cmd.py", "resume_locked"): RENDERS,
     ("commands/recover_cmd.py", "recover_locked"): RENDERS,
     ("commands/upgrade_steps.py", "_restart_locked"): RENDERS,

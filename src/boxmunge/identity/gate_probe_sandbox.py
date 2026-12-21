@@ -222,9 +222,8 @@ def throwaway(paths: BoxPaths, image: str, token: str) -> Iterator[Transport]:
     if os.geteuid() != 0:
         raise SandboxError("the throwaway gate probe runs as root only (it enters the container's "
                            "network namespace)")
-    base = paths.state / "identity"
-    base.mkdir(mode=0o755, parents=True, exist_ok=True)
-    workdir = Path(tempfile.mkdtemp(prefix="gate-probe-", dir=base))
+    # Root's own tmp, never deploy's state/: no other user can rename or swap it.
+    workdir = Path(tempfile.mkdtemp(prefix="boxmunge-gate-probe-"))
     name = f"boxmunge-gate-probe-{uuid.uuid4().hex[:12]}"
     try:
         _write(workdir, paths, token)
