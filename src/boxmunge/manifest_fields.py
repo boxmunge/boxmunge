@@ -10,6 +10,8 @@ import re
 import shlex
 from typing import Any
 
+from boxmunge.identity.model import RESERVED_ROUTE_PREFIX
+
 SERVICE_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9\-]{0,62}$')
 # A compose service name as Compose accepts one, starting with a letter or
 # digit: backup.service may name a compose-only service (a database), which
@@ -75,6 +77,10 @@ def route_path_problem(path: object) -> str | None:
             "must start with '/' and contain only letters, digits, '.', '_', "
             "'~', '-' and '/', with an optional trailing '*' (e.g. /api/*)"
         )
+    lowered = path.lower()  # Caddy matches paths case-insensitively
+    if lowered.startswith(RESERVED_ROUTE_PREFIX + "/") or lowered.rstrip("*") == RESERVED_ROUTE_PREFIX:
+        return (f"must not be under {RESERVED_ROUTE_PREFIX}/, which boxmunge owns. "
+                f"Choose another path")
     return None
 
 

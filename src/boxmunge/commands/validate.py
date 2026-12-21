@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from boxmunge.compose_validate import ComposeSecurityError
 from boxmunge.git_target import recorded_target
-from boxmunge.identity import check_project_identity
+from boxmunge.project_identity import check_project_identity
 from boxmunge.intake import (
     EXIT_COMPOSE_REJECTED, IntakeError, check_release_compose, cooldown_floor_check,
     scripts_problems,
