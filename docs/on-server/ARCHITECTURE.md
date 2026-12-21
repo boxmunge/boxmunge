@@ -34,13 +34,16 @@ Key features:
     boxmunge.yml              # main host configuration
     backup.key                # backup encryption key (root:deploy 640)
     secrets.env               # host-level secrets (deploy 600)
-    identity/                 # only with identity in use: realms.json (derived membership, root 0600) and the proxy token
+    identity/                 # only with identity in use: realms.json (derived membership, root 0600)
+    identity-auth-hosts.json  # the auth hosts the deploy user may see (derived, root:deploy 0640)
+    gate-probe.json           # the last gate probe result
     rclone/                   # rclone.conf for backup-sync (root:deploy 750)
   identity/                   # only with identity in use: the identity service's data, config, journal, witness,
                               #   keys and export directories (owned by its remapped service users)
   system/                     # boxmunge-system container: compose.yml, Dockerfile, .env
   caddy/                      # Caddy container config (root:deploy 750)
     compose.yml               # Caddy's own compose file
+    idp/                      # only with identity in use: proxy-token (Caddy reads it as a root-only mount)
     Caddyfile                 # main Caddyfile, imports ui-sites/*.conf, then sites/*.conf (root:deploy 644)
     ui-sites/                 # the dashboard's sign-in and plugin host sites (root:root 755, files root 644)
     sites/                    # generated per-project Caddy configs (root:deploy 1775: sticky)
@@ -477,14 +480,12 @@ All three run read-only, with every capability dropped, no new privileges and fi
 
 | Concern | Mechanism |
 |---|---|
-| Realm changes | Only through a root helper, run over SSH by deploy (`sudo`, validated verbs). The helper reads the **deployed** release's manifest, never arguments the deploy supplies, and is the only caller of the admin socket. The action API refuses identity commands rather than reaching the socket; the apid units cannot see it. |
-| Gate | Caddy `forward_auth` to `front`, generated per gated route into the project's site (production and staging). Caddy removes client-supplied forwarding headers first, overwrites `X-Forwarded-For` with one address, and presents a proxy token read from a root-only mount. The token is never written into a deploy-readable site file. Gate cookies are stripped from requests to the app and from the app's responses. |
+| Realm changes | Only through a root helper, run by deploy with `sudo` and validated verbs. The helper reads the release's manifest, which deploy can write. It validates every field (D-I), derives everything else itself, and refuses `auth_host` and realm moves. Within those rules a deploy user can join a named realm on its auth host, declare roles, declare redirect paths on the project's own hosts, and gate routes. It cannot reach the admin socket any other way, and the action layer only calls the helper. |
+| Gate | Caddy `forward_auth` to `front`, generated per gated route into the project's site (production and staging). Caddy removes client-supplied forwarding headers first, overwrites `X-Forwarded-For` with one address, and presents a proxy token read from a root-only mount (`caddy/idp/proxy-token`). The token is never written into a deploy-readable site file. Gate cookies are stripped from requests to the app and from the app's responses. |
 | Auth-host site | A root-owned Caddy site per auth host serves only `/r/*` to `front`; everything else is `404`. Auth hosts are reserved hosts. |
 | Deploy hook | Beside the app-keys step in `release_config`, a project with `identity:` ensures its realm and client **before** Caddy is written; a failed ensure fails the deploy. Membership changes are staged, applied, activated and committed only once the deploy is recorded healthy. |
 | Membership | `config/identity/realms.json`, derived and rebuildable (`identity reconcile`), never backed up. |
 | Secrets | Written by root into `identity.env`; the IdP returns a secret exactly once. |
-| Backup | Per-realm snapshots and a hash-chained journal stream, age-encrypted, the journal shipped off-box on its own timer. |
-| Health | A root health check (`identity`), merged into the root health record. |
 
 ### Request paths
 
@@ -500,7 +501,7 @@ App     -> Caddy (auth host) -> front   (OIDC code exchange, refresh, userinfo)
 
 - **Two separate trust domains.** The dashboard gate and plugin sessions are unchanged and share nothing with identity. The identity service authenticates only the users of apps.
 - **Fail closed.** The gate never answers `200` on an error. If front or its network is unavailable, gated routes answer `503`; ungated routes are unaffected.
-- **Upgrades.** The identity image changes only by a boxmunge release (pinned digest, signature verified on the box). Before each switch every realm is snapshotted. See IDENTITY.md, "Upgrades and rollback".
+- **Upgrades.** The identity image changes only by a boxmunge release (pinned digest, signature verified on the box). See IDENTITY.md, "Upgrades and rollback".
 
 ---
 

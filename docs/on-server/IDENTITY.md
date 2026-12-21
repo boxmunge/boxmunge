@@ -8,7 +8,7 @@ Sign-in for the people who use your apps: passkeys, invitation only, one login a
 
 - Identity is **opt-in per project**. A box where no manifest has an `identity:` block runs no identity service, and nothing in this document applies to it.
 - Add `identity:` to `manifest.yml` (with `schema_version: 5`). The first deploy that does so starts the identity service, creates a **realm** (a group of users), and gives you a sign-in site at `https://<auth_host>/r/<realm>`.
-- Invite the first admin: `boxmunge identity invite <realm> --realm-admin`. Open the printed link in a browser and register a passkey.
+- People enrol from a one-time invite link, `https://<auth_host>/r/<realm>/invite#tngiv_...`; the first link is for a realm admin, who registers a passkey and invites the others.
 - Two things you can then use, together or separately:
   - **A gated route.** `gate:` on a route makes Caddy let only realm members through. The app needs no code and sees no identity header.
   - **OIDC login for the app.** boxmunge registers the app as an OIDC client and writes its credentials to `identity.env`. Use a maintained OIDC client library (see `examples/identity-oidc/`).
@@ -57,11 +57,9 @@ An agent with deploy access can do all of this from the manifest and the deploy 
            gate: {roles: [admin]}   # optional: protect a route with no app code
    ```
 
-4. **Deploy as usual** (`prod-deploy <project>`). The output says:
-   - `Started the identity service (first project using it).`
-   - `Realm shop at https://auth.example.com/r/shop. Invite the first admin: boxmunge identity invite shop --realm-admin`
-5. **Invite the first admin.** `boxmunge identity invite shop --realm-admin` prints a one-time link ending in `#tngiv_...`. Give it to the person (it is shown once and expires after 72 hours by default; `--ttl` changes that). They open it and register a passkey. Keep the whole link, including the part after `#`: that part is the secret and is never sent to a server.
-6. **Invite everyone else** from the realm's admin page (signed in as the realm admin), or with `boxmunge identity invite <realm> [--role R]...`.
+4. **Deploy as usual** (`prod-deploy <project>`). The first deploy that declares `identity:` starts the identity service, creates the realm and gives it its sign-in site at `https://<auth_host>/r/<realm>`. Deploy production first: a staging copy joins the realm production created.
+5. **Enrol the first admin.** Enrolment is by invite link: a one-time `<issuer>/invite#tngiv_...` URL. The part after `#` is the secret and is never sent to a server, so keep the whole link. The first link is a realm-admin link; whoever opens it registers a passkey and can then invite everyone else from the realm's admin page. A link expires after 72 hours by default.
+6. **Invite everyone else** from the realm's admin page.
 7. **If the app uses OIDC**, read `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_APP_ORIGIN` from the service's environment (see "OIDC login for an app").
 
 The two sample projects in `examples/identity-oidc/` and `examples/identity-sso-second/` are complete, deployable bundles showing steps 3 to 7.
@@ -121,7 +119,7 @@ Other rules:
 | Not signed in, a page load (a browser `GET` navigation) | `302` to the realm's sign-in. After sign-in the person returns to the page they asked for. |
 | Not signed in, anything else (an `fetch`, a `POST`) | `401` with JSON `{"error":"sign_in_required", ...}`. |
 | Signed in but missing a role | `403` page naming the missing role and telling the person to ask a realm administrator. |
-| Identity service down, route not registered, realm paused for a restore | `503`. The gate **fails closed**: the request never reaches the app. |
+| Identity service down, route not registered, realm paused | `503`. The gate **fails closed**: the request never reaches the app. |
 
 What the app sees:
 
@@ -134,7 +132,11 @@ What the app sees:
 
 **Sign-out of a gated site.** `/__boxmunge/gate/signout` on any gated host shows a confirmation page; confirming ends the person's realm session (they are signed out of every app in the realm).
 
-Before go-live, each deploy probes the result through Caddy: a request with no cookie must get the sign-in redirect (not an error), the realm's discovery document must show the expected issuer, and the cookie handling above must hold. A failure fails the deploy and names the fix.
+**Gate probe.** After Caddy loads the new site and before the deploy is recorded, a probe checks the result through Caddy: a request with no cookie must get the sign-in redirect (not an error), the realm's discovery document must show the expected issuer, and the cookie handling above must hold. If it fails, the project's site is replaced with the maintenance page (`503`) and the deploy fails, naming the fix. Separately, identity deploys are refused until the running Caddy build has passed the gate probe (`sudo boxmunge-identity probe` runs it; the refusal names it).
+
+**Route order.** Caddy tries a site's routes longest path first, so a longer route inside a gated prefix takes its requests with its own gate or none. For example, `/admin/public` takes requests before a gated `/admin*`. Validation warns and names both routes; gate the longer route the same way or move it outside the prefix.
+
+**Staging.** Staging joins the realm only after production has: "Deploy production first". Staging applies never send the brand: a brand change reaches the realm only through the production deploy or promote. A failed `stage` removes the staging client and `identity-staging.env`.
 
 ---
 
@@ -166,7 +168,7 @@ Build redirect URIs as `OIDC_APP_ORIGIN` plus a path from `callback_paths` or `p
 | Scopes | `openid` (required), `profile` (adds `name`), `offline_access` (long-lived refresh, see below). |
 | Redirect URI | Exactly one of your declared `callback_paths` on your host. No wildcards, no normalisation. |
 | Signing | ES256; verify with the realm's JWKS (`<issuer>/jwks`). Libraries do this from discovery. |
-| Validate | `iss`, `aud` (your client id), `exp`, `nonce`, and the `iss` response parameter. |
+| Validate | `iss`, `aud` (your client id), `exp`, `nonce`, and the `iss` response parameter on the callback (RFC 9207), compared with the issuer from discovery. Some libraries do not check it for you; the samples check it themselves. |
 | Access tokens | JWTs with `typ: at+jwt`, valid for 300 seconds. Resource servers must check `typ`, so an ID token is never accepted as an access token. |
 | Not supported | Implicit and hybrid flows, `request` objects, `claims`, `response_mode` other than `query`, `prompt` values other than `none` and `login`. |
 
@@ -185,16 +187,16 @@ Build redirect URIs as `OIDC_APP_ORIGIN` plus a path from `callback_paths` or `p
 
 - Access and ID tokens last 300 seconds. Apps refresh with the refresh token; each refresh returns a new refresh token and the old one stops working. **Presenting an already-used refresh token revokes that token's family** (not the person's realm session).
 - Without `offline_access`, refresh tokens end when the realm session ends. With it they last 30 days idle, 90 days absolute, and survive sign-out.
-- **Treat a failed refresh as a sign-out.** The realm session may have ended in another app, or the user may have been disabled. Clear your app session and send the person to log in again. Both samples do this.
-- **Sign out:** redirect the browser to the `end_session_endpoint` in the discovery document with `id_token_hint`, `client_id` and a `post_logout_redirect_uri` from your declared `post_logout_paths`. With a valid hint and the person's realm cookie, the realm session ends, and with it every session-bound refresh family and gate session. Without a valid hint, the service shows a confirmation page and nothing ends until the person confirms, so a link on another site cannot sign anyone out.
+- **Serialise refresh per session.** Two requests that refresh at once present the same refresh token, and the second reuse revokes the whole family. Take a per-session lock around refresh and re-check the expiry inside it. Both samples do this.
+- **Treat `invalid_grant` as a sign-out.** The realm session may have ended in another app, or the user may have been disabled. Clear your app session and send the person to log in again. A network error or an identity-service outage is not a sign-out: fail that request and keep the session.
+- **Sign out:** use a POST with a CSRF token from your own app (a plain link would let any site sign people out), then redirect the browser to the `end_session_endpoint` in the discovery document with `id_token_hint`, `client_id` and a `post_logout_redirect_uri` from your declared `post_logout_paths`. With a valid hint and the person's realm cookie, the realm session ends, and with it every session-bound refresh family and gate session. Without a valid hint, the service shows a confirmation page and nothing ends until the person confirms, so a link on another site cannot sign anyone out.
 - Other apps in the realm keep their own app sessions until their next refresh or sign-in, which then fails and prompts.
 - **Silent sign-in is redirect-based.** There is no hidden-iframe `prompt=none` (third-party cookie blocking breaks it). Redirect to `/authorize`; if the realm session is live it returns immediately with no prompt.
 
 ### Rotating and revoking
 
-- `boxmunge identity rotate-secret <project> [--staging]` mints a new secret into `identity.env` (`identity-staging.env` with `--staging`). The old one keeps working for an hour so the app can restart. `--revoke-previous` ends that grace (use it if the secret leaked). `--revoke-sessions` also ends every refresh family so everyone signs in again.
-- A suspected key leak is root-only: `sudo boxmunge-server identity keys-rotate --retire-previous-now`.
-- Redeploy or restart the service after a rotation so it reads the new `identity.env`.
+- The client secret is minted into `identity.env` (`identity-staging.env` for the staging client). A rotated secret keeps its predecessor valid for an hour so the app can restart; the revoke options end that grace, or every refresh family, at once.
+- Restart the service after a rotation so it reads the new `identity.env`. A rollback never restores `identity.env`: it belongs to the box, and the current secret stays.
 
 ---
 
@@ -232,7 +234,7 @@ Remove `identity:` and deploy. At the end of a healthy deploy, the project's OID
 
 - The **last** member project cannot leave by deploy or `project-delete`: "shop is the last project in realm shop; leaving would retire the realm and its 12 users for good. Run: sudo boxmunge-server identity retire shop (asks you to type the realm name), or keep identity:."
 - Moving a project from one realm to another is not supported. Leave, then join.
-- A rollback or restore never changes membership. A rollback that would join, leave or change realm is refused: "This rollback would change shop's realm membership. Deploy the change instead." (`--leave-realm` runs a normal leave.)
+- A rollback never changes membership. A rollback that would join, leave or change realm is refused: "This rollback would change shop's realm membership. Deploy the change instead." (`--leave-realm` runs a normal leave.)
 
 ### Roles in a shared realm
 
@@ -270,71 +272,32 @@ identity:
 - **Images** are files in the project bundle. The path must stay inside the bundle, must not be a symlink, and each file is at most 64 KiB. PNG, JPEG, WebP and SVG are accepted. The logo displays at most 48 pixels high.
 - **Text slots** (optional): `tab_title` (60 characters), `sign_in_heading` (80), `sign_in_intro`, `invite_heading`, `invite_intro`, `signed_out_message` (280 each). One language per realm. Text is always shown as plain text, never as markup.
 - **No custom CSS, web fonts or external URLs.** Colours, one of four system font stacks and a corner radius are the whole palette.
-- **Contrast.** boxmunge shows a `low_contrast` notice at deploy and in `identity status` when text on its background falls below a 4.5:1 ratio (WCAG). It is advice and never blocks a deploy. Check the four pairs: `text` on `background`, `text` on `surface`, `muted_text` on `surface`, `accent_text` on `accent`.
+- **Contrast.** boxmunge shows a `low_contrast` notice when text on its background falls below a 4.5:1 ratio (WCAG). It is advice and never blocks a deploy. Check the four pairs: `text` on `background`, `text` on `surface`, `muted_text` on `surface`, `accent_text` on `accent`.
 - **Hex colours** are stored lower-case; upper-case input is lowered.
 
-**The agreement rule.** The brand belongs to the realm, not to one project. Member projects that declare `brand` must declare an identical one (compared by canonical digest, with each image counted by its content hash). A mismatch is refused, naming the projects. A member that **omits** `brand` leaves the realm's current brand unchanged. To return a realm to the built-in look, the owner runs `sudo boxmunge-server identity brand clear <realm>`.
+**The agreement rule.** The brand belongs to the realm, not to one project. Member projects that declare `brand` must declare an identical one (compared by canonical digest, with each image counted by its content hash). A mismatch is refused, naming the projects. A member that **omits** `brand` leaves the realm's current brand unchanged.
 
 Images are uploaded by the deploy that carries the brand, and unreferenced images are removed on the next successful apply. A realm holds at most 16 images.
 
 ---
 
-## Day-to-day commands
+## Membership state
 
-Run these in the deploy shell (they reach the identity service only through boxmunge's root helper).
-
-| Command | What it does |
-|---|---|
-| `boxmunge identity realms` | List realms: auth host, member projects, user count, state. |
-| `boxmunge identity status [<project>]` | The project's realm, client, brand and any contrast advice. |
-| `boxmunge identity invite <realm> [--role R]... [--realm-admin] [--ttl D]` | Print a one-time invite link. `--realm-admin` lets the person run the realm's admin page. Terminal only. |
-| `boxmunge identity members <realm>` | List the realm's users (personal data; terminal only, never in MCP or logs). |
-| `boxmunge identity disable \| enable \| reinvite <realm> <user-id>` | `<user-id>` is the opaque id shown by `identity members`, never an email. Disable a user (refuses the last active realm admin), re-enable one, or issue a fresh invite to re-enrol a user who lost their passkeys. |
-| `boxmunge identity rotate-secret <project> [--staging] [--revoke-previous] [--revoke-sessions]` | Rotate the project's client secret (`--staging` rotates the staging client's). See above. |
-
-Root-only commands, run as `sudo boxmunge-server identity <verb>`: `reconcile <realm>`, `retire <realm>`, `prune <realm>`, `restore <realm> <snapshot>` (and `--pre-upgrade`), `keys-rotate`, `brand clear <realm>`, `enable` and `disable`.
-
-If a realm has **no admin who can sign in** (for example after a restore), invite one: `boxmunge identity invite <realm> --realm-admin`. Health shows this as a warning with the same hint.
-
----
-
-## Backup and restore
-
-- **Nightly and before every identity upgrade**, boxmunge snapshots each realm (`export.snapshot`) and, immediately after, exports its **journal** (an append-only, hash-chained log of every change, including revocations). Both are age-encrypted with the box's backup key and stored under `_identity/<realm>/`. The journal and the latest `(sequence, hash)` head are shipped off-box as their own stream, every 5 minutes when anything changed and at least daily, so a revocation is not lost with the box. Journals are kept by a fixed rule: the latest copy replaces the previous only if it extends it; if it does not, both are kept and health reports an error.
-- With **no off-box destination** configured, the journal is kept on the box only, and a restore onto a rebuilt box will need the owner to accept a journal gap (they must type the realm name; it is never automatic).
-- **A project restore never touches identity.** It restores the app's data and prints "Realm shop was not restored; its users are current." On a rebuilt box with no identity data it instead prints how to restore the realm.
-- **`sudo boxmunge-server identity restore <realm> <snapshot>`** is a deliberate, separate step. It lists the member projects, pauses every realm on the box briefly (the three containers stop), places the snapshot, replays the off-box journal, and **finalises** before anything is served. Finalising replaces every signing key and invalidates every client secret, so afterwards boxmunge issues a new secret to every member project and restarts its OIDC service. People who joined after the snapshot are listed and must be invited again. A person who was disabled stays disabled: a restore never undoes a revocation.
-- **`config/identity/realms.json` is derived state.** boxmunge rebuilds it with `identity reconcile`. It is not in any backup or upgrade stash, and **restoring it from a backup is wrong**. If it is lost or stale, deploys stop with a message naming `identity reconcile <realm>`, and nothing is removed.
-- Whole-machine rollback by a hosting provider (restoring a snapshot of the entire VPS) returns the identity data to an earlier state too. Comparing against the off-box journal is the way to notice; see TRUST_MODEL.md.
+**`config/identity/realms.json` is derived state.** boxmunge rebuilds it with `sudo boxmunge-server identity reconcile <realm>`. It is not in any backup or upgrade stash, and **restoring it from a backup is wrong**. If it is lost or stale, deploys stop with a message naming `identity reconcile <realm>`, and nothing is removed. Only `sudo boxmunge-server identity retire <realm>` (which asks you to type the realm name) ends a realm for good.
 
 ---
 
 ## Upgrades and rollback
 
 - Upgrading boxmunge on a box that does not use identity changes nothing about identity: no container, no site, no prompt.
-- Before the identity service's own image is switched, boxmunge snapshots every realm and exports each journal. An automatic rollback never restores unattended: each realm is judged on its own. A realm whose data was not migrated simply serves. A realm whose migration had committed is paused fail-closed, and health and Pushover give the exact command: `sudo boxmunge-server identity restore <realm> --pre-upgrade` (this ends sessions since the upgrade, rotates every app secret and restarts the apps).
-- **Rolling boxmunge back with identity in use.** Rolling back to 0.13.4 or later is safe: the older code refuses to regenerate such a project, its site keeps working, and its gated routes answer `503` rather than reaching the app. A target of 0.13.2 or 0.13.3 is refused with the list of affected projects and nothing changed; the safe paths are to remove `identity:` and route `gate:` and redeploy, or to roll back only to 0.13.4 or later. An operator can force past it with `--accept-ungated-identity-routes`, which writes an audit line and sends an alert, and which means exactly this: the first time that old release regenerates such a project's site, **its gated routes become public**.
+- **Rolling boxmunge back with identity in use.** Rolling back to 0.13.4 or later is safe: the older code refuses to regenerate such a project, its site keeps working, and its gated routes answer `503` rather than reaching the app. Releases before 0.13.4 predate identity and would publish gated routes when they regenerate a site, so remove `identity:` and route `gate:` and redeploy before rolling back to one.
 - While an upgrade is in probation, deploying `identity:` or a gated route is refused: "Managed identity can be deployed once this upgrade leaves probation (<time>)."
 
 ---
 
-## Health
+## When the identity service is down
 
-`boxmunge health` and `doctor` report one line per realm, for example `shop (auth.example.com): forum, shop, 41 users, ok`. No secrets or user names appear. Every error and warning names its fix. The main ones:
-
-| Level | Condition | Fix |
-|---|---|---|
-| error | Identity containers down, wrong image digest or contract | The line names the command. |
-| error | A realm is paused (`awaiting_finalise`, `store_too_new`) | `identity restore` as printed. |
-| error | Journal or key consistency check fails; journal copy does not extend the last | Treat as a possible tampering signal; the line names the realm and sequence. |
-| error | A gated route missing from the adapted Caddy config, or hidden by an override | Remove the override, or the gate, and redeploy. |
-| error | `realms.json` disagrees with the identity service | `sudo boxmunge-server identity reconcile <realm>`. |
-| warning | Journal shipping more than 15 minutes late (error after 24 hours) | Check the backup destination. |
-| warning | Open or stuck membership change; an undeployed member project; disabled roles due for purge | The line names the project. |
-| warning | No admin who can sign in | `boxmunge identity invite <realm> --realm-admin`. |
-| warning | Auth-host certificate or DNS problem | Fix the DNS record named. |
-
-**If the identity service is down:** gated routes answer `503`, ungated routes keep working, OIDC logins in apps fail with the app's own error, and health shows an error with the fix.
+Gated routes answer `503` (they fail closed), ungated routes keep working, and OIDC logins in apps fail with the app's own error.
 
 ---
 

@@ -1,28 +1,34 @@
 """Second sample app: the same realm as identity-oidc, on another registrable domain.
 
 Signing in here needs no passkey prompt when the person is already signed in to
-the shop app: the realm session is shared. The code is the same OIDC client as
+the shop app: the realm session is shared. The OIDC client is the same as in
 identity-oidc; only the names and the gated page differ.
 
 Authlib does the protocol work: discovery, PKCE, state, nonce, and the ID
-token's signature, issuer, audience and expiry checks. This file only decides
-what to do with the result.
+token's signature, issuer, audience and expiry checks. This file adds the
+things it does not do for you: the RFC 9207 `iss` parameter check, serialised
+refresh, and the decision about what a failed refresh means.
 
 Sessions are server-side: the browser holds a random session id, nothing else.
 This sample keeps them in memory, so a restart signs everyone out. A real app
 would use its database.
 """
+import hmac
+import html
 import os
 import secrets
+import threading
 import time
 from urllib.parse import urlencode
 
+from authlib.integrations.base_client import OAuthError
 from authlib.integrations.flask_client import OAuth
 from flask import Flask, abort, redirect, request, session, url_for
+from werkzeug.exceptions import HTTPException
 
-ISSUER = os.environ["OIDC_ISSUER"]  # delivered by boxmunge in identity.env
 APP_ORIGIN = os.environ["OIDC_APP_ORIGIN"]  # scheme + host, written by boxmunge in identity.env
-TOKEN_SLACK = 30                    # refresh this many seconds before expiry
+CLIENT_ID = os.environ["OIDC_CLIENT_ID"]
+TOKEN_SLACK = 30                            # refresh this many seconds before expiry
 
 app = Flask(__name__)
 # Flask's cookie session carries only the OIDC login state (state, nonce, PKCE)
@@ -33,9 +39,9 @@ app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE="Lax")
 oauth = OAuth(app)
 oauth.register(
     name="idp",
-    client_id=os.environ["OIDC_CLIENT_ID"],
+    client_id=CLIENT_ID,
     client_secret=os.environ["OIDC_CLIENT_SECRET"],
-    server_metadata_url=f"{ISSUER}/.well-known/openid-configuration",
+    server_metadata_url=f"{os.environ['OIDC_ISSUER']}/.well-known/openid-configuration",
     client_kwargs={"scope": "openid profile", "code_challenge_method": "S256"},
 )
 
@@ -44,22 +50,45 @@ COOKIE = "app_session"
 
 
 def current() -> dict | None:
-    """The signed-in user's session, refreshed if due. A failed refresh is a sign-out."""
+    """The signed-in user's session, refreshed if due; None when signed out.
+
+    Only `invalid_grant` means signed out (the realm session ended elsewhere, or
+    the user was disabled). Any other failure, such as the identity service being
+    unreachable, propagates and fails this request; the session is kept.
+    """
     sid = request.cookies.get(COOKIE)
     user = SESSIONS.get(sid) if sid else None
     if user is None:
         return None
-    if time.time() >= user["expires_at"] - TOKEN_SLACK:
+    if time.time() < user["expires_at"] - TOKEN_SLACK:
+        return user
+    # One refresh at a time per session: a refresh token that is presented twice
+    # revokes its whole family. The expiry is checked again once the lock is held,
+    # because a concurrent request may have refreshed while this one waited.
+    with user["lock"]:
+        if SESSIONS.get(sid) is not user:
+            return None
+        if time.time() < user["expires_at"] - TOKEN_SLACK:
+            return user
         try:
             token = oauth.idp.fetch_access_token(
                 grant_type="refresh_token", refresh_token=user["refresh_token"])
-        except Exception:
-            # The realm session ended (signed out in another app, user disabled).
+        except OAuthError as error:
+            if error.error != "invalid_grant":
+                raise
             SESSIONS.pop(sid, None)
             return None
         user["refresh_token"] = token["refresh_token"]
         user["expires_at"] = time.time() + token["expires_in"]
     return user
+
+
+@app.errorhandler(Exception)
+def unavailable(error):
+    if isinstance(error, HTTPException):
+        return error
+    app.logger.exception("request failed: %s", error)
+    return "Sign-in is temporarily unavailable. Try again shortly.", 503
 
 
 @app.get("/health")
@@ -72,10 +101,13 @@ def index():
     user = current()
     if user is None:
         return '<h1>Forum</h1><p><a href="/login">Sign in</a></p>'
-    roles = ", ".join(user["roles"]) or "none"
-    return (f"<h1>Forum</h1><p>Hello {user['name']}. Roles: {roles}.</p>"
-            '<p><a href="/members">Members area</a> (any realm member) '
-            '<a href="/logout">Sign out</a></p>')
+    name = html.escape(user["name"])  # a display name is user data: never trust it as HTML
+    roles = html.escape(", ".join(user["roles"]) or "none")
+    return (f"<h1>Forum</h1><p>Hello {name}. Roles: {roles}.</p>"
+            '<p><a href="/members">Members area</a> (any realm member)</p>'
+            '<form method="post" action="/logout">'
+            f'<input type="hidden" name="csrf" value="{user["csrf"]}">'
+            '<button>Sign out</button></form>')
 
 
 @app.get("/members")
@@ -92,6 +124,10 @@ def login():
 
 @app.get("/auth/callback")
 def callback():
+    # RFC 9207: the issuer that answered must be the one we asked. Authlib checks
+    # the ID token's own `iss` claim, but not this response parameter.
+    if request.args.get("iss") != oauth.idp.load_server_metadata()["issuer"]:
+        abort(400, "Sign-in response came from an unexpected issuer.")
     token = oauth.idp.authorize_access_token()  # checks state, PKCE and the ID token
     claims = token["userinfo"]
     sid = secrets.token_urlsafe(32)
@@ -102,6 +138,8 @@ def callback():
         "id_token": token["id_token"],
         "refresh_token": token["refresh_token"],
         "expires_at": time.time() + token["expires_in"],
+        "lock": threading.Lock(),
+        "csrf": secrets.token_urlsafe(32),
     }
     session.clear()
     response = redirect("/")
@@ -109,17 +147,21 @@ def callback():
     return response
 
 
-@app.get("/logout")
+@app.post("/logout")
 def logout():
+    # POST with a token: a link on another site must not be able to sign anyone out.
     sid = request.cookies.get(COOKIE)
-    user = SESSIONS.pop(sid, None) if sid else None
+    user = SESSIONS.get(sid) if sid else None
     if user is None:
         return redirect("/")
+    if not hmac.compare_digest(request.form.get("csrf", ""), user["csrf"]):
+        abort(400, "Missing or wrong form token.")
+    SESSIONS.pop(sid, None)
     # Ends the realm session, so the person is signed out of every app in the
     # realm at their next refresh or sign-in. post_logout_redirect_uri must be
     # one of this project's declared post_logout_paths.
     end = oauth.idp.load_server_metadata()["end_session_endpoint"]
-    query = {"id_token_hint": user["id_token"], "client_id": os.environ["OIDC_CLIENT_ID"],
+    query = {"id_token_hint": user["id_token"], "client_id": CLIENT_ID,
              "post_logout_redirect_uri": APP_ORIGIN + "/"}
     response = redirect(f"{end}?{urlencode(query)}")
     response.delete_cookie(COOKIE)
