@@ -389,7 +389,9 @@ class DockerPluginBackend:
             if purge and not done['purged'] and 'data_limit_bytes' in entry:
                 plugin_removal.purge_data(name, entry)
                 plugin_removal.record(self.paths, name, entry, True)
-            if os.path.lexists(ownership.marker(self.paths, name)):
+            if purge:
+                plugin_removal.purge_runtime(self.paths, name)
+            elif os.path.lexists(ownership.marker(self.paths, name)):
                 durable_unlink(ownership.marker(self.paths, name))
             return
         try:
@@ -446,5 +448,7 @@ class DockerPluginBackend:
         # Fully removed: its host is free again, so drop its held (503) site.
         ingress(self.paths, self.auth_host, {n: e for n, e in entries.items() if n != name}, token)
         plugin_removal.record(self.paths, name, entry, purge)
-        if os.path.lexists(ownership.marker(self.paths, name)):
+        if purge:
+            plugin_removal.purge_runtime(self.paths, name)
+        elif os.path.lexists(ownership.marker(self.paths, name)):
             durable_unlink(ownership.marker(self.paths, name))

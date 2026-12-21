@@ -11,12 +11,35 @@ from boxmunge.cve.hardening import HardeningProfile
 from boxmunge.cve.policy import Disposition
 from boxmunge.cve.scan_state import write_scan_state, ScanStateWriteError
 from boxmunge.cve import suppressions
+from boxmunge.printable_text import one_line
 
 
 SCAN_NOTICE = ('Source plugin images and recorded bases are scanned; automatic plugin '
                'quarantine is unavailable. Install, redeploy, rollback and heal of a new image '
                'scan before start and refuse quarantine-level findings or incomplete scans. '
                'Heal of an admitted image scans and alerts while keeping it running.')
+
+
+def hit_lines(decision) -> list[str]:
+    """One line per quarantine-level finding of the decision's image: the CVE, the
+    package with its installed version, and the fixed version or that none exists.
+    Scanner text is a publisher's, so each part is one printable line."""
+    hits = [f.finding for f in decision.findings if f.disposition == Disposition.QUARANTINE]
+    return [f"    {one_line(f.cve_id, 200)}: {one_line(f.package, 200)} {one_line(f.installed_version, 200)}, "
+            f"{'fixed in ' + one_line(f.fixed_version, 200) if f.fixed_version else 'no fix available'}"
+            for f in sorted(hits, key=lambda f: (f.cve_id, f.package))]
+
+
+def build_only_notes(decisions, build_only) -> list[str]:
+    """Findings in bases only a build stage uses: they are not in the running
+    image, so they alert (package named) and do not block."""
+    notes = []
+    for d in decisions:
+        lines = hit_lines(d) if d.image_ref in build_only else []
+        if lines:
+            notes.append(f"  in build-only base {one_line(d.image_ref, 200)} (not in the running image):")
+            notes.extend(lines)
+    return notes
 
 
 class PluginScanIncomplete(ProjectScanError):
@@ -67,12 +90,13 @@ def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=N
     scan = ProjectScan(plugin, meta.posture.value, False, tuple(decisions),
                        tuple([SCAN_NOTICE, *warnings]), failed_images=tuple(failed),
                        skipped_images=tuple(skipped), unidentified=tuple(inventory.unidentified.items()),
-                       basis=inventory.basis)
+                       basis=inventory.basis, build_only_images=tuple(sorted(inventory.build_only)))
     if audit_only:
         return scan
     prior, prior_date = load_prior_decisions(paths, plugin)
-    blocking = sorted({f.finding.cve_id for d in decisions for f in d.findings
-                       if f.disposition == Disposition.QUARANTINE})
+    blocking = sorted({f.finding.cve_id for d in decisions if d.image_ref not in inventory.build_only
+                       for f in d.findings if f.disposition == Disposition.QUARANTINE})
+    build_notes = build_only_notes(decisions, inventory.build_only)
     # Fleet scans retain the policy explanation while making the actual
     # outcome explicit: this release has no automatic plugin stop or lift.
     actual = tuple(replace(d, findings=tuple(
@@ -89,8 +113,14 @@ def scan_plugin_locked(paths, plugin, *, kev, alerts=None, scanned=None, clock=N
                             f'Plugin {plugin} is not quarantined and keeps running with {", ".join(blocking)}: '
                             f'plugins are alerted, never quarantined. Now: {fix}, or take it down with sudo boxmunge-server '
                             f'plugin remove {plugin}. ' + SCAN_NOTICE, 1, project=plugin))
+    if build_notes:
+        alerts.append(Alert('still_running', f'Plugin {plugin}: findings in build-only bases',
+                            f'Plugin {plugin} keeps running. Its build stages use bases with quarantine-level findings; '
+                            f'they are not in the running image, so nothing is blocked:\n' + '\n'.join(build_notes)
+                            + '\nA leaner builder base (an alpine variant) avoids them.', 1, project=plugin))
+    # A build-only base's findings have their own alert above; they are not at risk in the running image.
     transitions = emit_scan_alerts(project_name=plugin, posture=meta.posture,
-                                   current=actual, prior=prior, suppressions=supps,
+                                   current=tuple(d for d in actual if d.image_ref not in inventory.build_only), prior=prior, suppressions=supps,
                                    paths=paths, today=today, prior_date=prior_date)
     alerts.extend(a for a in transitions.alerts if not (blocking and a.kind == 'still_running'))
     error = None

@@ -554,6 +554,8 @@ def main() -> None:
     With no command: starts an interactive loop.
     """
     restrict_environment(os.environ)
+    from boxmunge.cmd_hint import mark_deploy_shell
+    mark_deploy_shell()
     # SSH passes the command via -c when used as a login shell
     if len(sys.argv) >= 3 and sys.argv[1] == "-c":
         _dispatch_string(sys.argv[2])

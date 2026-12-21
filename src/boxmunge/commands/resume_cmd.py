@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import sys
 
+from boxmunge.cmd_hint import cmd_hint
+
 
 from boxmunge.commands.confirm import confirm
 from boxmunge.bind_sources import BindSourceError
@@ -180,8 +182,8 @@ def resume_locked(
     if install is not None:
         print(f"ERROR: {project_name} cannot be resumed while its install is open "
               f"(nothing may start production but the install): {install}. Those are "
-              f"refused while it is paused: run `boxmunge resume {project_name} "
-              f"--no-start` first, which hands the pause to the install's deploy.",
+              f"refused while it is paused: run `{cmd_hint(f'resume {project_name} --no-start')}` "
+              f"first, which hands the pause to the install's deploy.",
               file=sys.stderr)
         return 1, None
     try:
@@ -349,10 +351,9 @@ def _pull_approved(project_name: str, paths: BoxPaths, skip_pull: bool) -> bool:
 
 def _deploy_hint(project_name: str, paths: BoxPaths) -> str:
     """For a refusal whose remedy is a deploy, which a pause refuses."""
-    return (f"It stays paused. If only a deploy can fix this: `boxmunge resume "
-            f"{project_name} --no-start`, then `boxmunge "
-            f"{redeploy_command(paths, project_name)}` (or `boxmunge prod-deploy "
-            f"{project_name}` of an upload).")
+    return (f"It stays paused. If only a deploy can fix this: `{cmd_hint(f'resume {project_name} --no-start')}`, "
+            f"then `{cmd_hint(redeploy_command(paths, project_name))}` (or "
+            f"`{cmd_hint('prod-deploy ' + project_name)}` of an upload).")
 
 
 def _stop_again(project_name: str, paths: BoxPaths) -> None:
@@ -365,7 +366,7 @@ def _stop_again(project_name: str, paths: BoxPaths) -> None:
         mark_pause_incomplete(project_name, paths)
         print(f"ERROR: stopping what the failed start started, or holding its restart "
               f"policies, failed: {e}. It may be running behind its maintenance page; run "
-              f"`boxmunge pause {project_name}` to finish the pause.", file=sys.stderr)
+              f"`{cmd_hint(f'pause {project_name}')}` to finish the pause.", file=sys.stderr)
         log_error("resume", f"Not stopped again after a failed start: {e}", paths,
                   project=project_name)
         return
@@ -391,8 +392,8 @@ def hand_to_deploy_locked(project_name: str, paths: BoxPaths) -> int:
     # refuses: then only its install's deploy can end it.
     if pause_incomplete(project_name, paths) and install is None:
         print(f"ERROR: Pausing '{project_name}' did not finish, so it may still be serving. "
-              f"Run `boxmunge pause {project_name}` to finish it first, or `boxmunge resume "
-              f"{project_name}`.", file=sys.stderr)
+              f"Run `{cmd_hint(f'pause {project_name}')}` to finish it first, or "
+              f"`{cmd_hint(f'resume {project_name}')}`.", file=sys.stderr)
         return 1
     if not awaiting_deploy(project_name, paths):
         mark_awaiting_deploy(project_name, paths)

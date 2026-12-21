@@ -277,7 +277,7 @@ def test_remove_retry_after_each_step(paths, monkeypatch, step):
     wrap(pb, 'durable_rename_dir', 'retire')
     wrap(pb, 'remove_project', 'unregister')
     monkeypatch.setattr(pb.plugin_removal, 'purge_data', lambda *a: fault('purge'))
-    wrap(pb, 'durable_unlink', 'marker')
+    wrap(pb.plugin_removal, 'purge_runtime', 'marker')  # --purge deletes the runtime folder, marker included
     wrap(pb.plugin_removal, 'record', 'receipt')
     real_clear = pb.plugin_removal.clear
     def clear(*args):
@@ -329,6 +329,7 @@ def test_source_build_records_final_image(paths, tmp_path, monkeypatch):
     from boxmunge.platform_names import plugin_image_tag
     tree = tmp_path / 'tree'
     tree.mkdir()
+    (tree / 'Dockerfile').write_text('FROM golang:1 AS build\nFROM python:3\n')
     monkeypatch.setattr(source, 'check_dockerfile', lambda *a: None)
     monkeypatch.setattr(source, '_pinned_contexts', lambda *a: ([], {}))
     monkeypatch.setattr(source, '_build_image', lambda *a: NEW)
@@ -336,6 +337,9 @@ def test_source_build_records_final_image(paths, tmp_path, monkeypatch):
     assert source._build(paths, 'dashboard', tree, {'plugin': {}}) == NEW
     ledger = json.loads((paths.upgrade_root / 'plugin-images.json').read_text())
     assert ledger['dashboard'][NEW] == plugin_image_tag('dashboard', NEW)
+    from boxmunge import plugin_runtime_base, root_health
+    monkeypatch.setattr(root_health, 'TRUSTED_UID', os.getuid())
+    assert plugin_runtime_base.runtime_base(paths, 'dashboard', NEW) == (True, {'python:3'})
 
 
 def test_progress_has_per_plugin_count_bound(paths):
