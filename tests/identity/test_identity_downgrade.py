@@ -83,3 +83,8 @@ def test_an_unreadable_manifest_fails_noisily(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="cannot read .*bad.*manifest.yml"):
         identity_downgrade_refusal(paths, "0.13.2")
     assert identity_downgrade_refusal(paths, "0.13.4") == ""
+
+
+def test_the_probation_check_and_the_downgrade_refusal_share_one_floor() -> None:
+    from boxmunge import identity_client
+    assert identity_client.ROLLBACK_SAFETY_FLOOR == tuple(int(n) for n in ROLLBACK_SAFETY_FLOOR.split("."))

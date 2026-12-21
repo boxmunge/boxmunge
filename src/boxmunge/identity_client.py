@@ -21,11 +21,12 @@ from datetime import datetime, timezone
 from boxmunge.paths import validate_project_name
 from boxmunge.release_target import DeployRefused
 from boxmunge.safe_text import line
+from boxmunge.upgrade_floor import ROLLBACK_SAFETY_FLOOR as _FLOOR
 
 HELPER = "boxmunge-identity"
 TIMEOUT_SECONDS = 60
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
-ROLLBACK_SAFETY_FLOOR = (0, 13, 4)
+ROLLBACK_SAFETY_FLOOR = tuple(int(n) for n in _FLOOR.split("."))
 _KINDS = {65: "refused", 66: "missing"}
 _STDOUT_LIMIT = 4 * 1024 * 1024
 
