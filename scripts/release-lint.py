@@ -129,7 +129,9 @@ PREAMBLE = {
 }
 # A breaking security release: the breaking preamble says what it needs.
 SECURITY_BREAKING_PREAMBLE = "[security] Security release."
-FEATURE_RETIRED_AFTER = "0.13.0"
+# 0.13.4 is the last release published as "feature" (before the classes change
+# landed); entries up to it are history, anything later is refused.
+FEATURE_RETIRED_AFTER = "0.13.4"
 FEATURE_REFUSED = (
     "class \"feature\" is retired for new releases: a non-breaking release is "
     "\"class\": \"breakfix\", \"breaking\": false on the wire (it installs automatically, "
