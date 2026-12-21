@@ -273,6 +273,10 @@ Its manifest lives at `/boxmunge/manifest.yml` in the image. A publisher must si
 that exact image. Installation verifies its digest and the operator's chosen
 publisher identity before starting it. No image is published by these examples.
 
+A plugin install also scans the Dockerfile's build bases, builder stages included.
+Use lean builders (`golang:<v>-alpine`) and check a base first with
+`trivy image <base@digest>`; see [Publishing](PUBLISHING.md).
+
 The local build is only a build check. To distribute it, publish an explicit
 `X.Y.Z` registry tag, resolve and keylessly sign that exact image digest, and
 record the signing workflow's issuer, certificate subject and source repository

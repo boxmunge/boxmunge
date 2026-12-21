@@ -128,6 +128,11 @@ def run(args, paths):
             manager = PluginManager(paths, _existing_backend(paths))
             purged = manager.remove(parsed.positional[0], purge=parsed.has("--purge"))
             print("Plugin removed. Its access entries, route, socket and running container are gone. Project files and backups remain for inspection.")
+            from boxmunge.plugin_ownership import runtime
+            kept = runtime(paths, parsed.positional[0])
+            if kept.is_dir():
+                print(f"Kept for inspection in {kept}: {', '.join(sorted(p.name for p in kept.iterdir()))} "
+                      f"(the retired project files are retired-project-*; --purge does not delete them).")
             from boxmunge.plugin_storage import name as volume_name
             volume = volume_name(parsed.positional[0])
             if purged:

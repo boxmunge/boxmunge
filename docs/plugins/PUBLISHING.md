@@ -59,6 +59,18 @@ you do not maintain a second base manifest. `FROM scratch` and references to
 previous build stages are not registry bases. A scratch image must supply a
 working executable itself. Build dependencies must be available inside this tree.
 
+**Plugin installs scan every recorded build base, build stages included, not just
+the final image** (project deploys do not scan build bases today). A
+quarantine-level finding in any of them, such as a known-exploited CVE in the
+`ssh` or `git` packages of a full `golang:<v>-bookworm` builder, refuses the
+install and names the base (`ref@digest`) it sits in. Prefer a lean builder such
+as `golang:<v>-alpine`, which has no ssh client or git. Check a base before you
+build on it:
+
+```sh
+trivy image golang:1.27-alpine@sha256:<digest>
+```
+
 `build.network` is author-selected `default` (the default) or `none`. The default
 allows dependency downloads during build; `none` disables build-step networking.
 Base-image resolution/fetching is separate. Runtime plugins have no outbound
