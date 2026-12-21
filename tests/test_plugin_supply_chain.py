@@ -435,3 +435,22 @@ def test_real_refresh_failure_refuses_candidate(paths, source_plugin, scanner, m
     monkeypatch.setattr(trivy.subprocess, 'run', lambda *a, **kw: (_ for _ in ()).throw(failure))
     with pytest.raises(RuntimeError, match='incomplete'):
         gate.scan_plugin_image(paths, 'dashboard', NEW)
+
+
+def test_refusal_names_the_base_carrying_each_finding(paths, source_plugin, scanner, monkeypatch):
+    from boxmunge.commands import quarantine_gate as gate, security_scan_core as core
+    from boxmunge.cve.scanner import ScanResult
+    exploited(monkeypatch)
+    ssh = Finding(CVE, Severity.CRITICAL, 'openssh-client', '1:9.2p1-2+deb12u10', None, 'test', None)
+    other = Finding('CVE-2026-2', Severity.CRITICAL, 'git', '1:2.39', '1:2.40', 'test', None)
+    monkeypatch.setattr('boxmunge.cve.exploited.load_exploited', lambda *a, **kw: ExploitedIndex(
+        {CVE: frozenset({ExploitedSource.CISA}), 'CVE-2026-2': frozenset({ExploitedSource.CISA})}, {}))
+    monkeypatch.setattr(core, 'scan_image', lambda ref, **kw: ScanResult(
+        ref, (ssh, other) if ref == BASE else (), NOW, 'db'))
+    monkeypatch.setattr('boxmunge.docker_containers.project_containers', lambda _: [])
+    with pytest.raises(Exception) as exc:
+        gate.scan_plugin_image(paths, 'dashboard', NEW)
+    text = str(exc.value)
+    assert f'recorded build base {BASE}' in text and 'built image' not in text
+    assert f'{CVE}: openssh-client 1:9.2p1-2+deb12u10, no fix available' in text
+    assert 'CVE-2026-2: git 1:2.39, fixed in 1:2.40' in text

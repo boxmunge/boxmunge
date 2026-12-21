@@ -79,6 +79,25 @@ class QuarantineRefused(DeployRefused):
     """The release cannot ship as a quarantine's fix; nothing was started."""
 
 
+def _blocking_lines(scan: ProjectScan, image_id: str) -> list[str]:
+    """One line per scanned target with quarantine-level findings: the built
+    image, or a recorded build base (`ref@digest`; the ledger does not say
+    whether it is the build stage), then each CVE with package, installed and
+    fixed version."""
+    lines = []
+    for d in scan.decisions:
+        hits = [f.finding for f in d.findings if f.disposition == Disposition.QUARANTINE]
+        if not hits:
+            continue
+        where = (f"the built image {d.image_ref}" if d.image_ref == image_id
+                 else f"recorded build base {d.image_ref} (it may be a build-stage-only base)")
+        lines.append(f"  in {where}:")
+        lines.extend(f"    {f.cve_id}: {f.package} {f.installed_version}, "
+                     f"{'fixed in ' + f.fixed_version if f.fixed_version else 'no fix available'}"
+                     for f in sorted(hits, key=lambda f: (f.cve_id, f.package)))
+    return lines
+
+
 def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str, *, registry: bool = False) -> ProjectScan:
     """Rescan a source image and recorded bases before any swap or restart.
 
@@ -95,11 +114,10 @@ def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str, *, registry: 
                                   audit_only=True, registry=registry)
     except (ScannerError, ProjectScanError, StateError, OSError) as exc:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan: {exc}") from exc
-    blocking = sorted({f.finding.cve_id for d in scan.decisions for f in d.findings
-                       if f.disposition == Disposition.QUARANTINE})
-    if blocking:
-        raise ProjectScanError(f"Plugin {plugin}: image {image_id} is still quarantinable "
-                               f"({', '.join(blocking)}); ship a fixed release")
+    lines = _blocking_lines(scan, image_id)
+    if lines:
+        raise ProjectScanError(f"Plugin {plugin}: refused, quarantine-level findings in:\n" + "\n".join(lines)
+                               + "\nShip a fixed release; the image a finding sits in is named above.")
     if not scan.complete:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan; refusing image change: "
                                    + "; ".join([*scan.incomplete_reasons(), *scan.warnings]))
