@@ -17,7 +17,7 @@ from authlib.integrations.flask_client import OAuth
 from flask import Flask, abort, redirect, request, session, url_for
 
 ISSUER = os.environ["OIDC_ISSUER"]  # delivered by boxmunge in identity.env
-APP_URL = os.environ["APP_URL"]     # this project's public URL, from project.env
+APP_ORIGIN = os.environ["OIDC_APP_ORIGIN"]  # scheme + host, written by boxmunge in identity.env
 TOKEN_SLACK = 30                    # refresh this many seconds before expiry
 
 app = Flask(__name__)
@@ -83,7 +83,7 @@ def admin():
 
 @app.get("/login")
 def login():
-    return oauth.idp.authorize_redirect(APP_URL + url_for("callback"))
+    return oauth.idp.authorize_redirect(APP_ORIGIN + url_for("callback"))
 
 
 @app.get("/auth/callback")
@@ -116,7 +116,7 @@ def logout():
     # one of this project's declared post_logout_paths.
     end = oauth.idp.load_server_metadata()["end_session_endpoint"]
     query = {"id_token_hint": user["id_token"], "client_id": os.environ["OIDC_CLIENT_ID"],
-             "post_logout_redirect_uri": APP_URL + "/"}
+             "post_logout_redirect_uri": APP_ORIGIN + "/"}
     response = redirect(f"{end}?{urlencode(query)}")
     response.delete_cookie(COOKIE)
     return response

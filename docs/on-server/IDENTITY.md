@@ -62,7 +62,7 @@ An agent with deploy access can do all of this from the manifest and the deploy 
    - `Realm shop at https://auth.example.com/r/shop. Invite the first admin: boxmunge identity invite shop --realm-admin`
 5. **Invite the first admin.** `boxmunge identity invite shop --realm-admin` prints a one-time link ending in `#tngiv_...`. Give it to the person (it is shown once and expires after 72 hours by default; `--ttl` changes that). They open it and register a passkey. Keep the whole link, including the part after `#`: that part is the secret and is never sent to a server.
 6. **Invite everyone else** from the realm's admin page (signed in as the realm admin), or with `boxmunge identity invite <realm> [--role R]...`.
-7. **If the app uses OIDC**, read `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` from the service's environment (see "OIDC login for an app").
+7. **If the app uses OIDC**, read `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_APP_ORIGIN` from the service's environment (see "OIDC login for an app").
 
 The two sample projects in `examples/identity-oidc/` and `examples/identity-sso-second/` are complete, deployable bundles showing steps 3 to 7.
 
@@ -151,10 +151,11 @@ The service named in `oidc.service` gets these environment variables, from `proj
 | `OIDC_ISSUER` | `https://<auth_host>/r/<realm>`. The discovery document is at `<issuer>/.well-known/openid-configuration`. |
 | `OIDC_CLIENT_ID` | `cl_<ULID>`. |
 | `OIDC_CLIENT_SECRET` | The client secret, delivered only here. |
+| `OIDC_APP_ORIGIN` | The scheme plus the project's primary host (for example `https://shop.example.com`); in `identity-staging.env` it is the `staging.` host. |
 
 `identity.env` is written by boxmunge and injected by the generated compose overlay. Do not list it in `compose.yml`, do not edit it, and do not commit it. It is never copied by backup, restore, the staging data copy or an upgrade stash, so an old secret can never overwrite a rotated one.
 
-Put the app's **public URL** in `project.env` yourself (the samples use `APP_URL`); the redirect URIs are that URL plus each path in `callback_paths` and `post_logout_paths`.
+Build redirect URIs as `OIDC_APP_ORIGIN` plus a path from `callback_paths` or `post_logout_paths`; nothing else needs configuring.
 
 ### Settings your client library needs
 
@@ -191,7 +192,7 @@ Put the app's **public URL** in `project.env` yourself (the samples use `APP_URL
 
 ### Rotating and revoking
 
-- `boxmunge identity rotate-secret` mints a new secret into `identity.env`. The old one keeps working for an hour so the app can restart. `--revoke-previous` ends that grace (use it if the secret leaked). `--revoke-sessions` also ends every refresh family so everyone signs in again.
+- `boxmunge identity rotate-secret <project> [--staging]` mints a new secret into `identity.env` (`identity-staging.env` with `--staging`). The old one keeps working for an hour so the app can restart. `--revoke-previous` ends that grace (use it if the secret leaked). `--revoke-sessions` also ends every refresh family so everyone signs in again.
 - A suspected key leak is root-only: `sudo boxmunge-server identity keys-rotate --retire-previous-now`.
 - Redeploy or restart the service after a rotation so it reads the new `identity.env`.
 
@@ -288,8 +289,8 @@ Run these in the deploy shell (they reach the identity service only through boxm
 | `boxmunge identity status [<project>]` | The project's realm, client, brand and any contrast advice. |
 | `boxmunge identity invite <realm> [--role R]... [--realm-admin] [--ttl D]` | Print a one-time invite link. `--realm-admin` lets the person run the realm's admin page. Terminal only. |
 | `boxmunge identity members <realm>` | List the realm's users (personal data; terminal only, never in MCP or logs). |
-| `boxmunge identity disable \| enable \| reinvite <realm> <user>` | Disable a user (refuses the last active realm admin), re-enable one, or issue a fresh invite to re-enrol a user who lost their passkeys. |
-| `boxmunge identity rotate-secret` | Rotate this project's client secret (see above). |
+| `boxmunge identity disable \| enable \| reinvite <realm> <user-id>` | `<user-id>` is the opaque id shown by `identity members`, never an email. Disable a user (refuses the last active realm admin), re-enable one, or issue a fresh invite to re-enrol a user who lost their passkeys. |
+| `boxmunge identity rotate-secret <project> [--staging] [--revoke-previous] [--revoke-sessions]` | Rotate the project's client secret (`--staging` rotates the staging client's). See above. |
 
 Root-only commands, run as `sudo boxmunge-server identity <verb>`: `reconcile <realm>`, `retire <realm>`, `prune <realm>`, `restore <realm> <snapshot>` (and `--pre-upgrade`), `keys-rotate`, `brand clear <realm>`, `enable` and `disable`.
 

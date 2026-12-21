@@ -477,7 +477,7 @@ services:
 
 ### Environment delivered for `identity:`
 
-When `oidc` is declared, boxmunge writes `projects/<project>/identity.env` (staging: `identity-staging.env`) with `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`, and the generated overlay injects it into the `oidc.service` container only. Production never receives the staging file and staging never receives the production file. Do not name it in `compose.yml` or `env_file`, do not edit it and do not bundle it: it is written by root, replaced on rotation, and left out of backups, restores, stashes and staging data copies on purpose.
+When `oidc` is declared, boxmunge writes `projects/<project>/identity.env` (staging: `identity-staging.env`) with `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_APP_ORIGIN`, and the generated overlay injects it into the `oidc.service` container only. Production never receives the staging file and staging never receives the production file. Do not name it in `compose.yml` or `env_file`, do not edit it and do not bundle it: it is written by root, replaced on rotation, and left out of backups, restores, stashes and staging data copies on purpose.
 
 A gated route needs nothing in the app. The gate passes no identity headers and strips its own cookies before the request reaches the service.
 
@@ -773,7 +773,7 @@ Do not edit `secrets.env` manually. The CLI handles file creation, permissions, 
 
 ### identity.env (boxmunge-managed, only with `identity.oidc`)
 
-`OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` for the service named in `identity.oidc.service`. Written and rotated by boxmunge; see "`identity:` (optional)". Staging has its own `identity-staging.env` with its own client.
+`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_APP_ORIGIN` (scheme plus primary host; the `staging.` host in the staging file) for the service named in `identity.oidc.service`. Written and rotated by boxmunge; see "`identity:` (optional)". Staging has its own `identity-staging.env` with its own client.
 
 ### project.env (ships with bundle)
 
