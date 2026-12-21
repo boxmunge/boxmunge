@@ -188,3 +188,13 @@ def test_unreadable_deploy_state_is_named(tmp_path):
     path.write_text("{truncated")
     result = check_cve_scan_freshness(paths, now=_NOW)
     assert result.status == "warn" and str(path) in result.detail
+
+
+def test_an_unreadable_scan_state_stays_an_unreadable_row_not_a_crash(tmp_path):
+    paths = make_box(tmp_path, projects=("aaa",))
+    _started(paths, "aaa", hours_ago=1, first_hours_ago=1)
+    scan = paths.project_scan_state("aaa")
+    scan.parent.mkdir(parents=True, exist_ok=True)
+    scan.mkdir()      # a directory where the file belongs: reading it is an OSError
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert result.status == "warn" and "aaa: scan state unreadable" in result.detail

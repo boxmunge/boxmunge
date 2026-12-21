@@ -104,8 +104,6 @@ def record_deploy_state(
         **current,
         "current_ref": ref,
         "deployed_at": now_iso,
-        # Set once, never moved by a redeploy: how long the project has existed.
-        "first_deployed_at": current.get("first_deployed_at", now_iso),
         # Drives the health-check grace window in health_state.update_health_state.
         # Updated on resume too; spurious mid-startup smoke flakes get masked.
         "last_started_at": now_iso,
@@ -114,6 +112,11 @@ def record_deploy_state(
         "digests": digests_doc(digests),
         "meta": meta,
     }
+    # Set once, on the first deploy only, and never moved. A project deployed before
+    # this was kept stays without it: its age is unknown, so it is never "young".
+    first = current.get("first_deployed_at") or (now_iso if "current_ref" not in current else None)
+    if first is not None:
+        new_state["first_deployed_at"] = first
     # This deploy paired (or chose not to pair) its rollback target with a
     # snapshot; one data chown took for it is spent either way.
     new_state.pop(PENDING_SNAPSHOT, None)

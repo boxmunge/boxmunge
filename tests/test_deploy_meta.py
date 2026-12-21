@@ -161,3 +161,14 @@ def test_ids_match_the_api_principal_forms() -> None:
         assert deploy_meta._BY.get() == Principal.timer("boxmunge-auto-update", Tier.OPERATE).id
     with patch("boxmunge.deploy_meta.running_as_root", return_value=False), deploy_meta.owner():
         assert deploy_meta._BY.get() == Principal.operator("ssh").id
+
+
+def test_first_deploy_is_stamped_once_and_an_older_project_stays_without_it(paths: BoxPaths) -> None:
+    state_path = paths.project_deploy_state("shop")
+    _record(paths, "r1")
+    first = read_state(state_path)["first_deployed_at"]
+    _record(paths, "r2")
+    assert read_state(state_path)["first_deployed_at"] == first
+    write_state(state_path, {"current_ref": "old"})      # deployed before the field existed
+    _record(paths, "r3")
+    assert "first_deployed_at" not in read_state(state_path)
