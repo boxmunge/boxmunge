@@ -17,6 +17,8 @@ byte-for-byte what they were.
   revert when it was recorded failed.
 - `gate_probe_ok`: from the smoke step, before the switch is recorded.
 - `rollback_refusal`: rollback never changes membership (§4.1).
+- `remove_staging_client`: every staging teardown (failed stage, unstage,
+  promote) removes the `<project>-staging` client and identity-staging.env.
 - `leave_before_delete`: project delete leaves the realm first; the helper
   refuses the last member project, and nothing is deleted then.
 """
@@ -234,3 +236,18 @@ def leave_before_delete(paths, project: str) -> None:
     member project). Raises DeployRefused; --yes never retires a realm."""
     if box_has_identity(paths):
         identity_client.leave(paths, project)   # prints what it did
+
+
+def remove_staging_client(paths, project: str, component: str) -> None:
+    """Staging is torn down: remove its sign-in client and identity-staging.env
+    (`identity revert --staging`; no helper call on a box without identity).
+    A failure is reported, never raised; the next stage or unstage retries."""
+    if not box_has_identity(paths):
+        return
+    try:
+        identity_client.revert(paths, project, staging=True)
+    except identity_client.IdentityHelperError as e:
+        text = (f"staging's sign-in client of {project} could not be removed: {e.message} "
+                f"Fix: {e.fix} Then run unstage {project} again.")
+        print(f"  WARNING: {text}", file=sys.stderr)
+        log_error(component, text, paths, project=project)

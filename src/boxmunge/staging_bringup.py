@@ -9,8 +9,8 @@ reload, the identity gate probe and the staging smoke.
 Identity (a release with `identity:` or a route `gate:`): before the Caddy
 site, the D-G refusal and `identity ensure --staging`, which mints the
 `<project>-staging` client into identity-staging.env (production must have
-joined the realm first). A stage that fails after that reverts it
-(`identity revert --staging`), as a failed deploy reverts production's.
+joined the realm first). Every staging teardown (a failed stage, unstage,
+promote) removes that client again (identity_deploy.remove_staging_client).
 """
 from __future__ import annotations
 
@@ -175,11 +175,11 @@ def _reload_caddy(paths: BoxPaths, project: str) -> bool:
     return True
 
 
-def ensure_staging_identity(paths: BoxPaths, project: str, manifest: dict[str, Any]) -> bool:
-    """D-G, then the staging client. True when the helper was asked to ensure (the
-    caller reverts on a later failure). Raises DeployRefused."""
+def ensure_staging_identity(paths: BoxPaths, project: str, manifest: dict[str, Any]) -> None:
+    """D-G, then the staging client. Raises DeployRefused; whatever the helper
+    minted before refusing goes with the stage's teardown."""
     if not uses_identity(manifest):
-        return False
+        return
     override = paths.project_staging_caddy_override(project)
     if os.path.lexists(override):
         raise DeployRefused([
@@ -187,24 +187,7 @@ def ensure_staging_identity(paths: BoxPaths, project: str, manifest: dict[str, A
             f"staging's own sign-in client would not apply. Remove {override} from the server "
             f"(staging then gets the generated, gated site), or remove identity: and the route "
             f"gate: from the manifest, then stage again."])
-    try:
-        identity_client.ensure(paths, project, staging=True)
-    except DeployRefused:
-        revert_staging_identity(paths, project)   # whatever it minted before refusing
-        raise
-    return True
-
-
-def revert_staging_identity(paths: BoxPaths, project: str) -> None:
-    """A failed stage: remove staging's client and identity-staging.env. A failed
-    revert is reported; the next stage replaces the client anyway."""
-    try:
-        identity_client.revert(paths, project, staging=True)
-    except identity_client.IdentityHelperError as e:
-        text = (f"staging's sign-in client of {project} could not be removed: {e.message} "
-                f"Fix: {e.fix}")
-        print(f"  WARNING: {text}", file=sys.stderr)
-        log_error("stage", text, paths, project=project)
+    identity_client.ensure(paths, project, staging=True)
 
 
 def _probe_ok(paths: BoxPaths, project: str, manifest: dict[str, Any]) -> bool:
@@ -227,22 +210,16 @@ def bring_up_staging(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
                      pull: bool, access: StagingAccess) -> int:
     """Run staging from the slot, its site protected as `access` decided.
     Returns 0, or 1 with the failure reported (the caller tears the stage
-    down, and its staging identity client is removed here)."""
+    down, which also removes its staging identity client)."""
     print(f"Staging {project}...")
     try:
-        ensured = ensure_staging_identity(paths, project, manifest)
+        ensure_staging_identity(paths, project, manifest)
     except DeployRefused as e:
         print(f"  ERROR: Staging cannot start as it is:\n{e}", file=sys.stderr)
         print("  Staging was not started.", file=sys.stderr)
         log_error("stage", f"Stage refused: {e}", paths, project=project)
         return 1
-    rc = 1
-    try:
-        rc = _bring_up(paths, project, manifest, pull=pull, access=access)
-    finally:
-        if rc != 0 and ensured:
-            revert_staging_identity(paths, project)
-    return rc
+    return _bring_up(paths, project, manifest, pull=pull, access=access)
 
 
 def _bring_up(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
