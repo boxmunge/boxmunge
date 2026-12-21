@@ -195,8 +195,9 @@ RAW_READS: dict[str, int] = {
     "webhooks.py": 1,  # an HTTP opener, not a file read
     # A docker save archive read from a descriptor open_regular_nofollow returned
     "build_local_images.py": 1,
-    # Writes the build worker's id files into its own new mkdtemp (0700) directory
-    "project_builder.py": 1,
+    # Writes the build worker's id files into its own new mkdtemp (0700) directory;
+    # reads the kernel's /proc/meminfo for the worker's memory cap
+    "project_builder.py": 2,
 }
 
 
