@@ -10,12 +10,13 @@ No secret and no user name is ever read, so none can appear.
 """
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.identity import gate_probe, realms
-from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
+from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal
 from boxmunge.state import StateError
 
 if TYPE_CHECKING:
@@ -65,7 +66,7 @@ def _service(health: dict, found: _Findings) -> None:
                   "check free disk space and the identity data volume, then restart the service")
     for w in health["warnings"]:
         found.add("warn", f"The identity service reports: {w['message']}",
-                  "list its data directory and remove store files that belong to no realm, after a backup")
+                  "list its data directory and move aside, after a backup, the store files that belong to no realm")
 
 
 def _realm_problems(row: dict, found: _Findings, now: datetime) -> None:
@@ -76,7 +77,7 @@ def _realm_problems(row: dict, found: _Findings, now: datetime) -> None:
     elif state != "ready":
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   f"run sudo boxmunge-server identity restore {name} --pre-upgrade"
-                  if state == "journal_too_new" else _reconcile(name))
+                  if state == "journal_too_new" else f"run sudo boxmunge-server identity restore {name}")
     if row["journal_head_ok"] is False:
         found.add("error", f"Realm {name}'s journal was truncated or changed on this box.",
                   "treat it as a security signal: keep the box's journal copies, and restore the realm from "
@@ -85,7 +86,10 @@ def _realm_problems(row: dict, found: _Findings, now: datetime) -> None:
         found.add("error", f"Realm {name}'s signing keys disagree with the signer's.",
                   f"restart the identity service; if it persists, {_reconcile(name)}")
     if row["key_rotation_due_at"] and _utc(row["key_rotation_due_at"]) <= now:
-        found.add("warn", f"Realm {name}'s signing key is due for rotation.", f"run boxmunge identity rotate {name}")
+        found.add("warn", f"Realm {name}'s signing key is due for rotation.", "run sudo boxmunge-server identity keys-rotate")
+    if row["journal_pending"]:
+        found.add("warn", f"Realm {name} has {row['journal_pending']} journal entries not yet written.",
+                  "wait a minute; if it persists, restart the identity service")
     for w in row["warnings"]:
         _warning(name, w, found)
 
@@ -103,7 +107,7 @@ def _warning(name: str, w: dict, found: _Findings) -> None:
                   f"run boxmunge identity invite {name} --realm-admin")
     elif code == "brand_asset_missing":
         found.add("warn", f"Realm {name}'s sign-in pages are missing a brand image ({w['message']})",
-                  _reconcile(name))
+                  f"redeploy a project in realm {name} that declares the brand")
     elif code == "intent_open":
         return   # a deploy resumes it; boxmunge's own intent age is judged in _members
     elif code not in _FROM_SIGNER:
@@ -112,14 +116,17 @@ def _warning(name: str, w: dict, found: _Findings) -> None:
 
 def _members(name: str, entry: dict, found: _Findings, now: datetime) -> None:
     intent = entry["intent"]
-    if intent is not None and now - _utc(intent["started"]) > INTENT_STALE_AFTER:
+    stale = intent is not None and now - _utc(intent["started"]) > INTENT_STALE_AFTER
+    if stale:
         found.add("warn", f"Realm {name} has an unfinished {intent['op']} for {intent['project']} "
                           f"since {intent['started']}.", f"redeploy {intent['project']}, or {_reconcile(name)}")
+    fresh = intent is not None and not stale
     for project, m in sorted(entry["members"].items()):
         if m["state"] == "adopted" and m["deployed"] is None:
             found.add("warn", f"{project} is in realm {name} but has not been deployed with it.",
                       f"deploy {project} again, or run sudo boxmunge-server identity prune {name}")
-        elif m["pending"] is not None and m["pending"] != m["deployed"]:
+        elif m["pending"] is not None and m["pending"] != m["deployed"] \
+                and not (fresh and intent["project"] == project):
             found.add("warn", f"{project}'s identity settings are not what is live in realm {name}.",
                       f"deploy {project} again, or {_reconcile(name)}")
 
@@ -141,12 +148,21 @@ def _gate_probe(paths: BoxPaths, found: _Findings, now: datetime) -> None:
     if last is None:
         found.add("warn", "The gate probe has not run yet, so identity deploys are stopped.", f"run {command}")
         return
+    try:
+        at = _utc(last["at"])
+        if last["failed_check"] is not None and not isinstance(last["failed_check"], str):
+            raise ValueError("failed_check is not text")
+        if not all(isinstance(p, str) for p in last["problems"]):
+            raise ValueError("problems are not text")
+    except (ValueError, TypeError, AttributeError) as e:
+        found.add("error", f"The gate probe's record is malformed ({e}).", f"run {command}")
+        return
     if not last["ok"]:
         first = last["problems"][0] if last["problems"] else "(no detail recorded)"
         found.add("error", f"The gate probe failed at {last['at']}, check {last['failed_check']}: {first} "
                            f"Gate cookies or gated routes may not be protected.",
                   f"fix what it names, then run {command}")
-    elif now - _utc(last["at"]) > PROBE_STALE_AFTER:
+    elif now - at > PROBE_STALE_AFTER:
         found.add("warn", f"The daily gate probe last passed at {last['at']}.", f"run {command}")
     try:
         running = gate_probe.running_image(paths)
@@ -168,6 +184,9 @@ def check_identity(paths: BoxPaths, *, client: AdminClient | None = None,
     except realms.RealmsFileError as e:
         return HealthCheck(NAME, "error", str(e))
     live = {n: e for n, e in (data or realms.empty())["realms"].items() if e["state"] == "ready"}
+    if data is None and os.path.lexists(ADMIN_SOCKET):
+        return HealthCheck(NAME, "error", f"{realms.realms_path(paths)} is missing, but the identity service is "
+                                          f"there. Fix: {_reconcile('<realm>')}")
     if not live:
         return HealthCheck(NAME, "skip", "no identity in use")
     found = _Findings()

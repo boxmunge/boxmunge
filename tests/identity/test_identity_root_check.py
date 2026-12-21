@@ -90,15 +90,16 @@ def top(fake, **fields):
     (lambda f: top(f, contract=2), "error", "breaks contract v1"),
     (lambda f: corrupt_health(f, journal_head_ok=False), "error", "truncated or changed"),
     (lambda f: corrupt_health(f, keys_consistent=False), "error", "signing keys disagree"),
-    (lambda f: corrupt_health(f, key_rotation_due_at="2026-12-01T00:00:00Z"), "warn", "due for rotation"),
+    (lambda f: corrupt_health(f, key_rotation_due_at="2026-12-01T00:00:00Z"), "warn", "identity keys-rotate"),
     (lambda f: corrupt_health(f, warnings=[{"code": "store_schema_tampered", "message": "x"}]), "error", "altered"),
     (lambda f: corrupt_health(f, warnings=[{"code": "journal_refused", "message": "x"}]), "error", "security signal"),
     (lambda f: corrupt_health(f, warnings=[{"code": "no_signable_admin", "message": "x"}]), "warn",
      "invite community --realm-admin"),
     (lambda f: corrupt_health(f, warnings=[{"code": "brand_asset_missing", "message": "x"}]), "warn",
-     "identity reconcile community"),
+     "declares the brand"),
     (lambda f: f.set_state("community", "store_too_new"), "error", "restore community --pre-upgrade"),
-    (lambda f: f.set_state("community", "awaiting_finalise"), "error", "awaiting finalise"),
+    (lambda f: f.set_state("community", "awaiting_finalise"), "error", "identity restore community"),
+    (lambda f: corrupt_health(f, journal_pending=3), "warn", "3 journal entries"),
 ])
 def test_service_faults_map_with_a_fix(box, fault, status, words):
     paths, fake = box
@@ -197,3 +198,43 @@ def test_a_malformed_probe_record_is_an_error(box):
     paths, fake = box
     gate_probe.state_path(paths).write_text("not json")
     assert run(paths, fake).status == "error"
+
+
+def test_pending_during_a_fresh_join_is_not_a_mismatch(box):
+    paths, fake = box
+    data = realms.load(paths)
+    entry = data["realms"]["community"]
+    entry["intent"] = {"op": "join", "project": "shop", "block_digest": "d" * 64,
+                       "started": (NOW - timedelta(minutes=1)).isoformat().replace("+00:00", "Z"),
+                       "release": "r2", "created_clients": []}
+    entry["members"]["shop"]["pending"] = {"different": True}
+    realms.realms_path(paths).write_text(__import__("json").dumps(data))
+    assert run(paths, fake).status == "ok"
+    entry["members"]["forum"]["pending"] = {"different": True}   # another project: still a mismatch
+    realms.realms_path(paths).write_text(__import__("json").dumps(data))
+    assert "forum's identity settings" in run(paths, fake).detail
+
+
+def test_missing_realms_file_with_the_service_present_is_an_error(tmp_path, monkeypatch):
+    paths = BoxPaths(tmp_path)
+    sock = tmp_path / "admin.sock"
+    sock.write_text("")
+    monkeypatch.setattr(check, "ADMIN_SOCKET", str(sock))
+    got = check.check_identity(paths, client=None, now=NOW)
+    assert got.status == "error" and "identity reconcile" in got.detail
+
+
+def test_missing_realms_file_without_the_service_is_skip(tmp_path, monkeypatch):
+    monkeypatch.setattr(check, "ADMIN_SOCKET", str(tmp_path / "none.sock"))
+    assert check.check_identity(BoxPaths(tmp_path), client=None, now=NOW).status == "skip"
+
+
+def test_a_probe_record_with_a_bad_time_is_an_error_not_a_crash(box):
+    import json
+    paths, fake = box
+    path = gate_probe.state_path(paths)
+    doc = json.loads(path.read_text())
+    doc["at"] = "yesterday"
+    path.write_text(json.dumps(doc))
+    got = run(paths, fake)
+    assert got.status == "error" and "malformed" in got.detail
