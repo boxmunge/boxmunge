@@ -22,7 +22,7 @@ import sys
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Any, Callable, Iterator
 
 from boxmunge.docker_run import run as _run
 from boxmunge.fileutil import LockWaitTimeout, project_lock_wait
@@ -42,7 +42,7 @@ from boxmunge.userns.durable import NotDurable, barrier
 from boxmunge.userns.images import (
     IMAGES_DIR, load_all, pull_approved, pull_left_down, save_all,
 )
-from boxmunge.userns.inventory import PROXY_NETWORK, Inventory, take_inventory
+from boxmunge.userns.inventory import EDGE_NETWORK, PROXY_NETWORK, Inventory, take_inventory
 from boxmunge.userns.marker import clear_marker, set_marker
 from boxmunge.userns.journal import (
     FORWARD, Journal, State, finish_hint, load_journal, save_journal, state,
@@ -203,12 +203,23 @@ def _switch(paths: BoxPaths, j: Journal, inv: Inventory, daemon: DaemonControl,
 
 
 def _network(inv: Inventory) -> None:
-    found = _run(["docker", "network", "ls", "-q", "--filter", f"name=^{PROXY_NETWORK}$"],
+    _recreate_network(PROXY_NETWORK, inv.network)
+
+
+def _edge_network(inv: Inventory) -> None:
+    """Caddy's edge network, IPv6 included, as the old daemon had it
+    (bootstrap/caddy-edge.sh made it): Caddy's compose file needs it."""
+    _recreate_network(EDGE_NETWORK, inv.edge_network)
+
+
+def _recreate_network(name: str, net: dict[str, Any]) -> None:
+    found = _run(["docker", "network", "ls", "-q", "--filter", f"name=^{name}$"],
                  capture=True).stdout.split()
     if found:
         return  # created before a crash
-    net = inv.network
     args = ["docker", "network", "create", "--driver", str(net.get("driver") or "bridge")]
+    if net.get("ipv6"):
+        args.append("--ipv6")
     for cfg in (net.get("ipam") or {}).get("Config") or []:
         for key, flag in (("Subnet", "--subnet"), ("Gateway", "--gateway"),
                           ("IPRange", "--ip-range")):
@@ -218,7 +229,7 @@ def _network(inv: Inventory) -> None:
         args += ["--opt", f"{k}={v}"]
     for k, v in sorted((net.get("labels") or {}).items()):
         args += ["--label", f"{k}={v}"]
-    _run([*args, PROXY_NETWORK], capture=True)
+    _run([*args, name], capture=True)
 
 
 def _rebuild(paths: BoxPaths, j: Journal, inv: Inventory, images_dir: Path, save: Save) -> None:
@@ -227,6 +238,10 @@ def _rebuild(paths: BoxPaths, j: Journal, inv: Inventory, images_dir: Path, save
     if j.items.get("network") != "created":
         _network(inv)
         j.items["network"] = "created"
+        save()
+    if inv.edge_network and j.items.get(f"network:{EDGE_NETWORK}") != "created":
+        _edge_network(inv)
+        j.items[f"network:{EDGE_NETWORK}"] = "created"
         save()
     load_all(inv.images, j, images_dir, save)
     pull_approved(paths, startable(paths, inv), j, save)

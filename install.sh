@@ -330,10 +330,16 @@ source "${SCRIPT_DIR}/bootstrap/release-venv.sh"
 # with a line in the operational log (boxmunge.root_lock_heal).
 LOCK_VENV="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")"
 "${LOCK_VENV}/bin/python" -P -m boxmunge.root_lock_heal "${BOXMUNGE_ROOT}"
+CADDY_PREVIOUS="${BOXMUNGE_ROOT}/caddy/compose.yml.previous"
 CADDY_UP="docker compose -f ${BOXMUNGE_ROOT}/caddy/compose.yml -f ${BOXMUNGE_ROOT}/caddy/compose.override.yml up -d"
 refresh_caddy() {
     local venv
     [[ -f "${SCRIPT_DIR}/caddy/compose.yml" ]] || return 0
+    # The definition Caddy runs now, put back if the new one does not start.
+    rm -f "${CADDY_PREVIOUS}"
+    if [[ -f "${BOXMUNGE_ROOT}/caddy/compose.yml" ]]; then
+        cp -p "${BOXMUNGE_ROOT}/caddy/compose.yml" "${CADDY_PREVIOUS}"
+    fi
     cp "${SCRIPT_DIR}/caddy/compose.yml" "${BOXMUNGE_ROOT}/caddy/compose.yml"
     chown root:deploy "${BOXMUNGE_ROOT}/caddy/compose.yml"
     chmod 640 "${BOXMUNGE_ROOT}/caddy/compose.yml"
@@ -351,6 +357,15 @@ refresh_caddy() {
         return 0
     fi
     ${CADDY_UP} && return 0
+    # A recreate that failed may have removed the old container already:
+    # start Caddy again on the definition it ran before.
+    if [[ -f "${CADDY_PREVIOUS}" ]] && cp -p "${CADDY_PREVIOUS}" "${BOXMUNGE_ROOT}/caddy/compose.yml" \
+        && ${CADDY_UP}; then
+        note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); it" \
+            "runs its previous definition again (put back from ${CADDY_PREVIOUS})." \
+            "Fix the cause and run install.sh again"
+        return 0
+    fi
     note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); the" \
         "previous container, if any, keeps running. Start it as supervisor once the cause is" \
         "fixed: sudo ${CADDY_UP}"
@@ -384,6 +399,15 @@ grandfather_digests() {
                "To record them now, once the cause is fixed: sudo ${GRANDFATHER}" ;;
     esac
 }
+# Caddy's own network (bootstrap/caddy-edge.sh), which the new caddy/compose.yml
+# joins: before refresh_caddy recreates Caddy on it. If it cannot be made, the
+# recreate below fails and refresh_caddy puts the previous compose.yml back.
+ensure_caddy_edge() {
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-edge.sh" && return 0
+    note_incomplete "Caddy's edge network or its HTTP/3 firewall rule was not set up (see the" \
+        "ERROR above); fix the cause and run install.sh again"
+}
+ensure_caddy_edge
 grandfather_digests
 refresh_caddy
 

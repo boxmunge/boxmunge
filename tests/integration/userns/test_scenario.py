@@ -102,6 +102,7 @@ def _clean_daemon() -> None:
         sb.sh("docker", "rm", "-f", "-v", name)
     sb.sh("docker", "volume", "prune", "-af")
     sb.sh("docker", "network", "rm", "boxmunge-proxy", check=False)  # absent after some failures
+    sb.sh("docker", "network", "rm", "boxmunge-edge", check=False)
 
 
 def _teardown() -> None:

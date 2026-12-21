@@ -395,6 +395,10 @@ else
     docker network create boxmunge-proxy
 fi
 
+# Caddy's own network, where its published ports land (dual-stack where the
+# host has IPv6), and HTTP/3's 443/udp in UFW. Before Caddy's first start.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "$(dirname "$0")/caddy-edge.sh"
+
 # Backup encryption key (age identity)
 age-keygen -o "${BOXMUNGE_ROOT}/config/backup.key" 2>/dev/null
 # shellcheck disable=SC2034  # read by summary.sh

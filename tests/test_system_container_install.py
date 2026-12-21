@@ -162,13 +162,16 @@ def _function_body(name: str) -> str:
 
 def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
             seed_rc: int = 0, grandfather_rc: int = 0, caddy_exists: bool = True,
-            link_active: bool = True, check_rc: int = 0) -> subprocess.CompletedProcess:
+            link_active: bool = True, check_rc: int = 0, caddy_rc_after: int | None = None,
+            running: str | None = None) -> subprocess.CompletedProcess:
     """Run the Caddy and boxmunge-system steps, a stand-in for the rest of
     the install, and the final check, as install.sh orders them. The Caddy
     container exists (unless not <caddy_exists>); its `up` exits <caddy_rc>.
     Slot a is live; each slot's boxmunge-server logs its call to `calls`
     beside docker's, and exits <grandfather_rc> for the grandfathering,
-    <check_rc> for the site files' check, <seed_rc> for anything else."""
+    <check_rc> for the site files' check, <seed_rc> for anything else.
+    A second `up` exits <caddy_rc_after> (default <caddy_rc>). <running> is
+    the caddy/compose.yml the box has before the run (none by default)."""
     (tmp / "bootstrap").mkdir()
     (tmp / "bootstrap" / "system-container.sh").write_text(f"exit {script_rc}\n")
     for name in ("installer-fingerprint.sh", "release-venv.sh"):
@@ -176,6 +179,8 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
     (tmp / "caddy").mkdir()
     (tmp / "caddy" / "compose.yml").write_text("services: {}\n")
     (tmp / "root" / "caddy").mkdir(parents=True)
+    if running is not None:
+        (tmp / "root" / "caddy" / "compose.yml").write_text(running)
     calls = tmp / "calls"
     for slot in "ab":
         (tmp / "root" / f"env-{slot}" / "bin").mkdir(parents=True)
@@ -189,8 +194,13 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
     stubs = tmp / "stubs"
     stubs.mkdir()
     _stub(stubs / "chown", "exit 0\n")
+    after = caddy_rc if caddy_rc_after is None else caddy_rc_after
+    compose = tmp / "root" / "caddy" / "compose.yml"
     _stub(stubs / "docker", f'[ "$1" = inspect ] && exit {0 if caddy_exists else 1}\n'
-                            f'echo "docker $*" >> {calls}\nexit {caddy_rc}\n')
+                            f'echo "docker $*" >> {calls}\n'
+                            f'echo "on $(head -c 40 {compose})" >> {calls}.ups\n'
+                            f'[ "$(wc -l < {calls}.ups)" -gt 1 ] && exit {after}\n'
+                            f'exit {caddy_rc}\n')
     fingerprint = tmp / "root" / "upgrade-root" / "installer.sha256"
     fingerprint.parent.mkdir(parents=True, mode=0o700)
     fingerprint.write_text("0" * 64 + "\n")
@@ -201,6 +211,7 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
         'INCOMPLETE=""\n'
         f'SYSTEM_REBUILD="{REBUILD}"\n'
         'source "${SCRIPT_DIR}/bootstrap/release-venv.sh"\n'
+        + CADDY_PREVIOUS_LINE.search(INSTALL_SH).group(0)
         + CADDY_UP_LINE.search(INSTALL_SH).group(0)
         + _function_body("note_incomplete")
         + GRANDFATHER_LINE.search(INSTALL_SH).group(0)
@@ -217,6 +228,7 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
 
 REBUILD = "sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build"
 CADDY_UP_LINE = re.compile(r'^CADDY_UP=".*"\n', re.M)
+CADDY_PREVIOUS_LINE = re.compile(r'^CADDY_PREVIOUS=".*"\n', re.M)
 GRANDFATHER_LINE = re.compile(r'^GRANDFATHER=".*"\n', re.M)
 
 
@@ -264,6 +276,44 @@ def test_a_failed_caddy_start_is_noted_not_fatal_at_once(tmp_path: Path, from_sh
     assert "Caddy was not started from the new caddy/compose.yml" in proc.stderr
     assert "caddy/compose.yml -f " in proc.stderr and "caddy/compose.override.yml up -d" in proc.stderr
     assert not _fingerprint_kept(tmp_path)
+
+
+@pytest.mark.parametrize("from_shim", [0, 1])
+def test_a_failed_caddy_recreate_puts_the_previous_definition_back(tmp_path: Path,
+                                                                    from_shim: int) -> None:
+    """A recreate that failed (a port Caddy cannot bind, the edge network
+    missing) may have removed the old container: Caddy is started again on
+    the compose.yml it ran before, and the step is noted so the next
+    upgrade retries."""
+    proc = _policy(tmp_path, from_shim=from_shim, script_rc=0, caddy_rc=1, caddy_rc_after=0,
+                   running="services: {old: {}}\n")
+    assert proc.returncode == (0 if from_shim else 1), proc.stderr
+    # Each docker call but inspect, with the compose.yml it saw: the new
+    # definition's `up`, then the previous one's.
+    ups = (tmp_path / "calls.ups").read_text().splitlines()
+    assert ups == ["on services: {}", "on services: {old: {}}"]
+    assert (tmp_path / "root" / "caddy" / "compose.yml").read_text() == "services: {old: {}}\n"
+    assert "runs its previous definition again" in proc.stderr
+    assert "compose.yml.previous" in proc.stderr
+    assert not _fingerprint_kept(tmp_path)
+
+
+def test_a_successful_recreate_keeps_the_new_definition(tmp_path: Path) -> None:
+    proc = _policy(tmp_path, from_shim=1, script_rc=0, running="services: {old: {}}\n")
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "root" / "caddy" / "compose.yml").read_text() == "services: {}\n"
+    # Kept for the record only; the next run replaces it.
+    assert (tmp_path / "root" / "caddy" / "compose.yml.previous").read_text() == (
+        "services: {old: {}}\n")
+
+
+def test_a_failed_rollback_too_names_the_command(tmp_path: Path) -> None:
+    proc = _policy(tmp_path, from_shim=1, script_rc=0, caddy_rc=1,
+                   running="services: {old: {}}\n")
+    assert proc.returncode == 0
+    assert "Caddy was not started from the new caddy/compose.yml" in proc.stderr
+    assert "runs its previous definition again" not in proc.stderr
+    assert "compose.override.yml up -d" in proc.stderr
 
 
 @pytest.mark.parametrize("from_shim", [0, 1])
