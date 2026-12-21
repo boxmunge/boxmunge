@@ -52,6 +52,8 @@ SETUP_CHECKS = {
     'alerts': re.compile(r'Pushover is not configured'),
     'offsite-backup': re.compile(r'No off-site backup is set up'),
     'platform-updates': re.compile(r'this box runs the pre-release '),
+    'backup-freshness': re.compile(r'waiting for the first backup'),
+    'cve-scan': re.compile(r'waiting for the first scan'),
 }
 
 

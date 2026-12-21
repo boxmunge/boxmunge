@@ -155,9 +155,16 @@ def test_complete_scan_from_before_the_last_start_stays_ok(tmp_path):
     assert check_cve_scan_freshness(paths, now=_NOW).status == "ok"
 
 
-def test_never_scanned_says_what_records_a_scan(tmp_path):
+def test_first_scan_on_a_young_box_is_pending_not_a_problem(tmp_path):
     paths = make_box(tmp_path, projects=("aaa",))
     _started(paths, "aaa", hours_ago=1)
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert (result.status, result.detail) == ("warn", "waiting for the first scan tonight: aaa")
+
+
+def test_never_scanned_says_what_records_a_scan(tmp_path):
+    paths = make_box(tmp_path, projects=("aaa",))
+    _started(paths, "aaa", hours_ago=40)
     result = check_cve_scan_freshness(paths, now=_NOW)
     assert result.status == "warn"
     assert ("aaa: never scanned (the nightly scan records it, or `boxmunge security scan` "

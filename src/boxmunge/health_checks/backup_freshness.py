@@ -29,6 +29,7 @@ from boxmunge.backup_standing import (
     WARN_AFTER, Standing, awaiting_copy_since, remote_configured, stamp, standing,
 )
 from boxmunge.commands.health_cmd import HealthCheck
+from boxmunge.commands.health_state import last_started
 from boxmunge.config import ConfigError
 from boxmunge.state import StateError
 
@@ -70,7 +71,8 @@ def _sync(paths: BoxPaths, problems: list[str]) -> Evidence | None:
     return sync
 
 
-def _project_problems(s: Standing, sync: Evidence | None, now: datetime) -> list[str]:
+def _project_problems(s: Standing, sync: Evidence | None, now: datetime,
+                      young: bool) -> list[str]:
     project, e = s.project, s.record
     problems = []
     if s.unreadable is not None:
@@ -82,7 +84,8 @@ def _project_problems(s: Standing, sync: Evidence | None, now: datetime) -> list
         problems.append(f"{project}: scheduled backup failing since "
                         f"{stamp(e.failing_since)}: {e.failure}")
     if s.due and s.last_good is None:
-        problems.append(f"{project}: no backup yet")
+        if not young:
+            problems.append(f"{project}: no backup yet")
     elif s.due and now - s.last_good > WARN_AFTER:
         problems.append(f"{project}: no good backup for {_hours(now - s.last_good)} h")
     if sync is not None and s.newest is not None:
@@ -99,6 +102,7 @@ def check_backup_freshness(paths: BoxPaths, *, now: datetime | None = None) -> H
     problems = _state_problems(paths)
     sync = _sync(paths, problems)
     fresh = 0
+    waiting: list[str] = []
     for project in deployed_projects(paths):
         if classify(project, paths) is Inventory.DAMAGED:
             problems.append(f"{project}: {damaged_detail(project)}")
@@ -108,9 +112,20 @@ def check_backup_freshness(paths: BoxPaths, *, now: datetime | None = None) -> H
             problems.append(f"{project}: its backups cannot be checked: {e}")
             continue
         fresh += s.due and s.last_good is not None and now - s.last_good <= WARN_AFTER
-        problems.extend(_project_problems(s, sync, now))
+        try:
+            started = last_started(project, paths)
+        except StateError as e:
+            problems.append(f"{project}: {e}")
+            continue
+        # Started less than a night ago: its first backup is pending, not missing.
+        young = started is not None and now - started <= WARN_AFTER
+        if young and s.due and s.last_good is None:
+            waiting.append(project)
+        problems.extend(_project_problems(s, sync, now, young))
     if problems:
         return HealthCheck(NAME, "warn", "; ".join(problems))
+    if waiting:
+        return HealthCheck(NAME, "warn", "waiting for the first backup tonight: " + ", ".join(waiting))
     if not fresh:
         return HealthCheck(NAME, "ok", "no project is due a backup")
     return HealthCheck(NAME, "ok", f"{fresh} project(s) backed up within 26 h")

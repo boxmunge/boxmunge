@@ -116,6 +116,7 @@ def check_cve_scan_freshness(paths: BoxPaths, *, now: datetime | None = None) ->
     # A bad registry line may be a project the scan cannot see.
     problems = [f"not a project name, so never scanned: {p}" for p in registry.problems]
     problems += [f"{n}: {damaged_detail(n)}" for n in damaged_among(projects, paths)]
+    waiting: list[str] = []
     for name in projects:
         try:
             started = last_started(name, paths)
@@ -123,8 +124,14 @@ def check_cve_scan_freshness(paths: BoxPaths, *, now: datetime | None = None) ->
             problems.append(f"{name}: {e}")
             continue
         problem = scan_problem(paths.project_scan_state(name), name, now, started)
-        if problem:
+        if problem and problem.startswith(f"{name}: never scanned") and (
+                started is not None and now - started <= SCAN_MAX_AGE):
+            waiting.append(name)   # started less than a night ago: its first scan is pending
+        elif problem:
             problems.append(problem)
+    if not problems and waiting:
+        return HealthCheck(name="cve-scan", status="warn",
+                           detail="waiting for the first scan tonight: " + ", ".join(waiting))
     if problems:
         return HealthCheck(
             name="cve-scan", status="warn",

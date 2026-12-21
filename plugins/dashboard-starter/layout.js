@@ -38,7 +38,8 @@ window.BM = Object.assign(window.BM || {}, (() => {
     "age-key": "Backup key", "project-containers": "Project containers", lifecycle: "Projects", "config-drift": "Config matches",
     "recent-errors": "Recent errors", ufw: "Firewall", crowdsec: "Shield", "auto-updates": "Security updates", timers: "Scheduled tasks",
     "dashboard-claim": "Dashboard", "dashboard-version": "Dashboard version", alerts: "Alerts", backups: "Backups",
-    "offsite-backup": "Off-site backup", disk: "Disk space", memory: "Memory", certs: "Certificates"};
+    "offsite-backup": "Off-site backups", "platform-updates": "Automatic updates", "backup-freshness": "Backup freshness",
+    "cve-scan": "CVE scan", disk: "Disk space", memory: "Memory", certs: "Certificates"};
   const VERBS = {deploy: "Deploy", rollback: "Roll back", backup: "Back up", restore: "Restore", pause: "Pause", resume: "Resume",
     promote: "Make live", unstage: "Discard staged", rescan: "Vulnerability check on", stage: "Stage", action: "App action on"};
   const BACKUPS = {signed: "Verified", adopted: "Verified", unsigned: "Unsigned"};
