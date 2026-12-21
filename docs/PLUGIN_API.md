@@ -52,7 +52,7 @@ above. The plugin cannot request access in its own schema-4 manifest.
 
 Default platform reads need no project consent: `status.get`, `health.get`,
 `jobs.list`, `job.get`, `project.get`, `backups.list`, `metrics.get`, `traffic.get`,
-`shield.get` and `usage.get`. This list excludes app
+`shield.get`, `usage.get` and `schedule.get`. This list excludes app
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
@@ -372,6 +372,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
 | `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
 | `usage.get` | `window` (`24h`, `7d` or `30d`) | Each project's CPU seconds, requests and bytes out over the window, with the rest of the box's, for share-of-box charts; see [Usage history](#usage-history) |
+| `schedule.get` | none | The box's scheduled jobs: which run now, how each last ended, when each runs next; see [Scheduled jobs](#scheduled-jobs) |
 | `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
@@ -941,7 +942,7 @@ the audit log over 24 hours. The result:
 | `bans` | `active` (bans in force), `new_24h` (bans issued), `alerts_24h` (attacks detected), `capped` (true when the day had 2000 alerts or more: the two 24 h counts are of the newest 2000) |
 | `scenarios_24h` | Up to 8 `{scenario, label, alerts}`, most alerts first; `label` is plain words, e.g. `crowdsecurity/ssh-bf` is "SSH password guessing". A scenario that is not `author/name` (a manual ban's free text) is `manual` ("Manual ban") or `other` ("Other") |
 | `passkey_failures` | `count_24h`, and `since`: the count is whole from then (later than 24 hours ago when the audit log was rotated or is longer than the watcher reads on start) |
-| `firewall` | Packets the firewall dropped, counts only (see below) |
+| `firewall` | Packets the firewall dropped, counts only, and what they are (see below) |
 | `unavailable` | `{source, reason}` for `bans`, `alerts` or `passkeys`; that source's fields are `null` |
 
 Reasons: `CrowdSec not installed`, `source unreadable`, `source output too large`,
@@ -978,6 +979,44 @@ trusted` (not root's alone), `firewall record dated in the future` and
 `first reading pending`. If the watcher itself fails, both reads answer `failed`
 for 30 seconds and then start a fresh run. The preview adapters relay
 `/api/traffic` (`project`?) and `/api/shield`.
+
+**What the drops are.** `firewall.detail` comes from a second record root's
+tick refreshes every 15 minutes, counts only, never an address:
+
+| Field | Meaning |
+|---|---|
+| `as_of` | When root last wrote the record; `null` when there is none |
+| `ports` | `{logged, top}`: UFW's `[UFW BLOCK]` and `[UFW LIMIT BLOCK]` kernel log lines of the last 24 hours this boot (`journalctl -k`, at most 20 seconds and 16 MiB), and the 5 most blocked `{proto, port, count}` (`port` is `null` for ICMP and other protocols without one). UFW rate-limits its log, so these are a sample of the drops, not every one |
+| `bans` | `{total, top}`: CrowdSec's active bans, and the 8 largest groups `{scenario, label, origin, count}`, counted read-only in CrowdSec's database. `origin`: `crowdsec` (detected on this box), `community` (the community blocklist), `lists` (subscribed blocklists), `manual` (cscli or the console) or `other`; `scenario` and `label` as in `scenarios_24h` |
+| `unavailable` | `{source, reason}` for `ports` or `bans`; that field is `null` |
+
+Reasons: `source unreadable`, `source output too large`, `unexpected source
+format` (a UFW line without `PROTO`, a ban whose end time cannot be read),
+`CrowdSec not installed`, `firewall detail not recorded yet`, `firewall detail
+record stale` (not written in 45 minutes), `firewall detail record not
+trusted`, `firewall detail record dated in the future` and `first reading
+pending`.
+
+### Scheduled jobs
+
+`schedule.get` is a default read at the observe level. systemd's timers start
+boxmunge's periodic work and a few of the OS's own; root's five-minute health
+tick asks systemd about each (one `systemctl show` with explicit properties, at
+most 10 seconds) and keeps the answer in a record the API worker reads. The
+answer is as of that tick: a job that started or ended since shows as it was
+then. The health tick itself is not listed; `as_of` is its last run.
+
+| Field | Meaning |
+|---|---|
+| `as_of` | When root last wrote the record; `null` when there is none |
+| `jobs` | Running jobs first, then by next run. Each: `unit` (the systemd service), `label` (plain words), `kind` (`boxmunge` or `os`: AIDE's `dailyaidecheck`, `apt-daily`, `apt-daily-upgrade`, listed only when installed), `state`, `started_at` (while running), `last`, `last_trigger_at` (when its timer last fired; kept across reboots, unlike `last`), `next_at` (`null` while its timer is stopped) |
+| `state` | `running`; `scheduled` (its timer waits); `off` (its timer is stopped: it runs only when started by hand); `missing` (a boxmunge timer systemd does not know) |
+| `last` | The last run since boot, `null` if none or while running: `started_at`, `ended_at`, `ok`, `result` (systemd's, with `_` for `-`: `success`, `exit_code`, `signal`, `core_dump`, `timeout`, `watchdog`, `start_limit_hit`, `resources`, `oom_kill`, `exec_condition`, `protocol` or `other`) and `exit_status` (the exit code, or the signal's number) |
+| `unavailable` | `null`, or why `jobs` is empty or old: `source unreadable`, `source output too large`, `unexpected source format` (a time systemd printed in another form, a unit missing from its answer), `schedule not recorded yet`, `schedule record stale` (not written in 15 minutes; the last `jobs` are kept), `schedule record not trusted`, `schedule record dated in the future` |
+
+The nightly maintenance job runs the CVE scan and then the container update,
+each allowed to fail without failing the job: their own alerts report them.
+The preview adapters relay `/api/schedule`.
 
 ### Usage history
 

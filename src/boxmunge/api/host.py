@@ -72,6 +72,14 @@ class LiveHost:
         from boxmunge.traffic_shield.watcher import live_watcher
         return live_watcher(self._paths).shield(detail=detail)
 
+    def schedule(self) -> dict[str, Any]:
+        """Root's scheduled jobs record (scheduled_jobs.record); a record that
+        cannot be used is logged once a day."""
+        from datetime import datetime, timezone
+
+        from boxmunge.scheduled_jobs.record import view
+        return view(self._paths, datetime.now(timezone.utc), _schedule_warnings(self._paths).warn)
+
     def usage(self, window: str) -> dict[str, Any]:
         from boxmunge.host_metrics.usage_feed import live_usage
         return live_usage(self._paths).report(window)
@@ -85,3 +93,12 @@ class LiveHost:
     def flush_usage(self) -> None:
         from boxmunge.host_metrics.usage_feed import live_usage
         live_usage(self._paths).flush()
+
+
+def _schedule_warnings(paths: BoxPaths) -> Any:
+    """The process's DailyWarnings for the schedule record, made on first use."""
+    from boxmunge.host_metrics import DailyWarnings
+    from boxmunge.host_metrics.sampler import shared
+    from boxmunge.log import log_warning
+    return shared(("schedule-warnings", str(paths.root)),
+                  lambda: DailyWarnings(lambda message: log_warning("schedule", message, paths)))

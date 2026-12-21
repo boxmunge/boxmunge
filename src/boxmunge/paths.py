@@ -143,6 +143,11 @@ class BoxPaths:
         # Root's record of firewall drop counters, root:root 0600, for the
         # API worker's shield (firewall_drops.record); deploy cannot read it.
         self.firewall_drops = self.state / "firewall-drops.json"
+        # Root's records for the API worker, root:root 0600 (root_records):
+        # what the firewall drops (firewall_drops.detail) and the scheduled
+        # jobs' states (scheduled_jobs.record).
+        self.firewall_detail = self.state / "firewall-detail.json"
+        self.scheduled_jobs = self.state / "scheduled-jobs.json"
         # The API worker's per-project CPU and traffic history, root:root
         # 0600 (host_metrics.usage_store).
         self.usage_history = self.state / "usage-history.json"

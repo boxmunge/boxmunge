@@ -218,6 +218,7 @@ ROUTES = {
     "/api/traffic": ("traffic.get", ()),
     "/api/shield": ("shield.get", ()),
     "/api/usage": ("usage.get", ("window",)),
+    "/api/schedule": ("schedule.get", ()),
 }
 # Optional query fields per read, beyond its required ones.
 OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}, "traffic.get": {"project"},
