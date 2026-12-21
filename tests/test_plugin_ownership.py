@@ -348,3 +348,45 @@ def test_removal_without_compose_file_refuses_while_its_containers_run(backend, 
                                       SimpleNamespace(name="dashboard-old-1", running=False)])
     with pytest.raises(ValueError, match=r"containers are running: dashboard-ui-1\. As root, stop them"):
         backend.remove("dashboard", _volume_entry(), {}, purge=True)
+
+
+def _runtime_with_leftovers(paths, outside):
+    run = ownership.runtime(paths, "dashboard")
+    (run / "retired-project-r0").mkdir(parents=True)
+    (run / "retired-project-r0" / "manifest.yml").write_text("x")
+    (run / "compose.yml").write_text("services: {}")
+    (run / "retired-project-r0" / "escape").symlink_to(outside)
+    return run
+
+
+def test_purge_deletes_runtime_folder_and_never_follows_a_planted_link(backend, paths, monkeypatch, tmp_path):
+    _fake_volumes(monkeypatch, {})
+    monkeypatch.setattr(plugin_backend, "docker", lambda *a: None)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    run = _runtime_with_leftovers(paths, outside)
+    backend.remove("dashboard", _volume_entry(), {}, purge=True)
+    assert not run.exists()
+    assert (outside / "keep.txt").read_text() == "keep"
+
+
+def test_plain_remove_keeps_the_runtime_folder(backend, paths, monkeypatch, tmp_path):
+    _fake_volumes(monkeypatch, {})
+    monkeypatch.setattr(plugin_backend, "docker", lambda *a: None)
+    run = _runtime_with_leftovers(paths, tmp_path)
+    backend.remove("dashboard", _volume_entry(), {})
+    assert (run / "retired-project-r0").is_dir() and (run / "compose.yml").exists()
+
+
+def test_purge_refuses_a_runtime_dir_that_is_a_link(backend, paths, tmp_path):
+    from boxmunge import plugin_removal
+    outside = tmp_path / "real"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    run = ownership.runtime(paths, "dashboard")
+    run.parent.mkdir(parents=True, exist_ok=True)
+    run.symlink_to(outside)
+    with pytest.raises(ValueError, match="not a root-owned directory"):
+        plugin_removal.purge_runtime(paths, "dashboard")
+    assert (outside / "keep.txt").exists()

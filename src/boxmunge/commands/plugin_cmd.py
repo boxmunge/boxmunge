@@ -130,9 +130,11 @@ def run(args, paths):
             print("Plugin removed. Its access entries, route, socket and running container are gone. Project files and backups remain for inspection.")
             from boxmunge.plugin_ownership import runtime
             kept = runtime(paths, parsed.positional[0])
-            if kept.is_dir():
+            if parsed.has("--purge"):
+                print(f"The runtime folder {kept} and the retired project files in it were deleted; the name is free.")
+            elif kept.is_dir():
                 print(f"Kept for inspection in {kept}: {', '.join(sorted(p.name for p in kept.iterdir()))} "
-                      f"(the retired project files are retired-project-*; --purge does not delete them).")
+                      f"(the retired project files are retired-project-*; remove with --purge to delete them and free the name).")
             from boxmunge.plugin_storage import name as volume_name
             volume = volume_name(parsed.positional[0])
             if purged:
