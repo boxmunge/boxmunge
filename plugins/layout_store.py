@@ -4,6 +4,7 @@ import copy
 from functools import cache
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -21,6 +22,7 @@ else:
     from dashboard_layouts import IDENTIFIER, load_layouts, validate_layout
     from routes import parse
 
+LOG = logging.getLogger(__name__)
 MAX_FILE = 256 * 1024
 MAX_FILES = 64
 MAX_BODY = MAX_FILE + 8192
@@ -41,24 +43,38 @@ def kind_of(record):
     return 'view' if record['override'] else 'template'
 
 
+UNCHECKED = 'This panel could not be checked for status screens.'
+
+
 def screen_verdicts(document):
-    """Per panel id: whether a status screen shows it, from the enforcing code (wall_views)."""
+    """Per panel id: whether a status screen shows it, from the enforcing code (wall_views).
+    One bad panel is reported as not shown and logged; it never fails the list."""
     verdicts = {}
     for panel in document['panels']:
-        reason = wall_views.screen_verdict(panel)
+        try:
+            reason = wall_views.screen_verdict(panel)
+        except Exception:
+            LOG.exception('Screen verdict failed for panel %r', panel.get('id'))
+            reason = UNCHECKED
         verdicts[panel['id']] = {'shown': True} if reason is None else {'shown': False, 'reason': reason}
     return verdicts
 
 
+def _walk(value):
+    """(container, key) of every value equal to @scope, at any depth."""
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, child in list(items):
+        if child == SCOPE:
+            yield value, key
+        else:
+            yield from _walk(child)
+
+
 def _scoped_refs(layout):
-    """(panel, key, owner) for each source or action field naming the @scope project."""
+    """(container, key) for each source, action or params value naming the @scope project."""
     for panel in layout['panels']:
-        for field in ('source', 'action'):
-            owner = panel.get(field)
-            if isinstance(owner, dict):
-                for key, value in owner.items():
-                    if value == SCOPE:
-                        yield owner, key
+        for field in ('source', 'action', 'params'):
+            yield from _walk(panel.get(field))
 
 
 def require_view(layout):
@@ -204,7 +220,11 @@ class LayoutStore:
                 item.update(status='override' if item['override'] else 'repo', differs=False, revision=None,
                             kind=kind_of(item))
                 if item['document'] is not None:
-                    item['screen'] = screen_verdicts(item['document'])
+                    try:
+                        item['screen'] = screen_verdicts(item['document'])
+                    except Exception:
+                        LOG.exception('Screen verdicts failed for layout %r', identifier)
+                        item['screen'] = {}
                 try:
                     _identifier(identifier)
                     shipped = _raw(self.repo, identifier)

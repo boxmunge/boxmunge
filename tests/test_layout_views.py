@@ -126,3 +126,55 @@ def test_the_list_route_carries_kind_and_screen(shelf):
     items = {item['id']: item for item in json.loads(raw)['data']['layouts']}
     assert items['ops']['kind'] == 'template' and items['shop']['screen'] == {'orders': {'shown': True}}
     assert revision(shelf.download('shop')) == items['shop']['revision']
+
+
+@pytest.mark.parametrize('params', [5, 'x'])
+def test_non_object_params_cannot_be_saved_nor_break_the_list(shelf, params):
+    from plugins.layout_store import StoreError
+    layout = document('mine')
+    layout['panels'][0]['params'] = params
+    with pytest.raises(StoreError):
+        shelf.save('mine', layout, None)
+    # A damaged file written outside the editor is rejected by the loader, and the list still answers.
+    shelf.overrides.mkdir(exist_ok=True)
+    (shelf.overrides / 'mine.json').write_text(json.dumps(layout))
+    assert record(shelf, 'mine')['document'] is None and record(shelf, 'shop')['screen']
+
+
+def test_a_failing_verdict_marks_only_that_panel_and_is_logged(shelf, monkeypatch, caplog):
+    from plugins import wall_views
+    real = wall_views.screen_verdict
+    def flaky(panel):
+        if panel['id'] == 'orders':
+            raise RuntimeError('/secret/path boom')
+        return real(panel)
+    monkeypatch.setattr(wall_views, 'screen_verdict', flaky)
+    verdict = record(shelf, 'shop')['screen']['orders']
+    assert verdict == {'shown': False, 'reason': 'This panel could not be checked for status screens.'}
+    assert 'secret' not in json.dumps(verdict) and 'boom' in caplog.text
+    assert record(shelf, 'ops')['screen']['orders'] == verdict
+
+
+def test_scope_in_params_is_refused_on_a_view_and_bound_on_duplicate(shelf):
+    from plugins.layout_store import StoreError
+    layout = document('mine')
+    layout['panels'][0]['params'] = {'project': '@scope', 'deep': ['@scope']}
+    with pytest.raises(StoreError) as error:
+        shelf.save('mine', layout, None)
+    assert error.value.status == 422
+    template = scoped('ops2')
+    template['panels'][0]['params'] = {'project': '@scope', 'deep': {'p': ['@scope']}}
+    (shelf.repo / 'ops2.json').write_text(json.dumps(template))
+    shelf.duplicate('ops2', 'bound', 'Bound', 'shop')
+    assert json.loads(shelf.download('bound'))['panels'][0]['params'] == {'project': 'shop', 'deep': {'p': ['shop']}}
+
+
+def test_merge_cannot_strip_scope_from_a_stored_template(shelf):
+    from plugins.layout_store import StoreError, merge_owned
+    stored = scoped()
+    edited = {k: v for k, v in stored.items() if k != 'scope'}
+    assert merge_owned(stored, edited)['scope'] == 'project'
+    shelf.overrides.mkdir(exist_ok=True)
+    (shelf.overrides / 'ops.json').write_text(json.dumps(stored))
+    with pytest.raises(StoreError):
+        shelf.save('ops', edited, record(shelf, 'ops')['revision'], merge=True)

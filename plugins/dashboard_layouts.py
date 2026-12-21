@@ -108,6 +108,8 @@ def validate_layout(layout, *, allow_overlap=False):
                 _text(action, NAME)
             if not isinstance(panel.get("params", {}), dict):
                 raise ValueError("Action params must be an object.")
+        if not isinstance(panel.get("params", {}), dict):
+            raise ValueError("Panel params must be an object.")
         if "show" in panel:
             _text(panel["show"], re.compile(r"[a-zA-Z0-9_.-]{1,128}"))
         if "format" in panel and panel["format"] not in ("number", "bytes", "duration", "percent", "time", "text"):

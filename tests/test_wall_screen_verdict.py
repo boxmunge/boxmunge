@@ -159,7 +159,7 @@ def _usage():
     return {'window': '7d', 'since': 's', 'covered_s': 9, 'path': SECRET,
             'cpu': {'projects': [{'project': f'p{i}', 'env': 'production', 'cpu_seconds': 1.0, 'host': SECRET} for i in range(55)],
                     'other_seconds': 2.0, 'total_busy_seconds': 70.0, 'cpus': 2, 'covered_s': 9},
-            'traffic': {'projects': [{'project': f'p{i}', 'env': 'staging', 'requests': 2, 'bytes_out': 3} for i in range(55)],
+            'traffic': {'projects': [{'project': f'p{i}', 'env': 'production', 'requests': 2, 'bytes_out': 3} for i in range(55)],
                         'platform_requests': 1, 'platform_bytes_out': 2, 'other_requests': 4, 'other_bytes_out': 5, 'covered_s': 9}}
 
 
@@ -191,3 +191,41 @@ def test_projected_values_are_scalars_in_closed_objects(name, make):
 def test_shield_get_is_refused():
     with pytest.raises(ValueError, match='status screen'):
         wall_views.project('shield.get', {'bans': {}})
+
+
+def test_usage_staging_rows_fold_into_other():
+    data = _usage()
+    data['cpu']['projects'] = [{'project': 'a', 'env': 'production', 'cpu_seconds': 1.0},
+                               {'project': 'a', 'env': 'staging', 'cpu_seconds': 4.0}]
+    data['traffic']['projects'] = [{'project': 'a', 'env': 'staging', 'requests': 7, 'bytes_out': 9}]
+    result = wall_views.project('usage.get', data)
+    assert [r['env'] for r in result['cpu']['projects']] == ['production'] and result['cpu']['other_seconds'] == 6.0
+    assert result['traffic']['projects'] == [] and (result['traffic']['other_requests'], result['traffic']['other_bytes_out']) == (11, 14)
+
+
+def test_samples_and_series_are_spread_across_the_window_keeping_the_newest():
+    data = {'interval_s': 2, 'cpus': 1, 'samples': [_sample(i) for i in range(450)]}
+    seqs = [s['seq'] for s in wall_views.project('metrics.get', data)['samples']]
+    assert len(seqs) == 50 and seqs[0] == 0 and seqs[-1] == 449 and seqs == sorted(set(seqs))
+    assert seqs[1] > 5 and seqs[25] > 200
+    traffic = _traffic()
+    point = traffic['windows'][1]['series'][0]
+    traffic['windows'][1]['series'] = [{**point, 'at': str(i)} for i in range(200)]
+    ats = [int(p['at']) for p in wall_views.project('traffic.get', traffic)['windows'][1]['series']]
+    assert len(ats) == 50 and ats[0] == 0 and ats[-1] == 199 and ats == sorted(set(ats))
+    few = [_sample(i) for i in range(7)]
+    assert len(wall_views.project('metrics.get', {'interval_s': 2, 'cpus': 1, 'samples': few})['samples']) == 7
+
+
+@pytest.mark.parametrize('params', [5, 'x', [1], None])
+def test_non_object_params_are_refused_with_fixed_text(params):
+    value = panel({'box': 'health.get'}, params=params)
+    assert wall_views.screen_verdict(value) == 'Panel parameters must be an object.'
+    with pytest.raises(ValueError, match='must be an object'):
+        wall_views.panel({'panels': [value]}, 'p', None)
+
+
+def test_app_data_name_and_argument_size_are_checked_in_the_shared_read():
+    assert 'app data name' in wall_views.screen_verdict(panel({'app': 'shop', 'data': 'Bad-Name'}))
+    assert 'too large' in wall_views.screen_verdict(panel({'app': 'shop', 'data': 'summary'}, params={'k': 'x' * 17000}))
+    assert wall_views.screen_verdict(panel({'app': 'shop', 'data': 'summary'}, params={'k': 'x' * 100})) is None
