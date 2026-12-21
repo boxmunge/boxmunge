@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from boxmunge.cmd_hint import cmd_hint
 from boxmunge.cve.quarantine import is_quarantined, read_quarantine_state
 from boxmunge.pause import awaiting_deploy, is_paused, read_paused_state
 from boxmunge.paths import BoxPaths
@@ -100,7 +101,7 @@ def lifecycle_block(project_name: str, paths: BoxPaths) -> Block | None:
                     f"{project_name} --no-start`): it stays down behind its maintenance "
                     f"page until a deploy ({deploy_ways(paths, project_name)}), "
                     f"`promote {project_name}` or "
-                    f"`rollback {project_name}` starts it, or `boxmunge resume {project_name}` "
+                    f"`rollback {project_name}` starts it, or `{cmd_hint(f'resume {project_name}')}` "
                     f"does."
                 ),
                 skip_message=(f"Skipped paused project '{project_name}' (awaiting a "
@@ -111,7 +112,7 @@ def lifecycle_block(project_name: str, paths: BoxPaths) -> Block | None:
             detail=state,
             refuse_message=(
                 f"Project '{project_name}' is paused. "
-                f"Run `boxmunge resume {project_name}` to bring back "
+                f"Run `{cmd_hint(f'resume {project_name}')}` to bring back "
                 f"online."
             ),
             skip_message=f"Skipped paused project '{project_name}'",
@@ -178,10 +179,10 @@ def paused_refusal(project_name: str, block: Block) -> str:
     if block.reason is not BlockReason.QUARANTINED:
         return block.refuse_message
     return (f"Project '{project_name}' is paused and CVE-quarantined. To deploy a fixed "
-            f"release: `boxmunge resume {project_name} --no-start` (it starts nothing), "
+            f"release: `{cmd_hint(f'resume {project_name} --no-start')}` (it starts nothing), "
             f"then `boxmunge prod-deploy {project_name}` of an uploaded fix (or "
             f"`{redeploy_either(project_name)}` to rebuild the installed release on fixed "
             f"base images): its images are scanned first, and "
             f"once it starts it ends the pause and lifts the quarantine. Or, once the "
             f"images it runs are clean: `boxmunge security resume {project_name}` (it stays "
-            f"paused), then `boxmunge resume {project_name}`.")
+            f"paused), then `{cmd_hint(f'resume {project_name}')}`.")
