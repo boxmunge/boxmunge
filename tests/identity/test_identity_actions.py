@@ -244,6 +244,18 @@ def test_status_and_realms_are_projected(box, helper) -> None:
     assert run(box, "status", {"project": "shop"})["client"]["client_id"] == "cl_x"
 
 
+def test_a_realm_that_is_not_ready_has_null_counts(box, helper) -> None:
+    helper.answers["realms"] = {"realms": [{
+        "realm": "shop", "auth_host": "auth.example.com", "state": "awaiting_finalise",
+        "revision": None, "clients": None, "users_active": None, "members": ["shop"]}]}
+    row = run(box, "realms", {})["realms"][0]
+    assert row["clients"] is None and row["revision"] is None
+    helper.answers["realms"]["realms"][0]["state"] = "ready"
+    helper.answers["realms"]["realms"][0]["clients"] = "1"
+    with pytest.raises(ActionError):
+        run(box, "realms", {})
+
+
 def test_a_helper_answer_missing_a_field_fails_loudly(box, helper) -> None:
     helper.answers["realms"] = {"realms": [{"realm": "shop"}]}
     with pytest.raises(ActionError) as e:

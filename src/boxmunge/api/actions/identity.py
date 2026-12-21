@@ -55,6 +55,8 @@ USER: dict[str, Any] = {"type": "string", "pattern": USER_PATTERN,
 TTL: dict[str, Any] = {"type": "integer", "minimum": TTL_MIN, "maximum": TTL_MAX,
                        "description": "Link lifetime in seconds (600 to 1,209,600)."}
 COUNT = INTEGER
+# The contract gives these null until the realm is ready.
+NULLABLE_COUNT = nullable(INTEGER)
 TIME = STRING
 
 # IdentityHelperError.kind -> the action refusal code.
@@ -127,14 +129,14 @@ CLIENT = obj({"label": STRING, "client_id": STRING, "has_secret": BOOLEAN,
               "previous_secret_valid_until": NULLABLE_STRING})
 STATUS = obj({
     "project": STRING, "realm": STRING, "auth_host": STRING, "issuer": STRING,
-    "state": STRING, "membership": STRING, "revision": COUNT,
+    "state": STRING, "membership": STRING, "revision": NULLABLE_COUNT,
     "roles": arr(STRING),
     "client": nullable(CLIENT), "staging_client": nullable(CLIENT),
     "brand": NULLABLE_STRING, "low_contrast": arr(STRING),
     "open_intent": BOOLEAN,
 })
-REALM_ROW = obj({"realm": STRING, "auth_host": STRING, "state": STRING, "revision": COUNT,
-                 "clients": COUNT, "users_active": COUNT, "members": arr(STRING)})
+REALM_ROW = obj({"realm": STRING, "auth_host": STRING, "state": STRING, "revision": NULLABLE_COUNT,
+                 "clients": NULLABLE_COUNT, "users_active": NULLABLE_COUNT, "members": arr(STRING)})
 REALMS = obj({"realms": arr(REALM_ROW)})
 MEMBER = obj({"user_id": STRING, "display_name": STRING, "state": STRING, "roles": arr(STRING),
               "realm_admin": BOOLEAN, "passkeys": COUNT, "last_sign_in_at": NULLABLE_STRING,
