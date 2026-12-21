@@ -26,6 +26,7 @@ StateError naming it.
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime
@@ -89,12 +90,21 @@ def seed(paths: BoxPaths, floor_file: Path, now: datetime) -> None:
         return replace(ledger, services={**ledger.services, SERVICE: entry})
 
     update_ledger(paths, TARGET, change)
-    render(paths)
+    # Caddy is not running yet, so the gate probe cannot run first: it runs
+    # once Caddy has started, before the next identity deploy commits.
+    render(paths, probe_first=False)
 
 
-def render(paths: BoxPaths) -> Path:
+def render(paths: BoxPaths, *, probe_first: bool = True) -> Path:
     """Write caddy/compose.override.yml from the ledger's approved Caddy
-    digest and return its path. Raises StateError when none is approved."""
+    digest and return its path. Raises StateError when none is approved.
+
+    On a box with identity in use, a digest other than the one the override
+    names now is first run through the identity gate probe in a throwaway
+    container (`probe_first`): a failure raises StateError naming the failed
+    checks, the override is left as it was, and Caddy keeps running its
+    current digest. The gate's X-Forwarded-For, `{file.*}` token and cookie
+    regex behaviour all depend on the Caddy version."""
     ledger = read_ledger(paths, TARGET)
     entry = ledger.services.get(SERVICE)
     if entry is not None:
@@ -106,6 +116,8 @@ def render(paths: BoxPaths) -> Path:
                          f"Caddy, so {path} cannot be written")
     if not paths.caddy.is_dir() or paths.caddy.is_symlink():
         raise StateError(f"{paths.caddy} is not a directory; Caddy is not installed there")
+    if probe_first:
+        _probe_before_switch(paths, path, approved)
     body = yaml.safe_dump({"services": {SERVICE: {"image": approved}}}, sort_keys=False)
     try:
         atomic_write_bytes(path, (_HEADER + body).encode(), _MODE, _owner(), refuse_link=True)
@@ -114,6 +126,34 @@ def render(paths: BoxPaths) -> Path:
     except OSError as e:
         raise StateError(f"cannot write {path}: {e}") from e
     return path
+
+
+def identity_in_use(paths: BoxPaths) -> bool:
+    return os.path.lexists(paths.config / "identity" / "realms.json")
+
+
+def _probe_before_switch(paths: BoxPaths, path: Path, approved: str) -> None:
+    """Raise StateError if the gate probe fails on `approved` (the identity
+    gate probe hook; nothing runs on a box without identity)."""
+    if not identity_in_use(paths) or _rendered_image(path) == approved:
+        return
+    from boxmunge.identity.gate_probe import probe_caddy_image
+    failures = probe_caddy_image(paths, approved)
+    if failures:
+        raise StateError(f"Caddy {approved} failed the identity gate probe, so Caddy keeps its "
+                         f"current digest: {'; '.join(failures)}. The gate would not "
+                         f"protect gated routes on this Caddy; leave Caddy on its current "
+                         f"digest and report the Caddy version")
+
+
+def _rendered_image(path: Path) -> str | None:
+    """The image the current override names, or None when there is none."""
+    if not os.path.lexists(path):
+        return None
+    try:   # root's own file (render writes it 0640 in root:deploy caddy/)
+        return yaml.safe_load(path.read_text(encoding="utf-8"))["services"][SERVICE]["image"]
+    except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError) as e:
+        raise StateError(f"cannot read the current Caddy override {path}: {e}") from e
 
 
 def _own_repository(paths: BoxPaths, entry: Entry) -> None:

@@ -56,6 +56,8 @@ ELSEWHERE: dict[Site, str] = {
     ("identity/release_source.py", "read_image"): "identity/test_identity_ensure_wrapper.py (brand images read from the release tree with the no-follow cap)",
     ("identity/gate_probe.py", "last_result"): "identity/test_gate_probe.py (root-written probe record; malformed refused)",
     ("identity/gate_probe.py", "running_image"): "identity/test_gate_probe.py (approved Caddy digest from the override, bounded no-follow read)",
+    ("identity/auth_host_list.py", "read"): "identity/test_caddy_gate_platform.py (deploy-readable auth-host list: no-follow, 1 MiB cap, link, unreadable and malformed refused)",
+    ("identity/auth_host_list.py", "write"): "identity/test_caddy_gate_platform.py (the same list, read before an unchanged rewrite is skipped)",
     ("identity/gate_probe_sandbox.py", "_cdn_lines"): "identity/test_gate_probe.py (trusted-CDN lines copied into the throwaway probe only)",
     ("commands/app_keys_ensure.py", "ensure"): "test_app_keys_ensure.py (bounded registry; links, FIFO, oversize and missing registry refused before key access)",
     ("plugin_spool_retention.py", "trim"): "test_plugin_redeploy_fixes2.py (bounded no-follow reads in root-held result directory; symlink targets remain untouched)",
@@ -187,8 +189,9 @@ RAW_READS: dict[str, int] = {
     "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install
     "theme_package.py": 1,  # shipped theme_spdx.json: deploy cannot write the install
     "theme_values.py": 2,  # shipped theme_tokens.json and theme_limits.json: same root-held install
-    # The release bundle's floor and root:deploy caddy/compose.yml in root:deploy 0750 caddy/
-    "supply_chain/caddy_digest.py": 1,
+    # The release bundle's floor, root:deploy caddy/compose.yml and root's own
+    # compose.override.yml (the identity gate probe's "is this a switch"), in root:deploy 0750 caddy/
+    "supply_chain/caddy_digest.py": 2,
     # The pyproject.toml of the bundle or checkout being built or installed (its CLI)
     "release_version.py": 1,
     "readiness.py": 1, "upgrade_floor.py": 1,

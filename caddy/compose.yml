@@ -17,8 +17,15 @@ services:
       - ./maintenance:/etc/caddy/maintenance:ro
       - caddy_data:/data
       - caddy_config:/config
+      # identity (0.14): the identity service's proxy token, read by Caddy at
+      # request time ({file./etc/caddy/idp/proxy-token}) and never written
+      # into a site file. A directory, so a box without identity mounts an
+      # empty one instead of failing or growing a file-shaped directory.
+      - ./idp:/etc/caddy/idp:ro
     networks:
       - boxmunge-proxy
+      # identity (0.14): Caddy and the identity service's front only.
+      - boxmunge-idp-ingress
     # Site access logs go to stdout as JSON; the host's CrowdSec reads them
     # through the Docker API (bootstrap/crowdsec-acquis.sh), so no host file
     # this container could replace is ever opened by root. Pinned to a
@@ -46,3 +53,8 @@ volumes:
 networks:
   boxmunge-proxy:
     external: true
+  # identity (0.14): internal (no egress), created by Compose if missing, so
+  # Caddy starts on a box with no identity; the identity service joins it.
+  boxmunge-idp-ingress:
+    name: boxmunge-idp-ingress
+    internal: true

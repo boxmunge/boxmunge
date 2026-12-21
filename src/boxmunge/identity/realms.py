@@ -25,6 +25,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from boxmunge.fs_walk import open_dir_path
+from boxmunge.identity import auth_host_list
 from boxmunge.state import StateError
 
 SCHEMA_VERSION = 1
@@ -143,7 +144,9 @@ def shape_problem(data) -> str | None:
 
 
 def save(paths, data: dict) -> None:
-    """Write atomically: temp file, fsync, rename, directory fsync."""
+    """Write atomically: temp file, fsync, rename, directory fsync. Then the
+    deploy-readable auth-host list (auth_host_list) is rewritten if the auth
+    hosts changed; every caller holds file_lock."""
     problem = shape_problem(data)
     if problem:
         raise ValueError(f"refusing to write realms.json: {problem}")
@@ -169,6 +172,7 @@ def save(paths, data: dict) -> None:
         os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
+    auth_host_list.write(paths, data)
 
 
 @contextmanager
@@ -238,7 +242,4 @@ def auth_hosts(paths) -> dict[str, str]:
         raise StateError(str(exc)) from exc
     if data is None:
         raise StateError(f"{realms_path(paths)} does not exist.")
-    out: dict[str, str] = {}
-    for name, entry in sorted(data["realms"].items()):
-        out.setdefault(entry["auth_host"], name)
-    return out
+    return auth_host_list.from_realms(data)
