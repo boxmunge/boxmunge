@@ -75,7 +75,8 @@ UI_ROLE_OPERATIONS = MappingProxyType({
 # operations remain unavailable until deliberately classified here.
 BOX_WIDE_ACTIONS = frozenset({
     "appearance.get", "appearance.set", "domain.lookup", "domains.list",
-    "health.get", "inbox.list", "job.events", "job.get", "jobs.list",
+    "health.get", "identity.disable", "identity.enable", "identity.invite", "identity.members",
+    "identity.realms", "identity.reinvite", "inbox.list", "job.events", "job.get", "jobs.list",
     "metrics.get", "oplog.query", "platform.info", "projects.list", "security.summary",
     "sessions.end", "settings.clear_alerts", "settings.clear_offsite", "settings.get",
     "settings.set_alerts", "settings.set_offsite", "settings.test_alerts", "shield.get",
