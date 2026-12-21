@@ -738,8 +738,8 @@ release is one of three kinds:
 A non-breaking release may add features or fix things: what matters is that it needs nothing
 from the owner. A fix for a vulnerability is always `security`. The wire values never change:
 the upgrade shims of older boxes refuse a class name they do not know. `"class": "feature"` is
-historical (releases up to 0.13.0, never applied automatically) and still parses, but
-`release-lint.py` refuses it for a new release, and for any `releases.json` entry after 0.13.0.
+historical (releases up to 0.13.4, never applied automatically) and still parses, but
+`release-lint.py` refuses it for a new release, and for any `releases.json` entry after 0.13.4.
 
 Set `"breaking": true` on any release that changes an operator workflow, or could make an existing
 project, manifest, compose file, command line or upload method fail. A breaking release bumps the
