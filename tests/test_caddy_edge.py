@@ -52,8 +52,9 @@ class Box:
         for name, body in (("docker", FAKE_DOCKER),
                            ("ufw", '#!/bin/sh\necho "ufw $*" >> "$EDGE_CALLS"\n'),
                            ("ip", '#!/bin/sh\necho "ip $*" >> "$EDGE_CALLS"\n'
-                                  'printf "%s" "${EDGE_ROUTE:-[]}"\n'),
-                           ("sysctl", '#!/bin/sh\necho "sysctl $*" >> "$EDGE_CALLS"\n'),
+                                  'printf "%s" "${EDGE_ROUTE:-[]}"\nexit "${EDGE_IP_RC:-0}"\n'),
+                           ("sysctl", '#!/bin/sh\necho "sysctl $*" >> "$EDGE_CALLS"\n'
+                                      'exit "${EDGE_SYSCTL_RC:-0}"\n'),
                            ("ss", '#!/bin/sh\nprintf "%s" "$EDGE_SS"\n')):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
@@ -326,6 +327,20 @@ def test_the_ra_fix_is_idempotent(box: Box) -> None:
     assert proc.returncode == 0 and "router advertisements" not in proc.stdout
 
 
+@pytest.mark.parametrize(("env", "what"), [
+    ({"EDGE_IP_RC": "1"}, "reading the default route"),
+    ({"EDGE_ROUTE": "not json"}, "reading the default route"),
+    ({"EDGE_SYSCTL_RC": "1"}, "setting net.ipv6.conf.eth0.accept_ra = 2"),
+])
+def test_a_failed_ra_step_says_what_failed_and_changes_nothing(box: Box, env, what) -> None:
+    box.extra.update({"EDGE_ROUTE": RA_ROUTE, **env})
+    proc = box.run()
+    assert proc.returncode == 1
+    lines = [line for line in proc.stderr.splitlines() if line.startswith("ERROR: IPv6:")]
+    assert len(lines) == 1 and what in lines[0] and "nothing was changed" in lines[0]
+    assert not box.dropin.exists() and box.creates() == []
+
+
 # --- Docker's address pools --------------------------------------------------
 
 def test_exhausted_address_pools_are_named(box: Box) -> None:
@@ -333,6 +348,9 @@ def test_exhausted_address_pools_are_named(box: Box) -> None:
                    "pools have been fully subnetted")
     assert proc.returncode == 1
     assert "default-address-pools" in proc.stderr and "no free IPv4 subnet" in proc.stderr
+    # Never a bare prune: it would remove paused or stopped projects' networks.
+    assert "docker network rm <name>" in proc.stderr and "docker network ls" in proc.stderr
+    assert "not docker network prune" in proc.stderr
 
 
 def test_another_create_failure_is_shown_as_docker_said(box: Box) -> None:

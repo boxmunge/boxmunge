@@ -342,7 +342,9 @@ upgrade tries again.
   falls back to HTTP/2 by itself.
 - **No free Docker subnet.** The network takes its IPv4 subnet from Docker's default address
   pools. On a box where every range is in use (many project networks), install stops with a
-  message naming `default-address-pools`. Remove unused networks (`sudo docker network prune`),
+  message naming `default-address-pools`. Remove networks you know are unused (`sudo docker network ls`, then
+  `sudo docker network rm <name>`; not `docker network prune`, which also removes the networks of
+  paused or stopped projects),
   or add a range to `default-address-pools` in `/etc/docker/daemon.json`. Restarting Docker
   restarts every container, so do that at a quiet time. Then run install again.
 

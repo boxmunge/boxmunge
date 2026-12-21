@@ -96,20 +96,28 @@ recreate_hint() {
 
 # keep_ra_route: the RA-learned IPv6 default route survives forwarding.
 keep_ra_route() {
-    local route dev proto key value
-    route="$(ip -6 -j route show default | jq -r '.[0] // empty | "\(.dev) \(.protocol // "")"')"
+    local route dev proto key value nothing="nothing was changed; fix it and run install.sh again"
+    if ! route="$(ip -6 -j route show default | jq -r '.[0] // empty | "\(.dev) \(.protocol // "")"')"; then
+        fail "IPv6: reading the default route (ip -6 -j route show default, read with jq) failed (see above); ${nothing}"
+    fi
     [[ -n "${route}" ]] || return 0
     dev="${route%% *}"
     proto="${route#* }"
     [[ "${proto}" == ra ]] || return 0
     [[ -r "${IPV6_CONF}/${dev}/accept_ra" ]] || return 0
-    value="$(cat "${IPV6_CONF}/${dev}/accept_ra")"
+    value="$(cat "${IPV6_CONF}/${dev}/accept_ra")" \
+        || fail "IPv6: reading ${IPV6_CONF}/${dev}/accept_ra failed (see above); ${nothing}"
     [[ "${value}" == 1 ]] || return 0
     local slash=/   # sysctl writes a dot in a name as /
     key="net.ipv6.conf.${dev//./${slash}}.accept_ra"
-    printf '# boxmunge (bootstrap/caddy-edge.sh): keep the IPv6 default route that\n# router advertisements give %s once Docker turns on IPv6 forwarding.\n%s = 2\n' \
-        "${dev}" "${key}" > "${RA_DROPIN}"
-    sysctl -q -w "${key}=2"
+    if ! sysctl -q -w "${key}=2"; then
+        fail "IPv6: setting ${key} = 2 (sysctl) failed (see above); ${nothing}"
+    fi
+    if ! printf '# boxmunge (bootstrap/caddy-edge.sh): keep the IPv6 default route that\n# router advertisements give %s once Docker turns on IPv6 forwarding.\n%s = 2\n' \
+        "${dev}" "${key}" > "${RA_DROPIN}"; then
+        sysctl -q -w "${key}=1" || true
+        fail "IPv6: writing ${RA_DROPIN} failed (see above), so ${key} was put back to 1; ${nothing}"
+    fi
     echo "IPv6: ${dev} gets its default route from router advertisements, which Linux ignores once Docker forwards IPv6; set ${key} = 2 (in ${RA_DROPIN}) so the route is kept."
 }
 
@@ -119,7 +127,7 @@ create() {
     local err
     if ! err="$(docker network create "$@" --label "${EDGE_LABEL}" "${EDGE_NETWORK}" 2>&1 >/dev/null)"; then
         if [[ "${err}" == *"address pool"* || "${err}" == *"non-overlapping"* ]]; then
-            fail "Docker has no free IPv4 subnet left for the '${EDGE_NETWORK}' network: every range in its default address pools is in use (${err}). Remove networks no longer used (sudo docker network prune), or add a range to \"default-address-pools\" in ${DAEMON_JSON} (restarting Docker restarts every container), then run install.sh again"
+            fail "Docker has no free IPv4 subnet left for the '${EDGE_NETWORK}' network: every range in its default address pools is in use (${err}). Remove networks you know are unused (list them with sudo docker network ls, remove each with sudo docker network rm <name>; not docker network prune, which also removes paused or stopped projects' networks), or add a range to \"default-address-pools\" in ${DAEMON_JSON} (restarting Docker restarts every container), then run install.sh again"
         fi
         fail "Docker could not create the '${EDGE_NETWORK}' network: ${err}"
     fi
