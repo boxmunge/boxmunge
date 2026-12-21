@@ -2,7 +2,6 @@
 """A failed worker socket is reset and started again by the platform apply."""
 from types import SimpleNamespace
 
-import pytest
 
 from boxmunge import platform_services as ps
 

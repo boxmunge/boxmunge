@@ -198,3 +198,14 @@ def test_an_unreadable_scan_state_stays_an_unreadable_row_not_a_crash(tmp_path):
     scan.mkdir()      # a directory where the file belongs: reading it is an OSError
     result = check_cve_scan_freshness(paths, now=_NOW)
     assert result.status == "warn" and "aaa: scan state unreadable" in result.detail
+
+
+def test_never_scanned_does_not_follow_a_link(tmp_path):
+    """A link at the scan-state name is not read through and is not "never scanned"."""
+    from boxmunge.cve import scan_state
+    target = tmp_path / "elsewhere.json"
+    target.write_text("{}")
+    link = tmp_path / "scan.json"
+    link.symlink_to(target)
+    assert scan_state.never_scanned(link) is False
+    assert scan_state.never_scanned(tmp_path / "missing.json") is True
