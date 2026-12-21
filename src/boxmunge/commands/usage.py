@@ -585,6 +585,15 @@ Usage: boxmunge _caddy-ingress-restore
 Internal: put the UI's ingress networks (the gate's and each installed plugin's)
 back into caddy/compose.yml after install.sh replaces it from the release.
 Writes the Compose file only. Run by install.sh, as root, before it recreates Caddy.""",
+    "_aide-rebaseline": """\
+Usage: boxmunge _aide-rebaseline
+
+Internal: rebuild AIDE's database under boxmunge's rules, once, when that is
+safe. Checks the old database against the new rules; if every difference is
+in Docker or containerd data or in boxmunge's own files it rebuilds the
+database, otherwise it leaves it and records why (health's aide row shows
+it). Started by install.sh as a background unit, as root, the first time the
+rules take effect.""",
     "_kev-prime": """\
 Usage: boxmunge _kev-prime
 

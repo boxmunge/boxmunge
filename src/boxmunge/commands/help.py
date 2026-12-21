@@ -180,7 +180,7 @@ Internal (run by the upgrade shim, a timer, the job runner or a deploy, not by h
 app-keys, plugin-consent, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _plugin-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
 _caddy-trust-apply, _caddy-metrics-apply, _caddy-sites-check, _caddy-ingress-restore, _crowdsec-apply,
-_kev-prime, _backup-key-ensure
+_kev-prime, _backup-key-ensure, _aide-rebaseline
 
 Options (run 'help <command>' to see exactly which a command accepts):
   -h, --help              Show a command's usage; never runs the command

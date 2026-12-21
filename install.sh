@@ -516,7 +516,7 @@ bash "${SCRIPT_DIR}/bootstrap/thp.sh" \
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/journald-caps.sh" \
     || note_incomplete "journald's size caps were not applied (see above)"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/aide-dropin.sh" \
-    || note_incomplete "boxmunge's AIDE rules were not written (see above)"
+    || note_incomplete "boxmunge's AIDE rules were not written, or their database rebuild did not start (see above)"
 bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh" \
     || note_incomplete "the AIDE daily check's priority drop-in was not applied (see above)"
 bash "${SCRIPT_DIR}/bootstrap/fail2ban.sh" \

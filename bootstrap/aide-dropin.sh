@@ -12,10 +12,20 @@ set -euo pipefail
 
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 DIR="${BOXMUNGE_AIDE_CONF_DIR:-/etc/aide/aide.conf.d}"
+MARKER="${BOXMUNGE_AIDE_MARKER:-${BOXMUNGE_ROOT}/upgrade-root/aide-rules-written}"
+SYSTEMD_RUN="${BOXMUNGE_SYSTEMD_RUN:-systemd-run}"
+SERVER="${BOXMUNGE_SERVER:-${BOXMUNGE_ROOT}/bin/boxmunge-server}"
 
 if [[ ! -d "${DIR}" ]]; then
     echo "  AIDE: no ${DIR} on this host; boxmunge rules not needed"
     exit 0
+fi
+# First time the rules take effect on this box: the old (never read) file was
+# there, or this script has not run here before. A fresh bootstrap says so with
+# BOXMUNGE_AIDE_FRESH=1: its database is about to be built under the rules.
+first=0
+if [[ -e "${DIR}/90_boxmunge.conf" || ( ! -e "${MARKER}" && "${BOXMUNGE_AIDE_FRESH:-0}" != 1 ) ]]; then
+    first=1
 fi
 rm -f "${DIR}/90_boxmunge.conf"
 cat > "${DIR}/90_boxmunge.new" <<EOF
@@ -48,3 +58,20 @@ ${BOXMUNGE_ROOT}/config Full
 EOF
 mv -f "${DIR}/90_boxmunge.new" "${DIR}/90_boxmunge"
 echo "  AIDE: boxmunge rules in ${DIR}/90_boxmunge"
+
+# The database already on the box was built without these rules (Docker's data
+# is in it), so the daily report is noisy until it is rebuilt. A one-off
+# background job (boxmunge-server _aide-rebaseline) rebuilds it when nothing
+# but Docker data and boxmunge's own files differ, and otherwise leaves it and
+# records why for health. Idle priority: the check walks the whole disk.
+if (( first )); then
+    if "${SYSTEMD_RUN}" --unit=boxmunge-aide-rebaseline --property=Nice=19 \
+            --property=IOSchedulingClass=idle --no-block "${SERVER}" _aide-rebaseline; then
+        echo "  AIDE: rebuilding its database under boxmunge's rules in the background"
+    else
+        echo "  AIDE: could not start the database rebuild (will try again next upgrade)" >&2
+        exit 1
+    fi
+fi
+install -d -m 700 "$(dirname "${MARKER}")"
+touch "${MARKER}"

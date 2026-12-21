@@ -230,6 +230,8 @@ class BoxPaths:
         self.docker_patch_state = self.upgrade_root / "docker-patch.json"
         # Projects an upgrade apply could not regenerate (regen_pending).
         self.regen_pending = self.upgrade_root / "regen-pending.json"
+        # What the one-off AIDE rebaseline did (aide_rebaseline).
+        self.aide_rebaseline = self.upgrade_root / "aide-rebaseline.json"
         # Snapshots an upgrade could not adopt yet, retried by root's check-all
         # (backup_adopt).
         self.adopt_pending = self.upgrade_root / "adopt-pending.json"

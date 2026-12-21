@@ -338,14 +338,42 @@ def test_a_file_without_our_header_is_never_removed_when_blocked(tmp_path) -> No
     assert theirs.read_text() == "[Journal]\nSystemMaxUse=1G\n"
 
 
+def _dropin(tmp_path, **env):
+    conf = tmp_path / "conf.d"
+    conf.mkdir(exist_ok=True)
+    run = tmp_path / "systemd-run"
+    run.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/runs\n')
+    run.chmod(0o755)
+    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(conf), BOXMUNGE_ROOT="/opt/bm",
+                  BOXMUNGE_AIDE_MARKER=str(tmp_path / "up" / "marker"), BOXMUNGE_SYSTEMD_RUN=str(run), **env)
+    runs = (tmp_path / "runs").read_text() if (tmp_path / "runs").exists() else ""
+    return result, conf, runs
+
+
 def test_aide_rules_file_name_has_no_dot_and_the_old_one_is_removed(tmp_path) -> None:
     """Debian's aide.conf includes only ^[a-zA-Z0-9_-]+$ names from aide.conf.d."""
-    (tmp_path / "90_boxmunge.conf").write_text("stale")
-    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(tmp_path), BOXMUNGE_ROOT="/opt/bm")
+    (tmp_path / "conf.d").mkdir()
+    (tmp_path / "conf.d" / "90_boxmunge.conf").write_text("stale")
+    result, conf, _ = _dropin(tmp_path)
     assert result.returncode == 0, result.stderr
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["90_boxmunge"]
-    assert "/opt/bm/config Full" in (tmp_path / "90_boxmunge").read_text()
-    assert _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(tmp_path)).returncode == 0
+    assert sorted(p.name for p in conf.iterdir()) == ["90_boxmunge"]
+    assert "/opt/bm/config Full" in (conf / "90_boxmunge").read_text()
+
+
+def test_the_first_time_the_rules_take_effect_a_background_rebaseline_starts_once(tmp_path) -> None:
+    result, conf, runs = _dropin(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert runs.strip() == ("--unit=boxmunge-aide-rebaseline --property=Nice=19 --property=IOSchedulingClass=idle "
+                            "--no-block /opt/bm/bin/boxmunge-server _aide-rebaseline")
+    assert (tmp_path / "up" / "marker").exists()
+    (tmp_path / "runs").unlink()
+    result, conf, runs = _dropin(tmp_path)
+    assert result.returncode == 0 and runs == "", "a later upgrade does not start it again"
+
+
+def test_a_fresh_bootstrap_builds_its_database_under_the_rules_and_starts_no_rebaseline(tmp_path) -> None:
+    result, conf, runs = _dropin(tmp_path, BOXMUNGE_AIDE_FRESH="1")
+    assert result.returncode == 0 and runs == "" and (tmp_path / "up" / "marker").exists()
 
 
 def test_aide_rules_are_skipped_where_aide_is_absent(tmp_path) -> None:

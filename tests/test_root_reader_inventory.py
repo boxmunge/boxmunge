@@ -155,6 +155,8 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 RAW_READS: dict[str, int] = {
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
+    "aide_rebaseline.py": 2,  # /etc/aide/aide.conf and its drop-in are root's: deploy cannot write them
+    "crowdsec_acquis.py": 1,  # /etc/crowdsec/acquis.yaml and acquis.d/ are root's: deploy cannot write them
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
     "health_checks/ipv6_edge.py": 1,  # /etc/docker/daemon.json is root's: deploy cannot write it
     "firewall_drops/record.py": 1,  # /proc/sys/kernel/random/boot_id is kernel-owned: deploy cannot write it

@@ -20,7 +20,7 @@ banner "Hardening: AIDE (file integrity monitoring)"
 # aide merely Recommends, so a host that skips Recommends would lack them.
 apt-get install -y -qq aide aide-common
 
-BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "$(dirname "${BASH_SOURCE[0]}")/aide-dropin.sh"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_AIDE_FRESH=1 bash "$(dirname "${BASH_SOURCE[0]}")/aide-dropin.sh"
 
 echo "Initialising AIDE database (this may take a minute)..."
 if ! aideinit 2>&1 && ! aide --init 2>&1; then
