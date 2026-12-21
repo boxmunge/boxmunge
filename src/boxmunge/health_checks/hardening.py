@@ -89,6 +89,8 @@ def check_ufw(ssh_port: int = 922) -> HealthCheck:
                 missing.append("HTTP (80/tcp)")
             if "443/tcp" not in result.stdout:
                 missing.append("HTTPS (443/tcp)")
+            if "443/udp" not in result.stdout:
+                missing.append("HTTP/3 (443/udp)")
             if missing:
                 return HealthCheck(
                     "ufw", "warn", f"Missing rules: {', '.join(missing)}",
