@@ -7,9 +7,10 @@
 # whether or not those servers exist; Caddy is the only web server here. Each
 # collection is removed only when ALL hold: its package is not installed, no
 # acquisition file points at log files of that server that exist (stock
-# acquis.yaml NAMES /var/log/nginx and /var/log/apache2 on every box, so a mere
-# mention proves nothing; a path pattern that matches no file is not in use,
-# while a mention with no path in it, e.g. a container name, counts as in use),
+# acquis.yaml NAMES /var/log/nginx and /var/log/apache2 with `type: nginx`
+# labels on every box, so a mention proves nothing: each YAML block is judged,
+# a file source by whether its paths exist, a non-file source (docker, journalctl)
+# by its label; an unparseable file counts as in use),
 # and it is enabled. An operator who set up either server keeps it.
 #
 # Removal needs `cscli collections remove --force`, because boxmunge's own
@@ -32,29 +33,17 @@ SYSTEMCTL="${BOXMUNGE_SYSTEMCTL:-systemctl}"
 DPKG_QUERY="${BOXMUNGE_DPKG_QUERY:-dpkg-query}"
 ACQUIS_FILE="${BOXMUNGE_ACQUIS_FILE:-/etc/crowdsec/acquis.yaml}"
 ACQUIS_DIR="${BOXMUNGE_ACQUIS_DIR:-/etc/crowdsec/acquis.d}"
+PYTHON="${BOXMUNGE_PYTHON:-/opt/boxmunge/env-active/bin/python}"
 
 package_installed() {
     [[ "$("${DPKG_QUERY}" -W -f='${Status}' "$1" 2>/dev/null || true)" == "install ok installed" ]]
 }
 
-# In use: some acquisition file names a log path of "$1" that exists, or
-# mentions "$1" with no path on the line (cannot be judged, so kept).
-acquis_in_use() {
-    local files=() line path found
-    [[ -f "${ACQUIS_FILE}" ]] && files+=("${ACQUIS_FILE}")
-    if [[ -d "${ACQUIS_DIR}" ]]; then
-        while IFS= read -r f; do files+=("$f"); done < <(find "${ACQUIS_DIR}" -type f)
-    fi
-    (( ${#files[@]} )) || return 1
-    while IFS= read -r line; do
-        found=0
-        for path in $(grep -oE '/[^ "'"'"',]+' <<<"${line}" || true); do
-            found=1
-            compgen -G "${path}" >/dev/null && return 0
-        done
-        (( found )) || return 0
-    done < <(grep -hiE "$1" "${files[@]}" | grep -vE '^[[:space:]]*#' || true)
-    return 1
+# boxmunge's own Python parses the YAML acquisition files and cscli's JSON
+# (src/boxmunge/crowdsec_acquis.py); run from / so a relative acquisition path
+# cannot match anything under the caller's directory.
+acquis_tool() {
+    (cd / && "${PYTHON}" -I -m boxmunge.crowdsec_acquis "$@")
 }
 
 cscli_version_ok() {
@@ -68,16 +57,7 @@ listing="$("${CSCLI}" collections list -o json 2>&1)" || {
          "(the CrowdSec hub may be unreachable); will retry next upgrade" >&2
     exit 1
 }
-enabled_collections="$(python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-except ValueError:
-    sys.exit(1)
-for c in data.get("collections") or []:
-    if c.get("status", "").startswith("enabled"):
-        print(c["name"])
-' <<<"${listing}")" || {
+enabled_collections="$(acquis_tool names --enabled <<<"${listing}")" || {
     echo "  CrowdSec: unused apache2 and nginx rules not removed: cscli did not return a collection" \
          "list (the CrowdSec hub may be unreachable); will retry next upgrade" >&2
     exit 1
@@ -97,8 +77,8 @@ for name in apache2 nginx; do
     grep -qxF "${collection}" <<<"${enabled_collections}" || continue
     if package_installed "${name}"; then
         echo "  CrowdSec: kept ${name} rules: ${name} is installed"
-    elif acquis_in_use "${name}"; then
-        echo "  CrowdSec: kept ${name} rules: an acquisition file reads ${name} logs that exist"
+    elif reason="$(acquis_tool in-use "${name}" "${ACQUIS_FILE}" "${ACQUIS_DIR}")"; then
+        echo "  CrowdSec: kept ${name} rules: ${reason}"
     elif ! cscli_version_ok; then
         echo "  CrowdSec: skipped removing ${name} rules: this cscli is older than 1.6.5 or its version is unreadable," \
              "and its --force can also remove rules Caddy needs; the rules stay enabled and are harmless"
@@ -111,10 +91,12 @@ for name in apache2 nginx; do
 done
 
 if (( removed )); then
-    after="$("${CSCLI}" collections list -o json)"
+    # Item names only: Caddy's own entry lists base-http-scenarios and http-cve
+    # as dependencies, so a text search of the raw listing would still find them.
+    after="$("${CSCLI}" collections list -o json | acquis_tool names --enabled)"
     for shared in crowdsecurity/caddy crowdsecurity/base-http-scenarios crowdsecurity/http-cve; do
         grep -qxF "${shared}" <<<"${enabled_collections}" || continue
-        if ! grep -qF "\"${shared}\"" <<<"${after}"; then
+        if ! grep -qxF "${shared}" <<<"${after}"; then
             echo "  CrowdSec: ERROR: removing the unused rules also removed ${shared}; run" \
                  "cscli collections install ${shared}" >&2
             exit 1

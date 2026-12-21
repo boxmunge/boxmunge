@@ -3,6 +3,7 @@ THP on madvise, the AIDE daily check's priority. Run in bash on temp paths."""
 from __future__ import annotations
 
 import os
+import sys
 import subprocess
 from pathlib import Path
 
@@ -123,15 +124,19 @@ def test_aide_excludes_docker_data_and_install_runs_the_priority_drop_in() -> No
     assert 'bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh"' in INSTALL
 
 
-def _trim(tmp_path, enabled, packages=(), acquis="", remove_rc=0, version="1.7.4", list_out=None):
+def _trim(tmp_path, enabled, packages=(), acquis="", remove_rc=0, version="1.7.4", list_out=None, remove_script=""):
     """Run crowdsec-trim.sh against a fake cscli, dpkg-query and systemctl."""
     import json
     log = tmp_path / "calls"
     cscli = tmp_path / "cscli"
-    listing = list_out or json.dumps({"collections": [{"name": n, "status": "enabled"} for n in enabled]})
+    # Real cscli items carry their dependencies: Caddy's entry names base-http-scenarios and http-cve.
+    deps = {"crowdsecurity/caddy": ["crowdsecurity/base-http-scenarios", "crowdsecurity/http-cve"]}
+    listing = list_out or json.dumps({"collections": [
+        {"name": n, "status": "enabled", "version": "0.1", "collections": deps.get(n, [])} for n in enabled]})
     ver = f'[ "$1" = version ] && echo "version: v{version}-debian-pragmatic" && exit 0\n' if version else ""
     cscli.write_text(f'#!/bin/sh\necho "cscli $@" >> {log}\n{ver}'
-                     f'[ "$2" = list ] && echo \'{listing}\' && exit 0\nexit {remove_rc}\n')
+                     f'[ "$2" = list ] && {{ [ -f {tmp_path}/state ] && cat {tmp_path}/state || echo \'{listing}\'; exit 0; }}\n'
+                     f'[ "$2" = remove ] && {{ {remove_script or ":"}; }}\nexit {remove_rc}\n')
     dpkg = tmp_path / "dpkg-query"
     dpkg.write_text('#!/bin/sh\ncase " ' + " ".join(packages) + ' " in *" $3 "*) printf "install ok installed";; '
                     '*) exit 1;; esac\n')
@@ -140,9 +145,12 @@ def _trim(tmp_path, enabled, packages=(), acquis="", remove_rc=0, version="1.7.4
     acquis_file, acquis_dir = tmp_path / "acquis.yaml", tmp_path / "acquis.d"
     acquis_file.write_text(acquis)
     acquis_dir.mkdir(exist_ok=True)
-    for f in (cscli, dpkg, systemctl):
+    # boxmunge's interpreter: -I would drop PYTHONPATH, so the stand-in drops the flag and runs from src.
+    python = tmp_path / "python"
+    python.write_text(f'#!/bin/sh\nshift\nPYTHONPATH={REPO / "src"} exec {sys.executable} "$@"\n')
+    for f in (cscli, dpkg, systemctl, python):
         f.chmod(0o755)
-    result = _run("crowdsec-trim.sh", BOXMUNGE_CSCLI=str(cscli), BOXMUNGE_SYSTEMCTL=str(systemctl),
+    result = _run("crowdsec-trim.sh", BOXMUNGE_PYTHON=str(python), BOXMUNGE_CSCLI=str(cscli), BOXMUNGE_SYSTEMCTL=str(systemctl),
                   BOXMUNGE_DPKG_QUERY=str(dpkg), BOXMUNGE_ACQUIS_FILE=str(acquis_file),
                   BOXMUNGE_ACQUIS_DIR=str(acquis_dir))
     return result, (log.read_text() if log.exists() else "")
@@ -169,7 +177,7 @@ def test_an_installed_server_or_an_existing_log_keeps_its_rules(tmp_path) -> Non
     result, calls = _trim(tmp_path, ["crowdsecurity/caddy", "crowdsecurity/apache2", "crowdsecurity/nginx"],
                           packages=["nginx"], acquis=f"filenames:\n  - {tmp_path}/apache2/*.log\n")
     assert "kept nginx rules: nginx is installed" in result.stdout
-    assert "kept apache2 rules: an acquisition file reads apache2 logs that exist" in result.stdout
+    assert "kept apache2 rules" in result.stdout and "which exists" in result.stdout
     assert "remove" not in calls and "reload" not in calls
 
 
@@ -179,10 +187,63 @@ def test_debians_stock_acquisition_naming_absent_logs_does_not_keep_the_rules(tm
     assert "removed CrowdSec's apache2 rules" in result.stdout and "removed CrowdSec's nginx rules" in result.stdout
 
 
-def test_a_mention_without_a_path_is_treated_as_in_use(tmp_path) -> None:
+# Debian's stock /etc/crowdsec/acquis.yaml is the one CrowdSec ships in config/acquis.yaml
+# (https://github.com/crowdsecurity/crowdsec/blob/v1.6.0/config/acquis.yaml, unchanged since v1.4.6).
+DEBIAN_STOCK_ACQUIS = """filenames:
+  - /var/log/nginx/*.log
+  - ./tests/nginx/nginx.log
+#this is not a syslog log, indicate which kind of logs it is
+labels:
+  type: nginx
+---
+filenames:
+ - /var/log/auth.log
+ - /var/log/syslog
+labels:
+  type: syslog
+---
+filename: /var/log/apache2/*.log
+labels:
+  type: apache2
+"""
+
+
+def test_debians_real_stock_acquis_yaml_lets_both_collections_go(tmp_path) -> None:
+    result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/apache2", "crowdsecurity/nginx"],
+                          acquis=DEBIAN_STOCK_ACQUIS)
+    assert "removed CrowdSec's apache2 rules" in result.stdout and "removed CrowdSec's nginx rules" in result.stdout
+
+
+def test_an_existing_log_in_stock_acquis_keeps_that_server_only(tmp_path) -> None:
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "a.log").write_text("x")
+    stock = DEBIAN_STOCK_ACQUIS.replace("/var/log/apache2/*.log", f"{tmp_path}/logs/*.log")
+    result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/apache2", "crowdsecurity/nginx"], acquis=stock)
+    assert "kept apache2 rules" in result.stdout and "removed CrowdSec's nginx rules" in result.stdout
+
+
+def test_unparseable_acquisition_yaml_keeps_the_rules_and_says_so(tmp_path) -> None:
+    result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/nginx"], acquis="filenames: [unclosed\n")
+    assert "kept nginx rules" in result.stdout and "could not be parsed" in result.stdout and "remove" not in calls
+
+
+def test_removing_a_shared_item_is_caught_even_though_caddys_entry_names_it(tmp_path) -> None:
+    """After removal the shared items are checked by item name, not by text in the listing."""
+    import json
+    state = tmp_path / "state"
+    caddy = {"name": "crowdsecurity/caddy", "status": "enabled", "collections": ["crowdsecurity/base-http-scenarios"]}
+    names = ["crowdsecurity/nginx", "crowdsecurity/base-http-scenarios", "crowdsecurity/http-cve"]
+    before = json.dumps({"collections": [caddy] + [{"name": n, "status": "enabled"} for n in names]})
+    after = json.dumps({"collections": [caddy, {"name": "crowdsecurity/http-cve", "status": "enabled"}]})
+    # cscli lists `before` until the first remove, `after` once removed (base-http-scenarios gone too).
+    result, calls = _trim(tmp_path, [], list_out=before, remove_script=f"echo '{after}' > {state}")
+    assert result.returncode == 1 and "also removed crowdsecurity/base-http-scenarios" in result.stderr
+
+
+def test_a_non_file_source_labelled_for_the_server_is_in_use(tmp_path) -> None:
     result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/nginx"],
-                          acquis="source: docker\ncontainer_name:\n  - nginx\n")
-    assert "kept nginx rules: an acquisition file reads nginx logs" in result.stdout and "remove" not in calls
+                          acquis="source: docker\ncontainer_name:\n  - nginx\nlabels:\n  type: nginx\n")
+    assert "kept nginx rules" in result.stdout and "docker source labelled nginx" in result.stdout and "remove" not in calls
 
 
 def test_an_old_or_unreadable_cscli_skips_removal_and_says_why(tmp_path) -> None:
