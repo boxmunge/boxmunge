@@ -262,13 +262,18 @@ def test_retired_realm_refused(box):
         prov.ensure("blog", block("blog"), staging=False, release="r1")
 
 
-def test_host_outside_project_refused(box):
-    _, _, prov = box
+def test_client_host_served_by_another_project_is_refused():
+    """Root's host check reads every other project's hosts (domain_index), not
+    only the project's own manifest."""
+    from boxmunge.domain_index import DEPLOYED, PRODUCTION, Domain, ProjectDomains
+    from boxmunge.identity.release_source import ReleaseRefused, check_client_hosts
     b = block("shop")
-    b["gated"] = []
-    b["hosts"] = ["shop.example.com"]
-    b["oidc"]["callback_paths"] = ["/cb"]
-    from boxmunge.identity import membership
-    entry = membership.client_entry("shop", b, False)
-    entry["redirect_uris"].append("https://evil.example.net/cb")
-    assert membership.host_problem("shop", b, entry) is not None
+    b["hosts"] = ["shop.example.com", "blog.example.com"]
+    index = [ProjectDomains("blog", DEPLOYED, None, (Domain("blog.example.com", "blog", PRODUCTION),)),
+             ProjectDomains("shop", DEPLOYED, None, (Domain("shop.example.com", "shop", PRODUCTION),))]
+    with pytest.raises(ReleaseRefused, match="project blog serves"):
+        check_client_hosts("shop", b, index, staging=False)
+    check_client_hosts("shop", {**b, "hosts": ["shop.example.com"]}, index, staging=False)
+    staged = [ProjectDomains("blog", DEPLOYED, None, (Domain("staging.shop.example.com", "blog", "staging"),))]
+    with pytest.raises(ReleaseRefused, match="project blog serves"):
+        check_client_hosts("shop", {**b, "hosts": ["shop.example.com"]}, staged, staging=True)

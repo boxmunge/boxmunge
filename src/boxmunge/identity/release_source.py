@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from boxmunge.fs_nofollow import read_bytes_nofollow
 from boxmunge.identity import realms
@@ -98,15 +99,43 @@ def identity_block(paths, release: Release) -> dict | None:
                              "Correct the manifest and deploy again.")
     if spec is None:
         return None
-    check_auth_host(paths, release.project, spec.auth_host)
+    from boxmunge.domain_index import collect
+    index = collect(paths)
+    check_auth_host(paths, release.project, spec.auth_host, index)
     from boxmunge.identity.membership import BrandImageError
     try:
-        return block_for(release.manifest, spec, release.tree)
+        block = block_for(release.manifest, spec, release.tree)
     except BrandImageError as exc:
         raise ReleaseRefused(str(exc), "Fix the image in the bundle and deploy again.") from exc
+    check_client_hosts(release.project, block, index, staging=release.staging)
+    return block
 
 
-def check_auth_host(paths, project: str, auth_host: str) -> None:
+def check_client_hosts(project: str, block: dict, index, *, staging: bool) -> None:
+    """Root's host check, before the realm lock: every host the project's client
+    names (redirects, post-logout, gate routes) is one of its manifest hosts (or
+    their staging. forms), and no other project serves it (domain_index, which
+    reads every other project's hosts). A manifest naming another project's host
+    would otherwise get an OIDC client redirecting there."""
+    from boxmunge.domain_index import EXACT, lookup, normalise
+    from boxmunge.identity.membership import client_entry, site_hosts
+    entry = client_entry(project, block, staging)
+    named = {urlsplit(u).hostname for u in entry["redirect_uris"] + entry["post_logout_redirect_uris"]}
+    named |= {r["host"] for r in entry["gate_routes"]}
+    own = {normalise(h) for h in site_hosts(block, staging)}
+    for host in sorted(h for h in named if h):
+        if normalise(host) not in own:
+            raise ReleaseRefused(f"{project}'s identity client names host {host}, which is not one of its "
+                                 f"{'staging ' if staging else ''}hosts.", "Add the host to hosts, or remove it.")
+        for match in lookup(index, host):
+            if match.domain.project != project and match.via == EXACT:
+                raise ReleaseRefused(f"{project}'s identity client names host {host}, which project "
+                                     f"{match.domain.project} serves.",
+                                     f"Remove {host} from {project}'s hosts; a sign-in client may only name "
+                                     f"its own project's hosts.")
+
+
+def check_auth_host(paths, project: str, auth_host: str, index=None) -> None:
     """D-D: not a wildcard, not reserved by the platform, not any project's host
     or its staging. form. Several realms may share one auth host, so a host that
     already is a realm's auth host is not reserved against another realm."""
@@ -126,7 +155,7 @@ def check_auth_host(paths, project: str, auth_host: str) -> None:
         for host, holder in claims:
             raise ReleaseRefused(f"identity.auth_host {host} is {holder.what}.",
                                  f"{fix_host}, or {holder.remedy}.")
-    for entry in collect(paths):
+    for entry in (collect(paths) if index is None else index):
         if entry.problem is not None and not entry.domains:
             raise ReleaseRefused(
                 f"Project {entry.project}'s hosts can't be read ({entry.problem}), so identity.auth_host "
@@ -144,7 +173,11 @@ def check_auth_host(paths, project: str, auth_host: str) -> None:
 
 
 def active_and_healthy(paths, project: str, release: str) -> bool:
-    """Whether `release` is the project's recorded current release. A deploy is
-    recorded (record_deploy_state) only once it is live and its smoke tests passed."""
+    """Whether `release` is the project's recorded current release AND that switch
+    is recorded as deployed. A failed redeploy also records current_ref (with
+    meta.outcome "failed"), so the ref alone would commit a failed join."""
     from boxmunge.state import read_state
-    return read_state(paths.project_deploy_state(project)).get("current_ref") == release
+    state = read_state(paths.project_deploy_state(project))
+    meta = state.get("meta")
+    return (state.get("current_ref") == release and isinstance(meta, dict)
+            and meta.get("outcome") == "deployed")

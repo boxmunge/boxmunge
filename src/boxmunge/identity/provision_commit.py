@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from boxmunge.identity import env_files, realms
 from boxmunge.identity.admin_client import IdentityRefusal
+from boxmunge.identity.membership import client_entry, client_label
 
 
 def _p():
@@ -39,7 +40,7 @@ class MembershipChanges:
             entry["members"][project]["pending"] = None
             entry["intent"] = {"op": "leave", "project": project, "block_digest": None,
                                "started": self.now(), "release": release, "created_clients": []}
-            realms.save(self.paths, data)
+            realms.save_realm(self.paths, realm, entry)
         out = P.Outcome()
         out.lines.append(f"{project} will leave realm {realm} once this deploy is live; its gated routes and "
                          f"OIDC client go with it.")
@@ -72,7 +73,7 @@ class MembershipChanges:
             if entry["intent"]["op"] == "leave":
                 self._commit_leave(data, realm, project, status, out)
                 return out
-            member["deployed"], member["pending"] = member["pending"], None
+            member["deployed"], member["pending"], member["state"] = member["pending"], None, "active"
             retire = sorted({r["name"] for r in status["roles"] if r["state"] == "active"}
                             - P.declared_roles(entry, status, pending=True))
             if retire:
@@ -83,7 +84,7 @@ class MembershipChanges:
                                        f"it); its {role['assigned_users']} assignments are kept and come back if "
                                        f"it is declared again.")
             entry["intent"] = None
-            realms.save(self.paths, data)
+            realms.save_realm(self.paths, realm, entry)
         return out
 
     def _spec_apply(self, realm: str, entry: dict, status: dict, extra: dict) -> dict:
@@ -102,7 +103,7 @@ class MembershipChanges:
         member = entry["members"][project]
         own = set((member["deployed"] or {}).get("roles", []))
         del entry["members"][project]
-        keep = P.declared_roles(entry, status, pending=True)
+        keep = P.declared_roles(entry, status, pending=True, leaving=project)
         remove = [cid for cid in (member["client_id"], member["staging_client_id"]) if cid]
         extra = {"remove_clients": remove}
         if own - keep:
@@ -111,14 +112,16 @@ class MembershipChanges:
             result = self._spec_apply(realm, entry, status, extra)
             entry["revision"] = result["revision"]
         entry["intent"] = None
-        realms.save(self.paths, data)
+        realms.save_realm(self.paths, realm, entry)
         for staging in (False, True):
             if env_files.remove(self.paths, project, staging):
                 out.lines.append(f"Removed {env_files.file_name(staging)} for {project}.")
         out.notices.append(f"{project} left realm {realm}.")
 
     def revert(self, project: str):
-        """A failed deploy: drop `pending`, remove only clients this intent created."""
+        """A failed deploy: drop `pending`; remove the clients this intent created (and,
+        for a join, a client of the project's label the IdP made but whose answer was
+        lost); put an update's client back as the deployed block declares it."""
         P = _p()
         out = P.Outcome()
         data = self._load()
@@ -132,29 +135,61 @@ class MembershipChanges:
             if not intent or intent["project"] != project:
                 return out
             member = entry["members"][project]
-            status = P.read_status(self.idp, realm)
-            created = [c for c in intent["created_clients"]
-                       if status and any(x["client_id"] == c for x in status["clients"])]
-            if created:
-                result = self._spec_apply(realm, entry, status, {"remove_clients": created})
-                entry["revision"] = result["revision"]
-                for key in ("client_id", "staging_client_id"):
-                    if member[key] in created:
-                        member[key] = None
-                if member["client_id"] is None:
-                    env_files.remove(self.paths, project, False)
-            if intent["op"] == "leave":
-                member["pending"] = None
-            elif member["deployed"] is None:
-                del entry["members"][project]
+            try:
+                status = P.read_status(self.idp, realm)
+            except P.ProvisionRefused as exc:
+                if intent["created_clients"]:
+                    raise
+                # Nothing recorded as created: the change can be dropped here alone.
+                out.lines.append(f"The identity service couldn't be asked ({exc}); {project}'s staged change "
+                                 f"in realm {realm} was dropped from realms.json only. If the service had "
+                                 f"applied part of it, the next deploy's check names the reconcile to run.")
+                status = None
+                reachable = False
             else:
-                member["pending"] = None
-            entry["intent"] = None
-            if not entry["members"] and status is None:
-                del data["realms"][realm]
-            realms.save(self.paths, data)
+                reachable = True
+            if reachable:
+                self._undo_in_idp(realm, entry, project, intent, member, status)
+            self._drop_pending(data, realm, entry, project, intent, member, status)
             out.lines.append(f"Reverted {project}'s identity change in realm {realm}.")
         return out
+
+    def _undo_in_idp(self, realm, entry, project, intent, member, status) -> None:
+        known = {cid for m in entry["members"].values() for cid in (m["client_id"], m["staging_client_id"]) if cid}
+        live = {c["client_id"]: c for c in (status or {"clients": []})["clients"]}
+        remove = [c for c in intent["created_clients"] if c in live]
+        if intent["op"] == "join":
+            # A lost realm.apply answer (M5): the client exists but realms.json never learnt its id.
+            remove += [cid for cid, c in live.items() if c["label"] == client_label(project, False)
+                       and cid not in known and cid not in remove]
+        extra = {}
+        if remove:
+            extra["remove_clients"] = remove
+        if intent["op"] == "update" and member["deployed"] is not None:
+            # The failed update's client spec (roles, redirects, routes) is in the IdP: put back the deployed one.
+            deployed = member["deployed"]
+            member["pending"] = None
+            extra["clients"] = [client_entry(project, deployed, False)]
+            extra["roles"] = sorted(_p().declared_roles(entry, status, pending=True) | set(deployed["roles"]))
+        if extra:
+            result = self._spec_apply(realm, entry, status, extra)
+            entry["revision"] = result["revision"]
+        for key in ("client_id", "staging_client_id"):
+            if member[key] in remove:
+                member[key] = None
+        if member["client_id"] is None:
+            env_files.remove(self.paths, project, False)
+
+    def _drop_pending(self, data, realm, entry, project, intent, member, status) -> None:
+        if intent["op"] == "join" and member["deployed"] is None and member["state"] == "adopted":
+            member["pending"] = None    # M4: an adopted member keeps its known client
+        elif intent["op"] != "leave" and member["deployed"] is None:
+            del entry["members"][project]
+        else:
+            member["pending"] = None
+        entry["intent"] = None
+        drop = not entry["members"] and status is None and not entry["id"]
+        realms.save_realm(self.paths, realm, None if drop else entry)
 
     def revert_staging(self, project: str):
         """A failed stage: remove the `<project>-staging` client and identity-staging.env.
@@ -176,7 +211,7 @@ class MembershipChanges:
                     out.lines.append(f"Removed the staging sign-in client of {project} from realm {realm}.")
                 if member:
                     member["staging_client_id"] = None
-                    realms.save(self.paths, data)
+                    realms.save_realm(self.paths, realm, entry)
         if env_files.remove(self.paths, project, True):
             out.lines.append(f"Removed {env_files.file_name(True)} for {project}.")
         return out

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from boxmunge.fs_nofollow import read_bytes_nofollow
 from boxmunge.identity.model import BRAND_IMAGE_MAX_BYTES, IdentitySpec
@@ -91,18 +90,6 @@ def client_entry(project: str, block: dict, staging: bool) -> dict:
             "post_logout_redirect_uris": logout, "allowed_roles": list(block["roles"]),
             "gate_routes": [{"host": h, "route_id": g["route_id"], "roles": list(g["roles"])}
                             for g in block["gated"] for h in hosts]}
-
-
-def host_problem(project: str, block: dict, entry: dict) -> str | None:
-    """Root's check: every client host is one of this project's hosts or their staging. forms."""
-    allowed = set(block["hosts"]) | {f"staging.{h}" for h in block["hosts"]}
-    named = [urlsplit(u).hostname for u in entry["redirect_uris"] + entry["post_logout_redirect_uris"]]
-    named += [r["host"] for r in entry["gate_routes"]]
-    for host in named:
-        if host not in allowed:
-            return (f"{project}'s identity client names host {host}, which is not one of its hosts "
-                    f"or their staging. forms. Nothing was changed. Add the host to hosts, or remove it.")
-    return None
 
 
 def display_name(brand: dict | None, realm: str) -> str:

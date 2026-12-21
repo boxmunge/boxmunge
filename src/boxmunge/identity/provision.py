@@ -2,7 +2,8 @@
 """Realm provisioning: stage, apply, commit and revert a project's membership.
 
 Runs only inside the root helper, under the realm lock (lock order project ->
-realm -> caddy; the deploy holds the project lock). Brief §4.1 and §5.1:
+realm -> realms-file -> caddy; the deploy holds the project lock). Every save
+merges only this realm's entry into the file as it is then (realms.save_realm). Brief §4.1 and §5.1:
 nothing is removed by omission; removals are explicit `remove_clients` and
 `retire_roles` sent by a committed leave or the commit's soft retirement.
 Every refusal says what is wrong, that nothing was changed when that is so,
@@ -19,8 +20,7 @@ from dataclasses import dataclass, field
 from boxmunge.identity import env_files, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.membership import (
-    block_digest, brand_disagreement, client_entry, client_label, display_name, host_problem,
-    project_of_label, realm_brand)
+    block_digest, brand_disagreement, client_entry, client_label, display_name, project_of_label, realm_brand)
 from boxmunge.identity.provision_commit import MembershipChanges
 from boxmunge.lock_file import LockBusy, root_lock_bounded
 
@@ -106,16 +106,20 @@ def agreement_problem(entry: dict | None, status: dict | None) -> str | None:
     return None
 
 
-def _adopted_roles(entry: dict, status: dict | None) -> set[str]:
+def client_roles(status: dict | None, *, leaving: str | None = None) -> set[str]:
+    """Every role a client in the identity service still lists (staging and adopted
+    clients included), except the clients of `leaving`, which the same apply removes.
+    The contract refuses to retire a role a client still names."""
     if status is None:
         return set()
-    adopted = {p for p, m in entry["members"].items() if m["state"] == "adopted"}
-    return {r for c in status["clients"] if project_of_label(c["label"]) in adopted for r in c["allowed_roles"]}
+    return {r for c in status["clients"] if leaving is None or project_of_label(c["label"]) != leaving
+            for r in c["allowed_roles"]}
 
 
-def declared_roles(entry: dict, status: dict | None, *, pending: bool) -> set[str]:
-    """Roles committed blocks declare (and pending ones, if asked), plus adopted members' roles."""
-    roles = _adopted_roles(entry, status)
+def declared_roles(entry: dict, status: dict | None, *, pending: bool, leaving: str | None = None) -> set[str]:
+    """Roles committed blocks declare (and pending ones, if asked), plus every role a
+    client still lists (client_roles): what a commit must keep."""
+    roles = client_roles(status, leaving=leaving)
     for m in entry["members"].values():
         for b in (m["deployed"], m["pending"] if pending else None):
             if b:
@@ -192,9 +196,6 @@ class Provisioner(MembershipChanges):
             problem = brand_disagreement(entry, project, block)
             if problem:
                 raise ProvisionRefused(problem + " Nothing was changed.")
-        problem = host_problem(project, block, client_entry(project, block, staging))
-        if problem:
-            raise ProvisionRefused(problem)
 
     def _stage(self, data, realm, project, block, status, release) -> dict:
         entry = data["realms"].get(realm)
@@ -211,7 +212,7 @@ class Provisioner(MembershipChanges):
         entry["intent"] = {"op": "join" if joining else "update", "project": project,
                            "block_digest": block_digest(block), "started": self.now(), "release": release,
                            "created_clients": (entry["intent"] or {}).get("created_clients", [])}
-        realms.save(self.paths, data)
+        realms.save_realm(self.paths, realm, entry)
         return entry
 
     def _apply_member(self, data, realm, project, block, status, staging, out: Outcome) -> None:
@@ -220,39 +221,61 @@ class Provisioner(MembershipChanges):
         joining = member["deployed"] is None and not staging
         mine = client_entry(project, block, staging)
         label = mine["label"]
-        brand, _ = realm_brand(entry, block)
+        prior = next((c for c in (status or {}).get("clients", []) if c["label"] == label), None)
+        # Staging never sends a brand (M3): a staged, unpromoted release must not change the
+        # brand production's members agreed on. Omitted, the realm keeps its brand; the
+        # production deploy or promote of that release applies it.
+        branded = block["brand"] is not None and not staging
+        brand, _ = realm_brand(entry, None if staging else block)
         roles = sorted(declared_roles(entry, status, pending=True) | set(block["roles"]))
         spec = {"auth_host": block["auth_host"], "display_name": display_name(brand, realm),
                 "roles": roles, "clients": [mine]}
-        mint = self._needs_mint(project, staging, mine, status, block)
+        mint = self._needs_mint(project, staging, mine, status, block, out)
         args = {"realm": realm, "expected_revision": status["revision"] if status else 0, "spec": spec}
         if mint:
             args["mint_for"] = label
         new_realm = status is None
-        if block["brand"] is not None and not new_realm:
+        if branded and not new_realm:
             self._put_images(realm, project, block)
             spec["brand"] = block["brand"]
         result = self._apply_with_assets(realm, project, block, args)
-        self._after_apply(entry, project, staging, label, mint, result, block, out, joining)
-        realms.save(self.paths, data)
-        if block["brand"] is not None and new_realm:
+        env = self._after_apply(entry, project, staging, label, mint, result, block, out, joining, prior)
+        # realms.json records the client before its env file names it: a crash between
+        # the two leaves an env file that doesn't match, and the next ensure mints again.
+        realms.save_realm(self.paths, realm, entry)
+        self._deliver(project, staging, label, env, prior, out)
+        if branded and new_realm:
             # asset.put needs a ready realm: create brandless, put, then apply the brand.
             self._put_images(realm, project, block)
             second = {"realm": realm, "expected_revision": result["revision"],
                       "spec": {**spec, "brand": block["brand"]}}
             result = self._apply_with_assets(realm, project, block, second)
-            self._after_apply(entry, project, staging, label, False, result, block, out, False)
-        if block["brand"] is not None:
+            self._after_apply(entry, project, staging, label, False, result, block, out, False, prior)
+        if branded:
             entry["brand_digest"], entry["brand_assets"] = block["brand_digest"], sorted(block["brand_images"])
-        realms.save(self.paths, data)
+        realms.save_realm(self.paths, realm, entry)
 
-    def _needs_mint(self, project, staging, mine, status, block) -> bool:
+    def _deliver(self, project, staging, label, env, prior, out: Outcome) -> None:
+        if env is None:
+            return
+        env_files.write(self.paths, project, staging, env)
+        out.lines.append(f"Delivered the OIDC client secret for {label} into {env_files.file_name(staging)}.")
+        if prior is not None and prior["has_secret"]:
+            out.lines.append(f"The previous secret of {label} stays valid for one hour. {project}'s "
+                             f"containers pick up the new one when this deploy starts them; if the deploy "
+                             f"stops before that, deploy {project} again within the hour.")
+
+    def _needs_mint(self, project, staging, mine, status, block, out: Outcome) -> bool:
         if not mine["redirect_uris"]:
             return False
         current = next((c for c in (status or {}).get("clients", []) if c["label"] == mine["label"]), None)
         if current is None or not current["has_secret"]:
             return True
-        env = env_files.read(self.paths, project, staging)
+        try:
+            env = env_files.read(self.paths, project, staging)
+        except env_files.EnvFileMalformed as exc:
+            out.lines.append(f"{exc}; a new secret is minted and the file written again now.")
+            return True
         issuer = f"https://{block['auth_host']}/r/{block['realm']}"
         return (env is None or env.get("OIDC_CLIENT_ID") != current["client_id"]
                 or env.get("OIDC_ISSUER") != issuer
@@ -277,8 +300,14 @@ class Provisioner(MembershipChanges):
                 raise
         raise AssertionError("unreachable")
 
-    def _after_apply(self, entry, project, staging, label, minted, result, block, out, joining) -> None:
+    def _after_apply(self, entry, project, staging, label, minted, result, block, out, joining, prior):
+        """Record the apply's result in `entry`; the env file to deliver (after the save), or None."""
         secret = result["secret"]
+        issuer = f"https://{block['auth_host']}/r/{block['realm']}"
+        if result["issuer"] != issuer:
+            raise ProvisionRefused(f"The identity service answered with issuer {result['issuer']} for realm "
+                                   f"{block['realm']}, not {issuer}. The deploy stops here; nothing was "
+                                   f"delivered. Run sudo boxmunge-server identity reconcile {block['realm']}.")
         if minted and (secret is None or secret["label"] != label):
             raise ProvisionRefused(f"The identity service returned no secret, or another client's, for {label}. "
                                    f"The deploy stops here; nothing was delivered. Redeploy, and report it if it "
@@ -294,15 +323,13 @@ class Provisioner(MembershipChanges):
             if not staging and entry["intent"]:
                 entry["intent"]["created_clients"].append(created["client_id"])
         key = "staging_client_id" if staging else "client_id"
-        cid = secret["client_id"] if secret else next((c["client_id"] for c in result["diff"]["clients_created"]),
-                                                      member[key])
+        created = next((c["client_id"] for c in result["diff"]["clients_created"]), None)
+        cid = created or (prior["client_id"] if prior else member[key])
+        if secret and secret["client_id"] != cid:
+            raise ProvisionRefused(f"The identity service minted a secret for client id {secret['client_id']}, "
+                                   f"but {label} is client {cid}. The deploy stops here; nothing was delivered. "
+                                   f"Run sudo boxmunge-server identity reconcile {block['realm']}.")
         member[key] = cid
-        if secret:
-            env_files.write(self.paths, project, staging, env_files.OidcEnv(
-                result["issuer"], secret["client_id"], secret["client_secret"],
-                env_files.app_origin(block["hosts"], staging)))
-            out.lines.append(f"Delivered the OIDC client secret for {label} into "
-                             f"{env_files.file_name(staging)}.")
         entry["id"], entry["revision"] = result["realm_id"], result["revision"]
         realm = block["realm"]
         if result["created"]:
@@ -318,3 +345,7 @@ class Provisioner(MembershipChanges):
                                f"assignments active again.")
         for warning in result["warnings"]:
             out.lines.append(f"Brand advice for realm {realm}: {warning['message']} {warning['fix']}")
+        if secret is None:
+            return None
+        return env_files.OidcEnv(issuer, secret["client_id"], secret["client_secret"],
+                                 env_files.app_origin(block["hosts"], staging))
