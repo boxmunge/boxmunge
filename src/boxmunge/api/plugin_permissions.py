@@ -46,6 +46,8 @@ REFUSED_OPERATIONS = frozenset({
     'supply_chain.skip_cooldown',
     'supply_chain.trust', 'supply_chain.trust_host',
     'supply_chain.untrust', 'supply_chain.untrust_host',
+    'identity.disable', 'identity.enable', 'identity.invite', 'identity.members', 'identity.realms',
+    'identity.reinvite', 'identity.rotate_secret', 'identity.status',
 })
 
 
