@@ -13,9 +13,11 @@ import threading
 from urllib.parse import urlsplit
 
 if __package__:
+    from plugins import wall_views
     from plugins.dashboard_layouts import IDENTIFIER, load_layouts, validate_layout
     from plugins.routes import parse
 else:
+    import wall_views
     from dashboard_layouts import IDENTIFIER, load_layouts, validate_layout
     from routes import parse
 
@@ -23,7 +25,56 @@ MAX_FILE = 256 * 1024
 MAX_FILES = 64
 MAX_BODY = MAX_FILE + 8192
 _LOCK = threading.RLock()
-GONE_MESSAGE = 'This layout changed or was removed meanwhile. Reload and try again.'
+GONE_MESSAGE = 'This view changed or was removed meanwhile. Reload and try again.'
+SCOPE = '@scope'
+PROJECT_NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,62}')
+NO_TEMPLATE_SAVE = ('Templates are read-only. Make a view from the template, choosing its project, '
+                    'then edit the view: a view never has a scope or "@scope".')
+
+
+def kind_of(record):
+    """A template is a shipped layout (until a view of the same id shadows it) or any layout with a project scope;
+    a view is every stored, unscoped layout."""
+    document = record['document']
+    if document is not None and document.get('scope') == 'project':
+        return 'template'
+    return 'view' if record['override'] else 'template'
+
+
+def screen_verdicts(document):
+    """Per panel id: whether a status screen shows it, from the enforcing code (wall_views)."""
+    verdicts = {}
+    for panel in document['panels']:
+        reason = wall_views.screen_verdict(panel)
+        verdicts[panel['id']] = {'shown': True} if reason is None else {'shown': False, 'reason': reason}
+    return verdicts
+
+
+def _scoped_refs(layout):
+    """(panel, key, owner) for each source or action field naming the @scope project."""
+    for panel in layout['panels']:
+        for field in ('source', 'action'):
+            owner = panel.get(field)
+            if isinstance(owner, dict):
+                for key, value in owner.items():
+                    if value == SCOPE:
+                        yield owner, key
+
+
+def require_view(layout):
+    """A view never has `scope` or `@scope`: each panel names its own project or the box."""
+    if 'scope' in layout or next(_scoped_refs(layout), None) is not None:
+        raise ValueError(NO_TEMPLATE_SAVE)
+    return layout
+
+
+def bind_project(layout, project):
+    """A view's copy of a template: @scope becomes *project*, and the scope field goes."""
+    if not isinstance(project, str) or not PROJECT_NAME.fullmatch(project):
+        raise StoreError(400, 'Choose the project by its name: lowercase letters, digits and hyphens.')
+    for owner, key in list(_scoped_refs(layout)):
+        owner[key] = project
+    layout.pop('scope', None)
 
 
 @cache
@@ -51,9 +102,9 @@ class StoreError(Exception):
 
 
 def _invalid(exc):
-    reason = ('The saved layout file is damaged. Download it, then Delete a local layout or Revert to restore the shipped layout.'
+    reason = ('The saved view file is damaged. Download it, then Delete a local view or Revert to restore the shipped layout.'
               if isinstance(exc, (json.JSONDecodeError, UnicodeError, RecursionError)) else str(exc))
-    return StoreError(422, 'This layout cannot be saved. Fix the listed problems and try again.', reasons=[reason])
+    return StoreError(422, 'This view cannot be saved. Fix the listed problems and try again.', reasons=[reason])
 
 
 def _identifier(value):
@@ -150,7 +201,10 @@ class LayoutStore:
             for item in result['layouts']:
                 identifier = item['id']
                 # Invalid filenames remain visible through the loader's error record.
-                item.update(status='override' if item['override'] else 'repo', differs=False, revision=None)
+                item.update(status='override' if item['override'] else 'repo', differs=False, revision=None,
+                            kind=kind_of(item))
+                if item['document'] is not None:
+                    item['screen'] = screen_verdicts(item['document'])
                 try:
                     _identifier(identifier)
                     shipped = _raw(self.repo, identifier)
@@ -181,6 +235,7 @@ class LayoutStore:
     def _encode(self, identifier, layout):
         try:
             validate_layout(layout)
+            require_view(layout)
             if layout['id'] != identifier:
                 raise ValueError('Layout id must match its filename.')
             raw = (json.dumps(layout, ensure_ascii=False, allow_nan=False, separators=(',', ':')) + '\n').encode('utf-8')
@@ -197,7 +252,7 @@ class LayoutStore:
         try:
             names = [name for name in os.listdir(directory) if name.endswith('.json')]
             if identifier + '.json' not in names and len(names) >= MAX_FILES:
-                raise StoreError(413, 'At most 64 override layouts are allowed; revert one before adding another.')
+                raise StoreError(413, 'At most 64 views are allowed; delete or reset one before adding another.')
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
             try:
                 with os.fdopen(fd, 'wb') as stream:
@@ -231,7 +286,8 @@ class LayoutStore:
             self._write(identifier, raw)
             return {'revision': _revision(raw)}
 
-    def duplicate(self, identifier, new_id, title):
+    def duplicate(self, identifier, new_id, title, project=None):
+        """A new view from any layout. A template's @scope becomes *project* (required for a scoped template)."""
         _identifier(identifier)
         _identifier(new_id)
         with _LOCK:
@@ -247,6 +303,12 @@ class LayoutStore:
             except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
                 raise _invalid(exc) from exc
             layout.update(id=new_id, title=title)
+            if project is not None or layout.get('scope') == 'project':
+                if project is None:
+                    raise StoreError(400, 'This template needs a project: choose the project for the new view.')
+                if layout.get('scope') != 'project':
+                    raise StoreError(400, 'Only a project template takes a project.')
+                bind_project(layout, project)
             raw = self._encode(new_id, layout)
             self._write(new_id, raw)
             return {'id': new_id, 'revision': _revision(raw)}
@@ -353,7 +415,7 @@ def layout_route(handler, method):
             _fields(body, ('base_revision',))
             _base_revision(body['base_revision'])
         elif method == 'POST':
-            _fields(body, ('new_id', 'title'))
+            _fields(body, ('new_id', 'title'), ('project',))
             _identifier(body['new_id'])
         overrides = getattr(handler.server, 'layout_overrides', Path('/data/layouts') if getattr(handler.server, 'production', False) else handler.server.assets / '.local-layouts')
         store = LayoutStore(handler.server.assets, overrides)
@@ -369,7 +431,7 @@ def layout_route(handler, method):
             elif method == 'DELETE':
                 result = store.revert(identifier, body['base_revision'])
             else:
-                result = store.duplicate(identifier, body['new_id'], body['title'])
+                result = store.duplicate(identifier, body['new_id'], body['title'], body.get('project'))
             handler._json(200, {'ok': True, 'data': result})
     except StoreError as exc:
         handler._json(exc.status, {'ok': False, 'error': exc.error})

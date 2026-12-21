@@ -17,7 +17,8 @@
       "pattern": "^(?![\\s\\S]*(?:<|>|://|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]:|[Dd][Aa][Tt][Aa]:|[Uu][Rr][Ll]\\s*\\(|@[Ii][Mm][Pp][Oo][Rr][Tt]))[\\s\\S]*$"
     },
     "scope": {
-      "const": "project"
+      "const": "project",
+      "description": "Marks a template. A view (any stored, unscoped layout) never has scope or @scope."
     },
     "grid": {
       "type": "object",
