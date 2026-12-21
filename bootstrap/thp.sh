@@ -7,7 +7,7 @@
 # (hundreds of MiB on a small box). `madvise` gives huge pages only to
 # programs that ask. A tmpfiles.d entry sets it at every boot; the same value
 # is written now. A host without the file (a container, a kernel built
-# without THP) is skipped with a line, never failed.
+# without THP) is skipped with a line, never failed. Only `always` is changed.
 set -euo pipefail
 
 THP="${BOXMUNGE_THP_FILE:-/sys/kernel/mm/transparent_hugepage/enabled}"
@@ -15,6 +15,13 @@ TMPFILES="${BOXMUNGE_THP_TMPFILES:-/etc/tmpfiles.d/boxmunge-thp.conf}"
 
 if [[ ! -w "${THP}" ]]; then
     echo "  THP: ${THP} is not writable here (container or kernel without THP); left as it is"
+    exit 0
+fi
+
+# Only the kernel's default, `always`, is changed. An operator's `never` (what
+# Redis and MongoDB advise) or `madvise`, or a kernel command-line choice, stays.
+if ! grep -q '\[always\]' "${THP}"; then
+    echo "  THP: already $(grep -o '\[[a-z]*\]' "${THP}" | tr -d '[]'); left as it is"
     exit 0
 fi
 

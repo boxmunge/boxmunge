@@ -42,6 +42,14 @@ for c in json.load(sys.stdin).get("collections") or []:
         print(c["name"])
 ')"
 
+# Caddy's collection owns the shared HTTP rules (base-http-scenarios, the
+# enricher): until the hub step has installed it, the apache2 and nginx
+# collections may be their only owner, so nothing is removed yet.
+if ! grep -qxF "crowdsecurity/caddy" <<<"${enabled_collections}"; then
+    echo "  CrowdSec: kept: Caddy's CrowdSec rules are not installed yet; will retry next upgrade"
+    exit 0
+fi
+
 removed=0
 for name in apache2 nginx; do
     collection="crowdsecurity/${name}"

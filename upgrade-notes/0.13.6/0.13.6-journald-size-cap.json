@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-journald-size-cap",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Journal capped at 64 MB",
+ "change": "Unless logging.max_age is set in boxmunge.yml or a preservation hold is open, journald is now capped at SystemMaxUse=64M and RuntimeMaxUse=32M (drop-in 50-boxmunge-size.conf). The first upgrade restarts journald, which deletes archived journal entries above 64 MB once: on a box with the default cap that can be gigabytes of history. Your own SystemMaxUse or RuntimeMaxUse elsewhere is left alone. With max_age set or a hold open the cap is skipped, and the upgrade log says which reason applied; the age bounds then stay with log retention.",
+ "verify": "journalctl --disk-usage shows 64 MB or less after the upgrade. The upgrade output has 'journald: size caps SystemMaxUse=64M ...' or 'size caps not applied: <reason>'. To keep more history, set SystemMaxUse yourself in /etc/systemd/journald.conf.d/ or set logging.max_age; remove 50-boxmunge-size.conf and restart systemd-journald to go back.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

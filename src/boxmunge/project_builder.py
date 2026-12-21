@@ -52,6 +52,7 @@ CACHE_MAX_MB = 5000
 # peaks (with dockerd's) reach 1.5 GB on a 4 GB box; swap is capped equally.
 BUILD_MEMORY_FRACTION = 0.5
 BUILD_MEMORY_FLOOR_MB = 512
+BUILD_MEMORY_STEP_MB = 64   # a coarse step: a few KiB of MemTotal drift never recreates workers
 _MEMINFO = "/proc/meminfo"
 _STATE_DIR = "/home/user/.local/share/buildkit"
 # The image's runtime directory (its XDG_RUNTIME_DIR and BUILDKIT_HOST) and
@@ -127,7 +128,18 @@ def _mem_total_kib() -> int:
 
 def _memory_limit() -> str:
     """The worker's --memory and --memory-swap (docker's size syntax)."""
-    return f"{max(BUILD_MEMORY_FLOOR_MB, int(_mem_total_kib() * BUILD_MEMORY_FRACTION) // 1024)}m"
+    mb = int(_mem_total_kib() * BUILD_MEMORY_FRACTION) // 1024
+    return f"{max(BUILD_MEMORY_FLOOR_MB, mb // BUILD_MEMORY_STEP_MB * BUILD_MEMORY_STEP_MB)}m"
+
+
+def _oom_killed(worker: str) -> bool:
+    """Whether the worker was killed for hitting its memory cap (docker's
+    OOMKilled, or exit 137). An inspect that fails says no: it must not hide
+    the build's own error."""
+    done = run(['docker', 'container', 'inspect', '--format', '{{.State.OOMKilled}} {{.State.ExitCode}}',
+                worker], capture=True, check=False)
+    fields = (done.stdout or '').split()
+    return len(fields) == 2 and (fields[0] == 'true' or fields[1] == '137')
 
 
 def _spec(remapped: bool, ids: BuildIds) -> str:
@@ -367,6 +379,12 @@ def session(project: str, *, builder: str | None = None) -> Iterator[str]:
     name = ensure(project, builder=builder) if builder is not None else ensure(project)
     try:
         yield name
+    except Exception as e:
+        if _oom_killed(name):
+            raise DockerError(
+                f"The build used more than its {_memory_limit()[:-1]} MB memory cap (half this box's "
+                f"RAM, swap included); build off-box or on a larger box. The build said:\n{e}") from e
+        raise
     finally:
         _stop(project, name)
 
