@@ -3,9 +3,10 @@
 
 A rolled-back box can meet a manifest written for a newer boxmunge. Keys a
 later release gives meaning to (`identity:` at the top level, `gate:` on a
-route) are refused at deploy validation at any schema; a stored manifest is judged
-by its schema_version alone (a later boxmunge writes a higher one). Any other key this
-boxmunge does not know draws a warning naming it, never an error.
+route) are refused at deploy validation in a plugin manifest at any schema; a
+project manifest may carry them from schema_version 5 (identity.manifest judges
+them). A stored manifest is judged by its schema_version alone. Any other key
+this boxmunge does not know draws a warning naming it, an error at schema 5.
 """
 from typing import Any
 
@@ -53,19 +54,23 @@ def reserved_problems(manifest: dict[str, Any]) -> list[str]:
     return [reserved_message(key) for key in reserved_keys(manifest)]
 
 
+def unknown_keys(manifest: dict[str, Any]) -> list[Any]:
+    """The top-level keys this boxmunge does not read, in a stable order."""
+    known = PROJECT_KEYS | PLUGIN_KEYS if "plugin" in manifest else PROJECT_KEYS
+    return sorted((key for key in manifest
+                   if key not in known and key not in RESERVED_TOP_LEVEL), key=str)
+
+
 def unknown_key_warnings(manifest: dict[str, Any]) -> list[str]:
     """A warning naming each top-level key this boxmunge does not read."""
-    known = PROJECT_KEYS | PLUGIN_KEYS if "plugin" in manifest else PROJECT_KEYS
-    unknown = [key for key in manifest
-               if key not in known and key not in RESERVED_TOP_LEVEL]
-    return [f"this boxmunge ignores {key}" for key in sorted(unknown, key=str)]
+    return [f"this boxmunge ignores {key}" for key in unknown_keys(manifest)]
 
 
 def newest_schema(manifest: dict[str, Any]) -> int:
     """The newest schema_version this boxmunge supports for `manifest`."""
-    from boxmunge.manifest import CURRENT_SCHEMA_VERSION
+    from boxmunge.manifest import MAX_SCHEMA_VERSION
     from boxmunge.plugin_manifest import CURRENT_PLUGIN_SCHEMA_VERSION
-    return CURRENT_PLUGIN_SCHEMA_VERSION if "plugin" in manifest else CURRENT_SCHEMA_VERSION
+    return CURRENT_PLUGIN_SCHEMA_VERSION if "plugin" in manifest else MAX_SCHEMA_VERSION
 
 
 def stored_problem(manifest: dict[str, Any]) -> tuple[str, str] | None:
