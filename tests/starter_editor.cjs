@@ -553,6 +553,22 @@ async function roundThree() {
     assert.equal(notes('first')[0].textContent, S.screenUnchecked); assert.equal(notes('first')[0].dataset.screen, 'unchecked');
     assert.equal(notes('second')[0].dataset.screen, 'hidden');
   });
+  await check('after Save the badges show the box verdicts on what was saved', async () => {
+    const host = new Element(), grid = new Element('section'); let item = clone(record), control;
+    item.screen = {first: {shown: true}, second: {shown: true}, act: {shown: true}};
+    const render = async () => { control.beforeRender(); await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
+    // The box judges the saved view; the list read after the save carries the new revision and verdicts.
+    const reload = async () => { const stored = clone(control.draft); stored.panels = stored.panels.map(panel => Object.fromEntries(Object.entries(panel).reverse())); /* the box writes its own key order */ item = {...item, document: stored, revision: 'r2', screen: {first: {shown: false, reason: 'Not on screens.'}, second: {shown: true}, act: {shown: true}}}; await render(); };
+    control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render, reload});
+    control.viewRecord(item); await button(host, S.edit).click(); await tick(); await render();
+    const note = id => grid.children.find(n => n.dataset.panelId === id).all().find(n => (n.className || '').includes('bm-editor-screen'));
+    control.draft.panels[0].title = 'Changed'; await render();
+    assert.equal(note('first').textContent, S.screenUnchecked);
+    await button(host, S.save).click(); await tick();
+    assert.equal(control.dirty, false);
+    assert.equal(note('first').textContent, S.screenHidden('Not on screens.'), 'the saved panel shows the box verdict, not "checked when you save"');
+    assert.equal(note('first').dataset.screen, 'hidden'); assert.equal(note('second').textContent, S.screenShown);
+  });
   await check('Save focus survives later panel replacement', async () => {
     const host = new Element(), grid = new Element(), item = clone(record); let control;
     const draw = async () => { control.beforeRender(); await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing, panelReady: () => control.rendered()}); control.rendered(); };
