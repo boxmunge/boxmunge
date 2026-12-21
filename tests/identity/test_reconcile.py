@@ -62,18 +62,25 @@ class Box:
         (release_dir(slot) / "manifest.yml").write_text(yaml.safe_dump(m))
         write_meta(slot, new_meta("bundle", "s1", None))
 
-    def set_ref(self, project, ref):
+    def set_ref(self, project, ref, outcome="deployed"):
         path = self.paths.project_deploy_state(project)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"current_ref": ref}))
+        path.write_text(json.dumps({"current_ref": ref, "meta": {"outcome": outcome}}))
+
+    def install(self, project, ref):
+        """The release being deployed is `ref` (what release_id reads)."""
+        self.paths.project_releases(project).mkdir(parents=True, exist_ok=True)
+        (self.paths.project_releases(project) / "live.json").write_text(json.dumps({"ref": ref}))
 
     def run(self, *argv, capsys=None):
         rc = helper.main(list(argv), paths=self.paths, idp_factory=lambda: AdminClient(self.fake))
         return rc
 
     def deploy(self, project, m, ref="r1"):
-        """ensure then commit, as a deploy would (its ref recorded once live)."""
+        """ensure then commit, as a deploy would: the release `ref` is installed, then
+        recorded deployed once live."""
         self.write(project, m)
+        self.install(project, ref)
         assert self.run("ensure", project) == 0
         self.set_ref(project, ref)
         assert self.run("commit", project) == 0

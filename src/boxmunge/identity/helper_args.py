@@ -23,7 +23,10 @@ EXIT_BUSY = 75
 PROJECT_VERBS = ("ensure", "commit", "revert", "leave", "membership", "status", "rotate")
 REALM_VERBS = ("invite", "members", "disable", "enable", "reinvite")
 ROOT_VERBS = ("reconcile", "retire", "prune")
-VERBS = ("realms",) + PROJECT_VERBS + REALM_VERBS + ROOT_VERBS
+# The owner's gate probe of the running Caddy (writes the record identity deploys need).
+PROBE_VERB = "probe"
+OWNER_VERBS = ROOT_VERBS + (PROBE_VERB,)
+VERBS = ("realms", PROBE_VERB) + PROJECT_VERBS + REALM_VERBS + ROOT_VERBS
 DATA_VERBS = ("membership", "status", "realms", "invite", "members", "disable", "enable", "reinvite",
               "rotate")
 DEPLOY_USER = "deploy"
@@ -37,15 +40,16 @@ _FLAGS = {
     "ensure": {"--staging"},
     "revert": {"--staging"},
     "rotate": {"--staging", "--revoke-previous", "--revoke-sessions"},
-    "invite": {"--realm-admin"},
+    # The name hint is personal data: it comes on stdin, never on argv (ps, sudo logs).
+    "invite": {"--realm-admin", "--name-hint-stdin"},
 }
-_VALUED = {"invite": {"--role", "--ttl", "--name-hint"}, "reinvite": {"--ttl"}}
+_VALUED = {"invite": {"--role", "--ttl"}, "reinvite": {"--ttl"}}
 _USAGE = {
-    "realms": "realms", "ensure": "ensure <project> [--staging]", "commit": "commit <project>",
+    "realms": "realms", "probe": "probe", "ensure": "ensure <project> [--staging]", "commit": "commit <project>",
     "revert": "revert <project> [--staging]", "leave": "leave <project>", "membership": "membership <project>",
     "status": "status <project>",
     "rotate": "rotate <project> [--staging] [--revoke-previous] [--revoke-sessions]",
-    "invite": "invite <realm> [--role R]... [--realm-admin] [--ttl SECONDS] [--name-hint TEXT]",
+    "invite": "invite <realm> [--role R]... [--realm-admin] [--ttl SECONDS] [--name-hint-stdin]",
     "members": "members <realm>", "disable": "disable <realm> <user_id>",
     "enable": "enable <realm> <user_id>", "reinvite": "reinvite <realm> <user_id> [--ttl SECONDS]",
     "reconcile": "reconcile <realm>", "retire": "retire <realm>", "prune": "prune <realm>",
@@ -80,7 +84,8 @@ class Request:
     realm_admin: bool = False
     roles: tuple[str, ...] = ()
     ttl: int | None = None
-    name_hint: str | None = None
+    name_hint_stdin: bool = False
+    name_hint: str | None = None      # read from stdin by the helper, never parsed from argv
 
 
 def _project(value: str, verb: str) -> str:
@@ -104,9 +109,17 @@ def _ttl(value: str, verb: str) -> int:
     return int(value)
 
 
-def _name_hint(value: str, verb: str) -> str:
+def read_name_hint(stream) -> str:
+    """The invite's name hint from stdin (--name-hint-stdin): one line, its
+    newline dropped, 1 to NAME_HINT_MAX printable characters."""
+    raw = stream.buffer.read(NAME_HINT_MAX * 4 + 2) if hasattr(stream, "buffer") else stream.read().encode()
+    try:
+        value = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise usage("the name hint on stdin is not UTF-8", "invite") from None
+    value = value[:-1] if value.endswith("\n") else value
     if not 1 <= len(value) <= NAME_HINT_MAX or not value.isprintable():
-        raise usage(f"--name-hint must be 1 to {NAME_HINT_MAX} printable characters", verb)
+        raise usage(f"the name hint on stdin must be 1 to {NAME_HINT_MAX} printable characters", "invite")
     return value
 
 
@@ -132,12 +145,10 @@ def _options(verb: str, rest: list[str]) -> dict:
                 if value in out["roles"]:
                     raise usage(f"--role {value} is given twice", verb)
                 out["roles"].append(value)
-            elif token in ("--ttl", "--name-hint") and token[2:].replace("-", "_") in out:
+            elif "ttl" in out:
                 raise usage(f"{token} is given twice", verb)
-            elif token == "--ttl":
-                out["ttl"] = _ttl(value, verb)
             else:
-                out["name_hint"] = _name_hint(value, verb)
+                out["ttl"] = _ttl(value, verb)
         else:
             raise usage(f"unexpected argument {token!r}", verb)
         i += 1
@@ -151,9 +162,9 @@ def parse_argv(argv: list[str]) -> Request:
     verb, rest = argv[0], list(argv[1:])
     if verb not in VERBS:
         raise usage(f"unknown verb {verb!r}; verbs are {', '.join(VERBS)}")
-    if verb == "realms":
+    if verb in ("realms", PROBE_VERB):
         if rest:
-            raise usage("realms takes no arguments", verb)
+            raise usage(f"{verb} takes no arguments", verb)
         return Request(verb)
     if not rest:
         raise usage(f"{verb} needs a {'project' if verb in PROJECT_VERBS else 'realm'} name", verb)

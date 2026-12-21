@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Root's identity entry, refreshed with the other helpers on install and upgrade.
 # The wrapper checks the verb and the shape of its first argument; the Python
-# helper validates every argument again. Root-only verbs are refused for the
-# deploy user. Only retire keeps the terminal on stdin (it asks for the typed
-# realm name); every other verb runs with stdin closed.
+# helper validates every argument again. Root-only verbs (and the gate probe)
+# are refused for the deploy user. Only retire (the typed realm name) and invite
+# (an optional name hint, kept off argv) keep stdin; every other verb runs with
+# stdin closed.
 set -euo pipefail
 : "${BOXMUNGE_ROOT:?}"
 rm -f "${BOXMUNGE_ROOT}/bin/.boxmunge-identity."*
@@ -16,20 +17,24 @@ die() { echo "boxmunge-identity: $1" >&2; exit 64; }
 [ "$#" -ge 1 ] || die 'use: boxmunge-identity <verb> ...'
 case "$1" in
     realms) [ "$#" -eq 1 ] || die 'realms takes no arguments' ;;
+    probe)
+        [ "$#" -eq 1 ] || die 'probe takes no arguments'
+        [ "${SUDO_USER:-}" != deploy ] \
+            || die "probe is the owner's step; as the supervisor run: sudo $0 probe" ;;
     ensure|commit|revert|leave|membership|status|rotate|invite|members|disable|enable|reinvite) ;;
     reconcile|retire|prune)
         [ "${SUDO_USER:-}" != deploy ] \
             || die "$1 is the owner's step; as the supervisor run: sudo boxmunge-server identity $1 <realm>" ;;
-    *) die "unknown verb: use one of realms ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune" ;;
+    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune" ;;
 esac
-if [ "$1" != realms ]; then
+if [ "$1" != realms ] && [ "$1" != probe ]; then
     [ "$#" -ge 2 ] || die "$1 needs a project or realm name"
     case "$2" in ''|-*|*[!a-z0-9-]*)
         die 'project and realm names must be lowercase letters, digits and hyphens' ;;
     esac
 fi
 cd / || exit 70
-if [ "$1" = retire ]; then
+if [ "$1" = retire ] || [ "$1" = invite ]; then
     exec /usr/bin/env -i LC_ALL=C PYTHONSAFEPATH=1 PATH=/usr/sbin:/usr/bin:/sbin:/bin \
         ${SUDO_UID:+"SUDO_UID=$SUDO_UID"} ${SUDO_USER:+"SUDO_USER=$SUDO_USER"} \
         /opt/boxmunge/env-active/bin/python -I -m boxmunge.commands.identity_ensure "$@"

@@ -53,12 +53,14 @@ def _helper_missing() -> IdentityHelperError:
                       "Re-run the upgrade (install.sh may not have finished).")
 
 
-def _run(paths, argv: list[str]) -> subprocess.CompletedProcess:
+def _run(paths, argv: list[str], stdin_text: str | None = None) -> subprocess.CompletedProcess:
+    """`stdin_text` (an invite's name hint) goes on stdin, never argv."""
     command = [str(paths.bin / HELPER), *argv]
     if os.geteuid() != 0:
         command = ["sudo", "-n", *command]
     try:
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+        stdin = {"stdin": subprocess.DEVNULL} if stdin_text is None else {"input": stdin_text.encode("utf-8")}
+        result = subprocess.run(command, **stdin, capture_output=True,
                                 timeout=TIMEOUT_SECONDS, check=False, env=dict(ENV))
     except FileNotFoundError:
         raise _helper_missing() from None
@@ -105,7 +107,7 @@ def _argv(verb: str, args: dict) -> list[str]:
         if args.get("ttl_seconds") is not None:
             out += ["--ttl", str(int(args["ttl_seconds"]))]
         if args.get("name_hint") is not None:
-            out += ["--name-hint", args["name_hint"]]
+            out.append("--name-hint-stdin")   # the hint itself goes on stdin (_stdin)
         return out
     if verb == "members":
         return ["members", args["realm"]]
@@ -139,7 +141,10 @@ def call(paths, verb: str, args: dict) -> dict:
     """One data verb (realms, status, rotate, invite, members, disable, enable,
     reinvite); the helper's JSON answer. Never logged."""
     argv = _argv(verb, args)
-    data = _json(_run(paths, argv), verb)
+    hint = args.get("name_hint") if verb == "invite" else None
+    if hint is not None and (not isinstance(hint, str) or "\n" in hint):
+        raise ValueError("name_hint must be one line of text")
+    data = _json(_run(paths, argv, None if hint is None else hint + "\n"), verb)
     problem = count_problem(verb, data)
     if problem:
         raise _transport(f"The identity helper's answer to {verb} {problem}",

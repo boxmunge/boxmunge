@@ -56,7 +56,7 @@ def no_gates(monkeypatch):
     ("invite", {"realm": "shop", "roles": ["admin", "member"], "realm_admin": True, "ttl_seconds": 600,
                 "name_hint": "Sam Smith"},
      ["invite", "shop", "--role", "admin", "--role", "member", "--realm-admin", "--ttl", "600",
-      "--name-hint", "Sam Smith"]),
+      "--name-hint-stdin"]),
     ("invite", {"realm": "shop", "roles": [], "realm_admin": False}, ["invite", "shop"]),
     ("members", {"realm": "shop"}, ["members", "shop"]),
     ("disable", {"realm": "shop", "user_id": USER}, ["disable", "shop", USER]),
@@ -72,7 +72,12 @@ def test_call_builds_argv_and_parses_one_json_line(paths, monkeypatch, verb, arg
     command, kw = rec.calls[0]
     assert command == ["sudo", "-n", str(paths.bin / "boxmunge-identity"), *argv]
     assert kw["env"] == {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
-    assert kw["timeout"] == 60 and kw["stdin"] == subprocess.DEVNULL
+    assert kw["timeout"] == 60
+    if "name_hint" in args:   # personal data: on stdin, never argv
+        assert kw["input"] == b"Sam Smith\n" and "stdin" not in kw
+        assert all("Sam" not in a for a in command)
+    else:
+        assert kw["stdin"] == subprocess.DEVNULL
 
 
 def test_no_sudo_as_root(paths, monkeypatch):

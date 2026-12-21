@@ -30,8 +30,14 @@ def _data(paths) -> dict:
     return realms.load(paths) or realms.empty()
 
 
+def _clients(status: dict) -> list[dict]:
+    """The realm's clients; null (not an empty list) on a realm that isn't ready,
+    which the contract allows: such a realm reports no client."""
+    return status["clients"] if status["clients"] is not None else []
+
+
 def _client(status: dict, label: str) -> dict | None:
-    found = next((c for c in status["clients"] if c["label"] == label), None)
+    found = next((c for c in _clients(status) if c["label"] == label), None)
     return None if found is None else {k: found[k] for k in CLIENT_KEYS}
 
 
@@ -107,7 +113,7 @@ def status(paths, idp: AdminClient, req: Request) -> dict:
     if block is not None:
         roles = list(block["roles"])
     else:
-        roles = next((list(c["allowed_roles"]) for c in st["clients"] if c["label"] == project), [])
+        roles = next((list(c["allowed_roles"]) for c in _clients(st) if c["label"] == project), [])
     return {"project": project, "realm": realm, "auth_host": st["auth_host"], "issuer": st["issuer"],
             "state": st["state"], "membership": membership, "revision": st["revision"], "roles": roles,
             "client": prod, "staging_client": stage, "brand": describe_brand(st["brand"]),

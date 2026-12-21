@@ -21,13 +21,14 @@ import json
 import os
 import socket
 import sys
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from boxmunge.identity import realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal, UnixSocketTransport
 from boxmunge.identity.helper_args import (
-    DATA_VERBS, DEPLOY_USER, EXIT_BUSY, EXIT_MISSING, EXIT_REFUSED, EXIT_TRANSPORT, EXIT_USAGE, ROOT_VERBS,
-    HelperError, Request, parse_argv)
+    DATA_VERBS, DEPLOY_USER, EXIT_BUSY, EXIT_MISSING, EXIT_REFUSED, EXIT_TRANSPORT, EXIT_USAGE, OWNER_VERBS,
+    PROBE_VERB, ROOT_VERBS, HelperError, Request, parse_argv, read_name_hint)
 from boxmunge.identity.provision import Outcome, ProvisionRefused, Provisioner, staging_before_production
 from boxmunge.identity.reconcile import ReconcileRefused
 from boxmunge.identity.release_source import (
@@ -51,6 +52,19 @@ class _Transport(UnixSocketTransport):
             raise IdentityRefusal("exchange", "internal", None,
                                   f"The connection to the identity service at {self.path} failed ({exc}).",
                                   "Check boxmunge health; retry once the identity service is healthy.") from exc
+
+
+# The deploy side gives up on the helper after identity_client.TIMEOUT_SECONDS (60 s) and kills sudo,
+# which doesn't pass SIGKILL on: the helper ends itself first, so it can't write identity.env after
+# the deploy has moved on. Every write it makes is atomic, so this is the same as a crash, which the
+# next ensure recovers from.
+RUNTIME_LIMIT_SECONDS = 50
+
+
+def _bound_runtime() -> None:
+    import signal
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(RUNTIME_LIMIT_SECONDS)
 
 
 def _euid() -> int:
@@ -147,9 +161,28 @@ def ensure(paths, idp_factory, req: Request) -> Outcome:
     return out
 
 
+def _open_release(paths, project: str) -> str | None:
+    """The release the project's open intent was staged for, or None."""
+    for entry in (realms.load(paths) or realms.empty())["realms"].values():
+        if entry["intent"] and entry["intent"]["project"] == project:
+            return entry["intent"]["release"]
+    return None
+
+
 def commit(paths, idp_factory, req: Request) -> Outcome:
+    """Commit only what the deploy state records as live and deployed: the
+    intent's own release, with outcome "deployed". Anything else (a rollback
+    recorded over a failed join, say) is refused and the intent stays open."""
     if identity_absent(paths):
         return Outcome()
+    release = _open_release(paths, req.project)
+    if release is None:
+        return Outcome()
+    if not active_and_healthy(paths, req.project, release):
+        raise ProvisionRefused(
+            f"{req.project}'s identity change was staged for release {release}, which the deploy state "
+            f"doesn't record as live and deployed, so it is not committed. Nothing was changed. Deploy "
+            f"{req.project} again: its deploy finishes or reverts the change.")
     return _provisioner(paths, idp_factory()).commit(req.project)
 
 
@@ -204,6 +237,13 @@ def run(paths, req: Request, *, idp_factory=None, ask=_ask_tty) -> int:
     who = actor()
     idp_factory = idp_factory or (lambda: admin_client(who))
     from boxmunge.identity.notices import deliver
+    if req.verb == PROBE_VERB:
+        from boxmunge.identity.gate_probe_cmd import run as run_probe
+        for text in run_probe(paths):
+            print(text)
+        return 0
+    if req.name_hint_stdin:
+        req = replace(req, name_hint=read_name_hint(sys.stdin))
     if req.verb in ROOT_VERBS:
         from boxmunge.commands.identity_admin_cmd import ROOT
         idp = idp_factory()
@@ -234,9 +274,11 @@ def main(argv: list[str] | None = None, *, paths=None, idp_factory=None, ask=_as
         if _euid() != 0:
             raise HelperError(EXIT_REFUSED, "The identity helper must run as root.",
                               f"Run it through sudo: sudo boxmunge-identity {req.verb} ...")
-        if req.verb in ROOT_VERBS and os.environ.get("SUDO_USER") == DEPLOY_USER:
+        if req.verb in OWNER_VERBS and os.environ.get("SUDO_USER") == DEPLOY_USER:
+            what = f"sudo {(paths or BoxPaths()).bin / 'boxmunge-identity'} probe" if req.verb == PROBE_VERB \
+                else f"sudo boxmunge-server identity {req.verb} {req.realm}"
             raise HelperError(EXIT_USAGE, f"{req.verb} is the owner's step and can't be run by the deploy user.",
-                              f"As the supervisor: sudo boxmunge-server identity {req.verb} {req.realm}")
+                              f"As the supervisor: {what}")
         return run(paths or BoxPaths(), req, idp_factory=idp_factory, ask=ask)
     except (HelperError, ReleaseRefused, ReconcileRefused, LockBusy, IdentityRefusal, ProvisionRefused,
             realms.RealmsFileError, StateError, OSError, ValueError) as exc:
@@ -246,4 +288,6 @@ def main(argv: list[str] | None = None, *, paths=None, idp_factory=None, ask=_as
 
 
 if __name__ == "__main__":
+    if (sys.argv[1:2] or [""])[0] not in ("retire", PROBE_VERB):   # interactive, or minutes of Docker
+        _bound_runtime()
     sys.exit(main())

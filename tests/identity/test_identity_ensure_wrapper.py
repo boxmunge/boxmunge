@@ -347,3 +347,59 @@ def test_prune_purges_disabled_roles_and_keeps_agreement(box, capsys):
     assert "Role editor purged" in capsys.readouterr().out
     assert "editor" not in box.fake.realms["shop"].roles
     assert box.run("ensure", "shop") == 0
+
+
+# ---- the name hint on stdin, the gate probe verb, a realm that isn't ready -----------
+
+def test_wrapper_keeps_stdin_for_invite_and_refuses_probe_for_deploy(stubbed):
+    result = _run(stubbed, ["invite", "shop", "--name-hint-stdin"], stdin="Sam\n")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[1] == "stdin=Sam"
+    refused = _run(stubbed, ["probe"])
+    assert refused.returncode == 64 and "owner's step" in refused.stderr and " probe" in refused.stderr
+    assert _run(stubbed, ["probe", "x"], sudo_user="admin").returncode == 64
+    ran = _run(stubbed, ["probe"], sudo_user="admin")
+    assert ran.returncode == 0 and ran.stdout.splitlines() == [
+        "args=-I -m boxmunge.commands.identity_ensure probe", "stdin="]
+
+
+def test_invite_name_hint_comes_from_stdin_never_argv(box, monkeypatch, capsys):
+    import io
+    box.deploy("shop", manifest("shop"))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO("Zoë Smith\n".encode())))
+    assert box.run("invite", "shop", "--name-hint-stdin") == 0
+    assert [a for op, a in box.fake.calls if op == "invite.create"][-1]["name_hint"] == "Zoë Smith"
+    capsys.readouterr()
+    assert box.run("invite", "shop", "--name-hint", "Sam") == 64           # argv form is gone
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"x" * 65 + b"\n")))
+    assert box.run("invite", "shop", "--name-hint-stdin") == 64
+    assert "1 to 64 printable" in capsys.readouterr().err
+
+
+def test_probe_verb_runs_the_probe_and_is_the_owners(box, monkeypatch, capsys):
+    from boxmunge.identity import gate_probe_cmd
+    from boxmunge.identity.helper_args import EXIT_REFUSED, HelperError
+    monkeypatch.setattr(gate_probe_cmd, "run", lambda paths: ["Gate probe passed for Caddy x."])
+    assert box.run("probe") == 0
+    assert capsys.readouterr().out == "Gate probe passed for Caddy x.\n"
+
+    def fails(paths):
+        raise HelperError(EXIT_REFUSED, "The gate probe failed: gate module not installed.", "Install it.")
+    monkeypatch.setattr(gate_probe_cmd, "run", fails)
+    assert box.run("probe") == 65
+    monkeypatch.setenv("SUDO_USER", "deploy")
+    assert box.run("probe") == 64
+    assert "boxmunge-identity probe" in capsys.readouterr().err
+
+
+def test_status_of_a_realm_that_is_not_ready_reports_no_client(box, capsys):
+    from boxmunge.identity import helper_views
+    from boxmunge.identity.helper_args import Request
+    box.deploy("shop", manifest("shop"))
+
+    class NotReady:
+        def call(self, op, args):
+            return {"realm": "shop", "auth_host": "auth.example.com", "issuer": "https://auth.example.com/r/shop",
+                    "state": "store_too_new", "revision": None, "clients": None, "brand": None}
+    out = helper_views.status(box.paths, NotReady(), Request("status", project="shop"))
+    assert out["client"] is None and out["staging_client"] is None and out["state"] == "store_too_new"
