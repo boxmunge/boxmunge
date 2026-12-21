@@ -29,7 +29,7 @@ from boxmunge.backup_standing import (
     WARN_AFTER, Standing, awaiting_copy_since, remote_configured, stamp, standing,
 )
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.commands.health_state import last_started
+from boxmunge.commands.health_state import first_deployed
 from boxmunge.config import ConfigError
 from boxmunge.state import StateError
 
@@ -112,15 +112,18 @@ def check_backup_freshness(paths: BoxPaths, *, now: datetime | None = None) -> H
             problems.append(f"{project}: its backups cannot be checked: {e}")
             continue
         fresh += s.due and s.last_good is not None and now - s.last_good <= WARN_AFTER
-        try:
-            started = last_started(project, paths)
-        except StateError as e:
-            problems.append(f"{project}: {e}")
-            continue
-        # Started less than a night ago: its first backup is pending, not missing.
-        young = started is not None and now - started <= WARN_AFTER
-        if young and s.due and s.last_good is None:
-            waiting.append(project)
+        young = False
+        if s.due and s.last_good is None:
+            # First deployed less than a night ago: its first backup is pending, not
+            # missing. A redeploy does not restart the clock; no record means not young.
+            try:
+                first = first_deployed(project, paths)
+            except StateError as e:
+                problems.append(f"{project}: {e}")
+                continue
+            young = first is not None and now - first <= WARN_AFTER
+            if young:
+                waiting.append(project)
         problems.extend(_project_problems(s, sync, now, young))
     if problems:
         return HealthCheck(NAME, "warn", "; ".join(problems))

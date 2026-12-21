@@ -324,5 +324,18 @@ def test_check_on_a_born_remapped_box_says_so_before_anything_else(paths, monkey
     paths.config_file.write_text(f"userns:\n  name: {REMAP_NAME}\n  offset: {RANGE}\n")
     (paths.config / "ui.json").write_text("{}")
     monkeypatch.setattr(userns_cmd, "take_inventory", lambda p: pytest.fail("inventoried"))
+    monkeypatch.setattr(userns_cmd.uo, "remap_offset", lambda p: RANGE)
     assert userns_cmd.run_check(paths) == 0
     assert capsys.readouterr().out == "VERDICT: already remapped; nothing to migrate\n"
+
+
+def test_a_record_the_daemon_does_not_back_is_no_verdict_of_remapped(paths, monkeypatch, capsys) -> None:
+    from boxmunge.userns.offset import RANGE, REMAP_NAME, RemapError
+    paths.config_file.write_text(f"userns:\n  name: {REMAP_NAME}\n  offset: {RANGE}\n")
+
+    def inconsistent(p):
+        raise RemapError("user-namespace remapping is inconsistent: the running daemon is not remapped")
+    monkeypatch.setattr(userns_cmd.uo, "remap_offset", inconsistent)
+    assert userns_cmd.run_check(paths) == 0
+    out = capsys.readouterr().out
+    assert "already remapped" not in out and "inconsistent" in out

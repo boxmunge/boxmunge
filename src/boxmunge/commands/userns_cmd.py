@@ -82,7 +82,7 @@ def run_check(paths: BoxPaths) -> int:
     A migration stopped before its switch resumes through phase 0's checks
     (engine._phase0), so those run here as the resume will run them."""
     try:
-        if state(load_journal(paths)) is State.NONE and uo.recorded_offset(paths) is not None:
+        if state(load_journal(paths)) is State.NONE and uo.remap_offset(paths) != 0:
             # Born remapped (a fresh install): no migration ever ran, and none is due.
             print("VERDICT: already remapped; nothing to migrate")
             return 0

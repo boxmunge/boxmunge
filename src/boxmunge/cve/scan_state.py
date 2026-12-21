@@ -180,6 +180,11 @@ NO_CONTAINER_REASON = (
     "identified; redeploy the project so it can be scanned")
 
 
+def never_scanned(path: Path) -> bool:
+    """Whether the project has no scan state at all. Raises OSError."""
+    return read_text_nofollow_or_none(path) is None
+
+
 def scan_problem(path: Path, project: str, now: datetime,
                  started_at: datetime | None = None) -> str | None:
     """Why the project has no current, complete scan result at ``path``, or

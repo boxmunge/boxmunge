@@ -104,6 +104,8 @@ def record_deploy_state(
         **current,
         "current_ref": ref,
         "deployed_at": now_iso,
+        # Set once, never moved by a redeploy: how long the project has existed.
+        "first_deployed_at": current.get("first_deployed_at", now_iso),
         # Drives the health-check grace window in health_state.update_health_state.
         # Updated on resume too; spurious mid-startup smoke flakes get masked.
         "last_started_at": now_iso,
