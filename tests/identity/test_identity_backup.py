@@ -244,7 +244,12 @@ def test_pre_upgrade_prints_progress_per_realm(ibox):
     records = pre_upgrade(ibox.backups(), "sha256:" + "a" * 64, progress=seen.append)
     assert seen == ["Snapshotting realm 1 of 2: forum…", "Snapshotting realm 2 of 2: shop…"]
     assert {r["kind"] for r in records} == {"pre-upgrade"} and {r["for_pin"] for r in records} == {"sha256:" + "a" * 64}
-    assert json.loads(ibox.offbox.files["shop/head.json"])["seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]
+    assert _signed(ibox, "shop/head.json")["seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]
+
+
+def _signed(ibox, rel):
+    """The record in the signed off-box envelope at `rel` (refused unless it checks out)."""
+    return ibox.sealer.unseal(ibox.offbox.files[rel], rel).record
 
 
 def _offbox_journal(ibox, owner="shop"):
@@ -259,7 +264,7 @@ def test_off_box_holds_one_latest_object_per_journal_however_often_it_ships(ibox
         tick(ibox.backups())
     assert _offbox_journal(ibox) == ["latest.jsonl.age", "latest.jsonl.json"]
     assert _offbox_journal(ibox, INSTANCE) == ["latest.jsonl.age", "latest.jsonl.json"]
-    record = json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])
+    record = _signed(ibox, "shop/journal/latest.jsonl.json")
     assert record["file"] == "latest.jsonl" and record["last_seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]
     payload = ibox.offbox.files["shop/journal/latest.jsonl.age"]
     [local] = _latest(ibox.store, "shop")
@@ -272,31 +277,32 @@ def test_a_broken_copy_goes_off_box_under_its_own_name_and_latest_is_kept(ibox):
     [unverified] = [r for r in ibox.store.journal_records("shop") if r["role"] == "unverified"]
     assert f"{unverified['file']}.age" in names and "latest.jsonl.age" in names
     kept = _latest(ibox.store, "shop")[0]
-    assert json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])["last_seq"] == kept["last_seq"]
+    assert _signed(ibox, "shop/journal/latest.jsonl.json")["last_seq"] == kept["last_seq"]
 
 
 def test_a_reanchor_ships_the_old_copy_under_its_name_before_replacing_latest(ibox):
     kept, _ = _reanchor(ibox)
     names = _offbox_journal(ibox)
     assert f"{kept['file']}.age" in names and f"{kept['file']}.json" in names
-    assert json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])["first"]["event"] == "journal.started"
+    assert _signed(ibox, "shop/journal/latest.jsonl.json")["first"]["event"] == "journal.started"
 
 
 def test_an_off_box_latest_this_box_did_not_write_is_kept_and_named(ibox):
     ibox.deploy("shop", manifest("shop"))
     tick(ibox.backups())
-    ibox.offbox.files["shop/journal/latest.jsonl.json"] = json.dumps({"last_seq": 1, "last_hash": "a" * 64}).encode()
+    forged = json.dumps({"last_seq": 1, "last_hash": "a" * 64}).encode()     # unsigned
+    ibox.offbox.files["shop/journal/latest.jsonl.json"] = forged
     ibox.fake.add_user("shop")
     ibox.later(minutes=5)
     state, _ = tick(ibox.backups())
     [local] = _latest(ibox.store, "shop")
     assert f"{local['file']}.age" in _offbox_journal(ibox)
-    assert json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])["last_seq"] == 1     # not overwritten
+    assert ibox.offbox.files["shop/journal/latest.jsonl.json"] == forged       # not overwritten
     assert any("isn't the one this box last wrote" in e["message"] for e in state["errors"])
 
 
 def test_a_rebuilt_box_never_deletes_the_previous_boxs_off_box_snapshots(ibox):
-    from boxmunge.identity.restore_source import fetch
+    from boxmunge.identity.restore_source import apply, survey
     ibox.deploy("shop", manifest("shop"))
     for _ in range(3):
         tick(ibox.backups())
@@ -306,7 +312,7 @@ def test_a_rebuilt_box_never_deletes_the_previous_boxs_off_box_snapshots(ibox):
     # Rebuild: empty local store and state (no upload ledger), then the restore's fetch.
     import shutil
     shutil.rmtree(ibox.store.root.path)
-    assert fetch(ibox.store, ibox.offbox, "shop")
+    assert apply(ibox.store, ibox.offbox, survey(ibox.store, ibox.offbox, ibox.sealer, "shop"), "shop")
     assert len(ibox.store.snapshot_records("shop")) == 3
     for _ in range(DAILY_KEEP + 2):                  # the new box's own dailies push the old ones out
         tick(ibox.backups())

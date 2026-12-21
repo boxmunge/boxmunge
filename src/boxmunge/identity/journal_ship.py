@@ -20,14 +20,20 @@ from __future__ import annotations
 import sys
 from datetime import datetime, timedelta, timezone
 
+from boxmunge.backup import BackupError
 from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup import (
     NOT_READY, STATE, Backups, CollectError, empty_state, parse_time, rfc3339)
+from boxmunge.identity.backup_store import BackupsBusy
 from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.root_dir import RootDirError
+from boxmunge.system_container import SystemContainerError
 
 SNAPSHOT_EVERY = timedelta(hours=24)
 EXPORT_EVERY = timedelta(hours=24)
+# age runs in the system container (SystemContainerError, BackupError for a missing key).
+TICK_ERRORS = (IdentityRefusal, CollectError, JournalCopyError, RootDirError, OSError, SystemContainerError,
+               BackupError)
 NO_OFFBOX_WARNING = ("No off-box destination is configured (backup_remote), so the identity journals are kept "
                      "on this box only: a restore onto a rebuilt box will need accept_journal_gap and loses "
                      "revocations made after the last backup copied elsewhere.")
@@ -37,16 +43,42 @@ def _due(stamp: str | None, now: datetime, every: timedelta) -> bool:
     return stamp is None or now - parse_time(stamp) >= every
 
 
-def tick(backups: Backups) -> tuple[dict, list[str]]:
-    """One run; (the state written, lines for the journal). Snapshot and export
-    failures are recorded per realm and the rest still runs."""
+def tick(backups: Backups) -> tuple[dict | None, list[str]]:
+    """One run; (the state written, or None when skipped; lines for the journal). Snapshot and export
+    failures are recorded per realm and the rest still runs; whatever stops a
+    run is recorded in the state too, so health sees it. A run that finds the
+    lock held (a restore, an off-box adopt or pre-upgrade snapshots) skips."""
+    try:
+        with backups.store.lock(0, "the identity journal tick"):
+            return _tick(backups)
+    except BackupsBusy as exc:
+        return None, [f"Skipped: {exc}"]
+
+
+def _tick(backups: Backups) -> tuple[dict, list[str]]:
     now = backups.now()
     state = backups.store.read_json(STATE, empty_state())
-    backups.unshipped = list(state["unshipped"])
-    backups.offbox_latest = dict(state["offbox_latest"])
-    backups.uploaded = set(state["uploaded"])
+    backups.load(state)
     lines: list[str] = []
     failures: list[dict] = []
+    try:
+        _collect(backups, state, now, lines, failures)
+        for removed in backups.prune():
+            lines.append(f"Pruned {removed}.")
+    except TICK_ERRORS as exc:
+        failures.append({"realm": None, "message": f"The identity backup run stopped: {exc}"})
+    before = len(backups.errors)
+    state["sync_error"] = backups.ship()
+    state["errors"] = state["errors"] + backups.errors[before:]
+    backups.dump(state)
+    state.update(failures=failures, sync_warnings=backups.warnings)
+    backups.store.write_json(STATE, state)
+    if not backups.offbox.configured:
+        lines.append(NO_OFFBOX_WARNING)
+    return state, lines
+
+
+def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], failures: list[dict]) -> None:
     health = backups.idp.call("health", {})
     by_id = {r["realm_id"]: r["realm"] for r in health["realms"]}
     known = state["realms"]
@@ -58,38 +90,36 @@ def tick(backups: Backups) -> tuple[dict, list[str]]:
             continue
         try:
             record = backups.snapshot(row["realm"], "daily")
-        except (IdentityRefusal, CollectError, RootDirError, OSError) as exc:
+        except TICK_ERRORS as exc:
             failures.append({"realm": row["realm"], "message": f"The daily snapshot failed: {exc}"})
             continue
         entry["snapshot_at"], snapped = rfc3339(now), True
         lines.append(f"Snapshot of realm {row['realm']}: {record['file']}.")
     advanced = [r["realm"] for r in health["realms"]
                 if known[r["realm"]]["exported_seq"] is None or r["journal_last_seq"] > known[r["realm"]]["exported_seq"]]
-    if snapped or advanced or _due(state["last_export_at"], now, EXPORT_EVERY):
-        backups.errors = []
-        try:
-            exported = backups.export_journals(by_id)
-        except (IdentityRefusal, CollectError, JournalCopyError, RootDirError, OSError) as exc:
-            failures.append({"realm": None, "message": f"journal.export failed: {exc}"})
-        else:
-            state["last_export_at"] = rfc3339(now)
-            state["errors"] = backups.errors
-            for realm, entry in known.items():
-                if realm in exported:
-                    entry.update(exported_seq=exported[realm]["seq"], exported_hash=exported[realm]["hash"],
-                                 exported_at=rfc3339(now))
-            lines.append(f"Exported the identity journals ({', '.join(advanced) or 'daily copy'}).")
-    for removed in backups.prune():
-        lines.append(f"Pruned {removed}.")
-    before = len(backups.errors)
-    state["sync_error"] = backups.ship()
-    state["errors"] = state["errors"] + backups.errors[before:]
-    state.update(unshipped=backups.unshipped, failures=failures, offbox=backups.offbox.configured,
-                 offbox_latest=backups.offbox_latest, uploaded=sorted(backups.uploaded))
-    backups.store.write_json(STATE, state)
-    if not backups.offbox.configured:
-        lines.append(NO_OFFBOX_WARNING)
-    return state, lines
+    if not (snapped or advanced or _due(state["last_export_at"], now, EXPORT_EVERY)):
+        return
+    backups.errors = []
+    try:
+        exported = backups.export_journals(by_id)
+    except TICK_ERRORS as exc:
+        failures.append({"realm": None, "message": f"journal.export failed: {exc}"})
+        return
+    state["last_export_at"] = rfc3339(now)
+    state["errors"] = backups.errors
+    for realm, entry in known.items():
+        if realm in exported:
+            entry.update(exported_seq=exported[realm]["seq"], exported_hash=exported[realm]["hash"],
+                         exported_at=rfc3339(now))
+    lines.append(f"Exported the identity journals ({', '.join(advanced) or 'daily copy'}).")
+
+
+def record_failure(store, message: str) -> None:
+    """A run that couldn't start (its configuration can't be read): recorded for health."""
+    with store.lock(0, "the identity journal tick"):
+        state = store.read_json(STATE, empty_state())
+        state["failures"] = [{"realm": None, "message": message}]
+        store.write_json(STATE, state)
 
 
 def read_state(store) -> dict:
@@ -101,8 +131,10 @@ def main() -> int:
     import os
 
     from boxmunge.commands.identity_ensure import admin_client
+    from boxmunge.config import ConfigError
     from boxmunge.identity.backup_store import AgeCipher, Store
     from boxmunge.identity.offbox import from_config
+    from boxmunge.identity.offbox_seal import Sealer
     from boxmunge.log import log_error
     from boxmunge.paths import BoxPaths
     if os.geteuid() != 0:
@@ -110,11 +142,26 @@ def main() -> int:
         return 1
     paths = BoxPaths()
     store = Store(paths, AgeCipher(paths))
-    backups = Backups(paths, admin_client("operator:supervisor"), store, from_config(paths),
+    try:
+        offbox = from_config(paths)
+    except ConfigError as exc:
+        problem = f"The identity backups didn't run: boxmunge.yml can't be read ({exc})."
+        try:
+            record_failure(store, problem)
+        except BackupsBusy as busy:     # a restore or adopt holds the state; the error is still logged
+            print(f"WARNING: {busy}", file=sys.stderr)
+        print(f"ERROR: {problem}", file=sys.stderr)
+        log_error("identity-backup", problem, paths)
+        return 1
+    backups = Backups(paths, admin_client("operator:supervisor"), store, offbox, Sealer(paths),
                       now=lambda: datetime.now(timezone.utc))
     state, lines = tick(backups)
     for text in lines:
         print(text)
+    if state is None:
+        return 0
+    for warning in state["sync_warnings"]:
+        print(f"WARNING: {warning}", file=sys.stderr)
     problems = [f["message"] for f in state["failures"]] + [e["message"] for e in state["errors"]]
     if state["sync_error"]:
         problems.append(state["sync_error"])

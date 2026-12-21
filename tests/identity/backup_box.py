@@ -8,9 +8,11 @@ from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_store import Store
+from boxmunge.identity.offbox_seal import Sealer
 from tests.identity.backup_fakes import ExportingIdp, FakeCipher, FakeOffbox
 from tests.identity.idp_fixtures import COLORS, PNG
 from tests.identity.test_reconcile import Box, manifest
+from tests.snapshot_signing_helpers import signing_box
 
 
 class IdentityBox(Box):
@@ -22,9 +24,11 @@ class IdentityBox(Box):
         self.fake = ExportingIdp(host_paths.export_dir(self.paths))
         self.store = Store(self.paths, FakeCipher())
         self.offbox = FakeOffbox()
+        signing_box(self.paths)                 # the box's backup signing key signs the off-box records
+        self.sealer = Sealer(self.paths)
 
     def backups(self, offbox=None) -> Backups:
-        return Backups(self.paths, AdminClient(self.fake), self.store, offbox or self.offbox,
+        return Backups(self.paths, AdminClient(self.fake), self.store, offbox or self.offbox, Sealer(self.paths),
                        now=lambda: self.fake.clock)
 
     def later(self, **delta) -> None:

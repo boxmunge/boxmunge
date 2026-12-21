@@ -13,34 +13,35 @@ can't be copied yet is listed in the state record and retried next run.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient
-from boxmunge.identity.backup_store import INSTANCE, RECORD_LIMIT, Store
+from boxmunge.identity.backup_store import INSTANCE, Store
 from boxmunge.identity.journal_copies import (
     JournalCopyError, Verdict, broken_message, judge, parse, prunable_pre_anchor)
 from boxmunge.identity.offbox import Offbox, OffboxError
+from boxmunge.identity.offbox_seal import Sealer
+from boxmunge.identity.offbox_ship import Shipping
 from boxmunge.identity.root_dir import RootDir
 
 DAILY_KEEP = 7
 PRE_UPGRADE_GRACE = timedelta(days=14)
 JOURNAL_LIMIT = 256 * 1024 * 1024
 STATE = "state.json"
-LATEST = "latest.jsonl"     # the one off-box object per journal (see Backups._ship_latest)
+LONE_PAYLOAD_GRACE = timedelta(days=1)
 SWITCHES = "image-switches.json"
 NOT_READY = ("store_too_new", "journal_too_new")
+LOCK_WAIT = 15 * 60         # a shipping tick that is copying off-box finishes well inside this
 
 
 def empty_state() -> dict:
     return {"schema_version": 1, "realms": {}, "last_export_at": None, "unshipped": [], "errors": [],
-            "failures": [], "sync_error": None, "offbox": False, "offbox_latest": {},
-            "uploaded": []}
+            "failures": [], "sync_error": None, "sync_warnings": [], "offbox": False, "offbox_latest": {},
+            "offbox_head": {}, "offbox_extra": {}, "uploaded": []}
 
 
 def rfc3339(moment: datetime) -> str:
@@ -83,15 +84,19 @@ class CollectError(Exception):
 
 
 @dataclass
-class Backups:
+class Backups(Shipping):
     paths: object
     idp: AdminClient
     store: Store
     offbox: Offbox
+    sealer: Sealer
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     errors: list[dict] = field(default_factory=list)       # retention-rule failures this run
+    warnings: list[str] = field(default_factory=list)      # off-box deletes that failed this run
     unshipped: list[str] = field(default_factory=list)     # off-box steps not done yet (see ship)
-    offbox_latest: dict = field(default_factory=dict)      # owner -> {last_seq, last_hash} this box last wrote
+    offbox_latest: dict = field(default_factory=dict)      # owner -> {last_seq, last_hash, sha256, bytes} last written
+    offbox_head: dict = field(default_factory=dict)        # realm -> {seq, hash} this box last wrote
+    offbox_extra: dict = field(default_factory=dict)       # owner/journal or realm/head -> extra copies kept
     # The upload ledger: off-box names this box wrote. Only these are ever deleted off-box,
     # so a rebuilt box (empty ledger) never deletes what the previous box left there.
     uploaded: set[str] = field(default_factory=set)
@@ -167,9 +172,11 @@ class Backups:
             previous = latest[0] if latest else None
             verdict = judge(previous, parsed)
             if verdict is Verdict.BROKEN:
-                # Evidence: the first copy that broke the rule and the newest; none in between.
+                # Evidence: the first copy that broke the rule and the newest; none in between,
+                # here or off-box.
                 for r in [r for r in self.store.journal_records(owner) if r["role"] == "unverified"][1:]:
                     self.store.remove(where, r["file"])
+                    self._delete_offbox(f"{owner}/journal/{r['file']}")
             self.store.put(where, name, fd)
         finally:
             os.close(fd)
@@ -197,7 +204,7 @@ class Backups:
         if owner != INSTANCE:
             self.store.set_head({"realm": owner, "realm_id": f["journal"], "seq": f["last_seq"],
                                  "hash": f["last_hash"], "at": taken_at})
-            self.unshipped.append(f"copy {owner}/head.json")
+            self.unshipped.append(f"head {owner}")
 
     # ---- retention and shipping -------------------------------------------------
     def prune(self) -> list[str]:
@@ -223,7 +230,21 @@ class Backups:
             times += kept
             removed += self._prune_journals(realm, kept)
         removed += self._prune_journals(INSTANCE, times)
-        return removed
+        return removed + self._prune_lone_payloads()
+
+    def _prune_lone_payloads(self) -> list[str]:
+        """A payload whose record never got written (a crash between the two), once a day old."""
+        out = []
+        cutoff = self.now().timestamp() - LONE_PAYLOAD_GRACE.total_seconds()
+        places = [(f"{r}/snapshots", self.store.snapshots(r)) for r in self.store.realms()]
+        places += [(f"{o}/journal", self.store.journals(o)) for o in self.store.realms() + [INSTANCE]]
+        for rel_dir, where in places:
+            for stem, mtime in self.store.lone_payloads(where):
+                if mtime <= cutoff:
+                    where.remove_name(stem + ".age")
+                    out.append(f"{rel_dir}/{stem}.age (no record)")
+                    self._delete_offbox(f"{rel_dir}/{stem}")
+        return out
 
     def _prune_journals(self, owner: str, snapshot_times: list[str]) -> list[str]:
         out = []
@@ -237,93 +258,16 @@ class Backups:
         if self.offbox.configured:
             self.unshipped += [f"delete {stem}.age", f"delete {stem}.json"]
 
-    def ship(self) -> str | None:
-        """Do the queued off-box steps in order; None, or why one failed. Steps:
-        `copy <rel>` (a uniquely named file), `delete <rel>` (one pruned here), and
-        `latest <owner> <name>` (see _ship_latest). What isn't done stays queued."""
-        todo = list(dict.fromkeys(self.unshipped))
-        self.unshipped = []
-        if not self.offbox.configured:
-            return None
-        for i, step in enumerate(todo):
-            kind, _, arg = step.partition(" ")
-            try:
-                if kind == "copy":
-                    self._ship_copy(arg, arg)
-                elif kind == "delete":
-                    if arg in self.uploaded:
-                        self.offbox.delete(arg)
-                        self.uploaded.discard(arg)
-                elif kind == "latest":
-                    self._ship_latest(*arg.split(" "))
-                else:
-                    raise ValueError(f"unknown off-box step {step!r}")
-            except OffboxError as exc:
-                self.unshipped = todo[i:]
-                return f"The identity backups could not be copied off-box: {exc}"
-        return None
+    # ---- state ------------------------------------------------------------------
+    def load(self, state: dict) -> None:
+        """This box's off-box bookkeeping from state.json (see offbox_ship)."""
+        self.unshipped, self.uploaded = list(state["unshipped"]), set(state["uploaded"])
+        self.offbox_latest, self.offbox_head = dict(state["offbox_latest"]), dict(state["offbox_head"])
+        self.offbox_extra = {k: list(v) for k, v in state["offbox_extra"].items()}
 
-    def _local(self, rel: str) -> tuple[RootDir, str]:
-        owner_dir, _, name = rel.rpartition("/")
-        return RootDir(self.store.root.base, "backups", *owner_dir.split("/")), name
-
-    def _ship_copy(self, rel: str, dest: str) -> bool:
-        where, name = self._local(rel)
-        if not where.has(name):
-            return False    # pruned or superseded since; nothing to copy
-        fd = where.open_read(name)
-        try:
-            self.offbox.upload(dest, fd)
-        finally:
-            os.close(fd)
-        self.uploaded.add(dest)
-        return True
-
-    def _ship_latest(self, owner: str, name: str) -> None:
-        """One off-box object per journal, `<owner>/journal/latest.jsonl`, overwritten
-        only by a copy that passed the extension check (here, against the copy that
-        became the latest before it: extension is transitive, and a re-anchor's old
-        copy was shipped under its own name first). The off-box record must still be
-        the one this box last wrote; if it isn't, the new copy goes under its own
-        name, nothing is overwritten, and the realm gets an error."""
-        where, _ = self._local(f"{owner}/journal/{name}")
-        records = {r["file"]: r for r in self.store.journal_records(owner)}
-        if name not in records:
-            return          # superseded locally by a newer latest copy, which is queued too
-        record = records[name]
-        found = self._offbox_record(f"{owner}/journal/{LATEST}.json")
-        expected = self.offbox_latest.get(owner)
-        if (found and {"last_seq": found["last_seq"], "last_hash": found["last_hash"]}) != (expected or None):
-            self._ship_copy(f"{owner}/journal/{name}.age", f"{owner}/journal/{name}.age")
-            self._ship_copy(f"{owner}/journal/{name}.json", f"{owner}/journal/{name}.json")
-            self.errors.append({"realm": owner, "seq": record["last_seq"], "message": (
-                f"The off-box latest journal copy of {owner} isn't the one this box last wrote, so it was "
-                f"kept and the new copy was stored off-box as {name}. Find out what changed it.")})
-            return
-        self._ship_copy(f"{owner}/journal/{name}.age", f"{owner}/journal/{LATEST}.age")
-        self._upload_bytes(f"{owner}/journal/{LATEST}.json",
-                           (json.dumps({**record, "file": LATEST}, indent=2, sort_keys=True) + "\n").encode())
-        self.offbox_latest[owner] = {"last_seq": record["last_seq"], "last_hash": record["last_hash"]}
-
-    def _offbox_record(self, rel: str) -> dict | None:
-        folder, _, name = rel.rpartition("/")
-        if name not in self.offbox.names(folder):
-            return None
-        with tempfile.TemporaryFile() as f:
-            self.offbox.download(rel, f.fileno())
-            f.seek(0)
-            data = f.read(RECORD_LIMIT + 1)
-        try:
-            record = json.loads(data.decode("utf-8"))
-            return {"last_seq": int(record["last_seq"]), "last_hash": str(record["last_hash"])}
-        except (UnicodeDecodeError, ValueError, KeyError, TypeError):
-            return {"last_seq": -1, "last_hash": "unreadable"}
-
-    def _upload_bytes(self, rel: str, data: bytes) -> None:
-        with tempfile.TemporaryFile() as f:
-            f.write(data)
-            f.flush()
-            self.offbox.upload(rel, f.fileno())
+    def dump(self, state: dict) -> None:
+        state.update(unshipped=self.unshipped, uploaded=sorted(self.uploaded), offbox_latest=self.offbox_latest,
+                     offbox_head=self.offbox_head, offbox_extra=self.offbox_extra, offbox=self.offbox.configured)
 
 
 def superseded_pins(store: Store) -> dict[str, datetime]:
@@ -354,19 +298,18 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
     if blocked:
         raise CollectError(f"Realm {', '.join(blocked)} can't be snapshotted, so the identity image switch "
                            f"stops here; nothing was switched. See boxmunge health for the fix.")
-    state = backups.store.read_json(STATE, empty_state())
-    backups.unshipped, backups.offbox_latest = list(state["unshipped"]), dict(state["offbox_latest"])
-    backups.uploaded = set(state["uploaded"])
-    records = []
-    for i, row in enumerate(listed, start=1):
-        progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
-        records.append(backups.snapshot(row["realm"], "pre-upgrade", for_pin))
-    backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
-    problem = backups.ship()
-    state.update(unshipped=backups.unshipped, offbox_latest=backups.offbox_latest, sync_error=problem,
-                 uploaded=sorted(backups.uploaded),
-                 errors=state["errors"] + backups.errors)
-    backups.store.write_json(STATE, state)
+    with backups.store.lock(LOCK_WAIT, "the pre-upgrade identity snapshots"):
+        state = backups.store.read_json(STATE, empty_state())
+        backups.load(state)
+        records = []
+        for i, row in enumerate(listed, start=1):
+            progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
+            records.append(backups.snapshot(row["realm"], "pre-upgrade", for_pin))
+        backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
+        problem = backups.ship()
+        backups.dump(state)
+        state.update(sync_error=problem, sync_warnings=backups.warnings, errors=state["errors"] + backups.errors)
+        backups.store.write_json(STATE, state)
     if problem:
         raise OffboxError(problem + " The identity image switch stops here; nothing was switched.")
     return records
