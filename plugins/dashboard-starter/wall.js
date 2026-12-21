@@ -2,7 +2,7 @@
 "use strict";
 (() => {
   const $ = id => document.getElementById(id), root = $("wall"), grid = $("wall-grid");
-  const allowed = new Set(["stat", "sparkline", "heading", "health-strip", "table", "timeline", "status-grid", "chart", "feed"]);
+  const allowed = new Set(["stat", "sparkline", "heading", "health-strip", "table", "timeline", "status-grid", "chart", "feed", "donut"]);
   const builtin = new Set(["graphite", "fathom", "sodium", "phosphor"]);
   let stopped = false, poll = null, themeLink = null, activeTheme = null, lastUpdate = null, failures = 0, pollFailed = false;
   const controllers = new Set();
