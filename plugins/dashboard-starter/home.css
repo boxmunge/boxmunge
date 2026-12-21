@@ -57,6 +57,21 @@ a.prow:last-child{border-bottom-left-radius:inherit;border-bottom-right-radius:i
 .sec-h a.see:hover{color:var(--bm-text)}
 .act .when{margin-top:1px}
 
+/* running now (schedule.js): a dot whose halo flips once a second from a timer while a job runs;
+   no endless CSS animation, which would repaint the glass every frame */
+.sched .act.run{--c:var(--bm-accent)}
+.sched .beat{position:relative;width:8px;height:8px;margin:5px 4px 0;border-radius:50%;background:var(--c)}
+.sched .beat::after{content:"";position:absolute;inset:-4px;border-radius:50%;background:var(--c);opacity:.12}
+.sched[data-beat] .beat::after{opacity:.4}
+@media (prefers-reduced-motion:reduce){.sched .beat::after{display:none}}
+.sjs{display:flex;flex-direction:column;padding:var(--bm-s1) 0 var(--bm-s2)}
+.sjs:not(:first-child){border-top:var(--bm-bw) solid var(--bm-surface-border)}
+.sj{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:baseline;gap:var(--bm-s3);padding:3px var(--bm-s4);font-size:var(--bm-size-2);color:var(--bm-text-3)}
+.sj .jl{color:var(--bm-text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sj .jr{white-space:nowrap}
+.sj.c-danger .jr,.sj.c-warn .jr{color:var(--c);font-weight:var(--bm-w-medium)}
+.sj .jn{text-align:right;white-space:nowrap}
+
 /* traffic and shield */
 .tweb{padding:var(--bm-s1) 0}
 .tstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
