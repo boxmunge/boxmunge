@@ -1532,7 +1532,10 @@ not require the root security flag. Creating and extending also require permissi
 to read the bound project with `project.get`. Ending remains available after the
 plugin loses that project permission.
 
-- `walls.create` takes `{layout, label, project?, days?}`. Labels have 1–40
+- `walls.create` takes `{layout, label, project?, days?}`. The starter sends no
+  `project` any more: a view's panels name their own projects. `project` and the
+  `X-Boxmunge-Wall: <layout>@<project>` form serve only screens made from a
+  project template before 0.13.6, and go in 0.14. Labels have 1–40
   printable characters without control or bidi characters; `days` is 7, 30 or
   90 (default 30). The host comes from the caller's active registration.
   It returns `{id, url}`: a single-use pairing link valid for ten minutes.
@@ -1630,6 +1633,15 @@ layout. The screen adapts projected app rows directly, without source metadata.
 It validates grid and panel numbers before setting CSS and explains broken panels.
 HTTP 401, 403 and 410 stop polling. Unreadable responses show a plain message;
 transient failures back off, then stop after five failed polls with a reload prompt.
+
+A screen can also show three box reads, through closed projections of at most
+50 rows with fixed fields and plain reason words: `metrics.get` (`project?`,
+`limit?`), `traffic.get` (`project?`; no firewall or shield counts) and `usage.get`
+(`window`: `24h`, `7d` or `30d`; staging is folded into the `other` figures), and
+the `donut` panel type. Series from `metrics.get` and `traffic.get` are
+downsampled across the whole window. `GET /api/layouts` reports each panel's
+screen verdict, computed by the code that enforces it, so an editor never keeps
+its own copy of the safe list.
 
 Screen reads have their own two-request lane and four-request backlog, separate
 from owner reads. Successful wall-safe panel projections are coalesced and reused
