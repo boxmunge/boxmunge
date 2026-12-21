@@ -152,6 +152,8 @@ def brand_problems(brand: BrandSpec, bundle_dir: Path) -> list[str]:
             errs.append(f"{fix}: no such file in the bundle. Add it or correct the path.")
         elif not path.resolve().is_relative_to(root):
             errs.append(f"{fix}: it resolves outside the bundle. Keep it inside.")
+        elif path.stat().st_size == 0:
+            errs.append(f"{fix}: the file is empty. Use a real image.")
         elif path.stat().st_size > BRAND_IMAGE_MAX_BYTES:
             errs.append(f"{fix}: it is {path.stat().st_size} bytes; the limit is "
                         f"{BRAND_IMAGE_MAX_BYTES // 1024} KiB. Use a smaller image.")

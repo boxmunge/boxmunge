@@ -107,7 +107,8 @@ class IdentitySpec:
 # The gate contract the generated Caddy site emits (and the tests pin).
 # On a gated host, before `forward_auth`, strip these client-sent request headers
 # (the proxy sets its own); the prefix is stripped by name prefix as well.
-GATE_STRIP_HEADERS = ("X-Original-URL", "X-Rewrite-URL", "X-Forwarded-Uri", "X-Forwarded-Method")
+GATE_STRIP_HEADERS = ("X-Original-URL", "X-Rewrite-URL", "X-Forwarded-Host",
+                      "X-Forwarded-Uri", "X-Forwarded-Method")
 GATE_STRIP_HEADER_PREFIXES = ("X-Boxmunge-",)
 # Cookies that belong to the gate. They are removed from the `Cookie` header in
 # the app's `header_up` (other cookies kept), and never forwarded to the app.
