@@ -165,7 +165,12 @@ def settle(paths, project: str, meta: dict | None) -> None:
 
 def gate_probe_ok(paths, project: str, manifest: dict[str, Any]) -> bool:
     """The deploy-time gate probe for a release with gated routes, before the
-    switch is recorded (and so before commit)."""
+    switch is recorded (and so before commit). It can only ask the box's
+    Caddy once the new site is loaded, so a failure fails closed: the
+    project's site is replaced by the maintenance page at once
+    (close_gated_site), and the deploy fails. Before go-live, no identity
+    deploy starts unless the throwaway probe of the running Caddy passed
+    (gate_probe.deploy_blocked, checked again here)."""
     if not gated_routes(manifest):
         return True
     from boxmunge.identity.gate_probe import probe_deploy
@@ -175,9 +180,35 @@ def gate_probe_ok(paths, project: str, manifest: dict[str, Any]) -> bool:
     except DeployRefused as e:
         print(f"  ERROR: The gate probe failed:\n{e}", file=sys.stderr)
         log_error("deploy", f"Gate probe failed: {e}", paths, project=project)
+        close_gated_site(paths, project, manifest)
         return False
     print("  Gate probe passed.")
     return True
+
+
+def close_gated_site(paths, project: str, manifest: dict[str, Any]) -> None:
+    """Serve the maintenance page (503) on every host of the project, so a
+    gated route whose gate failed its probe never answers ungated. Not the
+    previous site: it would route the new release's containers without the
+    gate. The next deploy that passes the probe writes the site again."""
+    from boxmunge.caddy_journal import write_site
+    from boxmunge.docker import caddy_config_lock, caddy_reload_locked
+    from boxmunge.pause import render_maintenance_caddy_config
+    hosts = list(manifest.get("hosts") or [])
+    try:
+        with caddy_config_lock(paths.state):
+            write_site(paths.caddy, paths.project_caddy_site(project),
+                       render_maintenance_caddy_config(hosts))
+            caddy_reload_locked(paths.caddy)
+    except Exception as e:  # noqa: BLE001 - every failure is reported loudly with the manual fix
+        text = (f"{project}'s gated routes may be served WITHOUT the gate: the maintenance page could not "
+                f"replace its site after the failed gate probe ({type(e).__name__}: {e}). Fix: run "
+                f"pause {project} now, then fix the probe's failure and deploy again.")
+        print(f"  ERROR: {text}", file=sys.stderr)
+        log_error("deploy", text, paths, project=project)
+        return
+    print(f"  {project} now serves the maintenance page (503) on {', '.join(hosts)}, so nothing gated "
+          f"is served without its gate. Fix the probe's failure and deploy again.", file=sys.stderr)
 
 
 def rollback_refusal(paths, project: str, target_manifest: dict[str, Any], *,

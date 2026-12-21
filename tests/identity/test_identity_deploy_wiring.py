@@ -252,12 +252,15 @@ def test_gated_release_is_probed_in_the_smoke_step(box, probe):
     assert seen == [("shop", False)]
 
 
-def test_a_failed_probe_fails_the_smoke_step(box, probe, capsys):
+def test_a_failed_probe_fails_the_smoke_step(box, probe, capsys, monkeypatch):
     _, fake = probe
     fake.result = ("Caddy sent two X-Forwarded-For entries to the identity service; check the "
                    "trusted-CDN setting (cdn_trust) and redeploy.")
+    closed = []
+    monkeypatch.setattr(identity_deploy, "close_gated_site", lambda *a: closed.append(a[1]))
     assert smoke_ok("shop", box, box.project_dir("shop"), GATED, []) is False
     assert "two X-Forwarded-For entries" in capsys.readouterr().err
+    assert closed == ["shop"]   # fail closed: the site is taken down (test_gate_probe_fail_closed)
 
 
 # ---- rollback --------------------------------------------------------------
