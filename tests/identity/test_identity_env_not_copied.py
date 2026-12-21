@@ -139,11 +139,31 @@ def test_staging_copy_of_data_passes(tmp_path) -> None:
     refuse_identity_env_copy(CopyPlan(pairs=[(data, Store("bind", "./data", str(tmp_path / "d")))]))
 
 
-@pytest.mark.xfail(strict=True, reason="bundle.py BOX_OWNED_ENTRIES lacks the identity env files, so a "
-                   "release install treats them as release code (removed, and kept in .releases/previous "
-                   "for rollback to copy back). Needs a one-line bundle.py change outside this parcel.")
-def test_identity_env_files_are_box_state() -> None:
-    assert {"identity.env", "identity-staging.env"} <= set(BOX_OWNED_ENTRIES)
+def test_identity_env_files_are_box_state(paths, project, tmp_path) -> None:
+    """A release install keeps them, they are never release code (so never in
+    .releases/previous for a rollback to copy back), a bundle may not carry
+    them, a container may not mount them read-write, and the bind-source
+    record never hashes them (a rotation rewrites them between deploys)."""
+    from boxmunge.bind_sources import _CONTROL_FILES
+    from boxmunge.bundle import BundleError, check_bundle_contents
+    from boxmunge.compose_own_files import CONTROL_ENTRIES
+    from boxmunge.release import install_release, live_code_entries
+    names = {"identity.env", "identity-staging.env"}
+    assert names <= set(BOX_OWNED_ENTRIES) and names <= set(CONTROL_ENTRIES)
+    assert not names & set(_CONTROL_FILES)
+    assert not names & {e.name for e in live_code_entries(project)}
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "manifest.yml").write_text(yaml.safe_dump(MANIFEST))
+    (tree / "compose.yml").write_text("services:\n  web:\n    image: nginx\n")
+    install_release(tree, project)
+    assert env_files.read(paths, "shop", False)["OIDC_CLIENT_SECRET"] == OLD
+    assert env_files.read(paths, "shop", True)["OIDC_CLIENT_SECRET"] == STAGE
+    for name in names:
+        (tree / name).write_text("OIDC_CLIENT_SECRET=x\n")
+        with pytest.raises(BundleError, match=name):
+            check_bundle_contents(tree)
+        (tree / name).unlink()
 
 
 # ---- production and staging never see each other's secret ---------------------

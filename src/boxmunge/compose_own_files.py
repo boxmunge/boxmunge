@@ -64,6 +64,7 @@ CONTROL_ENTRIES: dict[str, str] = {
     **{name: _READ_AS_ROOT for name in (
         "compose.yml", "manifest.yml", ".env", "project.env", "secrets.env",
         "compose.boxmunge.yml", "caddy.override.conf", "caddy.staging.override.conf",
+        "identity.env", "identity-staging.env",
         "security", ".releases",
         "boxmunge-scripts", "repo/.git")},
     # age (in the system container: deploy, all of /projects read-write, the
