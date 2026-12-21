@@ -121,7 +121,7 @@ def _trim(tmp_path, enabled, packages=(), acquis="", remove_rc=0):
     cscli.write_text(f'#!/bin/sh\necho "cscli $@" >> {log}\n'
                      f'[ "$2" = list ] && echo \'{listing}\' && exit 0\nexit {remove_rc}\n')
     dpkg = tmp_path / "dpkg-query"
-    dpkg.write_text('#!/bin/sh\ncase " ' + " ".join(packages) + ' " in *" $3 "*) echo -n "install ok installed";; '
+    dpkg.write_text('#!/bin/sh\ncase " ' + " ".join(packages) + ' " in *" $3 "*) printf "install ok installed";; '
                     '*) exit 1;; esac\n')
     systemctl = tmp_path / "systemctl"
     systemctl.write_text(f'#!/bin/sh\necho "systemctl $@" >> {log}\n')
