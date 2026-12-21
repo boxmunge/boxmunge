@@ -39,7 +39,8 @@ NOT_READY = ("store_too_new", "journal_too_new")
 
 def empty_state() -> dict:
     return {"schema_version": 1, "realms": {}, "last_export_at": None, "unshipped": [], "errors": [],
-            "failures": [], "sync_error": None, "offbox": False, "offbox_latest": {}}
+            "failures": [], "sync_error": None, "offbox": False, "offbox_latest": {},
+            "uploaded": []}
 
 
 def rfc3339(moment: datetime) -> str:
@@ -91,6 +92,9 @@ class Backups:
     errors: list[dict] = field(default_factory=list)       # retention-rule failures this run
     unshipped: list[str] = field(default_factory=list)     # off-box steps not done yet (see ship)
     offbox_latest: dict = field(default_factory=dict)      # owner -> {last_seq, last_hash} this box last wrote
+    # The upload ledger: off-box names this box wrote. Only these are ever deleted off-box,
+    # so a rebuilt box (empty ledger) never deletes what the previous box left there.
+    uploaded: set[str] = field(default_factory=set)
 
     @property
     def export(self) -> RootDir:
@@ -247,7 +251,9 @@ class Backups:
                 if kind == "copy":
                     self._ship_copy(arg, arg)
                 elif kind == "delete":
-                    self.offbox.delete(arg)
+                    if arg in self.uploaded:
+                        self.offbox.delete(arg)
+                        self.uploaded.discard(arg)
                 elif kind == "latest":
                     self._ship_latest(*arg.split(" "))
                 else:
@@ -270,6 +276,7 @@ class Backups:
             self.offbox.upload(dest, fd)
         finally:
             os.close(fd)
+        self.uploaded.add(dest)
         return True
 
     def _ship_latest(self, owner: str, name: str) -> None:
@@ -349,6 +356,7 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
                            f"stops here; nothing was switched. See boxmunge health for the fix.")
     state = backups.store.read_json(STATE, empty_state())
     backups.unshipped, backups.offbox_latest = list(state["unshipped"]), dict(state["offbox_latest"])
+    backups.uploaded = set(state["uploaded"])
     records = []
     for i, row in enumerate(listed, start=1):
         progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
@@ -356,6 +364,7 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
     backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
     problem = backups.ship()
     state.update(unshipped=backups.unshipped, offbox_latest=backups.offbox_latest, sync_error=problem,
+                 uploaded=sorted(backups.uploaded),
                  errors=state["errors"] + backups.errors)
     backups.store.write_json(STATE, state)
     if problem:

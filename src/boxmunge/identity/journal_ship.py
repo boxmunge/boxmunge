@@ -44,6 +44,7 @@ def tick(backups: Backups) -> tuple[dict, list[str]]:
     state = backups.store.read_json(STATE, empty_state())
     backups.unshipped = list(state["unshipped"])
     backups.offbox_latest = dict(state["offbox_latest"])
+    backups.uploaded = set(state["uploaded"])
     lines: list[str] = []
     failures: list[dict] = []
     health = backups.idp.call("health", {})
@@ -84,7 +85,7 @@ def tick(backups: Backups) -> tuple[dict, list[str]]:
     state["sync_error"] = backups.ship()
     state["errors"] = state["errors"] + backups.errors[before:]
     state.update(unshipped=backups.unshipped, failures=failures, offbox=backups.offbox.configured,
-                 offbox_latest=backups.offbox_latest)
+                 offbox_latest=backups.offbox_latest, uploaded=sorted(backups.uploaded))
     backups.store.write_json(STATE, state)
     if not backups.offbox.configured:
         lines.append(NO_OFFBOX_WARNING)

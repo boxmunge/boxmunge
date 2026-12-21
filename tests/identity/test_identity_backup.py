@@ -227,6 +227,7 @@ def test_daily_snapshots_are_thinned_and_pre_upgrade_ones_kept_until_superseded(
     ibox.later(days=1, seconds=1)
     assert PRE_UPGRADE_GRACE == timedelta(days=14)
     backups = ibox.backups()
+    backups.uploaded = set(read_state(ibox.store)["uploaded"])     # this box's upload ledger
     backups.prune()
     assert pre["file"] not in {r["file"] for r in ibox.store.snapshot_records("shop")}
     assert backups.ship() is None
@@ -292,3 +293,25 @@ def test_an_off_box_latest_this_box_did_not_write_is_kept_and_named(ibox):
     assert f"{local['file']}.age" in _offbox_journal(ibox)
     assert json.loads(ibox.offbox.files["shop/journal/latest.jsonl.json"])["last_seq"] == 1     # not overwritten
     assert any("isn't the one this box last wrote" in e["message"] for e in state["errors"])
+
+
+def test_a_rebuilt_box_never_deletes_the_previous_boxs_off_box_snapshots(ibox):
+    from boxmunge.identity.restore_source import fetch
+    ibox.deploy("shop", manifest("shop"))
+    for _ in range(3):
+        tick(ibox.backups())
+        ibox.later(hours=24, seconds=1)
+    previous = {k for k in ibox.offbox.files if k.startswith("shop/snapshots/")}
+    assert len(previous) == 6
+    # Rebuild: empty local store and state (no upload ledger), then the restore's fetch.
+    import shutil
+    shutil.rmtree(ibox.store.root.path)
+    assert fetch(ibox.store, ibox.offbox, "shop")
+    assert len(ibox.store.snapshot_records("shop")) == 3
+    for _ in range(DAILY_KEEP + 2):                  # the new box's own dailies push the old ones out
+        tick(ibox.backups())
+        ibox.later(hours=24, seconds=1)
+    assert len([r for r in ibox.store.snapshot_records("shop") if r["kind"] == "daily"]) == DAILY_KEEP
+    assert previous <= set(ibox.offbox.files)        # the previous box's snapshots are untouched
+    own = {k for k in ibox.offbox.files if k.startswith("shop/snapshots/")} - previous
+    assert len(own) == 2 * DAILY_KEEP                # the new box's own are still bounded
