@@ -123,13 +123,14 @@ def test_aide_excludes_docker_data_and_install_runs_the_priority_drop_in() -> No
     assert 'bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh"' in INSTALL
 
 
-def _trim(tmp_path, enabled, packages=(), acquis="", remove_rc=0):
+def _trim(tmp_path, enabled, packages=(), acquis="", remove_rc=0, version="1.7.4", list_out=None):
     """Run crowdsec-trim.sh against a fake cscli, dpkg-query and systemctl."""
     import json
     log = tmp_path / "calls"
     cscli = tmp_path / "cscli"
-    listing = json.dumps({"collections": [{"name": n, "status": "enabled"} for n in enabled]})
-    cscli.write_text(f'#!/bin/sh\necho "cscli $@" >> {log}\n'
+    listing = list_out or json.dumps({"collections": [{"name": n, "status": "enabled"} for n in enabled]})
+    ver = f'[ "$1" = version ] && echo "version: v{version}-debian-pragmatic" && exit 0\n' if version else ""
+    cscli.write_text(f'#!/bin/sh\necho "cscli $@" >> {log}\n{ver}'
                      f'[ "$2" = list ] && echo \'{listing}\' && exit 0\nexit {remove_rc}\n')
     dpkg = tmp_path / "dpkg-query"
     dpkg.write_text('#!/bin/sh\ncase " ' + " ".join(packages) + ' " in *" $3 "*) printf "install ok installed";; '
@@ -156,18 +157,48 @@ def test_unused_web_server_rules_go_and_caddys_shared_ones_stay(tmp_path) -> Non
     assert result.returncode == 0, result.stderr
     assert "removed CrowdSec's nginx rules: nginx is not installed" in result.stdout
     removes = [line for line in calls.splitlines() if line.startswith("cscli collections remove")]
-    assert removes == ["cscli collections remove crowdsecurity/apache2",
-                       "cscli collections remove crowdsecurity/nginx"]    # no --force, nothing else
+    assert removes == ["cscli collections remove --force crowdsecurity/apache2",
+                       "cscli collections remove --force crowdsecurity/nginx"]    # nothing else named
     assert "base-http-scenarios" not in "".join(removes) and "http-cve" not in "".join(removes)
     assert calls.splitlines()[-1] == "systemctl reload crowdsec"
 
 
-def test_an_installed_server_or_an_acquisition_mention_keeps_its_rules(tmp_path) -> None:
+def test_an_installed_server_or_an_existing_log_keeps_its_rules(tmp_path) -> None:
+    (tmp_path / "apache2").mkdir()
+    (tmp_path / "apache2" / "access.log").write_text("x")
     result, calls = _trim(tmp_path, ["crowdsecurity/caddy", "crowdsecurity/apache2", "crowdsecurity/nginx"],
-                          packages=["nginx"], acquis="filenames:\n  - /var/log/apache2/*.log\n")
+                          packages=["nginx"], acquis=f"filenames:\n  - {tmp_path}/apache2/*.log\n")
     assert "kept nginx rules: nginx is installed" in result.stdout
-    assert "kept apache2 rules: an acquisition file mentions apache2" in result.stdout
+    assert "kept apache2 rules: an acquisition file reads apache2 logs that exist" in result.stdout
     assert "remove" not in calls and "reload" not in calls
+
+
+def test_debians_stock_acquisition_naming_absent_logs_does_not_keep_the_rules(tmp_path) -> None:
+    stock = ("filenames:\n  - /nonexistent-bm/nginx/*.log\n  - /nonexistent-bm/apache2/*.log\nlabels:\n  type: x\n")
+    result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/apache2", "crowdsecurity/nginx"], acquis=stock)
+    assert "removed CrowdSec's apache2 rules" in result.stdout and "removed CrowdSec's nginx rules" in result.stdout
+
+
+def test_a_mention_without_a_path_is_treated_as_in_use(tmp_path) -> None:
+    result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/nginx"],
+                          acquis="source: docker\ncontainer_name:\n  - nginx\n")
+    assert "kept nginx rules: an acquisition file reads nginx logs" in result.stdout and "remove" not in calls
+
+
+def test_an_old_or_unreadable_cscli_skips_removal_and_says_why(tmp_path) -> None:
+    for version in ("1.6.4", None):
+        sub = tmp_path / str(version)
+        sub.mkdir()
+        result, calls = _trim(sub, CADDY_SET + ["crowdsecurity/apache2"], version=version)
+        assert result.returncode == 0 and "skipped removing apache2 rules" in result.stdout
+        assert "remove" not in calls and "reload" not in calls
+
+
+def test_a_hub_failure_is_one_plain_sentence_not_a_traceback(tmp_path) -> None:
+    result, calls = _trim(tmp_path, [], list_out="Error: could not fetch hub index")
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr + result.stdout and "JSONDecodeError" not in result.stderr
+    assert "did not return a collection list" in result.stderr
 
 
 def test_nothing_enabled_means_no_removal_and_no_reload(tmp_path) -> None:
@@ -177,7 +208,7 @@ def test_nothing_enabled_means_no_removal_and_no_reload(tmp_path) -> None:
 
 def test_a_refusal_by_cscli_is_logged_and_left_with_no_reload(tmp_path) -> None:
     result, calls = _trim(tmp_path, ["crowdsecurity/caddy", "crowdsecurity/nginx"], remove_rc=1)
-    assert result.returncode == 0 and "cscli would not remove crowdsecurity/nginx" in result.stdout
+    assert result.returncode == 0 and "cscli would not remove crowdsecurity/nginx (see above)" in result.stdout
     assert "reload" not in calls
 
 
