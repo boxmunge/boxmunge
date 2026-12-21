@@ -13,11 +13,13 @@ import copy
 import json
 from dataclasses import dataclass
 
+from urllib.parse import quote
+
 import pytest
 
 from boxmunge.identity import gate_probe, gate_probe_sandbox as sandbox_mod
 from boxmunge.identity.gate_probe_checks import (
-    COOKIE_STRIP, FILE_PLACEHOLDER, GATE_ANSWER, ISSUER, STUB_PASS, STUB_TOKEN, STUB_XFF, XFF,
+    COOKIE_STRIP, FILE_PLACEHOLDER, GATE_ANSWER, ISSUER, STUB_ISSUER, STUB_PASS, STUB_TOKEN, STUB_XFF, XFF,
     AuthTarget, GateTarget, cookie_pairs, cookie_steps, live_steps, run_steps, set_cookie_name,
     stub_steps,
 )
@@ -85,8 +87,10 @@ class FakeCaddy:
             status, body = self.front_answer
             return Response(status, self._reflect(), body)
         if headers.get("sec-fetch-mode") == "navigate":
-            return Response(302, (("Location", "https://auth.example.com/r/shop/authorize"),
-                                  *self._reflect()), "")
+            issuer = STUB_ISSUER if self.stub else "https://auth.example.com/r/shop"
+            callback = quote(f"https://{req.host}/__boxmunge/gate/callback", safe="")
+            location = f"{issuer}/authorize?client_id=gate&redirect_uri={callback}&state=s"
+            return Response(302, (("Location", location), *self._reflect()), "")
         return Response(401, self._reflect(), '{"error":"sign_in_required"}')
 
     def _echo(self, req: Request) -> Response:
@@ -110,8 +114,8 @@ class FakeCaddy:
         return Response(200, tuple(("Set-Cookie", c) for c in set_cookies), ",".join(lines))
 
 
-GATE = GateTarget("shop.example.com", "/admin", gate_route_id("web", "/admin*"))
 AUTH = AuthTarget("auth.example.com", "shop")
+GATE = GateTarget("shop.example.com", "/admin", gate_route_id("web", "/admin*"), AUTH.issuer)
 
 
 def stub_problems(fake: FakeCaddy):
@@ -263,8 +267,9 @@ def test_image_probe_failure_returns_problems_and_is_recorded(paths) -> None:
     assert seen == [OTHER] and problems and all(LEAK in p for p in problems)
     last = gate_probe.last_result(paths)
     assert last["digest"] == OTHER and last["ok"] is False and last["failed_check"] == COOKIE_STRIP
-    # Caddy still runs IMAGE: a refused candidate does not stop deploys.
-    assert gate_probe.deploy_blocked(paths) is None
+    # Caddy still runs IMAGE, which no record vouches for: deploys stay stopped.
+    blocked = gate_probe.deploy_blocked(paths)
+    assert blocked and "not the Caddy that runs" in blocked and gate_probe.probe_command(paths) in blocked
 
 
 def test_image_probe_pass_returns_nothing(paths) -> None:
@@ -295,10 +300,12 @@ def test_seed_path_failure_blocks_identity_deploys_until_a_pass(paths) -> None:
     assert gate_probe.deploy_blocked(paths) is None
 
 
-def test_a_failure_recorded_for_another_digest_does_not_block(paths) -> None:
-    gate_probe.run_live(paths, transport=FakeCaddy(stub=False), sandbox=fake_sandbox(FakeCaddy(xff="1.2.3.4, 5.6.7.8")))
-    run_digest(paths, OTHER)
+def test_a_record_for_another_digest_blocks_even_a_pass(paths) -> None:
+    assert gate_probe.run_live(paths, transport=FakeCaddy(stub=False), sandbox=fake_sandbox(FakeCaddy())) == []
     assert gate_probe.deploy_blocked(paths) is None
+    run_digest(paths, OTHER)
+    blocked = gate_probe.deploy_blocked(paths)
+    assert blocked and OTHER in blocked and gate_probe.probe_command(paths) in blocked
 
 
 def test_run_live_reports_a_live_failure(paths) -> None:
@@ -325,6 +332,7 @@ def test_unreadable_realms_is_a_problem_not_a_pass(paths, monkeypatch) -> None:
 
 def test_probe_deploy_passes_and_refuses(paths) -> None:
     seen: list = []
+    gate_probe.record(paths, IMAGE, [])
 
     def transport(reqs):
         seen.extend(reqs)
@@ -352,8 +360,8 @@ def test_probe_deploy_skips_projects_without_identity(paths) -> None:
 def test_a_malformed_record_fails_noisily(paths) -> None:
     gate_probe.state_path(paths).parent.mkdir(parents=True, exist_ok=True)
     gate_probe.state_path(paths).write_text('{"ok": "yes"}')
-    with pytest.raises(gate_probe.StateError, match="not in the shape"):
-        gate_probe.deploy_blocked(paths)
+    blocked = gate_probe.deploy_blocked(paths)
+    assert blocked and "not in the shape" in blocked and gate_probe.probe_command(paths) in blocked
 
 
 def test_probe_path_matches_the_route() -> None:
