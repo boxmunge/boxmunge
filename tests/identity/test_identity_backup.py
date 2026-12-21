@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Identity backups: snapshots, journal shipping and the journal-copy retention rule."""
+from __future__ import annotations
+
+import pytest
+
+import json
+from datetime import timedelta
+
+from boxmunge.identity import backup_store
+from boxmunge.identity.admin_client import AdminClient
+from boxmunge.identity.backup import DAILY_KEEP, PRE_UPGRADE_GRACE, pre_upgrade, record_switch
+from boxmunge.identity.backup_store import INSTANCE, AgeCipher
+from boxmunge.identity.journal_ship import NO_OFFBOX_WARNING, read_state, tick
+from boxmunge.identity.offbox import NoOffbox
+from tests.identity.backup_box import IdentityBox
+from tests.identity.backup_fakes import FakeCipher
+from tests.identity.test_reconcile import manifest
+
+
+@pytest.fixture
+def ibox(tmp_path, monkeypatch):
+    return IdentityBox(tmp_path, monkeypatch)
+
+
+def _ops(fake, since=0):
+    return [op for op, _ in fake.calls[since:]]
+
+
+def _latest(store, owner):
+    return [r for r in store.journal_records(owner) if r["role"] == "latest"]
+
+
+def test_snapshot_and_journal_are_encrypted_and_the_head_recorded(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    state, _ = tick(ibox.backups())
+    [snap] = ibox.store.snapshot_records("shop")
+    where = ibox.store.snapshots("shop")
+    raw = where.read(snap["file"] + ".age", 1 << 20)
+    body = ibox.fake.bodies[snap["file"].rsplit("-", 2)[0] + ".sqlite"]
+    assert raw.startswith(FakeCipher.MAGIC) and body not in raw
+    fd = ibox.store.open_plain(where, snap["file"])
+    assert backup_fakes_read(fd) == body
+    [copy] = _latest(ibox.store, "shop")
+    assert ibox.store.journals("shop").read(copy["file"] + ".age", 1 << 20).startswith(FakeCipher.MAGIC)
+    last = ibox.fake.realms["shop"].journal[-1]
+    head = ibox.store.head("shop")
+    assert (head["seq"], head["hash"]) == (last["seq"], last["hash"]) == (copy["last_seq"], copy["last_hash"])
+    assert ibox.export_names() == []                       # the export directory is emptied
+    assert "shop/head.json" in ibox.offbox.files and f"shop/snapshots/{snap['file']}.age" in ibox.offbox.files
+    assert state["unshipped"] == [] and state["sync_error"] is None
+
+
+def backup_fakes_read(fd):
+    import os
+    try:
+        return b"".join(iter(lambda: os.read(fd, 65536), b""))
+    finally:
+        os.close(fd)
+
+
+def test_journal_export_runs_right_after_every_snapshot(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    ibox.deploy("forum", manifest("forum"))
+    since = len(ibox.fake.calls)
+    tick(ibox.backups())
+    assert _ops(ibox.fake, since) == ["health", "export.snapshot", "export.snapshot", "journal.export"]
+    since = len(ibox.fake.calls)
+    pre_upgrade(ibox.backups(), "sha256:" + "b" * 64, progress=lambda _t: None)
+    assert _ops(ibox.fake, since) == ["realm.list", "export.snapshot", "export.snapshot", "journal.export"]
+
+
+def test_age_cipher_encrypts_to_the_backup_key_on_descriptors(ibox, monkeypatch):
+    from contextlib import contextmanager
+
+    from boxmunge import backup
+    ibox.paths.backup_key.write_text("# public key: age1recipient\nAGE-SECRET-KEY-1X\n")
+    seen = []
+
+    class Tools:
+        paths = ibox.paths
+
+        def pipe(self, cmd, *, stdin, stdout, timeout):
+            seen.append(cmd)
+
+    monkeypatch.setattr(backup, "_system_tools", contextmanager(lambda paths: (yield Tools())))
+    AgeCipher(ibox.paths).encrypt(0, 1)
+    assert seen == [["age", "--encrypt", "-r", "age1recipient"]]
+
+
+def test_an_advance_ships_on_the_next_tick_and_an_idle_realm_daily(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    uid = ibox.fake.add_user("shop", realm_admin=True)
+    ibox.fake.add_user("shop", realm_admin=True)
+    tick(ibox.backups())
+    ibox.later(minutes=5)
+    since = len(ibox.fake.calls)
+    tick(ibox.backups())
+    assert "journal.export" not in _ops(ibox.fake, since)             # nothing moved
+    AdminClient(ibox.fake).call("member.disable", {"realm": "shop", "user_id": uid})
+    ibox.later(minutes=5)
+    since = len(ibox.fake.calls)
+    state, _ = tick(ibox.backups())
+    assert "journal.export" in _ops(ibox.fake, since)                 # within one tick (5 minutes)
+    assert state["realms"]["shop"]["exported_seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]
+    assert ibox.store.head("shop")["seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]
+    ibox.later(hours=23, minutes=45)
+    since = len(ibox.fake.calls)
+    tick(ibox.backups())
+    assert "journal.export" not in _ops(ibox.fake, since)
+    ibox.later(minutes=10)
+    since = len(ibox.fake.calls)
+    tick(ibox.backups())
+    assert "journal.export" in _ops(ibox.fake, since)                 # 24 h idle still ships
+
+
+def test_an_extending_copy_replaces_the_old_one(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    tick(ibox.backups())
+    first = _latest(ibox.store, "shop")[0]["file"]
+    ibox.fake.add_user("shop")
+    ibox.later(minutes=5)
+    tick(ibox.backups())
+    records = ibox.store.journal_records("shop")
+    assert [r["role"] for r in records] == ["latest"] and records[0]["file"] != first
+    assert len(_latest(ibox.store, INSTANCE)) == 1
+
+
+def _broken_case(ibox, tamper):
+    ibox.deploy("shop", manifest("shop"))
+    for _ in range(3):
+        ibox.fake.add_user("shop")
+    tick(ibox.backups())
+    kept = _latest(ibox.store, "shop")[0]
+    ibox.fake.tamper["shop"] = tamper(ibox.fake.realms["shop"].journal)
+    ibox.fake.add_user("shop")
+    ibox.later(minutes=5)
+    state, _ = tick(ibox.backups())
+    records = ibox.store.journal_records("shop")
+    assert [r["role"] for r in records] == ["latest", "unverified"] and records[0]["file"] == kept["file"]
+    [error] = state["errors"]
+    assert error["realm"] == "shop" and error["seq"] == kept["last_seq"]
+    assert f"realm shop no longer holds entry {kept['last_seq']}" in error["message"]
+    assert ibox.store.head("shop")["seq"] == kept["last_seq"]          # the head stays at the verified copy
+
+
+def test_a_truncated_copy_keeps_both_and_errors(ibox):
+    _broken_case(ibox, lambda journal: [dict(x) for x in journal[:-2]])
+
+
+def test_a_changed_line_keeps_both_and_errors(ibox):
+    def change(journal):
+        out = [dict(x) for x in journal]
+        out[-1]["hash"] = "f" * 64
+        return out
+    _broken_case(ibox, change)
+
+
+def _reanchor(ibox, superseded_seq=None, superseded_hash=None):
+    ibox.deploy("shop", manifest("shop"))
+    tick(ibox.backups())
+    kept = _latest(ibox.store, "shop")[0]
+    started = {"seq": 1, "event": "journal.started", "hash": "c" * 64, "prev": "0" * 64,
+               "subject": {"superseded_file": "x.jsonl.superseded-1",
+                           "superseded_last_seq": superseded_seq or kept["last_seq"],
+                           "superseded_last_hash": superseded_hash or kept["last_hash"]}}
+    ibox.fake.tamper["shop"] = [started]
+    ibox.fake.add_user("shop")
+    ibox.later(minutes=5)
+    state, _ = tick(ibox.backups())
+    return kept, state
+
+
+def test_a_reanchored_journal_keeps_the_pre_anchor_copy_while_an_older_snapshot_exists(ibox):
+    kept, state = _reanchor(ibox)
+    roles = {r["file"]: r["role"] for r in ibox.store.journal_records("shop")}
+    assert roles[kept["file"]] == "pre_anchor" and sorted(roles.values()) == ["latest", "pre_anchor"]
+    assert state["errors"] == []
+    backups = ibox.backups()
+    backups.prune()
+    assert kept["file"] in {r["file"] for r in ibox.store.journal_records("shop")}
+    for snap in ibox.store.snapshot_records("shop"):                    # the last pre-anchor snapshot goes
+        ibox.store.remove(ibox.store.snapshots("shop"), snap["file"])
+    assert f"shop/journal/{kept['file']}" in backups.prune()
+    assert [r["role"] for r in ibox.store.journal_records("shop")] == ["latest"]
+
+
+def test_a_journal_started_naming_the_wrong_head_is_a_failed_extension(ibox):
+    kept, state = _reanchor(ibox, superseded_seq=1, superseded_hash="d" * 64)
+    assert [e["seq"] for e in state["errors"]] == [kept["last_seq"]]
+
+
+def test_without_an_off_box_destination_the_same_rules_apply_locally_and_it_warns(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    state, lines = tick(ibox.backups(offbox=NoOffbox()))
+    assert NO_OFFBOX_WARNING in lines and "accept_journal_gap" in NO_OFFBOX_WARNING
+    assert state["offbox"] is False and state["unshipped"] == [] and state["sync_error"] is None
+    assert len(_latest(ibox.store, "shop")) == 1 and ibox.store.head("shop") is not None
+
+
+def test_a_failed_off_box_copy_stays_visible_and_is_retried(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    ibox.offbox.fail = True
+    state, _ = tick(ibox.backups())
+    assert "could not be copied off-box" in state["sync_error"] and state["unshipped"]
+    assert read_state(backup_store.Store(ibox.paths, FakeCipher()))["sync_error"] == state["sync_error"]
+    ibox.offbox.fail = False
+    ibox.later(minutes=5)
+    state, _ = tick(ibox.backups())
+    assert state["sync_error"] is None and state["unshipped"] == []
+    assert any(k.startswith("shop/snapshots/") for k in ibox.offbox.files)
+
+
+def test_daily_snapshots_are_thinned_and_pre_upgrade_ones_kept_until_superseded(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    pin = "sha256:" + "a" * 64
+    [pre] = pre_upgrade(ibox.backups(), pin, progress=lambda _t: None)
+    for _ in range(DAILY_KEEP + 2):
+        ibox.later(hours=24, seconds=1)
+        tick(ibox.backups())
+    kinds = [r["kind"] for r in ibox.store.snapshot_records("shop")]
+    assert kinds.count("daily") == DAILY_KEEP and kinds.count("pre-upgrade") == 1
+    record_switch(ibox.store, pin, "sha256:" + "c" * 64, ibox.fake.clock)
+    ibox.later(days=13)
+    ibox.backups().prune()
+    assert pre["file"] in {r["file"] for r in ibox.store.snapshot_records("shop")}
+    ibox.later(days=1, seconds=1)
+    assert PRE_UPGRADE_GRACE == timedelta(days=14)
+    ibox.backups().prune()
+    assert pre["file"] not in {r["file"] for r in ibox.store.snapshot_records("shop")}
+    assert f"shop/snapshots/{pre['file']}.age" in ibox.offbox.files     # never deleted off-box
+
+
+def test_pre_upgrade_prints_progress_per_realm(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    ibox.deploy("forum", manifest("forum"))
+    seen = []
+    records = pre_upgrade(ibox.backups(), "sha256:" + "a" * 64, progress=seen.append)
+    assert seen == ["Snapshotting realm 1 of 2: forum…", "Snapshotting realm 2 of 2: shop…"]
+    assert {r["kind"] for r in records} == {"pre-upgrade"} and {r["for_pin"] for r in records} == {"sha256:" + "a" * 64}
+    assert json.loads(ibox.offbox.files["shop/head.json"])["seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]

@@ -401,6 +401,9 @@ def _replace_data(
                    SNAPSHOT_RETENTION[BackupKind.PRERESTORE],
                    published=safety.name if safety is not None else None)
     print(f"{project_name}: restore complete")
+    from boxmunge.identity.project_restore import realm_lines
+    for text in realm_lines(paths, project_name):
+        print(f"  {text}")
     if leave_stopped and not is_paused(project_name, paths):
         print(f"  It is still stopped by the health monitor: run 'recover "
               f"{project_name}' to start it on the restored data.")
