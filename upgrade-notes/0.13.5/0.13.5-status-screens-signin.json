@@ -1,0 +1,15 @@
+{
+ "id": "0.13.5-status-screens-signin",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Status screens pair while signed in; sign-in survives an idle page; failed sign-ins give a reason",
+ "change": "A status screen page now goes by its own screen cookie, so you can pair a screen in a browser where you are signed in as the owner without signing out first, and pairing leaves your owner session alone. The screen no longer shows a link to sign in as the owner. After New, the pairing link appears inside the screen's own row. The sign-in page now asks for its passkey challenge when you click Sign in, so a page left open for minutes no longer fails silently; if a challenge has expired it is renewed once and you are prompted again. Other failures show a short plain message. The sign-in page no longer mentions SSH. Each failed sign-in in the audit log now carries a reason: expired_challenge, bad_signature, unknown_credential, wrong_origin, claim_off or other.",
+ "verify": "Open the sign-in page, wait a few minutes, then sign in: it works. Pair a status screen while signed in as owner: no sign-out needed. Audit entries for failed sign-ins show the reason.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#591",
+  "#598"
+ ]
+}

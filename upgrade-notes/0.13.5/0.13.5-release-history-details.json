@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-release-history-details",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Releases table shows when, by whom and how each release went out",
+ "change": "Each release in a project's history now records who deployed it and how: you from the CLI, deploy shell or TUI, an agent through MCP or the action API, or the nightly container update. It also records the outcome, how long it took and, for git projects, the commit. The dashboard's releases table shows the date and time first, then the ref, a line saying how and by whom, and the duration, with a Failed checks badge only when checks failed. Only identifiers are stored, never key material. Releases from before the upgrade show as they did.",
+ "verify": "Deploy a project, then open its releases table: the new row shows who and how. Older rows are unchanged.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#585"
+ ]
+}
