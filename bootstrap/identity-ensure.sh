@@ -3,9 +3,9 @@
 # Root's identity entry, refreshed with the other helpers on install and upgrade.
 # The wrapper checks the verb and the shape of its first argument; the Python
 # helper validates every argument again. Root-only verbs (and the gate probe)
-# are refused for the deploy user. Only retire (the typed realm name) and invite
-# (an optional name hint, kept off argv) keep stdin; every other verb runs with
-# stdin closed.
+# are refused for the deploy user. Only retire and offbox-adopt (the typed realm
+# name) and invite (an optional name hint, kept off argv) keep stdin; every
+# other verb runs with stdin closed.
 set -euo pipefail
 : "${BOXMUNGE_ROOT:?}"
 rm -f "${BOXMUNGE_ROOT}/bin/.boxmunge-identity."*
@@ -22,10 +22,10 @@ case "$1" in
         [ "${SUDO_USER:-}" != deploy ] \
             || die "probe is the owner's step; as the supervisor run: sudo $0 probe" ;;
     ensure|commit|revert|leave|membership|status|rotate|invite|members|disable|enable|reinvite) ;;
-    reconcile|retire|prune)
+    reconcile|retire|prune|offbox-adopt)
         [ "${SUDO_USER:-}" != deploy ] \
             || die "$1 is the owner's step; as the supervisor run: sudo boxmunge-server identity $1 <realm>" ;;
-    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune" ;;
+    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune offbox-adopt" ;;
 esac
 if [ "$1" != realms ] && [ "$1" != probe ]; then
     [ "$#" -ge 2 ] || die "$1 needs a project or realm name"
@@ -34,7 +34,7 @@ if [ "$1" != realms ] && [ "$1" != probe ]; then
     esac
 fi
 cd / || exit 70
-if [ "$1" = retire ] || [ "$1" = invite ]; then
+if [ "$1" = retire ] || [ "$1" = offbox-adopt ] || [ "$1" = invite ]; then
     exec /usr/bin/env -i LC_ALL=C PYTHONSAFEPATH=1 PATH=/usr/sbin:/usr/bin:/sbin:/bin \
         ${SUDO_UID:+"SUDO_UID=$SUDO_UID"} ${SUDO_USER:+"SUDO_USER=$SUDO_USER"} \
         /opt/boxmunge/env-active/bin/python -I -m boxmunge.commands.identity_ensure "$@"

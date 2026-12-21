@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Root-only identity verbs, reached through the root identity helper:
-`reconcile`, `retire` and `prune`.
+`reconcile`, `retire`, `prune` and `offbox-adopt`.
 
 They are the owner's explicit steps (brief §4.1). The helper refuses them
 when the deploy user asks. `retire` is the only way a realm is tombstoned: it
-asks for the realm name at the terminal and never accepts a --yes.
+asks for the realm name at the terminal and never accepts a --yes. So does
+`offbox-adopt`, which makes the realm's off-box journal records this box's
+own again after a rebuild or a rollback (offbox_adopt).
 """
 from __future__ import annotations
 
@@ -80,4 +82,23 @@ def run_prune(paths, idp: AdminClient, realm: str, actor: str) -> tuple[list[str
     return purged, purged
 
 
-ROOT = {"reconcile": run_reconcile, "retire": run_retire, "prune": run_prune}
+def run_offbox_adopt(paths, idp: AdminClient, realm: str, actor: str,
+                     ask: Callable[[str], str]) -> tuple[list[str], list[str]]:
+    """Adopt the realm's checked off-box records once the owner has typed its name; (lines, notices)."""
+    from boxmunge.config import ConfigError
+    from boxmunge.identity.backup_store import AgeCipher, BackupsBusy, Store
+    from boxmunge.identity.offbox import OffboxError, from_config
+    from boxmunge.identity.offbox_adopt import AdoptRefused, adopt
+    from boxmunge.identity.offbox_seal import Sealer, SealRefused
+    from boxmunge.identity.root_dir import RootDirError
+    try:
+        lines = adopt(Store(paths, AgeCipher(paths)), from_config(paths), Sealer(paths), realm, ask)
+    except AdoptRefused as exc:
+        raise HelperError(EXIT_REFUSED, exc.message, exc.fix) from exc
+    except (SealRefused, OffboxError, BackupsBusy, RootDirError, ConfigError) as exc:
+        raise HelperError(EXIT_REFUSED, f"{exc} Nothing was adopted.",
+                          f"Fix what it names, then run: sudo boxmunge-server identity offbox-adopt {realm}") from exc
+    return lines, [f"The off-box identity records of realm {realm} were adopted as this box's own by the owner."]
+
+
+ROOT = {"reconcile": run_reconcile, "retire": run_retire, "prune": run_prune, "offbox-adopt": run_offbox_adopt}

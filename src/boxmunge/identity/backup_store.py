@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The identity backup store: age-encrypted realm snapshots and journal copies.
+
+Layout under `<root>/identity/backups/` (root 0700, host_paths.backups_dir):
+
+    <realm>/snapshots/<realm_id>-<stamp>-<kind>.sqlite.age   with  ....sqlite.json
+    <realm>/journal/journal-<realm_id>-<stamp>.jsonl.age      with  ....jsonl.json
+    <realm>/head.json            the realm's latest exported (seq, hash)
+    _instance/journal/...        the instance journal's copies
+    state.json                   what the shipping timer last did (health reads it)
+    image-switches.json          identity image switches (pre-upgrade retention)
+
+Each `.age` file has a plaintext record beside it naming what it holds
+(hashes, journal heads, times): never a secret. The off-box copy mirrors
+this layout under `<backup_remote>/_identity/`.
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Protocol
+
+from boxmunge.identity import host_paths
+from boxmunge.identity.manifest import realm_name_problem
+from boxmunge.identity.root_dir import RootDir, RootDirError
+
+INSTANCE = "_instance"
+SNAPSHOT_KINDS = ("daily", "pre-upgrade")
+JOURNAL_ROLES = ("latest", "pre_anchor", "unverified")
+RECORD_LIMIT = 256 * 1024
+_SNAPSHOT_KEYS = {"file", "realm", "realm_id", "kind", "taken_at", "sha256", "bytes", "store_schema",
+                  "journal_head", "for_pin"}
+_JOURNAL_KEYS = {"file", "journal", "realm", "last_seq", "last_hash", "sha256", "bytes", "taken_at", "first",
+                 "role", "anchor_at"}
+_HEAD_KEYS = {"realm", "realm_id", "seq", "hash", "at"}
+# Stored names: the contract's export names (schemas export.snapshot.result and
+# journal.export.result) with boxmunge's content-hash and kind suffixes, or the
+# off-box `latest.jsonl` a restore fetched.
+_REALM_ID = r"rlm_[0-7][0-9a-hjkmnp-tv-z]{25}"
+REALM_ID = re.compile(_REALM_ID)
+SNAPSHOT_FILE = re.compile(rf"{_REALM_ID}-\d{{8}}T\d{{6}}Z-[0-9a-f]{{12}}-(daily|pre-upgrade)\.sqlite")
+JOURNAL_FILE = re.compile(rf"(journal-(instance|{_REALM_ID})-\d{{8}}T\d{{6}}Z-[0-9a-f]{{12}}|latest)\.jsonl")
+LOCK = ".lock"
+
+
+class BackupsBusy(Exception):
+    """Another run holds the identity backup lock: (message with the fix)."""
+
+
+class Cipher(Protocol):
+    def encrypt(self, in_fd: int, out_fd: int) -> None: ...
+    def decrypt(self, in_fd: int, out_fd: int) -> None: ...
+
+
+@dataclass
+class AgeCipher:
+    """age to the box's backup key, run in the system container on descriptors."""
+    paths: object
+
+    def encrypt(self, in_fd: int, out_fd: int) -> None:
+        from boxmunge.backup import encrypt_stream
+        encrypt_stream(in_fd, out_fd, self.paths)
+
+    def decrypt(self, in_fd: int, out_fd: int) -> None:
+        from boxmunge.backup import decrypt_file
+        decrypt_file(in_fd, out_fd, self.paths)
+
+
+def _refuse(where: str, what: str) -> RootDirError:
+    return RootDirError(f"{where} is not a record this release wrote ({what}). Remove it, or put back the "
+                        f"copy from the off-box store.")
+
+
+def _owner_ok(value: object) -> bool:
+    return isinstance(value, str) and (value == INSTANCE or not realm_name_problem(value))
+
+
+def _check(record: object, keys: set[str], where: str) -> dict:
+    """The record's keys, and every field later used as a name or path component."""
+    if not isinstance(record, dict) or set(record) != keys:
+        raise _refuse(where, f"keys {sorted(keys)}")
+    if keys == _HEAD_KEYS:
+        names = {"realm": _owner_ok(record["realm"]) and record["realm"] != INSTANCE,
+                 "realm_id": isinstance(record["realm_id"], str) and bool(REALM_ID.fullmatch(record["realm_id"]))}
+    else:
+        pattern = SNAPSHOT_FILE if keys == _SNAPSHOT_KEYS else JOURNAL_FILE
+        names = {"file": isinstance(record["file"], str) and bool(pattern.fullmatch(record["file"])),
+                 "realm": _owner_ok(record["realm"])}
+        if keys == _SNAPSHOT_KEYS:
+            names["realm_id"] = isinstance(record["realm_id"], str) and bool(REALM_ID.fullmatch(record["realm_id"]))
+    wrong = sorted(k for k, ok in names.items() if not ok)
+    if wrong:
+        raise _refuse(where, f"its {', '.join(wrong)} is not a name boxmunge writes")
+    return record
+
+
+def check_record(kind: str, record: object, where: str) -> dict:
+    """A record from elsewhere (the off-box store): `kind` is snapshot, journal or head."""
+    return _check(record, {"snapshot": _SNAPSHOT_KEYS, "journal": _JOURNAL_KEYS, "head": _HEAD_KEYS}[kind], where)
+
+
+class Store:
+    def __init__(self, paths, cipher: Cipher):
+        self.paths, self.cipher = paths, cipher
+        self.root = RootDir(host_paths.identity_root(paths), "backups")
+
+    # ---- places -------------------------------------------------------------
+    def snapshots(self, realm: str) -> RootDir:
+        return self.root.child(realm, "snapshots")
+
+    def journals(self, owner: str) -> RootDir:
+        """`owner` is a realm slug, or INSTANCE for the instance journal."""
+        return self.root.child(owner, "journal")
+
+    def fetched(self, owner: str) -> RootDir:
+        """A newer off-box journal copy a restore fetched beside the box's own (restore_source)."""
+        return self.root.child(owner, "fetched")
+
+    # ---- encrypted payloads ---------------------------------------------------
+    def put(self, where: RootDir, name: str, plain_fd: int) -> None:
+        """Encrypt `plain_fd` (from its start) into `where/name.age`; never replaces."""
+        os.lseek(plain_fd, 0, os.SEEK_SET)
+        with where.new_file(name + ".age", replace=False) as out:
+            self.cipher.encrypt(plain_fd, out)
+
+    def open_plain(self, where: RootDir, name: str) -> int:
+        """The decrypted `where/name.age` in an unnamed root-only temp, at offset 0.
+        The caller closes it; nothing named holds the plaintext."""
+        with self.root.fd(create=True) as dir_fd:
+            tmp = f".plain-{os.urandom(6).hex()}.tmp"
+            out = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                          dir_fd=dir_fd)
+            os.unlink(tmp, dir_fd=dir_fd)
+        try:
+            src = where.open_read(name + ".age")
+            try:
+                self.cipher.decrypt(src, out)
+            finally:
+                os.close(src)
+            os.lseek(out, 0, os.SEEK_SET)
+            return out
+        except BaseException:
+            os.close(out)
+            raise
+
+    def lone_payloads(self, where: RootDir) -> list[tuple[str, float]]:
+        """(name, mtime) of each `.age` payload whose record is missing (a crash between the two writes)."""
+        names = set(where.names())
+        out = []
+        with where.fd() as fd:
+            for name in sorted(n for n in names if n.endswith(".age") and n.removesuffix(".age") + ".json" not in names):
+                out.append((name.removesuffix(".age"), os.stat(name, dir_fd=fd, follow_symlinks=False).st_mtime))
+        return out
+
+    def remove(self, where: RootDir, name: str) -> None:
+        """Remove a payload and its record (the payload first: a lone record is harmless)."""
+        where.remove_name(name + ".age", missing_ok=True)
+        where.remove_name(name + ".json", missing_ok=True)
+
+    # ---- records ----------------------------------------------------------------
+    def _write(self, where: RootDir, name: str, record: dict) -> None:
+        where.write(name, (json.dumps(record, indent=2, sort_keys=True) + "\n").encode())
+
+    def _read(self, where: RootDir, name: str) -> object:
+        raw = where.read(name, RECORD_LIMIT)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise RootDirError(f"{where.path / name} is not valid JSON. Remove it, or put back the copy from "
+                               f"the off-box store.") from None
+
+    def write_snapshot_record(self, record: dict) -> None:
+        _check(record, _SNAPSHOT_KEYS, "snapshot record")
+        self._write(self.snapshots(record["realm"]), record["file"] + ".json", record)
+
+    def write_journal_record(self, owner: str, record: dict) -> None:
+        _check(record, _JOURNAL_KEYS, "journal copy record")
+        if record["role"] not in JOURNAL_ROLES:
+            raise ValueError(f"journal copy role {record['role']!r}")
+        self._write(self.journals(owner), record["file"] + ".json", record)
+
+    def _records(self, where: RootDir, keys: set[str]) -> list[dict]:
+        names = where.names()
+        out = []
+        for name in names:
+            if name.endswith(".json") and name.removesuffix(".json") + ".age" in names:
+                out.append(_check(self._read(where, name), keys, str(where.path / name)))
+        return sorted(out, key=lambda r: (r["taken_at"], r["file"]))
+
+    def snapshot_records(self, realm: str) -> list[dict]:
+        """Every complete snapshot of `realm` (payload and record), oldest first."""
+        return self._records(self.snapshots(realm), _SNAPSHOT_KEYS)
+
+    def journal_records(self, owner: str) -> list[dict]:
+        return self._records(self.journals(owner), _JOURNAL_KEYS)
+
+    def fetched_records(self, owner: str) -> list[dict]:
+        return self._records(self.fetched(owner), _JOURNAL_KEYS)
+
+    def write_fetched_record(self, owner: str, record: dict) -> None:
+        _check(record, _JOURNAL_KEYS, "fetched journal copy record")
+        self._write(self.fetched(owner), record["file"] + ".json", record)
+
+    def realms(self) -> list[str]:
+        """The realms this store holds anything for."""
+        try:
+            with self.root.fd() as fd:
+                return sorted(n for n in os.listdir(fd) if n != INSTANCE and not n.startswith(".")
+                              and not n.endswith(".json"))
+        except FileNotFoundError:
+            return []
+
+    # ---- heads, state and the switch record ------------------------------------
+    def head(self, realm: str) -> dict | None:
+        where = self.root.child(realm)
+        if not where.has("head.json"):
+            return None
+        return _check(self._read(where, "head.json"), _HEAD_KEYS, str(where.path / "head.json"))
+
+    def set_head(self, head: dict) -> None:
+        _check(head, _HEAD_KEYS, "journal head")
+        self._write(self.root.child(head["realm"]), "head.json", head)
+
+    def read_json(self, name: str, default: dict) -> dict:
+        if not self.root.has(name):
+            return default
+        data = self._read(self.root, name)
+        if not isinstance(data, dict) or set(data) != set(default):
+            raise RootDirError(f"{self.root.path / name} is not a record this release wrote. Remove it; the "
+                               f"next run writes it again.")
+        return data
+
+    def write_json(self, name: str, data: dict) -> None:
+        self._write(self.root, name, data)
+
+    @contextmanager
+    def lock(self, wait: float, holder: str) -> Iterator[None]:
+        """The one lock over state.json and the store: the shipping tick, the
+        pre-upgrade snapshots, a restore and an off-box adopt each hold it
+        throughout. Waits up to `wait` seconds, then raises BackupsBusy."""
+        with self.root.fd(create=True) as dir_fd:
+            fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
+        try:
+            deadline = time.monotonic() + wait
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise BackupsBusy(
+                            f"Another identity backup step (a shipping tick, pre-upgrade snapshots, a restore or "
+                            f"an off-box adopt) holds {self.root.path / LOCK}, so {holder} did not run. Wait for "
+                            f"it to finish, then run {holder} again.") from None
+                    time.sleep(0.5)
+            yield
+        finally:
+            os.close(fd)

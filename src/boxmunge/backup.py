@@ -409,6 +409,19 @@ def encrypt_to_temp(input_path: Path, backups_dir: Path, paths: BoxPaths) -> Enc
             os.close(in_fd)
 
 
+def encrypt_stream(in_fd: int, out_fd: int, paths: BoxPaths) -> None:
+    """Encrypt everything read from ``in_fd`` to the recipient of
+    ``paths.backup_key`` into ``out_fd``: descriptors the caller opened, so
+    age opens no name. For root's own stores (the identity backups), which
+    the system container's mounts don't reach."""
+    if not paths.backup_key.exists():
+        raise FileNotFoundError(f"Backup encryption key not found: {paths.backup_key}")
+    with _system_tools(paths) as tools:
+        recipient = _read_recipient(tools)
+        tools.pipe(["age", "--encrypt", "-r", recipient], stdin=in_fd, stdout=out_fd,
+                   timeout=BACKUP_CMD_TIMEOUT)
+
+
 def _digest(fd: int) -> tuple[str, int]:
     """sha256 and size of everything in the open file, read from its start."""
     os.lseek(fd, 0, os.SEEK_SET)

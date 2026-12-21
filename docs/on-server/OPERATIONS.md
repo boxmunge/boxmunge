@@ -2047,6 +2047,17 @@ age and rclone run only inside the `boxmunge-system` container. If it is not run
 sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build
 ```
 
+#### Identity backups off-box
+
+On a box with identity in use, root's identity backups go to `<backup_remote>/_identity/` as their own stream: each realm's encrypted snapshots, one `latest.jsonl` copy per journal, and each realm's `head.json`. This stream is not copy-only, unlike `backup-sync` above: it replaces the earlier copy-only wording for identity backups. The box keeps the off-box store bounded the way it keeps its own, so it overwrites `latest.jsonl` and `head.json` and deletes the snapshots its local retention prunes.
+
+- **Pruning needs delete rights.** The box deletes off-box only objects it uploaded itself, and it runs deletes after every copy. With an append-only or object-lock credential, the deletes fail harmlessly: each one is a warning, retried on the next run, and it never holds a copy back. The growth is then bounded only by the remote's lifecycle rules, so give the `_identity/` prefix one.
+- **Records are signed.** Every `.json` record, `head.json` and `latest.jsonl.json` is signed with the box's backup signing key, the same key that signs project snapshots, and binds the hash of the encrypted file beside it. A restore refuses an unsigned or altered record. If a record is signed by a key this box doesn't trust (a rebuilt box whose signing key wasn't restored, or a different key), the restore shows that key's fingerprint and goes on only once you type its first 8 characters (after `SHA256:`): compare it with your recovery notes first. Put back the previous box's `config/signing/` key and `config/backup-signing.pub` record to avoid that question. A signature shows who wrote a record, not that it is the newest: an older record, validly signed, could be put back in place of a newer one. Protection against that comes from the remote: turn on object versioning or object lock for the bucket.
+- **Overwrites are guarded.** `latest.jsonl` and `head.json` are overwritten only while the off-box copy is the one this box last wrote, and `head.json` never moves to a lower journal entry. Otherwise the new copy is stored under its own name, nothing is overwritten, and health shows an error. Of those extra copies, only the first and the newest are kept.
+- **After a rebuild or a rollback.** A restore always reads the off-box head and journal copies and uses the newer of the box's and the off-box ones. It places a newer journal copy over a rolled-back journal only when the copy extends it; otherwise it asks you to accept the gap. A successful `identity restore` adopts the off-box records it checked as this box's own. To adopt them without a restore, run `sudo boxmunge-server identity offbox-adopt <realm>`, which shows them and asks for the realm name.
+- **A rebuilt box leaves the previous box's off-box objects in place**, because its upload ledger starts empty. Remove them by hand, or let the remote's lifecycle rule expire them.
+- **The records aren't encrypted.** They show realm names, realm IDs, journal entry counts and times, but no user data or secrets.
+
 #### Setting up the remote
 
 `backup-sync` needs a remote: `backup_remote` in `boxmunge.yml` (a path of this box's own, such as `offsite:my-bucket/box1`), a section of that name in `/opt/boxmunge/config/rclone/rclone.conf`, and a retention setting. One command, as the supervisor account, sets all three, and proves the remote works first:
