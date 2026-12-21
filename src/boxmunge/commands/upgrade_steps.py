@@ -30,10 +30,10 @@ from boxmunge.fileutil import atomic_write_text, project_lock, LockError
 from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.manifest import (
-    CURRENT_SCHEMA_VERSION, ManifestError, ManifestTooNew, load_manifest_as_written,
+    CURRENT_SCHEMA_VERSION, ManifestError, load_manifest_as_written,
     validate_manifest,
 )
-from boxmunge.manifest_future import stored_problem
+from boxmunge.manifest_future import action_for, stored_problem
 from boxmunge.git_layout import repo_ownership_advice
 from boxmunge.migration import migrate_manifest, MigrationError
 from boxmunge.pause import render_maintenance_caddy_config
@@ -90,7 +90,7 @@ class TooNewManifest:
     reason: str
 
     def __str__(self) -> str:
-        return f"{self.reason}; {ManifestTooNew.ACTION}"
+        return f"{self.reason}; {action_for(self.reason)}"
 
 
 def too_new_manifest(paths: BoxPaths, name: str) -> TooNewManifest | None:

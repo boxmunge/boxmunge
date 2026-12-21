@@ -10,26 +10,35 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from boxmunge.manifest import MAX_SCHEMA_VERSION
+from boxmunge.manifest import MAX_SCHEMA_VERSION, ManifestTooNew
+from boxmunge.manifest_future import SCHEMA_4_ACTION
 from boxmunge.paths import BoxPaths
 from tests.test_commands.cve_helpers import make_box, scan_result
 
 GOOD, NEW = "good", "future"
 REASON = "newer than this boxmunge supports"
+SKIP_REASON = "which project manifests skip; use schema_version 5"
+# What the current `box` expects: (reason text, action text, "Upgrade boxmunge" in detail).
+EXPECT = {"reason": REASON, "action": ManifestTooNew.ACTION, "upgrade_advice": True}
 
 
-@pytest.fixture
-def box(tmp_path) -> BoxPaths:
+@pytest.fixture(params=[4, MAX_SCHEMA_VERSION + 1], ids=["schema_4", "schema_6"])
+def box(tmp_path, request) -> BoxPaths:
+    four = request.param == 4
+    EXPECT.update(reason=SKIP_REASON if four else REASON,
+                  action=SCHEMA_4_ACTION if four else ManifestTooNew.ACTION,
+                  upgrade_advice=not four)
     paths = make_box(tmp_path, projects=(GOOD, NEW))
     path = paths.project_manifest(NEW)
     manifest = yaml.safe_load(path.read_text())
-    path.write_text(yaml.safe_dump({**manifest, "schema_version": MAX_SCHEMA_VERSION + 1}))
+    path.write_text(yaml.safe_dump({**manifest, "schema_version": request.param}))
     paths.config_file.write_text("hostname: box.example.com\n")
     return paths
 
 
 def _names_new(text: str) -> None:
-    assert NEW in text and REASON in text, text
+    assert NEW in text and EXPECT["reason"] in text, text
+    assert ("pgrade boxmunge" in text) == EXPECT["upgrade_advice"], text
 
 
 def test_backup_all(box, capsys) -> None:
@@ -64,15 +73,13 @@ def test_status_error_row(box) -> None:
 def test_health_names_the_too_new_project(box, check) -> None:
     import importlib
 
-    from boxmunge.manifest import ManifestTooNew
     module, func = check.split(":")
     result = getattr(importlib.import_module(module), func)(box)
     assert result.status == "warn"   # never "error": that would roll back an upgrade's probation
     _names_new(result.detail)
     assert GOOD not in result.detail
-    assert "Upgrade boxmunge" in result.detail
     if func == "check_config_drift":   # its fix names the action, not `validate`
-        assert f"fix: {ManifestTooNew.ACTION}" in result.detail
+        assert f"fix: {EXPECT['action']}" in result.detail
 
 
 def test_cve_scan(box, monkeypatch, capsys) -> None:
@@ -131,10 +138,9 @@ def test_domain_index(box) -> None:
 def test_health_summary_carries_the_action_for_the_too_new_project(box, capsys) -> None:
     from boxmunge.commands import health_cmd
     from boxmunge.health_checks import projects
-    from boxmunge.manifest import ManifestTooNew
     checks = [("config-drift", lambda: projects.check_config_drift(box))]
     with patch.object(health_cmd, "_checks", return_value=checks):
         health_cmd.run_health(box)
     out = capsys.readouterr().out
     assert "RESULT: WARNINGS" in out   # a warning, never an error
-    assert NEW in out and REASON in out and ManifestTooNew.ACTION in out, out
+    assert NEW in out and EXPECT["reason"] in out and EXPECT["action"] in out, out

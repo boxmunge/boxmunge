@@ -16,7 +16,8 @@ from boxmunge.manifest_fields import (
     retention_problem, route_path_problem, strategy_problem,
 )
 from boxmunge.manifest_future import (
-    reserved_problems, stored_problem, unknown_key_warnings, unknown_keys,
+    NEWER_ACTION, action_for, reserved_problems, stored_problem, unknown_key_warnings,
+    unknown_keys,
 )
 from boxmunge.identity.manifest import problems as identity_problems
 from boxmunge.migration import MigrationError, migrate_manifest
@@ -41,12 +42,14 @@ class ManifestTooNew(ManifestError):
     the newest supported. Loops over
     every project skip and name such a project; `reason` says why."""
 
-    ACTION = "upgrade boxmunge or redeploy a compatible manifest"
+    ACTION = NEWER_ACTION
 
     def __init__(self, reason: str, path: Path) -> None:
         self.reason = reason
-        super().__init__(f"Unsupported manifest {path}: {reason}. Upgrade boxmunge to use "
-                         f"this manifest, or redeploy a compatible one.")
+        self.action = action_for(reason)
+        what = ("Upgrade boxmunge to use this manifest, or redeploy a compatible one."
+                if self.action == NEWER_ACTION else self.action.capitalize() + ".")
+        super().__init__(f"Unsupported manifest {path}: {reason}. {what}")
 
 
 def load_manifest_as_written(path: Path) -> dict[str, Any]:

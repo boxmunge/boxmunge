@@ -23,6 +23,7 @@ from tests.txn_helpers import docker_off
 
 P, OTHER = "myapp", "other"
 ACTION = "upgrade boxmunge or redeploy a compatible manifest"
+SCHEMA_4_ACTION = "redeploy the project with schema_version 5 (upgrading boxmunge will not help)"
 
 
 def _deployed(paths, name: str, ulid: str) -> None:
@@ -51,11 +52,11 @@ def box(request, paths):
     manifest = yaml.safe_load(path.read_text())
     reason = request.param(manifest)
     path.write_text(yaml.safe_dump(manifest, sort_keys=False))
-    return paths, reason
+    return paths, reason, SCHEMA_4_ACTION if manifest["schema_version"] == 4 else ACTION
 
 
 def test_the_project_is_left_as_is_and_the_others_are_upgraded(box) -> None:
-    paths, reason = box
+    paths, reason, action = box
     before = tree_snapshot(paths.project_dir(P))
     site = paths.project_caddy_site(P).read_text()
     _m, regen, excluded = apply_projects(paths)
@@ -64,7 +65,7 @@ def test_the_project_is_left_as_is_and_the_others_are_upgraded(box) -> None:
     assert tree_snapshot(paths.project_dir(P)) == before
     assert paths.project_caddy_site(P).read_text() == site
     why = excluded.newer[P]
-    assert reason in why and why.endswith(ACTION)
+    assert reason in why and why.endswith(action)
     assert excluded.by_cause()["newer_manifest"] == [P]
     assert f"Left {P} as it is" in paths.log_file.read_text()
     started: list[str] = []
@@ -79,20 +80,20 @@ def test_the_project_is_left_as_is_and_the_others_are_upgraded(box) -> None:
 
 
 def test_the_upgrade_output_names_it_with_the_reason_and_the_fix(box, capsys) -> None:
-    paths, reason = box
+    paths, reason, action = box
     with patch.object(upgrade_cmd, "caddy_reload"), \
             patch("boxmunge.upgrade_exclusions.notify"):
         upgrade_cmd._migrate_regenerate_reload(paths, 1, 6)
     out = capsys.readouterr().out
     [line] = [line for line in out.splitlines() if f"LEFT AS IS: {P}:" in line]
-    assert reason in line and ACTION in line
+    assert reason in line and action in line
 
 
 def test_the_dry_run_reports_the_same_exclusion(box) -> None:
-    paths, reason = box
+    paths, reason, action = box
     dry = [line.text for line in check_upgrade(paths)]
     [line] = [line for line in dry if line.startswith(f"{P}:")]
-    assert "will be left as is" in line and reason in line and ACTION in line
+    assert "will be left as is" in line and reason in line and action in line
     assert not any(line.startswith(f"{OTHER}:") and "left as is" in line for line in dry)
 
 

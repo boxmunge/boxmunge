@@ -52,6 +52,16 @@ def test_stored_manifest_loader_refuses_schema_4(box) -> None:
         load_manifest(box.project_manifest(NAME))
 
 
+def test_schema_4_advice_is_to_redeploy_not_to_upgrade(box) -> None:
+    from boxmunge.commands.upgrade_steps import too_new_manifest
+    with pytest.raises(ManifestError) as exc:
+        load_manifest(box.project_manifest(NAME))
+    assert "Redeploy the project with schema_version 5" in str(exc.value)
+    assert "pgrade boxmunge to use" not in str(exc.value)
+    text = str(too_new_manifest(box, NAME))
+    assert "redeploy the project with schema_version 5" in text and "upgrade boxmunge or" not in text
+
+
 def test_schema_3_still_loads(box) -> None:
     v3 = {**V4, "schema_version": 3,
           "services": {"web": {"port": 3000, "smoke": "x.sh", "routes": [{"path": "/"}]}}}
