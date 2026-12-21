@@ -247,9 +247,43 @@ def _remove_clients(new: Realm, spec: dict, diff: dict) -> None:
         diff["clients_removed"].append({"label": client.label, "client_id": cid})
 
 
+_BAD_PATH_PARTS = ("//", "/./", "/../", "%2e", "%2f")
+
+
+def redirect_problem(uri: str) -> str | None:
+    """The contract's redirect URI rules the schema pattern can't express (§6.5,
+    common.json https_redirect_uri): no `//`, `/./`, `/../` or percent-encoded `.`
+    or `/` in the path, and a host that isn't an IP literal."""
+    rest = uri[len("https://"):]
+    host, _, path = rest.partition("/")
+    path = "/" + path
+    if host.replace(".", "").isdigit():
+        return f"{uri} names an IP literal, not a host"
+    lowered = path.lower()
+    for part in _BAD_PATH_PARTS:
+        if part in lowered or lowered.endswith(("/.", "/..")):
+            return f"{uri} has a path with {part if part in lowered else 'a dot segment'}"
+    return None
+
+
+def _check_redirects(i: int, entry: dict) -> None:
+    for name in ("redirect_uris", "post_logout_redirect_uris"):
+        seen = set()
+        for j, uri in enumerate(entry[name]):
+            where = f"/args/spec/clients/{i}/{name}/{j}"
+            if uri in seen:
+                raise Refuse("invalid_value", where, f"{uri} is listed twice.", "List each URI once.")
+            seen.add(uri)
+            problem = redirect_problem(uri)
+            if problem:
+                raise Refuse("invalid_value", where, f"Redirect URI {problem}.",
+                             "Use an https URL on a host name with a plain path.")
+
+
 def _upsert_clients(fake, new: Realm, spec: dict, diff: dict) -> None:
     for i, entry in enumerate(spec.get("clients", [])):
         slug_rule(entry["label"], f"/args/spec/clients/{i}/label", reserved=False)
+        _check_redirects(i, entry)
         for j, role in enumerate(entry["allowed_roles"]):
             if new.roles.get(role, {}).get("state") != "active":
                 raise Refuse("invalid_value", f"/args/spec/clients/{i}/allowed_roles/{j}",

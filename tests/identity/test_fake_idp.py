@@ -135,3 +135,27 @@ def test_refused_op_changes_nothing():
     bad["spec"]["clients"][0]["gate_routes"][0]["roles"] = ["ghost"]
     assert _send(fake, "realm.apply", bad)["error"]["code"] == "invalid_value"
     assert fake.realms["shop"].revision == before
+
+
+@pytest.mark.parametrize("uri", [
+    "https://shop.example.com//cb", "https://shop.example.com/a/./cb", "https://shop.example.com/a/../cb",
+    "https://shop.example.com/a%2Fb", "https://shop.example.com/a%2e%2e/cb", "https://shop.example.com/a/..",
+    "https://10.0.0.1/cb"])
+def test_redirect_uris_the_real_service_refuses_are_refused(uri):
+    """The schema pattern can't say these; contract §6.5 does, and the real IdP refuses them."""
+    fake = FakeIdp()
+    args = apply_args(expected=0, with_brand=False)
+    args["spec"]["clients"][0]["redirect_uris"] = [uri]
+    response = _send(fake, "realm.apply", args)
+    assert response["ok"] is False and response["error"]["code"] == "invalid_value"
+    assert response["error"]["field"] == "/args/spec/clients/0/redirect_uris/0"
+    assert fake.realms == {}
+
+
+def test_duplicate_redirect_uri_is_refused():
+    fake = FakeIdp()
+    args = apply_args(expected=0, with_brand=False)
+    uri = "https://shop.example.com/auth/callback"
+    args["spec"]["clients"][0]["redirect_uris"] = [uri, uri]
+    error = _send(fake, "realm.apply", args)["error"]   # the schema's uniqueItems, or the fake's own check
+    assert error["code"] == "invalid_value" and error["field"].startswith("/args/spec/clients/0/redirect_uris")
