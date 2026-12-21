@@ -5,15 +5,24 @@ import math
 import re
 
 SAFE_SOURCES = frozenset({'status.get', 'health.get', 'jobs.list', 'job.get', 'project.get',
-                          'backups.list', 'app.data', 'appearance.get', 'themes.list'})
+                          'backups.list', 'app.data', 'appearance.get', 'themes.list',
+                          'metrics.get', 'traffic.get', 'usage.get'})
 SAFE_PANEL_TYPES = frozenset({'stat', 'sparkline', 'heading', 'health-strip', 'table',
-                              'timeline', 'status-grid', 'chart', 'feed'})
+                              'timeline', 'status-grid', 'chart', 'feed', 'donut'})
 MAX_ROWS = 50
 SOURCE_PARAMS = {
     'status.get': {'project'}, 'health.get': set(), 'jobs.list': {'project', 'limit'},
     'job.get': {'id'}, 'project.get': {'project'}, 'backups.list': {'project'},
     'app.data': {'project', 'name', 'arguments'}, 'appearance.get': set(), 'themes.list': set(),
+    'metrics.get': {'project', 'limit'}, 'traffic.get': {'project'}, 'usage.get': {'window'},
 }
+USAGE_WINDOWS = ('24h', '7d', '30d')
+LIMITED = frozenset({'jobs.list', 'metrics.get'})   # sources whose `limit` param is clamped to MAX_ROWS
+# Owner-only panel types and sources never reach a status screen; these are the words for that.
+NOT_SHOWN_TYPE = 'This panel type is not shown on a status screen.'
+NOT_SHOWN_SOURCE = 'This source is not shown on a status screen; sensitive reads need a passkey each time.'
+NOT_SHOWN_PARAMS = 'These read parameters are not shown on a status screen.'
+NOT_SHOWN_ACTION = 'Action panels show a label and risk only on a status screen.'
 # A status screen names what a check protects, never the product behind it. Every health check
 # is classified here (a guard test enforces it); anything unlisted shows as GENERIC_CHECK.
 GENERIC_CHECK = 'Platform check'
@@ -109,9 +118,92 @@ def screen_checks(rows):
     return list(merged.values())
 
 
+BOX_METRICS = ('cpu', 'memory', 'network', 'disk_io', 'disk_space', 'projects')
+BOX_SAMPLE = ('cpu_pct', 'mem_used_bytes', 'mem_total_bytes', 'net_rx_bytes_per_s', 'net_tx_bytes_per_s',
+              'disk_read_bytes_per_s', 'disk_write_bytes_per_s', 'disk_used_bytes', 'disk_total_bytes')
+PROJECT_SAMPLE = ('project', 'containers', 'cpu_pct', 'mem_bytes', 'net_rx_bytes_per_s', 'net_tx_bytes_per_s',
+                  'disk_read_bytes_per_s', 'disk_write_bytes_per_s')
+TRAFFIC_SUMMARY = ('requests', 'rps', 'bytes_out', 'covered_s')
+TRAFFIC_POINT = ('requests', '5xx', 'bytes_out')
+# Why a reading is missing is never relayed (reasons can name paths, hosts and commands): two fixed words.
+NOT_RUNNING_REASON, MISSING_REASON, PENDING_REASON = 'not running', 'unavailable', 'pending'
+NOT_RUNNING = 'no running containers'      # host_metrics.NOT_RUNNING
+PENDING = 'first reading pending'          # traffic_shield.PENDING
+
+
+def _word(reason):
+    if reason is None:
+        return None
+    return NOT_RUNNING_REASON if reason == NOT_RUNNING else PENDING_REASON if reason == PENDING else MISSING_REASON
+
+
+def _rows(rows):
+    if not isinstance(rows, list):
+        raise ValueError('Expected a list of rows.')
+    return rows[:MAX_ROWS]
+
+
+def metrics(data):
+    samples = []
+    for sample in _rows(data['samples'][-MAX_ROWS:]):
+        samples.append({
+            **pick(sample, ('seq', 'at')), 'box': pick(sample['box'], BOX_SAMPLE),
+            'projects': [{**pick(row, PROJECT_SAMPLE), 'unavailable': _word(row.get('unavailable'))}
+                         for row in _rows(sample['projects'])],
+            'unavailable': [{'metric': row['metric'], 'reason': MISSING_REASON}
+                            for row in _rows(sample['unavailable']) if row.get('metric') in BOX_METRICS]})
+    return {**pick(data, ('interval_s', 'cpus')), 'samples': samples}
+
+
+def _traffic_summary(row):
+    return {**pick(row, TRAFFIC_SUMMARY), 'status': pick(row['status'], ('2xx', '3xx', '4xx', '5xx'))}
+
+
+def traffic(data):
+    """Request and byte figures only: no latency, no firewall or shield block, no staging site."""
+    windows = []
+    for window in _rows(data['windows']):
+        if window.get('window') not in ('15m', '24h'):
+            continue
+        windows.append({
+            **pick(window, ('window', 'seconds')), 'box': _traffic_summary(window['box']),
+            'projects': [{**pick(row, ('project',)), **_traffic_summary(row)} for row in _rows(window['projects'])],
+            'series': [{**pick(point, ('at', 'covered_s')), 'box': pick(point['box'], TRAFFIC_POINT),
+                        'projects': [pick(row, ('project',) + TRAFFIC_POINT) for row in _rows(point['projects'])]}
+                       for point in window['series'][-MAX_ROWS:]]})
+    return {**pick(data, ('step_s', 'since')), 'windows': windows,
+            'unavailable': [{'source': row['source'], 'reason': _word(row['reason'])}
+                            for row in _rows(data['unavailable']) if row.get('source') in ('caddy', 'projects')]}
+
+
+def _capped(rows, fields, others):
+    """At most MAX_ROWS rows; the figures of the rest join the section's other, so shares still add up."""
+    kept = [pick(row, ('project', 'env') + fields) for row in rows[:MAX_ROWS]]
+    extra = {field: sum(row[field] for row in rows[MAX_ROWS:]) for field in fields}
+    return kept, {field: round(other + extra[field], 3) for field, other in others.items()}
+
+
+def usage(data):
+    cpu, web = data['cpu'], data['traffic']
+    cpu_rows, cpu_other = _capped(cpu['projects'], ('cpu_seconds',), {'cpu_seconds': cpu['other_seconds']})
+    web_rows, web_other = _capped(web['projects'], ('requests', 'bytes_out'),
+                                  {'requests': web['other_requests'], 'bytes_out': web['other_bytes_out']})
+    return {**pick(data, ('window', 'since', 'covered_s')),
+            'cpu': {'projects': cpu_rows, 'other_seconds': cpu_other['cpu_seconds'],
+                    **pick(cpu, ('total_busy_seconds', 'cpus', 'covered_s'))},
+            'traffic': {'projects': web_rows, 'other_requests': web_other['requests'], 'other_bytes_out': web_other['bytes_out'],
+                        **pick(web, ('platform_requests', 'platform_bytes_out', 'covered_s'))}}
+
+
 def project(name, data, *, show=()):
     if name not in SAFE_SOURCES:
-        raise ValueError('This source is not shown on a status screen; sensitive reads need a passkey each time.')
+        raise ValueError(NOT_SHOWN_SOURCE)
+    if name == 'metrics.get':
+        return metrics(data)
+    if name == 'traffic.get':
+        return traffic(data)
+    if name == 'usage.get':
+        return usage(data)
     if name == 'job.get':
         return job(data)
     if name == 'jobs.list':
@@ -157,16 +249,10 @@ def project(name, data, *, show=()):
                        for row in data['themes'][:MAX_ROWS]]}
 
 
-def panel(layout, identity, bound_project, *, query=''):
-    """No client parameters: action, project and arguments come from the layout."""
-    if query:
-        raise ValueError('Status screen panel reads take no query parameters.')
-    candidates = [value for value in layout['panels'] if value['id'] == identity]
-    if len(candidates) != 1:
-        raise KeyError(identity)
-    value = candidates[0]
+def _read(value):
+    """The read a panel makes: (source name, params before @scope binding). Raises ValueError with the reason."""
     if value.get('type') not in SAFE_PANEL_TYPES:
-        raise ValueError('This panel type is not shown on a status screen.')
+        raise ValueError(NOT_SHOWN_TYPE)
     source = value.get('source', {})
     if 'box' in source:
         name = source['box']
@@ -179,18 +265,44 @@ def panel(layout, identity, bound_project, *, query=''):
         params = {'project': source['app'], 'name': source['data'],
                   'arguments': json.dumps(value.get('params', {}), separators=(',', ':'))}
     else:
-        raise ValueError('Action panels show a label and risk only on a status screen.')
+        raise ValueError(NOT_SHOWN_ACTION)
     if name not in SAFE_SOURCES:
-        raise ValueError('This source is not shown on a status screen; sensitive reads need a passkey each time.')
+        raise ValueError(NOT_SHOWN_SOURCE)
     if params.keys() - SOURCE_PARAMS[name]:
-        raise ValueError('These read parameters are not shown on a status screen.')
-    if params.get('project') == '@scope':
-        if bound_project is None:
-            raise ValueError('This status screen needs a bound project.')
-        params['project'] = bound_project
-    if name == 'jobs.list':
+        raise ValueError(NOT_SHOWN_PARAMS)
+    if name in LIMITED:
         limit = params.get('limit', MAX_ROWS)
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError('Choose a valid row limit for this status screen.')
         params['limit'] = min(limit, MAX_ROWS)
+    if name == 'usage.get' and params.get('window') not in USAGE_WINDOWS:
+        raise ValueError('Choose a usage window of 24h, 7d or 30d for this status screen.')
+    return name, params
+
+
+def screen_verdict(value):
+    """None when a status screen shows this panel, else the reason it does not. Same checks as panel(),
+    with no data read; an action panel shows its label and risk only, so it counts as shown."""
+    if value.get('type') == 'action':
+        return None
+    try:
+        _read(value)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def panel(layout, identity, bound_project, *, query=''):
+    """No client parameters: action, project and arguments come from the layout."""
+    if query:
+        raise ValueError('Status screen panel reads take no query parameters.')
+    candidates = [value for value in layout['panels'] if value['id'] == identity]
+    if len(candidates) != 1:
+        raise KeyError(identity)
+    value = candidates[0]
+    name, params = _read(value)
+    if params.get('project') == '@scope':
+        if bound_project is None:
+            raise ValueError('This status screen needs a bound project.')
+        params['project'] = bound_project
     return name, params, value.get('show', '')
