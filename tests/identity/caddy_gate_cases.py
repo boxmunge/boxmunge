@@ -1,27 +1,14 @@
-"""Shared P2 test helpers: sample specs, stand-ins for other parcels' code
-(test-only, replaced by the real modules at integration), Caddy's header
-rewrites emulated, and an RFC 6265 cookie parser.
-
-Stand-ins: the identity spec is injected by patching caddy_gate.spec_of (the
-P1 parser is not exercised here), and the route id by patching
-caddy_gate.route_id with the formula identity.membership.gate_route_id pins.
+"""Shared P2 test helpers: a sample gated manifest (parsed by the real
+identity.manifest, route ids from identity.membership.gate_route_id), Caddy's
+header rewrites emulated, and an RFC 6265 cookie parser.
 """
 from __future__ import annotations
 
-import hashlib
 import re
-
-from boxmunge.identity import caddy_gate
-from boxmunge.identity.model import GatedRoute, IdentitySpec
 
 PROJECT = "shop"
 HOSTS = ["shop.example.com", "www.shop.example.com"]
-
-
-def pinned_route_id(service: str, path: str) -> str:
-    """identity.membership.gate_route_id's formula (pinned: web /admin* ->
-    g-50593ac22e94aef485e2)."""
-    return "g-" + hashlib.sha256(f"{service}\0{path}".encode()).hexdigest()[:20]
+ADMIN_ROUTE_ID = "g-50593ac22e94aef485e2"   # pinned: ("web", "/admin*")
 
 
 def manifest(*, ws: bool = True) -> dict:
@@ -32,18 +19,6 @@ def manifest(*, ws: bool = True) -> dict:
         services["live"] = {"port": 9000, "routes": [{"path": "/ws*", "gate": True}]}
     return {"schema_version": 5, "project": PROJECT, "hosts": list(HOSTS), "services": services,
             "identity": {"auth_host": "auth.example.com", "roles": ["admin"]}}
-
-
-def spec(*, ws: bool = True) -> IdentitySpec:
-    gated = [GatedRoute("/admin*", "web", ("admin",))]
-    if ws:
-        gated.append(GatedRoute("/ws*", "live", ()))
-    return IdentitySpec("auth.example.com", PROJECT, False, ("admin",), gated=tuple(gated))
-
-
-def install(monkeypatch, the_spec: IdentitySpec | None) -> None:
-    monkeypatch.setattr(caddy_gate, "spec_of", lambda m: the_spec if "identity" in m else None)
-    monkeypatch.setattr(caddy_gate, "route_id", pinned_route_id)
 
 
 # Contract §7.1 vectors 1-8: (number, Cookie lines sent, cookies the app parses).

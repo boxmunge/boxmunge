@@ -13,16 +13,12 @@ import pytest
 
 from boxmunge import caddy
 from boxmunge.identity import caddy_gate
+from boxmunge.identity.membership import gate_route_id
 from boxmunge.identity.model import GATE_STRIP_HEADERS
 from tests.identity import caddy_gate_cases as c
 
 GATE = "__Host-bm-gate"
 TXN = "__Host-bm-gate-txn"
-
-
-@pytest.fixture
-def gated(monkeypatch):
-    c.install(monkeypatch, c.spec())
 
 
 def _sites() -> dict[str, str]:
@@ -45,7 +41,7 @@ def _ops(gated_site: str, path: str):
 
 @pytest.mark.parametrize("site,path", ROUTES)
 @pytest.mark.parametrize("num,sent,received", c.COOKIE_VECTORS, ids=[f"v{v[0]}" for v in c.COOKIE_VECTORS])
-def test_cookie_vectors(gated, site, path, num, sent, received):
+def test_cookie_vectors(site, path, num, sent, received):
     out = c.apply(_ops(site, path), "up", "Cookie", sent)
     assert c.request_cookies(out) == received
     if num in (2, 3):
@@ -55,7 +51,7 @@ def test_cookie_vectors(gated, site, path, num, sent, received):
 
 
 @pytest.mark.parametrize("site,path", ROUTES)
-def test_cookie_vector_9_quoted_value(gated, site, path):
+def test_cookie_vector_9_quoted_value(site, path):
     out = c.apply(_ops(site, path), "up", "Cookie", ['a="x;__Host-bm-gate=y"'])
     assert all(name not in (GATE, TXN) for name, _ in c.request_cookies(out))
 
@@ -69,7 +65,7 @@ HOSTILE_COOKIES = [
 
 @pytest.mark.parametrize("site,path", ROUTES)
 @pytest.mark.parametrize("sent", HOSTILE_COOKIES)
-def test_no_gate_cookie_survives_odd_spellings(gated, site, path, sent):
+def test_no_gate_cookie_survives_odd_spellings(site, path, sent):
     out = c.apply(_ops(site, path), "up", "Cookie", [sent])
     assert all(name not in (GATE, TXN) for name, _ in c.request_cookies(out))
     # Parsers that also split on whitespace or commas (Python's SimpleCookie).
@@ -90,7 +86,7 @@ SET_COOKIE_VECTORS = [
 
 @pytest.mark.parametrize("site,path", ROUTES)
 @pytest.mark.parametrize("num,sent,kept", SET_COOKIE_VECTORS, ids=[f"v{v[0]}" for v in SET_COOKIE_VECTORS])
-def test_set_cookie_vectors(gated, site, path, num, sent, kept):
+def test_set_cookie_vectors(site, path, num, sent, kept):
     out = c.apply(_ops(site, path), "down", "Set-Cookie", sent)
     stored = [n for n in map(c.set_cookie_name, out) if n is not None]
     assert stored == kept
@@ -101,7 +97,7 @@ def test_set_cookie_vectors(gated, site, path, num, sent, kept):
 @pytest.mark.parametrize("site,path", ROUTES)
 @pytest.mark.parametrize("sent", [GATE, f"={GATE}=evil", f"=  {TXN}=x", f"{GATE};Path=/",
                                   f"\t{TXN}\t=x", f'"{GATE}"=x'])
-def test_no_parsable_gate_set_cookie(gated, site, path, sent):
+def test_no_parsable_gate_set_cookie(site, path, sent):
     (out,) = c.apply(_ops(site, path), "down", "Set-Cookie", [sent])
     name = c.set_cookie_name(out)
     # A nameless cookie is sent back as its bare value; parse it as a request would.
@@ -111,17 +107,18 @@ def test_no_parsable_gate_set_cookie(gated, site, path, sent):
 # --- the shape of a gated site ----------------------------------------------
 
 @pytest.mark.parametrize("which", ["production", "staging"])
-def test_gated_host_order_and_lines(gated, which):
+def test_gated_host_order_and_lines(which):
     site = _sites()[which]
     lines = site.split("\n")
-    strips = [f"    request_header -{h}" for h in (*GATE_STRIP_HEADERS, "X-Forwarded-Host")]
+    assert "X-Forwarded-Host" in GATE_STRIP_HEADERS
+    strips = [f"    request_header -{h}" for h in GATE_STRIP_HEADERS]
     for line in strips + ["    request_header -X-Boxmunge-*"]:
         assert line in lines
     first_handle = next(i for i, l in enumerate(lines) if l.startswith("    handle"))
     assert max(lines.index(s) for s in strips) < first_handle
     block = c.handle_block(site, "/admin*")
-    rid = c.pinned_route_id("web", "/admin*")
-    assert rid == "g-50593ac22e94aef485e2"
+    rid = gate_route_id("web", "/admin*")
+    assert rid == c.ADMIN_ROUTE_ID == "g-50593ac22e94aef485e2"
     assert block.index(f"uri /gate/check?route={rid}") < block.index("reverse_proxy shop-")
     assert block.index("vars bm_gate_pending 1") < block.index("forward_auth")
     assert block.index("vars bm_gate_pending 0") < block.index("reverse_proxy shop-")
@@ -141,13 +138,13 @@ def test_gated_host_order_and_lines(gated, which):
         assert "reverse_proxy shop-staging-web:8000 {" in block
 
 
-def test_token_never_inline(gated):
+def test_token_never_inline():
     for site in _sites().values():
         assert not re.search(r"[0-9a-f]{64}", site)
         assert "X-Idp-Proxy {file./etc/caddy/idp/proxy-token}" in site
 
 
-def test_app_never_gets_the_token_or_xff_override(gated):
+def test_app_never_gets_the_token_or_xff_override():
     for site in _sites().values():
         for path in ("/admin*", "/ws*", None):
             proxy = c.handle_block(site, path)
@@ -155,15 +152,17 @@ def test_app_never_gets_the_token_or_xff_override(gated):
             assert "X-Idp-Proxy" not in app and "client_ip" not in app
 
 
-def test_ungated_manifest_unchanged_by_identity_code(monkeypatch):
-    c.install(monkeypatch, None)
+def test_ungated_manifest_unchanged_by_identity_code():
     m = c.manifest()
+    for svc in m["services"].values():
+        for route in svc["routes"]:
+            route.pop("gate", None)
     del m["identity"]
     site = caddy.generate_caddy_config(m)
     assert "forward_auth" not in site and "__boxmunge" not in site and "Cookie" not in site
 
 
-def test_override_hiding_a_gate_is_refused(gated, tmp_path):
+def test_override_hiding_a_gate_is_refused(tmp_path):
     from boxmunge.paths import BoxPaths
     paths = BoxPaths(tmp_path)
     override = paths.project_caddy_override(c.PROJECT)
@@ -175,32 +174,29 @@ def test_override_hiding_a_gate_is_refused(gated, tmp_path):
 
 
 @pytest.mark.parametrize("path", ["/__BoxMunge/gate/callback", "/__boxmunge/x", "/__BOXMUNGE*"])
-def test_route_under_reserved_prefix_refused_in_any_case(gated, path):
+def test_route_under_reserved_prefix_refused_in_any_case(path):
     m = c.manifest()
     m["services"]["web"]["routes"].append({"path": path})
     with pytest.raises(ValueError, match="reserves for the sign-in gate"):
         caddy.generate_caddy_config(m)
 
 
-def test_invalid_identity_block_refused(monkeypatch):
-    import sys
-    import types
-    fake = types.ModuleType("boxmunge.identity.manifest")
-    fake.parse = lambda m: (None, ["identity.auth_host is required"])
-    monkeypatch.setitem(sys.modules, "boxmunge.identity.manifest", fake)
+def test_invalid_identity_block_refused():
+    m = c.manifest()
+    del m["identity"]["auth_host"]
     with pytest.raises(ValueError, match="identity.auth_host is required"):
-        caddy.generate_caddy_config(c.manifest())
+        caddy.generate_caddy_config(m)
 
 
-def test_gate_without_identity_goes_to_the_parser(monkeypatch):
-    import sys
-    import types
-    seen = []
-    fake = types.ModuleType("boxmunge.identity.manifest")
-    fake.parse = lambda m: (seen.append(m), (None, ["route is gated but no identity block"]))[1]
-    monkeypatch.setitem(sys.modules, "boxmunge.identity.manifest", fake)
+def test_gate_without_identity_is_refused():
     m = c.manifest()
     del m["identity"]
-    with pytest.raises(ValueError, match="no identity block"):
+    with pytest.raises(ValueError, match="gated but the manifest has no identity block"):
         caddy.generate_caddy_config(m)
-    assert seen
+
+
+def test_gate_at_schema_3_is_refused():
+    m = c.manifest()
+    m["schema_version"] = 3
+    with pytest.raises(ValueError, match="schema_version: 5"):
+        caddy.generate_caddy_config(m)

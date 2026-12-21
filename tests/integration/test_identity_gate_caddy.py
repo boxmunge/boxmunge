@@ -79,11 +79,9 @@ def stack(request, tmp_path_factory):
     token = secrets.token_hex(32)
     (tmp / "idp").mkdir()
     (tmp / "idp" / "proxy-token").write_text(token + "\n")
-    with pytest.MonkeyPatch.context() as mp:
-        c.install(mp, c.spec())
-        m = c.manifest()
-        sites = (caddy_gen.generate_caddy_config(m)
-                 + caddy_gen.generate_staging_caddy_config(m) + auth_sites.generate([AUTH]))
+    m = c.manifest()
+    sites = (caddy_gen.generate_caddy_config(m)
+             + caddy_gen.generate_staging_caddy_config(m) + auth_sites.generate([AUTH]))
     assert token not in sites
     # The test network stands in for boxmunge-idp-ingress and boxmunge-proxy.
     sites = sites.replace(caddy_gate.FRONT_UPSTREAM, f"{front}:7441")

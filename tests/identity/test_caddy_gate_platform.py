@@ -4,6 +4,8 @@ hook and the exposure projection."""
 from __future__ import annotations
 
 import hashlib
+import inspect
+import os
 import sys
 import types
 from pathlib import Path
@@ -13,7 +15,8 @@ import yaml
 
 from boxmunge import caddy, reserved_hosts
 from boxmunge.api import policy
-from boxmunge.identity import auth_sites, caddy_gate
+from boxmunge.identity import auth_sites, caddy_gate, gate_probe, realms
+from boxmunge.identity.membership import gate_route_id
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 from boxmunge.supply_chain import caddy_digest
@@ -77,35 +80,29 @@ def box(tmp_path: Path) -> BoxPaths:
     return paths
 
 
-def _realms(monkeypatch, result):
-    fake = types.ModuleType("boxmunge.identity.realms")
-    def auth_hosts(paths):
-        if isinstance(result, Exception):
-            raise result
-        return result
-    fake.auth_hosts = auth_hosts
-    monkeypatch.setitem(sys.modules, "boxmunge.identity.realms", fake)
+def _save_realm(box, auth_host="auth.example.com"):
+    data = realms.empty()
+    entry = realms.new_entry("rlm_01jf00000000000000000000aa", auth_host, 1)
+    entry["members"]["shop"] = realms.new_member("cl_01jf00000000000000000000aa", None)
+    data["realms"]["shop"] = entry
+    realms.save(box, data)
 
 
-def test_auth_hosts_are_reserved(box, monkeypatch):
-    (box.config / "identity").mkdir()
-    (box.config / "identity" / "realms.json").write_text("{}")
-    _realms(monkeypatch, {"auth.example.com": "shop"})
+def test_auth_hosts_are_reserved(box):
+    _save_realm(box)
     why = reserved_hosts.refusal(box, "blog", ["blog.example.com", "AUTH.example.com."])
     assert why and "sign-in host of identity realm shop" in why and "identity retire shop" in why
 
 
-def test_no_realms_file_reads_nothing(box, monkeypatch):
-    _realms(monkeypatch, StateError("must not be read"))
+def test_no_realms_file_reads_nothing(box):
     assert reserved_hosts.held(box) == {}
 
 
-def test_unreadable_realms_refuses(box, monkeypatch):
-    (box.config / "identity").mkdir()
-    (box.config / "identity" / "realms.json").write_text("{}")
-    _realms(monkeypatch, StateError("realms.json is not root's"))
+def test_unreadable_realms_refuses(box):
+    _save_realm(box)
+    os.chmod(realms.realms_path(box), 0o644)
     why = reserved_hosts.refusal(box, "blog", ["blog.example.com"])
-    assert why and "realms.json is not root's" in why and "identity auth hosts" in why
+    assert why and "0600" in why and "identity auth hosts" in why
 
 
 # --- the Caddy approval probe hook ---------------------------------------------
@@ -123,16 +120,15 @@ def caddy_box(box):
 
 
 def _probe(monkeypatch, failures):
+    """P4's probe_caddy_image(paths, image) -> list[str], its sandbox replaced."""
     calls = []
-    fake = types.ModuleType("boxmunge.identity.gate_probe")
-    fake.probe_caddy_image = lambda paths, image: (calls.append(image), failures)[1]
-    monkeypatch.setitem(sys.modules, "boxmunge.identity.gate_probe", fake)
+    monkeypatch.setattr(gate_probe, "probe_caddy_image",
+                        lambda paths, image: (calls.append(image), failures)[1])
     return calls
 
 
 def _use_identity(box):
-    (box.config / "identity").mkdir(exist_ok=True)
-    (box.config / "identity" / "realms.json").write_text("{}")
+    _save_realm(box)
 
 
 def test_probe_not_run_without_identity(caddy_box, monkeypatch):
@@ -185,11 +181,17 @@ def test_projection_unchanged_without_identity():
     assert "gates" not in _projection(PLAIN)
 
 
-def test_projection_names_gates(monkeypatch):
-    c.install(monkeypatch, c.spec())
+def test_projection_names_gates():
     p = _projection(c.manifest())
     assert p["gates"] == {"web /admin*": {"roles": ["admin"], "route_id": "g-50593ac22e94aef485e2"},
-                          "live /ws*": {"roles": [], "route_id": c.pinned_route_id("live", "/ws*")}}
-    c.install(monkeypatch, c.spec(ws=False))
+                          "live /ws*": {"roles": [], "route_id": gate_route_id("live", "/ws*")}}
     after = _projection(c.manifest(ws=False))
     assert "policy.gates.live /ws*" in policy.differences(p, after)
+
+
+def test_probe_signature_matches_the_hook():
+    """caddy_digest calls probe_caddy_image(paths, image) and joins the result."""
+    sig = inspect.signature(gate_probe.probe_caddy_image)
+    assert list(sig.parameters)[:2] == ["paths", "image"]
+    assert all(p.default is not p.empty for p in list(sig.parameters.values())[2:])
+    assert sig.return_annotation in (list[str], "list[str]")

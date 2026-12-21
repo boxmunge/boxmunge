@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -64,22 +65,22 @@ def test_an_unknown_running_digest_blocks(paths) -> None:
 
 @contextlib.contextmanager
 def _sandbox_building_real_sites(paths, image, token):
-    sandbox_mod.synthetic_sites()   # P2's generator: absent on this branch
+    sandbox_mod.synthetic_sites()   # P2's generator
     yield FakeCaddy(token=token)
 
 
-def test_missing_gate_module_is_a_recorded_failure(paths) -> None:
-    try:
-        import boxmunge.identity.caddy_gate  # noqa: F401
-    except ModuleNotFoundError:
-        pass
-    else:  # pragma: no cover - once P2 is integrated
-        pytest.skip("the gate module is installed")
+def test_missing_gate_module_is_a_recorded_failure(paths, monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, gate_probe.GATE_MODULE, None)   # as on a box without it
     problems = gate_probe.probe_caddy_image(paths, IMAGE, sandbox=_sandbox_building_real_sites)
     assert len(problems) == 1 and "gate module not installed" in problems[0]
     last = gate_probe.last_result(paths)
     assert last["ok"] is False and last["digest"] == IMAGE
     assert "gate module not installed" in gate_probe.deploy_blocked(paths)
+
+
+def test_installed_gate_module_is_not_reported_missing(paths) -> None:
+    problems = gate_probe.probe_caddy_image(paths, IMAGE, sandbox=_sandbox_building_real_sites)
+    assert not any("gate module not installed" in p for p in problems), problems
 
 
 def test_an_unexpected_error_is_recorded_not_raised(paths) -> None:

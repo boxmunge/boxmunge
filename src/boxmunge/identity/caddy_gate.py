@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from boxmunge.identity.membership import gate_route_id as route_id
 from boxmunge.identity.model import (
     GATE_COOKIES, GATE_STRIP_HEADER_PREFIXES, GATE_STRIP_HEADERS, IdentitySpec,
     RESERVED_ROUTE_PREFIX,
@@ -43,8 +44,9 @@ GATE_CALLBACK = f"{RESERVED_ROUTE_PREFIX}/gate/callback"
 PENDING_VAR = "bm_gate_pending"
 # Contract §3.3: with a trusted CDN, reverse_proxy keeps a client's
 # X-Forwarded-Host, and front picks the gate host (so the realm and route
-# table) from it: stripped too, then set by Caddy on every request to front.
-STRIP_HEADERS = tuple(dict.fromkeys((*GATE_STRIP_HEADERS, "X-Forwarded-Host")))
+# table) from it, so the model's strip list carries it and Caddy sets its own
+# on every request to front.
+assert "X-Forwarded-Host" in GATE_STRIP_HEADERS, "front picks the gate host from it"
 DOWN_MESSAGE = "Sign-in for this page is unavailable right now. Try again in a minute."
 
 # RFC 7230 token characters: what a cookie name is made of. A gate cookie
@@ -92,13 +94,6 @@ def _any_gate(manifest: dict[str, Any]) -> bool:
     return False
 
 
-def route_id(service: str, path: str) -> str:
-    """The id front's gate check knows this route by (provisioning registers
-    the same id, so it is defined once, in identity.membership)."""
-    from boxmunge.identity.membership import gate_route_id
-    return gate_route_id(service, path)
-
-
 def gated_routes(spec: IdentitySpec | None, project: str) -> dict[tuple[str, str], str]:
     """(path, service alias) -> route id, for each gated route."""
     if spec is None:
@@ -120,7 +115,7 @@ def front_headers(pad: str, *, gate_host: bool) -> list[str]:
 def host_lines() -> list[str]:
     """Site-level lines for a gated host: the header strip, front's own
     paths, and the 503 for a gate check that could not run."""
-    lines = [f"    request_header -{name}" for name in STRIP_HEADERS]
+    lines = [f"    request_header -{name}" for name in GATE_STRIP_HEADERS]
     lines += [f"    request_header -{prefix}*" for prefix in GATE_STRIP_HEADER_PREFIXES]
     lines += [f"    handle {GATE_PATH} {{",
               f"        log_skip {GATE_CALLBACK}",   # the authorization code is in its query
