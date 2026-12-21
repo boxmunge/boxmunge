@@ -16,6 +16,8 @@ SOURCE_PARAMS = {
     'app.data': {'project', 'name', 'arguments'}, 'appearance.get': set(), 'themes.list': set(),
     'metrics.get': {'project', 'limit'}, 'traffic.get': {'project'}, 'usage.get': {'window'},
 }
+APP_DATA_NAME = re.compile(r'[a-z][a-z0-9_]{0,62}')
+MAX_ARGUMENTS = 16384
 USAGE_WINDOWS = ('24h', '7d', '30d')
 LIMITED = frozenset({'jobs.list', 'metrics.get'})   # sources whose `limit` param is clamped to MAX_ROWS
 # Owner-only panel types and sources never reach a status screen; these are the words for that.
@@ -137,6 +139,14 @@ def _word(reason):
     return NOT_RUNNING_REASON if reason == NOT_RUNNING else PENDING_REASON if reason == PENDING else MISSING_REASON
 
 
+def _even(items):
+    """At most MAX_ROWS items spread evenly across the whole span, first and newest kept."""
+    if len(items) <= MAX_ROWS:
+        return items
+    last = len(items) - 1
+    return [items[round(i * last / (MAX_ROWS - 1))] for i in range(MAX_ROWS)]
+
+
 def _rows(rows):
     if not isinstance(rows, list):
         raise ValueError('Expected a list of rows.')
@@ -145,7 +155,7 @@ def _rows(rows):
 
 def metrics(data):
     samples = []
-    for sample in _rows(data['samples'][-MAX_ROWS:]):
+    for sample in _even(data['samples']):
         samples.append({
             **pick(sample, ('seq', 'at')), 'box': pick(sample['box'], BOX_SAMPLE),
             'projects': [{**pick(row, PROJECT_SAMPLE), 'unavailable': _word(row.get('unavailable'))}
@@ -170,17 +180,18 @@ def traffic(data):
             'projects': [{**pick(row, ('project',)), **_traffic_summary(row)} for row in _rows(window['projects'])],
             'series': [{**pick(point, ('at', 'covered_s')), 'box': pick(point['box'], TRAFFIC_POINT),
                         'projects': [pick(row, ('project',) + TRAFFIC_POINT) for row in _rows(point['projects'])]}
-                       for point in window['series'][-MAX_ROWS:]]})
+                       for point in _even(window['series'])]})
     return {**pick(data, ('step_s', 'since')), 'windows': windows,
             'unavailable': [{'source': row['source'], 'reason': _word(row['reason'])}
                             for row in _rows(data['unavailable']) if row.get('source') in ('caddy', 'projects')]}
 
 
 def _capped(rows, fields, others):
-    """At most MAX_ROWS rows; the figures of the rest join the section's other, so shares still add up."""
-    kept = [pick(row, ('project', 'env') + fields) for row in rows[:MAX_ROWS]]
-    extra = {field: sum(row[field] for row in rows[MAX_ROWS:]) for field in fields}
-    return kept, {field: round(other + extra[field], 3) for field, other in others.items()}
+    """Production rows, at most MAX_ROWS. Staging rows and the rest join the section's other, so shares still add up."""
+    production = [row for row in rows if row.get('env') != 'staging']
+    kept = [pick(row, ('project', 'env') + fields) for row in production[:MAX_ROWS]]
+    dropped = [row for row in rows if row.get('env') == 'staging'] + production[MAX_ROWS:]
+    return kept, {field: round(other + sum(row[field] for row in dropped), 3) for field, other in others.items()}
 
 
 def usage(data):
@@ -254,16 +265,23 @@ def _read(value):
     if value.get('type') not in SAFE_PANEL_TYPES:
         raise ValueError(NOT_SHOWN_TYPE)
     source = value.get('source', {})
+    given = value.get('params', {})
+    if not isinstance(given, dict):
+        raise ValueError('Panel parameters must be an object.')
     if 'box' in source:
         name = source['box']
-        params = dict(value.get('params', {}))
+        params = dict(given)
         project_name = source.get('project')
         if project_name is not None:
             params['project'] = project_name
     elif 'app' in source:
         name = 'app.data'
-        params = {'project': source['app'], 'name': source['data'],
-                  'arguments': json.dumps(value.get('params', {}), separators=(',', ':'))}
+        arguments = json.dumps(given, separators=(',', ':'))
+        if not APP_DATA_NAME.fullmatch(str(source['data'])):
+            raise ValueError('This app data name is not shown on a status screen.')
+        if len(arguments.encode('utf-8')) > MAX_ARGUMENTS:
+            raise ValueError('These app data arguments are too large for a status screen.')
+        params = {'project': source['app'], 'name': source['data'], 'arguments': arguments}
     else:
         raise ValueError(NOT_SHOWN_ACTION)
     if name not in SAFE_SOURCES:
