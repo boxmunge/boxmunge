@@ -223,7 +223,10 @@ def test_paused_refusal_uses_one_command_form(monkeypatch):
     from boxmunge.lifecycle import Block, BlockReason, paused_refusal
     block = Block(BlockReason.QUARANTINED, {}, "", "")
     for in_shell in (False, True):
-        monkeypatch.setattr(mod, "_in_deploy_shell", in_shell)
+        if in_shell:
+            monkeypatch.setenv(mod.DEPLOY_SHELL_ENV, "1")
+        else:
+            monkeypatch.delenv(mod.DEPLOY_SHELL_ENV, raising=False)
         text = paused_refusal("shop", block)
         assert ("`boxmunge prod-deploy shop`" in text) == (not in_shell)
         assert ("`prod-deploy shop`" in text) == in_shell
