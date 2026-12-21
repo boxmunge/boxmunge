@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-aide-rules-read",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "AIDE now reads boxmunge's file-integrity rules",
+ "change": "Debian's AIDE only reads drop-in files in /etc/aide/aide.conf.d whose names have no dot, so boxmunge's rules file (90_boxmunge.conf) was never read: AIDE ran on its defaults and also indexed Docker and containerd data. Install and upgrade now write the rules as /etc/aide/aide.conf.d/90_boxmunge and remove the old 90_boxmunge.conf. The AIDE database already on the box was built without these rules and is not rebuilt for you.",
+ "verify": "ls /etc/aide/aide.conf.d shows 90_boxmunge and no 90_boxmunge.conf. To make the stored database match the rules (and stop reporting changes under /var/lib/docker and /var/lib/containerd), rebuild it once: sudo aideinit -y -f, then sudo cp /var/lib/aide/aide.db.new /var/lib/aide/aide.db. This takes a few minutes and is optional; until then the daily check compares against the old database. A box without AIDE (init-host --no-aide) is unchanged.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

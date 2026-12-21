@@ -118,7 +118,7 @@ def test_aide_priority_is_skipped_where_the_unit_is_missing(tmp_path) -> None:
 
 
 def test_aide_excludes_docker_data_and_install_runs_the_priority_drop_in() -> None:
-    aide = (BOOTSTRAP / "aide.sh").read_text()
+    aide = (BOOTSTRAP / "aide-dropin.sh").read_text()
     assert "\n!/var/lib/docker\n!/var/lib/containerd\n" in aide
     assert 'bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh"' in INSTALL
 
@@ -244,3 +244,22 @@ def test_a_file_without_our_header_is_never_removed_when_blocked(tmp_path) -> No
                   BOXMUNGE_JOURNAL_CAP_GATE=str(_caps_gate(tmp_path, "a preservation hold is open (h1)")))
     assert result.returncode == 0 and "size caps not applied" in result.stdout
     assert theirs.read_text() == "[Journal]\nSystemMaxUse=1G\n"
+
+
+def test_aide_rules_file_name_has_no_dot_and_the_old_one_is_removed(tmp_path) -> None:
+    """Debian's aide.conf includes only ^[a-zA-Z0-9_-]+$ names from aide.conf.d."""
+    (tmp_path / "90_boxmunge.conf").write_text("stale")
+    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(tmp_path), BOXMUNGE_ROOT="/opt/bm")
+    assert result.returncode == 0, result.stderr
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["90_boxmunge"]
+    assert "/opt/bm/config Full" in (tmp_path / "90_boxmunge").read_text()
+    assert _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(tmp_path)).returncode == 0
+
+
+def test_aide_rules_are_skipped_where_aide_is_absent(tmp_path) -> None:
+    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(tmp_path / "none"))
+    assert result.returncode == 0 and "not needed" in result.stdout
+
+
+def test_install_writes_the_aide_rules_on_upgrade() -> None:
+    assert 'bash "${SCRIPT_DIR}/bootstrap/aide-dropin.sh"' in INSTALL
