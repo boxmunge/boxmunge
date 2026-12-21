@@ -79,3 +79,34 @@ def test_an_operators_own_journald_caps_are_left_alone(tmp_path) -> None:
 
 def test_install_applies_journald_caps_on_every_install_and_upgrade() -> None:
     assert 'bash "${SCRIPT_DIR}/bootstrap/journald-caps.sh"' in INSTALL
+
+
+def _aide(tmp_path, unit_exists: bool) -> tuple[subprocess.CompletedProcess, Path, Path]:
+    fake, log = tmp_path / "systemctl", tmp_path / "calls"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$1" = cat ] && exit {0 if unit_exists else 1}\nexit 0\n')
+    fake.chmod(0o755)
+    dropin_dir = tmp_path / "dailyaidecheck.service.d"
+    result = _run("aide-priority.sh", BOXMUNGE_SYSTEMCTL=str(fake),
+                  BOXMUNGE_AIDE_DROPIN_DIR=str(dropin_dir))
+    return result, dropin_dir / "boxmunge-priority.conf", log
+
+
+def test_aide_daily_check_yields_cpu_io_and_memory(tmp_path) -> None:
+    result, dropin, log = _aide(tmp_path, True)
+    assert result.returncode == 0, result.stderr
+    text = dropin.read_text()
+    for line in ("Nice=19", "IOSchedulingClass=idle", "CPUWeight=20", "MemoryHigh=300M"):
+        assert f"\n{line}\n" in text
+    assert "daemon-reload" in log.read_text()
+
+
+def test_aide_priority_is_skipped_where_the_unit_is_missing(tmp_path) -> None:
+    result, dropin, log = _aide(tmp_path, False)
+    assert result.returncode == 0 and "not needed" in result.stdout
+    assert not dropin.exists() and "daemon-reload" not in log.read_text()
+
+
+def test_aide_excludes_docker_data_and_install_runs_the_priority_drop_in() -> None:
+    aide = (BOOTSTRAP / "aide.sh").read_text()
+    assert "\n!/var/lib/docker\n!/var/lib/containerd\n" in aide
+    assert 'bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh"' in INSTALL

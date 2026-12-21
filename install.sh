@@ -463,6 +463,8 @@ bash "${SCRIPT_DIR}/bootstrap/thp.sh" \
     || note_incomplete "transparent huge pages were not set to madvise (see above)"
 bash "${SCRIPT_DIR}/bootstrap/journald-caps.sh" \
     || note_incomplete "journald's size caps were not applied (see above)"
+bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh" \
+    || note_incomplete "the AIDE daily check's priority drop-in was not applied (see above)"
 bash "${SCRIPT_DIR}/bootstrap/fail2ban.sh" \
     || note_incomplete "fail2ban's sshd jail is not running (see above); fix the cause and run" \
         "install.sh again"
