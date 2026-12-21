@@ -27,11 +27,16 @@ def _path(paths):
 def needs_heal(mid_heal: bool) -> bool:
     """`mid_heal`: an earlier try failed. Its reset-failed left the socket
     inactive, so an inactive but still enabled socket is the same failure,
-    not one that is off on purpose (ui teardown disables it)."""
+    not one that is off on purpose. A socket the owner disabled (ui disable
+    runs `disable --now`, which leaves a failed unit failed) is never healed."""
+    if _systemctl("is-enabled", "--quiet", WORKER_SOCKET).returncode:
+        return False
     if _systemctl("is-failed", "--quiet", WORKER_SOCKET).returncode == 0:
         return True
     if _systemctl("is-active", "--quiet", WORKER_SOCKET).returncode:
-        return mid_heal and _systemctl("is-enabled", "--quiet", WORKER_SOCKET).returncode == 0
+        return mid_heal
+    # The worker does not exit when idle (no idle timeout in its unit or code,
+    # Restart=on-failure), so a stopped service behind a live socket is a fault.
     return _systemctl("is-active", "--quiet", WORKER_SERVICE).returncode != 0
 
 

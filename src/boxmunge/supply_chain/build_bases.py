@@ -321,21 +321,34 @@ def dockerfile_bases(text: str, args: Mapping[str, str | None],
     return reader.bases
 
 
-def final_base_ref(text: str, args: Mapping[str, str | None],
-                   contexts: Mapping[str, str]) -> str | None:
-    """The registry image the Dockerfile's last stage is built on, the one
-    its running image carries: the last FROM, followed through any earlier
-    stages it names (`FROM builder AS app`) to the image at the bottom.
-    None when that is `scratch` or one of this box's own images. Other
-    stages' bases (and --from images, and the frontend) are build-only.
-    Raises ValueError when there is no FROM, or the last stage's chain
-    cannot be expanded (the ref is unknown)."""
-    instructions = _instructions(text)
+def runtime_base_refs(text: str, args: Mapping[str, str | None],
+                      contexts: Mapping[str, str]) -> set[str]:
+    """The registry images whose files reach the Dockerfile's last stage, so
+    its running image: the image it is built FROM (followed through any
+    earlier stage it names), and every image or stage it COPYs or ADDs
+    `--from`, each followed the same way. A stage the last stage never takes
+    from, and the BuildKit frontend, are build-only. `scratch` and this
+    box's own images add nothing. Raises ValueError when there is no FROM,
+    or a ref on the way cannot be expanded."""
     reader = _Reader(args, _context_names(contexts), set())
-    stages: dict[str, str | None] = {}   # stage name -> the image at the bottom of it
-    final: str | None = None
+    stages: list[set[str]] = []            # per stage, in order: the registry refs reaching it
+    names: dict[str, int] = {}
     seen_from = False
-    for word, rest in instructions:
+
+    def source(value: str) -> set[str]:
+        """What a name stands for: a stage (by name or index), else a registry image."""
+        low = value.lower()
+        if low in names:
+            return set(stages[names[low]])
+        if value.isdigit() and int(value) < len(stages):
+            return set(stages[int(value)])
+        if low == "scratch" or is_platform_image(value):
+            return set()
+        return {value}
+
+    for word, rest in _instructions(text):
+        if word == "ONBUILD":
+            continue
         if word == "ARG" and not seen_from:
             reader.declare(rest)
         elif word == "FROM":
@@ -345,14 +358,14 @@ def final_base_ref(text: str, args: Mapping[str, str | None],
                 ref = _expand(raw, reader.known)
             except _Unset as e:
                 raise ValueError(f"the build ARG {e} has no value in FROM {raw}") from e
-            if ref.lower() in stages:
-                final = stages[ref.lower()]
-            elif ref.lower() == "scratch" or is_platform_image(ref):
-                final = None
-            else:
-                final = ref
+            stages.append(source(ref))
             if stage:
-                stages[stage.lower()] = final
+                names[stage.lower()] = len(stages) - 1
+        elif seen_from and word in ("COPY", "ADD"):
+            for via, value in _from_flags(word, rest):
+                if "$" in value:
+                    raise ValueError(f"{via} {value} uses a variable, which BuildKit does not expand there")
+                stages[-1] |= source(value)
     if not seen_from:
         raise ValueError("the Dockerfile has no FROM")
-    return final
+    return stages[-1]

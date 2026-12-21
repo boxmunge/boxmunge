@@ -26,6 +26,12 @@ def _failed_socket(paths):
         'boxmunge-apid-worker.socket': {'ActiveState': 'failed', 'Result': 'resources'}})
 
 
+def test_non_root_row_names_no_counts_and_points_at_roots_check(paths):
+    check = _failed_socket(paths)
+    assert check.status == 'warn' and 'tries failed' not in check.detail
+    assert "Root's health check reports" in check.detail and 'sudo' not in check.detail
+
+
 def test_failed_worker_socket_is_pending_while_root_still_retries(paths, monkeypatch):
     monkeypatch.setattr('os.geteuid', lambda: 0)
     check = _failed_socket(paths)
@@ -103,13 +109,13 @@ def _worker(state, result='success'):
 def test_stopped_worker_behind_active_socket_warns_usage_is_not_recorded(paths):
     check = check_app_admin(paths, show=_worker('inactive'))
     assert check.status == 'warn' and 'not running' in check.detail and 'usage history' in check.detail
-    assert 'restarts it every 5 minutes' in check.detail and 'sudo' not in check.detail
+    assert "Root's health check reports" in check.detail and 'sudo' not in check.detail
 
 
 def test_failed_worker_warns_with_its_result(paths):
     check = check_app_admin(paths, show=_worker('failed', 'exit-code'))
     assert check.status == 'warn' and 'failed (exit-code)' in check.detail
-    assert 'restarts it every 5 minutes' in check.detail and 'sudo' not in check.detail
+    assert "Root's health check reports" in check.detail and 'sudo' not in check.detail
 
 
 def test_running_or_starting_worker_is_ok(paths):

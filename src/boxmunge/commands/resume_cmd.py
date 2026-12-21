@@ -353,7 +353,7 @@ def _deploy_hint(project_name: str, paths: BoxPaths) -> str:
     """For a refusal whose remedy is a deploy, which a pause refuses."""
     return (f"It stays paused. If only a deploy can fix this: `{cmd_hint(f'resume {project_name} --no-start')}`, "
             f"then `{cmd_hint(redeploy_command(paths, project_name))}` (or "
-            f"`{cmd_hint(f'prod-deploy {project_name}')}` of an upload).")
+            f"`{cmd_hint('prod-deploy ' + project_name)}` of an upload).")
 
 
 def _stop_again(project_name: str, paths: BoxPaths) -> None:

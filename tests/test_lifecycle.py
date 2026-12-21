@@ -216,3 +216,15 @@ class TestComposeUpCallersUseIsBlocked:
             f"guard:\n  {chr(10).join(missing)}\n"
             "Add to EXEMPT in this test if intentional."
         )
+
+
+def test_paused_refusal_uses_one_command_form(monkeypatch):
+    from boxmunge import cmd_hint as mod
+    from boxmunge.lifecycle import Block, BlockReason, paused_refusal
+    block = Block(BlockReason.QUARANTINED, {}, "", "")
+    for in_shell in (False, True):
+        monkeypatch.setattr(mod, "_in_deploy_shell", in_shell)
+        text = paused_refusal("shop", block)
+        assert ("`boxmunge prod-deploy shop`" in text) == (not in_shell)
+        assert ("`prod-deploy shop`" in text) == in_shell
+        assert ("boxmunge" in text) == (not in_shell)

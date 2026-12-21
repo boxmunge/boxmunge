@@ -325,7 +325,7 @@ def plugin_inventory(paths: BoxPaths, plugin: str, *,
     from boxmunge.plugin_runtime_base import runtime_base
     gating: set[str] = set()
     try:
-        known, runtime_ref = runtime_base(paths, plugin, selected)
+        known, runtime_refs = runtime_base(paths, plugin, selected)
     except (OSError, ValueError) as exc:
         raise ProjectScanError(f"Plugin {plugin!r}: its runtime base record is unusable: {exc}") from exc
     for service, bases in ledger.bases.items():
@@ -337,7 +337,7 @@ def plugin_inventory(paths: BoxPaths, plugin: str, *,
                 base_ref = f"{base.repository}@{base.approved.digest}"
                 refs.setdefault(base_ref, label)
                 # No record for this image: its runtime base is unknown, so every base gates.
-                if known and ref != runtime_ref:
+                if known and ref not in runtime_refs:
                     inventory.build_only.add(base_ref)
                 else:
                     gating.add(base_ref)

@@ -2,7 +2,7 @@
 """Which recorded build base reaches a source plugin's running image.
 
 The ledger lists every base a build used, not which one is the final stage.
-A build records the final stage's base (supply_chain.build_bases.final_base_ref)
+A build records the bases that reach the running image: the final stage's base and every image or stage it COPYs from (supply_chain.build_bases.runtime_base_refs)
 by image ID in state/plugin-runtime-bases.json, written by root and trusted
 only when root owns it (root_health.read_trusted), like root's health record.
 A base that is not the image's runtime base is build-only: its findings
@@ -41,20 +41,23 @@ def _load(paths: BoxPaths) -> dict:
     return doc
 
 
-def record(paths: BoxPaths, plugin: str, image_id: str, runtime_ref: str | None) -> None:
-    """Remember `image_id`'s runtime base (None: it runs on scratch or on nothing from a registry)."""
+def record(paths: BoxPaths, plugin: str, image_id: str, runtime_refs: list[str]) -> None:
+    """Remember the registry refs that reach `image_id` (empty: it is built from nothing registry-borne)."""
     dir_ok(paths, create=True, what="plugin runtime base record")
     with root_lock(paths, paths.upgrade_root / "plugin-runtime-bases.lock"):
         doc = _load(paths)
         images = {k: v for k, v in doc.get(plugin, {}).items() if k != image_id}
-        images[image_id] = runtime_ref
+        images[image_id] = sorted(runtime_refs)
         doc[plugin] = dict(list(images.items())[-KEEP_PER_PLUGIN:])
         group = os.lstat(paths.state).st_gid
         atomic_write_bytes(_path(paths), (json.dumps(doc, indent=1, sort_keys=True) + "\n").encode(),
                            mode=0o644, owner=(os.geteuid(), group))
 
 
-def runtime_base(paths: BoxPaths, plugin: str, image_id: str) -> tuple[bool, str | None]:
-    """(known, ref): whether a build recorded this image's runtime base, and it."""
+def runtime_base(paths: BoxPaths, plugin: str, image_id: str) -> tuple[bool, set[str]]:
+    """(known, refs): whether a build recorded this image's runtime bases, and they."""
     images = _load(paths).get(plugin, {})
-    return (image_id in images, images.get(image_id))
+    refs = images.get(image_id, [])
+    if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
+        raise ValueError(f"{_path(paths)} holds a bad entry for {plugin}; rebuild the plugin")
+    return (image_id in images, set(refs))

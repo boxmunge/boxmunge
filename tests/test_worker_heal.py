@@ -19,11 +19,13 @@ def units(paths, monkeypatch):
     monkeypatch.setattr("boxmunge.root_record.dir_ok", lambda paths, create, what: paths.upgrade_root.mkdir(exist_ok=True) or True)
     state = {SOCKET: "failed", SERVICE: "inactive"}
     calls = []
-    box = type("Box", (), {"state": state, "calls": calls, "start_works": True})()
+    box = type("Box", (), {"state": state, "calls": calls, "start_works": True, "enabled": True})()
 
     def systemctl(*args):
         calls.append(args)
         verb, unit = args[0], args[-1]
+        if verb == "is-enabled":
+            return CompletedProcess(args, 0 if box.enabled else 1)
         if verb == "is-failed":
             return CompletedProcess(args, 0 if state[unit] == "failed" else 1)
         if verb == "is-active":
@@ -85,3 +87,26 @@ def test_a_stopped_worker_behind_an_active_socket_is_started(paths, units):
     units.state.update({SOCKET: "active", SERVICE: "failed"})
     heal(paths)
     assert units.state[SERVICE] == "active"
+
+
+def test_a_failed_socket_the_owner_disabled_is_never_started(paths, units):
+    units.enabled = False   # ui disable: `disable --now` leaves a failed unit failed
+    heal(paths)
+    assert not any(c[0] in ("start", "reset-failed") for c in units.calls)
+    assert units.state[SOCKET] == "failed" and not worker_heal.gave_up(paths)
+
+
+def test_start_worker_units_refuses_a_disabled_socket(units):
+    from boxmunge.platform_services import start_worker_units
+    units.enabled = False
+    assert start_worker_units(socket_wanted=True) is None
+    assert not any(c[0] == "start" for c in units.calls)
+
+
+def test_a_disabled_socket_mid_heal_is_dropped_not_retried(paths, units):
+    units.start_works = False
+    heal(paths)
+    units.enabled = False
+    units.calls.clear()
+    heal(paths)
+    assert not any(c[0] == "start" for c in units.calls)

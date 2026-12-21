@@ -339,7 +339,7 @@ def test_source_build_records_final_image(paths, tmp_path, monkeypatch):
     assert ledger['dashboard'][NEW] == plugin_image_tag('dashboard', NEW)
     from boxmunge import plugin_runtime_base, root_health
     monkeypatch.setattr(root_health, 'TRUSTED_UID', os.getuid())
-    assert plugin_runtime_base.runtime_base(paths, 'dashboard', NEW) == (True, 'python:3')
+    assert plugin_runtime_base.runtime_base(paths, 'dashboard', NEW) == (True, {'python:3'})
 
 
 def test_progress_has_per_plugin_count_bound(paths):

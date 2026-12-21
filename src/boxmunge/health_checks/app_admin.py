@@ -52,6 +52,8 @@ def healing(paths):
 
 def _healing_note(paths, what, unit):
     from boxmunge.worker_heal import MAX_TRIES
+    if os.geteuid() != 0:   # root's record supplies the dashboard's row; this one has no counts
+        return f"{what} Root's health check reports whether it is restarting it.", False
     count, gave_up = healing(paths)
     if gave_up:
         return (f'{what} Root\'s health check restarted it {count} times without success and stopped trying. '

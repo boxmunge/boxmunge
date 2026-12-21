@@ -21,6 +21,8 @@ def start_worker_units(*, socket_wanted=False):
     Wants= from the worker) is reset and started first; a socket that is
     neither active nor failed is off on purpose (the UI is not enabled) and
     stays off, unless `socket_wanted` (root's heal knows it failed earlier)."""
+    if _systemctl("is-enabled", "--quiet", WORKER_SOCKET).returncode:
+        return None  # the owner disabled it (ui disable); never started again from here
     if socket_wanted or _systemctl("is-failed", "--quiet", WORKER_SOCKET).returncode == 0:
         _systemctl("reset-failed", WORKER_SOCKET, WORKER_SERVICE)
         if _systemctl("start", WORKER_SOCKET).returncode:
