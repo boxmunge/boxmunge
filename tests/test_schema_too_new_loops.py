@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from boxmunge.manifest import MAX_SCHEMA_VERSION
 from boxmunge.paths import BoxPaths
 from tests.test_commands.cve_helpers import make_box, scan_result
 
@@ -22,7 +23,7 @@ def box(tmp_path) -> BoxPaths:
     paths = make_box(tmp_path, projects=(GOOD, NEW))
     path = paths.project_manifest(NEW)
     manifest = yaml.safe_load(path.read_text())
-    path.write_text(yaml.safe_dump({**manifest, "schema_version": 4}))
+    path.write_text(yaml.safe_dump({**manifest, "schema_version": MAX_SCHEMA_VERSION + 1}))
     paths.config_file.write_text("hostname: box.example.com\n")
     return paths
 

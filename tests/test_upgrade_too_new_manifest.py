@@ -35,10 +35,15 @@ def _deployed(paths, name: str, ulid: str) -> None:
 
 def _schema_4(manifest: dict) -> str:
     manifest["schema_version"] = 4
-    return "schema_version 4, newer than this boxmunge supports (up to 3)"
+    return "schema_version 4, which project manifests skip; use schema_version 5"
 
 
-@pytest.fixture(params=[_schema_4], ids=lambda f: f.__name__.strip("_"))
+def _schema_6(manifest: dict) -> str:
+    manifest["schema_version"] = 6
+    return "schema_version 6, newer than this boxmunge supports (up to 5)"
+
+
+@pytest.fixture(params=[_schema_4, _schema_6], ids=lambda f: f.__name__.strip("_"))
 def box(request, paths):
     _deployed(paths, P, "01TESTULID0000000000000000")
     _deployed(paths, OTHER, "01TESTULID0000000000000001")

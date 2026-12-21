@@ -88,6 +88,9 @@ def stored_problem(manifest: dict[str, Any]) -> tuple[str, str] | None:
         return "corrupt", (f"its schema_version {version!r} is not a positive integer, "
                            f"which no boxmunge writes")
     newest = newest_schema(manifest)
+    if version == 4 and "plugin" not in manifest:  # schema 4 is the plugin schema: unassigned for projects
+        return "newer", ("this project's manifest uses schema_version 4, which project manifests "
+                         "skip; use schema_version 5")
     if version > newest:
         return "newer", (f"this project's manifest uses schema_version {version}, newer "
                          f"than this boxmunge supports (up to {newest})")
