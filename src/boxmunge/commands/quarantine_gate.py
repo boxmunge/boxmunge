@@ -86,22 +86,24 @@ def _safe(text: str) -> str:
 
 
 def _blocking_lines(scan: ProjectScan, image_id: str) -> list[str]:
-    """One line per scanned target with quarantine-level findings: the built
-    image, or a recorded build base (`ref@digest`; the ledger does not say
-    whether it is the build stage), then each CVE with package, installed and
-    fixed version."""
+    """One line per scanned target with quarantine-level findings that gates
+    the install: the built image, or a recorded base that reaches it (the
+    runtime base, or any base of an image built before runtime bases were
+    recorded), then each CVE with package, installed and fixed version.
+    Findings in build-only bases do not gate (build_only_notes)."""
+    from boxmunge.commands.security_scan_plugins import hit_lines
     lines = []
     for d in scan.decisions:
-        hits = [f.finding for f in d.findings if f.disposition == Disposition.QUARANTINE]
-        if not hits:
+        if d.image_ref in scan.build_only_images:
+            continue
+        found = hit_lines(d)
+        if not found:
             continue
         ref = _safe(d.image_ref)
         where = (f"the built image {ref}" if d.image_ref == image_id
-                 else f"recorded build base {ref} (it may be a build-stage-only base)")
+                 else f"recorded build base {ref}")
         lines.append(f"  in {where}:")
-        lines.extend(f"    {_safe(f.cve_id)}: {_safe(f.package)} {_safe(f.installed_version)}, "
-                     f"{'fixed in ' + _safe(f.fixed_version) if f.fixed_version else 'no fix available'}"
-                     for f in sorted(hits, key=lambda f: (f.cve_id, f.package)))
+        lines.extend(found)
     return lines
 
 
@@ -121,6 +123,11 @@ def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str, *, registry: 
                                   audit_only=True, registry=registry)
     except (ScannerError, ProjectScanError, StateError, OSError) as exc:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan: {exc}") from exc
+    from boxmunge.commands.security_scan_plugins import build_only_notes
+    notes = build_only_notes(scan.decisions, scan.build_only_images)
+    if notes:
+        print(f"ALERT: plugin {plugin}: build-only bases have quarantine-level findings; they are not "
+              f"in the running image, so the install continues:\n" + "\n".join(notes), file=sys.stderr)
     lines = _blocking_lines(scan, image_id)
     if lines:
         raise ProjectScanError(f"Plugin {plugin}: refused, quarantine-level findings in:\n" + "\n".join(lines)

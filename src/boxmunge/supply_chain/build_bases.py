@@ -319,3 +319,40 @@ def dockerfile_bases(text: str, args: Mapping[str, str | None],
             for via, value in _from_flags(word, rest):
                 reader.flag(via, value)
     return reader.bases
+
+
+def final_base_ref(text: str, args: Mapping[str, str | None],
+                   contexts: Mapping[str, str]) -> str | None:
+    """The registry image the Dockerfile's last stage is built on, the one
+    its running image carries: the last FROM, followed through any earlier
+    stages it names (`FROM builder AS app`) to the image at the bottom.
+    None when that is `scratch` or one of this box's own images. Other
+    stages' bases (and --from images, and the frontend) are build-only.
+    Raises ValueError when there is no FROM, or the last stage's chain
+    cannot be expanded (the ref is unknown)."""
+    instructions = _instructions(text)
+    reader = _Reader(args, _context_names(contexts), set())
+    stages: dict[str, str | None] = {}   # stage name -> the image at the bottom of it
+    final: str | None = None
+    seen_from = False
+    for word, rest in instructions:
+        if word == "ARG" and not seen_from:
+            reader.declare(rest)
+        elif word == "FROM":
+            seen_from = True
+            raw, stage = _from_parts(rest)
+            try:
+                ref = _expand(raw, reader.known)
+            except _Unset as e:
+                raise ValueError(f"the build ARG {e} has no value in FROM {raw}") from e
+            if ref.lower() in stages:
+                final = stages[ref.lower()]
+            elif ref.lower() == "scratch" or is_platform_image(ref):
+                final = None
+            else:
+                final = ref
+            if stage:
+                stages[stage.lower()] = final
+    if not seen_from:
+        raise ValueError("the Dockerfile has no FROM")
+    return final

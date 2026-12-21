@@ -399,6 +399,22 @@ def _pinned_contexts(paths, name, tree, build):
     return contexts, args
 
 
+def _record_runtime_base(paths, name, tree, build, image):
+    """Remember which base the image's last stage is built on: only that one
+    gates an install; build-stage bases alert (plugin_runtime_base)."""
+    from boxmunge.supply_chain.release_digests import dockerfile_text
+    from boxmunge.supply_chain.build_bases import final_base_ref
+    from boxmunge.plugin_runtime_base import record
+    text, why = dockerfile_text('ui', build, tree)
+    if text is None:
+        raise ValueError(f'Plugin Dockerfile cannot be read to find its runtime base: {why}')
+    try:
+        runtime = final_base_ref(text, {}, {})
+    except ValueError as exc:
+        raise ValueError(f'Plugin Dockerfile: {exc}') from exc
+    record(paths, name, image, runtime)
+
+
 def _build(paths, name, tree, manifest, *, resources=None):
     dockerfile = manifest['plugin'].get('source', {}).get('dockerfile', 'Dockerfile')
     check_dockerfile(tree, dockerfile)
@@ -412,6 +428,7 @@ def _build(paths, name, tree, manifest, *, resources=None):
             image = _build_image(name, tree, dockerfile, network, contexts, args, iidfile, resources)
             from boxmunge.plugin_images import record_image
             record_image(paths, name, image)
+            _record_runtime_base(paths, name, tree, build, image)
             return image
     finally:
         unlink_nofollow(iidfile, missing_ok=True)
