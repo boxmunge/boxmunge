@@ -631,8 +631,9 @@ boxmunge hardens the VPS as part of installation:
 
 - **UFW firewall** — deny all inbound except SSH, HTTP, HTTPS and HTTP/3 (443/udp).
   - **Docker bypasses it.** UFW does not govern the ports Docker publishes: Docker forwards Caddy's
-    80, 443 and 443/udp (DNAT) before UFW's input rules apply. This is true on IPv4, and on IPv6
-    when Caddy's `boxmunge-edge` network is dual-stack.
+    80, 443 and 443/udp (DNAT) before UFW's input rules apply. This is true on IPv4, and, since
+    0.13.6, on IPv6 when Caddy's `boxmunge-edge` network is dual-stack. A UFW rule restricting
+    IPv6 web access stops applying then.
   - **Where UFW decides.** UFW decides those ports only for IPv6 on a box whose edge network is
     IPv4 only, where docker-proxy on the host relays them.
   - **What protects those ports.** CrowdSec's bans, on the forward hook, and Caddy itself.
@@ -662,7 +663,8 @@ boxmunge hardens the VPS as part of installation:
   Docker publishes, Caddy's 80, 443 and 443/udp, which Docker forwards to the container rather than
   delivering to the host. Caddy's own network, `boxmunge-edge`, is dual-stack where the host has
   IPv6, so IPv6 visitors reach Caddy, and CrowdSec, with their own address rather than one shared
-  internal one; `health` (`crowdsec-firewall`) warns when either hook drops nothing.
+  internal one. Bans are per address: a client rotating addresses within its IPv6 /64 can get
+  round one; `health` (`crowdsec-firewall`) warns when either hook drops nothing.
   OpenSSH 10's failed logins (logged as `sshd-session`) reach CrowdSec's SSH scenarios through
   boxmunge's parser `s01-boxmunge/sshd-session.yaml`; `health` (`crowdsec-sshd`) warns when it
   is missing
