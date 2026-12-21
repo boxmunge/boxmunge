@@ -201,5 +201,5 @@
     load().catch(() => {});      // a failure is shown in the menu and on the view page, which both ask again
   }
 
-  BM.views = {init, show, hide, titleOf, reload, logic: {viewsOf, templatesOf, newId, screensOn, menuMarkup, T}};
+  BM.views = {init, show, hide, titleOf, reload, create, logic: {viewsOf, templatesOf, newId, screensOn, menuMarkup, T}};
 })();

@@ -47,7 +47,7 @@
   }
   BM.register({
     name: "donut",
-    optionsSchema: {type: "object", properties: {show: {enum: Object.keys(FIELDS)}}, additionalProperties: false},
+    optionsSchema: {type: "object", properties: {show: {title: "Share of", description: "What the slices measure: CPU time, requests or data sent.", enum: Object.keys(FIELDS)}}, additionalProperties: false},
     sources: ["box"],
     render(body, data, panel, ctx) {
       const field = panel.show ?? "cpu_seconds";

@@ -322,7 +322,8 @@ def test_editor_assets_and_accessible_responsive_controls():
     html = (ASSETS / 'index.html').read_text()
     assert dev_server.ASSETS['/customise.js'] == ('customise.js', 'text/javascript; charset=utf-8')
     assert '/customise.js' in html
-    loader = (ASSETS / 'customise.js').read_text()
+    # The renderer file list (style.css, layout.js, panels) lives in core.js as BM.panelFiles; the editor files in customise.js.
+    loader = (ASSETS / 'core.js').read_text() + (ASSETS / 'customise.js').read_text()
     for name in ('style.css', 'layout.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'editor.css'):
         assert dev_server.ASSETS['/' + name][0] == name
         assert (ASSETS / name).is_file()

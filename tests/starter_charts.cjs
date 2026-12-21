@@ -55,7 +55,7 @@ async function render(type,data,options={}){
   assert.ok(Number(grid.querySelector('rect').attributes.height)>0,'Constant nonzero bars remain visible');
  }
  // Owner pages load panels only in customise mode; status screens load them from wall.html.
- const customise=fs.readFileSync('plugins/dashboard-starter/customise.js','utf8'),wall=fs.readFileSync('plugins/dashboard-starter/wall.html','utf8');
+ const customise=fs.readFileSync('plugins/dashboard-starter/core.js','utf8'),wall=fs.readFileSync('plugins/dashboard-starter/wall.html','utf8');
  for(const type of ['chart','sparkline']){assert.ok(customise.includes("'"+type+"'")||customise.includes('"'+type+'"'));assert.ok(wall.includes('/wall/panels/'+type+'.js'));}
  console.log('Starter charts: structure, validation, limits, formatting, geometry, accessibility and assets passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
