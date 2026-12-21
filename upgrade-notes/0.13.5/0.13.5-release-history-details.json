@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-release-history-details",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Releases table shows when, by whom and how each release went out",
+ "change": "Each release in a project's history now records who deployed it and how long it took. The dashboard's releases table shows it in the first column: the date and time with the Live, Staged or Failed tags, and under it a line such as \"Promoted · by the owner · 12 s\" (or \"Rolled back\"). Who reads as the owner (CLI, deploy shell or TUI), an agent (MCP or the action API), plugin <name> (a deploy from the dashboard), the assistant, or automatic (update) for the nightly container update. The Release column follows, then Change and Commit when a release has them (git projects). Only identifiers are stored, never key material. Releases from before the upgrade show as they did.",
+ "verify": "Deploy a project, then open its releases table: the new row shows by whom and how long. Older rows are unchanged.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#585"
+ ]
+}

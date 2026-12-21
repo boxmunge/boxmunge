@@ -1,0 +1,17 @@
+{
+ "id": "0.13.5-usage-history",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Per-project usage history and share charts on the Box screen; the apid worker now starts at boot",
+ "change": "The dashboard's Box screen has a new By project section with three share donuts: memory now, and traffic and CPU over 24 hours, 7 days or 30 days. The CPU donut shows Idle as a hatched slice, so a quiet box does not look fully loaded. Traffic is split by project; the sign-in host is shown as boxmunge, and requests that matched no site as Unmatched. Plugin projects are hidden from lists and folded into System by default; the System projects setting shows them. The figures come from a history the box now records: CPU time and traffic per project, kept for 30 days in state/usage-history.json, readable by root only. Only the apid worker records, so a box without the dashboard or a plugin records nothing. Where it is installed the worker now starts at boot and stays running, so recording no longer waits for someone to open the dashboard; the upgrade starts it. The app-admin health check warns if the socket is active but the worker is not running.",
+ "verify": "Run systemctl is-active boxmunge-apid-worker: it should say active. state/usage-history.json should exist within about 5 minutes of the upgrade. After a day of use the Box screen donuts fill in; short coverage is labelled, for example 3 h so far. A rollback to 0.13.4 stops the recording; the file is left in place.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#586",
+  "#587",
+  "#590",
+  "#595"
+ ]
+}
