@@ -1,0 +1,14 @@
+{
+ "id": "0.13.5-logs-time-ordered",
+ "scope": "box",
+ "when": "after",
+ "kind": "recommended",
+ "title": "Project logs are one time-ordered stream; the line format changes",
+ "change": "logs from the deploy shell, the dashboard's Logs view and agents' log reads now show all of a project's services as one stream in time order, using the time Docker received each line. --tail N now means the newest N lines overall, not N per service, so a multi-service project shows fewer lines per service than before. A line that continues a message stays with it, indented. CLI line shape: \"<service>  | MM-DD HH:MM:SS.mmm  <message>\", for example \"web-1  | 12-19 18:57:47.645  started\" (service, two spaces, a pipe and a space, the UTC date and time, two spaces, the message). Agent lines put the time first: \"YYYY-MM-DD HH:MM:SS.mmm <service>  | <message>\" in UTC. The dashboard's Logs view shows MM-DD HH:MM:SS (UTC, no milliseconds) in its own column, then the service, then the message. Follow mode (logs -f) is unchanged.",
+ "verify": "Run logs <project> --tail 20 on a project with two or more services: the lines interleave by time and number 20 in all. A script that parses logs output must read the new shape; before, it was Docker's own \"<service>  | <message>\".",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#596"
+ ]
+}
