@@ -162,7 +162,7 @@ def _function_body(name: str) -> str:
 
 def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
             seed_rc: int = 0, grandfather_rc: int = 0, caddy_exists: bool = True,
-            link_active: bool = True, check_rc: int = 0, caddy_rc_after: int | None = None,
+            link_active: bool = True, check_rc: int = 0, restore_rc: int = 0, caddy_rc_after: int | None = None,
             running: str | None = None) -> subprocess.CompletedProcess:
     """Run the Caddy and boxmunge-system steps, a stand-in for the rest of
     the install, and the final check, as install.sh orders them. The Caddy
@@ -188,6 +188,7 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
               f'echo "env-{slot} $*" >> {calls}\n'
               f'[ "$1" = _supply-chain-grandfather ] && exit {grandfather_rc}\n'
               f'[ "$1" = _caddy-sites-check ] && exit {check_rc}\n'
+              f'[ "$1" = _caddy-ingress-restore ] && exit {restore_rc}\n'
               f'exit {seed_rc}\n')
     if link_active:
         (tmp / "root" / "env-active").symlink_to(tmp / "root" / "env-a")
@@ -359,9 +360,18 @@ def test_caddy_is_seeded_by_this_release_then_started_from_both_files(
     assert (tmp_path / "calls").read_text().splitlines() == [
         f"env-{slot} _supply-chain-grandfather" + (" --no-render" if from_shim else ""),
         f"env-{slot} _supply-chain-caddy-seed {tmp_path}/caddy/floor/compose.yml",
+        f"env-{slot} _caddy-ingress-restore",
         f"env-{slot} _caddy-sites-check",
         f"docker compose -f {root}/caddy/compose.yml -f {root}/caddy/compose.override.yml up -d",
     ]
+
+
+def test_a_failed_ingress_restore_keeps_the_previous_definition_and_does_not_recreate(tmp_path: Path) -> None:
+    proc = _policy(tmp_path, from_shim=1, script_rc=0, restore_rc=1, running="services: {previous: {}}\n")
+    assert proc.returncode == 0, proc.stderr
+    assert "networks could not be put back" in proc.stderr
+    assert "docker compose" not in (tmp_path / "calls").read_text()
+    assert (tmp_path / "root" / "caddy" / "compose.yml").read_text() == "services: {previous: {}}\n"
 
 
 def test_a_site_file_naming_a_reserved_host_leaves_caddy_running_unrecreated(tmp_path: Path) -> None:
@@ -396,7 +406,8 @@ def test_with_no_caddy_container_the_override_is_still_written(tmp_path: Path) -
     assert proc.returncode == 0, proc.stderr
     assert (tmp_path / "calls").read_text().splitlines() == [
         "env-a _supply-chain-grandfather",
-        f"env-a _supply-chain-caddy-seed {tmp_path}/caddy/floor/compose.yml"]
+        f"env-a _supply-chain-caddy-seed {tmp_path}/caddy/floor/compose.yml",
+        "env-a _caddy-ingress-restore"]
 
 
 def test_caddy_is_refreshed_once_the_package_is_installed() -> None:
@@ -437,8 +448,9 @@ def test_a_failed_grandfathering_is_noted_and_caddy_still_starts(
     calls = (tmp_path / "calls").read_text().splitlines()
     assert [c.split(" ", 2)[1] for c in calls[:2]] == [
         "_supply-chain-grandfather", "_supply-chain-caddy-seed"]
-    assert calls[2].split(" ", 2)[1] == "_caddy-sites-check"
-    assert calls[3].startswith("docker compose ")
+    assert calls[2].split(" ", 2)[1] == "_caddy-ingress-restore"
+    assert calls[3].split(" ", 2)[1] == "_caddy-sites-check"
+    assert calls[4].startswith("docker compose ")
     assert not _fingerprint_kept(tmp_path)
 
 
@@ -465,8 +477,9 @@ def test_an_unconfirmed_caddy_digest_is_noted_and_caddy_starts(tmp_path: Path,
     assert "not all recorded" not in proc.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls[1].split(" ", 2)[1] == "_supply-chain-caddy-seed"
-    assert calls[2].split(" ", 2)[1] == "_caddy-sites-check"
-    assert calls[3].startswith("docker compose ")
+    assert calls[2].split(" ", 2)[1] == "_caddy-ingress-restore"
+    assert calls[3].split(" ", 2)[1] == "_caddy-sites-check"
+    assert calls[4].startswith("docker compose ")
 
 
 @pytest.mark.parametrize("from_shim", [0, 1])
@@ -482,6 +495,7 @@ def test_a_busy_project_is_noted_gently_and_the_install_carries_on(tmp_path: Pat
     assert "could not record all running images" not in proc.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls[1].split(" ", 2)[1] == "_supply-chain-caddy-seed"
-    assert calls[2].split(" ", 2)[1] == "_caddy-sites-check"
-    assert calls[3].startswith("docker compose ")
+    assert calls[2].split(" ", 2)[1] == "_caddy-ingress-restore"
+    assert calls[3].split(" ", 2)[1] == "_caddy-sites-check"
+    assert calls[4].startswith("docker compose ")
     assert not _fingerprint_kept(tmp_path)

@@ -350,6 +350,16 @@ refresh_caddy() {
         echo "ERROR: Caddy was not seeded; it keeps running its current image (see above)" >&2
         exit 1
     fi
+    # The bundle's compose.yml knows none of the UI's ingress networks: put
+    # them back, or the recreated Caddy cannot reach the gate and the
+    # dashboard answers 502. Even with no Caddy running yet, the file is right.
+    if ! "${venv}/bin/boxmunge-server" _caddy-ingress-restore; then
+        [[ ! -f "${CADDY_PREVIOUS}" ]] || cp -p "${CADDY_PREVIOUS}" "${BOXMUNGE_ROOT}/caddy/compose.yml"
+        note_incomplete "Caddy was not recreated: the dashboard's networks could not be put back in" \
+            "caddy/compose.yml (see the ERROR above), so the previous definition is kept." \
+            "Fix the cause and run install.sh again"
+        return 0
+    fi
     docker inspect boxmunge-caddy >/dev/null 2>&1 || return 0
     # A recreate loads every site file: not while one names a host the
     # platform reserves (boxmunge caddy_site_guard).

@@ -579,6 +579,12 @@ Usage: boxmunge _caddy-sites-check
 Internal: exit 1, naming the file, while a site file in caddy/sites names the
 UI sign-in host or a plugin's UI host (or what reserves them cannot be read).
 Run by install.sh before it recreates or reloads Caddy itself. Reads only.""",
+    "_caddy-ingress-restore": """\
+Usage: boxmunge _caddy-ingress-restore
+
+Internal: put the UI's ingress networks (the gate's and each installed plugin's)
+back into caddy/compose.yml after install.sh replaces it from the release.
+Writes the Compose file only. Run by install.sh, as root, before it recreates Caddy.""",
     "_kev-prime": """\
 Usage: boxmunge _kev-prime
 

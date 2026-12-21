@@ -406,6 +406,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("reserved-hosts", _in("reserved_hosts", "check_reserved_hosts", paths)),
         ("ui-sites", _in("ui_sites", "check_ui_sites", paths)),
         ("cdn-trust", _in("cdn_trust", "check_cdn_trust", paths)),
+        ("caddy-ingress", _in("caddy_ingress", "check_caddy_ingress", paths)),
         ("ipv6-edge", _in("ipv6_edge", "check_ipv6_edge", paths)),
         ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths))()),
         ("crowdsec", _in("hardening", "check_crowdsec")),
