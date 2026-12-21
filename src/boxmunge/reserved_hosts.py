@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Hosts the platform serves itself, which no project may serve.
 
-The UI gate's passkey sign-in host (auth_host in config/ui.json) and every
-registered plugin's UI host (config/plugins.yml), in any phase. Caddy routes
-them to the gate; a project serving one could take passkey sign-in or a
+The UI gate's passkey sign-in host (auth_host in config/ui.json), every
+registered plugin's UI host (config/plugins.yml), in any phase, and every
+identity realm's auth host (config/identity/realms.json). Caddy routes them
+to the gate or the identity service; a project serving one could take passkey sign-in or a
 plugin's dashboard to its own app. Plugin install already refuses a host a
 project serves (plugin_backend.preflight); this is the other direction:
 deploy, stage, promote and rollback refuse a release that names one, and
@@ -13,7 +14,7 @@ Names compare as the domain index compares them (normalise). A wildcard
 project host is no claim here: every reserved host keeps an exact Caddy site,
 a failed or removing plugin's a static 503 (ui_caddy.generate), and Caddy
 serves an exact site before a wildcard.
-Either file existing but unreadable is an error, never "nothing reserved".
+Any of these files existing but unreadable is an error, never "nothing reserved".
 """
 from __future__ import annotations
 
@@ -67,6 +68,20 @@ def held(paths: BoxPaths) -> dict[str, Holder]:
                 f"give the plugin another host first (plugin install with its current version, "
                 f"publisher and --host OTHER_HOST), or remove it with sudo boxmunge-server "
                 f"plugin remove {name}"))
+    if os.path.lexists(paths.config / "identity" / "realms.json"):
+        from boxmunge.identity import realms
+        try:
+            auth_hosts = realms.auth_hosts(paths)
+        except StateError as e:
+            raise ReservedHostsUnreadable(
+                f"{str(e).rstrip('.')}. Project hosts cannot be checked against identity "
+                f"auth hosts until it can be read") from e
+        for host, realm in sorted(auth_hosts.items()):
+            holders.setdefault(normalise(host), Holder(
+                f"the sign-in host of identity realm {realm} (realms.json)",
+                f"sign-in for realm {realm}",
+                f"move the realm's projects to another auth host first (an identity migration), "
+                f"or retire the realm with sudo boxmunge-server identity retire {realm}"))
     return holders
 
 
@@ -79,7 +94,7 @@ def claims(paths: BoxPaths, hosts: list[str]) -> list[tuple[str, Holder]]:
 
 def describe(project: str, host: str, holder: Holder) -> str:
     return (f"{project} cannot serve {host}: it is {holder.what}, which Caddy routes to the "
-            f"UI gate, so a project serving it could take over {holder.serves}. Remove {host} "
+            f"platform's own service, so a project serving it could take over {holder.serves}. Remove {host} "
             f"from the manifest's hosts and proxied_hosts, or {holder.remedy}")
 
 

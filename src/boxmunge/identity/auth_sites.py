@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The identity service's auth-host sites, root's alone.
+
+Each realm's auth host serves `/r/*` (OIDC, passkey ceremonies, brand
+images), proxied to front with the proxy token, one X-Forwarded-For address
+and X-Forwarded-Proto https; the proxy answers everything else 404 itself.
+The file lives beside the UI's sites in caddy/ui-sites (root:root 0755,
+imported before the project sites), so no deploy-written site file can
+change or remove it, and Caddy serves these exact sites before any project
+wildcard. Every function here runs under caddy_config_lock.
+"""
+from __future__ import annotations
+
+import os
+from collections.abc import Iterable
+
+from boxmunge import ui_sites
+from boxmunge.caddy import _access_log_lines
+from boxmunge.docker import CaddyConfigRejected, caddy_reload_locked
+from boxmunge.fileutil import durable_unlink
+from boxmunge.identity.caddy_gate import FRONT_UPSTREAM, front_headers
+from boxmunge.ui_config import validate_host
+
+NAME = "boxmunge-identity.conf"
+NOT_FOUND = "Not found."
+
+
+def site(paths):
+    return paths.caddy_ui_sites / NAME
+
+
+def generate(auth_hosts: Iterable[str]) -> str:
+    """The sites for these auth hosts (each once, sorted). Raises ValueError
+    for a host that is not a plain name."""
+    hosts = sorted(set(auth_hosts))
+    if not hosts:
+        raise ValueError("No auth hosts to serve: remove the identity sites instead.")
+    sites = []
+    for host in hosts:
+        validate_host(host)
+        lines = [f"{host} {{", *_access_log_lines()]
+        # Authorization requests and callbacks carry state and codes in the
+        # query: it stays out of the persistent access log.
+        lines = ['                request>uri regexp "^([^?]{0,1000}).*$" "${1}"'
+                 if "request>uri regexp" in line else line for line in lines]
+        lines += ["    handle /r/* {", f"        reverse_proxy {FRONT_UPSTREAM} {{",
+                  *front_headers("            ", gate_host=False),
+                  "        }", "    }",
+                  "    handle {", f'        respond "{NOT_FOUND}" 404', "    }"]
+        sites.append("\n".join([*lines, "}", ""]))
+    return "\n".join(sites)
+
+
+def publish(paths, content: str) -> None:
+    """Write the sites as root and reload Caddy; a file Caddy rejects is put
+    back as Caddy last accepted it (removed, if there was none) and the
+    rejection re-raised."""
+    ui_sites._check_directory(paths)
+    ui_sites._require_mount(paths)
+    ui_sites._ensure_import(paths)
+    path = site(paths)
+    previous = ui_sites._read(path)
+    if previous != content:
+        ui_sites._write(path, content)
+    try:
+        caddy_reload_locked(paths.caddy, force=True)
+    except CaddyConfigRejected:
+        if previous is None:
+            durable_unlink(path)
+        else:
+            ui_sites._write(path, previous)
+        raise
+
+
+def remove(paths) -> bool:
+    """Remove the sites (the last realm retired); True when there were any."""
+    path = site(paths)
+    if not os.path.lexists(path):
+        return False
+    durable_unlink(path)
+    caddy_reload_locked(paths.caddy, force=True)
+    return True

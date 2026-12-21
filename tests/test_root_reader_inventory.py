@@ -180,8 +180,9 @@ RAW_READS: dict[str, int] = {
     "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install
     "theme_package.py": 1,  # shipped theme_spdx.json: deploy cannot write the install
     "theme_values.py": 2,  # shipped theme_tokens.json and theme_limits.json: same root-held install
-    # The release bundle's floor and root:deploy caddy/compose.yml in root:deploy 0750 caddy/
-    "supply_chain/caddy_digest.py": 1,
+    # The release bundle's floor, root:deploy caddy/compose.yml and root's own
+    # compose.override.yml (the identity gate probe's "is this a switch"), in root:deploy 0750 caddy/
+    "supply_chain/caddy_digest.py": 2,
     # The pyproject.toml of the bundle or checkout being built or installed (its CLI)
     "release_version.py": 1,
     "readiness.py": 1, "upgrade_floor.py": 1,

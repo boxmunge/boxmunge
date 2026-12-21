@@ -2,10 +2,11 @@
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from boxmunge.caddy_journal import MAX_SITE_BYTES, write_site
 from boxmunge.fs_nofollow import open_resolved_nofollow
+from boxmunge.identity import caddy_gate
 from boxmunge.docker import caddy_config_lock
 from boxmunge.log import log_operation
 from boxmunge.manifest import get_all_routes
@@ -73,28 +74,41 @@ def generate_caddy_config(manifest: dict[str, Any]) -> str:
     """Generate a Caddy site block from a project manifest.
 
     Routes are ordered by specificity (most specific path first).
-    Each host gets the same set of routes.
+    Each host gets the same set of routes. A manifest with gated routes
+    (identity:) gets the gate lines of identity.caddy_gate on every host.
     """
-    hosts = manifest["hosts"]
-    routes = get_all_routes(manifest)
+    return _site(manifest, manifest["hosts"], lambda alias: alias, None)
 
-    host_line = ", ".join(hosts)
-    lines = [f"{host_line} {{"]
+
+def _site(manifest: dict[str, Any], hosts: list[str], alias_of: Callable[[str], str],
+          auth: tuple[str, str] | None) -> str:
+    """One site block serving `hosts`, each route proxied to alias_of(alias)."""
+    spec = caddy_gate.spec_of(manifest)
+    gated = caddy_gate.gated_routes(spec, manifest["project"])
+    lines = [f"{', '.join(hosts)} {{"]
     lines.extend(_access_log_lines())
 
-    for path, alias, port in routes:
-        if path == "/":
-            lines.append(f"    handle {{")
-            lines.append(f"        reverse_proxy {alias}:{port}")
-            lines.append(f"    }}")
+    if auth:
+        username, password_hash = auth
+        lines.append(f"    basicauth {{")
+        lines.append(f"        {username} {password_hash}")
+        lines.append(f"    }}")
+    if spec is not None:
+        lines.extend(caddy_gate.host_lines())
+
+    for path, alias, port in get_all_routes(manifest):
+        upstream = f"{alias_of(alias)}:{port}"
+        if spec is not None and (problem := caddy_gate.reserved_path_problem(path)):
+            raise ValueError(problem)
+        lines.append("    handle {" if path == "/" else f"    handle {path} {{")
+        if spec is None:
+            lines.append(f"        reverse_proxy {upstream}")
         else:
-            lines.append(f"    handle {path} {{")
-            lines.append(f"        reverse_proxy {alias}:{port}")
-            lines.append(f"    }}")
+            lines.extend(caddy_gate.route_lines(upstream, gated.get((path, alias))))
+        lines.append("    }")
 
     lines.append("}")
     lines.append("")
-
     return "\n".join(lines)
 
 
@@ -107,6 +121,9 @@ def site_config(paths: BoxPaths, project: str,
     override = paths.project_caddy_override(project)
     text = read_override(override)
     if text is not None:
+        hidden = caddy_gate.hidden_by_override(caddy_gate.spec_of(manifest), override.name)
+        if hidden is not None:
+            raise ValueError(hidden)
         return text, override
     return generate_caddy_config(manifest), None
 
@@ -192,37 +209,12 @@ def generate_staging_caddy_config(
     """Generate a staging Caddy site block.
 
     Prefixes all hostnames with 'staging.' and all service aliases with
-    '<project>-staging-' to run alongside production.
+    '<project>-staging-' to run alongside production. Gated routes stay
+    gated on the staging hosts, which are gate hosts of their own.
 
     If auth is provided as (username, bcrypt_hash), wraps all routes in a
     basicauth block.
     """
-    hosts = manifest["hosts"]
     project = manifest["project"]
-    routes = get_all_routes(manifest)
-
-    staging_hosts = [f"staging.{h}" for h in hosts]
-    host_line = ", ".join(staging_hosts)
-    lines = [f"{host_line} {{"]
-    lines.extend(_access_log_lines())
-
-    if auth:
-        username, password_hash = auth
-        lines.append(f"    basicauth {{")
-        lines.append(f"        {username} {password_hash}")
-        lines.append(f"    }}")
-
-    for path, alias, port in routes:
-        staging_alias = alias.replace(f"{project}-", f"{project}-staging-", 1)
-        if path == "/":
-            lines.append(f"    handle {{")
-            lines.append(f"        reverse_proxy {staging_alias}:{port}")
-            lines.append(f"    }}")
-        else:
-            lines.append(f"    handle {path} {{")
-            lines.append(f"        reverse_proxy {staging_alias}:{port}")
-            lines.append(f"    }}")
-
-    lines.append("}")
-    lines.append("")
-    return "\n".join(lines)
+    return _site(manifest, [f"staging.{h}" for h in manifest["hosts"]],
+                 lambda alias: alias.replace(f"{project}-", f"{project}-staging-", 1), auth)
