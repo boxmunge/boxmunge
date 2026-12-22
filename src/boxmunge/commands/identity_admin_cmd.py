@@ -12,21 +12,53 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from boxmunge.identity import env_files, realms
-from boxmunge.identity.admin_client import AdminClient
-from boxmunge.identity.helper_args import EXIT_REFUSED, HelperError
+from boxmunge.identity import host_paths, realms, retire
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
+from boxmunge.identity.helper_args import EXIT_REFUSED, EXIT_TRANSPORT, HelperError
 from boxmunge.identity.provision import realm_lock
 from boxmunge.identity.reconcile import reconcile
 
 
 def run_reconcile(paths, idp: AdminClient, realm: str, actor: str) -> tuple[list[str], list[str]]:
+    """Rebuild `realm`'s entry; a realm the identity service has tombstoned has its retire finished."""
+    if retire.live_status(idp, realm) is None:
+        return _finish_retire(paths, realm)
     return reconcile(paths, idp, realm), []
+
+
+def _finish_retire(paths, realm: str) -> tuple[list[str], list[str]]:
+    """The identity service tombstoned `realm` but this box's side didn't finish: nothing
+    irreversible is left, so no typed name is asked for."""
+    with realm_lock(paths, realm, "retire"):
+        lines, finished = retire.unfinished(paths, realm)
+    notices = [f"The retire of realm {realm} was finished on this box by the owner."] if finished else []
+    return lines + stop_service(paths), notices
+
+
+def _tombstone_failed(idp: AdminClient, realm: str, exc: IdentityRefusal) -> HelperError | None:
+    """realm.tombstone failed: whether the tombstone landed, and how to finish either way
+    (None when the realm is still live: the refusal stands as it is)."""
+    try:
+        landed = retire.live_status(idp, realm) is None
+    except IdentityRefusal:
+        landed = None
+    if landed is False:
+        return None
+    again = f"sudo boxmunge-server identity retire {realm}"
+    what = ("The identity service retired the realm but did not finish its own clean-up"
+            if landed else "It is not known whether the identity service retired the realm")
+    return HelperError(EXIT_TRANSPORT, f"{what} ({exc.message}). Nothing on this box was changed yet.",
+                       f"Restart the identity service so it repeats its clean-up (sudo systemctl restart "
+                       f"{host_paths.UNIT}), then run {again} to finish the retire on this box.")
 
 
 def run_retire(paths, idp: AdminClient, realm: str, actor: str,
                ask: Callable[[str], str]) -> tuple[list[str], list[str]]:
-    """Tombstone `realm` once the owner has typed its name; (lines, notices)."""
-    status = idp.call("realm.status", {"realm": realm})
+    """Tombstone `realm` once the owner has typed its name; (lines, notices). A realm the
+    identity service already tombstoned (a retire that stopped part-way) is finished."""
+    status = retire.live_status(idp, realm)
+    if status is None:
+        return _finish_retire(paths, realm)
     data = realms.load(paths)
     entry = (data or realms.empty())["realms"].get(realm)
     projects = sorted(entry["members"]) if entry else []
@@ -41,26 +73,20 @@ def run_retire(paths, idp: AdminClient, realm: str, actor: str,
     if typed.strip() != realm:
         raise HelperError(EXIT_REFUSED, f"The typed name {typed.strip()!r} is not {realm}. Nothing was changed.",
                           f"Run retire again and type {realm} exactly.")
-    lines: list[str] = []
     with realm_lock(paths, realm, "retire"):
-        result = idp.call("realm.tombstone", {"realm": realm, "confirm": realm})
-        data = realms.load(paths) or realms.empty()
-        entry = data["realms"].get(realm)
+        try:
+            result = idp.call("realm.tombstone", {"realm": realm, "confirm": realm})
+        except IdentityRefusal as exc:
+            failed = _tombstone_failed(idp, realm, exc)
+            if failed is None:
+                raise
+            raise failed from exc
+        entry = (realms.load(paths) or realms.empty())["realms"].get(realm)
         if entry is None:
             entry = realms.new_entry(result["realm_id"], status["auth_host"], status["revision"] or 0)
-        projects = sorted(set(projects) | set(entry["members"]))
-        entry["state"], entry["members"], entry["intent"] = "retired", {}, None
-        realms.save_realm(paths, realm, entry)
-        for project in projects:
-            if not paths.project_dir(project).is_dir():
-                continue
-            for staging in (False, True):
-                if env_files.remove(paths, project, staging):
-                    lines.append(f"Removed {env_files.file_name(staging)} for {project}.")
+        lines, projects = retire.finish(paths, realm, entry, projects)
     lines.append(f"Realm {realm} was retired at {result['tombstoned_at']}.")
-    for project in projects:
-        lines.append(f"  {project}: remove identity: from its manifest and deploy; until then its gated "
-                     f"routes answer 503.")
+    lines += retire.member_lines(projects)
     notices = [f"Realm {realm} was retired by the owner"
                + (f" (member projects: {', '.join(projects)})." if projects else ".")]
     lines += stop_service(paths)

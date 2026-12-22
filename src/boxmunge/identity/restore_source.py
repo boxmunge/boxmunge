@@ -126,25 +126,51 @@ def candidates(store: Store, view: View, realm: str) -> list[dict]:
                   key=lambda r: (r["taken_at"], r["file"]))
 
 
-def pick_snapshot(records: list[dict], realm: str, name: str | None) -> dict:
-    """The snapshot record: `name` (the file as `identity restore <realm>` lists it), or
-    the newest pre-upgrade snapshot when `name` is None."""
+def pick_snapshot(records: list[dict], realm: str, name: str | None, readable: int) -> tuple[dict, list[str]]:
+    """(the snapshot record, lines naming the newer snapshots passed over): `name` (the file
+    as `identity restore <realm>` lists it), or the newest pre-upgrade snapshot the running
+    identity service can read when `name` is None. `readable` is that service's store schema:
+    a snapshot with a newer one would come back store_too_new, so it is never picked. A
+    switch back to an older image snapshots the realm first, so the newest pre-upgrade
+    snapshot can hold data the older image can't read; the one before it is the restore point."""
     if name is None:
         pre = [r for r in records if r["kind"] == "pre-upgrade"]
         if not pre:
             raise SourceRefused(f"Realm {realm} has no pre-upgrade snapshot on this box or off-box. List its "
                                 f"snapshots with: sudo boxmunge-server identity restore {realm}")
-        return pre[-1]
+        usable = [r for r in pre if r["store_schema"] <= readable]
+        if not usable:
+            raise SourceRefused(f"Every pre-upgrade snapshot of realm {realm} holds data newer than this "
+                                f"identity service reads (store schema {readable}). {_instead(records, realm, readable)}")
+        record = usable[-1]
+        passed = [f"Passed over {r['file']} (taken {r['taken_at']}): it holds store schema {r['store_schema']}, "
+                  f"newer than this identity service reads ({readable})." for r in pre[pre.index(record) + 1:]]
+        return record, passed
     for record in records:
         if name in (record["file"], record["file"] + ".age"):
-            return record
+            if record["store_schema"] > readable:
+                raise SourceRefused(f"Snapshot {record['file']} holds store schema {record['store_schema']}, "
+                                    f"newer than this identity service reads ({readable}), so the realm would "
+                                    f"stay paused after restoring it. {_instead(records, realm, readable)}")
+            return record, []
     raise SourceRefused(f"Realm {realm} has no snapshot {name}. List its snapshots with: sudo boxmunge-server "
                         f"identity restore {realm}")
 
 
+def _instead(records: list[dict], realm: str, readable: int) -> str:
+    """What to restore instead: the newest snapshot the running identity service reads."""
+    usable = [r for r in records if r["store_schema"] <= readable]
+    if not usable:
+        return (f"No snapshot of realm {realm} is old enough for it. Upgrade boxmunge so the identity service "
+                f"reads the realm's data again.")
+    r = usable[-1]
+    return (f"The newest snapshot it reads is {r['file']} ({r['kind']}, taken {r['taken_at']}): sudo "
+            f"boxmunge-server identity restore {realm} {r['file']}")
+
+
 def listing(records: list[dict]) -> list[str]:
-    return [f"  {r['file']}  ({r['kind']}, taken {r['taken_at']}, journal entry {r['journal_head']['seq']})"
-            for r in reversed(records)]
+    return [f"  {r['file']}  ({r['kind']}, taken {r['taken_at']}, journal entry {r['journal_head']['seq']}, "
+            f"store schema {r['store_schema']})" for r in reversed(records)]
 
 
 def checked_plain(store: Store, where: RootDir, record: dict) -> int:

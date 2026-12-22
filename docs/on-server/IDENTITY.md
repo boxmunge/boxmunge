@@ -304,7 +304,7 @@ The owner's steps run as root (`sudo boxmunge-server identity ...`); the deploy 
 | Command | What it does |
 |---|---|
 | `identity reconcile <realm>` | Rebuild the realm's record on the box from the identity service. |
-| `identity retire <realm>` | End a realm for good. You type the realm name; the name can never be used again. |
+| `identity retire <realm>` | End a realm for good. You type the realm name; the name can never be used again. A retire that stopped part-way is finished by running it again (no name to type then). |
 | `identity prune <realm>` | Purge the realm's disabled roles and their assignments. |
 | `identity restore <realm> (<snapshot> \| --pre-upgrade) [--incident-cut N] [--yes]` | Put a realm back from a snapshot, or from just before the last upgrade, and finish it. Every realm pauses while the identity service restarts. |
 | `identity offbox-adopt <realm>` | Make the realm's off-box records this box's own after a rebuild or a rollback. You type the realm name. |

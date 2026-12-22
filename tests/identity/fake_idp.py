@@ -57,6 +57,7 @@ class FakeIdp:
         self.exports: dict[str, dict] = {}       # export file name -> payload
         self.snapshots: dict[str, Realm] = {}    # snapshot file -> realm copy
         self.signer = "ok"
+        self.store_schema = 2                    # the schema this image writes (an upgrade raises it)
         self.corrupt: dict = {}
         self.refuse_next: dict = {}
         self.before: dict = {}
@@ -370,7 +371,7 @@ class FakeIdp:
         self.journal(r, "snapshot.taken", {"generation_sha256": hashlib.sha256(body).hexdigest(),
                                                "head": {"seq": head["seq"], "hash": head["hash"]}})
         return {"file": file, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
-                "realm_id": r.realm_id, "realm": r.slug, "store_schema": 2,
+                "realm_id": r.realm_id, "realm": r.slug, "store_schema": self.store_schema,
                 "journal_head": {"seq": head["seq"], "hash": head["hash"]}, "taken_at": self.now()}
 
     def op_journal_export(self, args):
@@ -439,11 +440,11 @@ class FakeIdp:
                 warnings.append({"code": "brand_asset_missing", "message": f"Realm {r.slug} misses a brand image."})
             last = r.journal[-1] if r.journal else None
             rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": r.state,
-                         "store_schema": 2 if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
+                         "store_schema": self.store_schema if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
                          "journal_last_seq": last["seq"] if last else 0, "journal_last_at": _iso(last["at"]) if last else None,
                          "journal_pending": 0, "journal_head_ok": True, "keys_consistent": True,
                          "warnings": warnings, "key_rotation_due_at": self.later(86400 * 90) if ready else None})
-        return {"version": VERSION, "contract": 2, "store_schema": 2, "signer": self.signer,
+        return {"version": VERSION, "contract": 2, "store_schema": self.store_schema, "signer": self.signer,
                 "journal_writable": True, "warnings": [], "realms": rows}
 
 
