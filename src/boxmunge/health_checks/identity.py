@@ -61,9 +61,19 @@ def _unit_active() -> bool:
                            f"{identity_box.UNIT} runs") from None
 
 
+def _unit_enabled() -> bool:
+    argv = ["systemctl", "is-enabled", "--quiet", identity_box.UNIT]
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=identity_box.PROBE_TIMEOUT,
+                              check=False).returncode == 0
+    except subprocess.TimeoutExpired:
+        raise ServiceError(f"systemctl did not say within {identity_box.PROBE_TIMEOUT} s whether "
+                           f"{identity_box.UNIT} is enabled") from None
+
+
 def _service_state(paths: BoxPaths) -> dict:
     from boxmunge.identity.service import Docker
-    return identity_box.health_state(paths, Docker(), _unit_active)
+    return identity_box.health_state(paths, Docker(), _unit_active, _unit_enabled)
 
 
 def _ship_state(paths: BoxPaths) -> dict:

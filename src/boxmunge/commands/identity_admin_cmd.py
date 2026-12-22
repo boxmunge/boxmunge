@@ -19,11 +19,21 @@ from boxmunge.identity.provision import realm_lock
 from boxmunge.identity.reconcile import reconcile
 
 
+def serve_auth_hosts(paths, retry: str) -> None:
+    """Caddy serves exactly the live realms' auth hosts again (identity_ensure.serve_auth_hosts,
+    which tests replace): a retired realm's host goes, a rebuilt one comes back. Run under the
+    realm lock, after realms.json is saved and before the service stops, so a reload Caddy
+    rejects is the command's refusal."""
+    from boxmunge.commands import identity_ensure
+    identity_ensure.serve_auth_hosts(paths, retry=retry)
+
+
 def run_reconcile(paths, idp: AdminClient, realm: str, actor: str) -> tuple[list[str], list[str]]:
     """Rebuild `realm`'s entry; a realm the identity service has tombstoned has its retire finished."""
     if retire.live_status(idp, realm) is None:
         return _finish_retire(paths, realm)
-    return reconcile(paths, idp, realm), []
+    again = f"run sudo boxmunge-server identity reconcile {realm} again"
+    return reconcile(paths, idp, realm, after_save=lambda: serve_auth_hosts(paths, again)), []
 
 
 def _finish_retire(paths, realm: str) -> tuple[list[str], list[str]]:
@@ -31,6 +41,7 @@ def _finish_retire(paths, realm: str) -> tuple[list[str], list[str]]:
     irreversible is left, so no typed name is asked for."""
     with realm_lock(paths, realm, "retire"):
         lines, finished = retire.unfinished(paths, realm)
+        serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
     notices = [f"The retire of realm {realm} was finished on this box by the owner."] if finished else []
     return lines + stop_service(paths), notices
 
@@ -85,6 +96,7 @@ def run_retire(paths, idp: AdminClient, realm: str, actor: str,
         if entry is None:
             entry = realms.new_entry(result["realm_id"], status["auth_host"], status["revision"] or 0)
         lines, projects = retire.finish(paths, realm, entry, projects)
+        serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
     lines.append(f"Realm {realm} was retired at {result['tombstoned_at']}.")
     lines += retire.member_lines(projects)
     notices = [f"Realm {realm} was retired by the owner"

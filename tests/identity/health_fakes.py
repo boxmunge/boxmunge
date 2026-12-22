@@ -12,8 +12,9 @@ VERSION = "0.1.0"   # what fake_idp reports
 
 
 def service(**over) -> dict:
-    return {"active": True, "digest": DIGEST, "version": VERSION,
-            "containers": {n: f"ghcr.io/boxmunge/tungstenn-ng@{DIGEST}" for n in host_paths.CONTAINERS}} | over
+    return {"active": True, "enabled": True, "digest": DIGEST, "version": VERSION,
+            "containers": {n: f"ghcr.io/boxmunge/tungstenn-ng@{DIGEST}" for n in host_paths.CONTAINERS},
+            "states": {n: "running" for n in host_paths.CONTAINERS}, "heal_tries": 0} | over
 
 
 def ship(exported_at: str, **over) -> dict:

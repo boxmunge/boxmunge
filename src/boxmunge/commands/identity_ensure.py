@@ -162,8 +162,9 @@ def start_service(paths) -> list[str]:
         raise HelperError(EXIT_TRANSPORT, *_split(str(exc))) from exc
 
 
-def serve_auth_hosts(paths) -> None:
-    """Caddy serves every live realm's auth host (identity.auth_sites.sync): tests replace it."""
+def serve_auth_hosts(paths, *, retry: str = "deploy again") -> None:
+    """Caddy serves every live realm's auth host (identity.auth_sites.sync): tests replace it.
+    `retry` ends the fix: what the owner runs once Caddy's problem is fixed."""
     from boxmunge.docker import DockerError
     from boxmunge.identity import auth_sites
     try:
@@ -171,7 +172,7 @@ def serve_auth_hosts(paths) -> None:
     except (DockerError, ValueError) as exc:
         raise HelperError(EXIT_TRANSPORT, f"Caddy could not be given the identity realms' sign-in hosts: "
                           f"{str(exc).rstrip('.')}.",
-                          "Fix what it names (boxmunge health shows Caddy's state), then deploy again.") from exc
+                          f"Fix what it names (boxmunge health shows Caddy's state), then {retry}.") from exc
 
 
 def ensure(paths, idp_factory, req: Request) -> Outcome:

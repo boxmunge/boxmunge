@@ -73,7 +73,7 @@ def test_a_release_pin_other_than_the_verified_record_is_caught(box, monkeypatch
     monkeypatch.setattr("boxmunge.identity.service.box_pin", lambda: pin)
     monkeypatch.setattr("boxmunge.identity.image_check.box_pin", lambda: pin)
     docker = FakeDocker({n: f"ghcr.io/boxmunge/tungstenn-ng@{OLD}" for n in host_paths.CONTAINERS})
-    state = identity_box.health_state(paths, docker, lambda: True)
+    state = identity_box.health_state(paths, docker, lambda: True, lambda: True, lambda p: 0)
     assert state["digest"] == DIGEST and state["version"] is None
     assert set(docker.timeouts) == {identity_box.PROBE_TIMEOUT}
     probes(service=state)
@@ -310,7 +310,7 @@ def test_every_root_remedy_says_needs_root_once(box, fault):
 
 
 def test_root_remedy_constants_say_root_once():
-    for text in (identity_box.START, identity_box.RESTART, identity_box.ROLLBACK):
+    for text in (identity_box.ENABLE, identity_box.RESTART, identity_box.ROLLBACK):
         assert text.count("needs root") == 1, text
     assert "may need root" in identity_journal._LOGS
 

@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Root's tick restarts the identity service when a container stopped (idp_heal): the
+containers have no restart policy, so the unit is the only starter. Bounded tries,
+never while the unit starts or stops, never when it is disabled; the health row
+names the container and whether the heal is still trying. No systemd or Docker."""
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from boxmunge.health_checks import identity_box
+from boxmunge.health_checks.identity_findings import Findings
+from boxmunge.heal_tries import MAX_TRIES
+from boxmunge.identity import host_paths, idp_heal
+from boxmunge.staging_access import StagingAccess
+
+SIGNER, ADMIN, FRONT = host_paths.CONTAINERS
+
+
+class Ctl:
+    def __init__(self, enabled=True, state="active"):
+        self.enabled, self.state, self.calls = enabled, state, []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if args[0] == "is-enabled":
+            return subprocess.CompletedProcess(args, 0 if self.enabled else 1, "", "")
+        if args[0] == "show":
+            return subprocess.CompletedProcess(args, 0, self.state + "\n", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    @property
+    def restarts(self):
+        return [c for c in self.calls if c[0] == "restart"]
+
+
+@pytest.fixture
+def root(paths, monkeypatch):
+    paths.upgrade_root.mkdir(parents=True, exist_ok=True)
+    paths.upgrade_root.chmod(0o700)
+    monkeypatch.setattr("boxmunge.identity.idp_heal.log_warning", lambda *a, **k: None)
+    return paths
+
+
+def _states(**over):
+    return lambda: {SIGNER: "running", ADMIN: "running", FRONT: "running", **over}
+
+
+def test_a_stopped_container_restarts_the_unit_once_per_tick(root):
+    ctl = Ctl()
+    idp_heal.heal(root, systemctl=ctl, statuses=_states(**{FRONT: "exited"}))
+    assert ctl.restarts == [("restart", "--no-block", host_paths.UNIT)]
+    assert idp_heal.failures(root) == 1
+
+
+def test_the_cap_stops_the_restarts_and_a_running_stack_resets_it(root):
+    ctl = Ctl()
+    for _ in range(MAX_TRIES + 2):
+        idp_heal.heal(root, systemctl=ctl, statuses=_states(**{ADMIN: "exited"}))
+    assert len(ctl.restarts) == MAX_TRIES and idp_heal.gave_up(root)
+    idp_heal.heal(root, systemctl=ctl, statuses=_states())
+    assert idp_heal.failures(root) == 0
+
+
+@pytest.mark.parametrize("state", idp_heal.BUSY)
+def test_no_restart_while_the_unit_starts_or_stops(root, state):
+    ctl = Ctl(state=state)
+    idp_heal.heal(root, systemctl=ctl, statuses=_states(**{FRONT: "exited"}))
+    assert ctl.restarts == [] and idp_heal.failures(root) == 0
+
+
+def test_a_disabled_unit_is_never_started(root):
+    ctl = Ctl(enabled=False)
+    idp_heal.heal(root, systemctl=ctl, statuses=lambda: pytest.fail("asked Docker"))
+    assert ctl.restarts == []
+
+
+def test_a_missing_container_counts_as_stopped(root):
+    ctl = Ctl()
+    idp_heal.heal(root, systemctl=ctl, statuses=_states(**{SIGNER: None}))
+    assert len(ctl.restarts) == 1
+
+
+# ---- the health row --------------------------------------------------------------------------------
+
+def _state(tries=0, enabled=True, active=True, **states):
+    image = "ghcr.io/boxmunge/tungstenn-ng@sha256:" + "c" * 64
+    return {"active": active, "enabled": enabled, "digest": "sha256:" + "c" * 64, "version": "0.1.0",
+            "containers": {n: image for n in host_paths.CONTAINERS},
+            "states": {n: states.get(n, "running") for n in host_paths.CONTAINERS}, "heal_tries": tries}
+
+
+def _row(state):
+    found = Findings()
+    identity_box.service_findings(state, found)
+    return found
+
+
+def test_the_row_names_the_stopped_container_and_that_the_heal_is_trying_without_sudo():
+    found = _row(_state(tries=1, **{FRONT: "exited"}))
+    assert found.status == "error"
+    text = " ".join(t for _s, t in found.items)
+    assert f"{FRONT} (exited) is not running" in text
+    assert f"tried 1 of {MAX_TRIES} times" in text and "sudo" not in text
+
+
+def test_once_the_heal_gave_up_the_row_says_so_and_names_the_restart():
+    found = _row(_state(tries=MAX_TRIES, **{ADMIN: "exited"}))
+    text = " ".join(t for _s, t in found.items)
+    assert f"Automatic restarts stopped after {MAX_TRIES} tries" in text
+    assert identity_box.RESTART in text and ADMIN in text
+
+
+def test_a_disabled_service_is_not_promised_a_heal():
+    found = _row(_state(enabled=False, active=False))
+    text = " ".join(t for _s, t in found.items)
+    assert identity_box.ENABLE in text and "on its own (" not in text
+
+
+# ---- stage says the truth about a gated staging --------------------------------------------------
+
+def test_a_gated_staging_is_not_called_unprotected():
+    line = StagingAccess().describe(("/admin*",))
+    assert "NOT protected" not in line
+    assert line.startswith("gated where production is: /admin* needs a sign-in through the identity realm")
+    assert StagingAccess().describe() == "NOT protected: anyone who can reach staging.<host> can use it"
+    assert StagingAccess(auth=("u", "h")).describe(("/a*", "/b*")).endswith(
+        "/a*, /b* need a sign-in through the identity realm as well")

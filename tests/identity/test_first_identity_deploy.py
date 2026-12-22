@@ -13,6 +13,7 @@ import pytest
 from boxmunge import ui_sites
 from boxmunge.commands import identity_ensure as helper
 from boxmunge.identity import auth_sites, gate_probe, host_paths, realms, service
+from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.gate_probe_checks import Problem
 from boxmunge.paths import BoxPaths
 from tests.identity.conftest import REAL_SERVE_AUTH_HOSTS, REAL_START_SERVICE
@@ -282,3 +283,59 @@ def test_a_changed_definition_stops_what_runs_so_compose_recreates_without_a_res
     docker = Stack({FRONT: "running", ADMIN: "running", SIGNER: "running"})
     service._up(rendered, "ghcr.io/boxmunge/tungstenn-ng@sha256:" + "3" * 64, docker, exists=True)
     assert docker.calls == [("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER), ("up",)]
+
+
+# ---- retire and reconcile refresh the auth-host sites (review 36) ---------------------------------
+
+def _admin(box, *argv, typed):
+    return helper.main(list(argv), paths=box.paths, idp_factory=lambda: AdminClient(box.fake),
+                       ask=lambda prompt: typed)
+
+
+def test_retiring_the_only_realm_removes_its_site_and_reloads_before_the_stop(tmp_path, monkeypatch, caddy):
+    from boxmunge.commands import identity_admin_cmd
+    box = _boxed(tmp_path, monkeypatch, caddy)
+    box.deploy("shop", manifest("shop"))
+    seen_at_stop = []
+    monkeypatch.setattr(identity_admin_cmd, "stop_service",
+                        lambda paths: seen_at_stop.append(auth_sites.site(paths).exists()) or [])
+    assert _admin(box, "retire", "shop", typed="shop") == 0
+    assert not auth_sites.site(box.paths).exists()
+    assert caddy[-1] is None                       # the reload after the removal
+    assert seen_at_stop == [False]
+
+
+def test_retiring_one_of_two_realms_keeps_the_others_host(tmp_path, monkeypatch, caddy):
+    box = _boxed(tmp_path, monkeypatch, caddy)
+    box.deploy("shop", manifest("shop"))
+    box.deploy("blog", manifest("blog", auth="auth.example.org"))
+    assert _admin(box, "retire", "shop", typed="shop") == 0
+    assert auth_sites.site(box.paths).read_text() == auth_sites.generate(["auth.example.org"])
+    assert caddy[-1] == auth_sites.generate(["auth.example.org"])
+
+
+def test_a_site_caddy_cannot_take_at_retire_refuses_before_the_stop_and_a_rerun_finishes(
+        tmp_path, monkeypatch, caddy, capsys):
+    from boxmunge.commands import identity_admin_cmd
+    box = _boxed(tmp_path, monkeypatch, caddy)
+    box.deploy("shop", manifest("shop"))
+    box.deploy("blog", manifest("blog", auth="auth.example.org"))
+    mounts = ui_sites._caddy_mounts
+    monkeypatch.setattr(ui_sites, "_caddy_mounts", lambda: [])
+    stops = []
+    monkeypatch.setattr(identity_admin_cmd, "stop_service", lambda paths: stops.append(paths) or [])
+    assert _admin(box, "retire", "shop", typed="shop") == helper.EXIT_TRANSPORT
+    assert "identity retire shop again to finish it" in capsys.readouterr().err and stops == []
+    monkeypatch.setattr(ui_sites, "_caddy_mounts", mounts)
+    assert _admin(box, "retire", "shop", typed="shop") == 0
+    assert auth_sites.site(box.paths).read_text() == auth_sites.generate(["auth.example.org"])
+    assert len(stops) == 1
+
+
+def test_reconcile_serves_a_rebuilt_realms_host(tmp_path, monkeypatch, caddy):
+    box = _boxed(tmp_path, monkeypatch, caddy)
+    box.deploy("shop", manifest("shop"))
+    realms.realms_path(box.paths).unlink()
+    auth_sites.site(box.paths).unlink()
+    assert _admin(box, "reconcile", "shop", typed="") == 0
+    assert auth_sites.site(box.paths).read_text() == auth_sites.generate(["auth.example.com"])

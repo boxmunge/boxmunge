@@ -18,4 +18,4 @@ REAL_SERVE_AUTH_HOSTS = identity_ensure.serve_auth_hosts
 def _no_identity_service_units(monkeypatch):
     monkeypatch.setattr(identity_ensure, "start_service", lambda paths: [])
     monkeypatch.setattr(identity_admin_cmd, "stop_service", lambda paths: [])
-    monkeypatch.setattr(identity_ensure, "serve_auth_hosts", lambda paths: None)
+    monkeypatch.setattr(identity_ensure, "serve_auth_hosts", lambda paths, retry="deploy again": None)
