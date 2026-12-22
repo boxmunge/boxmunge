@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v2/member.list.result.json",
+  "title": "member.list result",
+  "type": "object",
+  "properties": {
+    "members": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/user_id"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "disabled"
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+            }
+          },
+          "realm_admin": {
+            "type": "boolean"
+          },
+          "passkeys": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+          },
+          "last_sign_in_at": {
+            "anyOf": [
+              {
+                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "state",
+          "roles",
+          "realm_admin",
+          "passkeys",
+          "last_sign_in_at",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Sorted by `created_at`. Personal data: the control plane must not log the result."
+    },
+    "pending_invites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "invite_id": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/invite_id"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+            }
+          },
+          "realm_admin": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+          },
+          "for_user_id": {
+            "anyOf": [
+              {
+                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/user_id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "invite_id",
+          "roles",
+          "realm_admin",
+          "expires_at",
+          "for_user_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "members",
+    "pending_invites"
+  ],
+  "additionalProperties": false
+}

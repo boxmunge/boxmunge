@@ -34,7 +34,7 @@ JOURNAL_LIMIT = 256 * 1024 * 1024
 STATE = "state.json"
 LONE_PAYLOAD_GRACE = timedelta(days=1)
 SWITCHES = "image-switches.json"
-NOT_READY = ("store_too_new", "journal_too_new")
+NOT_READY = ("store_too_new", "store_not_migrated", "journal_too_new")
 LOCK_WAIT = 15 * 60         # a shipping tick that is copying off-box finishes well inside this
 
 

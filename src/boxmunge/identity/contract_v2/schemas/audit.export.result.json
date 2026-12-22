@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v2/audit.export.result.json",
+  "title": "audit.export result",
+  "type": "object",
+  "properties": {
+    "file": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^audit-rlm_[0-7][0-9a-hjkmnp-tv-z]{25}-\\d{8}T\\d{6}Z\\.jsonl$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "first_seq": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "last_seq": {
+      "anyOf": [
+        {
+          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "records": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "more": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "file",
+    "first_seq",
+    "last_seq",
+    "records",
+    "more"
+  ],
+  "additionalProperties": false
+}

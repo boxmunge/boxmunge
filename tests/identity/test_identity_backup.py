@@ -9,7 +9,8 @@ from datetime import timedelta
 
 from boxmunge.identity import backup_store
 from boxmunge.identity.admin_client import AdminClient
-from boxmunge.identity.backup import DAILY_KEEP, PRE_UPGRADE_GRACE, pre_upgrade, record_switch
+from boxmunge.identity.backup import (
+    DAILY_KEEP, PRE_UPGRADE_GRACE, CollectError, pre_upgrade, record_switch)
 from boxmunge.identity.backup_store import INSTANCE, AgeCipher
 from boxmunge.identity.journal_ship import NO_OFFBOX_WARNING, read_state, tick
 from boxmunge.identity.offbox import NoOffbox
@@ -321,3 +322,11 @@ def test_a_rebuilt_box_never_deletes_the_previous_boxs_off_box_snapshots(ibox):
     assert previous <= set(ibox.offbox.files)        # the previous box's snapshots are untouched
     own = {k for k in ibox.offbox.files if k.startswith("shop/snapshots/")} - previous
     assert len(own) == 2 * DAILY_KEEP                # the new box's own are still bounded
+
+
+@pytest.mark.parametrize("state", ["store_too_new", "store_not_migrated", "journal_too_new"])
+def test_pre_upgrade_stops_for_a_realm_that_cannot_be_snapshotted(ibox, state):
+    ibox.deploy("shop", manifest("shop"))
+    ibox.fake.set_state("shop", state)
+    with pytest.raises(CollectError, match=rf"shop \({state}\).*nothing was switched"):
+        pre_upgrade(ibox.backups(), "sha256:" + "a" * 64, progress=lambda _t: None)

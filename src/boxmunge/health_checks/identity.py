@@ -74,6 +74,12 @@ def _realm_problems(row: dict, found: _Findings, now: datetime) -> None:
     if state == "store_too_new":
         found.add("error", f"Realm {name}'s data is newer than the identity service, so it is not being served.",
                   f"run sudo boxmunge-server identity restore {name} --pre-upgrade")
+    elif state == "store_not_migrated":
+        why = next((w["message"] for w in row["warnings"] if w["code"] == "migration_failed"), "")
+        found.add("error", f"Sign-in for realm {name} is paused: its data upgrade failed at start-up. "
+                           f"The identity service tries again at every start. {why}".rstrip(),
+                  f"restart the identity service; if it fails again, roll the realm back with "
+                  f"sudo boxmunge-server identity restore {name} --pre-upgrade")
     elif state != "ready":
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   f"run sudo boxmunge-server identity restore {name} --pre-upgrade"
@@ -108,6 +114,8 @@ def _warning(name: str, w: dict, found: _Findings) -> None:
     elif code == "brand_asset_missing":
         found.add("warn", f"Realm {name}'s sign-in pages are missing a brand image ({w['message']})",
                   f"redeploy a project in realm {name} that declares the brand")
+    elif code == "migration_failed":
+        return   # reported with the realm's state in _realm_problems
     elif code == "intent_open":
         return   # a deploy resumes it; boxmunge's own intent age is judged in _members
     elif code not in _FROM_SIGNER:

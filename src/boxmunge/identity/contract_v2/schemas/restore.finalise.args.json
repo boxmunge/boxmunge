@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v2/restore.finalise.args.json",
+  "title": "restore.finalise args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+    },
+    "expected_journal_head": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+        },
+        "hash": {
+          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+        }
+      },
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "additionalProperties": false,
+      "description": "Optional. The (last_seq, last_hash) from the latest journal.export of this realm. When given, the local journal must contain exactly that entry at that seq, otherwise `conflict`."
+    },
+    "accept_journal_gap": {
+      "type": "boolean",
+      "description": "Optional (default false). Without it, finalise is refused with `conflict` for: a missing journal; a snapshot with no attested journal head, or one without a matching `snapshot.taken` entry (a raw copy, not an export.snapshot); a journal that doesn't contain the attested head's line with that hash; or an attested head that lies in a superseded file. Each of these is a gap. Set only after explicit operator confirmation."
+    },
+    "replay_until_seq": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional (default null, meaning no cut). For incident recovery after a suspected compromise of `front`, used with a snapshot from before the incident. Entries after this `seq` are still replayed, except entries whose origin is `front` and which grant access: `user.created`, `user.enabled`, `credential.added`, `role.assigned` and `realm_admin.granted`; those are recorded as rejected. Everything `admin` wrote, and every reduction of access, is always replayed. Minimum 1 because a cut at 0 would mean before the realm existed."
+    }
+  },
+  "required": [
+    "realm"
+  ],
+  "additionalProperties": false,
+  "description": "Valid only when the realm's state is `awaiting_finalise`; `conflict` on a ready realm, `realm_not_ready` on store_too_new / store_not_migrated / journal_too_new."
+}
