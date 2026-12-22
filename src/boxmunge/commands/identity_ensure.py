@@ -303,8 +303,9 @@ def main(argv: list[str] | None = None, *, paths=None, idp_factory=None, ask=_as
             raise HelperError(EXIT_REFUSED, "The identity helper must run as root.",
                               f"Run it through sudo: sudo boxmunge-identity {req.verb} ...")
         if req.verb in OWNER_VERBS and os.environ.get("SUDO_USER") == DEPLOY_USER:
+            shown = "brand clear" if req.verb == "brand-clear" else req.verb
             what = f"sudo {(paths or BoxPaths()).bin / 'boxmunge-identity'} probe" if req.verb == PROBE_VERB \
-                else f"sudo boxmunge-server identity {req.verb} {req.realm}"
+                else f"sudo boxmunge-server identity {shown} {req.realm}"
             raise HelperError(EXIT_USAGE, f"{req.verb} is the owner's step and can't be run by the deploy user.",
                               f"As the supervisor: {what}")
         return run(paths or BoxPaths(), req, idp_factory=idp_factory, ask=ask)
