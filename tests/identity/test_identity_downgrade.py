@@ -120,3 +120,17 @@ def test_the_deploy_path_and_the_downgrade_share_one_reading() -> None:
     from boxmunge.identity import uses
     assert identity_client.uses_identity is uses.uses_identity
     assert identity_deploy.gated_routes is uses.gated_routes
+
+
+def test_ungated_acceptance_names_the_projects(tmp_path: Path) -> None:
+    from boxmunge.identity.downgrade import ungated_acceptance
+    paths = _box(tmp_path, a=IDENTITY, b=PLAIN)
+    assert ungated_acceptance(paths, "0.13.3") == ["a"]
+
+
+def test_ungated_acceptance_refuses_without_identity_or_above_the_floor(tmp_path: Path) -> None:
+    from boxmunge.identity.downgrade import ungated_acceptance
+    with pytest.raises(ValueError, match="no project on this box uses identity"):
+        ungated_acceptance(_box(tmp_path, plain=PLAIN), "0.13.3")
+    with pytest.raises(ValueError, match="nothing to accept"):
+        ungated_acceptance(_box(tmp_path / "x", shop=IDENTITY), "0.13.4")

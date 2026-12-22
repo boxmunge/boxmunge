@@ -17,7 +17,10 @@
 #   _check-run <version> <installed>  check's part under upgrade.lock (check runs it)
 #   _detached <verb> [<args>]  auto, target and repair-deps themselves, run apart
 #                              from the caller's terminal (detach_from_caller)
-#   force-target <version>     operator only: ignore the blocklist and downgrade floor
+#   force-target <version> [--accept-ungated-identity-routes]
+#                              operator only: ignore the blocklist and downgrade floor;
+#                              the flag accepts publishing gated routes on a downgrade
+#                              below 0.13.4
 #   run <version> <url> <class>    auto-update timer: upgrade to a discovered
 #                              version of release class <class> (the bundle URL
 #                              is always derived from <version>)
@@ -49,6 +52,7 @@ export LC_ALL=C
 # top of the caller's umask, systemd defaults to 022). Set, so a stricter or
 # looser caller umask cannot change them; platform-files health checks them.
 umask 022
+ACCEPT_UNGATED_IDENTITY=  # only force-target's flag sets it, never the caller's environment
 
 # Root starts in the caller's directory (sudo keeps it), which deploy may
 # control, and `python3 -c` / `python3 -` put the working directory first on
@@ -196,6 +200,7 @@ upgrade_to() {
         userns_guard_target "$version"
         plugins_guard_target "$version"
         source_plugins_guard_target "$version"
+        identity_guard_target "$version"
     fi
     cmd_install_sudoers
     seed_slot_docs "$ACTIVE_SLOT"
@@ -485,6 +490,11 @@ print("\x1f".join(words), message or "(no message given)", sep="\n")')" \
 # target <version> [--accept-no-offsite-backup]: validate before detaching.
 # deploy may sudo target, but the acknowledgement flag is supervisor-only.
 check_target_args() {
+    local arg
+    for arg in "$@"; do
+        [[ "$arg" != --accept-ungated-identity-routes ]] \
+            || die "--accept-ungated-identity-routes works only with force-target, run by the supervisor."
+    done
     [[ $# -eq 1 || ( $# -eq 2 && "$2" == --accept-no-offsite-backup ) ]] \
         || die "Usage: boxmunge-upgrade target <version> [--accept-no-offsite-backup]"
     require_release "$1" "requested version"
@@ -498,7 +508,13 @@ cmd_target() {
 }
 
 cmd_force_target() {
-    [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade force-target <version>"
+    local usage="Usage: boxmunge-upgrade force-target <version> [--accept-ungated-identity-routes]"
+    [[ $# -eq 1 || ( $# -eq 2 && "$2" == --accept-ungated-identity-routes ) ]] || die "$usage"
+    if [[ $# -eq 2 ]]; then
+        [[ "$(id -u)" -eq 0 && "${SUDO_USER:-}" != deploy ]] \
+            || die "--accept-ungated-identity-routes is for the root supervisor only; deploy cannot accept publishing gated routes."
+        ACCEPT_UNGATED_IDENTITY=1
+    fi
     require_release "$1" "requested version"
     load_active_slot
     acquire_lock
