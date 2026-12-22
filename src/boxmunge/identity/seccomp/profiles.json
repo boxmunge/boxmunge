@@ -1,0 +1,8 @@
+{
+  "commit": "e80f84b1113d609f095a9fc64de4449886dbcd21",
+  "profiles": {
+    "signer": "signer.json",
+    "admin": "admin.json",
+    "front": "front.json"
+  }
+}

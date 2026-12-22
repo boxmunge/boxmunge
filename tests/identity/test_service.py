@@ -17,6 +17,7 @@ from boxmunge.commands import identity_ensure as helper
 from boxmunge.health_checks.hardening import IDENTITY_TIMERS
 from boxmunge.identity import host_paths, realms, service
 from boxmunge.identity.image_check import Verified
+from boxmunge.identity.seccomp import security_opts
 from tests.identity.conftest import REAL_START_SERVICE, REAL_STOP_SERVICE
 from tests.identity.test_reconcile import Box, manifest
 
@@ -109,7 +110,7 @@ def test_compose_runs_three_roles_from_one_digest_with_the_contract_limits(paths
         s = services[role]
         assert (s["user"], s["mem_limit"], s["pids_limit"], s["container_name"]) == (user, mem, pids, name)
         assert s["read_only"] is True and s["cap_drop"] == ["ALL"] and "cap_add" not in s
-        assert s["security_opt"] == ["no-new-privileges:true"] and "tmpfs" not in s
+        assert s["security_opt"] == security_opts()[role] and "tmpfs" not in s
         assert s["command"] == [role] and s["healthcheck"]["test"] == ["CMD", "/niobiumm", "healthcheck", role]
     assert services["signer"]["group_add"] == ["64100"]
     assert services["signer"]["network_mode"] == services["admin"]["network_mode"] == "none"

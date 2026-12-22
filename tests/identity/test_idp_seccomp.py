@@ -5,12 +5,15 @@ vendored set is used on amd64, refused loudly when incomplete or of another
 commit, and not used on other architectures (measured on amd64 only)."""
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 
 import pytest
 import yaml
 
 from boxmunge.identity import seccomp, service
+from boxmunge.identity.image_pin import load_source
 from boxmunge.identity.seccomp import NO_NEW_PRIVILEGES, ROLES, SeccompError, security_opts
 
 COMMIT = "d974010" + "0" * 33
@@ -30,16 +33,26 @@ def _opts(directory, machine="x86_64"):
     return security_opts(directory=directory, machine=machine, source_commit=lambda: COMMIT)
 
 
-def test_this_release_vendors_no_profiles_yet_so_every_role_runs_dockers_default():
-    assert not (seccomp.DIRECTORY / seccomp.MANIFEST).exists()
-    assert security_opts(machine="x86_64") == {r: [NO_NEW_PRIVILEGES] for r in ROLES}
+# deploy/seccomp/<role>.json at the niobiumm commit image_source.json pins.
+VENDORED_SHA256 = {
+    "signer": "1d3f71c85293e46ea588dae06a46342d511a7505648d14bf64cf63364807dfd5",
+    "admin": "a40ff3f98e007da73bf9c4385c763225e21cf8f3ca70deae60b4ffa520ec58de",
+    "front": "d70150666ca2af73c7a872bea89ce76c0ed1b5f9961c4e5daaed9019601c7c89",
+}
 
 
-def test_vendored_profiles_must_be_of_the_commit_this_release_builds():
-    manifest = seccomp.DIRECTORY / seccomp.MANIFEST
-    if manifest.exists():
-        from boxmunge.identity.image_pin import load_source
-        assert json.loads(manifest.read_text())["commit"] == load_source().commit
+def test_the_vendored_profiles_are_of_the_commit_this_release_builds():
+    manifest = json.loads((seccomp.DIRECTORY / seccomp.MANIFEST).read_text())
+    assert manifest["commit"] == load_source().commit
+
+
+def test_the_vendored_profiles_are_niobiumms_files_unchanged_and_used_on_amd64():
+    opts = security_opts(machine="x86_64", source_commit=lambda: load_source().commit)
+    for role in ROLES:
+        path = Path(opts[role][1].removeprefix("seccomp="))
+        assert path.parent == seccomp.DIRECTORY
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == VENDORED_SHA256[role]
+        assert json.loads(path.read_text())["defaultAction"] == "SCMP_ACT_ERRNO"
 
 
 @pytest.mark.parametrize("machine", ["x86_64", "amd64"])
