@@ -129,6 +129,18 @@ def alert_pending(paths: BoxPaths) -> bool:
         raise BreakerError(f"cannot read {path}: {e}") from e
 
 
+def forget_held(paths: BoxPaths, names) -> list[str]:
+    """Drop the held entries of ``names`` (they are no longer quarantine
+    candidates); return the ones dropped, sorted. Keeps alert_pending."""
+    held = read_held(paths)
+    dropped = sorted(set(held) & set(names))
+    if dropped:
+        pending = alert_pending(paths)
+        rest = {p: c for p, c in held.items() if p not in dropped}
+        write_held(paths, rest, alert_pending=pending and bool(rest))
+    return dropped
+
+
 def write_held(
     paths: BoxPaths, held: Mapping[str, frozenset[str]], *, alert_pending: bool = False,
 ) -> None:

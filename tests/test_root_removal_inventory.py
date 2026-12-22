@@ -82,7 +82,9 @@ _SOCKET = ("the private 0700 directory and the socket the server stages in its r
 _ROOT_CONF = ("a file in a directory only root writes (caddy/ is root:deploy 0750, "
               "/etc/crowdsec is root's): no link on the way")
 
+_THEME_STDIN = ("runs only as deploy (root refuses ui theme install -): it unpacks stdin into a private mkdtemp directory of its own and renames and removes only inside it")
 ALLOWED: dict[str, tuple[int, str]] = {
+    "aide_rebaseline.py:rebaseline": (2, "AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package); paths come from root's aide.conf"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
     "manual_update.py:record_manual": (1, _DIRECT_CHILD),
@@ -100,10 +102,13 @@ ALLOWED: dict[str, tuple[int, str]] = {
                                                "with mkdtemp"),
     "api/server.py:UnixHTTPServer.server_bind": (2, _SOCKET),
     "api/server.py:prepare_socket_path": (1, _SOCKET),
+    "ui_theme_deploy.py:stdin_package": (2, _THEME_STDIN),
 }
 
 _MANIFEST_CHECK = ("the author-run manifest checker (python -m boxmunge.plugin_manifest PATH / admin_manifest PATH) opens read-only the one file its caller names on the command line, on the caller's own machine; it writes nothing and never runs from a root service on a deploy-writable path")
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
+    "aide_rebaseline.py:rebaseline": (2, "AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package); paths come from root's aide.conf"),
+    "ui_theme_deploy.py:stdin_package": (2, _THEME_STDIN),
     "plugin_source.py:_staging": (1, "mkdtemp makes an unpredictable root-owned 0700 parent in "
         "/var/tmp (root-owned sticky directory); mode becomes 0711, still without deploy write "
         "access, and deploy cannot replace that parent. Only its "
@@ -123,6 +128,10 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),
     "cdn_trust.py:write_in_place": (1, _ROOT_CONF),
+    "alert_channels/status.py:record": (1, "state/.mkdir(exist_ok=True): state/ sits in "
+        "/opt/boxmunge, which only root writes, so deploy cannot plant a link at that name; "
+        "on a box it already exists and nothing is made (bare test roots only). The record "
+        "itself is written by atomic_write_bytes, which refuses a linked directory"),
     "ui_sites.py:_ensure_import": (1, _ROOT_CONF),  # the Caddyfile, in place
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),

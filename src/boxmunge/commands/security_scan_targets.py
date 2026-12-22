@@ -85,9 +85,9 @@ def parse_scan_targets(
     """
     from boxmunge.commands.argv import parse_args, require_project_name
     parsed = parse_args("security", args, max_positional=1)
-    from boxmunge.commands.security_scan_inputs import source_plugins, ProjectScanError
+    from boxmunge.commands.security_scan_inputs import scanned_plugins, ProjectScanError
     try:
-        plugins = source_plugins(paths)
+        plugins = scanned_plugins(paths)
     except ProjectScanError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

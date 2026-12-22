@@ -330,10 +330,18 @@ source "${SCRIPT_DIR}/bootstrap/release-venv.sh"
 # with a line in the operational log (boxmunge.root_lock_heal).
 LOCK_VENV="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")"
 "${LOCK_VENV}/bin/python" -P -m boxmunge.root_lock_heal "${BOXMUNGE_ROOT}"
+CADDY_PREVIOUS="${BOXMUNGE_ROOT}/caddy/compose.yml.previous"
 CADDY_UP="docker compose -f ${BOXMUNGE_ROOT}/caddy/compose.yml -f ${BOXMUNGE_ROOT}/caddy/compose.override.yml up -d"
 refresh_caddy() {
     local venv
     [[ -f "${SCRIPT_DIR}/caddy/compose.yml" ]] || return 0
+    # Noted by ensure_caddy_edge: Caddy keeps running as it is.
+    [[ "${CADDY_UDP_BUSY:-0}" -eq 0 ]] || return 0
+    # The definition Caddy runs now, put back if the new one does not start.
+    rm -f "${CADDY_PREVIOUS}"
+    if [[ -f "${BOXMUNGE_ROOT}/caddy/compose.yml" ]]; then
+        cp -p "${BOXMUNGE_ROOT}/caddy/compose.yml" "${CADDY_PREVIOUS}"
+    fi
     cp "${SCRIPT_DIR}/caddy/compose.yml" "${BOXMUNGE_ROOT}/caddy/compose.yml"
     chown root:deploy "${BOXMUNGE_ROOT}/caddy/compose.yml"
     chmod 640 "${BOXMUNGE_ROOT}/caddy/compose.yml"
@@ -342,18 +350,42 @@ refresh_caddy() {
         echo "ERROR: Caddy was not seeded; it keeps running its current image (see above)" >&2
         exit 1
     fi
+    # The bundle's compose.yml knows none of the UI's ingress networks: put
+    # them back, or the recreated Caddy cannot reach the gate and the
+    # dashboard answers 502. Even with no Caddy running yet, the file is right.
+    if ! "${venv}/bin/boxmunge-server" _caddy-ingress-restore; then
+        if [[ -f "${CADDY_PREVIOUS}" ]]; then
+            cp -p "${CADDY_PREVIOUS}" "${BOXMUNGE_ROOT}/caddy/compose.yml"
+            note_incomplete "Caddy was not recreated: the dashboard's networks could not be put back in" \
+                "caddy/compose.yml (see the ERROR above), so the previous definition is kept." \
+                "Fix the cause and run install.sh again"
+        else
+            note_incomplete "Caddy was not recreated: the dashboard's networks could not be put back in" \
+                "caddy/compose.yml (see the ERROR above), which now holds the release's own" \
+                "definition (no previous one existed to keep). Fix the cause and run install.sh again"
+        fi
+        return 0
+    fi
     docker inspect boxmunge-caddy >/dev/null 2>&1 || return 0
     # A recreate loads every site file: not while one names a host the
     # platform reserves (boxmunge caddy_site_guard).
     if ! "${venv}/bin/boxmunge-server" _caddy-sites-check; then
         note_incomplete "Caddy was not recreated from the new caddy/compose.yml: a site file names" \
-            "a reserved host (see the ERROR above). Remove it, then: sudo ${CADDY_UP}"
+            "a reserved host (see the ERROR above). Remove it, then run install.sh again"
         return 0
     fi
     ${CADDY_UP} && return 0
+    # A recreate that failed may have removed the old container already:
+    # start Caddy again on the definition it ran before.
+    if [[ -f "${CADDY_PREVIOUS}" ]] && cp -p "${CADDY_PREVIOUS}" "${BOXMUNGE_ROOT}/caddy/compose.yml" \
+        && ${CADDY_UP}; then
+        note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); it" \
+            "runs its previous definition again (put back from ${CADDY_PREVIOUS})." \
+            "Fix the cause and run install.sh again"
+        return 0
+    fi
     note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); the" \
-        "previous container, if any, keeps running. Start it as supervisor once the cause is" \
-        "fixed: sudo ${CADDY_UP}"
+        "previous container, if any, keeps running. Fix the cause and run install.sh again"
 }
 
 # Grandfather (supply_chain.grandfather): each running registry service's digest
@@ -384,6 +416,26 @@ grandfather_digests() {
                "To record them now, once the cause is fixed: sudo ${GRANDFATHER}" ;;
     esac
 }
+# Caddy's own network (bootstrap/caddy-edge.sh), which the new caddy/compose.yml
+# joins: before refresh_caddy recreates Caddy on it. If it cannot be made, the
+# recreate below fails and refresh_caddy puts the previous compose.yml back.
+# Exit 3: another service holds UDP 443, so the recreate would fail: Caddy is
+# left running on its current definition (CADDY_UDP_BUSY, refresh_caddy).
+CADDY_UDP_BUSY=0
+ensure_caddy_edge() {
+    local rc=0
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-edge.sh" || rc=$?
+    case "${rc}" in
+        0) ;;
+        3) CADDY_UDP_BUSY=1
+           note_incomplete "Caddy was not moved to its new definition: another service holds" \
+               "UDP port 443 (see the ERROR above). Move it, or set 'http3: {enabled: false}'" \
+               "in boxmunge.yml, then run install.sh again" ;;
+        *) note_incomplete "Caddy's edge network or its HTTP/3 firewall rule was not set up (see the" \
+               "ERROR above); fix the cause and run install.sh again" ;;
+    esac
+}
+ensure_caddy_edge
 grandfather_digests
 refresh_caddy
 
@@ -459,6 +511,16 @@ apply_caddy_metrics
 # jail on the systemd journal. Each exits non-zero unless it is in effect.
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/swap.sh" \
     || note_incomplete "the host has no swap (see above); fix the cause and run install.sh again"
+bash "${SCRIPT_DIR}/bootstrap/thp.sh" \
+    || note_incomplete "transparent huge pages were not set to madvise (see above)"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/journald-caps.sh" \
+    || note_incomplete "journald's size caps were not applied (see above)"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" \
+    BOXMUNGE_SERVER="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" \
+    bash "${SCRIPT_DIR}/bootstrap/aide-dropin.sh" \
+    || note_incomplete "boxmunge's AIDE rules were not written, or their database rebuild did not start (see above)"
+bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh" \
+    || note_incomplete "the AIDE daily check's priority drop-in was not applied (see above)"
 bash "${SCRIPT_DIR}/bootstrap/fail2ban.sh" \
     || note_incomplete "fail2ban's sshd jail is not running (see above); fix the cause and run" \
         "install.sh again"
@@ -475,8 +537,8 @@ apply_crowdsec_policy() {
         && "${venv}/bin/boxmunge-server" _crowdsec-apply || rc=$?
     if [[ "${rc}" != 0 ]]; then
         note_incomplete "the crowdsec block of boxmunge.yml and the 401/403 tuning were not" \
-            "applied (see above and follow the advice given there; if CrowdSec failed to reload, run:" \
-            "sudo systemctl restart crowdsec, and see journalctl -u crowdsec)"
+            "applied (see above and follow the advice given there; a CrowdSec that failed to reload needs" \
+            "root to restart it, and journalctl -u crowdsec says why)"
     fi
 }
 # Last, the firewall bouncer: registered and pulling, then its bans dropped on input and forward.
@@ -493,6 +555,8 @@ if command -v cscli >/dev/null 2>&1; then
         note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \
             "nobody (see above); fix the cause and run install.sh again"
     fi
+    bash "${SCRIPT_DIR}/bootstrap/crowdsec-trim.sh" \
+        || note_incomplete "CrowdSec's unused apache2 and nginx rules were not removed (see above)"
     if bash "${SCRIPT_DIR}/bootstrap/crowdsec-bouncer.sh"; then
         bash "${SCRIPT_DIR}/bootstrap/crowdsec-firewall.sh" \
             || note_incomplete "CrowdSec's bans are not dropped on both the input and forward" \
@@ -555,6 +619,8 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/app-keys.sh" \
     || note_incomplete "the app key helper is not ready (see above); admin deploys fail until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/ui-enable.sh" \
     || note_incomplete "the ui enable helper is not ready (see above); deploy's ui enable fails until install.sh runs again"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/docker-patch.sh" \
+    || note_incomplete "the Docker patch helper is not ready (see above); deploy's docker-patch --now fails until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/build-worker-user.sh" \
     || note_incomplete "the build workers' account is not ready (see above); project builds fail until install.sh runs again"
 
@@ -666,7 +732,11 @@ fail_if_incomplete() {
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/installer-fingerprint.sh" forget
     echo "  Install not marked complete: the next upgrade will run install.sh again" \
          "to retry the steps listed above"
-    [[ "${FROM_UPGRADE_SHIM}" -eq 0 ]] || return 0
+    if [[ "${FROM_UPGRADE_SHIM}" -eq 1 ]]; then
+        # The shim reads this to end its run saying what is incomplete.
+        [[ -z "${BOXMUNGE_INCOMPLETE_FILE:-}" ]] || printf '%s' "${INCOMPLETE}" > "${BOXMUNGE_INCOMPLETE_FILE}"
+        return 0
+    fi
     echo "" >&2
     echo "ERROR: boxmunge is installed, but these steps did not complete (see the WARNINGs above):" >&2
     printf '%s' "${INCOMPLETE}" >&2

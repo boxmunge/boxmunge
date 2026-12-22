@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 BM.register({name:"stat",optionsSchema:{type:"object",properties:{show:{type:"string"},format:{enum:["number","bytes","duration","percent","time","text"]}},additionalProperties:false},sources:["box","app"],render(body,data,panel,ctx){
-  let value=data;if(panel.show)for(const key of panel.show.split("."))value=value?.[key];
+  let value=BM.select(data,panel.show);
   if(value!==null&&typeof value==="object"){
     body.append(ctx.node("p",BM.panelStrings.statField,"bm-small bm-stat__message"));return;
   }

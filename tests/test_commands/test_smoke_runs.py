@@ -112,7 +112,7 @@ def _tick(box: BoxPaths, docker: Docker) -> tuple[int, MagicMock, MagicMock]:
     down, push = MagicMock(), MagicMock(return_value=True)
     with patch.object(service_exec, "run_bounded", docker), \
          patch("boxmunge.commands.health_state.compose_down", down), \
-         patch("boxmunge.notify.send_notification", push):
+         patch("boxmunge.alert_channels.pushover.send_notification", push):
         return run_check_all(box, read_only=False), down, push
 
 

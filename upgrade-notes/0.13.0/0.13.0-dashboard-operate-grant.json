@@ -4,8 +4,8 @@
   "when": "after",
   "kind": "fact",
   "title": "Check the dashboard's retained operate grant",
-  "change": "Earlier release candidates installed the dashboard with operate on a project named shop; if you did not choose that, run sudo boxmunge-server plugin grants dashboard naming every project you do want to keep operate on with --operate PROJECTS and --observe all (for example, --operate blog --observe all), or run sudo boxmunge-server plugin grants dashboard --observe all alone if you want none. PROJECTS is a comma-separated list. The command replaces the whole grant. A project created later with a retained name would also get operate. Starter updates through ui enable never change the grant.",
-  "verify": "Run sudo boxmunge-server plugin list --json and check that dashboard has all: observe and named operate entries only for the projects you chose to keep, or no named operate entries if you wanted none.",
+  "change": "Earlier release candidates installed the dashboard with operate on a project named shop; if you did not choose that, take it back. List the dashboard's access with plugin access show dashboard (deploy shell), then for each project it may operate that you did not choose, run sudo boxmunge-server plugin access remove dashboard --project PROJECT. If the dashboard has no \"*\" entry, this also ends its view of that project; ui enable AUTH_HOST --all-projects (deploy shell) gives it view of every project. A project created later with a retained name would also get operate. Starter updates through ui enable never change its access. (The plugin grants command these steps used before was removed.)",
+  "verify": "Run plugin access show dashboard from the deploy shell and check that it has operate only on the projects you chose, or on none.",
   "files": [],
   "superseded_by": null,
   "refs": ["#486"]

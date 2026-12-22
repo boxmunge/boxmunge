@@ -44,6 +44,16 @@ def repair_deps_command(paths: BoxPaths) -> list[str]:
     return ["sudo", "-n", str(paths.bin / "boxmunge-upgrade"), "repair-deps"]
 
 
+def clear_blocklist_command(paths: BoxPaths, version: str) -> list[str]:
+    """argv for `upgrade --clear-blocklist <version>`: the shim forgets that
+    an upgrade to `version` failed, so a retry is allowed. It verifies nothing
+    new: the retry is still signature-checked, probed and rolled back. A
+    version that is not a release name is refused here first, ReleaseVersionError,
+    before sudo."""
+    parse_release(version)
+    return ["sudo", "-n", str(paths.bin / "boxmunge-upgrade"), "clear-blocklist", version]
+
+
 def check_command(paths: BoxPaths, version: str) -> list[str]:
     """argv for `upgrade-check`: the shim runs release `version`'s own
     readiness check against this box and prints one JSON verdict."""

@@ -19,7 +19,7 @@ Include:
 - **Acknowledgement** within 72 hours
 - **Assessment and fix timeline** communicated within 1 week
 - **Security releases** tagged with `[security]` and auto-applied to deployed instances within 12 hours via `boxmunge auto-update`
-- **Break-fix releases** (critical non-security fixes) tagged with `[breakfix]` and auto-applied the same way, unless an operator has set `auto_update.breakfix: false`. A fix for a vulnerability always ships as a security release, never as a break-fix, so it reaches every box
+- **Non-breaking releases** (features or fixes that need nothing from the operator) tagged with `[breakfix]` and auto-applied the same way, unless an operator has set `auto_update.breakfix: false`. A fix for a vulnerability always ships as a security release, never as a non-breaking one, so it reaches every box
 - **Automatic updates cross minor versions, but never a breaking release.** A box on 0.10.x is automatically moved to a 0.11.x security release, as long as no release between them is marked breaking (one that changes operator workflows or could make an existing project, manifest, compose file, command line or upload method fail). Breaking releases bump the minor version and are tagged `[breaking]`. Automatic updates never cross a major version
 
 ## Scope
@@ -47,7 +47,7 @@ attack surface are offered as explicit opt-in choices or plugins instead. See th
 
 Only the latest release is supported with security fixes. We don't backport to older versions — upgrade to get the fix.
 
-When a breaking release stands between a box and a security or break-fix release, auto-update
+When a breaking release stands between a box and a security or non-breaking release, auto-update
 cannot install the fix, because doing so could break the box's projects. The box does not stay
 behind silently: it sends its operator a priority alert naming the release it cannot install and
 the breaking release in the way, repeated daily while it stays blocked, and `boxmunge health`

@@ -53,6 +53,15 @@ def test_remove_reports_whether_a_registered_volume_was_purged(paths, monkeypatc
         assert "was purged" not in output
 
 
+def test_remove_accepts_yes_like_install(paths, monkeypatch, capsys):
+    monkeypatch.setattr(plugin_cmd, "os", SimpleNamespace(**{**vars(plugin_cmd.os), "geteuid": lambda: 0}))
+    monkeypatch.setattr(plugin_cmd, "root_lock", lambda *a: nullcontext())
+    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
+    monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a: SimpleNamespace(remove=lambda name, **kw: False))
+    plugin_cmd.run(["remove", "dashboard", "--yes"], paths)
+    assert "Plugin removed." in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("has_volume,purge,expected", [(False, False, False), (False, True, False),
                                                         (True, False, False), (True, True, True)])
 def test_remove_returns_registered_data_purge_result(manager, has_volume, purge, expected):

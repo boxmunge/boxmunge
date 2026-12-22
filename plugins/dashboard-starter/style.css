@@ -116,6 +116,16 @@ body.bm::after{content:"";position:absolute;inset:0;z-index:40;pointer-events:no
 .bm-spark{width:132px;height:44px;flex:none;color:var(--bm-series-1);overflow:visible}
 .bm-spark .line{fill:none;stroke:currentColor;stroke-width:1.75;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
 .bm-spark .area{fill:currentColor;opacity:.13}
+/* donut panel (panels/donut.js): a ring and its legend; static, so a status screen repaints it once per poll */
+.bm-donut{display:flex;flex-wrap:wrap;align-items:center;gap:var(--bm-s3) var(--bm-s4);min-width:0}
+.bm-donut__ring{width:clamp(96px,40%,160px);aspect-ratio:1;flex:none}
+.bm-donut__track,.bm-donut__arc{fill:none;stroke-width:14}
+.bm-donut__track{stroke:var(--bm-surface-border)}
+.bm-donut__legend{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--bm-s1);flex:1;min-width:10rem}
+.bm-donut__row{display:flex;align-items:center;gap:var(--bm-s2);min-width:0;font-size:var(--bm-size-2)}
+.bm-donut__swatch{width:.75em;height:.75em;border-radius:2px;flex:none}
+.bm-donut__name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bm-donut__value{color:var(--bm-text-2);white-space:nowrap}
 .bm-spark-dot{position:absolute;width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor;transform:translate(-50%,-50%)}
 .bm-sparkwrap{position:relative;color:var(--bm-series-1)}
 

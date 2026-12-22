@@ -40,8 +40,7 @@
     body.append(ctx.protectedText("p", line, available.length ? "bm-small" : "bm-reason"));
   }
   BM.register({name: "table", optionsSchema: {type: "object", properties: {show: {type: "string"}}, additionalProperties: false}, sources: ["box", "app"], render(body, data, panel, ctx) {
-    let value = data;
-    if (panel.show) for (const key of panel.show.split(".")) value = value?.[key];
+    const value = BM.select(data, panel.show);
     const source = panel.source?.box;
     if (source === "project.get" && !panel.show) { project(body, data, ctx); return; }
     if (source === "security.project") security(body, data, ctx);

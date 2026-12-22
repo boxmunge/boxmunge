@@ -29,6 +29,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     for (const element of grid.children) { element.querySelector(".bm-editor-reasons")?.remove(); element.querySelector(".bm-editor-position")?.remove(); element.removeAttribute("aria-invalid"); }
   }
   const dirty = () => !!draft && JSON.stringify(draft) !== baseline;
+  const resetLabel = () => record?.status === "local-only" ? S.delete : S.revert;
   function sync() {
     host.dataset.editing = String(editing); grid.dataset.editing = String(editing);
     container.classList.toggle("bm-editing", editing);
@@ -42,7 +43,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     }
     buttons.edit.setAttribute("aria-pressed", String(editing)); buttons.edit.disabled = narrow || busy || !draft;
     buttons.save.disabled = busy || narrow || !dirty(); buttons.revert.disabled = busy || !record || !(record.override || ["override", "local-only"].includes(record.status) || dirty());
-    buttons.revert.textContent = record?.status === "local-only" ? S.delete : S.revert;
+    buttons.revert.textContent = resetLabel();
     buttons.duplicate.disabled = busy || !record || !draft || dirty(); buttons.duplicate.title = dirty() ? S.saveFirst : ""; buttons.download.disabled = !record || record.revision === null;
     widthLabel.hidden = true; widthLabel.textContent = paused ? dirty() ? S.editingOff : S.paused : S.narrow;
     tray.hidden = !editing; hint.hidden = trayTitle.hidden = !editing; drawer.hidden = !editing || !drawer.childNodes.length;
@@ -105,14 +106,15 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
   function buildTray() { tray.replaceChildren(); for (const type of BM.types.values()) button(tray, S.typeNames[type.name] || type.name, () => openForm(type), "bm-tray__item"); }
   buttons.save = button(bar, S.save, save);
   buttons.download = button(bar, S.download, () => download(false));
-  buttons.revert = button(bar, S.revert, () => {
+  buttons.revert = button(bar, S.revert, async () => {
     if (busy || !record || buttons.revert.disabled) return;
-    const local = record.status === "local-only";
+    const local = record.status === "local-only", screens = context().screensOn ? await context().screensOn(record.id) : 0;
+    const warning = screens ? local ? S.deleteScreens(screens) : S.onScreens(screens) : "";
     ask(local ? S.deleteNamed(record.document?.title || record.id) : S.revertNamed(record.document?.title || record.id), local ? S.delete : S.revert, async () => {
       if (!local && !record.override && record.status !== "override") { reset(); stop(); announce(S.reverted); return; }
       try { await request("DELETE", "", {base_revision: revision}); reset(); stop(); await reload(record.id); announce(local ? S.deleted : S.reverted); }
       catch (error) { handleError(error); }
-    }, local ? S.deleteBody : S.revertBody);
+    }, [local ? S.deleteBody : S.resetBody, warning].filter(Boolean).join(" "));
   });
   buttons.duplicate = button(bar, S.duplicate, () => {
     if (busy || !record || !draft || dirty()) return;
@@ -274,7 +276,7 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
         control.disabled = true; control.inert = true; control.dataset.action = ""; control.setAttribute("aria-disabled", "true");
       }
       if (spec.type === "action") element.querySelector(".bm-panel__body").inert = true;
-      if (attached) { updateOverflow(element, body); focusRendered(element, spec); continue; }
+      if (attached) { updateOverflow(element, body); paintScreenNote(element, spec); focusRendered(element, spec); continue; }
       const controls = node("div", undefined, "bm-editor-panel-tools");
       if (BM.types.has(spec.type)) { const settings = button(controls, S.settings, () => openForm(BM.types.get(spec.type), spec)); settings.setAttribute("aria-label", `${S.settings}: ${spec.title}`); }
       else {
@@ -290,7 +292,8 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
         const index = draft.panels.findIndex(panel => panel.id === spec.id); draft.panels.splice(index, 1);
         focusPanel = draft.panels[Math.min(index, draft.panels.length - 1)]?.id; clearErrors(); announce(S.removed); redraw(); if (!focusPanel) buttons.edit.focus();
       })); remove.setAttribute("aria-label", `${S.remove}: ${spec.title}`);
-      element.append(controls);
+      controls.append(node("span", undefined, "bm-editor-screen bm-small"));
+      element.append(controls); paintScreenNote(element, spec);
       const overflow = node("p", S.continues, "bm-editor-overflow bm-small"); element.append(overflow);
       updateOverflow(element, body);
       if (selected === spec.id) element.dataset.selected = "";
@@ -298,6 +301,25 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     }
     if (grid.getAttribute("aria-busy") !== "true") { focused = null; focusPanel = null; }
     showReasons();
+  }
+  /** JSON with sorted keys: the box stores a saved panel in its own key order, which is not a change. */
+  function canonical(value) {
+    return JSON.stringify(value, (key, item) => item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
+  }
+  /** What a status screen does with this panel, from the box's own verdict on the saved view; an unsaved change has none yet. */
+  function screenNote(spec) {
+    const saved = record?.document?.panels?.find(panel => panel.id === spec.id), verdict = record?.screen?.[spec.id];
+    const same = saved && canonical({...saved, at: 0}) === canonical({...spec, at: 0});
+    if (!verdict || !same) return [S.screenUnchecked, "unchecked"];
+    if (!verdict.shown) return [S.screenHidden(verdict.reason), "hidden"];
+    return spec.type === "action" ? [S.screenLabel, "label"] : [S.screenShown, "shown"];
+  }
+  function paintScreenNote(element, spec) {
+    const note = element.querySelector(".bm-editor-screen"); if (!note) return;
+    const [text, state] = screenNote(spec);
+    if (note.textContent !== text) note.textContent = text;
+    note.dataset.screen = state;
   }
   function updateOverflow(element, body) {
     const hint = element.querySelector(".bm-editor-overflow");
@@ -323,6 +345,9 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     select, position, leave, rendered, refresh: redraw, save,
     // Customise mode's top bar drives these; the bar's own buttons stay for keyboard and tests.
     revert() { if (buttons.revert.disabled) return false; buttons.revert.click(); return true; },
+    get title() { return draft?.title ?? ""; }, get resetLabel() { return resetLabel(); },
+    /** Set the draft's title (a plain-text check throws); saved with the rest of the view. */
+    setTitle(value) { if (!draft) return; const next = BM.editorForm.title(value.trim()); if (next !== draft.title) { draft.title = next; clearErrors(); sync(); } },
     beforeRender() {
       const active = document.activeElement, panel = active?.closest?.("[data-panel-id]");
       if (!focusPanel) focused = panel && grid.contains(panel) ? {id: panel.dataset.panelId, element: active, kind: active.className === "bm-handle" || active.className === "bm-resize" ? active.className : null} : null;

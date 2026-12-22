@@ -143,6 +143,11 @@ class BoxPaths:
         # Root's record of firewall drop counters, root:root 0600, for the
         # API worker's shield (firewall_drops.record); deploy cannot read it.
         self.firewall_drops = self.state / "firewall-drops.json"
+        # Root's records for the API worker, root:root 0600 (root_records):
+        # what the firewall drops (firewall_drops.detail) and the scheduled
+        # jobs' states (scheduled_jobs.record).
+        self.firewall_detail = self.state / "firewall-detail.json"
+        self.scheduled_jobs = self.state / "scheduled-jobs.json"
         # The API worker's per-project CPU and traffic history, root:root
         # 0600 (host_metrics.usage_store).
         self.usage_history = self.state / "usage-history.json"
@@ -225,6 +230,10 @@ class BoxPaths:
         self.docker_patch_state = self.upgrade_root / "docker-patch.json"
         # Projects an upgrade apply could not regenerate (regen_pending).
         self.regen_pending = self.upgrade_root / "regen-pending.json"
+        # What the one-off AIDE rebaseline did (aide_rebaseline).
+        self.aide_rebaseline = self.upgrade_root / "aide-rebaseline.json"
+        # Written by the rebaseline when it ran to a verdict; aide-dropin.sh starts it until then.
+        self.aide_rules_written = self.upgrade_root / "aide-rules-written"
         # Snapshots an upgrade could not adopt yet, retried by root's check-all
         # (backup_adopt).
         self.adopt_pending = self.upgrade_root / "adopt-pending.json"
@@ -279,8 +288,10 @@ class BoxPaths:
         # one cooldown for the box, as the reload is box-wide (certs_retry).
         self.certs_retry_state = self.state / "certs-retry.json"
         self.certs_retry_lock = self.state / ".certs-retry.lock"
-        # When notify() last logged that Pushover is not configured.
+        # When notify() last logged that no alert channel is configured.
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
+        # Each alert channel's last attempt (alert_channels.status).
+        self.alert_channel_state = self.state / "alert-channels"
         # Supply chain (boxmunge.supply_chain): each target's ledger of
         # approved and seen digests, the operator's decisions, the locks
         # their writers hold, and the trust notices not yet sent.
@@ -291,7 +302,7 @@ class BoxPaths:
         """The flock every step of one job's publish, claim and finish holds."""
         from boxmunge.ulid import JOB_ID_PATTERN
         if not isinstance(job_id, str) or not re.fullmatch(JOB_ID_PATTERN, job_id):
-            raise ValueError("Job id must be a 26-character ULID.")
+            raise ValueError("Job ID must be a 26-character ULID.")
         return self.jobs_dir / f"{job_id}.lock"
 
     def container_update_target_state(self, name: str) -> Path:

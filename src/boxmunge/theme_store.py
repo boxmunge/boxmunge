@@ -144,7 +144,8 @@ def _sweep(parent):
 def install(paths, package):
     if os.geteuid() != OWNER:
         raise PermissionError(
-            "Theme installation needs sudo boxmunge-server ui theme install."
+            "Theme installation is root's: run ui theme install over SSH, which reaches it "
+            "through root's fixed helper."
         )
     metadata = dict(package.metadata)
     identity = metadata["id"]
@@ -269,7 +270,8 @@ def listing(paths):
 def remove(paths, identity, selection_locked):
     if os.geteuid() != OWNER:
         raise PermissionError(
-            "Theme removal needs sudo boxmunge-server ui theme remove."
+            "Theme removal is root's: run ui theme remove over SSH, which reaches it "
+            "through root's fixed helper."
         )
     if not valid_id(identity):
         raise ValueError("invalid custom theme id")

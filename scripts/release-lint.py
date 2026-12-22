@@ -16,8 +16,10 @@ Five subcommands, each exits 1 with an ERROR: line on any violation:
       for from pending-release.json at the repository root, which the
       version-check image never ships, and X.Y.Z must not be in releases.json
       yet: releases.json is what boxes are offered, so X.Y.Z enters it only
-      with the release (and a candidate of a shipped release is refused). A
-      breaking
+      with the release (and a candidate of a shipped release is refused). Its
+      class must be breakfix (non-breaking, to owners) or security: `feature`
+      is historical, refused for the release and for any releases.json entry
+      after FEATURE_RETIRED_AFTER. A breaking
       release must be X.Y.0: breaking changes bump the minor version. The
       upgrade notes must compile for it (as `upgrade-notes` below): every
       release's notes in upgrade-notes/ are valid, and X.Y.Z has its own
@@ -112,18 +114,31 @@ BREAKING_MARKER = "[breaking]"
 HELD_MARKER = "[held]"
 # Any marker as a box would read it (case-insensitively), in quoted text.
 _QUOTED_MARKER = re.compile(r"\[(security|breakfix|breaking|held)\]", re.IGNORECASE)
-_REACH = ("Boxes on {major}.x apply it automatically when no breaking release (this one "
-          "included) lies between their version and this one")
+_REACH = ("Boxes on {major}.x apply it automatically when no breaking release "
+          "lies between their version and this one")
+# Owners see three kinds of release: non-breaking, breaking and security. On
+# the wire (releases.json, GitHub markers, the shim's arguments) non-breaking
+# is class `breakfix`, and breaking is the `breaking` flag on a breakfix or
+# security release. Old boxes' shims refuse any other class name, so the wire
+# values never change. `feature` is historical only (FEATURE_RETIRED_AFTER).
 PREAMBLE = {
-    "security": "[security] Security release. " + _REACH + ".",
-    "breakfix": ("[breakfix] Break-fix release: an important fix that prevents issues; "
-                 "you shouldn't fall behind on it. " + _REACH
-                 + ", unless boxmunge.yml sets auto_update.breakfix: false."),
-    "feature": ("Feature release. Boxes do not apply it automatically; operators run "
-                "`upgrade` when ready."),
+    "security": "[security] Security release: it installs promptly. " + _REACH + ".",
+    "breakfix": ("[breakfix] Non-breaking release: it installs automatically, whether it "
+                 "adds features or fixes things, and you shouldn't fall behind on it. "
+                 + _REACH + ", unless boxmunge.yml sets auto_update.breakfix: false."),
 }
+# A breaking security release: the breaking preamble says what it needs.
+SECURITY_BREAKING_PREAMBLE = "[security] Security release."
+# 0.13.4 is the last release published as "feature" (before the classes change
+# landed); entries up to it are history, anything later is refused.
+FEATURE_RETIRED_AFTER = "0.13.4"
+FEATURE_REFUSED = (
+    "class \"feature\" is retired for new releases: a non-breaking release is "
+    "\"class\": \"breakfix\", \"breaking\": false on the wire (it installs automatically, "
+    "features included), and a breaking one is \"breakfix\" (or \"security\") with "
+    "\"breaking\": true")
 CANDIDATE_PREAMBLE = (
-    "Release candidate {version} for {final} (a {release_class} release). It is a GitHub "
+    "Release candidate {version} for {final} (a {owner_class} release). It is a GitHub "
     "pre-release, and never listed in releases.json: no box is offered it, by the "
     "version-check service or by the GitHub fallback, and auto-update never installs it. "
     "To try it, upgrade a test box deliberately: `upgrade --target {version}`. Boxes whose "
@@ -176,12 +191,31 @@ def pyproject_release(pyproject_path: Path) -> str:
         raise ReleaseLintError(f"pyproject.toml version: {e}") from None
 
 
+def owner_class(release_class: str, breaking: bool) -> str:
+    """The class owners are told: breaking, security or non-breaking."""
+    if breaking:
+        return "breaking"
+    return "security" if release_class == "security" else "non-breaking"
+
+
+def _refuse_feature(entry: dict, where: str) -> None:
+    if entry["class"] == "feature":
+        raise ReleaseLintError(f"{where}: {entry['version']}: {FEATURE_REFUSED}")
+
+
 def _load_releases(releases_path: Path) -> list[dict]:
+    """releases.json, validated; a `feature` entry is refused after the
+    retirement line, and kept (as history) up to it."""
     catalog = _catalog()
     try:
-        return catalog.load_releases(Path(releases_path))
+        releases = catalog.load_releases(Path(releases_path))
     except catalog.ReleaseCatalogError as e:
         raise ReleaseLintError(str(e)) from e
+    retired = release_version.parse(FEATURE_RETIRED_AFTER)[:3]
+    for entry in releases:
+        if release_version.parse(entry["version"])[:3] > retired:
+            _refuse_feature(entry, str(releases_path))
+    return releases
 
 
 def floor_values(floor_module: Path) -> tuple[str, str]:
@@ -219,6 +253,7 @@ def load_pending(pending_path: Path) -> dict | None:
     if entry["class"] not in _catalog().RELEASE_CLASSES or not isinstance(entry["breaking"], bool):
         raise ReleaseLintError(f"{where}: class one of {', '.join(_catalog().RELEASE_CLASSES)}, "
                                f"breaking true or false")
+    _refuse_feature(entry, str(path))
     return entry
 
 
@@ -235,7 +270,7 @@ def release_entry(version: str, releases_path: Path,
         if listed is None:
             raise ReleaseLintError(
                 f"{final} is not listed in {releases_path}; add it with its class "
-                f"(feature, breakfix or security) before tagging")
+                f"(breakfix for non-breaking, or security) and breaking flag before tagging")
         if pending is not None and pending["version"] == final:
             raise ReleaseLintError(
                 f"{pending_path} still names {final}: it ships now, so remove that file "
@@ -249,7 +284,7 @@ def release_entry(version: str, releases_path: Path,
     if pending is None or pending["version"] != final:
         raise ReleaseLintError(
             f"v{version} needs {pending_path} naming {final}: "
-            f'{{"version": "{final}", "class": "feature|breakfix|security", '
+            f'{{"version": "{final}", "class": "breakfix|security", '
             f'"breaking": true|false}}')
     return pending, [*releases, pending]
 
@@ -318,6 +353,7 @@ def plan_release(tag: str, releases_path: Path, pyproject_path: Path,
     candidate = release_version.is_candidate(version)
     entry, _releases = release_entry(version, releases_path, pending_path)
     cls, breaking = entry["class"], entry["breaking"]
+    _refuse_feature(entry, f"v{version}")
     major, _minor, patch, _rc = release_version.parse(final)
     if breaking and patch != 0:
         raise ReleaseLintError(
@@ -325,8 +361,13 @@ def plan_release(tag: str, releases_path: Path, pyproject_path: Path,
             f"release them as X.Y.0, or set \"breaking\": false if nothing breaks")
     markers = [m for m in (MARKERS.get(cls), BREAKING_MARKER if breaking else None) if m]
     title = " ".join([f"v{version}", *markers])
-    notes = [CANDIDATE_PREAMBLE.format(version=version, final=final, release_class=cls)
-             if candidate else PREAMBLE[cls].format(major=major)]
+    if candidate:
+        notes = [CANDIDATE_PREAMBLE.format(version=version, final=final,
+                                           owner_class=owner_class(cls, breaking))]
+    elif breaking:
+        notes = [SECURITY_BREAKING_PREAMBLE] if cls == "security" else []
+    else:
+        notes = [PREAMBLE[cls].format(major=major)]
     if breaking:
         notes.append(BREAKING_PREAMBLE)
     return ReleasePlan(version, cls, breaking, candidate, title, "\n\n".join(notes) + "\n")
@@ -511,7 +552,7 @@ def main(argv: list[str]) -> int:
     verify = sub.add_parser("verify")
     verify.add_argument("--release-json", required=True)
     verify.add_argument("--class", dest="release_class", required=True,
-                        choices=("feature", "breakfix", "security"))
+                        choices=("breakfix", "security"))
     verify.add_argument("--breaking", required=True, choices=("true", "false"))
     verify.add_argument("--prerelease", required=True, choices=("true", "false"))
     audit = sub.add_parser("audit")

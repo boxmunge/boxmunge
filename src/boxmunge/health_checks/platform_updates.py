@@ -6,7 +6,7 @@ does it run a pre-release, which auto-update never moves it off?
 
 Also: is auto-update skipping a release because this box's blocklist lists
 it? Reads what auto-update last recorded (boxmunge.blocked_update,
-boxmunge.blocklisted_update and boxmunge.discovery_freshness). Warns, never errors: a security or break-fix release blocked by a breaking release needs
+boxmunge.blocklisted_update and boxmunge.discovery_freshness). Warns, never errors: a security or non-breaking release blocked by a breaking release needs
 the operator, not a rollback, and ``health`` exiting 2 during upgrade
 probation would roll the platform back.
 """
@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from boxmunge.blocked_update import (
-    CLASS_WORD, BlockedStateError, describe_reason, read_blocked_state,
+    BlockedStateError, describe_reason, read_blocked_state, release_word,
 )
 from boxmunge.blocklisted_update import BlocklistedStateError, blocklisted_warning
 from boxmunge.commands.health_cmd import HealthCheck
@@ -106,8 +106,8 @@ def _check_blocked(paths: BoxPaths) -> HealthCheck:
     installed, _ = parse_version_string(read_installed_version(paths))
     if not newer(blocked["version"], installed):
         return HealthCheck(NAME, "ok", f"{blocked['version']} is installed")
-    word = CLASS_WORD[blocked["class"]]
+    word = release_word(blocked)
     return HealthCheck(
         NAME, "warn",
-        f"{word} release {blocked['version']} cannot be installed automatically: "
+        f"{word} {blocked['version']} cannot be installed automatically: "
         f"{describe_reason(blocked, installed)}. Read the release notes, then run `upgrade`")

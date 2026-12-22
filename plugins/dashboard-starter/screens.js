@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Status screens (TV walls) inside Settings: list, New, Extend, End. Settings calls BM.screens.mount(el).
+   A screen shows a view; panels name their own project, so New asks for no project. A screen made from a project
+   template (it has a project) keeps running as "legacy" until it ends.
    Every change runs through BM.actions with a passkey; the list is read on mount and after each change,
    never on a timer. The pairing link from New shows once, inside the new screen's row, with Open here and
    Copy link; it is never stored. Open here pairs this browser too: the gate keeps the owner session apart. */
@@ -20,7 +22,10 @@
   function load() {
     if (listing) return listing;
     const mine = turn;
-    listing = BM.http.post("/api/status-screens", {}).then(value => {
+    // The layout titles come with the list; a failed layout read leaves the names as words from the id.
+    const titles = BM.cache.read("/api/layouts", {maxAge: 15000}).catch(() => null);
+    listing = BM.http.post("/api/status-screens", {}).then(async value => {
+      await titles;
       if (mine !== turn) return;
       if (!Array.isArray(value?.walls) || !["on", "denied", "unset"].includes(value.support)) throw new Error(S.invalidList);
       walls = value.walls; support = value.support; failure = null;
@@ -31,7 +36,24 @@
   async function reload() { if (listing) await listing; return load(); }
 
   /* ---------- markup ---------- */
-  const layoutTitle = id => BM.cache.peek("/api/layouts")?.layouts?.find(record => record.id === id)?.document?.title || BM.fmt.humanise(id);
+  /** The screen's view by name; "(template)" while it still shows an original, "(removed)" once its view is deleted. */
+  function layoutTitle(id) {
+    const records = BM.cache.peek("/api/layouts")?.layouts, record = records?.find(item => item.id === id);
+    if (!records) return BM.fmt.humanise(id);
+    if (!record) return S.removed(BM.fmt.humanise(id));
+    const title = record.document?.title || BM.fmt.humanise(id);
+    return record.kind === "template" ? S.template(title) : title;
+  }
+  /** Views a screen can show: views, and an unscoped original. A scoped template needs a project, which screens no longer take. */
+  const screenViews = records => records.filter(record => record.document && !record.error && (record.kind === "view" || !record.document.scope));
+  /** "6 of 7 panels show on a screen; 1 action shows its label only." from the box's own per-panel verdicts. */
+  function summary(record) {
+    const panels = record.document.panels, total = panels.length;
+    if (!total) return S.noPanels;
+    const actions = panels.filter(panel => panel.type === "action").length;
+    const shown = panels.filter(panel => panel.type !== "action" && record.screen?.[panel.id]?.shown !== false).length;
+    return S.panelsShown(shown, total) + (actions ? `; ${S.actionsLabel(actions)}` : "");
+  }
   function pairMarkup(label) {
     return `<div class="scr-pair" role="status">
       <div class="scr-pair-h">${ic("check", "sm")}<b>${label ? S.pairReady(esc(label)) : S.pairTitle}</b>
@@ -46,8 +68,9 @@
     const paired = pairing && pairing.id === screen.id ? pairMarkup(screen.label) : "";
     return `<div class="scr-entry"><div class="scr-row" data-id="${esc(screen.id)}" data-label="${name}">
       <div class="scr-main"><b class="scr-l">${name}</b>
-        <span class="scr-sub"><span>${esc(layoutTitle(screen.layout))}</span><span>${esc(screen.project || S.wholeBox)}</span>
-        <span>${S.ends} ${when(screen.expires)}</span><span>${seen ? `${S.seen} ${when(seen)}` : S.neverSeen}</span></span></div>
+        <span class="scr-sub"><span>${esc(layoutTitle(screen.layout))}</span><span>${screen.project ? `${esc(screen.project)} ${S.legacy}` : S.wholeBox}</span>
+        <span>${S.ends} ${when(screen.expires)}</span><span>${seen ? `${S.seen} ${when(seen)}` : S.neverSeen}</span></span>
+        ${screen.project ? `<span class="scr-legacy t2">${S.legacyHint}</span>` : ""}</div>
       <div class="scr-acts">
         <button class="btn ghost ibtn sm pk" data-act="extend" aria-label="${S.extend} ${name}"${tip(S.extendTip, S.extend)}>${ic("upgrade")}</button>
         <button class="btn ghost ibtn sm pk scr-end" data-act="end" aria-label="${S.end} ${name}"${tip(S.endTip, S.end)}>${ic("x")}</button>
@@ -82,26 +105,19 @@
     const layout = usable.find(record => record.id === values.layout);
     if (!layout) throw new Error(S.layoutError);
     if (!S.daysOptions.includes(values.days)) throw new Error(S.daysError);
-    const params = {label, layout: layout.id, days: values.days};
-    if (layout.document.scope === "project") {
-      if (!BM.store.projects().some(row => row.project === values.project)) throw new Error(S.projectError);
-      params.project = values.project;
-    }
-    return params;
+    return {label, layout: layout.id, days: values.days};
   }
   const dayOptions = () => S.daysOptions.map(days => ({value: days, label: S.daysLabel(days)}));
   async function create(button) {
     let usable;
-    try { usable = (await BM.cache.read("/api/layouts", {maxAge: 60000})).layouts.filter(record => record.document && !record.error); }
+    try { usable = screenViews((await BM.cache.read("/api/layouts", {maxAge: 15000})).layouts); }
     catch (error) { toast(say(error.message, S.noLayouts), "warn", "warn"); return; }
     if (!usable.length) { toast(S.noLayouts, "warn", "warn"); return; }
-    const projects = BM.store.projects().map(row => row.project);
     const fields = [
       {name: "label", label: S.label, type: "string", required: true, maxLength: 40, help: S.labelTip},
-      {name: "layout", label: S.layout, type: "enum", value: usable[0].id, options: usable.map(record => ({value: record.id, label: record.document.title}))}];
-    if (projects.length && usable.some(record => record.document.scope === "project"))
-      fields.push({name: "project", label: S.project, type: "enum", required: false, value: projects[0], help: S.projectTip, options: projects.map(name => ({value: name, label: name}))});
-    fields.push({name: "days", label: S.days, type: "enum", value: 30, options: dayOptions()});
+      {name: "layout", label: S.layout, type: "enum", value: usable[0].id, help: S.layoutTip,
+        options: usable.map(record => ({value: record.id, label: `${record.document.title}: ${summary(record)}`}))},
+      {name: "days", label: S.days, type: "enum", value: 30, options: dayOptions()}];
     const values = await BM.sheets.ask({title: S.newTitle, confirmLabel: S.create, passkey: true, fields});
     if (!values) return;
     let params;

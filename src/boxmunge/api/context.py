@@ -52,6 +52,9 @@ class HostProbe(Protocol):
     def shield(self, *, detail: bool = False) -> dict[str, Any]:
         """The defences' counts (shield.get), or with *detail* the security view's lists."""
 
+    def schedule(self) -> dict[str, Any]:
+        """The scheduled jobs' states (schedule.get), from root's record."""
+
     def usage(self, window: str) -> dict[str, Any]:
         """Per-project CPU and traffic totals over *window*, shaped like
         usage.get but listing every recorded project, from the usage history."""

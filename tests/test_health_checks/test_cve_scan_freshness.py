@@ -104,12 +104,14 @@ def test_malformed_registry_line_warns_and_the_rest_are_still_checked(tmp_path):
 _NO_CONTAINER = f"service 'app': {NO_CONTAINER_REASON}"
 
 
-def _started(paths, project, *, hours_ago):
+def _started(paths, project, *, hours_ago, first_hours_ago=None):
     from boxmunge.state import write_state
     path = paths.project_deploy_state(project)
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_state(path, {"current_ref": "v1",
-                       "last_started_at": (_NOW - timedelta(hours=hours_ago)).isoformat()})
+    doc = {"current_ref": "v1", "last_started_at": (_NOW - timedelta(hours=hours_ago)).isoformat()}
+    if first_hours_ago is not None:
+        doc["first_deployed_at"] = (_NOW - timedelta(hours=first_hours_ago)).isoformat()
+    write_state(path, doc)
 
 
 def test_stale_no_container_scan_says_it_predates_the_start_without_redeploy_advice(tmp_path):
@@ -155,9 +157,23 @@ def test_complete_scan_from_before_the_last_start_stays_ok(tmp_path):
     assert check_cve_scan_freshness(paths, now=_NOW).status == "ok"
 
 
+def test_a_nightly_redeploy_does_not_keep_a_missing_scan_pending(tmp_path):
+    paths = make_box(tmp_path, projects=("aaa",))
+    _started(paths, "aaa", hours_ago=1, first_hours_ago=200)
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert "aaa: never scanned" in result.detail
+
+
+def test_first_scan_on_a_young_box_is_pending_not_a_problem(tmp_path):
+    paths = make_box(tmp_path, projects=("aaa",))
+    _started(paths, "aaa", hours_ago=1, first_hours_ago=1)
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert (result.status, result.detail) == ("warn", "waiting for the first scan tonight: aaa")
+
+
 def test_never_scanned_says_what_records_a_scan(tmp_path):
     paths = make_box(tmp_path, projects=("aaa",))
-    _started(paths, "aaa", hours_ago=1)
+    _started(paths, "aaa", hours_ago=40)
     result = check_cve_scan_freshness(paths, now=_NOW)
     assert result.status == "warn"
     assert ("aaa: never scanned (the nightly scan records it, or `boxmunge security scan` "
@@ -172,3 +188,24 @@ def test_unreadable_deploy_state_is_named(tmp_path):
     path.write_text("{truncated")
     result = check_cve_scan_freshness(paths, now=_NOW)
     assert result.status == "warn" and str(path) in result.detail
+
+
+def test_an_unreadable_scan_state_stays_an_unreadable_row_not_a_crash(tmp_path):
+    paths = make_box(tmp_path, projects=("aaa",))
+    _started(paths, "aaa", hours_ago=1, first_hours_ago=1)
+    scan = paths.project_scan_state("aaa")
+    scan.parent.mkdir(parents=True, exist_ok=True)
+    scan.mkdir()      # a directory where the file belongs: reading it is an OSError
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert result.status == "warn" and "aaa: scan state unreadable" in result.detail
+
+
+def test_never_scanned_does_not_follow_a_link(tmp_path):
+    """A link at the scan-state name is not read through and is not "never scanned"."""
+    from boxmunge.cve import scan_state
+    target = tmp_path / "elsewhere.json"
+    target.write_text("{}")
+    link = tmp_path / "scan.json"
+    link.symlink_to(target)
+    assert scan_state.never_scanned(link) is False
+    assert scan_state.never_scanned(tmp_path / "missing.json") is True

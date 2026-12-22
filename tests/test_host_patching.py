@@ -83,7 +83,12 @@ def test_only_the_allowed_modules_name_the_setting() -> None:
     naming = {str(p.relative_to(SRC)) for p in SRC.rglob("*.py")
               if "host_patching" in p.read_text()}
     assert naming == MAY_NAME_IT
-    assert "docker-patch" not in shell.ALLOWED_COMMANDS
+    # The deploy shell reaches docker-patch only as --status (root's health
+    # record) and --now (root's fixed helper); neither writes the setting.
+    assert shell.operator_only_reason("docker-patch", ["--status"]) is None
+    assert shell.operator_only_reason("docker-patch", ["--now"]) is None
+    for form in ([], ["--now", "--status"], ["--now", "x"]):
+        assert shell.operator_only_reason("docker-patch", form)
 
 
 def _reboot_conf(tmp_path: Path, at: str, enabled: str = "true") -> Path:

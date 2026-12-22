@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-ipv6-edge",
+ "scope": "box",
+ "when": "after",
+ "kind": "recommended",
+ "title": "IPv6 visitors reach Caddy with their own address; UFW no longer filters IPv6 web traffic",
+ "change": "Caddy's ports move to its own Docker network, boxmunge-edge. It is dual-stack (fd62:6d65:6467::/64) where the kernel has IPv6 and Docker's ip6tables is on, and IPv4 only otherwise. IPv6 visitors are now seen by their own address: CrowdSec bans per address (a client rotating within its /64 can evade one), and the sign-in limit counts per /64. UFW now stops filtering IPv6 on 80, 443 and 443/udp, as it never filtered IPv4: a UFW rule that limited IPv6 web access no longer applies. 443/udp is published, so HTTP/3 is served, and UFW gets 443/udp. If UDP 443 is held by another service, install leaves Caddy as it is; set http3: {enabled: false}. An RA-learned IPv6 route's interface gets accept_ra 2. Caddy is recreated once (a few seconds); a failed start puts caddy/compose.yml.previous back. health adds ipv6-edge.",
+ "verify": "Check sudo ufw status for rules limiting IPv6 on 80/443 and move them into Caddy or the app. docker network inspect boxmunge-edge shows EnableIPv6 true and fd62:6d65:6467::/64 on an IPv6 box. health shows ipv6-edge ok and ufw ok (443/udp listed). docker logs boxmunge-caddy shows IPv6 visitors' own addresses, not 172.x. ip -6 route show default still lists a route an hour later. curl --http3-only answers. Downgrade: Caddy stays on boxmunge-edge until an older install.sh recreates it without.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

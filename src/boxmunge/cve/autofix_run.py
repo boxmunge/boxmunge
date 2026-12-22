@@ -186,8 +186,10 @@ def _autofix(paths: BoxPaths, project: str, findings: Sequence[FindingDispositio
              trigger: Trigger, deadline: datetime, *, quarantined_for_patch: bool,
              upstream: Mapping[str, LocalImage]) -> AutofixOutcome:
     from boxmunge.plugin_store import installed
-    if project in installed(paths):
-        return AutofixOutcome(False, None, f"Plugin {project}: ship fixes with plugin-deploy", ())
+    plugin = installed(paths).get(project)
+    if plugin is not None:
+        from boxmunge.plugin_registry_update import ship_fixes
+        return AutofixOutcome(False, None, f"Plugin {project}: {ship_fixes(project, plugin.release)}", ())
     if deadline.tzinfo is None:
         raise ValueError(f"deadline {deadline.isoformat()} has no timezone")
     cves = tuple(sorted({fd.finding.cve_id for fd in findings}))

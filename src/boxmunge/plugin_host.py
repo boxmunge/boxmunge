@@ -91,31 +91,62 @@ def gate_runtime(paths, auth_host, entries, offset):
     return token
 
 
+def _live_names(entries):
+    return [name for name, entry in entries.items() if entry["phase"] in ("installing", "active")]
+
+
+def _persist_ingress_networks(paths, desired):
+    """Make caddy/compose.yml attach Caddy to exactly the ``desired`` ingress
+    networks. The caller holds caddy_config_lock."""
+    from boxmunge.plugin_overlay import GATE_NETWORK
+    compose = paths.caddy / "compose.yml"
+    doc, original = _read_caddy(compose)
+    networks = doc["services"]["caddy"].get("networks", [])
+    if isinstance(networks, list):
+        networks = {name: {} for name in networks}
+    # Remove only this feature's old attachments. Ordinary project networks
+    # and any operator config keep their original values.
+    networks = {name: value for name, value in networks.items()
+                if name != GATE_NETWORK and not name.startswith("boxmunge-plugin-")}
+    definitions = doc.setdefault("networks", {})
+    definitions = {name: value for name, value in definitions.items()
+                   if name != GATE_NETWORK and not name.startswith("boxmunge-plugin-")}
+    for network in desired:
+        networks[network] = {}
+        definitions[network] = {"external": True, "name": network}
+    doc["services"]["caddy"]["networks"], doc["networks"] = networks, definitions
+    atomic_write_bytes(compose, yaml.safe_dump(doc).encode(), mode=stat.S_IMODE(original.st_mode),
+                       owner=(original.st_uid, original.st_gid), refuse_link=True)
+
+
+def desired_networks(paths):
+    """The ingress networks Caddy needs: none until the UI is set up."""
+    from boxmunge.plugin_overlay import GATE_NETWORK, ingress_network
+    if not ui_config.configured(paths):
+        return []
+    from boxmunge.plugin_store import installed
+    return [GATE_NETWORK, *(ingress_network(name) for name in _live_names(
+        {n: {"phase": g.phase} for n, g in installed(paths).items()}))]
+
+
+def restore_ingress_networks(paths):
+    """Write the UI's ingress networks into a caddy/compose.yml that install.sh
+    has just replaced from the release bundle (which knows none of them).
+    Compose file only: Caddy is recreated by the caller."""
+    desired = desired_networks(paths)
+    if desired:
+        with caddy_config_lock(paths.state):
+            _persist_ingress_networks(paths, desired)
+
+
 def ingress(paths, auth_host, entries, token):
     """Persist Caddy attachments, then attach a running Caddy and publish the
     UI's sites to it (ui_sites: root's directory, put back if rejected)."""
-    names = [name for name, entry in entries.items() if entry["phase"] in ("installing", "active")]
+    names = _live_names(entries)
     from boxmunge.plugin_overlay import GATE_NETWORK, ingress_network
     desired = [GATE_NETWORK, *(ingress_network(name) for name in names)]
     with caddy_config_lock(paths.state):
-        compose = paths.caddy / "compose.yml"
-        doc, original = _read_caddy(compose)
-        networks = doc["services"]["caddy"].get("networks", [])
-        if isinstance(networks, list):
-            networks = {name: {} for name in networks}
-        # Remove only this feature's old attachments. Ordinary project networks
-        # and any operator config keep their original values.
-        networks = {name: value for name, value in networks.items()
-                    if name != GATE_NETWORK and not name.startswith("boxmunge-plugin-")}
-        definitions = doc.setdefault("networks", {})
-        definitions = {name: value for name, value in definitions.items()
-                       if name != GATE_NETWORK and not name.startswith("boxmunge-plugin-")}
-        for network in desired:
-            networks[network] = {}
-            definitions[network] = {"external": True, "name": network}
-        doc["services"]["caddy"]["networks"], doc["networks"] = networks, definitions
-        atomic_write_bytes(compose, yaml.safe_dump(doc).encode(), mode=stat.S_IMODE(original.st_mode),
-                           owner=(original.st_uid, original.st_gid), refuse_link=True)
+        _persist_ingress_networks(paths, desired)
         attached = json.loads(docker("inspect", "boxmunge-caddy", "--format", "{{json .NetworkSettings.Networks}}"))
         for network in desired:
             if network not in attached:

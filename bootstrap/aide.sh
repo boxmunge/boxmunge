@@ -20,28 +20,7 @@ banner "Hardening: AIDE (file integrity monitoring)"
 # aide merely Recommends, so a host that skips Recommends would lack them.
 apt-get install -y -qq aide aide-common
 
-cat > /etc/aide/aide.conf.d/90_boxmunge.conf <<EOF
-# boxmunge control plane
-${BOXMUNGE_ROOT}/bin Full
-${BOXMUNGE_ROOT}/config Full
-
-# Critical system files
-/etc/ssh Full
-/etc/sudoers Full
-/etc/sudoers.d Full
-/etc/sysctl.d Full
-/etc/passwd Full
-/etc/shadow Full
-/etc/group Full
-
-# Docker's user-namespace remap (bootstrap/userns.sh)
-/etc/docker/daemon.json Full
-/etc/subuid Full
-/etc/subgid Full
-
-# systemd units
-/etc/systemd/system Full
-EOF
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_AIDE_FRESH=1 BOXMUNGE_SERVER="${BOXMUNGE_ROOT}/bin/boxmunge-server" bash "$(dirname "${BASH_SOURCE[0]}")/aide-dropin.sh"
 
 echo "Initialising AIDE database (this may take a minute)..."
 if ! aideinit 2>&1 && ! aide --init 2>&1; then

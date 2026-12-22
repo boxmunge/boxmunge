@@ -58,7 +58,9 @@ from boxmunge.commands.caddy_seed_cmd import cmd_supply_chain_caddy_seed
 from boxmunge.commands.caddy_trust_cmd import cmd_caddy_trust_apply
 from boxmunge.commands.caddy_metrics_cmd import cmd_caddy_metrics_apply
 from boxmunge.commands.caddy_sites_check_cmd import cmd_caddy_sites_check
+from boxmunge.commands.caddy_ingress_restore_cmd import cmd_caddy_ingress_restore
 from boxmunge.commands.crowdsec_apply_cmd import cmd_crowdsec_apply
+from boxmunge.commands.aide_rebaseline_cmd import cmd_aide_rebaseline
 from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
 from boxmunge.commands.hold_cmd import cmd_hold
 from boxmunge.commands.retention_apply_cmd import cmd_retention_apply
@@ -79,7 +81,7 @@ from boxmunge.commands.staging_teardown_cmd import cmd_staging_teardown_all
 from boxmunge.commands.userns_cmd import cmd_userns
 from boxmunge.commands.version_cmd import cmd_version
 from boxmunge.commands.ui_cmd import cmd_ui
-from boxmunge.commands.plugin_deploy_cmd import cmd_plugin_deploy, cmd_plugin_rollback, cmd_plugin_status
+from boxmunge.commands.plugin_deploy_cmd import cmd_plugin_deploy, cmd_plugin_rollback, cmd_plugin_status, cmd_plugin_update
 from boxmunge.commands.plugin_layouts_cmd import cmd_plugin_layouts
 from boxmunge.commands.plugin_runner_cmd import cmd_plugin_runner
 from boxmunge.commands.plugin_cmd import cmd_plugin
@@ -150,9 +152,11 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_caddy-trust-apply": cmd_caddy_trust_apply,
     "_caddy-metrics-apply": cmd_caddy_metrics_apply,
     "_caddy-sites-check": cmd_caddy_sites_check,
+    "_caddy-ingress-restore": cmd_caddy_ingress_restore,
     "_crowdsec-apply": cmd_crowdsec_apply,
     "_backup-key-ensure": cmd_backup_key_ensure,
     "_kev-prime": cmd_kev_prime,
+    "_aide-rebaseline": cmd_aide_rebaseline,
     "retention-apply": cmd_retention_apply,
     "hold": cmd_hold,
     "unban": cmd_unban,
@@ -164,6 +168,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_plugin-runner": cmd_plugin_runner,
     "plugin-deploy": cmd_plugin_deploy,
     "plugin-rollback": cmd_plugin_rollback,
+    "plugin-update": cmd_plugin_update,
     "plugin-status": cmd_plugin_status,
     "plugin-layouts": cmd_plugin_layouts,
     "upgrade-readiness": cmd_upgrade_readiness,

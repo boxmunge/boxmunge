@@ -54,7 +54,7 @@ def _errors(paths) -> list[str]:
 def test_critical_still_stops_and_alerts_from_a_damaged_record(box, fields, field) -> None:
     _damage(box, "aaa", fields)
     send, down = MagicMock(return_value=True), MagicMock()
-    with patch("boxmunge.notify.send_notification", send), \
+    with patch("boxmunge.alert_channels.pushover.send_notification", send), \
          patch("boxmunge.commands.health_state.compose_down", down):
         update_health_state("aaa", 2, "smoke dead", box)
     down.assert_called_once()
@@ -70,7 +70,7 @@ def test_critical_still_stops_and_alerts_from_a_damaged_record(box, fields, fiel
 def test_ok_and_warning_refuse_a_damaged_record_naming_the_field(
         box, result, fields, field) -> None:
     _damage(box, "aaa", fields)
-    with patch("boxmunge.notify.send_notification", MagicMock()):
+    with patch("boxmunge.alert_channels.pushover.send_notification", MagicMock()):
         with pytest.raises(StateError, match=field):
             update_health_state("aaa", result, "slow", box)
     assert json.loads(box.project_health_state("aaa").read_text()) == fields
@@ -82,7 +82,7 @@ def test_a_damaged_project_does_not_stop_later_projects_in_the_tick(
     _damage(box, "aaa", fields)
     send, down = MagicMock(return_value=True), MagicMock()
     verdicts = {"aaa": (2, "smoke dead"), "bbb": (0, "")}
-    with patch("boxmunge.notify.send_notification", send), \
+    with patch("boxmunge.alert_channels.pushover.send_notification", send), \
          patch("boxmunge.commands.health_state.compose_down", down), \
          patch("boxmunge.commands.check_all.check.check_with_reason",
                side_effect=lambda name, *a, **k: verdicts[name]), \

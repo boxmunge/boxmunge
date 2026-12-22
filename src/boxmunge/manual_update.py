@@ -2,8 +2,9 @@
 """A release that needs a manual upgrade: say so once, at low priority.
 
 Discovery reports ``manual`` when the newest release is one auto-update will
-not install (a feature or breaking release) and that is not already a
-blocked security or break-fix release, which has its own alert
+not install (a breaking release, a historical feature release, or any release
+on a box with ``auto_update.breakfix: false``) and that is not already a
+blocked security or non-breaking release, which has its own alert
 (boxmunge.blocked_update). Auto-update calls ``record_manual`` after every
 discovery:
 

@@ -59,6 +59,7 @@ ELSEWHERE: dict[Site, str] = {
     ("identity/auth_host_list.py", "read"): "identity/test_caddy_gate_platform.py (deploy-readable auth-host list: no-follow, 1 MiB cap, link, unreadable and malformed refused)",
     ("identity/auth_host_list.py", "write"): "identity/test_caddy_gate_platform.py (the same list, read before an unchanged rewrite is skipped)",
     ("identity/gate_probe_sandbox.py", "_cdn_lines"): "identity/test_gate_probe.py (trusted-CDN lines copied into the throwaway probe only)",
+    ("cve/scan_state.py", "never_scanned"): "test_cve_scan_freshness.py (no-follow read; a link or unreadable file is not \"never scanned\", so scan_problem's unreadable row stands)",
     ("commands/app_keys_ensure.py", "ensure"): "test_app_keys_ensure.py (bounded registry; links, FIFO, oversize and missing registry refused before key access)",
     ("plugin_spool_retention.py", "trim"): "test_plugin_redeploy_fixes2.py (bounded no-follow reads in root-held result directory; symlink targets remain untouched)",
     ("plugin_spool.py", "claims"): "test_plugin_redeploy.py (bounded no-follow claims; duplicate keys, links and special files refused)",
@@ -163,7 +164,10 @@ RAW_READS: dict[str, int] = {
     "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
+    "aide_rebaseline.py": 3,  # /etc/aide/aide.conf, its included files and drop-in are root's: deploy cannot write them
+    "crowdsec_acquis.py": 1,  # /etc/crowdsec/acquis.yaml and acquis.d/ are root's: deploy cannot write them
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
+    "health_checks/ipv6_edge.py": 1,  # /etc/docker/daemon.json is root's: deploy cannot write it
     "firewall_drops/record.py": 1,  # /proc/sys/kernel/random/boot_id is kernel-owned: deploy cannot write it
     "setup_lane/peer.py": 2,  # the peer's /proc/<pid>/cgroup and our pidfd's fdinfo: kernel-owned
     "commands/auto_update_cmd.py": 1, "commands/bundle_cmd.py": 1,
@@ -205,8 +209,9 @@ RAW_READS: dict[str, int] = {
     "webhooks.py": 1,  # an HTTP opener, not a file read
     # A docker save archive read from a descriptor open_regular_nofollow returned
     "build_local_images.py": 1,
-    # Writes the build worker's id files into its own new mkdtemp (0700) directory
-    "project_builder.py": 1,
+    # Writes the build worker's id files into its own new mkdtemp (0700) directory;
+    # reads the kernel's /proc/meminfo for the worker's memory cap
+    "project_builder.py": 2,
 }
 
 

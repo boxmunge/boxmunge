@@ -279,6 +279,107 @@ without a valid certificate until DNS is right. Caddy retries the certificate by
 HSTS from its old hosting cannot be clicked through a certificate error in a browser that
 remembers it, so the gap is a hard outage for those visitors.
 
+### IPv6 and HTTP/3
+
+boxmunge serves dual-stack (IPv4 plus IPv6) boxes. Caddy's published ports (80/tcp,
+443/tcp, and 443/udp for HTTP/3) are on its own Docker network, `boxmunge-edge`. Only Caddy
+joins it, and it is Caddy's top-priority (`gw_priority`) network. Install and upgrade make it
+with `bootstrap/caddy-edge.sh`.
+
+- **IPv6 on the edge network.** When the kernel has IPv6 on and Docker's `ip6tables` is on (the
+  default since Docker 27), the network is dual-stack on the fixed ULA `fd62:6d65:6467::/64`.
+  Docker then forwards IPv6 visitors to Caddy with their own address, as it does IPv4 visitors.
+  CrowdSec judges and bans IPv6 addresses one by one, the dashboard's sign-in limit counts each
+  IPv6 /64 on its own, and apps see the visitor's address in `X-Forwarded-For`. A ban is per
+  address, and one /64 holds a vast number of them, so a client that rotates addresses within
+  its /64 can get round a CrowdSec ban (the sign-in limit, kept per /64, still holds).
+- **IPv4 only.** If the kernel's IPv6 is off, or `daemon.json` sets `"ip6tables": false` (or
+  `"iptables": false`), the network is IPv4 only. Install says so, and no daemon setting is
+  changed.
+- **What does not change.** The ULA is not in CrowdSec's allowlist, except the network's
+  gateway (`fd62:6d65:6467::1`, which is how a loopback check on `[::1]` reaches Caddy): install
+  whitelists it and the box's own public IPv6 addresses (not IPv4: behind NAT one may be shared,
+  and IPv4 hairpin traffic arrives from the private gateway, which CrowdSec's defaults already
+  allow), so the box cannot ban itself over IPv6. If `ip6tables` is later turned off, IPv6
+  visitors all appear as that gateway and so cannot be banned apart (or at all); the `ipv6-edge`
+  warning covers this. The projects' shared `boxmunge-proxy` network is
+  unchanged: apps get no IPv6.
+
+`health` (`ipv6-edge`) checks the path on a box with a public IPv6 address: that Caddy has an
+IPv6 address on `boxmunge-edge`, that `ip6tables` is on, and that `[::1]:443` answers. It warns
+only when a site's AAAA record points at this box. A box with no public IPv6 address shows `ok`.
+
+**UFW no longer filters IPv6 web traffic.** Once `boxmunge-edge` has IPv6, UFW stops applying
+to IPv6 visitors on 80, 443 and 443/udp, exactly as it never applied to IPv4 ones: Docker
+forwards them before UFW's input rules. A UFW rule that limited IPv6 web access (allowing only
+some IPv6 ranges, or denying IPv6 on 80/443) stops working at the upgrade, without a word.
+Restrict web access in the site's own Caddy config or the app instead (or in Docker's
+`DOCKER-USER` chain).
+
+**Router advertisements.** Creating an IPv6 Docker network turns on IPv6 forwarding
+(`net.ipv6.conf.all.forwarding = 1`), and Linux ignores router advertisements on a forwarding
+host whose interface has `accept_ra = 1`. On a box that learns its IPv6 default route from them
+(many SLAAC VPSes), the route would lapse when its lifetime ran out, and the box would lose
+IPv6. So before making the network, install checks the interface that holds the IPv6 default
+route. If the route came from router advertisements (`proto ra`) and `accept_ra` is 1, install
+sets it to 2 (accept them while forwarding), now and in `/etc/sysctl.d/90-boxmunge-ipv6-ra.conf`,
+and says so. A static route, or `accept_ra` 0 or 2, is left alone. On a box where systemd-networkd
+(or NetworkManager) handles router advertisements, the kernel's `accept_ra` stays 0 and the
+service keeps the route; there is nothing to set. `health` (`ipv6-edge`) warns when a box with a
+public IPv6 address has no IPv6 default route, and names both cases.
+
+**The upgrade to 0.13.6** makes the network and recreates Caddy once, which refuses connections
+on 80 and 443 for a few seconds. No other container restarts. If Caddy does not start on the new
+definition, install puts back the one it ran before (`caddy/compose.yml.previous`), and the next
+upgrade tries again.
+
+- **UDP 443 already in use.** If something else on the host listens on UDP 443 (a WireGuard
+  tunnel, another QUIC server), Caddy cannot publish HTTP/3. Install says so before touching
+  Caddy, leaves Caddy running as it is, and notes the upgrade incomplete. Move that service, or
+  turn HTTP/3 off in `boxmunge.yml` and run install again:
+
+  ```yaml
+  http3:
+    enabled: false
+  ```
+
+  Caddy's generated `caddy/compose.override.yml` then publishes only 80 and 443/tcp
+  (`ports: !override [...]`). Do not edit that file by hand: every install and image approval
+  rewrites it. Caddy still sends `alt-svc: h3`. A browser that tries HTTP/3 and gets no answer
+  falls back to HTTP/2 by itself.
+- **No free Docker subnet.** The network takes its IPv4 subnet from Docker's default address
+  pools. On a box where every range is in use (many project networks), install stops with a
+  message naming `default-address-pools`. Removing networks needs root (the supervisor's shell): list them with `docker network ls`, then
+  remove the ones you know are unused with `docker network rm <name>` (not `docker network prune`, which also removes the networks of
+  paused or stopped projects),
+  or add a range to `default-address-pools` in `/etc/docker/daemon.json`. Restarting Docker
+  restarts every container, so do that at a quiet time. Then run install again.
+
+**IPv6 added after install.** A box whose network was made IPv4 only, and which has since gained
+IPv6, keeps working; `health` warns if an AAAA record points here. Recreating the network stops
+Caddy for a few seconds, at a quiet time, and needs root (the supervisor's shell; there is no
+boxmunge command for it):
+
+```
+docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml down
+docker network rm boxmunge-edge
+docker network create --ipv6 --subnet fd62:6d65:6467::/64 --label com.boxmunge.network=edge boxmunge-edge
+docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml up -d
+```
+
+**HTTP/3, UFW and Docker.** Caddy advertises HTTP/3 (`alt-svc: h3`) and serves it on 443/udp
+over both families.
+
+- **UFW rules do not govern ports Docker publishes.** Docker forwards those ports (DNAT) before
+  UFW's input rules apply. This is true on IPv4 always, and on IPv6 when `boxmunge-edge` has IPv6,
+  which is new in 0.13.6. So closing 80, 443 or 443/udp in UFW does not close them for those
+  visitors.
+- **The `443/udp` rule.** Install adds it, and `health` (`ufw`) expects it. It is what admits IPv6
+  HTTP/3 on a box whose edge network is IPv4 only, where IPv6 reaches Caddy through
+  docker-proxy on the host.
+- **CrowdSec's bans still apply.** They are enforced on the forward hook as well as the input hook,
+  so they cover every path, one address at a time.
+
 ### Hosts behind a CDN: client addresses and CrowdSec
 
 Behind a proxying CDN the address Caddy sees on the connection is the CDN's, so CrowdSec would judge
@@ -2776,7 +2877,8 @@ Verify the host is correctly configured:
 doctor
 ```
 
-Send a test Pushover notification:
+Send a test notification to every alert channel (Pushover and any in `alerts.channels`),
+with one line per channel saying whether it was delivered and, if not, why:
 
 ```
 test-alert
@@ -3257,8 +3359,8 @@ the previous release just before it starts (180-second budget), once right after
 the new release (60 seconds), then on every health-timer fire for the 6-hour probation that
 follows (`boxmunge-upgrade check-probation`, 180 seconds). An error in a check that did not fail
 before the upgrade rolls the platform back to the previous release and blocklists the new one, so
-auto-update does not retry it (`sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist <version>`
-forgets it). An error that was already there before the upgrade is logged but does not roll back
+auto-update does not retry it (a newer release supersedes it by itself; to retry it now, run
+`upgrade --clear-blocklist <version>` from the deploy shell, then `upgrade`). An error that was already there before the upgrade is logged but does not roll back
 (rolling back would not fix it); if `health` gave no report before the upgrade, every error
 counts. Warnings keep the release. The output must be a valid report: a `health` that crashes
 before it (a module that cannot be imported, say), prints something else, or exits with a code
@@ -3283,7 +3385,7 @@ unless `health` also ran past its budget before the upgrade.
 | `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | nothing to run for a setting not applied yet: the daily log-retention run (04:30) applies it; for a source it cannot bound, fix what the detail names and that run applies it. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-holds` | a preservation hold is open (the detail names each id, box or project, and its age; never its reason), one has gone 90 days since it was started or last renewed (`NOT RENEWED IN 90 DAYS`; root's health timer also sends a Pushover alert, priority 0, at most once a day per hold), or the holds record cannot be read, so the log retention run prunes nothing (alerted the same way). Warning only; run as deploy, the check is skipped (the record is root's) | renew the hold if it is still needed (`sudo boxmunge-server hold renew <id>`) or end it (`sudo boxmunge-server hold end <id>`); for an unreadable record, the detail names the problem. See [Preservation holds](#preservation-holds) |
-| `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
+| `platform-updates` | a security or non-breaking release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
 | `platform-files` | something root runs is no longer root's alone: `/opt/boxmunge` itself, `bin/` or anything under it, or anything in the venv slots `env-a` and `env-b` (walked without following links) is owned by another user or writable by group or other; `env-active` is not root's link to `env-a` or `env-b`; or deploy's sudo rule, `/etc/sudoers.d/boxmunge-deploy`, is missing, a link, not root's mode 0440, or lacks its `Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path=...` line (warning, never an error, so it cannot roll an upgrade back; deploy's own `health` skips it, since only root can read the sudo rule) | boxmunge never makes these writable to anyone but root, so first find out what did. Then the supervisor user puts it back as the detail says: `sudo chown -R root:root <path>` and `sudo chmod -R go-w <path>` (for a single file, without `-R`), `sudo chmod 0440` for the sudo rule, or `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` to rewrite the rule |
@@ -3618,6 +3720,93 @@ rollback to 0.12.10 keeps Docker remapped and keeps the migration's start time; 
 then needs 48 hours of continuous health coverage after 0.13 is back. Docker 29
 containerd-store migrations use overlay2; build workers re-pull their image (about 250 MB).
 
+### Alert channels
+
+Alerts go to Pushover and, from 0.13.6, to any of these as well: ntfy, Telegram, Discord,
+Slack, and a generic webhook. The `pushover:` block stays as it is and is the channel named
+`pushover`; it is never rewritten. Other channels are an optional list in
+`/opt/boxmunge/config/boxmunge.yml`, one example per type:
+
+```yaml
+alerts:
+  channels:
+    - {name: phone, type: ntfy, server: "https://ntfy.sh", topic: "<topic>", token: "<token>"}
+    - {name: tg, type: telegram, bot_token: "<id>:<token>", chat_id: "-100123"}
+    - {name: ops, type: discord, webhook_url: "https://discord.com/api/webhooks/<id>/<token>"}
+    - {name: team, type: slack, webhook_url: "https://hooks.slack.com/services/<path>"}
+    - {name: hook, type: webhook, webhook_url: "https://example.com/alerts", hmac_secret: "<64 hex>"}
+```
+
+- `name` is 1 to 32 lowercase letters, digits or `-`, starting with a letter or digit, unique,
+  and not `pushover`. It defaults to the type.
+- ntfy: `topic` is required; `server` defaults to `https://ntfy.sh`; `token` is optional.
+  On ntfy.sh the topic is the access control, so pick one that cannot be guessed.
+- Telegram: `bot_token` (as BotFather gives it) and `chat_id` (a number, groups start with
+  `-`, or `@channelname`).
+- Discord and Slack: `webhook_url` must be that service's own webhook URL.
+- webhook: `webhook_url`, and an optional `hmac_secret` (64 hex characters; generate one with
+  `openssl rand -hex 32`).
+- Any other key, a missing field, a bad value or a repeated name is a wrong setting: the host
+  config check names it. That entry is skipped and its `alert-channel-<name>` row warns; the
+  other channels still send.
+
+**Routing.** Every alert goes to every channel, in parallel. boxmunge's priority is
+Pushover's -2 to 2, mapped per channel: ntfy sends priority + 3 (1 to 5); Telegram sends below 0
+silently and prefixes the title with `[high]` from 1; Discord does the same (silent below 0);
+Slack only adds the `[high]` prefix; a webhook receives the integer as it is.
+
+**Delivery.** An alert counts as delivered if at least one channel took it. Each channel
+that failed is logged as an error naming the channel, its type and the reason (a status code,
+host or error class, never a URL path or response body). `health` shows one
+`alert-channel-<name>` row per channel: ok, ok but never used, or a warning with the reason
+and time of the last failure. The `alerts` row warns when no channel is configured, or when
+every channel's last attempt failed. With no channel configured, the once-a-day warning
+described above still applies.
+
+**Limits.** Each attempt has one 10 second limit covering DNS, connecting, TLS and the whole
+answer, so an alert takes at most about 10 seconds.
+Per channel, sends are spaced by 1 second (Telegram, Slack) or 2 seconds (Discord). When a
+service answers HTTP 429, the channel is not called until its `Retry-After` time (60 seconds
+if absent, at most an hour); it reports `rate limited until HH:MM UTC`, counts as a failure,
+and the alert is tried again on the next run. Pushover is the exception: it does not back off
+on a 429, and any failure reads only "Pushover request failed".
+
+**Health records.** Each channel's last attempt is kept in `state/alert-channels/<name>.json`,
+written by root. `health` and the dashboard trust it only as root wrote it (owned by root, not
+writable by group or other, not dated in the future); otherwise the row says it is not trusted
+and to remove the file. A
+channel with no record from root, in a boxmunge.yml unchanged for a day, warns too (removing the
+file cannot hide a failing channel); a test alert from the dashboard, or `test-alert` run as root,
+writes one. An alert sent as deploy keeps its own `<name>.deploy.json`, read only
+for a 429's backoff; every backoff, whoever wrote it, is capped at an hour from now.
+
+**Webhook payload.** A POST of `application/json`:
+
+```json
+{"box": "box1.example.com", "title": "...", "message": "...", "priority": 1,
+ "component": "health", "time": "2026-12-19T10:00:00Z"}
+```
+
+With `hmac_secret` set it carries `Boxmunge-Webhook-Timestamp` and
+`Boxmunge-Webhook-Signature: v1=<hex>`, where the signature is HMAC-SHA256 of
+`<timestamp>.<body>` with the secret as the key: the same scheme as event webhooks (see
+[WEBHOOKS.md](WEBHOOKS.md) for receiver verification).
+
+**Network rules.** Every channel's request goes through one checked path. URLs must be
+`https`, with no user name or password in them. `http`, or an address in a private range (RFC
+1918, 100.64.0.0/10, fc00::/7), works only with `allow_private: true` (ntfy and webhook
+only). Loopback, link-local (including 169.254.169.254), multicast, reserved and the IPv6
+transition ranges (NAT64 64:ff9b::/96, 6to4 2002::/16, Teredo 2001::/32) are never allowed.
+URLs must be plain ASCII (a non-ASCII host in its `xn--` form, the path percent-encoded). The host name is resolved once and the connection goes to the address that was
+checked. Redirects are not followed; a 3xx answer is a failure.
+
+**Secrets** (the ntfy topic and token, the Telegram bot token, webhook URLs, the HMAC secret,
+and Pushover's keys) are write-only. `health`, logs, the dashboard and the API show only their
+last 4 characters (`****abcd`), or `short; hidden` for a short value.
+
+The dashboard can add, remove and test channels, with a fresh passkey approval for each
+change; a new channel is test-sent first and saved only if the test is delivered.
+
 ### Alerts not configured
 
 `alerts` warns when `pushover.user_key` or `pushover.app_token` is missing from
@@ -3632,7 +3821,8 @@ pushover:
   app_token: <the application token>
 ```
 
-Then run `test-alert` to confirm a notification arrives.
+Then run `test-alert` to confirm a notification arrives. Pushover is one of several
+channels; with none configured, `alerts` warns as above (see [Alert channels](#alert-channels)).
 
 `alerts` also warns when `boxmunge.yml` cannot be loaded at all, or `pushover` is not a mapping:
 no alert can be sent until that is corrected. A wrong value in any other setting stops no alert.
@@ -3680,6 +3870,10 @@ off-site archive then grows without bound. A warning only; it stops nothing.
 
 `logging.docker_max_size` and `logging.docker_max_file` are accepted but read by nothing: the
 Docker daemon's log limits (50m, 5 files) are fixed by the installer.
+
+#### The journal's 64 MB cap
+
+Independent of `logging.max_age`, install and upgrade cap journald at `SystemMaxUse=64M` and `RuntimeMaxUse=32M` (drop-in `/etc/systemd/journald.conf.d/50-boxmunge-size.conf`) to save memory on small boxes. Otherwise the journal is capped at 64 MB, and on the first upgrade journald deletes older archived entries above that, once. The cap is **not applied** while `logging.max_age` is set or any preservation hold is open (the upgrade output says which), nor where you already set `SystemMaxUse` or `RuntimeMaxUse` yourself. With a cap in place, `logging.max_age` cannot keep more than 64 MB of journal; to keep more, set your own `SystemMaxUse`, or remove the drop-in and restart `systemd-journald`.
 
 #### What logging.max_age bounds
 
@@ -4166,7 +4360,11 @@ successful run for 3 nights, naming what keeps deferring it (root's check; the d
 `health` shows it from root's health record).
 
 `health`'s `docker-patching` row shows the setting, what is pending and the last run, with no
-sudo (`sudo boxmunge-server docker-patch --status` shows the same in full); `sudo boxmunge-server docker-patch --now` patches at once, whatever the setting and the time.
+sudo; so does `docker-patch --status` from the deploy shell (root's result, with its age; as
+root it shows the same in full). `docker-patch --now` from the deploy shell patches at once,
+whatever the setting and the time: it runs root's fixed `boxmunge-docker-patch now` helper,
+which starts the run as the system unit `boxmunge-docker-patch-now` (closing the SSH session
+does not stop it), waits for it and prints the state. Every container restarts, as in the window.
 
 **Holding Docker for manual patching.** If you really must, set this in `boxmunge.yml` as the
 supervisor user:
@@ -4249,7 +4447,7 @@ upgrade stash was taken after migration.
 An upgrade to 0.12 or later starts from 0.11.12 or later: a release refuses to be installed
 over anything older, the upgrade stops at its pre-flight with the box unchanged, and it names
 the way through, `sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.11.12`. On 0.11.0 to 0.11.11,
-run that, then upgrade (auto-update installs 0.11.12 by itself, as a break-fix release). On
+run that, then upgrade (auto-update installs 0.11.12 by itself, as a non-breaking release). On
 0.11.11 itself, ask with `upgrade-check --version X.Y.Z` first: `upgrade --target X.Y.Z` is refused
 there too, but 0.11.11's own upgrader prints a missing-file error for the prerequisite scripts and
 suggests `force-target`, which skips the checks; ignore that. 0.11.12 starts a six-hour probation
@@ -4264,17 +4462,18 @@ Apply platform updates:
 upgrade
 ```
 
-`upgrade` installs the newest release of any class. Every release has a
-class, and the auto-update timer (every 4 hours) decides by class what to
-install without you:
+`upgrade` installs the newest release of any class. Every release answers one
+question, will it mess up your sites unless you step in, and the auto-update
+timer (every 4 hours) decides by that what to install without you:
 
 | Class | Applied automatically? |
 |---|---|
-| `security` | Always. |
-| `breakfix` (an important fix that prevents issues; you shouldn't fall behind on it) | Yes, unless `auto_update.breakfix` is `false` in `boxmunge.yml`. |
-| `feature` | Never. Run `upgrade` when ready. |
+| non-breaking (`breakfix` in release data and titles) | Yes, unless `auto_update.breakfix` is `false` in `boxmunge.yml`. Features and fixes alike. |
+| breaking (`[breaking]`) | Never. Read its notes, then run `upgrade`. |
+| security | Promptly, unless it is also breaking. |
 
-Every release is also marked breaking or not. A breaking release changes an
+Releases up to 0.13.0 could also be class `feature`, which was never applied
+automatically. A breaking release changes an
 operator workflow, or could make an existing project, manifest, compose file,
 command line or upload method fail; it always bumps the minor version, and
 its release notes say what to change. Automatic updates may cross minor
@@ -4282,7 +4481,7 @@ lines, but never a breaking release: a 0.10.3 box takes security release
 0.11.2 automatically only if neither 0.11.0, 0.11.1 nor 0.11.2 is breaking.
 They never cross a major version.
 
-When a security or break-fix release exists that auto-update cannot install
+When a security or non-breaking release exists that auto-update cannot install
 for that reason, the box does not fall behind quietly:
 
 - auto-update logs it as a warning on every run (`log --component auto-update`)
@@ -4305,15 +4504,16 @@ The blocked-update alert also says: "Ask your agent to run `upgrade-howto`, then
 `upgrade-check --version X`, for what each project needs."
 
 When the newest release is one auto-update will not install and it is not a
-blocked security or break-fix release (a feature or breaking release such as
-0.12.0), auto-update says so once per version with one low-priority alert
+blocked security or non-breaking release (a historical feature release such
+as 0.12.0, or a non-breaking release on a box with `auto_update.breakfix:
+false`), auto-update says so once per version with one low-priority alert
 (never a priority-1): "0.12.0 is available and needs a manual upgrade: ask your
 agent to run `upgrade-howto`". An alert Pushover did not accept is retried on
 the next run. `health` keeps `platform-updates` as it was and appends the same
 sentence to the detail until the release is installed. The state lives in
 `/opt/boxmunge/state/platform-manual-update.json`.
 
-To take security releases only, set this in
+To take security releases only (no automatic non-breaking releases), set this in
 `/opt/boxmunge/config/boxmunge.yml`:
 
 ```yaml
@@ -4332,7 +4532,7 @@ entry names the class that was applied (`log --component auto-update`).
 Releases are discovered through the version-check service at boxmunge.dev.
 Its answer also names any release its circuit breaker holds (withdrawn as
 broken). A held release is never installed automatically, and auto-update
-logs the hold. A plain `upgrade` never installs one either, a held feature
+logs the hold. A plain `upgrade` never installs one either, a held breaking
 release included: it takes the newest release that is not held, or refuses,
 naming `upgrade --target <version>`, which still installs it deliberately.
 
@@ -4376,20 +4576,23 @@ as `supervisor`:
 
 ```bash
 sudo /opt/boxmunge/bin/boxmunge-upgrade force-target 0.11.1   # override the blocklist and forward-only check
-sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist 0.11.1  # forget a failed version
 ```
 
-Neither is available from the deploy shell or MCP. The target release's own upgrade
+`force-target` is not available from the deploy shell or MCP. A failed version is forgotten from the
+deploy shell with `upgrade --clear-blocklist 0.11.1`, which allows a retry (the retry is still verified,
+probed and rolled back). The target release's own upgrade
 floor still applies to `force-target`; upgrade to the bridge it names first.
 `force-target` cannot go below the first
 release after 0.10.1: older bundles have no hash-pinned `requirements-mcp.txt`, which every
 install needs. It refuses them before downloading anything, without blocklisting.
 
-While auto-update skips a security or break-fix release because this box's blocklist lists it,
+While auto-update skips a security or non-breaking release because this box's blocklist lists it,
 nothing installs it, so the skip is never silent: each run logs a warning, an alert goes out
 (again at most once a day per version), and the `platform-updates` health check warns. Each
 says whether an upgrade on this box blocklisted that version (root keeps its own record of each
-version it blocklists, in `upgrade-root/`) or not, and gives the `clear-blocklist` command.
+version it blocklists, in `upgrade-root/`) or not. Each also says that auto-update moves on by itself
+when a newer release is published, and that to retry the version now you run
+`upgrade --clear-blocklist <version>`, then `upgrade`, from the deploy shell.
 
 `upgrade` (and `--target`, `--repair-deps`) runs apart from the session that started it: its
 output is relayed as it comes, a caller that stops reading its output no longer holds the
@@ -4653,8 +4856,8 @@ newest: both need `--version`. The release's files come from GitHub, as an upgra
 From 0.11.8 on, an upgrade that crosses a breaking release (as the target's signed notes
 say, not the version-check service) runs the same prerequisites and readiness check before
 it changes anything, and refuses unless they pass. Nothing is changed, the release is not
-blocklisted, and the alert names `upgrade-check --version X.Y.Z`. Security and break-fix
-releases are never breaking, so they install without it. The operator's override skips the
+blocklisted, and the alert names `upgrade-check --version X.Y.Z`. An upgrade that crosses no
+breaking release, as every automatic one is, installs without it. The operator's override skips the
 check: `sudo /opt/boxmunge/bin/boxmunge-upgrade force-target X.Y.Z`.
 
 From the upgrade to 0.11.9 on, once the new release is installed its readiness check runs
@@ -4723,7 +4926,7 @@ version_check:
 
 The box then makes no update checks, neither to the service nor to GitHub instead,
 and sends no failure reports. The cost: it discovers no releases, so no security or
-break-fix release is installed automatically. Auto-update still runs (it keeps
+non-breaking release is installed automatically. Auto-update still runs (it keeps
 checking that OS security updates arrive) and logs that it skipped discovery;
 `health` reports `platform-updates` as `WARN` and `doctor` warns under "Update
 discovery", both saying that updates are not being discovered. A plain `upgrade`
@@ -5124,6 +5327,10 @@ names no tag, so anything that signer ever signed verifies under any `--version`
 does not stop an older release retagged as a newer one. Prefer a release-tag pattern.
 Any other pattern is refused before anything changes, with the accepted forms. See
 `docs/plugins/PUBLISHING.md`.
+Updates of an installed registry plugin need no sudo: the deploy shell runs
+`plugin-update NAME --version X.Y.Z` through the plugin request runner described
+under "Source plugin redeploy runner" below. Sudo stays for the first install and
+for any trust change (a new publisher, image repository, host or role).
 The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
 the image. The image then runs by digest with its own API socket directory and persistent `/data` volume mounted.
 
@@ -5155,9 +5362,10 @@ commands below instead of legacy grant overrides.
 
 `sudo boxmunge-server plugin remove NAME` revokes access before removing routes, sockets and
 containers. It retains `/data`; add `--purge` to delete that volume explicitly.
-Project files and backups remain for inspection in either case. Retained data is bound to its
+Project files and backups remain for inspection in either case; the command lists what it kept
+under `config/plugin-runtime/NAME/` (the retired project files and Compose file), which `--purge` does not delete. Retained data is bound to its
 original publisher, so changing publisher after removal requires manual inspection and deletion
-of that volume. An install that fails after its pending registration is
+of that volume (`plugin remove NAME --purge` deletes a volume that fails the identity check, naming it first). An install that fails after its pending registration is
 published stays unadmitted and visible in `plugin list`. Earlier validation
 failures create no new registration; fix the reported error and rerun install.
 Retry installation or removal for a listed failed entry.
@@ -5335,6 +5543,33 @@ over: retained `/data` is bound to the old publisher and blocks source
 installation until explicitly removed after inspection. Use `plugin remove NAME
 --purge` only when deleting that data is intended.
 
+The same root runner updates signed registry plugins. After root's first
+install, the deploy shell runs `plugin-update NAME --version X.Y.Z`. The request
+carries only the plugin name and a strictly validated version; a request that
+also names an image, publisher, host or role is refused. Root takes the image
+repository and the publisher issuer, subject and repository from the recorded
+registration, binds the pin to exactly that version's tag and verifies the
+signature there, as install does. A version the pin's tag pattern does not
+accept is refused, including a release candidate when the pin has no `-rc`
+group. A release whose manifest names another plugin or role is refused; the
+UI host, consent, data volume and UID are kept. A version older than the
+installed one is refused (use `plugin-rollback`, or root installs an older
+release with sudo), and so is the dashboard boxmunge publishes, which follows
+`boxmunge upgrade`. Update and rollback do not snapshot `/data`: back it up
+before a release that migrates its data. Registry install, update and rollback
+scan the image before it starts with the gate below, before anything changes
+(the signed image is scanned alone: it has no build bases on this box), and the
+previous image is retained, so
+`plugin-rollback NAME` works for registry plugins too. Refusals say what to do;
+a trust change prints the `sudo boxmunge-server plugin install` command that
+accepts it after review. A refused image is removed again unless the
+registration still pins it, and the runner removes registry images that are
+neither current nor previous after each swap. Nightly fleet scans judge a
+registry plugin as they judge source plugins: its registered image by local
+ID and every existing container, scanned and alerted, never quarantined (the
+alert says to update with `plugin-update`). The `plugin-scan` health row
+covers source plugins only.
+
 Root first installs a source plugin with `sudo boxmunge-server plugin install
 --source SOURCE`. The deploy shell can then run `plugin-deploy NAME [--ref REF |
 --bundle FILE]`, `plugin-rollback NAME`, and `plugin-status NAME`. FILE is a
@@ -5364,7 +5599,8 @@ Install, redeploy, rollback and heal of a new image scan before start and refuse
 quarantine-level CVEs or incomplete scans. Heal of an already-admitted image
 scans and alerts while keeping it running. Older images without admission
 records are admitted-unknown and alert. Fleet scans cover source images,
-existing containers and recorded pinned build bases with the balanced policy.
+registry plugin images, existing containers and recorded pinned build bases
+with the balanced policy.
 The base ledger holds the latest build's bases, not image-bound base history;
 fleet scans alert and keep plugins running. Automatic plugin quarantine, its
 held 503 and automatic lift are unavailable in 0.13.1. Consent is retained.
@@ -5372,6 +5608,16 @@ held 503 and automatic lift are unavailable in 0.13.1. Consent is retained.
 `plugin-scan` row is OK after a clear, fresh fleet scan, WARN for missing,
 stale, incomplete or at-risk results or heal warnings, and ERR if the scanner is
 disabled or unwired. Ship fixes with `plugin-deploy`.
+
+A plugin is never quarantined, source or registry, and the dashboard boxmunge
+publishes included. A KEV or other quarantine-level finding on a running plugin
+image raises an at-risk alert and the plugin keeps running. The alert says what
+to do now: `plugin-update NAME --version X.Y.Z` once the publisher ships a fix
+(`plugin-deploy NAME` for a source plugin), or `sudo boxmunge-server plugin
+remove NAME` to take it down. The pre-start gates still refuse a quarantinable
+image: install, `plugin-deploy`, `plugin-update` and rollback do not start one.
+A fleet scan clears any project quarantine record or circuit-breaker hold left
+under a plugin's name by an earlier release, and logs it once.
 
 An interrupted swap is reconciled before another request. A failed start/health
 check restores the previous image if present and its scan permits it. Recovery

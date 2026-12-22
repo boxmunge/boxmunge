@@ -35,7 +35,7 @@ def test_the_tick_goes_on_to_the_next_project_and_still_alerts(box: BoxPaths) ->
     """Every project's warning is recorded; the documented default of three
     failures in a row applies, and the alert is delivered."""
     sent: list[str] = []
-    with patch("boxmunge.notify.send_notification",
+    with patch("boxmunge.alert_channels.pushover.send_notification",
                lambda u, t, title, body, priority=0: sent.append(title) or True):
         for _ in range(3):
             for project in ("first", "second"):

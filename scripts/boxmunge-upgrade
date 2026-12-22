@@ -6,7 +6,7 @@
 # Python code — it only calls Python commands as subprocesses and checks
 # exit codes. This ensures rollback works even if the new code is broken.
 #
-# Entry points (deploy may sudo only the five marked *; see install-sudoers):
+# Entry points (deploy may sudo only the entries marked *; see install-sudoers):
 # * auto                       discover the latest release and upgrade to it
 # * target <version>           upgrade to a specific newer, non-blocklisted version
 # * repair-deps                install the installed release's hash-pinned
@@ -22,7 +22,7 @@
 #                              version of release class <class> (the bundle URL
 #                              is always derived from <version>)
 #   check-probation            health timer: promote or roll back a probation
-#   clear-blocklist <version>  operator only: forget a failed version
+# * clear-blocklist <version>  forget a failed version, so a retry is allowed (one version only)
 #   install-sudoers            install.sh and upgrades: (re)write deploy's sudo rule
 #   install-docs <dir>         install.sh and upgrades: replace docs/ with <dir>/*.md
 #   userns-migrate [--check]   operator only: remap the Docker daemon (check: read-only report)
@@ -407,7 +407,19 @@ write_probation(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_PREV_SLOT']
     local alert
     alert="$(applied_alert "$version" "$mode" "$class")"
     userns_send_applied "${alert%%$'\t'*}" "${alert#*$'\t'}"
-    log "Upgrade to $version complete, probation started"
+    if [[ -n "$SYSTEM_INCOMPLETE" ]]; then
+        # Exit 0 as for the other warnings (the health baseline, a missing
+        # verdict): the release is live and on probation. Exit 1 would read as
+        # a failed upgrade and prompt a rollback that fixes none of these.
+        log "WARN: Upgrade to $version is applied and on probation, but these install steps did not complete:"
+        printf '%s\n' "$SYSTEM_INCOMPLETE" >&2
+        log "Fix each as it says; the next upgrade runs install.sh again. Check with: boxmunge doctor"
+        # Under auto-update nobody reads the log: raise it as an alert too.
+        send_notification "boxmunge upgrade applied, install incomplete" \
+            "Updated to $version, but install steps did not complete: ${SYSTEM_INCOMPLETE//$'\n'/ } Check with: boxmunge doctor" 1
+    else
+        log "Upgrade to $version complete, probation started"
+    fi
     exit 0
 }
 
@@ -496,18 +508,32 @@ cmd_force_target() {
 }
 
 cmd_clear_blocklist() {
-    local version="${1:?Usage: boxmunge-upgrade clear-blocklist <version>}"
+    [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade clear-blocklist <version> (exactly one version)"
+    local version="$1"
     require_semver "$version" "requested version"
     load_active_slot
-    BM_VERSION="$version" "$(active_venv)/bin/python" -c "
+    # The failure counts are forgotten either way: a first interruption or
+    # pip failure is counted before anything is blocklisted, and clearing
+    # gives the version a fresh retry.
+    local listed=yes
+    is_blocklisted "$version" || listed=no
+    if [[ "$listed" == yes ]]; then
+        BM_VERSION="$version" "$(active_venv)/bin/python" -c "
 import os
 from boxmunge.upgrade_state import remove_from_blocklist
 from boxmunge.paths import BoxPaths
 remove_from_blocklist(BoxPaths(), os.environ['BM_VERSION'])
 "
+    fi
     interruptions "$version" 0
     pip_failures "$version" 0
-    log "Cleared $version from blocklist"
+    if [[ "$listed" == yes ]]; then
+        log "Cleared $version from blocklist"
+        bm_log info upgrade "Cleared $version from the blocklist (by $(printable "${SUDO_USER:-root}"))"
+    else
+        echo "Version $version is not blocklisted on this box; its failure counts were reset."
+        bm_log info upgrade "Reset the failure counts of $version, not blocklisted (by $(printable "${SUDO_USER:-root}"))"
+    fi
 }
 
 # run_detached <verb> [<args>...]: the run detach_from_caller (locks.sh)

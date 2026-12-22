@@ -69,7 +69,14 @@ def parse_json(data):
     )
 
 
-def snapshot(root):
+def _owned(info, owner):
+    """With `owner` set, refuse anything that account does not own: root
+    reading a caller's package must not copy files only root can read."""
+    if owner is not None and info.st_uid != owner:
+        raise ValueError(f"owned by uid {info.st_uid}, not by uid {owner} (the account installing it)")
+
+
+def snapshot(root, owner=None):
     files, reasons, total, entries = {}, [], 0, 0
 
     def read(fd, name, relative):
@@ -92,6 +99,7 @@ def snapshot(root):
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError("regular files only")
+            _owned(info, owner)
             total += info.st_size
             if info.st_size > cap:
                 raise ValueError(f"file size limit {cap} bytes exceeded")
@@ -131,6 +139,7 @@ def snapshot(root):
                             raise ValueError("extra directory is forbidden")
                         child = os.open(name, DIR_FLAGS, dir_fd=fd)
                         try:
+                            _owned(os.fstat(child), owner)
                             walk(child, name + "/")
                         finally:
                             os.close(child)
@@ -149,6 +158,7 @@ def snapshot(root):
         finally:
             os.close(parent)
         try:
+            _owned(os.fstat(fd), owner)
             walk(fd)
         finally:
             os.close(fd)
@@ -291,8 +301,10 @@ def check_fonts(fonts, files, reasons):
     return families, allowed, faces
 
 
-def validate_package(root):
-    files, reasons = snapshot(root)
+def validate_package(root, owner=None):
+    """`owner`: a uid that must own the package directory and everything
+    in it (see snapshot); None reads whatever this account can open."""
+    files, reasons = snapshot(root, owner)
     try:
         if "theme.json" not in files:
             raise ValueError("missing theme.json")

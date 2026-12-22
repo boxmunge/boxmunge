@@ -32,7 +32,7 @@ def theme_route(handler, connection_factory, upstream_error):
             response = connection.getresponse()
             raw = response.read(MAX_ASSET + 1)
             if len(raw) > MAX_ASSET:
-                raise upstream_error('Theme asset exceeds 1 MiB. Run sudo boxmunge-server ui theme list.')
+                raise upstream_error('Theme asset exceeds 1 MiB. Run ui theme list over SSH.')
             if response.status != 200:
                 if response.getheader('Content-Type', '').split(';')[0] != 'application/json':
                     raise ValueError('Expected a JSON theme error')
@@ -45,7 +45,7 @@ def theme_route(handler, connection_factory, upstream_error):
                     raise upstream_error('Theme asset has an unexpected content type.')
                 handler._send(200, raw, expected)
         except (OSError, http.client.HTTPException, ValueError) as exc:
-            raise upstream_error('Cannot read the selected theme from apid. Run sudo boxmunge-server ui theme list.') from exc
+            raise upstream_error('Cannot read the selected theme from apid. Run ui theme list over SSH.') from exc
         finally:
             connection.close()
     return True

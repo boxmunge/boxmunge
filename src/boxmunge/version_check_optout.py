@@ -18,7 +18,7 @@ from boxmunge.paths import BoxPaths
 RELEASES_PAGE = "https://github.com/boxmunge/boxmunge/releases"
 
 OFF = ("version checks are off (version_check.enabled: false in boxmunge.yml), so this "
-       "box discovers no releases and installs no security or break-fix release "
+       "box discovers no releases and installs no security or non-breaking release "
        "automatically. Watch " + RELEASES_PAGE + " and install a release with "
        "`upgrade --target X.Y.Z`, or set version_check.enabled: true to discover them again")
 

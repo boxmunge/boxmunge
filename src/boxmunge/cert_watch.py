@@ -49,7 +49,8 @@ from boxmunge.dns_preflight import local_ca_host, project_proxied
 from boxmunge.domain_index import PRODUCTION
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.manifest import ManifestError
-from boxmunge.notify import notify, pushover_credentials
+from boxmunge.alert_channels import configured
+from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError, read_state, write_state
 
@@ -139,7 +140,7 @@ def expiring(probed: list[tuple[str, str, CertProbe]]) -> list[tuple[str, str, C
 
 def _can_alert(paths: BoxPaths) -> bool:
     try:
-        return all(pushover_credentials(load_config(paths)))
+        return configured(load_config(paths))
     except ConfigError:
         return False       # the alerts and host-config health rows say why
 

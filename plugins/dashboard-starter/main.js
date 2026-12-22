@@ -3,18 +3,21 @@
 "use strict";
 (() => {
   const {$} = BM.ui;
-  const views = {home: $("#v-home"), project: $("#v-project")};
-  let shown = {project: undefined};
+  const pages = {home: $("#v-home"), project: $("#v-project"), view: $("#v-view")};
+  let shown = null;    // "home", "p:<project>" or "v:<view>"
 
+  const keyOf = route => route.project ? "p:" + route.project : route.view ? "v:" + route.view : "home";
+  const owner = key => key === "home" ? BM.home : key.startsWith("p:") ? BM.project : BM.views;
   function showView(route) {
-    if (shown.project === route.project) return;
+    const key = keyOf(route);
+    if (shown === key) return;
     const t0 = performance.now();
-    if (shown.project !== undefined) (shown.project ? BM.project : BM.home).hide();
-    shown.project = route.project;
-    views.home.hidden = !!route.project; views.project.hidden = !route.project;
-    if (route.project) BM.project.show(route.project); else BM.home.show();
+    if (shown !== null) owner(shown).hide();
+    shown = key;
+    pages.home.hidden = key !== "home"; pages.project.hidden = !route.project; pages.view.hidden = !route.view;
+    if (route.project) BM.project.show(route.project); else if (route.view) BM.views.show(route.view); else BM.home.show();
     window.scrollTo(0, 0);
-    document.title = route.project ? `${route.project} · boxmunge` : "boxmunge";
+    document.title = route.project ? `${route.project} · boxmunge` : route.view ? `${BM.views.titleOf(route.view)} · boxmunge` : "boxmunge";
     BM.lastSwitchMs = performance.now() - t0;       // read by the performance check
     BM.emit("view", route);
   }
@@ -37,7 +40,7 @@
     await BM.settings.applyAppearance().catch(() => {});
     BM.ui.initTips();
     BM.charts.start();
-    BM.shell.init(); BM.home.init(views.home); BM.project.init(views.project); BM.settings.init(); BM.sheets.init();
+    BM.shell.init(); BM.home.init(pages.home); BM.project.init(pages.project); BM.views.init(pages.view); BM.settings.init(); BM.sheets.init();
     BM.store.connect();
     BM.store.loadUi().catch(() => {});
     BM.store.loadCatalog().catch(() => {});

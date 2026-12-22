@@ -17,12 +17,14 @@ WALL_OPERATIONS = frozenset({'walls.create', 'walls.extend', 'walls.end'})
 # Box settings writes (api/settings_operations): a single-use passkey each, run by
 # the setup helper. Their approvals bind HMACs of the secrets, never the secrets.
 SETTINGS_OPERATIONS = frozenset({'settings.set_offsite', 'settings.clear_offsite',
-                                 'settings.set_alerts', 'settings.clear_alerts'})
+                                 'settings.set_alerts', 'settings.clear_alerts',
+                                 'settings.set_alert_channel', 'settings.clear_alert_channel'})
 SECURITY_READS = (SECURITY_OPERATIONS - {'sessions.end'}) | SENSITIVE_READS
 # Single-use passkey approvals consumed inline (optional for SECURITY_READS).
 SINGLE_USE = SECURITY_READS | WALL_OPERATIONS | SETTINGS_OPERATIONS
 # Plugin calls that run inline on a fresh login-session proof, with no plan and no passkey.
-SESSION_CALLS = frozenset({'project.health', 'walls.list', 'settings.get', 'settings.test_alerts'})
+SESSION_CALLS = frozenset({'project.health', 'walls.list', 'settings.get', 'settings.test_alerts',
+                           'settings.test_alert_channel'})
 INLINE_CEREMONIES = SINGLE_USE | SESSION_CALLS | {'appearance.set'}
 
 

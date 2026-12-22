@@ -52,7 +52,7 @@ def test_rollback_with_a_snapshot_and_a_changed_compose_passes_restores_check(pa
     sent: list[str] = []
     with stub_restore(restore_with_its_real_start_check), \
             _docker(), \
-            patch("boxmunge.notify.send_notification",
+            patch("boxmunge.alert_channels.pushover.send_notification",
                   lambda u, t, title, body, priority=0: sent.append(title) or True):
         assert run_rollback("myapp", paths, yes=True) == 0
     assert checked == ["passed"]

@@ -67,7 +67,7 @@ boxmunge server-setup you@your-server.example.com</code></pre>
     <p>Every boxmunge server asks this service for updates every four hours,
        and again when its operator runs a plain <code>upgrade</code> (an
        <code>upgrade --target</code> names its version and does not ask), so
-       it hears about security and break-fix releases quickly. The request
+       it hears about security and non-breaking releases quickly. The request
        carries the server's boxmunge version (in the address and in the
        User-Agent header) and, as with any connection, the server's IP
        address. No hostname, machine identifier or anything about the

@@ -13,10 +13,12 @@ from boxmunge.fileutil import exclusive_lock, project_lock, durable_unlink
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_source import build_source, validate_git_url
 from boxmunge.plugin_store import PluginStore, require_stable_platform
-from boxmunge.plugin_manifest import release_manifest
+from boxmunge.plugin_manifest import release_manifest, revision_of
 from boxmunge.plugin_images import prune_images
 from boxmunge.plugin_swap import Swap
 from boxmunge.plugin_spool import Spool
+from boxmunge import plugin_registry_update as registry
+from boxmunge.plugin_registry_update import Refusal
 from boxmunge.redeploy_hint import CHANGE, NAME, ROLE, IdentityRefusal, identity_refusal_hint, plugin_install_command
 from boxmunge.plugin_runner_lock import upgrade_section, UpgradeBusy
 from boxmunge.root_record import read_json, write_json
@@ -60,18 +62,24 @@ def parse_request(raw):
     if len(raw) > 4096:
         raise ValueError('Request exceeds 4 KiB.')
     doc = strict_json(raw)
-    if not isinstance(doc, dict) or not {'v', 'id', 'plugin', 'action'} <= doc.keys() or doc.keys() - {'v', 'id', 'plugin', 'action', 'ref', 'bundle'}:
-        raise ValueError('Request fields must be v, id, plugin, action and optionally ref or bundle.')
+    if not isinstance(doc, dict) or not {'v', 'id', 'plugin', 'action'} <= doc.keys():
+        raise ValueError('Request fields must be v, id, plugin, action and optionally ref, bundle or version.')
+    if doc.keys() - {'v', 'id', 'plugin', 'action', 'ref', 'bundle', 'version'}:
+        raise ValueError(registry.request_fields_refusal(doc.keys() - {'v', 'id', 'plugin', 'action', 'ref', 'bundle', 'version'}))
     if type(doc['v']) is not int or doc['v'] != 1:
         raise ValueError('Request v must be 1.')
     valid_id(doc['id'])
     if not isinstance(doc['plugin'], str):
         raise ValueError('plugin must be a valid plugin name.')
     validate_project_name(doc['plugin'])
-    if doc['action'] not in ('deploy', 'rollback'):
-        raise ValueError('action must be deploy or rollback.')
-    if 'ref' in doc and 'bundle' in doc or doc['action'] == 'rollback' and ('ref' in doc or 'bundle' in doc):
-        raise ValueError('Choose ref or bundle for deploy; rollback accepts neither.')
+    if doc['action'] not in ('deploy', 'rollback', 'update'):
+        raise ValueError('action must be deploy, rollback or update.')
+    if 'ref' in doc and 'bundle' in doc or doc['action'] != 'deploy' and ('ref' in doc or 'bundle' in doc):
+        raise ValueError('Choose ref or bundle for deploy; rollback and update accept neither.')
+    if (doc['action'] == 'update') != ('version' in doc):
+        raise ValueError('update needs a version; deploy and rollback accept none.')
+    if 'version' in doc:
+        registry.valid_version(doc['version'])
     if 'ref' in doc:
         valid_ref(doc['ref'])
     if 'bundle' in doc:
@@ -120,14 +128,28 @@ class Runner(Swap):
         if self.spool:
             self.spool.progress(request['id'], status, plugin=request['plugin'])
 
-    def _entry(self, name, entries=None):
+    def _entry(self, name, action, entries=None):
         entries = self.store.entries() if entries is None else entries
         entry = entries.get(name)
         if entry is None:
             raise ValueError('Plugin is not installed.')
         release = entry['release']
-        if release.get('kind', 'registry') != 'source':
-            raise ValueError('Redeploy requires a source plugin.')
+        if registry.is_registry(release):
+            if action == 'deploy':
+                raise Refusal(f'Plugin {name} is a signed registry plugin; plugin-deploy builds source plugins only. '
+                              f'Update it with plugin-update {name} --version X.Y.Z. To run it from source instead, '
+                              f'root removes and reinstalls it: sudo boxmunge-server plugin remove {name}; then '
+                              f'sudo boxmunge-server plugin install --source <reviewed source>.')
+            if entry['phase'] != 'active':
+                raise ValueError('Plugin must be active; recover its held 503. Root command: ' + plugin_install_command(entry, name))
+            if not isinstance(release.get('publisher'), dict) or not release.get('image'):
+                raise Refusal(f'Plugin {name} has no recorded image and publisher pin to verify an update against. '
+                              f'Root reinstalls it after review: ' + plugin_install_command(entry, name))
+            require_stable_platform(self.paths)
+            return entries, entry
+        if action == 'update':
+            raise Refusal(f'Plugin {name} is a source plugin; plugin-update installs signed registry releases only. '
+                          f'Ship a new source release with plugin-deploy {name} [--ref REF | --bundle FILE].')
         if entry['phase'] != 'active':
             raise ValueError('Plugin must be active; recover its held 503. Root command: ' + plugin_install_command(entry, name))
         if not release.get('nonce'):
@@ -172,7 +194,7 @@ class Runner(Swap):
             raise IdentityRefusal('Source path differs from the installed source path.', CHANGE)
 
     def run_request(self, request, uid):
-        artifact, journalled, entry = None, False, None
+        artifact, journalled, entry, pulled = None, False, None, None
         revision, identity_refusal, deferred = None, False, False
         claimed_at = time.time()
         try:
@@ -185,9 +207,9 @@ class Runner(Swap):
                 entries = self.store.entries()
                 entry = entries.get(name)
                 try:
-                    _, entry = self._entry(name, entries)
-                except ValueError:
-                    identity_refusal = entry is not None
+                    _, entry = self._entry(name, request['action'], entries)
+                except ValueError as exc:
+                    identity_refusal = entry is not None and not isinstance(exc, Refusal)
                     raise
                 entry = copy.deepcopy(entry)
                 try:
@@ -195,8 +217,8 @@ class Runner(Swap):
                 except ValueError:
                     identity_refusal = True
                     raise
-                if request['action'] == 'rollback' and entry['release']['previous'] is None:
-                    raise ValueError('There is no previous release to roll back to.')
+                if request['action'] == 'rollback' and not entry['release'].get('previous'):
+                    raise Refusal(f'Plugin {name} has no previous release to roll back to; nothing was changed.')
             ready = read_json(self.paths, self.ready_path, 'prepared plugin swap')
             if ready:
                 if ready['request'] != request or ready['requester_uid'] != uid:
@@ -208,7 +230,14 @@ class Runner(Swap):
                     durable_unlink(self.ready_path)
                     raise ValueError('Registration changed while waiting for an upgrade; submit a new request.')
                 target = ready['target']
-                revision = target['commit_or_sha256']
+                revision = revision_of(target)
+                if request['action'] == 'update':
+                    pulled = target['image']
+            elif request['action'] == 'update':
+                target = registry.prepare(entry, name, request['version'], self.backend.artifact)
+                pulled = target['image']
+                revision = revision_of(target)
+                self.event(request, uid, 'verified', revision=revision)
             elif request['action'] == 'deploy':
                 def check_prepared(prepared):
                     nonlocal revision, identity_refusal
@@ -242,13 +271,20 @@ class Runner(Swap):
                                        {'bundle': spec['bundle'], 'sha256': revision})}
             else:
                 target = copy.deepcopy(entry['release']['previous'])
-                revision = target['commit_or_sha256']
-            scan_gate(self.paths, name, target['image_id'])
+                revision = revision_of(target)
+            try:
+                scan_gate(self.paths, name, self.image_id(target))
+            except Exception as exc:
+                if request['action'] != 'update':
+                    raise
+                raise Refusal(registry.scan_refusal(
+                    exc, request['version'], f'Nothing was changed: {name} keeps running its installed release.',
+                    'plugin-update')) from exc
             if not ready:
                 write_json(self.paths, self.ready_path, {'entry': entry, 'target': target, 'request': request,
                            'requester_uid': uid, 'claimed_at': claimed_at}, 'prepared plugin swap')
             with upgrade_section(self.paths), exclusive_lock(self.paths.config / 'plugins.lock'), project_lock(name, self.paths):
-                entries, current = self._entry(name)
+                entries, current = self._entry(name, request['action'])
                 if current != entry:
                     durable_unlink(self.ready_path)
                     raise ValueError('Registration changed during the build (nonce or revision); submit a new request.')
@@ -282,11 +318,13 @@ class Runner(Swap):
                          and 'No such file or directory' in (exc.stderr or ''))):
                 bundle = self._spec(request, entry)['bundle']
                 reason = f'Recorded bundle {bundle} is absent; upload it again or pass --bundle FILE explicitly.'
+            pulled = pulled or getattr(exc, 'pulled', None)
+            if pulled is not None and not journalled:
+                reason += self._discard_pulled(request['plugin'], pulled)
             if identity_refusal and 'Root command:' not in reason:
                 reason = reason.rstrip('. ') + '. ' + identity_refusal_hint(entry, name, getattr(exc, 'kind', None), request)
-            elif not journalled and not identity_refusal and entry is not None:
-                reason += ('; wait and retry.' if any(word in reason.lower() for word in ('busy', 'another', 'rate limit'))
-                           else '; fix the source and retry with --bundle or --ref.')
+            elif not journalled and not identity_refusal and entry is not None and not isinstance(exc, Refusal):
+                reason += self._retry_hint(reason, request, entry)
             try:
                 self.event(request, uid, status, reason, revision)
             except Exception as log_error:
@@ -314,6 +352,28 @@ class Runner(Swap):
             self.spool.finish(result['id'], result, notify=False)
         return result
 
+    @staticmethod
+    def _retry_hint(reason, request, entry):
+        if any(word in reason.lower() for word in ('busy', 'another', 'rate limit')):
+            return '; wait and retry.'
+        if request.get('action') == 'update':
+            return '; check the version is published and signed, then retry plugin-update.'
+        if registry.is_registry(entry['release']):
+            return '; fix the cause, then retry plugin-rollback.'
+        return '; fix the source and retry with --bundle or --ref.'
+
+    def image_id(self, release):
+        """The local image ID a release starts: recorded for source, resolved for a registry digest."""
+        return release['image_id'] if release.get('kind') == 'source' else registry.local_image(release['image'])
+
+    def _discard_pulled(self, name, image):
+        """Remove a refused registry pull unless the registration still pins it."""
+        try:
+            registry.discard_unless_pinned(image, [entry['release'] for entry in self.store.entries().values()])
+            return ''
+        except Exception as exc:
+            return f'; the refused image {image} could not be removed ({exc}); remove it with docker image rm as root'
+
     def scan(self, name, image):
         return scan_gate(self.paths, name, image)
 
@@ -323,8 +383,11 @@ class Runner(Swap):
                          basis=scan.basis, stopped_reason=scan.stopped_reason,
                          unscanned=tuple(scan.incomplete_reasons()))
 
-    def prune(self, name, release):
-        prune_images(self.paths, name, release)
+    def prune(self, name, release, images=()):
+        if release is not None and registry.is_registry(release):
+            registry.prune(name, release, images)
+        else:
+            prune_images(self.paths, name, release)
 
 
 def run_runner(paths):
