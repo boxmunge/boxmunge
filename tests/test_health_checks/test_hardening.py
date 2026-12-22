@@ -380,8 +380,10 @@ def test_aide_row_stays_ok_when_the_rebaseline_was_refused_and_warns_when_it_fai
     paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
     assert hardening.check_aide_status(paths).status == "ok"
     root_record.write_json(paths, paths.aide_rebaseline, {"status": "refused", "message": aide_rebaseline.REFUSED,
-                                                          "examples": ["/etc/passwd"]}, "x")
-    assert hardening.check_aide_status(paths).status == "ok"
+                                                          "count": 7, "examples": ["/etc/passwd"]}, "x")
+    check = hardening.check_aide_status(paths)
+    assert check.status == "ok" and "database not rebuilt" in check.detail and "7 change(s)" in check.detail
+    assert "/etc/passwd" in check.detail
     root_record.write_json(paths, paths.aide_rebaseline, {"status": "failed", "message": "aide --init failed (exit 1); the old database was kept"}, "x")
     check = hardening.check_aide_status(paths)
     assert check.status == "warn" and check.detail.startswith("aide --init failed") and "sudo" not in check.detail

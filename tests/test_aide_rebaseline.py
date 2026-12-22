@@ -60,9 +60,12 @@ def box(paths, tmp_path, monkeypatch):
     out = tmp_path / "report.txt"
     log = tmp_path / "aide-calls"
     aide = tmp_path / "fake-aide"
-    # --init writes where `-B database_out=file:X` says, else aide.conf's aide.db.new.
-    aide.write_text(f'#!/bin/sh\necho "$@" >> {log}\ndbout={db_dir}/aide.db.new\n'
-                    'for a; do case "$a" in database_out=file:*) dbout=${a#database_out=file:};; esac; last=$a; done\n'
+    # Like aide: --init writes the --config file's database_out (first setting); each
+    # config it is given is copied to `configs` (the private one is gone afterwards).
+    aide.write_text(f'#!/bin/sh\necho "$@" >> {log}\nconf=$2\n'
+                    f'{{ echo "== $*"; cat "$conf"; }} >> {tmp_path}/configs\n'
+                    'dbout=$(sed -n "s/^database_out=file://p" "$conf" | head -n 1)\n'
+                    'for a; do last=$a; done\n'
                     'case "$last" in\n'
                     f'--check) cat {out}; exit "$(cat {tmp_path}/rc)";;\n'
                     '--init) echo new > "$dbout"; exit 0;;\n'
@@ -81,6 +84,8 @@ def box(paths, tmp_path, monkeypatch):
         return mod.rebaseline(paths, root)
     run.db, run.log, run.root, run.dir, run.conf = db_dir / "aide.db", log, root, db_dir, conf
     run.private, run.vouched = db_dir / mod.PRIVATE_NAME, vouched
+    run.configs = lambda: (tmp_path / "configs").read_text()
+    run.leftover = lambda: sorted(p.name for p in db_dir.glob(".boxmunge-aide-*"))
     run.compare = lambda text: (tmp_path / "compare").write_text(text)
     run.record = lambda: json.loads(paths.aide_rebaseline.read_text())
     return run
@@ -91,7 +96,7 @@ def test_only_docker_and_boxmunge_differences_rebuild_the_database(box) -> None:
     assert status == "rebuilt", message
     assert box.db.read_text() == "new\n"
     assert not box.private.exists() and not box.db.with_name("aide.db.new").exists()
-    assert f"-B database_out=file:{box.private} --init" in box.log.read_text()
+    assert "--init" in box.log.read_text() and box.leftover() == []
     assert box.record()["status"] == "rebuilt"
 
 
@@ -139,9 +144,12 @@ def test_a_missing_aide_skips_without_a_record(paths, monkeypatch, tmp_path) -> 
 def test_health_records_a_refusal_without_warning(box, paths) -> None:
     """A refusal leaves AIDE as it was; its daily report stays the signal."""
     box(report(changed=["/etc/passwd"]), rc=4)
-    assert box.record()["status"] == "refused" and mod.problem(paths) is None
+    assert box.record()["status"] == "refused"
+    status, detail = mod.health_row(paths)
+    assert status == "ok" and "database not rebuilt" in detail and "1 change(s)" in detail and "/etc/passwd" in detail
     box(report(), rc=17)
-    assert mod.problem(paths).startswith("the AIDE check failed") and "sudo" not in mod.problem(paths)
+    status, detail = mod.health_row(paths)
+    assert status == "warn" and detail.startswith("the AIDE check failed") and "sudo" not in detail
 
 
 def test_the_command_is_root_only_and_registered() -> None:
@@ -183,7 +191,7 @@ def test_a_missing_database_is_recorded_and_health_warns(box, paths) -> None:
     box.db.unlink()
     status, message = box(report(), rc=0)
     assert status == "failed" and "missing" in message
-    assert mod.problem(paths) == message
+    assert mod.health_row(paths) == ("warn", message)
 
 
 def test_changes_made_between_the_check_and_the_init_are_not_blessed(box) -> None:
@@ -198,7 +206,7 @@ def test_a_clean_comparison_replaces_the_database(box) -> None:
     box.compare(report(changed=["/var/lib/docker/x"]))
     assert box(report(changed=["/var/lib/docker/x"]), rc=4)[0] == "rebuilt"
     assert "--compare" in box.log.read_text() and box.db.read_text() == "new\n"
-    assert f"-B database_new=file:{box.private} --compare" in box.log.read_text()
+    assert box.log.read_text().count(f"--config {box.dir}/.boxmunge-aide-") == 2
 
 
 def test_a_move_across_filesystems_is_recorded_and_the_old_database_kept(box, monkeypatch) -> None:
@@ -238,10 +246,10 @@ def test_a_stale_new_database_is_never_taken_for_this_inits_output(box, monkeypa
     stale.write_text("stale\n")
     real = mod._run
 
-    def silent_init(*args):
+    def silent_init(*args, **kw):
         if "--init" in args:
             return subprocess.CompletedProcess(args, 0, "", "")
-        return real(*args)
+        return real(*args, **kw)
 
     monkeypatch.setattr(mod, "_run", silent_init)
     status, _ = box(report(changed=["/var/lib/docker/x"]), rc=4)
@@ -250,15 +258,58 @@ def test_a_stale_new_database_is_never_taken_for_this_inits_output(box, monkeypa
 
 def test_the_daily_checks_database_out_is_never_touched(box) -> None:
     """Debian's dailyaidecheck writes aide.conf's database_out (aide.db.new) and can run
-    mid-rebaseline; the rebuild reads and writes only its own file."""
+    mid-rebaseline; --init and --compare run with a private aide.conf naming our own file."""
+    confd = box.dir.parent / "aide.conf.d"
+    confd.mkdir()
+    (confd / "90_boxmunge").write_text("!/var/lib/docker\n")
+    box.conf.write_text(f"@@define DBDIR {box.dir}\ndatabase_in=file:@@{{DBDIR}}/aide.db\n"
+                        f"database_out=file:{box.dir}/aide.db.new\n  database_new = file:{box.dir}/aide.db.new\n"
+                        f"@@x_include {confd} ^[a-zA-Z0-9_-]+$\n/etc Full\n")
     daily = box.db.with_name("aide.db.new")
     daily.write_text("daily\n")
     box.compare(report(changed=["/var/lib/docker/x"]))
     assert box(report(changed=["/var/lib/docker/x"]), rc=4)[0] == "rebuilt"
     assert box.db.read_text() == "new\n" and daily.read_text() == "daily\n"
-    calls = box.log.read_text().splitlines()
-    assert [c for c in calls if c.endswith("--init")] == [f"--config {box.conf} -B database_out=file:{box.private} --init"]
-    assert [c for c in calls if c.endswith("--compare")] == [f"--config {box.conf} -B database_new=file:{box.private} --compare"]
+    blocks = box.configs().split("== ")[1:]
+    assert [b.splitlines()[0].split()[-1] for b in blocks] == ["--check", "--init", "--compare"]
+    assert blocks[0].split("\n", 1)[1] == box.conf.read_text(), "--check reads aide.conf itself"
+    for block in blocks[1:]:
+        body = block.split("\n", 1)[1]
+        assert "aide.db.new" not in body
+        assert body.count(f"database_out=file:{box.private}\n") == 1
+        assert body.count(f"database_new=file:{box.private}\n") == 1
+        assert f"database_in=file:@@{{DBDIR}}/aide.db\n" in body and f"@@x_include {confd} " in body
+        assert "/etc Full" in body
+    assert box.leftover() == [], "the private config is removed"
+
+
+def test_a_database_setting_in_an_included_file_fails_loudly(box, tmp_path) -> None:
+    inc = tmp_path / "inc"
+    inc.mkdir()
+    (inc / "10_db").write_text(f"database_out=file:{box.dir}/elsewhere\n")
+    box.conf.write_text(f"@@x_include {inc} ^[a-z0-9_]+$\ndatabase_in=file:{box.db}\n")
+    status, message = box(report(changed=["/var/lib/docker/x"]), rc=4)
+    assert status == "failed" and "includes sets database_out" in message
+    assert "--init" not in (box.log.read_text() if box.log.exists() else "") and box.db.read_text() == "old"
+
+
+@pytest.mark.parametrize("how", ["init-fails", "compare-refuses", "timeout", "rebuilt"])
+def test_the_private_config_is_removed_on_every_exit(box, monkeypatch, how) -> None:
+    import subprocess
+    real = mod._run
+
+    def run(*args, **kw):
+        if how == "init-fails" and "--init" in args:
+            return subprocess.CompletedProcess(args, 1, "", "boom")
+        if how == "timeout" and "--compare" in args:
+            raise subprocess.TimeoutExpired("aide", 1)
+        return real(*args, **kw)
+    monkeypatch.setattr(mod, "_run", run)
+    if how == "compare-refuses":
+        box.compare(report(added=["/etc/passwd"]))
+    status, _ = box(report(changed=["/var/lib/docker/x"]), rc=4)
+    assert status == {"init-fails": "failed", "compare-refuses": "refused", "timeout": "failed", "rebuilt": "rebuilt"}[how]
+    assert box.leftover() == [] and not box.private.exists()
 
 
 def test_package_files_dpkg_vouches_for_do_not_stop_the_rebuild(box) -> None:
