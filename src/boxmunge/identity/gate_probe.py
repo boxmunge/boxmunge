@@ -216,6 +216,19 @@ def deploy_blocked(paths: BoxPaths) -> str | None:
             f"{command}; deploys go ahead once it passes.")
 
 
+def probe_due(paths: BoxPaths) -> bool:
+    """True when no result stands for the Caddy that runs (none recorded, or
+    one of another digest), so running the probe is what lets identity
+    deploys go ahead. False when one does (a pass or a failure), or when the
+    record or the running digest can't be read: deploy_blocked names those
+    fixes, and a recorded failure is fixed by the owner, not by probing again."""
+    try:
+        last, running = last_result(paths), running_image(paths)
+    except StateError:
+        return False
+    return last is None or last["digest"] != running
+
+
 # Entry points.
 
 def probe_deploy(paths: BoxPaths, project: str, manifest: dict, *, staging: bool,

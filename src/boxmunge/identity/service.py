@@ -9,7 +9,8 @@ way (its ExecStop lines need no Python, so they work from any release).
 
 There are no service verbs. The service starts with the first identity
 deploy (`ensure_running`, which root's identity helper calls before it talks
-to the admin socket) and stops when the last realm is retired
+to the admin socket, then `ensure_probed`, the gate probe that deploy needs)
+and stops when the last realm is retired
 (`stop_after_last_retire`). A box with no identity never runs, pulls or
 enables any of it. Restarting it never restarts Caddy.
 
@@ -89,6 +90,11 @@ class Docker:
         result = self.run("container", "inspect", "--format", "{{.Config.Image}}", name)
         return result.stdout.strip() if result.returncode == 0 else None
 
+    def status(self, name: str) -> str | None:
+        """The container's state (running, exited, ...), or None when there is none."""
+        result = self.run("container", "inspect", "--format", "{{.State.Status}}", name)
+        return result.stdout.strip() if result.returncode == 0 else None
+
     def health(self, name: str) -> str:
         return self.check("container", "inspect", "--format", "{{.State.Health.Status}}", name).strip()
 
@@ -149,11 +155,16 @@ def _digest_of(reference: str) -> str:
 
 
 def render_compose(paths, image: str) -> str:
-    """The compose file for `image`, a digest reference (Verified.reference)."""
+    """The compose file for `image`, a digest reference (Verified.reference).
+    Raises SeccompError (a ValueError) for vendored seccomp profiles it can't use."""
+    import json
+
+    from boxmunge.identity.seccomp import security_opts
     template = resources.files("boxmunge.identity").joinpath("compose.yml").read_text(encoding="utf-8")
+    opts = {f"{role.upper()}_SECURITY_OPT": json.dumps(values) for role, values in security_opts().items()}
     return string.Template(template).substitute(
         IMAGE=image, IDENTITY=str(host_paths.identity_root(paths)),
-        RUN=str(host_paths.RUN_ROOT), TOKEN_DIR=str(host_paths.token_dir(paths)))
+        RUN=str(host_paths.RUN_ROOT), TOKEN_DIR=str(host_paths.token_dir(paths)), **opts)
 
 
 def _write_compose(paths, image: str) -> bool:
@@ -170,11 +181,18 @@ def _write_compose(paths, image: str) -> bool:
 
 
 def _up(paths, image: str, docker: Docker, *, exists: bool) -> None:
-    """compose up on `image`. A changed definition would let Compose recreate
-    signer and admin while front still runs, so the old containers are stopped
-    first, in order."""
-    if _write_compose(paths, image) and exists:
-        stop_containers(docker)
+    """compose up on `image`. Compose leaves a running container running, so
+    whatever runs is stopped first, in order, when the definition changed
+    (Compose would recreate signer and admin while front still runs) or when
+    only some of the three run (one started outside the unit, say): the unit
+    starts all three, signer first."""
+    changed = _write_compose(paths, image)
+    if exists:
+        states = {name: docker.status(name) for name in host_paths.STOP_ORDER}
+        running = [name for name, state in states.items() if state == "running"]
+        if running and (changed or len(running) < len(states)):
+            for name in running:
+                docker.stop(name)
     docker.bring_up(host_paths.compose_file(paths))
 
 
@@ -267,8 +285,7 @@ def prepare(paths) -> str | None:
 
 # ---- the start hook and the stop ------------------------------------------------------------------
 
-def ensure_running(paths, *, probe_blocked: Callable[[object], str | None] | None = None,
-                   wait: float = START_WAIT, sleep: Callable[[float], None] = time.sleep,
+def ensure_running(paths, *, wait: float = START_WAIT, sleep: Callable[[float], None] = time.sleep,
                    clock=time.monotonic) -> list[str]:
     """Started by the first identity ensure, before it talks to the admin socket.
     Returns the deploy's lines ([] when it already runs). Raises ServiceError.
@@ -292,15 +309,43 @@ def ensure_running(paths, *, probe_blocked: Callable[[object], str | None] | Non
             raise ServiceError(f"The identity service is still starting (its first start fetches and checks its "
                                f"image). Deploy again in a minute; journalctl -u {host_paths.UNIT} shows progress.")
         sleep(1)
-    lines = [STARTED_FIRST if first else "Started the identity service again (it was stopped)."]
-    if probe_blocked is None:
-        from boxmunge.identity.gate_probe import deploy_blocked as probe_blocked
-    if probe_blocked(paths) is not None:
-        # The probe runs a throwaway Caddy (minutes at worst): it is the timer's unit, started now.
-        systemctl("start", "--no-block", PROBE_UNIT)
-        lines.append("Checking that Caddy gates routes (the gate probe runs now); identity deploys go ahead once "
-                     "it passes.")
-    return lines
+    return [STARTED_FIRST if first else "Started the identity service again (it was stopped)."]
+
+
+def ensure_probed(paths, *, deadline: float, sleep: Callable[[float], None] = time.sleep,
+                  clock=time.monotonic) -> list[str]:
+    """After ensure_running, before the identity ensure changes anything: no
+    identity deploy goes ahead until the gate probe passed on the Caddy that
+    runs (gate_probe.deploy_blocked). When no result stands for that Caddy
+    (the first identity deploy, or Caddy moved without a probe), the probe
+    runs now, as its own unit (a throwaway Caddy; the helper's alarm must not
+    cut it off), and is waited for until `deadline` (clock time). Its unit
+    runs only while the identity service is enabled, hence after
+    ensure_running. A recorded failure is not run again: it names its fix.
+    Returns the deploy's lines; raises ServiceError when deploys stay stopped."""
+    from boxmunge.identity import gate_probe
+    blocked = gate_probe.deploy_blocked(paths)
+    if blocked is None:
+        return []
+    if not gate_probe.probe_due(paths):
+        raise ServiceError(blocked)
+    systemctl("reset-failed", PROBE_UNIT)      # an earlier run's failure must not read as this one's
+    if systemctl("start", "--no-block", PROBE_UNIT) != 0:
+        raise ServiceError(f"The gate probe could not be started, so identity deploys stay stopped. Read "
+                           f"journalctl -u {PROBE_UNIT}, fix what it names, then deploy again.")
+    while gate_probe.probe_due(paths):
+        if systemctl("is-failed", "--quiet", PROBE_UNIT) == 0:
+            raise ServiceError(f"The gate probe could not run, so identity deploys stay stopped. Read "
+                               f"journalctl -u {PROBE_UNIT}, fix what it names, then deploy again.")
+        if clock() >= deadline:
+            raise ServiceError(f"The gate probe is still checking the Caddy that runs (identity deploys wait "
+                               f"for it once per Caddy version). Deploy again in a minute; journalctl -u "
+                               f"{PROBE_UNIT} shows progress.")
+        sleep(1)
+    blocked = gate_probe.deploy_blocked(paths)
+    if blocked is not None:
+        raise ServiceError(blocked)
+    return ["Gate probe passed on the Caddy that runs."]
 
 
 def stop_after_last_retire(paths) -> list[str]:

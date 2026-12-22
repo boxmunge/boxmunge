@@ -2,7 +2,8 @@
 Description=boxmunge identity service (tungstenn-ng: signer, admin, front)
 Requires=docker.service
 After=docker.service
-# Restarted with Docker, so its containers (restart: on-failure) come back in order.
+# Restarted with Docker. Its containers have no restart policy, so this unit is
+# the only thing that starts them, in order, after boot or a Docker restart.
 PartOf=docker.service
 # Enabled by the first identity deploy (boxmunge.identity.service.ensure_running)
 # and disabled when the last realm is retired; the installer only copies it.
@@ -19,9 +20,10 @@ WorkingDirectory=/
 ExecStart=/opt/boxmunge/env-active/bin/python -I -m boxmunge.identity.service start
 # Front first, then admin, then signer: nothing is staged after admin's final
 # journal flush on SIGTERM. Plain docker, so any release (or none) can stop it.
-ExecStop=/usr/bin/docker stop --time 30 boxmunge-idp-front
-ExecStop=/usr/bin/docker stop --time 30 boxmunge-idp-admin
-ExecStop=/usr/bin/docker stop --time 30 boxmunge-idp-signer
+# "-": a container that is missing must not keep the others running.
+ExecStop=-/usr/bin/docker stop --time 30 boxmunge-idp-front
+ExecStop=-/usr/bin/docker stop --time 30 boxmunge-idp-admin
+ExecStop=-/usr/bin/docker stop --time 30 boxmunge-idp-signer
 TimeoutStartSec=15min
 TimeoutStopSec=150
 StandardOutput=journal

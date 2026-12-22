@@ -1,18 +1,21 @@
 # The identity service (tungstenn-ng), contract v2 §2.2-2.3: three containers
 # from one image digest. Rendered by boxmunge.identity.service into
 # identity/compose.yml (root's): the image is always named by digest, never a tag.
-# Do not edit the rendered file; every start writes it again.
+# Do not edit the rendered file; every start writes it again. Each role's
+# security_opt (no-new-privileges, and its seccomp profile where one is
+# vendored for this pin) comes from boxmunge.identity.seccomp.
 name: boxmunge-idp
 
 x-hardening: &hardening
   image: ${IMAGE}
   read_only: true
   cap_drop: [ALL]
-  security_opt: ["no-new-privileges:true"]
-  # on-failure: a crash restarts the container, but boot and a Docker restart
-  # always go through boxmunge-idp.service (PartOf=docker.service), which keeps
-  # the start order. unless-stopped would let dockerd start all three at once.
-  restart: "on-failure:5"
+  # Never restarted by dockerd: boxmunge-idp.service (PartOf=docker.service)
+  # is the only thing that starts them, signer, admin, then front, each
+  # healthy first. A restart policy would let dockerd bring back a container
+  # killed at a stop (exit 137) on its own, out of order, even with the unit
+  # gone (a forced downgrade). A crash is health's error, fixed by the unit.
+  restart: "no"
   logging:
     driver: json-file
     options: {max-size: "10m", max-file: "3"}
@@ -29,6 +32,7 @@ services:
     <<: *hardening
     container_name: boxmunge-idp-signer
     command: ["signer"]
+    security_opt: ${SIGNER_SECURITY_OPT}
     user: "64102:64102"
     group_add: ["64100"]
     network_mode: none
@@ -45,6 +49,7 @@ services:
     <<: *hardening
     container_name: boxmunge-idp-admin
     command: ["admin"]
+    security_opt: ${ADMIN_SECURITY_OPT}
     user: "64103:64100"
     network_mode: none
     mem_limit: 64m
@@ -67,6 +72,7 @@ services:
     <<: *hardening
     container_name: boxmunge-idp-front
     command: ["front"]
+    security_opt: ${FRONT_SECURITY_OPT}
     user: "64101:64100"
     networks: [ingress]
     mem_limit: 96m

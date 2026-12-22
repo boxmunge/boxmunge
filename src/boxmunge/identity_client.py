@@ -238,7 +238,11 @@ def probation_refusal(paths) -> str | None:
 
 def ensure(paths, project: str, *, staging: bool) -> None:
     """Provision the project's identity for the release on disk (production, or the
-    staged release). Raises DeployRefused with the helper's own words."""
+    staged release). Raises DeployRefused with the helper's own words.
+
+    The gate probe is root's check, made by the helper: it starts the identity
+    service and runs the probe first when no result stands for the Caddy that
+    runs (the first identity deploy), and refuses while it hasn't passed."""
     validate_project_name(project)
     from boxmunge.manifest import ManifestError
     from boxmunge.upgrade_state import UpgradeStateUnreadable
@@ -248,12 +252,9 @@ def ensure(paths, project: str, *, staging: bool) -> None:
     except (ManifestError, UpgradeStateUnreadable) as exc:
         raise DeployRefused([f"Identity setup refused: {exc}. Nothing was changed. Fix it and deploy "
                              f"again."]) from exc
-    if uses:
-        if refusal is None:
-            from boxmunge.identity import gate_probe
-            refusal = gate_probe.deploy_blocked(paths)
-        if refusal is not None:
-            raise DeployRefused([f"Identity setup refused: {refusal} Nothing was changed."])
+    if refusal is not None:
+        raise DeployRefused([f"Identity setup refused: {refusal} Nothing was changed. Fix: deploy again "
+                             f"once the probation has ended."])
     try:
         _pass_through(_run(paths, ["ensure", project, *(["--staging"] if staging else [])]))
     except IdentityHelperError as err:
