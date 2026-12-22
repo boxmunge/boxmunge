@@ -492,7 +492,9 @@ restore_slot_units() {
 # the apply has not migrated yet (plugin grants, plugin repair). So across that
 # window they are kept running on the release being replaced: the hold file
 # stops an idle exit, every service whose socket listens is started now, and
-# the apply's platform-service refresh restarts them on the new code. Without
+# the apply's platform-service refresh restarts them on the new code. A
+# rollback holds them the same way across its swap back and re-apply
+# (complete_rollback). Without
 # the UI no socket listens and nothing is held. release_apid_hold runs after
 # the apply and from the EXIT trap (cleanup_scratch); a hold a killed upgrade
 # leaves only keeps the services running until boot empties /run.
@@ -509,6 +511,12 @@ hold_apid_services() {
     mkdir -p "${APID_HOLD_FILE%/*}"
     : > "$APID_HOLD_FILE"
     APID_HELD=1
+    # Every exit path ends the hold (cleanup_scratch); check-probation's
+    # rollback has no trap of its own.
+    [[ -n "$(trap -p EXIT)" ]] || trap cleanup_scratch EXIT
+    # A service that decided to exit just before the hold appeared is gone
+    # within the second, so the start below brings it back on this release.
+    sleep 1
     while read -r unit _; do
         [[ "$unit" =~ ^boxmunge-apid(-gate|@[0-9]+)\.socket$ ]] || continue
         systemctl start "${unit%.socket}.service" \

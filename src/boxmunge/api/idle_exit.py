@@ -15,16 +15,19 @@ before it switches releases and removes it after the new release's apply
 (units.sh hold_apid_services): a service that exited in between would be
 started by the next sign-in on the new code before the apply has migrated
 the state it reads. A hold left behind by a killed upgrade only keeps the
-services running; /run is emptied at boot.
+services running; /run is emptied at boot, and a hold older than
+HOLD_STALE is ignored (no upgrade window lasts that long).
 """
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 
 from boxmunge.api.server import UnixHTTPServer
 
 HOLD = Path("/run/boxmunge/apid-upgrade-hold")
+HOLD_STALE = 2 * 60 * 60
 
 # Long enough that an owner moving between pages, or a status screen polling
 # every 15 s, never waits for a start; short enough that a box nobody is
@@ -42,6 +45,7 @@ class IdleExitServer(UnixHTTPServer):
         self.idle_after = idle_after
         self.idled = False
         self._last_active = time.monotonic()
+        self._stale_said = False
 
     def _request_done(self, request) -> None:
         with self._live_changed:
@@ -54,11 +58,24 @@ class IdleExitServer(UnixHTTPServer):
             due = not self._live and time.monotonic() - self._last_active >= self.idle_after
         if not due:
             return
-        if HOLD.exists():
+        if self._held():
             with self._live_changed:
                 self._last_active = time.monotonic()
             return
         raise _Idle
+
+    def _held(self) -> bool:
+        try:
+            age = time.time() - HOLD.stat().st_mtime
+        except FileNotFoundError:
+            return False
+        if age < HOLD_STALE:
+            return True
+        if not self._stale_said:
+            self._stale_said = True
+            print(f"boxmunge-apid: ignoring the upgrade hold {HOLD}: it is {age / 3600:.1f} h old, "
+                  "so the upgrade that made it has ended. Remove it as root.", file=sys.stderr)
+        return False
 
     def serve_forever(self, poll_interval: float = 0.5) -> None:
         try:

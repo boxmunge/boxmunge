@@ -196,3 +196,21 @@ def test_an_upgrade_hold_keeps_a_quiet_server_up(listener, tmp_path, monkeypatch
     assert server.idled
     server.server_close()
     server.drain()
+
+
+@linux_only
+def test_a_stale_hold_is_ignored_and_said_once(listener, tmp_path, monkeypatch, capsys):
+    from boxmunge.api import idle_exit
+    hold = tmp_path / "hold"
+    hold.touch()
+    old = time.time() - idle_exit.HOLD_STALE - 60
+    os.utime(hold, (old, old))
+    monkeypatch.setattr(idle_exit, "HOLD", hold)
+    sock, _ = listener
+    server = _server(sock, _App(), 0.1)
+    _run(server).join(5)
+    assert server.idled
+    assert server._held() is False
+    assert capsys.readouterr().err.count("ignoring the upgrade hold") == 1
+    server.server_close()
+    server.drain()
