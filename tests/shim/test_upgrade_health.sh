@@ -220,14 +220,91 @@ expect 0 "not counted against 1.5.0: ufw" "probation: an error from before the u
 ! rolled_back && pass "probation: no rollback for a pre-existing error" || fail "rolled back"
 drop_root
 
+# A new error rolls back only when the same check errors on two runs in a
+# row: one sample can catch a check mid-change (a timer whose job is just
+# finishing). The marker of the first time is keyed by the live slot.
+failed_marker() { cat "$BOXMUNGE_ROOT/upgrade-root/health-failed" 2>/dev/null || true; }
 on_probation "health-report 2 ufw caddy" "a report ufw"
+printf '%s\n' '#!/usr/bin/env bash' '[[ -z "${BM_STAGE:-}" ]] || echo "report stage=$BM_STAGE detail=$BM_DETAIL" >> "$BOXMUNGE_ROOT/calls"' \
+    'exit 0' > "$BOXMUNGE_ROOT/env-b/bin/python"
 run_shim check-probation
-expect 1 "New health errors since the upgrade: caddy" "probation: a new error rolls back"
+expect 0 "new health errors since the upgrade: caddy (caddy: down); 1.5.0 is rolled back if the same check fails on the next run" \
+    "probation: a new error the first time is logged with its detail"
+! rolled_back && [[ "$(failed_marker)" == "a caddy" ]] && pass "probation: no rollback yet, the first time is marked" \
+    || fail "rolled back or marker '$(failed_marker)': $OUT"
+run_shim check-probation
+expect 1 "New health errors since the upgrade: caddy, on two runs in a row (caddy: down)" "probation: the same new error twice in a row rolls back"
 rolled_back && pass "probation: 1.4.0 is live again" || fail "not rolled back"
+grep -q "report stage=health_probation detail=new_health_errors: caddy (caddy: down)" "$BOXMUNGE_ROOT/calls" \
+    && pass "probation: the failure report carries the check's detail" || fail "calls: $(cat "$BOXMUNGE_ROOT/calls")"
+[[ -z "$(failed_marker)" ]] && pass "probation: the rollback clears the marker" || fail "marker survived: $(failed_marker)"
 drop_root
+
+# Error, then a clean run: no rollback, and the marker is gone.
+on_probation "health-report 2 timers"
+run_shim check-probation
+mock_server a "case \"\$1\" in health) exec health-report 0 ;; esac; exit 0"
+run_shim check-probation
+expect 0 "" "probation: an error then a clean run carries on"
+! rolled_back && [[ -z "$(failed_marker)" ]] && pass "probation: a clean run clears the first time" \
+    || fail "rolled back or marker '$(failed_marker)': $OUT"
+mock_server a "case \"\$1\" in health) exec health-report 2 timers ;; esac; exit 0"
+run_shim check-probation
+expect 0 "rolled back if the same check fails on the next run" "probation: an error after a clean run is a first time again"
+! rolled_back && pass "probation: no rollback after error, clean, error" || fail "rolled back: $OUT"
+drop_root
+
+# Error in A, then in B: a first time for B, not a rollback; B again rolls back.
+on_probation "health-report 2 timers"
+run_shim check-probation
+mock_server a "case \"\$1\" in health) exec health-report 2 caddy ;; esac; exit 0"
+run_shim check-probation
+expect 0 "new health errors since the upgrade: caddy" "probation: a different check the next time is a first time for it"
+! rolled_back && [[ "$(failed_marker)" == "a caddy" ]] && pass "probation: the marker moves to the new check" \
+    || fail "rolled back or marker '$(failed_marker)': $OUT"
+run_shim check-probation
+expect 1 "Rollback complete" "probation: the new check failing again rolls back"
+drop_root
+
+# A run that gives no verdict between two errors neither clears nor counts.
+on_probation "health-report 2 caddy"
+run_shim check-probation
+mock_server a "case \"\$1\" in health) exit 1 ;; esac; exit 0"
+run_shim check-probation
+expect 0 "gave no valid report" "probation: no verdict after a first error waits"
+[[ "$(failed_marker)" == "a caddy" ]] && pass "probation: no verdict leaves the first time in place" || fail "marker '$(failed_marker)'"
+mock_server a "case \"\$1\" in health) exec health-report 2 caddy ;; esac; exit 0"
+run_shim check-probation
+expect 1 "on two runs in a row" "probation: the same error on the next judged run rolls back"
+drop_root
+
+# A first time recorded for the other slot belongs to another upgrade.
+on_probation "health-report 2 caddy"
+echo "b caddy" > "$BOXMUNGE_ROOT/upgrade-root/health-failed"
+run_shim check-probation
+expect 0 "rolled back if the same check fails on the next run" "probation: another slot's first time does not count"
+drop_root
+
+# The detail is what the check said, made printable and quote-free.
+DETBIN="$(mktemp -d)"
+cat > "$DETBIN/timers-unscheduled" <<'EOS'
+#!/usr/bin/env bash
+echo '{"healthy": false, "exit_code": 2, "checks": [{"name": "docker", "status": "ok", "detail": ""}, {"name": "timers", "status": "error", "detail": "x.timer has no next elapse (SubState=waiting, triggers \"x.service\")"}]}'
+exit 2
+EOS
+chmod +x "$DETBIN/timers-unscheduled"
+PATH="$DETBIN:$PATH" on_probation "timers-unscheduled"
+PATH="$DETBIN:$PATH" run_shim check-probation
+expect 0 "new health errors since the upgrade: timers (timers: x.timer has no next elapse (SubState=waiting, triggers 'x.service'))" \
+    "probation: the first time logs the failing check's detail"
+PATH="$DETBIN:$PATH" run_shim check-probation
+expect 1 "on two runs in a row (timers: x.timer has no next elapse" "probation: the rollback logs the failing check's detail"
+drop_root
+rm -rf "$DETBIN"
 
 # A baseline recorded for the other slot belongs to another upgrade.
 on_probation "health-report 2 ufw" "b report ufw"
+run_shim check-probation
 run_shim check-probation
 expect 1 "Rollback complete" "probation: another slot's baseline does not excuse an error"
 drop_root

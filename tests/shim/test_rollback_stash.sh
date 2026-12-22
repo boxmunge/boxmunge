@@ -36,6 +36,7 @@ box() {
     [[ "${1:-}" == none ]] || echo "1.5.0 $RECORDED $(record_of "$BOXMUNGE_ROOT/stashes/$RECORDED")" \
         > "$BOXMUNGE_ROOT/upgrade-root/upgrade-stash"
     write_probation "1.5.0" "b" "$SOON"
+    failed_once
     [[ "${1:-}" != none ]] || rm "$BOXMUNGE_ROOT/upgrade-root/upgrade-stash"
     : > "$BOXMUNGE_ROOT/calls"
 }

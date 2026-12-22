@@ -26,6 +26,7 @@ exit 0"
         > "$BOXMUNGE_ROOT/env-a/bin/python"
     chmod +x "$BOXMUNGE_ROOT/env-a/bin/python"
     write_probation "1.2.3" "b" "$SOON"
+    failed_once
     run_shim check-probation
 }
 # The API service hold's socket listing (units.sh) is not one of the calls checked here.

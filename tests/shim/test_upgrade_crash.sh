@@ -381,6 +381,7 @@ done
 
 installed
 upgrade_killed_at none
+failed_once
 run_killed FAIL_HEALTH=1 KILL_AT=link2 -- check-probation
 [[ "$RC" -eq 137 && "$(live)" == a && "$(cat "$BOXMUNGE_ROOT/upgrade-state/active-slot")" == b ]] \
     && pass "probation rollback: killed between env-active and active-slot" || fail "probation rollback: rc=$RC live=$(live) $OUT"

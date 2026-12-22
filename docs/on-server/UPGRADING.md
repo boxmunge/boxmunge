@@ -464,8 +464,8 @@ deploy> log --tail 60
 
 ### Probation
 
-For six hours after the upgrade the box watches its own health. A new health error makes it
-roll back to your old release on its own (see below). During probation:
+For six hours after the upgrade the box watches its own health. A new health error seen on two
+checks in a row (5 minutes apart) makes it roll back to your old release on its own (see below). During probation:
 
 - `legacy-stage` waits for probation to end.
 - A deploy, rollback, restore or `backup` ends probation early and keeps the new release,
@@ -569,7 +569,7 @@ blocklist as above. (From the code: the rehearsal's 0.9 failures were all later 
 **It rolled back during probation.** You see:
 
 ```
-boxmunge-upgrade: New health errors since the upgrade: <check>
+boxmunge-upgrade: New health errors since the upgrade: <check>, on two runs in a row (<check>: <what it said>)
 boxmunge-upgrade: CRITICAL: 0.11.x failed its probation health check during probation — rolling back
 ...
 boxmunge-upgrade: Rollback complete: reverted to boxmunge 0.10.1

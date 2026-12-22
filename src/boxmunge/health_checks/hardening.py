@@ -238,12 +238,45 @@ def check_sysctl_hardening() -> HealthCheck:
     return HealthCheck("sysctl", "ok", "Kernel parameters hardened")
 
 
+# One read of each timer: two reads (the timer, then its service) can fall
+# either side of the job finishing and see a healthy timer as unscheduled.
+_TIMER_PROPS = "NextElapseUSecRealtime,NextElapseUSecMonotonic,SubState,Unit"
+_NO_ELAPSE = ("", "0", "infinity", "n/a")
+
+
+def _timer_unscheduled(timer: str) -> str | None:
+    """Why an active timer has nothing scheduled, or None when it does.
+
+    SubState=running means the timer fired and its job has not ended yet:
+    systemd re-arms the timer when the job ends, so it counts as scheduled.
+    """
+    try:
+        shown = _run(["systemctl", "show", "-p", _TIMER_PROPS, timer], timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"could not read {timer} state ({exc})"
+    if shown.returncode != 0:
+        why = shown.stderr.strip() or f"exit {shown.returncode}"
+        return f"could not read {timer} state ({why})"
+    props = {k: v.strip() for k, v in
+             (line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)}
+    if any(props.get(key, "") not in _NO_ELAPSE
+           for key in ("NextElapseUSecRealtime", "NextElapseUSecMonotonic")):
+        return None
+    sub = props.get("SubState", "")
+    if not sub:
+        return f"could not read {timer} state (no next elapse and SubState missing)"
+    if sub == "running":
+        return None
+    unit = props.get("Unit") or "its unit"
+    return (f"{timer} has no next elapse (SubState={sub}, triggers {unit}); "
+            f"run: systemctl restart {timer}")
+
+
 def check_systemd_timers() -> HealthCheck:
     """Check that every boxmunge systemd timer install.sh enables is active.
 
     Each one is the only thing that runs its job: without auto-update, for
     example, neither security releases nor the OS-update alert happen.
-    A timer can have no next elapse while its triggered service is running.
     """
     inactive = []
     unscheduled = []
@@ -256,30 +289,9 @@ def check_systemd_timers() -> HealthCheck:
         except (FileNotFoundError, subprocess.TimeoutExpired):
             inactive.append(timer)
             continue
-        try:
-            shown = _run(["systemctl", "show", "-p",
-                          "NextElapseUSecRealtime,NextElapseUSecMonotonic,Unit", timer], timeout=5)
-            props = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
-            if shown.returncode != 0:
-                why = shown.stderr.strip() or f"exit {shown.returncode}"
-                unscheduled.append(f"{timer}: cannot read next elapse or triggered unit ({why})")
-            elif all(props.get(key, "").strip() in ("", "0", "infinity", "n/a")
-                     for key in ("NextElapseUSecRealtime", "NextElapseUSecMonotonic")):
-                unit = props.get("Unit", "").strip()
-                if not unit:
-                    unscheduled.append(f"{timer} has no next elapse; cannot read triggered unit (Unit missing)")
-                    continue
-                service = _run(["systemctl", "show", "-p", "ActiveState", unit], timeout=5)
-                state = dict(line.split("=", 1) for line in service.stdout.splitlines()
-                             if "=" in line).get("ActiveState", "").strip()
-                if service.returncode != 0 or not state:
-                    why = service.stderr.strip() or f"exit {service.returncode}, ActiveState={state!r}"
-                    unscheduled.append(f"{timer} has no next elapse; cannot read {unit} ActiveState ({why})")
-                elif state not in ("activating", "active", "reloading"):
-                    unscheduled.append(f"{timer} has no next elapse ({unit} ActiveState={state}); "
-                                       f"run: systemctl restart {timer}")
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            unscheduled.append(f"{timer}: cannot read timer or triggered unit state ({exc})")
+        problem = _timer_unscheduled(timer)
+        if problem is not None:
+            unscheduled.append(problem)
     if unscheduled:
         return HealthCheck("timers", "error", "; ".join(unscheduled))
     try:

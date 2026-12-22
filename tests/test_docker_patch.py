@@ -391,3 +391,24 @@ def test_the_run_is_root_only(paths: BoxPaths, monkeypatch, capsys) -> None:
 def test_the_service_unit_and_cli_name_agree() -> None:
     unit = Path(__file__).resolve().parents[1] / "systemd" / "boxmunge-docker-patch.service"
     assert "ExecStart=/opt/boxmunge/bin/boxmunge docker-patch\n" in unit.read_text()
+
+
+def test_an_upgrade_in_probation_defers_the_patch_until_it_ends(paths: BoxPaths, box: Box) -> None:
+    """The daemon restart would make the probation's health checks error and
+    roll a healthy release back, so the run waits for the probation to end."""
+    paths.probation.parent.mkdir(parents=True, exist_ok=True)
+    paths.probation.write_text('{"version": "1.5.0"}\n')
+    assert _run(paths) == 0
+    assert box.installs == []
+    assert _record(paths)["result"] == "deferred"
+    assert _record(paths)["detail"] == "waiting: an upgrade is in probation"
+    paths.probation.unlink()
+    assert _run(paths, IN_WINDOW.replace(minute=35)) == 0
+    assert _record(paths)["result"] == "patched"
+
+
+def test_the_operators_run_now_is_not_held_by_probation(paths: BoxPaths, box: Box) -> None:
+    paths.probation.parent.mkdir(parents=True, exist_ok=True)
+    paths.probation.write_text('{"version": "1.5.0"}\n')
+    assert docker_patch.run_now(paths) == 0
+    assert len(box.installs) == 1

@@ -61,6 +61,7 @@ exec "$BOXMUNGE_ROOT/env-a/bin/python-original" "$@"
 EOF
     chmod +x "$BOXMUNGE_ROOT/env-a/bin/python"
     write_probation 0.13.0 b "$SOON"
+    failed_once
 }
 
 for apply in 0 1; do
