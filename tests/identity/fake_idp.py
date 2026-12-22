@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""An in-memory identity service speaking contract v1 on the admin socket.
+"""An in-memory identity service speaking contract v2 on the admin socket.
 
 Built from the vendored schemas and strict in both directions:
 - every request is validated against the request envelope and the op's args
@@ -152,12 +152,12 @@ class FakeIdp:
             return self._refusal(req_id, "unsupported_version", "/v", "Only version 1 is supported.", "Send v: 1.")
         op = request.get("op")
         if op not in cs.op_names():
-            return self._refusal(req_id, "unknown_op", "/op", f"{op!r} isn't an op.", "Use a contract v1 op.")
+            return self._refusal(req_id, "unknown_op", "/op", f"{op!r} isn't an op.", "Use a contract v2 op.")
         bad = cs.validate(request, "envelope.request.json")
         if bad:
             v = bad[0]
             return self._refusal(req_id, cs.refusal_code(v), v.pointer, f"{v.pointer} {v.message}.",
-                                 "Correct the request to match contract v1.")
+                                 "Correct the request to match contract v2.")
         return self._run(req_id, op, request["args"])
 
     def _run(self, req_id: str, op: str, args: dict) -> dict:
@@ -339,7 +339,7 @@ class FakeIdp:
 
     def op_export_snapshot(self, args):
         r = self.realm_or_refuse(args["realm"])
-        if r.state in ("store_too_new", "journal_too_new"):
+        if r.state in ("store_too_new", "store_not_migrated", "journal_too_new"):
             raise Refuse("realm_not_ready", "/args/realm", f"Realm {r.slug} is {r.state}.", "Upgrade the identity service.")
         file = f"{r.realm_id}-{self.clock.strftime('%Y%m%dT%H%M%SZ')}.sqlite"
         self.snapshots[file] = copy.deepcopy(r)
@@ -347,7 +347,7 @@ class FakeIdp:
         head = r.journal[-1] if r.journal else {"seq": 0, "hash": "0" * 64}
         self.journal(r, "snapshot.taken")
         return {"file": file, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
-                "realm_id": r.realm_id, "realm": r.slug, "store_schema": 1,
+                "realm_id": r.realm_id, "realm": r.slug, "store_schema": 2,
                 "journal_head": {"seq": head["seq"], "hash": head["hash"]}, "taken_at": self.now()}
 
     def op_journal_export(self, args):
@@ -416,11 +416,11 @@ class FakeIdp:
                 warnings.append({"code": "brand_asset_missing", "message": f"Realm {r.slug} misses a brand image."})
             last = r.journal[-1] if r.journal else None
             rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": r.state,
-                         "store_schema": 1 if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
+                         "store_schema": 2 if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
                          "journal_last_seq": last["seq"] if last else 0, "journal_last_at": last["at"] if last else None,
                          "journal_pending": 0, "journal_head_ok": True, "keys_consistent": True,
                          "warnings": warnings, "key_rotation_due_at": self.later(86400 * 90) if ready else None})
-        return {"version": VERSION, "contract": 1, "store_schema": 1, "signer": self.signer,
+        return {"version": VERSION, "contract": 2, "store_schema": 2, "signer": self.signer,
                 "journal_writable": True, "warnings": [], "realms": rows}
 
 

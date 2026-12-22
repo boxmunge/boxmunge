@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Client for the identity service's admin socket (contract v1 §6).
+"""Client for the identity service's admin socket (contract v2 §6).
 
 Only the root helper uses this: being able to connect to the socket is the
 authorisation, so nothing else on the box may reach it. Every request is
@@ -44,7 +44,7 @@ class IdentityRefusal(Exception):
 def _contract_breach(op: str, field: str, what: str) -> IdentityRefusal:
     return IdentityRefusal(
         op, "internal", field,
-        f"The identity service's answer to {op} breaks contract v1: {field or '/'} {what}.",
+        f"The identity service's answer to {op} breaks contract v2: {field or '/'} {what}.",
         "Check that the identity service image matches this boxmunge release "
         "(boxmunge health), and report it if it does.")
 
@@ -108,7 +108,7 @@ class AdminClient:
 
     def call(self, op: str, args: dict) -> dict:
         if op not in cs.op_names():
-            raise ValueError(f"{op!r} is not a contract v1 op")
+            raise ValueError(f"{op!r} is not a contract v2 op")
         request = {"v": 1, "id": self.new_id(), "op": op, "actor": self.actor, "args": args}
         bad = cs.validate(request, "envelope.request.json")
         if bad:
@@ -165,7 +165,7 @@ _STATUS_NULLABLE_WHEN_READY = {"disabled_at", "secret_rotated_at",
 _LIST_ROW_READY = ("display_name", "revision", "clients", "users_active")
 # The only states whose counts may be null: a restore awaiting finalise and the
 # not-ready ones. Every other state, `ready` and any the schemas add, must count.
-NULLABLE_STATES = frozenset({"awaiting_finalise", "store_too_new", "journal_too_new"})
+NULLABLE_STATES = frozenset({"awaiting_finalise", "store_too_new", "store_not_migrated", "journal_too_new"})
 _HEALTH_ROW_READY = ("store_schema", "active_kid", "key_rotation_due_at")
 
 

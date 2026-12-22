@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`realm.apply` and `asset.put` for the fake identity service (contract v1 §6.5, §6.21-6.22).
+"""`realm.apply` and `asset.put` for the fake identity service (contract v2 §6.5, §6.21-6.22).
 
 Split from fake_idp.py for size. Every refusal raises `Refuse`, which the
 dispatcher turns into a contract error envelope; a refused op changes nothing

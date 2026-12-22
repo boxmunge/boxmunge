@@ -1,0 +1,627 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v2/journal.realm_line.json",
+  "title": "realm journal line",
+  "description": "One line of journal/<realm_id>.jsonl. Hash chain, seq contiguity and first-line rules are prose rules (contract 9.5).",
+  "type": "object",
+  "properties": {
+    "jv": {
+      "const": 1,
+      "description": "Newer than understood: the reader refuses the file as journal_too_new (prose rule)."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 18446744073709551615
+    },
+    "at": {
+      "type": "integer",
+      "minimum": -9223372036854775808,
+      "maximum": 9223372036854775807
+    },
+    "origin": {
+      "enum": [
+        "front",
+        "admin"
+      ]
+    },
+    "realm_id": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_id"
+    },
+    "event": {
+      "enum": [
+        "realm.created",
+        "realm.applied",
+        "user.created",
+        "user.disabled",
+        "user.enabled",
+        "user.reinvited",
+        "credential.added",
+        "credential.removed",
+        "role.assigned",
+        "role.unassigned",
+        "realm_admin.granted",
+        "realm_admin.revoked",
+        "role.purged",
+        "session.ended",
+        "signout.everywhere",
+        "family.revoked",
+        "jti.denied",
+        "invite.voided",
+        "client.secret_rotated",
+        "keys.rotated",
+        "snapshot.taken",
+        "journal.refused",
+        "restore.finalised",
+        "journal.rejected",
+        "journal.started"
+      ]
+    },
+    "subject": {
+      "type": "object"
+    },
+    "actor": {
+      "type": "object"
+    },
+    "details": {
+      "type": "object"
+    },
+    "prev": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+    },
+    "hash": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+    }
+  },
+  "required": [
+    "jv",
+    "seq",
+    "at",
+    "origin",
+    "realm_id",
+    "event",
+    "subject",
+    "actor",
+    "details",
+    "prev",
+    "hash"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "realm.created"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_realm_created_realm"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "realm.applied"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_realm_applied"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "user.created"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "user.disabled"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "user.enabled"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "user.reinvited"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "credential.added"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user_credential"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "credential.removed"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user_credential"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "role.assigned"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user_role"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "role.unassigned"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user_role"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "realm_admin.granted"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "realm_admin.revoked"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "role.purged"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_role"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "session.ended"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_session_ended"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "signout.everywhere"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_user"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "family.revoked"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_family_revoked"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "jti.denied"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_jti_denied"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "invite.voided"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_invite_voided"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "client.secret_rotated"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_client_secret_rotated"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "keys.rotated"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_keys_rotated"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "snapshot.taken"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_snapshot_taken"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "journal.refused"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_journal_refused"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "restore.finalised"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_restore_finalised"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "journal.rejected"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_journal_rejected"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "journal.started"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_journal_started"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "origin": {
+            "const": "front"
+          }
+        },
+        "required": [
+          "origin"
+        ]
+      },
+      "then": {
+        "properties": {
+          "event": {
+            "enum": [
+              "user.created",
+              "user.disabled",
+              "user.enabled",
+              "user.reinvited",
+              "credential.added",
+              "credential.removed",
+              "role.assigned",
+              "role.unassigned",
+              "realm_admin.granted",
+              "realm_admin.revoked",
+              "session.ended",
+              "signout.everywhere",
+              "family.revoked",
+              "jti.denied",
+              "invite.voided"
+            ]
+          },
+          "actor": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/actor_front"
+          },
+          "details": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/details_front"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "origin": {
+            "const": "admin"
+          }
+        },
+        "required": [
+          "origin"
+        ]
+      },
+      "then": {
+        "properties": {
+          "actor": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/actor_admin"
+          }
+        }
+      }
+    }
+  ]
+}

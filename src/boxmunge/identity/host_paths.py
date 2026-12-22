@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Where the identity service's directories live on the host (contract v1 §2.3).
+"""Where the identity service's directories live on the host (contract v2 §2.3).
 
 One definition for every root-side reader and writer: the lifecycle (start,
 stop, chown), backup (the export directory) and restore (placing a snapshot
