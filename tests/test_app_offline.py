@@ -70,6 +70,21 @@ def test_a_stopped_production_app_says_why_it_cannot_answer(paths, keys, state_f
     assert body["details"] == {"state": state} and words in body["message"] and body["endpoint"] == "stats"
 
 
+def test_a_stopped_app_is_refused_before_anything_is_audited(paths, keys):
+    paths.project_dir("myapp").mkdir(exist_ok=True)
+    paths.project_manifest("myapp").write_text(yaml.safe_dump(MANIFEST))
+    paths.project_paused_state("myapp").write_text(json.dumps({}))
+    before = paths.audit_log.read_bytes() if paths.audit_log.exists() else b""
+    relay = AppRelay(paths, S, keys=keys, transport=Unreachable())
+    _refused(lambda: relay.data({"project": "myapp", "name": "stats"}, PLUGIN))
+    action = next(iter(yaml.safe_load(yaml.safe_dump(MANIFEST))["admin"]["actions"]))
+    with pytest.raises(AppError) as exc:
+        relay.action({"project": "myapp", "name": action}, PLUGIN, {"targets": None}, "job")
+    assert exc.value.details == {"state": "paused"}
+    after = paths.audit_log.read_bytes() if paths.audit_log.exists() else b""
+    assert after == before
+
+
 def test_an_unreachable_app_that_should_run_keeps_its_own_error(paths, keys):
     paths.project_dir("myapp").mkdir(exist_ok=True)
     paths.project_manifest("myapp").write_text(yaml.safe_dump(MANIFEST))
