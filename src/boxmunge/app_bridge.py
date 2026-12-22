@@ -34,6 +34,9 @@ def definition(paths, project, *, absent_is_empty=False):
     from boxmunge.api.actions._common import existing_project
     from boxmunge.app_offline import refusal, undeployed
     existing_project(paths, project)
+    from boxmunge.state import read_state
+    if not os.path.lexists(paths.project_manifest(project)) and read_state(paths.project_deploy_state(project)).get("current_ref"):
+        raise AppError(ErrorCode.APP_NOT_DECLARED, project, "catalog", f"{project} is deployed but its manifest.yml is missing, so its app admin declaration cannot be read. Run validate {project} over SSH, or deploy it again.")
     state = undeployed(paths, project)
     if state is not None:   # a known state, not a broken declaration
         raise refusal(project, "catalog", state)

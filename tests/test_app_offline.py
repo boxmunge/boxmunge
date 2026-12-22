@@ -45,6 +45,17 @@ def test_a_project_never_made_live_has_no_production_app(paths, keys, staged, st
     assert _refused(lambda: relay.data({"project": "myapp", "name": "stats"}, PLUGIN))["details"] == {"state": state}
 
 
+def test_a_deployed_project_whose_manifest_is_gone_is_a_fault_not_undeployed(paths, keys):
+    from boxmunge.state import write_state
+    paths.project_dir("myapp").mkdir(exist_ok=True)
+    write_state(paths.project_deploy_state("myapp"), {"current_ref": "abc123"})
+    relay = AppRelay(paths, S, keys=keys, transport=Unreachable())
+    with pytest.raises(AppError) as exc:
+        relay.catalog("myapp")
+    assert exc.value.code is ErrorCode.APP_NOT_DECLARED
+    assert "manifest.yml is missing" in exc.value.to_dict()["message"] and "deployed yet" not in exc.value.to_dict()["message"]
+
+
 @pytest.mark.parametrize("state_file,state,words", [
     ("project_paused_state", "paused", "is paused"),
     ("project_quarantine_state", "quarantined", "offline (quarantined)"),
