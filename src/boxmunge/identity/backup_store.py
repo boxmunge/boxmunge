@@ -82,7 +82,8 @@ def _owner_ok(value: object) -> bool:
 
 
 def _check(record: object, keys: set[str], where: str) -> dict:
-    """The record's keys, and every field later used as a name or path component."""
+    """The record's keys, every field later used as a name or path component, and a
+    snapshot's store_schema (restore_source.pick_snapshot compares it)."""
     if not isinstance(record, dict) or set(record) != keys:
         raise _refuse(where, f"keys {sorted(keys)}")
     if keys == _HEAD_KEYS:
@@ -97,6 +98,9 @@ def _check(record: object, keys: set[str], where: str) -> dict:
     wrong = sorted(k for k, ok in names.items() if not ok)
     if wrong:
         raise _refuse(where, f"its {', '.join(wrong)} is not a name boxmunge writes")
+    if keys == _SNAPSHOT_KEYS and not (type(record["store_schema"]) is int and record["store_schema"] >= 0):
+        # A restore compares it with the identity service's schema to pick a snapshot it can read.
+        raise _refuse(where, "its store_schema is not a whole number")
     return record
 
 

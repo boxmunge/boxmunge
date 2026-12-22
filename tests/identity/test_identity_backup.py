@@ -216,11 +216,13 @@ def test_daily_snapshots_are_thinned_and_pre_upgrade_ones_kept_until_superseded(
     ibox.deploy("shop", manifest("shop"))
     pin = "sha256:" + "a" * 64
     [pre] = pre_upgrade(ibox.backups(), pin, progress=lambda _t: None)
+    ibox.later(minutes=1)
+    [kept] = pre_upgrade(ibox.backups(), pin, progress=lambda _t: None)   # the newest of its schema stays
     for _ in range(DAILY_KEEP + 2):
         ibox.later(hours=24, seconds=1)
         tick(ibox.backups())
     kinds = [r["kind"] for r in ibox.store.snapshot_records("shop")]
-    assert kinds.count("daily") == DAILY_KEEP and kinds.count("pre-upgrade") == 1
+    assert kinds.count("daily") == DAILY_KEEP and kinds.count("pre-upgrade") == 2
     record_switch(ibox.store, pin, "sha256:" + "c" * 64, ibox.fake.clock)
     ibox.later(days=13)
     ibox.backups().prune()
@@ -231,11 +233,34 @@ def test_daily_snapshots_are_thinned_and_pre_upgrade_ones_kept_until_superseded(
     backups.uploaded = set(read_state(ibox.store)["uploaded"])     # this box's upload ledger
     backups.prune()
     assert pre["file"] not in {r["file"] for r in ibox.store.snapshot_records("shop")}
+    assert kept["file"] in {r["file"] for r in ibox.store.snapshot_records("shop")}
     assert backups.ship() is None
     assert f"shop/snapshots/{pre['file']}.age" not in ibox.offbox.files   # bounded off-box as well
     off = {k.rsplit("/", 1)[1] for k in ibox.offbox.files if k.startswith("shop/snapshots/") and k.endswith(".age")}
     assert off == {r["file"] + ".age" for r in ibox.store.snapshot_records("shop")}
-    assert len(off) == DAILY_KEEP
+    assert len(off) == DAILY_KEEP + 1
+
+
+def test_prune_keeps_the_newest_pre_upgrade_snapshot_of_each_store_schema(ibox):
+    """After a rollback (v3 -> A), the readable restore point (schema 2) is for a superseded
+    pin; it survives the grace period, so --pre-upgrade always has a target A can read."""
+    ibox.deploy("shop", manifest("shop"))
+    pin_a, pin_v3, pin_c = ("sha256:" + c * 64 for c in "a3c")
+    [old2] = pre_upgrade(ibox.backups(), pin_a, progress=lambda _t: None)
+    ibox.later(minutes=1)
+    [new2] = pre_upgrade(ibox.backups(), pin_v3, progress=lambda _t: None)
+    record_switch(ibox.store, pin_a, pin_v3, ibox.fake.clock)
+    ibox.fake.store_schema = 3
+    ibox.later(minutes=1)
+    [new3] = pre_upgrade(ibox.backups(), pin_a, progress=lambda _t: None)
+    record_switch(ibox.store, pin_v3, pin_a, ibox.fake.clock)
+    ibox.later(minutes=1)
+    record_switch(ibox.store, pin_a, pin_c, ibox.fake.clock)      # every pin above is superseded now
+    ibox.later(days=15)
+    removed = ibox.backups().prune()
+    left = {r["file"] for r in ibox.store.snapshot_records("shop")}
+    assert new2["file"] in left and new3["file"] in left
+    assert old2["file"] not in left and f"shop/snapshots/{old2['file']}" in removed
 
 
 def test_pre_upgrade_prints_progress_per_realm(ibox):
@@ -397,10 +422,13 @@ def test_a_reused_snapshot_is_kept_while_the_pin_it_stands_in_for_is_live(ibox):
     ibox.later(days=30)
     ibox.backups().prune()
     assert taken["file"] in {r["file"] for r in ibox.store.snapshot_records("shop")}   # A is live: kept
+    ibox.fake.set_state("shop", "ready")
+    [newer] = pre_upgrade(ibox.backups(), PIN_C, progress=lambda _t: None)   # the newest of schema 2 now
     record_switch(ibox.store, PIN_A, PIN_C, ibox.fake.clock)                    # A superseded too
     ibox.later(days=15)
     ibox.backups().prune()
-    assert taken["file"] not in {r["file"] for r in ibox.store.snapshot_records("shop")}
+    left = {r["file"] for r in ibox.store.snapshot_records("shop")}
+    assert taken["file"] not in left and newer["file"] in left
 
 
 def _failed_b_switch(ibox):
@@ -456,3 +484,19 @@ def test_an_offline_switch_reuses_only_a_switch_that_never_served(ibox, state, r
     else:
         with pytest.raises(CollectError, match="served realm shop after its switch finished.*daily snapshot"):
             pre_upgrade_offline(ibox.backups(), PIN_B, ids, lambda _t: None)
+
+
+@pytest.mark.parametrize("value", [True, False, "2", -1, 2.0, None, "missing"])
+def test_a_snapshot_record_needs_a_whole_store_schema(ibox, value):
+    """A restore compares store_schema with the identity service's to pick a readable snapshot."""
+    from boxmunge.identity.root_dir import RootDirError
+    ibox.deploy("shop", manifest("shop"))
+    [record] = pre_upgrade(ibox.backups(), "sha256:" + "a" * 64, progress=lambda _t: None)
+    assert backup_store.check_record("snapshot", record, "off-box record") == record
+    bad = {k: v for k, v in record.items() if k != "store_schema"}
+    if value != "missing":
+        bad["store_schema"] = value
+    with pytest.raises(RootDirError, match="not a record this release wrote"):
+        backup_store.check_record("snapshot", bad, "off-box record")
+    with pytest.raises(RootDirError):
+        ibox.store.write_snapshot_record(bad)
