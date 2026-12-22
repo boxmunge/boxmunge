@@ -130,8 +130,8 @@ def check_aide_db(ctx: Ctx) -> Result:
     """AIDE's database exists and holds no Docker or containerd paths."""
     if not ctx.exists(AIDE_DIR):
         return skipped("AIDE not installed")
-    if ctx.run(["systemctl", "is-active", REBASELINE_UNIT]).out.strip() in ("active", "activating"):
-        return skipped(f"{REBASELINE_UNIT} still running; run this check again when it ends")
+    if _rebaseline_pending(ctx):
+        return skipped(f"{REBASELINE_UNIT} still running or waiting to start; run this check again when it ends")
     raw = ctx.read_bytes(AIDE_DB)
     if raw is None:
         return failed(f"{AIDE_DB} absent")
@@ -151,22 +151,38 @@ def _rebaseline_record(ctx: Ctx) -> dict | None:
     return None if text is None else json.loads(text)
 
 
-def _stale_record(ctx: Ctx, doc: dict) -> str | None:
-    """Why the record cannot be this upgrade's (its "at" is before the apply), or None.
-    Raises HarnessError when the apply time is unknown."""
-    start = checks_upgrade.since(ctx)
-    if start is None:
-        raise HarnessError("no upgrade apply time to date the rebaseline record against (see UPG-APPLY)")
+def _rebaseline_pending(ctx: Ctx) -> bool:
+    """The rebaseline unit is loaded: running, or queued behind dailyaidecheck (loaded but
+    inactive). --collect unloads it once it ends. Same test as bootstrap/aide-dropin.sh."""
+    return ctx.run(["systemctl", "show", "-p", "LoadState", "--value", REBASELINE_UNIT]).out.strip() == "loaded"
+
+
+def _ran_this_apply(ctx: Ctx, start: str) -> bool:
+    """The rebaseline unit logged anything since the apply began (it ran in this upgrade)."""
+    stamp = start.replace("T", " ")[:19] + " UTC"
+    cmd = ctx.run(["journalctl", "--no-pager", "-u", REBASELINE_UNIT, "--since", stamp, "-o", "cat"], timeout=120)
+    if not cmd.ok:
+        raise HarnessError(f"journalctl -u {REBASELINE_UNIT} failed (rc {cmd.rc}): {cmd.err.strip()[:120]}")
+    return bool(cmd.out.strip())
+
+
+def _not_this_upgrades(ctx: Ctx, doc: dict, start: str) -> Result | None:
+    """A Result when the record is not this upgrade's to judge, else None.
+    The rebaseline did not run since the apply: SKIP (FAIL under --expect-rebaseline).
+    It ran but the record's "at" is before the apply (or missing): FAIL."""
     at = doc.get("at")
+    if not _ran_this_apply(ctx, start):
+        line = f"the rebaseline did not run in this upgrade (record from {at}, {doc.get('status')}); nothing to judge"
+        return failed(f"{line}, but --expect-rebaseline was given") if ctx.opts.expect_rebaseline else skipped(line)
     if not isinstance(at, str):
-        return "the rebaseline record has no time (\"at\"), so it cannot be shown to be this upgrade's"
+        return failed("the rebaseline ran in this upgrade but its record has no time (\"at\")")
     written = datetime.fromisoformat(at.replace("Z", "+00:00"))
     applied = datetime.fromisoformat(start.replace("Z", "+00:00"))
     if applied.tzinfo is None:
         applied = applied.replace(tzinfo=written.tzinfo)
     if written < applied:
-        return (f"the rebaseline record is from an earlier release (at {at[:19]}, this upgrade applied {start[:19]}): "
-                "this upgrade did not run the rebaseline")
+        return failed(f"the rebaseline ran in this upgrade, but its record is from an earlier release "
+                      f"(at {at[:19]}, this upgrade applied {start[:19]})")
     return None
 
 
@@ -177,13 +193,16 @@ def check_aide_rebaseline(ctx: Ctx) -> Result:
     text = ctx.read(AIDE_REBASELINE)
     if text is None:
         return skipped("no rebaseline record (the rules were already in place before this upgrade)")
-    if ctx.run(["systemctl", "is-active", REBASELINE_UNIT]).out.strip() in ("active", "activating"):
-        return skipped(f"{REBASELINE_UNIT} still running; run this check again when it ends")
+    if _rebaseline_pending(ctx):
+        return skipped(f"{REBASELINE_UNIT} still running or waiting to start; run this check again when it ends")
     ctx.note(text)
     doc = json.loads(text)
-    stale = _stale_record(ctx, doc)
-    if stale:
-        return failed(stale)
+    start = checks_upgrade.since(ctx)
+    if start is None:
+        raise HarnessError("no upgrade apply time to date the rebaseline record against (see UPG-APPLY)")
+    verdict = _not_this_upgrades(ctx, doc, start)
+    if verdict is not None:
+        return verdict
     status = doc.get("status")
     line = f"{status}: {doc.get('message', '')[:100]}"
     if status == "refused" and doc.get("examples"):
@@ -201,9 +220,9 @@ def check_aide_db_kept(ctx: Ctx) -> Result:
     start = checks_upgrade.since(ctx)
     if start is None:
         return skipped("no upgrade start time (see UPG-APPLY)")
-    stale = _stale_record(ctx, doc)
-    if stale:
-        return failed(stale)
+    verdict = _not_this_upgrades(ctx, doc, start)
+    if verdict is not None:
+        return verdict
     if not ctx.exists(AIDE_DB):
         return failed(f"{AIDE_DB} absent")
     changed = ctx.path(AIDE_DB).stat().st_mtime
@@ -217,8 +236,8 @@ def check_aide_leftover(ctx: Ctx) -> Result:
     """The rebaseline left no private database or aide.conf copy behind."""
     if not ctx.exists(AIDE_DIR):
         return skipped("AIDE not installed")
-    if ctx.run(["systemctl", "is-active", REBASELINE_UNIT]).out.strip() in ("active", "activating"):
-        return skipped(f"{REBASELINE_UNIT} still running; run this check again when it ends")
+    if _rebaseline_pending(ctx):
+        return skipped(f"{REBASELINE_UNIT} still running or waiting to start; run this check again when it ends")
     left = [*ctx.glob(f"{AIDE_STATE}/{AIDE_DB_PRIVATE}"), *ctx.glob(f"{AIDE_STATE}/.boxmunge-aide-*.conf")]
     return failed(f"left behind: {', '.join(left)}") if left else passed(f"no aide.db.boxmunge-new or private aide.conf in {AIDE_STATE}")
 

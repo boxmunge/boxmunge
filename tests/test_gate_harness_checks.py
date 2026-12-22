@@ -262,7 +262,7 @@ def test_aide_dropin_and_priority(box):
 
 def test_aide_db(box):
     box.write(checks_host.AIDE_RULES, "")
-    box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, rc=3, out="inactive\n")
+    _rebaseline_unit(box, "not-found")
     box.write(checks_host.AIDE_DB, gzip.compress(fx("aide-db-docker-C.txt").encode()))
     r = checks_host.check_aide_db(box.ctx())
     assert r.status == FAIL and "containerd 3" in r.line
@@ -270,8 +270,9 @@ def test_aide_db(box):
     box.write(checks_host.AIDE_DB + ".new", b"")
     r = checks_host.check_aide_db(box.ctx())
     assert r.status == PASS and "aide.db.new" not in r.line   # Debian's own file: normal
-    box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, out="active\n")
-    assert checks_host.check_aide_db(box.ctx()).status == SKIP
+    _rebaseline_unit(box, "loaded")   # running, or queued behind dailyaidecheck (inactive)
+    r = checks_host.check_aide_db(box.ctx())
+    assert r.status == SKIP and "waiting to start" in r.line
 
 
 def test_aide_db_defers_to_a_refused_rebaseline(box):
@@ -290,13 +291,25 @@ def test_aide_db_defers_to_a_refused_rebaseline(box):
 A3_APPLY = "2026-12-22T04:35:47Z"   # the A3 record is at 04:44:55, after this
 
 
+def _rebaseline_unit(box, load_state):
+    box.answer("systemctl", "show", "-p", "LoadState", "--value", checks_host.REBASELINE_UNIT, out=f"{load_state}\n")
+
+
 def _rebaseline_inactive(box):
-    box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, rc=3, out="inactive\n")
+    _rebaseline_unit(box, "not-found")
+
+
+def _ran(box, ran=True):
+    """Whether the rebaseline unit logged anything since the apply (any --since)."""
+    prefix = ("journalctl", "--no-pager", "-u", checks_host.REBASELINE_UNIT)
+    box.prefixes = [(pre, ans) for pre, ans in box.prefixes if pre != prefix]
+    box.answer_prefix(*prefix, out="Started boxmunge-aide-rebaseline.service\n" if ran else "")
 
 
 @pytest.mark.parametrize("state,expected", [("rebuilt", PASS), ("current", PASS), ("refused", FAIL), ("failed", FAIL)])  # empty examples
 def test_aide_rebaseline(box, state, expected):
     _rebaseline_inactive(box)
+    _ran(box)
     box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": state, "message": "m", "examples": [],
                                                        "at": "2026-12-22T05:00:00+00:00"}))
     assert checks_host.check_aide_rebaseline(box.ctx(since=A3_APPLY)).status == expected
@@ -304,24 +317,49 @@ def test_aide_rebaseline(box, state, expected):
 
 def test_aide_rebaseline_refused_with_examples_passes_on_the_a3_record(box):
     _rebaseline_inactive(box)
+    _ran(box)
     box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
     r = checks_host.check_aide_rebaseline(box.ctx(since=A3_APPLY))
     assert r.status == PASS and "/etc/audit/audit.rules" in r.line and "2414" in r.line
+    assert ["journalctl", "--no-pager", "-u", checks_host.REBASELINE_UNIT, "--since", "2026-12-22 04:35:47 UTC",
+            "-o", "cat"] in box.calls
+
+
+EARLIER = {"status": "refused", "message": "m", "examples": ["/etc/x"], "count": 1, "at": "2026-12-22T08:57:56.1+00:00"}
 
 
 @pytest.mark.parametrize("state", ["rebuilt", "refused"])
-def test_aide_rebaseline_record_from_an_earlier_release_fails(box, state):
-    """A7: 0.13.7's upgrade left 0.13.6's record (08:57:56) in place; apply was 09:07:00."""
+def test_aide_rebaseline_not_run_in_this_upgrade_skips(box, state):
+    """Generation already current (or an earlier rebuild stands): nothing to judge."""
     _rebaseline_inactive(box)
-    box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": state, "message": "m", "examples": ["/etc/x"],
-                                                       "count": 1, "at": "2026-12-22T08:57:56.1+00:00"}))
+    _ran(box, False)
+    box.write(checks_host.AIDE_REBASELINE, json.dumps(dict(EARLIER, status=state)))
     r = checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z"))
-    assert r.status == FAIL and "from an earlier release" in r.line and "did not run the rebaseline" in r.line
+    assert r.status == SKIP and "did not run in this upgrade" in r.line and "2026-12-22T08:57:56" in r.line
+    assert state in r.line
+
+
+def test_aide_rebaseline_not_run_fails_under_expect_rebaseline(box):
+    _rebaseline_inactive(box)
+    _ran(box, False)
+    box.write(checks_host.AIDE_REBASELINE, json.dumps(EARLIER))
+    r = checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z", expect_rebaseline=True))
+    assert r.status == FAIL and "did not run in this upgrade" in r.line and "--expect-rebaseline" in r.line
+
+
+def test_aide_rebaseline_ran_but_record_is_older_than_the_apply_fails(box):
+    """A7: a record from 08:57:56 after a 09:07:00 apply in which the unit did run."""
+    _rebaseline_inactive(box)
+    _ran(box)
+    box.write(checks_host.AIDE_REBASELINE, json.dumps(EARLIER))
+    r = checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z", expect_rebaseline=True))
+    assert r.status == FAIL and "from an earlier release" in r.line
     assert checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T08:57:56Z")).status == PASS   # at or after
 
 
 def test_aide_rebaseline_without_a_time_or_an_apply_time_fails(box):
     _rebaseline_inactive(box)
+    _ran(box)
     box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": "rebuilt", "message": "m", "examples": []}))
     r = checks_host.check_aide_rebaseline(box.ctx(since=A3_APPLY))
     assert r.status == FAIL and "no time" in r.line
@@ -330,8 +368,8 @@ def test_aide_rebaseline_without_a_time_or_an_apply_time_fails(box):
         checks_host.check_aide_rebaseline(box.ctx(since=None, profile="fresh"))
 
 
-def test_aide_rebaseline_skips_while_the_job_runs(box):
-    box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, out="activating\n")
+def test_aide_rebaseline_skips_while_the_job_runs_or_waits(box):
+    _rebaseline_unit(box, "loaded")
     box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
     assert checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z")).status == SKIP
 
@@ -345,6 +383,7 @@ def _a3_box(box, mtime):
 
 def test_aide_db_is_kept_on_a_refusal(box):
     from datetime import datetime
+    _ran(box)
     begin = "2026-12-22T04:35:47Z"
     began = datetime.fromisoformat(begin.replace("Z", "+00:00")).timestamp()
     _a3_box(box, began - 4 * 86400)   # A3: aide.db dated 12-18
@@ -355,10 +394,16 @@ def test_aide_db_is_kept_on_a_refusal(box):
     assert checks_host.check_aide_db_kept(box.ctx(since=None, profile="fresh")).status == SKIP
 
 
-def test_aide_db_kept_fails_on_a_record_from_an_earlier_release(box):
+def test_aide_db_kept_judges_only_a_record_this_upgrade_wrote(box):
     from datetime import datetime
     _a3_box(box, datetime.fromisoformat("2026-12-18T08:41:04+00:00").timestamp())
-    r = checks_host.check_aide_db_kept(box.ctx(since="2026-12-22T09:07:00Z"))   # record at 04:44:55
+    later = "2026-12-22T09:07:00Z"   # the A3 record is at 04:44:55
+    _ran(box, False)
+    r = checks_host.check_aide_db_kept(box.ctx(since=later))
+    assert r.status == SKIP and "did not run in this upgrade" in r.line
+    assert checks_host.check_aide_db_kept(box.ctx(since=later, expect_rebaseline=True)).status == FAIL
+    _ran(box)
+    r = checks_host.check_aide_db_kept(box.ctx(since=later))
     assert r.status == FAIL and "from an earlier release" in r.line
 
 
@@ -370,7 +415,7 @@ def test_aide_db_kept_skips_when_the_rebaseline_did_not_refuse(box):
 def test_aide_leftover(box):
     assert checks_host.check_aide_leftover(box.ctx()).status == SKIP
     box.write(checks_host.AIDE_RULES, "")
-    box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, rc=3, out="inactive\n")
+    _rebaseline_unit(box, "not-found")
     box.write("/var/lib/aide/aide.db.new", b"")          # Debian's own: not a leftover
     assert checks_host.check_aide_leftover(box.ctx()).status == PASS
     box.write("/var/lib/aide/aide.db.boxmunge-new", b"")

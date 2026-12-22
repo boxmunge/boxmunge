@@ -23,6 +23,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--exit-code", type=int, help="the upgrade or install command's exit status")
     p.add_argument("--since", help="UTC start for TRACEBACK, YYYY-MM-DDTHH:MM:SS (default: the upgrade's apply)")
     p.add_argument("--require-probation-ended", action="store_true")
+    p.add_argument("--expect-rebaseline", action="store_true",
+                   help="the upgrade must have run the AIDE rebaseline (a leg built to prove its re-arm)")
     p.add_argument("--no-http3", action="store_true", help="the box sets http3: {enabled: false}")
     p.add_argument("--source-starter", action="store_true", help="the dashboard is a source build, not ghcr")
     p.add_argument("--probe-client-ip", action="store_true", help="run CLIENT-IP (makes a netns, removes it)")

@@ -54,10 +54,14 @@ marker_generation() {
 # Re-arm once: the marker is from an earlier generation and that rebaseline did not
 # rebuild (refused or failed), so the wider list of this one may let it through.
 # Otherwise the earlier verdict stands and the marker is brought up to date below.
+# A marker that is not a generation is reported, the rules are still written, and
+# the script then exits 1 (install marked incomplete).
 stale=0
+bad_marker=0
 if (( ! first )) && [[ -e "${MARKER}" && "${BOXMUNGE_AIDE_FRESH:-0}" != 1 ]]; then
-    have="$(marker_generation)"
-    if (( 10#${have} < GENERATION )); then
+    if ! have="$(marker_generation)"; then
+        bad_marker=1
+    elif (( 10#${have} < GENERATION )); then
         stale=1
         if grep -Eqs '"status": "(refused|failed)"' "${RECORD}"; then
             first=1
@@ -96,6 +100,9 @@ ${BOXMUNGE_ROOT}/config Full
 EOF
 mv -f "${DIR}/90_boxmunge.new" "${DIR}/90_boxmunge"
 echo "  AIDE: boxmunge rules in ${DIR}/90_boxmunge"
+if (( bad_marker )); then
+    exit 1
+fi
 
 # The database already on the box was built without these rules (Docker's data
 # is in it), so the daily report is noisy until it is rebuilt. A one-off
