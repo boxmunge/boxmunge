@@ -22,6 +22,7 @@ and the fix; there is no fallback key and no key made on the fly.
 """
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -104,6 +105,13 @@ def _read_limited(fd: int, limit: int, path: Path) -> bytes:
     return data
 
 
+def _busy(path: Path, e: OSError) -> Exception:
+    """EAGAIN is the name being replaced as it was opened: say so, ask for a retry. Any other error stands."""
+    if e.errno != errno.EAGAIN:
+        return e
+    return SigningKeyProblem(f"{path} was being replaced as it was opened", "try again")
+
+
 def _open_signing_dir(paths: BoxPaths) -> int:
     d = paths.signing_dir
     try:
@@ -138,6 +146,8 @@ def load_private_key(paths: BoxPaths) -> PublicKey:
     except NotPlainFileError:
         raise SigningKeyProblem(f"the signing key {path} is a link, or not a plain file with "
                                 f"one link", f"remove it, then: {ROTATE}") from None
+    except OSError as e:
+        raise _busy(path, e) from None
     finally:
         os.close(dir_fd)
     st = os.fstat(fd)
@@ -196,6 +206,8 @@ def read_record(paths: BoxPaths) -> PublicRecord:
     except NotPlainFileError:
         raise SigningKeyProblem(f"{path} is a link, or not a plain file with one link",
                                 f"remove it, then: {ROTATE}") from None
+    except OSError as e:
+        raise _busy(path, e) from None
     st = os.fstat(fd)
     if st.st_uid not in (0, os.geteuid()) or stat.S_IMODE(st.st_mode) & 0o022:
         os.close(fd)

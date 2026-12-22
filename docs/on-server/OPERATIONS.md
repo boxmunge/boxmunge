@@ -345,8 +345,8 @@ upgrade tries again.
 
   Caddy's generated `caddy/compose.override.yml` then publishes only 80 and 443/tcp
   (`ports: !override [...]`). Do not edit that file by hand: every install and image approval
-  rewrites it. Caddy still sends `alt-svc: h3`. A browser that tries HTTP/3 and gets no answer
-  falls back to HTTP/2 by itself.
+  rewrites it. With HTTP/3 off, Caddy stops sending `alt-svc: h3` (the managed `servers` region
+  limits it to `protocols h1 h2`), so browsers do not try UDP 443 at all.
 - **No free Docker subnet.** The network takes its IPv4 subnet from Docker's default address
   pools. On a box where every range is in use (many project networks), install stops with a
   message naming `default-address-pools`. Removing networks needs root (the supervisor's shell): list them with `docker network ls`, then

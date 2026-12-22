@@ -11,7 +11,7 @@ from boxmunge.api.schema import validate
 from boxmunge.host_metrics import UNREADABLE, Missing
 from boxmunge.host_metrics.sampler import Sampler
 from boxmunge.host_metrics.usage_feed import (
-    UsageRecorder, UsageUnavailable, cpu_step, keep_recording, traffic_step,
+    UsageNotSavedYet, UsageRecorder, UsageUnavailable, cpu_step, keep_recording, traffic_step,
 )
 from boxmunge.host_metrics.usage_history import UsageHistory
 from boxmunge.host_metrics.usage_store import MAX_BYTES, UsageStore
@@ -207,6 +207,23 @@ def test_two_set_asides_in_one_second_keep_both_files(tmp_path) -> None:
     assert sorted(p.read_bytes() for p in tmp_path.glob("usage-history.json.corrupt-*")) == [b"one", b"two"]
 
 
+def test_a_busy_open_is_not_unreadable_and_nothing_is_set_aside(tmp_path, monkeypatch) -> None:
+    import errno
+    from boxmunge.host_metrics import usage_store
+    from boxmunge.host_metrics.usage_store import UsageBusy
+    path = tmp_path / "usage-history.json"
+    path.write_text(json.dumps(GOOD))
+    path.chmod(0o600)
+
+    def churning(*args, **kwargs):
+        raise OSError(errno.EAGAIN, "was replaced")
+    monkeypatch.setattr(usage_store, "open_regular_nofollow", churning)
+    store = UsageStore(path, report=lambda text: None)
+    with pytest.raises(UsageBusy):
+        store.load(lambda doc: doc)
+    assert path.exists() and not list(tmp_path.glob("*.corrupt-*"))
+
+
 def test_a_file_others_can_write_is_not_trusted(tmp_path) -> None:
     path, reports = tmp_path / "usage-history.json", []
     path.write_text(json.dumps(GOOD))
@@ -229,7 +246,7 @@ def test_a_reader_sees_each_later_write_by_the_recorder(tmp_path) -> None:
     wall = Wall()
     writer = recorder_at(tmp_path, [], wall)
     reader = UsageRecorder(store(tmp_path, []), wall=wall)
-    with pytest.raises(UsageUnavailable, match="no usage history saved"):
+    with pytest.raises(UsageNotSavedYet, match="no usage history saved"):
         reader.report("24h")
     writer.history.record_cpu(2.0, 2_000_000, {("shop", PRODUCTION): 1_000_000}, 2)
     writer.flush()
