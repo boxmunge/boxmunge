@@ -117,6 +117,15 @@ def test_page_css_fonts_and_script_requests_stay_in_table():
     assert not re.search(r'appearance.js|editor.js|app.js', (ROOT / 'wall.html').read_text())
 
 
+def test_wall_pulses_stop_and_job_spinners_are_stepped():
+    wall = (ROOT / 'wall.css').read_text()
+    assert re.search(r'\.bm-hero\[data-live\]\)::after\{animation-iteration-count:\d+\}', wall)
+    assert re.search(r'\[data-attn\].*::after\{animation:none\}', wall)
+    for name, rule in (('app.css', r'\.spin\{[^}]*animation:spin [^;}]*steps\('), ('app.css', r'\.busy::before\{[^}]*animation:spin [^;}]*steps\('),
+                       ('sheets.css', r'\.prog\.run i\{[^}]*animation:prog [^;}]*steps\(')):
+        assert re.search(rule, (ROOT / name).read_text()), rule
+
+
 def test_wall_css_uses_theme_tokens_and_readable_colours():
     css = (ROOT / 'wall.css').read_text()
     assert 'prefers-reduced-motion' in css

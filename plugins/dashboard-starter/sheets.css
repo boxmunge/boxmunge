@@ -35,7 +35,7 @@
 .jhead .jt>span{font-size:var(--bm-size-2);color:var(--bm-text-3);font-variant-numeric:tabular-nums}
 .prog{height:4px;border-radius:2px;background:color-mix(in srgb,var(--bm-text) 10%,transparent);overflow:hidden;margin-bottom:var(--bm-s4)}
 .prog i{display:block;width:0;height:100%;background:var(--bm-accent);border-radius:2px;transition:width var(--bm-dur-standard) linear}
-.prog.run i{background:linear-gradient(90deg,var(--bm-accent) 70%,color-mix(in srgb,var(--bm-accent) 45%,transparent));background-size:200% 100%;animation:prog 1.6s linear infinite}
+.prog.run i{background:linear-gradient(90deg,var(--bm-accent) 70%,color-mix(in srgb,var(--bm-accent) 45%,transparent));background-size:200% 100%;animation:prog 1.6s steps(16) infinite}
 .prog.bad i{background:var(--bm-danger)}
 @keyframes prog{from{background-position:100% 0}to{background-position:-100% 0}}
 .steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
