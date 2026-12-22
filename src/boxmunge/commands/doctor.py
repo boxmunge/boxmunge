@@ -222,8 +222,8 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
             pass
 
     # Systemd timers (only on Linux)
-    from boxmunge.health_checks.hardening import BOXMUNGE_TIMERS
-    for timer in BOXMUNGE_TIMERS:
+    from boxmunge.health_checks.hardening import expected_timers
+    for timer in expected_timers():
         timer_name = timer.removesuffix(".timer")
         try:
             result = subprocess.run(

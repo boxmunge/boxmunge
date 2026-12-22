@@ -14,6 +14,7 @@ import yaml
 from boxmunge import platform_services
 from boxmunge.commands import identity_admin_cmd
 from boxmunge.commands import identity_ensure as helper
+from boxmunge.health_checks.hardening import IDENTITY_TIMERS
 from boxmunge.identity import host_paths, realms, service
 from boxmunge.identity.image_check import Verified
 from tests.identity.conftest import REAL_START_SERVICE, REAL_STOP_SERVICE
@@ -328,6 +329,18 @@ def test_ensure_running_starts_a_stopped_service_once(paths, ctl):
     assert service.ensure_running(paths) == []
 
 
+def test_the_first_start_enables_the_identity_timers_and_a_failure_is_loud(paths, ctl):
+    service.ensure_running(paths)
+    assert ("enable", "--now", *IDENTITY_TIMERS) in ctl.calls
+
+
+def test_identity_timers_that_cannot_be_enabled_fail_the_start(paths, ctl, monkeypatch):
+    monkeypatch.setattr(service, "systemctl",
+                        lambda *a: 1 if a == ("enable", "--now", *IDENTITY_TIMERS) else ctl(*a))
+    with pytest.raises(service.ServiceError, match="identity timers could not be enabled"):
+        service.ensure_running(paths)
+
+
 def test_ensure_running_says_when_it_was_only_stopped(paths, ctl):
     ctl.enabled = True
     assert service.ensure_running(paths) == ["Started the identity service again (it was stopped)."]
@@ -355,7 +368,8 @@ def test_first_ensure_on_a_fresh_box_starts_the_service_exactly_once(tmp_path, m
     box.deploy("blog", manifest("blog", realm="shop"))
     box.write("shop", manifest("shop"))
     assert box.run("ensure", "shop") == 0
-    assert [c for c in ctl.calls if c[0] == "enable"] == [("enable", "--now", "--no-block", host_paths.UNIT)]
+    assert [c for c in ctl.calls if c[0] == "enable"] == [("enable", "--now", "--no-block", host_paths.UNIT),
+                                                          ("enable", "--now", *IDENTITY_TIMERS)]
 
 
 def test_ensure_without_identity_never_touches_the_service(tmp_path, monkeypatch, ctl):
@@ -378,7 +392,8 @@ def _realms(paths, states):
 def test_the_last_retire_ships_the_journals_then_stops_the_service(paths, ctl):
     _realms(paths, {"shop": "retired", "blog": "retired"})
     lines = service.stop_after_last_retire(paths)
-    assert ctl.calls == [("start", service.JOURNAL_UNIT), ("disable", "--now", host_paths.UNIT)]
+    assert ctl.calls == [("start", service.JOURNAL_UNIT), ("disable", "--now", host_paths.UNIT),
+                         ("disable", "--now", *IDENTITY_TIMERS)]
     assert lines[-1].startswith("Stopped the identity service: no realm is left")
 
 

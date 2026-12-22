@@ -146,9 +146,8 @@ done
 # the scans start boxmunge-autofix.service when they queue a patch; and
 # boxmunge-jobs.path starts boxmunge-jobs.service, at boot and whenever a job
 # is queued. boxmunge-idp.service (the identity service) is copied only: the
-# first identity deploy enables it. The identity timers run everywhere, and
-# their services skip themselves unless it is enabled (ConditionPathExists),
-# so a box without identity runs nothing of it.
+# first identity deploy enables it, and with it the identity timers (see
+# IDENTITY_TIMERS below). A box without identity has them disabled.
 STARTED_UNITS=(
     boxmunge-audit-rotate.timer
     boxmunge-auto-update.timer
@@ -156,8 +155,6 @@ STARTED_UNITS=(
     boxmunge-backup.timer
     boxmunge-docker-patch.timer
     boxmunge-health.timer
-    boxmunge-identity-journal.timer
-    boxmunge-identity-probe.timer
     boxmunge-jobs.path
     boxmunge-kev-watch.timer
     boxmunge-log-retention.timer
@@ -165,8 +162,14 @@ STARTED_UNITS=(
     boxmunge-plugin-runner.path
     boxmunge-userns-commit.timer
 )
+# Enabled only while the identity service is (the same test install.sh's
+# identity_install uses); the service's start and last retire do the same.
+IDENTITY_TIMERS=(boxmunge-identity-journal.timer boxmunge-identity-probe.timer)
+identity_in_use=0
+if systemctl is-enabled --quiet boxmunge-idp.service 2>/dev/null; then identity_in_use=1; fi
 changed=()
 for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do
+    if [[ "${identity_in_use}" == 0 && " ${IDENTITY_TIMERS[*]} " == *" ${watcher##*/} "* ]]; then continue; fi
     cmp -s "${watcher}" "${DEST}/${watcher##*/}" || changed+=("${watcher##*/}")
 done
 # The plugin runner's sandbox (ProtectHome=read-only) can write only these two
@@ -198,3 +201,15 @@ fi
 # service on the new release; a helper still running exits within ten idle
 # seconds.
 systemctl enable --now boxmunge-setupd.socket
+# A box with identity keeps its identity timers (enabled only, under the shim,
+# like the rest; a changed one restarted above with the others); one without
+# has them disabled and stopped, so they never wake only to skip.
+if [[ "${identity_in_use}" == 1 ]]; then
+    if [[ "${FROM_UPGRADE_SHIM:-0}" == 1 ]]; then
+        systemctl enable "${IDENTITY_TIMERS[@]}"
+    else
+        systemctl enable --now "${IDENTITY_TIMERS[@]}"
+    fi
+else
+    systemctl disable --now "${IDENTITY_TIMERS[@]}"
+fi

@@ -13,7 +13,9 @@ import time
 from typing import Protocol
 
 from boxmunge.docker_run import DockerError, run as _run
-from boxmunge.health_checks.hardening import BOXMUNGE_TIMERS, JOBS_PATH_UNIT
+from boxmunge.health_checks.hardening import BOXMUNGE_TIMERS, IDENTITY_TIMERS, JOBS_PATH_UNIT
+
+ALL_TIMERS = (*BOXMUNGE_TIMERS, *IDENTITY_TIMERS)
 
 _START_TIMEOUT = 120
 _INFO_TIMEOUT = 10
@@ -82,10 +84,10 @@ class SystemdTimers:
 
     def state(self) -> dict[str, bool]:
         return {t: _systemctl("is-enabled", "--quiet", t).returncode == 0
-                for t in BOXMUNGE_TIMERS}
+                for t in ALL_TIMERS}
 
     def stop_all(self) -> None:
-        result = _systemctl("disable", "--now", *BOXMUNGE_TIMERS)
+        result = _systemctl("disable", "--now", *ALL_TIMERS)
         if result.returncode != 0:
             raise ControlError(f"systemctl disable --now of the boxmunge timers failed: "
                                f"{result.stderr.strip()}")
@@ -111,7 +113,7 @@ class SystemdTimers:
         unit, so each runs on the schedule or watch its unit file now holds.
         A disabled one is left as it is (a userns migration cut short leaves
         them so). Returns (restarted, disabled)."""
-        units = (*BOXMUNGE_TIMERS, JOBS_PATH_UNIT, "boxmunge-plugin-runner.path")
+        units = (*ALL_TIMERS, JOBS_PATH_UNIT, "boxmunge-plugin-runner.path")
         enabled = [u for u in units if _systemctl("is-enabled", "--quiet", u).returncode == 0]
         disabled = [u for u in units if u not in enabled]
         if enabled:

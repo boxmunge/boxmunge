@@ -35,6 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import resources
 
+from boxmunge.health_checks.hardening import IDENTITY_TIMERS
 from boxmunge.identity import host_paths
 from boxmunge.identity.image_check import ImageRefused, Verified, box_pin, ensure_image, verified_for
 
@@ -330,6 +331,9 @@ def ensure_running(paths, *, wait: float = START_WAIT, sleep: Callable[[float], 
             raise ServiceError(f"The identity service is still starting (its first start fetches and checks its "
                                f"image). Deploy again in a minute; journalctl -u {host_paths.UNIT} shows progress.")
         sleep(1)
+    if systemctl("enable", "--now", *IDENTITY_TIMERS) != 0:
+        raise ServiceError(f"The identity timers could not be enabled. Read journalctl -u {JOURNAL_UNIT}, fix "
+                           f"what it names, then deploy again.")
     return [STARTED_FIRST if first else "Started the identity service again (it was stopped)."]
 
 
@@ -382,6 +386,9 @@ def stop_after_last_retire(paths) -> list[str]:
     if systemctl("disable", "--now", host_paths.UNIT) != 0:
         raise ServiceError(f"The identity service did not stop. Read journalctl -u {host_paths.UNIT}, then "
                            f"run: sudo systemctl disable --now {host_paths.UNIT}")
+    if systemctl("disable", "--now", *IDENTITY_TIMERS) != 0:
+        raise ServiceError(f"The identity timers did not stop. Run: sudo systemctl disable --now "
+                           f"{' '.join(IDENTITY_TIMERS)}")
     lines.append("Stopped the identity service: no realm is left on this box. It starts again with the next "
                  "project that uses identity.")
     return lines
