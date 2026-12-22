@@ -176,6 +176,7 @@ def test_a_missing_entry_in_the_verify_listing_refuses(dpkg) -> None:
 
 def test_merged_usr_names_are_one_path(dpkg, monkeypatch) -> None:
     """A /bin path that dpkg answers as /usr/bin, with md5sums and verify in /usr spelling."""
+    monkeypatch.setattr(mod, "_is_merged", lambda top: True)
     assert mod.spellings("/bin/ls") == {"/bin/ls", "/usr/bin/ls"}
     assert mod.spellings("/usr/lib/x") == {"/usr/lib/x", "/lib/x"}
     assert mod.spellings("/etc/x") == {"/etc/x"}
@@ -188,7 +189,13 @@ def test_merged_usr_names_are_one_path(dpkg, monkeypatch) -> None:
     assert mod.unmodified(["/bin/aa-x"]) == set()
 
 
-@pytest.mark.parametrize("case", ["search-error", "verify-error", "verify-garbage", "search-garbage", "md5sums-garbage"])
+def test_bin_is_not_usr_bin_without_the_merged_links(monkeypatch) -> None:
+    monkeypatch.setattr(mod, "_is_merged", lambda top: False)
+    assert mod.spellings("/bin/ls") == {"/bin/ls"}
+    assert mod.spellings("/usr/bin/ls") == {"/usr/bin/ls"}
+
+
+@pytest.mark.parametrize("case", ["search-error", "verify-error", "verify-garbage", "search-garbage", "md5sums-garbage", "md5sums-binary"])
 def test_a_dpkg_error_forgives_nothing(dpkg, case, capsys) -> None:
     etc = dpkg["etc"]
     f, d = str(etc / "apparmor/easyprof.conf"), str(etc / "audit")
@@ -202,6 +209,8 @@ def test_a_dpkg_error_forgives_nothing(dpkg, case, capsys) -> None:
         dpkg["verify"] = {"apparmor-utils": "something new\n"}
     elif case == "md5sums-garbage":
         (mod.INFO / "apparmor-utils.md5sums").write_text("not a digest line\n")
+    elif case == "md5sums-binary":
+        (mod.INFO / "apparmor-utils.md5sums").write_bytes(b"\xff\xfe\x00")
     else:
         dpkg["owners"][d] = "Not A Package!"
     assert mod.unmodified([f, d]) == set()

@@ -322,3 +322,16 @@ def test_package_files_dpkg_vouches_for_do_not_stop_the_rebuild(box) -> None:
     box.db.write_text("old")
     status, _ = box(report(added=pkg), rc=1)
     assert status == "refused" and box.record()["examples"] == ["/etc/apparmor/logprof.conf"]
+
+
+def test_health_text_is_one_printable_line_and_never_none(paths) -> None:
+    from boxmunge import root_record
+    def row(doc):
+        root_record.write_json(paths, paths.aide_rebaseline, doc, "the AIDE rebaseline record")
+        return mod.health_row(paths)
+    status, detail = row({"status": "failed", "message": "aide --init failed\nstderr: \x1b[31mboom\x1b[0m", "examples": ["/a\n/b\x1b[2J"]})
+    assert status == "warn" and "\n" not in detail and "\x1b" not in detail and "boom" in detail
+    status, detail = row({"status": "refused", "count": 1, "examples": ["/etc/x\nforged line\x07"]})
+    assert "\n" not in detail and "\x07" not in detail
+    status, detail = row({"status": "failed"})
+    assert status == "warn" and "None" not in detail
