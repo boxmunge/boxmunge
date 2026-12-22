@@ -49,7 +49,7 @@ class FakeDocker(service.Docker):
     def network_exists(self, name):
         return self.network
 
-    def compose_up(self, compose_file):
+    def bring_up(self, compose_file):
         self.calls.append(("up", Path(compose_file).read_text()))
 
 
@@ -153,7 +153,7 @@ def test_stop_is_front_then_admin_then_signer():
 
 def test_start_is_signer_admin_front_each_healthy_first():
     docker = FakeDocker()
-    service.start_containers(docker)
+    service.start_idp_in_order(docker)
     assert docker.calls == [("start", SIGNER), ("health", SIGNER), ("start", ADMIN), ("health", ADMIN),
                             ("start", FRONT), ("health", FRONT)]
 
@@ -161,7 +161,7 @@ def test_start_is_signer_admin_front_each_healthy_first():
 def test_an_unhealthy_container_stops_the_start_naming_it():
     docker = FakeDocker(health="unhealthy")
     with pytest.raises(service.ServiceError, match=f"{SIGNER} did not become healthy.*docker logs"):
-        service.start_containers(docker)
+        service.start_idp_in_order(docker)
     assert ("start", ADMIN) not in docker.calls
 
 
@@ -270,7 +270,7 @@ def test_another_digest_is_a_switch_snapshots_before_the_stop(started, switching
 
 
 class FailingNew(FakeDocker):
-    def compose_up(self, compose_file):
+    def bring_up(self, compose_file):
         text = Path(compose_file).read_text()
         self.calls.append(("up", text))
         if NEW in text:

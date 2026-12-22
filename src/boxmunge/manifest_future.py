@@ -3,7 +3,7 @@
 
 A rolled-back box can meet a manifest written for a newer boxmunge. Keys a
 later release gives meaning to (`identity:` at the top level, `gate:` on a
-route) are refused at deploy validation in a plugin manifest at any schema; a
+route) belong to projects and are refused in a plugin manifest at any schema; a
 project manifest may carry them from schema_version 5 (identity.manifest judges
 them). A stored manifest is judged by its schema_version alone. Any other key
 this boxmunge does not know draws a warning naming it, an error at schema 5.
@@ -28,8 +28,8 @@ PLUGIN_KEYS = frozenset({"plugin", "build"})
 
 def reserved_message(key: str) -> str:
     where = "route `gate:`" if key in RESERVED_ROUTE else f"`{key}:`"
-    return (f"{where} is reserved for a later boxmunge; remove it from manifest.yml "
-            f"(this boxmunge ignores it) or upgrade boxmunge to use it.")
+    return (f"{where} is for projects; plugin hosts use the operator gate. "
+            f"Remove it from the plugin manifest.")
 
 
 def reserved_keys(manifest: dict[str, Any]) -> list[str]:

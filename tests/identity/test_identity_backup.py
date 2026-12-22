@@ -364,7 +364,7 @@ def test_a_sign_out_journaled_after_the_snapshot_still_reuses_it(ibox):
     ibox.deploy("shop", manifest("shop"))
     [taken] = pre_upgrade(ibox.backups(), PIN_B, progress=lambda _t: None)
     record_switch(ibox.store, PIN_A, PIN_B, ibox.fake.clock)
-    ibox.fake.journal(ibox.fake.realms["shop"], "session.ended")                # signed out before the stop
+    ibox.fake.journal(ibox.fake.realms["shop"], "session.ended", {"user_id": "01JA0000000000000000000000", "sid": "01JA0000000000000000000001"})                # signed out before the stop
     ibox.fake.set_state("shop", "store_not_migrated")
     [reused] = pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
     assert reused == taken
@@ -440,7 +440,7 @@ def test_reuse_is_refused_when_the_exported_journal_does_not_hold_the_snapshot_h
 
 def test_reuse_goes_ahead_when_the_exported_journal_extends_the_snapshot_head(ibox):
     taken = _failed_b_switch(ibox)
-    ibox.fake.journal(ibox.fake.realms["shop"], "session.ended")
+    ibox.fake.journal(ibox.fake.realms["shop"], "session.ended", {"user_id": "01JA0000000000000000000000", "sid": "01JA0000000000000000000001"})
     assert pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None) == [taken]
 
 

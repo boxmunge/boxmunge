@@ -205,6 +205,26 @@ def test_probe_passes_and_same_digest_is_not_reprobed(caddy_box, monkeypatch):
     assert yaml.safe_load(path.read_text())["services"]["caddy"]["image"].endswith("b" * 64)
 
 
+def test_http3_off_override_is_read_back_on_every_render(caddy_box, monkeypatch):
+    """NO_HTTP3_PORTS writes Compose's `!override` tag: the next render's
+    probe check and running_image must read it, not refuse it."""
+    _use_identity(caddy_box)
+    caddy_box.config_file.parent.mkdir(parents=True, exist_ok=True)
+    caddy_box.config_file.write_text("hostname: box.example.com\nhttp3: {enabled: false}\n")
+    calls = _probe(monkeypatch, [])
+    _ledger(monkeypatch, "a")
+    path = caddy_digest.render(caddy_box)
+    assert "ports: !override" in path.read_text()
+    caddy_digest.render(caddy_box)                       # same digest: read back, no probe
+    assert len(calls) == 1
+    _ledger(monkeypatch, "b")
+    caddy_digest.render(caddy_box)                       # new digest: probed, then written
+    assert calls[-1] == f"docker.io/library/caddy@sha256:{'b' * 64}" and len(calls) == 2
+    doc = caddy_digest.load_override(path.read_text())
+    assert doc["services"]["caddy"]["ports"] == ["80:80", "443:443"]
+    assert gate_probe.running_image(caddy_box) == f"docker.io/library/caddy@sha256:{'b' * 64}"
+
+
 def test_seed_path_does_not_probe_first(caddy_box, monkeypatch):
     _use_identity(caddy_box)
     calls = _probe(monkeypatch, ["must not run"])

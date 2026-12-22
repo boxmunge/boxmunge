@@ -92,6 +92,16 @@ class Docker:
     def health(self, name: str) -> str:
         return self.check("container", "inspect", "--format", "{{.State.Health.Status}}", name).strip()
 
+    def wait_healthy(self, name: str, wait: float = HEALTHY_WAIT, sleep: Callable[[float], None] = time.sleep,
+                     clock=time.monotonic) -> None:
+        deadline = clock() + wait
+        while (status := self.health(name)) != "healthy":
+            if status == "unhealthy" or clock() >= deadline:
+                raise ServiceError(f"{name} did not become healthy within {wait:g} s (it is "
+                                   f"{status or 'not reporting health'}). Read docker logs {name}; every realm "
+                                   f"stays paused until it is.")
+            sleep(1)
+
     def stop(self, name: str) -> None:
         self.check("stop", "--time", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 30)
 
@@ -101,10 +111,12 @@ class Docker:
     def network_exists(self, name: str) -> bool:
         return self.run("network", "inspect", name).returncode == 0
 
-    def compose_up(self, compose_file) -> None:
-        self.check("compose", "-p", host_paths.COMPOSE_PROJECT, "-f", str(compose_file), "up", "-d",
-                   "--pull", "never", "--remove-orphans", "--wait", "--wait-timeout", str(HEALTHY_WAIT),
-                   timeout=HEALTHY_WAIT + 60)
+    def bring_up(self, compose_file) -> None:
+        """compose up of the IdP stack, a platform stack like Caddy, then each container healthy."""
+        from boxmunge.compose_guard import compose_up_platform
+        compose_up_platform(compose_file.parent, [compose_file.name], host_paths.COMPOSE_PROJECT, build=False)
+        for name in host_paths.CONTAINERS:
+            self.wait_healthy(name)
 
 
 def systemctl(*args: str) -> int:
@@ -121,19 +133,13 @@ def stop_containers(docker: Docker | None = None) -> None:
         docker.stop(name)
 
 
-def start_containers(docker: Docker | None = None, *, wait: float = HEALTHY_WAIT,
-                     sleep: Callable[[float], None] = time.sleep, clock=time.monotonic) -> None:
+def start_idp_in_order(docker: Docker | None = None, *, wait: float = HEALTHY_WAIT,
+                       sleep: Callable[[float], None] = time.sleep, clock=time.monotonic) -> None:
     """Signer, then admin, then front, each healthy before the next starts."""
     docker = docker or Docker()
     for name in host_paths.CONTAINERS:
         docker.start(name)
-        deadline = clock() + wait
-        while (status := docker.health(name)) != "healthy":
-            if status == "unhealthy" or clock() >= deadline:
-                raise ServiceError(f"{name} did not become healthy within {wait:g} s (it is "
-                                   f"{status or 'not reporting health'}). Read docker logs {name}; every realm "
-                                   f"stays paused until it is.")
-            sleep(1)
+        docker.wait_healthy(name, wait, sleep, clock)
 
 
 # ---- start ---------------------------------------------------------------------------------------
@@ -169,7 +175,7 @@ def _up(paths, image: str, docker: Docker, *, exists: bool) -> None:
     first, in order."""
     if _write_compose(paths, image) and exists:
         stop_containers(docker)
-    docker.compose_up(host_paths.compose_file(paths))
+    docker.bring_up(host_paths.compose_file(paths))
 
 
 def _release() -> str:
@@ -213,7 +219,7 @@ def start(paths, *, docker: Docker | None = None, progress: Callable[[str], None
     from_digest = _digest_of(running)
     backups = backups_factory(paths)
     try:
-        start_containers(docker)        # the old image serves the snapshots
+        start_idp_in_order(docker)      # the old image serves the snapshots
         snapshots = None
     except ServiceError as exc:
         progress(f"The running identity service isn't healthy ({exc}); switching away from it without "

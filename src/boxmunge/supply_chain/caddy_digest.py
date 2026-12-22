@@ -62,6 +62,19 @@ _HEADER = (
 NO_HTTP3_PORTS = '    ports: !override\n      - "80:80"\n      - "443:443"\n'
 
 
+class _OverrideLoader(yaml.SafeLoader):
+    """SafeLoader that also reads Compose's `!override` tag (NO_HTTP3_PORTS)."""
+
+
+_OverrideLoader.add_constructor("!override", lambda loader, node: loader.construct_sequence(node))
+
+
+def load_override(text: str) -> Any:
+    """Parse the Caddy override as render writes it, `!override` included.
+    Raises yaml.YAMLError on anything else malformed."""
+    return yaml.load(text, Loader=_OverrideLoader)  # noqa: S506 -- SafeLoader subclass
+
+
 def _http3(paths: BoxPaths) -> bool:
     """boxmunge.yml's http3.enabled; True on a box with no config yet."""
     from boxmunge.config import ConfigError, load_config
@@ -186,7 +199,7 @@ def _rendered_image(path: Path) -> str | None:
     if not os.path.lexists(path):
         return None
     try:   # root's own file (render writes it 0640 in root:deploy caddy/)
-        return yaml.safe_load(path.read_text(encoding="utf-8"))["services"][SERVICE]["image"]
+        return load_override(path.read_text(encoding="utf-8"))["services"][SERVICE]["image"]
     except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError) as e:
         raise StateError(f"cannot read the current Caddy override {path}: {e}") from e
 

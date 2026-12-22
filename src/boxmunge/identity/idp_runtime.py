@@ -67,9 +67,9 @@ class HostRuntime:
             raise IdpRuntimeError(str(exc)) from exc
 
     def start(self) -> None:
-        from boxmunge.identity.service import ServiceError, start_containers
+        from boxmunge.identity.service import ServiceError, start_idp_in_order
         try:
-            start_containers()
+            start_idp_in_order()
         except ServiceError as exc:
             raise IdpRuntimeError(str(exc)) from exc
 

@@ -80,3 +80,20 @@ def identity_downgrade_refusal(paths: BoxPaths, target: str) -> str:
             f"Either remove `identity:` and every route `gate:` from {names} and redeploy, "
             f"or downgrade only to {ROLLBACK_SAFETY_FLOOR} or later, which keeps gated routes "
             f"closed. No downgrade was started. No blocklist entry was made by this refusal.")
+
+
+def ungated_acceptance(paths: BoxPaths, target: str) -> list[str]:
+    """The projects whose gated routes the supervisor accepts publishing by
+    forcing a downgrade to `target` (--accept-ungated-identity-routes).
+    Refuses with ValueError when the flag has nothing to accept: no project
+    uses identity, or `target` is at or above the floor and needs no flag."""
+    projects = projects_using_identity(paths)
+    if not projects:
+        raise ValueError("--accept-ungated-identity-routes refused: no project on this box uses "
+                         "identity, so there are no gated routes to accept publishing. "
+                         "Run force-target without the flag.")
+    if not identity_downgrade_refusal(paths, target):
+        raise ValueError(f"--accept-ungated-identity-routes refused: {target} keeps gated routes "
+                         f"closed (the floor is {ROLLBACK_SAFETY_FLOOR}), so there is nothing to "
+                         f"accept. Run force-target without the flag.")
+    return projects
