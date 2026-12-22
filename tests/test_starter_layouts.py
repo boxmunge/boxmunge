@@ -101,6 +101,16 @@ def test_layout_refuses_markup_urls_unknown_fields_and_ambiguous_shapes(mutate):
         layouts.validate_layout(document)
 
 
+def test_data_scheme_is_refused_but_a_title_with_data_colon_is_fine():
+    document = example()
+    document['panels'][0]['title'] = 'Backup data: daily'
+    assert layouts.validate_layout(document) is document
+    for bad in ('data:text/html,x', 'DATA:;base64,xx', 'javascript:alert(1)'):
+        document['panels'][0]['title'] = bad
+        with pytest.raises(ValueError):
+            layouts.validate_layout(document)
+
+
 def test_heading_uses_exactly_one_source_like_other_panels():
     document = example()
     document['panels'][0]['type'] = 'heading'
