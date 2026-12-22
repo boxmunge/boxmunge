@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""release.yml's identity service (IdP) image wiring: who holds the deploy
-key, the order against SHA256SUMS, the signer, and the pre-0.14 skip.
+"""release.yml's identity service (IdP) image wiring: the anonymous source
+fetch, the order against SHA256SUMS, the signer, the provenance attestation,
+and the pre-0.14 skip.
 
-Steps' shell runs here with stand-ins for docker and cosign where it runs at
-all: no Docker, registry, network or private repository.
+Steps' shell runs here with stand-ins for docker, cosign and git where it runs
+at all: no Docker, registry or network.
 """
 from __future__ import annotations
 
@@ -52,40 +53,36 @@ def test_the_gate_decides_in_build_and_fails_closed():
     assert "true|false)" in run and "*) echo \"::error::" in run
 
 
-def test_the_deploy_key_reaches_only_the_fetch_steps_of_gated_jobs():
-    assert re.findall(r"secrets\.\w+", TEXT) == ["secrets.TUNGSTENN_NG_DEPLOY_KEY"] * 2
+def test_the_source_is_fetched_anonymously_by_the_gated_jobs():
+    """The source is public: no secret, no environment, no credential in the fetch."""
+    assert re.findall(r"secrets\.\w+", TEXT) == []
+    assert "DEPLOY_KEY" not in TEXT
     for job in (IMAGE_JOB, SBOM_JOB):
-        assert job["if"] == GATED and job["needs"] == "build" and job["environment"] == "release"
+        assert job["if"] == GATED and job["needs"] == "build" and "environment" not in job
         assert "id-token" not in job["permissions"] and job["permissions"]["contents"] == "read"
         fetch = _step(job["steps"], "Fetch the pinned identity service source")
-        assert fetch["env"] == {"DEPLOY_KEY": "${{ secrets.TUNGSTENN_NG_DEPLOY_KEY }}"}
-        assert fetch["run"] == 'bash scripts/fetch-idp-source.sh "$RUNNER_TEMP/tungstenn-ng"'
+        assert "env" not in fetch
+        assert fetch["run"] == 'bash scripts/fetch-idp-source.sh "$RUNNER_TEMP/niobiumm"'
         assert job["steps"][0]["with"] == {"ref": "${{ github.sha }}", "persist-credentials": False}
     assert IMAGE_JOB["permissions"] == {"contents": "read", "packages": "write"}
     assert SBOM_JOB["permissions"] == {"contents": "read"}
-    assert "environment" not in JOBS["publish"] and "environment" not in JOBS["build"]
-    # Third-party tools are installed only after the key file is gone.
-    steps = SBOM_JOB["steps"]
-    install = next(i for i, s in enumerate(steps) if "install-action" in s.get("uses", ""))
-    assert 1 == steps.index(_step(steps, "Fetch the pinned identity service source")) < install
+    assert all("environment" not in job for job in JOBS.values())
     assert all("uses" not in s for s in IMAGE_JOB["steps"][1:])
 
 
-def test_the_private_source_never_leaves_its_jobs():
-    """boxmunge's run artifacts are public: only SBOMs and a digest leave."""
+def test_only_sboms_and_a_digest_leave_the_idp_jobs():
     uploads = [s for j in JOBS.values() for s in j["steps"] if "upload-artifact" in s.get("uses", "")]
     idp = [s for s in uploads if s["with"]["name"].startswith("idp")]
     assert [s["with"]["path"] for s in idp] == ["${{ runner.temp }}/idp-sbom/*.cdx.json"]
     assert IMAGE_JOB["outputs"] == {"digest": "${{ steps.image.outputs.digest }}"}
-    assert "tungstenn-ng" not in " ".join(str(s["with"]["path"]) for s in uploads)
+    assert "niobiumm" not in " ".join(str(s["with"]["path"]) for s in uploads)
 
 
-def test_the_fetch_script_deletes_the_key_before_anything_runs():
+def test_the_fetch_script_clones_anonymously_then_verifies_the_pin():
     run = (REPO / "scripts/fetch-idp-source.sh").read_text()
-    assert "StrictHostKeyChecking=yes" in run and "trap 'rm -rf \"$ssh_dir\"' EXIT" in run
-    assert run.index("clone --quiet --depth 1") < run.rindex('rm -rf "$ssh_dir"') < run.index('"$dest" verify')
-    assert ("github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
-            in run)
+    assert '"https://github.com/$repo.git"' in run and "GIT_TERMINAL_PROMPT=0" in run
+    assert "-c credential.helper=" in run and "ssh" not in run.lower() and "KEY" not in run
+    assert run.index('--branch "$tag"') < run.index('"$dest" verify')
 
 
 def test_publish_runs_only_on_a_consistent_gate():
@@ -142,10 +139,10 @@ def test_every_idp_step_runs_strict():
 
 # --- the shell of the steps -----------------------------------------------
 
-def _shell(step, tmp_path, tag, *, files=(), env=None, script=None):
+def _shell(step, tmp_path, tag, *, files=(), env=None, script=None, stubs=("docker", "cosign", "gh", "git", "ssh")):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    for tool in ("docker", "cosign", "gh", "git", "ssh"):
+    for tool in stubs:
         stub = bin_dir / tool
         stub.write_text('#!/bin/sh\necho "$(basename "$0") $*" >> "$CALLS"\n')
         stub.chmod(0o755)
@@ -157,7 +154,8 @@ def _shell(step, tmp_path, tag, *, files=(), env=None, script=None):
     full = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(runner),
             "GITHUB_REF_NAME": tag, "CALLS": str(tmp_path / "calls"), "GITHUB_SHA": "f" * 40,
             "GITHUB_ACTOR": "boxmunge", "GITHUB_REPOSITORY": "boxmunge/boxmunge", "REGISTRY_TOKEN": "t",
-            "GH_TOKEN": "t", "GITHUB_OUTPUT": str(tmp_path / "output"), **(env or {})}
+            "GH_TOKEN": "t", "GITHUB_OUTPUT": str(tmp_path / "output"), "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1", **(env or {})}
     (tmp_path / "calls").unlink(missing_ok=True)
     path = tmp_path / "step.sh"
     path.write_text(script if script is not None else step["run"])
@@ -246,28 +244,48 @@ def test_from_0_14_the_image_is_signed_then_logged_out(tmp_path):
     proc, calls, runner = _shell(SIGN_IMAGE, tmp_path, "v0.14.0", env={"IDP": "true", "IDP_DIGEST": digest})
     assert proc.returncode == 0, proc.stderr
     assert [c.split()[0:2] for c in calls] == [["docker", "login"], ["cosign", "sign"], ["cosign", "verify"],
+                                              ["cosign", "attest"], ["cosign", "verify-attestation"],
                                               ["docker", "logout"]]
-    assert calls[1] == f"cosign sign --yes ghcr.io/boxmunge/tungstenn-ng@{digest}"
+    assert calls[1] == f"cosign sign --yes ghcr.io/boxmunge/niobiumm@{digest}"
+    predicate = runner / "idp-provenance.json"
+    assert calls[3] == (f"cosign attest --yes --type slsaprovenance1 --predicate {predicate} "
+                        f"ghcr.io/boxmunge/niobiumm@{digest}")
+    assert f"--certificate-identity {IDENTITY.replace('$version', '0.14.0')}" in calls[4]
+    assert "--certificate-github-workflow-sha " + "f" * 40 in calls[4]
+    doc = json.loads(predicate.read_text())
+    assert doc["runDetails"]["builder"]["id"] == IDENTITY.replace("$version", "0.14.0")
+    assert doc["runDetails"]["metadata"]["invocationId"] == "https://github.com/boxmunge/boxmunge/actions/runs/7/attempts/1"
+    internal = doc["buildDefinition"]["internalParameters"]
+    assert internal["buildkit"].startswith("moby/buildkit:v0.35.1@sha256:")
+    assert internal["provenance"] is False and internal["sbom"] is False
     assert not (runner / "idp-docker").exists()
 
 
-def test_a_missing_deploy_key_stops_the_fetch(tmp_path):
+def test_a_missing_tag_stops_the_fetch_loudly(tmp_path):
+    """git (stubbed) fails the clone, as it does for a tag the public repository lacks."""
     _cwd(tmp_path)
-    proc, calls, _ = _shell(None, tmp_path, "v0.14.0", env={"DEPLOY_KEY": ""},
-                            script='bash scripts/fetch-idp-source.sh "$RUNNER_TEMP/tungstenn-ng"\n')
-    assert proc.returncode == 1 and "TUNGSTENN_NG_DEPLOY_KEY" in proc.stdout and calls == []
+    (tmp_path / "bin").mkdir()
+    git = tmp_path / "bin/git"
+    git.write_text('#!/bin/sh\necho "git $*" >> "$CALLS"\nexit 128\n')
+    git.chmod(0o755)
+    proc, calls, _ = _shell(None, tmp_path, "v0.14.0", stubs=("docker", "cosign", "gh", "ssh"),
+                            script='bash scripts/fetch-idp-source.sh "$RUNNER_TEMP/niobiumm"\n')
+    assert proc.returncode == 1 and "could not clone tag" in proc.stderr
+    (call,) = calls
+    assert "https://github.com/boxmunge/niobiumm.git" in call and "--branch m4" in call
+    assert "-c credential.helper=" in call
 
 
 def test_from_0_14_the_pin_step_pins_the_digest_and_lists_the_sboms(tmp_path):
     cwd = _cwd(tmp_path)
     bundle_path, _ = _dist(tmp_path, cwd, "0.14.0")
     digest = "sha256:" + "9" * 64
-    sboms = [(f"idp-sbom/tungstenn-{t}.cdx.json", json.dumps({"t": t}))
+    sboms = [(f"idp-sbom/niobiumm-{t}.cdx.json", json.dumps({"t": t}))
              for t in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")]
     proc, _, _ = _shell(PIN, tmp_path, "v0.14.0", files=sboms, env={"IDP": "true", "IDP_DIGEST": digest})
     assert proc.returncode == 0, proc.stderr
     assert (cwd / "dist/idp-assets.txt").read_text().split() == [
-        "tungstenn-ng-x86_64-unknown-linux-musl.cdx.json", "tungstenn-ng-aarch64-unknown-linux-musl.cdx.json"]
+        "niobiumm-x86_64-unknown-linux-musl.cdx.json", "niobiumm-aarch64-unknown-linux-musl.cdx.json"]
     check = subprocess.run([sys.executable, str(REPO / "scripts/idp-release.py"), "check", "--bundle",
                             bundle_path, "--installer", cwd / "dist/boxmunge-install.sh",
                             "--digest", digest], capture_output=True, text=True)
@@ -275,5 +293,5 @@ def test_from_0_14_the_pin_step_pins_the_digest_and_lists_the_sboms(tmp_path):
     proc, calls, _ = _shell(ATTACH, tmp_path, "v0.14.0")
     assert proc.returncode == 0, proc.stderr
     assert calls == ["gh release upload v0.14.0 --repo boxmunge/boxmunge --clobber "
-                     "dist/tungstenn-ng-x86_64-unknown-linux-musl.cdx.json "
-                     "dist/tungstenn-ng-aarch64-unknown-linux-musl.cdx.json"]
+                     "dist/niobiumm-x86_64-unknown-linux-musl.cdx.json "
+                     "dist/niobiumm-aarch64-unknown-linux-musl.cdx.json"]

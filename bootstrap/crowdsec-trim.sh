@@ -33,7 +33,25 @@ SYSTEMCTL="${BOXMUNGE_SYSTEMCTL:-systemctl}"
 DPKG_QUERY="${BOXMUNGE_DPKG_QUERY:-dpkg-query}"
 ACQUIS_FILE="${BOXMUNGE_ACQUIS_FILE:-/etc/crowdsec/acquis.yaml}"
 ACQUIS_DIR="${BOXMUNGE_ACQUIS_DIR:-/etc/crowdsec/acquis.d}"
-PYTHON="${BOXMUNGE_PYTHON:-/opt/boxmunge/env-active/bin/python}"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
+
+# boxmunge.crowdsec_acquis is this release's code: during an upgrade env-active
+# is still the previous release's venv, which may predate the module, so the
+# interpreter is the one of the venv being installed (release_venv; the upgrade
+# shim has built it by now). No fallback to env-active: a missing venv fails.
+# BOXMUNGE_PYTHON is a test override.
+if [[ -z "${BOXMUNGE_PYTHON:-}" ]]; then
+    # shellcheck source=bootstrap/release-venv.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/release-venv.sh"
+    venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM:-0}")" || {
+        echo "  CrowdSec: unused apache2 and nginx rules not removed: cannot tell which venv holds this" \
+             "release (see above); will retry next upgrade" >&2
+        exit 1
+    }
+    PYTHON="${venv}/bin/python"
+else
+    PYTHON="${BOXMUNGE_PYTHON}"
+fi
 
 package_installed() {
     [[ "$("${DPKG_QUERY}" -W -f='${Status}' "$1" 2>/dev/null || true)" == "install ok installed" ]]
@@ -45,6 +63,14 @@ package_installed() {
 acquis_tool() {
     (cd / && "${PYTHON}" -I -m boxmunge.crowdsec_acquis "$@")
 }
+
+# A Python or module failure is not a hub failure: say which it is.
+if ! import_error="$(cd / && "${PYTHON}" -I -c 'import boxmunge.crowdsec_acquis' 2>&1)"; then
+    echo "  CrowdSec: unused apache2 and nginx rules not removed: ${PYTHON} is missing or cannot import" \
+         "boxmunge.crowdsec_acquis (a boxmunge install problem, not the CrowdSec hub);" \
+         "will retry next upgrade. It said: ${import_error##*$'\n'}" >&2
+    exit 1
+fi
 
 cscli_version_ok() {
     local v

@@ -205,8 +205,8 @@ def test_ledger_does_not_refresh_without_a_valid_report(paths, ready, monkeypatc
     assert ledger.read_private(paths, ledger.LEDGER)["last_bad"]["what"]
 
 
-@pytest.mark.parametrize("state", ["activating", "inactive"])
-def test_finish_tick_inside_health_service_preserves_soak_coverage(paths, monkeypatch, state):
+@pytest.mark.parametrize("sub_state", ["running", "elapsed"])
+def test_finish_tick_inside_health_service_preserves_soak_coverage(paths, monkeypatch, sub_state):
     from boxmunge.health_checks import hardening
 
     save_journal(paths, Journal(FORWARD, "applied", 1048576, applied_at=START.isoformat()))
@@ -224,9 +224,8 @@ def test_finish_tick_inside_health_service_preserves_soak_coverage(paths, monkey
     def systemctl(args, timeout):
         if args[1] == "show" and args[-1] == "boxmunge-health.timer":
             return Mock(returncode=0, stdout="NextElapseUSecRealtime=n/a\n"
-                        "NextElapseUSecMonotonic=0\nUnit=boxmunge-health.service\n")
-        if args[-1] == "boxmunge-health.service":
-            return Mock(returncode=0, stdout=f"ActiveState={state}\n")
+                        f"NextElapseUSecMonotonic=0\nSubState={sub_state}\n"
+                        "Unit=boxmunge-health.service\n")
         return Mock(returncode=0, stdout="NextElapseUSecMonotonic=5min\n")
 
     def health_stub(args, **kwargs):
@@ -240,7 +239,7 @@ def test_finish_tick_inside_health_service_preserves_soak_coverage(paths, monkey
     ledger.finish_tick(paths, 0, [])
     doc = ledger.read_private(paths, ledger.LEDGER)
     assert doc["last_tick"] == NOW.isoformat()
-    if state == "activating":
+    if sub_state == "running":
         assert doc["first_tick"] == first.isoformat()
         assert doc["last_bad"] is None
         assert "last_reset" not in doc

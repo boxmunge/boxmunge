@@ -8,10 +8,10 @@ from boxmunge.identity import env_files
 from boxmunge.paths import BoxPaths
 
 PROD = env_files.OidcEnv("https://auth.example.com/r/shop", "cl_01HZZZZZZZZZZZZZZZZZZZZZZZ",
-                         "tngcs_prodsecretAAAA", env_files.app_origin(["shop.example.com", "www.shop.example.com"],
+                         "nbmcs_prodsecretAAAA", env_files.app_origin(["shop.example.com", "www.shop.example.com"],
                                                                       False))
 STAGE = env_files.OidcEnv("https://auth.example.com/r/shop", "cl_01HYYYYYYYYYYYYYYYYYYYYYYY",
-                          "tngcs_stagesecretBBBB", env_files.app_origin(["shop.example.com"], True))
+                          "nbmcs_stagesecretBBBB", env_files.app_origin(["shop.example.com"], True))
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def test_production_file_content_and_origin(paths):
     text = (paths.project_dir("shop") / "identity.env").read_text()
     assert text == ("OIDC_ISSUER=https://auth.example.com/r/shop\n"
                     "OIDC_CLIENT_ID=cl_01HZZZZZZZZZZZZZZZZZZZZZZZ\n"
-                    "OIDC_CLIENT_SECRET=tngcs_prodsecretAAAA\n"
+                    "OIDC_CLIENT_SECRET=nbmcs_prodsecretAAAA\n"
                     "OIDC_APP_ORIGIN=https://shop.example.com\n")
 
 
@@ -53,10 +53,10 @@ def test_failed_write_leaves_no_temp_and_keeps_old_file(paths, monkeypatch):
         raise OSError("disk full")
     monkeypatch.setattr(env_files.os, "rename", boom)
     with pytest.raises(OSError, match="disk full"):
-        env_files.write(paths, "shop", False, env_files.OidcEnv(PROD.issuer, PROD.client_id, "tngcs_new", PROD.app_origin))
+        env_files.write(paths, "shop", False, env_files.OidcEnv(PROD.issuer, PROD.client_id, "nbmcs_new", PROD.app_origin))
     monkeypatch.undo()
     assert sorted(os.listdir(paths.project_dir("shop"))) == ["identity.env"]
-    assert env_files.read(paths, "shop", False)["OIDC_CLIENT_SECRET"] == "tngcs_prodsecretAAAA"
+    assert env_files.read(paths, "shop", False)["OIDC_CLIENT_SECRET"] == "nbmcs_prodsecretAAAA"
 
 
 def test_files_never_carry_each_others_secret(paths):

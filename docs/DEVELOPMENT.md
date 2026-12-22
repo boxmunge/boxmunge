@@ -656,7 +656,7 @@ Agent briefs: tell the agent to run `make check` before pushing, not a list of t
 
 **Identity service rehearsals.** A rehearsal VM that runs a locally built identity service image
 (an uncommitted `src/boxmunge/identity/image_pin.json` with `"local_build": true`, from
-`scripts/build-idp-image.sh` or a `docker build` of tungstenn-ng on the VM) must be provisioned with
+`scripts/build-idp-image.sh` or a `docker build` of niobiumm on the VM) must be provisioned with
 the rehearsal marker: `install -m 0644 -o root -g root /dev/null /etc/boxmunge-rehearsal-vm`. Every
 other box refuses a `local_build` pin (`boxmunge.identity.image_check`). The pin's digest is the
 image's ID on the VM. `tests/integration/test_identity_token_access.py` (root and Docker) runs at the
@@ -889,12 +889,23 @@ and delete what the new floor retires.
 
 User docs are `docs/on-server/IDENTITY.md`; this is what the code and tests hold in place.
 
-- **Contract.** The wire contract with the identity service is vendored in `src/boxmunge/identity/contract_v2/` (`CONTRACT.md`, `schemas/`, `vectors/`), byte-identical to a tagged tungstenn-ng release. `PROVENANCE.md` records the tag, commit and `CONTRACT.md` sha256, and `tests/identity/test_contract_vendored.py` pins every file's sha256. Never edit these files: a contract change is a new tag, vendored the same way (the image label `tungstenn.contract` and `health.contract` move with it). The fake service in tests is validated against the vendored schemas in both directions.
-- **Image.** `identity/image_source.json` (committed) names the tungstenn-ng tag and commit a release builds. For tags v0.14.0 and later the release workflow builds that commit, pushes it by digest, signs the index digest keyless as the release workflow's identity, and writes `identity/image_pin.json` into the release bundle before `SHA256SUMS` is signed (`scripts/idp-release.py`). The pin is never committed. The box checks the pinned digest, the `tungstenn.contract` label and the signature (`image_check.py`, `image_pin.verify_signature`). A `local_build: true` pin (`scripts/build-idp-image.sh`) is for rehearsal VMs only: the box skips the signature check only when `/etc/boxmunge-rehearsal-vm` exists and refuses the pin otherwise, and release lint fails if `local_build` appears in a tagged tree.
+- **Contract.** The wire contract with the identity service is vendored in `src/boxmunge/identity/contract_v2/` (`CONTRACT.md`, `schemas/`, `vectors/`), byte-identical to a tagged niobiumm release. `PROVENANCE.md` records the tag, commit and `CONTRACT.md` sha256, and `tests/identity/test_contract_vendored.py` pins every file's sha256. Never edit these files: a contract change is a new tag, vendored the same way (the image label `niobiumm.contract` and `health.contract` move with it). The fake service in tests is validated against the vendored schemas in both directions.
+- **Image.** `identity/image_source.json` (committed) names the niobiumm tag and commit a release builds. For tags v0.14.0 and later the release workflow builds that commit, pushes it by digest, signs the index digest keyless as the release workflow's identity, and writes `identity/image_pin.json` into the release bundle before `SHA256SUMS` is signed (`scripts/idp-release.py`). The pin is never committed. The box checks the pinned digest, the `niobiumm.contract` label and the signature (`image_check.py`, `image_pin.verify_signature`). A `local_build: true` pin (`scripts/build-idp-image.sh`) is for rehearsal VMs only: the box skips the signature check only when `/etc/boxmunge-rehearsal-vm` exists and refuses the pin otherwise, and release lint fails if `local_build` appears in a tagged tree.
+- **Reproducible image.** The release fetches niobiumm anonymously over HTTPS (`scripts/fetch-idp-source.sh`; the repository is public, so no key or secret is involved) and refuses a missing tag or a tag that no longer names the pinned commit. `scripts/build-idp-image.sh` builds with `SOURCE_DATE_EPOCH` set to the pinned commit's committer time, exports with `rewrite-timestamp=true` and `oci-mediatypes=true`, and keeps provenance and SBOM attestations out of the index (`--provenance=false --sbom=false`), on the BuildKit pinned by digest in `buildkit-release/Dockerfile` (moby/buildkit v0.35.1 today). Build provenance is a separate cosign attestation (`cosign attest --type slsaprovenance1`, made by the publish job and signed as the release). The SBOMs are signed release assets listed in `SHA256SUMS`. See "Reproducing the identity service image" below.
 - **Runtime.** Compose project `boxmunge-idp`, three containers from one digest. Start order signer, admin, front; stop order front, admin, signer. Host paths come only from `identity/host_paths.py`, mapped uids only from the remap helper (never hard-coded), and the proxy token is minted under a root-owned `caddy/idp/` that is never deploy-writable.
 - **Root boundary.** Only the root helper reaches the admin socket, and it reads the deployed release's manifest, never deploy-supplied arguments. State root reads is in the reader inventory below (`identity/` rows).
 - **Plugin manifests** refuse `identity` and `gate`, and the plugin manifest schema (`CURRENT_PLUGIN_SCHEMA_VERSION`) must not reach 5 without revisiting the identity schema, since project schema 5 is what makes older servers refuse `identity:`.
 - **Docs and help.** Every `identity` command is in `help` and in IDENTITY.md "Commands"; the topic is `agent-help identity`. `tests/test_agent_docs_budget.py` keeps the orientation short.
+
+#### Reproducing the identity service image
+
+Anyone can rebuild a release's identity service image and get the digest the release signed. You need Docker with buildx, Python 3.11+ and git; nothing is private.
+
+1. Check out boxmunge at the release tag: `git clone --branch vX.Y.Z https://github.com/boxmunge/boxmunge && cd boxmunge`. `src/boxmunge/identity/image_source.json` names the niobiumm tag and commit; `buildkit-release/Dockerfile` names the BuildKit image.
+2. Create a builder on exactly that BuildKit: `docker buildx create --name idp-repro --driver docker-container --driver-opt image=<the FROM reference in buildkit-release/Dockerfile> --use`.
+3. Fetch the pinned source: `bash scripts/fetch-idp-source.sh /tmp/niobiumm`. It stops if the tag is missing or names another commit.
+4. Build it as the release does, to a local OCI archive: `bash scripts/build-idp-image.sh /tmp/niobiumm oci /tmp/idp.tar /tmp/idp.json`.
+5. Compare `containerimage.digest` in `/tmp/idp.json` with the digest the release pinned (`identity/image_pin.json` in the release bundle, which `SHA256SUMS` covers). They are the same index digest. The publish step's provenance attestation (`cosign verify-attestation --type slsaprovenance1 ghcr.io/boxmunge/niobiumm@<digest>` with the release's certificate identity) records the same source, BuildKit and build settings.
 
 ### Upgrade notes
 

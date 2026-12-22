@@ -14,10 +14,10 @@ from boxmunge.identity.image_pin import IDP_IMAGE_REPOSITORY, IdpPin, ImageSourc
 from boxmunge.supply_chain.verify import VerifyError
 
 DIGEST = "sha256:" + "a" * 64
-SOURCE = ImageSource("owner/tungstenn-ng", "contract-v2.1", "d" * 40)
+SOURCE = ImageSource("owner/niobiumm", "contract-v2.1", "d" * 40)
 RELEASE_PIN = IdpPin(DIGEST, SOURCE)
 LOCAL_PIN = IdpPin(DIGEST, SOURCE, local_build=True)
-LABELS = {"tungstenn.contract": "2", "org.opencontainers.image.version": "0.1.0"}
+LABELS = {"niobiumm.contract": "2", "org.opencontainers.image.version": "0.1.0"}
 
 
 def _pin_file(tmp_path, local=False):
@@ -98,14 +98,14 @@ def test_a_release_image_is_pulled_by_digest_labels_checked_and_signature_verifi
 
 
 def test_a_wrong_contract_label_is_refused_naming_the_fix(box, monkeypatch):
-    monkeypatch.setattr(image_check, "_docker", Docker(labels={**LABELS, "tungstenn.contract": "1"}))
-    with pytest.raises(ImageRefused, match="tungstenn.contract='1'.*speaks contract 2.*Install"):
+    monkeypatch.setattr(image_check, "_docker", Docker(labels={**LABELS, "niobiumm.contract": "1"}))
+    with pytest.raises(ImageRefused, match="niobiumm.contract='1'.*speaks contract 2.*Install"):
         ensure_image(box[0], RELEASE_PIN, "0.14.0")
     assert not host_paths.service_state_file(box[0]).exists()
 
 
 def test_an_image_without_a_version_label_is_refused(box, monkeypatch):
-    monkeypatch.setattr(image_check, "_docker", Docker(labels={"tungstenn.contract": "2"}))
+    monkeypatch.setattr(image_check, "_docker", Docker(labels={"niobiumm.contract": "2"}))
     with pytest.raises(ImageRefused, match="no org.opencontainers.image.version label"):
         ensure_image(box[0], RELEASE_PIN, "0.14.0")
 

@@ -6,7 +6,7 @@ release workflow) names the image by digest. Before the image runs:
 
 - it is pulled by digest only (Docker checks the content against it), or,
   for a rehearsal pin, it must already be in the image store as that ID;
-- it must carry `tungstenn.contract` = image_pin.IDP_CONTRACT_LABEL and a
+- it must carry `niobiumm.contract` = image_pin.IDP_CONTRACT_LABEL and a
   version label;
 - a release pin's digest must carry the keyless signature of this release's
   workflow (image_pin.verify_signature, the starter's identity).
@@ -36,7 +36,7 @@ from boxmunge.identity.image_pin import (
     IDP_CONTRACT_LABEL, IDP_IMAGE_REPOSITORY, PIN_FILE, IdpPin, PinError, load_pin)
 
 REHEARSAL_MARKER = Path("/etc/boxmunge-rehearsal-vm")
-CONTRACT_LABEL, VERSION_LABEL = "tungstenn.contract", "org.opencontainers.image.version"
+CONTRACT_LABEL, VERSION_LABEL = "niobiumm.contract", "org.opencontainers.image.version"
 PULL_TIMEOUT = 300
 VERIFIED_KEEP = 4     # a rollback to a recent pin needs no network
 _STATE_KEYS = {"digest", "version", "local_build", "verified_at"}
@@ -129,7 +129,7 @@ def _labels(doc: dict, pin: IdpPin) -> str:
     version = labels.get(VERSION_LABEL)
     if not isinstance(version, str) or not version:
         raise ImageRefused(f"The identity service image {pin.digest} has no {VERSION_LABEL} label, so it is not "
-                           f"a tungstenn-ng release build and was not started. Install a published release.")
+                           f"a niobiumm release build and was not started. Install a published release.")
     return version
 
 

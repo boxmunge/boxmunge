@@ -57,7 +57,7 @@ def test_caddy_and_front_read_the_token_and_deploy_gets_eacces(tmp_path):
     caddy = _read(idp, "/etc/caddy/idp", "--cap-add", "NET_BIND_SERVICE")
     assert caddy.returncode == 0 and caddy.stdout == token, caddy.stderr
 
-    front = _read(idp, "/etc/tungstenn", "--user", "64101:64100")
+    front = _read(idp, "/etc/niobiumm", "--user", "64101:64100")
     assert front.returncode == 0 and front.stdout == token, front.stderr
 
     # deploy, a host user: reaches caddy/ (its group) and idp/ (the search bit), cannot read the file.

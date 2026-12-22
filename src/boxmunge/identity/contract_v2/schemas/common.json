@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/common.json",
-  "title": "tungstenn-ng contract v1 shared definitions",
+  "$id": "https://niobiumm.example/contract/v2/common.json",
+  "title": "niobiumm contract v1 shared definitions",
   "$defs": {
     "realm_slug": {
       "type": "string",
@@ -77,12 +77,12 @@
     },
     "client_secret": {
       "type": "string",
-      "pattern": "^tngcs_[A-Za-z0-9_-]{43}$"
+      "pattern": "^nbmcs_[A-Za-z0-9_-]{43}$"
     },
     "invite_url": {
       "type": "string",
-      "pattern": "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*/r/[a-z0-9][a-z0-9-]{0,62}/invite#tngiv_[A-Za-z0-9_-]{43}$",
-      "description": "`<issuer>/invite#<tngiv_ token>`, where issuer is `https://<auth_host>/r/<realm>`."
+      "pattern": "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*/r/[a-z0-9][a-z0-9-]{0,62}/invite#nbmiv_[A-Za-z0-9_-]{43}$",
+      "description": "`<issuer>/invite#<nbmiv_ token>`, where issuer is `https://<auth_host>/r/<realm>`."
     },
     "error": {
       "type": "object",
@@ -144,15 +144,15 @@
       "type": "object",
       "properties": {
         "host": {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/host"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/host"
         },
         "route_id": {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/route_id"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/route_id"
         },
         "roles": {
           "type": "array",
           "items": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
           }
         }
       },
@@ -314,7 +314,7 @@
           "type": "object",
           "properties": {
             "sha256": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
             },
             "alt": {
               "type": "string",
@@ -332,7 +332,7 @@
           "type": "object",
           "properties": {
             "sha256": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
             }
           },
           "required": [
@@ -348,7 +348,7 @@
             "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{1,8})*$"
           },
           "additionalProperties": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/brand_text"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/brand_text"
           },
           "description": "Keyed by language tag. v1 accepts at most one language."
         }

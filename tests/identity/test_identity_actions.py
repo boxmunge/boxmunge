@@ -15,7 +15,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from tests.api.fakes import make_invoker, read_audit
 from tests.test_domain_index import deploy
 
-URL = "https://auth.example.com/r/shop/invite#tngiv_" + "A" * 43
+URL = "https://auth.example.com/r/shop/invite#nbmiv_" + "A" * 43
 USER = "0" * 26
 REGISTRY = build_registry()
 NAMES = ("realms", "status", "rotate_secret", "invite", "members", "disable", "enable", "reinvite")

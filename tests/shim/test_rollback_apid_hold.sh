@@ -18,6 +18,7 @@ rollback() {  # a critical probation health check on slot a rolls back to b
     printf '#!/usr/bin/env bash\nexit 0\n' > "$BOXMUNGE_ROOT/env-b/bin/python"
     chmod +x "$BOXMUNGE_ROOT/env-b/bin/python"
     write_probation "1.2.3" "b" "$SOON"
+    failed_once
     : > "$BOXMUNGE_ROOT/calls"
     run_shim check-probation
 }

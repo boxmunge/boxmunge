@@ -78,7 +78,7 @@ def test_healthy_realm_is_one_ok_line(box):
 def test_secrets_and_user_names_never_appear(box):
     paths, fake = box
     assert "Sam" not in run(paths, fake).detail
-    assert "tngsec" not in run(paths, fake).detail
+    assert "nbmsec" not in run(paths, fake).detail
 
 
 def corrupt_health(fake, **row):

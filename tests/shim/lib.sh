@@ -410,6 +410,17 @@ write_probation() {
     record_upgrade_stash "$1"
 }
 
+# failed_once [<check>...]: the probation's previous health run already found
+# these new errors (caddy by default) on the live slot, so the next run that
+# finds one of them again rolls back (health_failed needs two in a row).
+# Call it after write_probation, which makes upgrade-root/.
+failed_once() {
+    local live
+    live="$(readlink "$BOXMUNGE_ROOT/env-active")"
+    [[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || { echo "failed_once: no upgrade-root/ (call write_probation first)" >&2; return 1; }
+    echo "${live##*/env-} ${*:-caddy}" > "$BOXMUNGE_ROOT/upgrade-root/health-failed"
+}
+
 # record_upgrade_stash <version>: root's record of the stash the upgrade to
 # <version> made (new_root's empty OLD_STASH), unless one is recorded already.
 record_upgrade_stash() {

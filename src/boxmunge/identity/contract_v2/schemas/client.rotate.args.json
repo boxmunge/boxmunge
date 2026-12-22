@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/client.rotate.args.json",
+  "$id": "https://niobiumm.example/contract/v2/client.rotate.args.json",
   "title": "client.rotate args",
   "type": "object",
   "properties": {
     "realm": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
     },
     "label": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/label"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
     },
     "revoke_previous": {
       "type": "boolean",

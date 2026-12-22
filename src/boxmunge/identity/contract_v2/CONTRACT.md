@@ -1,17 +1,19 @@
-# tungstenn-ng contract v2
+# niobiumm contract v2
 
-Status: Contract 2. Additive to contract 1. Once approved it is frozen and tagged `contract-v2`. `contract/v1/` stays frozen and unchanged.
+Status: Contract 2.2. Every file in this directory is frozen: `contract/FROZEN.sha256` holds each file's SHA-256, and a test fails on any difference. Any change is a new contract version.
 
-Contract 2.1: an additive erratum to contract 2 (see "Changes in 2.1"). It changes no schema; the image label and `health.contract` stay `2`. The `contract-v2.1` tag is set by the maintainer.
+Contract 2.1: an additive erratum to contract 2 (see "Changes in 2.1"). It changes no schema; the image label and `health.contract` stay `2`.
+
+Contract 2.2: a rename plus the resource budget, with no semantic change (see "Changes in 2.2"). The image label and `health.contract` stay `2`.
 
 ## Changes from contract 1
 
 This directory is a complete copy of contract 1 with these changes applied. Everything not listed here is unchanged.
 
-- §2.1: the `tungstenn.contract` image label is `2`.
-- §1: the `tngen_` prefix (app enrolment token).
+- §2.1: the `niobiumm.contract` image label is `2`.
+- §1: the `nbmen_` prefix (app enrolment token).
 - §4.1: the `/enrol` endpoint.
-- §4.2: `tng_enrolment_endpoint` in the discovery document.
+- §4.2: `nbm_enrolment_endpoint` in the discovery document.
 - §4.3: the `enrolment` authorization parameter and the enrolment page.
 - §4.4: the optional `enrolment` member of a code-grant response; the gate client can't authenticate at `/enrol` either.
 - §4.10 (new): `POST /r/<realm>/enrol`.
@@ -23,11 +25,11 @@ This directory is a complete copy of contract 1 with these changes applied. Ever
 - §9.4: a realm using `enrolment` or `limits` can't be read by a contract-1 image.
 - §9.5 (new): journal lines, with `schemas/journal.realm_line.json`, `schemas/journal.instance_line.json` and `schemas/journal.defs.json`, and the chain rules a schema can't express.
 - §10: the admin socket `v` stays `1`; `health.contract` is `2`.
-- Schemas: `realm.apply.args.json`, `realm.apply.result.json`, `health.result.json`, `common.json` (`$defs/limits`, the realm state `store_not_migrated`) and `index.json` change; `journal.defs.json`, `journal.realm_line.json` and `journal.instance_line.json` are new; every `$id` base is `https://tungstenn-ng.example/contract/v2/`.
+- Schemas: `realm.apply.args.json`, `realm.apply.result.json`, `health.result.json`, `common.json` (`$defs/limits`, the realm state `store_not_migrated`) and `index.json` change; `journal.defs.json`, `journal.realm_line.json` and `journal.instance_line.json` are new; every `$id` base is `https://niobiumm.example/contract/v2/`.
 
 ## Changes in 2.1
 
-Contract 2.1 amends this document in place. It is additive: no schema changes, the `tungstenn.contract` image label and `health.contract` stay `2`, and nothing is removed except the two superseded lines named below (§4.3 and §5.1 row 5). A control plane that pinned contract 2 sees no change in any admin-socket shape.
+Contract 2.1 amends this document in place. It is additive: no schema changes, the `niobiumm.contract` image label and `health.contract` stay `2`, and nothing is removed except the two superseded lines named below (§4.3 and §5.1 row 5). A control plane that pinned contract 2 sees no change in any admin-socket shape.
 
 - §4.3: `/authorize` accepts the gate client with a `redirect_uri` that is one of its own callbacks (§5.2) and refuses it with any other, so the gate's sign-in redirect can use it. §5.2 states the rule. Supersedes the line "If `client_id` is unknown (or names the gate client)…".
 - §5.1: a check of an existing, valid gate session never depends on the signer's health. Only the sign-in redirect (row 6 on navigation) and the callback (§5.3) consult it, and they answer `503` with a page saying sign-in is briefly unavailable. Row 5 no longer lists "signer down". Supersedes the old row 5.
@@ -36,7 +38,14 @@ Contract 2.1 amends this document in place. It is additive: no schema changes, t
 - §5.4: the sign-out text is made exact: what `GET` shows without a live gate session, and what `POST` does with a stale one.
 - §7.1: the vectors are also published as `vectors/cookie-strip.json`.
 
-This document is the interface between tungstenn-ng (the identity provider) and the control plane that runs it. Today that control plane is boxmunge. The JSON Schemas in `schemas/` are normative for the admin socket. Where this prose and a schema disagree, that is a bug: report it, and don't pick one.
+## Changes in 2.2
+
+Contract 2.2 is two things and nothing else: a rename, and the resource budget. It makes no semantic change. Every shape, value, length, permission, limit and behaviour is as in 2.1, and the `niobiumm.contract` image label and `health.contract` stay `2`.
+
+- The rename: the project is now niobiumm, and every name derived from the old project name uses `niobiumm` (long form) or `nbm` (short form). That covers the image label prefix `niobiumm.` and the entrypoint `/niobiumm` (§2.1); the mount and socket directories `/var/lib/niobiumm/…`, `/run/niobiumm/…` and `/etc/niobiumm/` (§2.3; file and socket names are unchanged); the token prefixes `nbmcs_`, `nbmrt_`, `nbmac_`, `nbmiv_` and `nbmen_` (§1), which keep their length; the cookie prefix `__Host-nbm-` (§7); the discovery member `nbm_enrolment_endpoint` (§4.2); and the schema `$id` base `https://niobiumm.example/contract/v2/`. A schema's `$id` is the only change to any file in `schemas/`. A control plane renames and changes nothing else.
+- §2.5 (new): the per-role resource budget (fixed thread counts, minimum and recommended `pids_limit`, recommended `mem_limit`), published as `resource-budget.json`, with its schema `resource-budget.schema.json` beside it (outside `schemas/`).
+
+This document is the interface between niobiumm (the identity provider) and the control plane that runs it. Today that control plane is boxmunge. The JSON Schemas in `schemas/` are normative for the admin socket. Where this prose and a schema disagree, that is a bug: report it, and don't pick one.
 
 Everything a control plane needs in order to run, provision, back up, restore and health-check the IdP is in this document. Nothing outside it may be relied on.
 
@@ -71,11 +80,11 @@ Examples use `example.com`, `auth.example.com`, `shop.example.com` and `forum.ex
 
   | Prefix | Secret |
   |---|---|
-  | `tngcs_` | client secret |
-  | `tngrt_` | refresh token |
-  | `tngac_` | authorization code |
-  | `tngiv_` | invite token |
-| `tngen_` | app enrolment (§4.10) |
+  | `nbmcs_` | client secret |
+  | `nbmrt_` | refresh token |
+  | `nbmac_` | authorization code |
+  | `nbmiv_` | invite token |
+| `nbmen_` | app enrolment (§4.10) |
 
   Session and gate cookie values have no prefix: they never leave the cookie jar.
 - **Hosts** are lowercase ASCII DNS names, IDNs in A-label form. Not an IP literal, not a wildcard, no port, no trailing dot.
@@ -89,9 +98,9 @@ Examples use `example.com`, `auth.example.com`, `shop.example.com` and `forum.ex
 - Signed and pinned by digest through the control plane's release chain.
 - Labels:
   - `org.opencontainers.image.version`: the IdP's semantic version.
-  - `tungstenn.contract`: `2`.
+  - `niobiumm.contract`: `2`.
   - `org.opencontainers.image.licenses`: the licence.
-- The entrypoint is `/tungstenn`, a single binary. Its first argument selects the role: `front`, `signer`, `admin` or `healthcheck <role>`. No other configuration exists: no environment variables and no config file. All paths below are fixed.
+- The entrypoint is `/niobiumm`, a single binary. Its first argument selects the role: `front`, `signer`, `admin` or `healthcheck <role>`. No other configuration exists: no environment variables and no config file. All paths below are fixed.
 
 ### 2.2 Containers
 
@@ -102,10 +111,11 @@ The image runs as **three containers**. All of them use the same image digest.
 | Command | `front` | `signer` | `admin` |
 | User (uid:gid) | `64101:64100` | `64102:64102` | `64103:64100` |
 | Network | `boxmunge-idp-ingress` only | `none` | `none` |
-| Listens | TCP `0.0.0.0:7441` | `/run/tungstenn/signer/signer.sock` | `/run/tungstenn/admin/admin.sock` |
+| Listens | TCP `0.0.0.0:7441` | `/run/niobiumm/signer/signer.sock` | `/run/niobiumm/admin/admin.sock` |
 | Memory limit (suggested) | 96 MiB | 32 MiB | 64 MiB |
 | PIDs limit | 64 | 16 | 32 |
 
+- The memory and PIDs limits are the recommended values of §2.5, which also gives each role's minimum `pids_limit`.
 - `front` and `admin` share group `64100` for the data directory. `admin` is the **only** writer of the config, journal, witness and export directories. `front` reads config and witness, and never mounts the journal. `signer` shares nothing with the others except the signer socket directory.
 - Every container runs with:
   - `read_only: true`;
@@ -121,15 +131,15 @@ Paths are inside the containers. The control plane chooses the host paths and se
 
 | Path | front | signer | admin | Contents | Backed up? |
 |---|---|---|---|---|---|
-| `/var/lib/tungstenn/data` | rw | | rw | `realms/<realm_id>.sqlite` (with `-wal` and `-shm`), one file per realm: members, passkeys, role assignments, invites, sessions, tokens, audit. Also `outbox-pending/<realm_id>`, the empty marker files `front` touches to ask `admin` to flush the journal. | **Only** through `export.snapshot`. A raw copy of a live file is not a backup. |
-| `/var/lib/tungstenn/config` | ro | | rw | `registry.json` (the derived slug and gate-host index) and `<realm_id>.json`: the realm's configuration. It holds the realm settings (the brand included), roles, clients, secret hashes, redirect URIs, gate routes and public keys. Also `assets/<realm_id>/<sha256>`, the brand image files stored by `asset.put` (§6.22). Only `admin` writes any of it. | **Never.** The configuration is derived: `restore.finalise` rebuilds it from the journal's `realm.applied` entries (§9.3). Brand images are not in the journal; the control plane keeps their source files and puts them again after a rebuild (§6.22). |
-| `/var/lib/tungstenn/journal` | | | rw | `instance.jsonl`, plus `<realm_id>.jsonl` per realm. `admin` is the only writer. | Its own off-box stream, through `journal.export`. Never restored together with realm data. |
-| `/var/lib/tungstenn/witness` | ro | | rw | `<realm_id>.gen` (the data generation), `<realm_id>.head` (the journal's last `seq` and `hash` as `admin` last wrote them), and `<realm_id>.intent` (`admin`'s record of an operation in progress, present only during one) | **Never.** |
-| `/var/lib/tungstenn/keys` | | rw | | Private signing keys | **Never.** A restore always replaces keys (§9). |
-| `/var/lib/tungstenn/export` | | | rw | Output of `export.snapshot`, `journal.export` and `audit.export` | The control plane collects files from here and deletes them. |
-| `/run/tungstenn/signer` | ro | rw | ro | `signer.sock` (mode 0660, group 64100; signer is a member through supplementary group 64100). `front` and `admin` mount it read-only, so they can connect but can't replace the socket. `admin` also checks, with `SO_PEERCRED`, that the socket it connected to belongs to uid 64102. | n/a |
-| `/run/tungstenn/admin` | | | rw | `admin.sock` (mode 0600, owner 64103) | n/a |
-| `/etc/tungstenn/proxy-token` | ro (file) | | | 64 lowercase hex characters and a newline, mode 0440 | The control plane owns it. |
+| `/var/lib/niobiumm/data` | rw | | rw | `realms/<realm_id>.sqlite` (with `-wal` and `-shm`), one file per realm: members, passkeys, role assignments, invites, sessions, tokens, audit. Also `outbox-pending/<realm_id>`, the empty marker files `front` touches to ask `admin` to flush the journal. | **Only** through `export.snapshot`. A raw copy of a live file is not a backup. |
+| `/var/lib/niobiumm/config` | ro | | rw | `registry.json` (the derived slug and gate-host index) and `<realm_id>.json`: the realm's configuration. It holds the realm settings (the brand included), roles, clients, secret hashes, redirect URIs, gate routes and public keys. Also `assets/<realm_id>/<sha256>`, the brand image files stored by `asset.put` (§6.22). Only `admin` writes any of it. | **Never.** The configuration is derived: `restore.finalise` rebuilds it from the journal's `realm.applied` entries (§9.3). Brand images are not in the journal; the control plane keeps their source files and puts them again after a rebuild (§6.22). |
+| `/var/lib/niobiumm/journal` | | | rw | `instance.jsonl`, plus `<realm_id>.jsonl` per realm. `admin` is the only writer. | Its own off-box stream, through `journal.export`. Never restored together with realm data. |
+| `/var/lib/niobiumm/witness` | ro | | rw | `<realm_id>.gen` (the data generation), `<realm_id>.head` (the journal's last `seq` and `hash` as `admin` last wrote them), and `<realm_id>.intent` (`admin`'s record of an operation in progress, present only during one) | **Never.** |
+| `/var/lib/niobiumm/keys` | | rw | | Private signing keys | **Never.** A restore always replaces keys (§9). |
+| `/var/lib/niobiumm/export` | | | rw | Output of `export.snapshot`, `journal.export` and `audit.export` | The control plane collects files from here and deletes them. |
+| `/run/niobiumm/signer` | ro | rw | ro | `signer.sock` (mode 0660, group 64100; signer is a member through supplementary group 64100). `front` and `admin` mount it read-only, so they can connect but can't replace the socket. `admin` also checks, with `SO_PEERCRED`, that the socket it connected to belongs to uid 64102. | n/a |
+| `/run/niobiumm/admin` | | | rw | `admin.sock` (mode 0600, owner 64103) | n/a |
+| `/etc/niobiumm/proxy-token` | ro (file) | | | 64 lowercase hex characters and a newline, mode 0440 | The control plane owns it. |
 
 Note on the signer socket: `signer` runs with supplementary group `64100` only so that it can create the socket with group access. It mounts nothing else that belongs to that group.
 
@@ -144,10 +154,28 @@ Those come only from the admin-written config, journal and witness directories.
 ### 2.4 Health
 
 - `GET /healthz` on `front:7441` returns `200` with body `ok` when `front` can reach the signer and open the data directory. Otherwise it returns `503` with a one-line reason. It is the only path that needs no proxy token, and it reveals nothing else.
-- `/tungstenn healthcheck <role>` is the Docker `HEALTHCHECK` command for each container. It exits 0 when healthy.
+- `/niobiumm healthcheck <role>` is the Docker `HEALTHCHECK` command for each container. It exits 0 when healthy.
   - For `front` it requests `/healthz`.
   - For `signer` it connects to the signer socket and sends the signer's internal `ping`.
   - For `admin` it sends a full envelope, `{"v":1,"id":"healthcheck","op":"ping","actor":"healthcheck","args":{}}`, and expects `{"pong":true}`.
+
+### 2.5 Resource budget
+
+Each role's thread counts are fixed in the binary. They never depend on the host's CPU count, so a role's process count is the same on a 2-CPU and a 64-CPU box. Every thread counts against the container's `pids_limit`, and so does a running `healthcheck` process (2 threads: its main thread and one blocking thread). The machine-readable copy is `resource-budget.json`, valid against `resource-budget.schema.json`; the two must agree.
+
+| | `signer` | `admin` | `front` |
+|---|---|---|---|
+| Runtime | current-thread | current-thread | multi-thread |
+| Worker threads | 0 | 0 | 2 |
+| Blocking threads, at most | 2 | 8 | 16 |
+| Other threads | main 1, health check 2 | main 1, health check 2 | main 1, health check 2 |
+| Minimum `pids_limit` | 5 | 11 | 21 |
+| Recommended `pids_limit` | 16 | 32 | 64 |
+| Recommended `mem_limit` | 32 MiB | 64 MiB | 96 MiB |
+
+- The minimum is main + workers + blocking + one health check. Below it a role can fail to start or to run a health check. The recommended values leave room for a `docker exec` and an overlapping health check, and are what §2.2 lists.
+- The blocking threads run SQLite (at most 4 jobs at once per process; up to twice that many threads while jobs hand over) and, in `front`, brand image reads. Above the limit, jobs queue.
+- No CPU limit is needed. A control plane may add one; it does not change the thread counts.
 
 ## 3. Network surface of `front`
 
@@ -201,11 +229,11 @@ The issuer is `https://<auth_host>/r/<realm>`. It never changes for the life of 
 | End session (RP-initiated logout 1.0) | `/end-session` | GET, POST |
 | Enrolment (back channel) | `/enrol` | POST (`application/json`) |
 
-The pages under the issuer (sign-in, invite, account, realm admin) are described in the spec. They are not contract, except that the invite link has the shape `<issuer>/invite#<tngiv_ token>`.
+The pages under the issuer (sign-in, invite, account, realm admin) are described in the spec. They are not contract, except that the invite link has the shape `<issuer>/invite#<nbmiv_ token>`.
 
 ### 4.2 Discovery document
 
-The discovery document contains exactly these members, with exactly these values (URLs are built from the issuer). `tng_enrolment_endpoint` is listed in every realm's document; a client still needs `enrolment` configured (§6.5) to use it:
+The discovery document contains exactly these members, with exactly these values (URLs are built from the issuer). `nbm_enrolment_endpoint` is listed in every realm's document; a client still needs `enrolment` configured (§6.5) to use it:
 
 ```json
 {
@@ -216,7 +244,7 @@ The discovery document contains exactly these members, with exactly these values
   "jwks_uri": "https://auth.example.com/r/shop/jwks",
   "end_session_endpoint": "https://auth.example.com/r/shop/end-session",
   "revocation_endpoint": "https://auth.example.com/r/shop/revoke",
-  "tng_enrolment_endpoint": "https://auth.example.com/r/shop/enrol",
+  "nbm_enrolment_endpoint": "https://auth.example.com/r/shop/enrol",
   "response_types_supported": ["code"],
   "response_modes_supported": ["query"],
   "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -257,7 +285,7 @@ The discovery document contains exactly these members, with exactly these values
 - `access_denied`: the user is disabled.
 - `login_required`: `prompt=none` with no live realm session, or `max_age` exceeded under `prompt=none`.
 
-**`enrolment=tngen_…`** carries an enrolment the app created at `/enrol` (§4.10). Like every parameter it is at most 2,048 bytes and must not be repeated. A repeated or oversized `enrolment` is `invalid_request`, like any other parameter; the refusal below applies to a single `enrolment` within the limit.
+**`enrolment=nbmen_…`** carries an enrolment the app created at `/enrol` (§4.10). Like every parameter it is at most 2,048 bytes and must not be repeated. A repeated or oversized `enrolment` is `invalid_request`, like any other parameter; the refusal below applies to a single `enrolment` within the limit.
 - It is checked **after** the client and redirect URI are validated, so every error here redirects with `state` and `iss`.
 - `prompt=none` together with `enrolment` → `invalid_request`.
 - An enrolment that is unknown, expired, already consumed, voided, or created by a different client → `access_denied` with `error_description` "The sign-up link has expired or was already used." The answer is one and the same for all of these cases.
@@ -271,7 +299,7 @@ The discovery document contains exactly these members, with exactly these values
 
 **Matching.** `redirect_uri` is compared as an exact byte string with a registered URI. There is no normalisation.
 
-**Success.** The browser is redirected to `redirect_uri?code=<tngac_…>&state=<state>&iss=<issuer>`. The code is single-use, valid for 60 seconds, and bound to the client, the exact `redirect_uri`, the code challenge, the nonce, the realm session and the `auth_time`.
+**Success.** The browser is redirected to `redirect_uri?code=<nbmac_…>&state=<state>&iss=<issuer>`. The code is single-use, valid for 60 seconds, and bound to the client, the exact `redirect_uri`, the code challenge, the nonce, the realm session and the `auth_time`.
 
 **Silent sign-on.** A live realm session satisfies `/authorize` with no ceremony, unless `prompt=login` is present or `max_age` has passed since `auth_time`. Silent sign-on is redirect-based only: every response carries `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
 
@@ -396,7 +424,7 @@ A back-channel call from the app's server, never from a browser. It is `applicat
 **Response** `201`:
 
 ```json
-{"enrolment": "tngen_…", "expires_at": "2026-12-21T10:15:00Z"}
+{"enrolment": "nbmen_…", "expires_at": "2026-12-21T10:15:00Z"}
 ```
 
 The value is returned once; only its hash is stored. It is single-use and **bound to the client that created it**: it works only in an `/authorize` request with the same `client_id`. At consumption the roles granted are the enrolment's roles, intersected with the client's current `enrolment.roles` and the active roles; a client that no longer has `enrolment` makes the enrolment fail as in §4.3.
@@ -485,7 +513,7 @@ The page is `400`, and it clears the transaction cookie, with one exception: whe
 
 ### 6.1 Transport
 
-- A Unix stream socket at `/run/tungstenn/admin/admin.sock`, mode 0600. There is no network listener. Being able to connect is the authorisation; the socket holds no per-realm credentials, because only the host's root can reach it.
+- A Unix stream socket at `/run/niobiumm/admin/admin.sock`, mode 0600. There is no network listener. Being able to connect is the authorisation; the socket holds no per-realm credentials, because only the host's root can reach it.
 - **Framing.** Each request and each response is one UTF-8 JSON object followed by `\n`. A connection carries requests one after another, each answered before the next is read.
   - Maximum line: 524,288 bytes. A longer line gets a `request_too_large` refusal, and then the connection is closed.
   - A connection with no complete request for 30 seconds is closed.
@@ -562,8 +590,8 @@ A refused op changes nothing. Every mutating op is atomic: it either applies com
 | `member.enable` | yes | no | Re-enable a disabled user. |
 | `member.reinvite` | yes | no | Wipe a user's passkeys and sessions and issue an invite bound to that user. |
 | `keys.rotate` | yes | no | Emergency rotation: a new key becomes active immediately. |
-| `export.snapshot` | no (serialised) | | Online backup of one realm's store into `/var/lib/tungstenn/export`. |
-| `journal.export` | no (serialised) | | Copy every journal into `/var/lib/tungstenn/export`. |
+| `export.snapshot` | no (serialised) | | Online backup of one realm's store into `/var/lib/niobiumm/export`. |
+| `journal.export` | no (serialised) | | Copy every journal into `/var/lib/niobiumm/export`. |
 | `audit.export` | no | | Write a realm's audit records after a sequence number as JSON lines. |
 | `restore.finalise` | yes | yes | Finalise a restored realm (§9). |
 | `asset.put` | yes | no | Store one brand image for a realm (§6.22). |
@@ -673,7 +701,7 @@ Fixed, and not settings: three open ceremonies per browser cookie, ten failures 
     "clients_updated": [{"label": "blog", "client_id": "cl_01je…", "fields": ["redirect_uris", "gate_routes", "enrolment"]}],
     "clients_removed": [{"label": "old", "client_id": "cl_01jd…"}]
   },
-  "secret": {"label": "shop", "client_id": "cl_01jf…", "client_secret": "tngcs_…"},
+  "secret": {"label": "shop", "client_id": "cl_01jf…", "client_secret": "nbmcs_…"},
   "assets_removed": 1,
   "warnings": [{"code": "low_contrast", "field": "/spec/brand/colors/muted_text",
                 "message": "Muted text on the surface colour has a contrast of 3.1:1; WCAG AA asks for 4.5:1.",
@@ -786,7 +814,7 @@ Refused with `conflict` for a client with no `redirect_uris` (a gate-only client
 | `ttl_seconds` | Optional (default 259,200, 72 hours). Range 600-1,209,600. |
 | `name_hint` | Optional. 1-64 characters. It pre-fills the display name, which the invitee may change. |
 
-`result: {"invite_id", "url": "https://auth.example.com/r/shop/invite#tngiv_…", "expires_at"}`.
+`result: {"invite_id", "url": "https://auth.example.com/r/shop/invite#nbmiv_…", "expires_at"}`.
 
 - The URL is returned once and never stored. Only its hash is stored.
 - The invite is single-use. Redeeming it creates the user and their first passkey in one transaction.
@@ -885,7 +913,7 @@ The IdP never refuses `health`.
 
 `args: {"realm": "shop"}`.
 
-The IdP writes a consistent online backup, made with SQLite's backup API, to `/var/lib/tungstenn/export/<realm_id>-<UTC yyyymmddThhmmssZ>.sqlite`, with mode 0640 and group 64100.
+The IdP writes a consistent online backup, made with SQLite's backup API, to `/var/lib/niobiumm/export/<realm_id>-<UTC yyyymmddThhmmssZ>.sqlite`, with mode 0640 and group 64100.
 
 **The copy's `data_generation` is then overwritten with a fresh random value that is never written to any witness.** A snapshot placed back into the data directory is therefore always detected as a restore (§9.1), even on the box that took it.
 
@@ -1055,9 +1083,9 @@ Stores one brand image for a realm, so that `realm.apply` can refer to it by has
 
 | Cookie | Host | Scope and lifetime |
 |---|---|---|
-| `__Host-tng-s-<realm>` | auth host | The realm session. `Secure; HttpOnly; SameSite=Lax; Path=/`. `Max-Age` = the remaining absolute lifetime. The `s-` prefix keeps session cookie names apart from every other cookie, whatever the slug. |
-| `__Host-tng-pre` | auth host | Pre-authentication: a random value that binds a passkey ceremony and form tokens to the browser. 600 seconds. |
-| `__Host-tng-authz-<realm>` | auth host | A pending authorization request while the user signs in, HMAC-protected like the gate transaction. It is named per realm so that realms sharing an auth host don't overwrite each other's. 600 seconds. Every transaction cookie's payload names its realm, host and purpose, and `front` refuses a mismatch. |
+| `__Host-nbm-s-<realm>` | auth host | The realm session. `Secure; HttpOnly; SameSite=Lax; Path=/`. `Max-Age` = the remaining absolute lifetime. The `s-` prefix keeps session cookie names apart from every other cookie, whatever the slug. |
+| `__Host-nbm-pre` | auth host | Pre-authentication: a random value that binds a passkey ceremony and form tokens to the browser. 600 seconds. |
+| `__Host-nbm-authz-<realm>` | auth host | A pending authorization request while the user signs in, HMAC-protected like the gate transaction. It is named per realm so that realms sharing an auth host don't overwrite each other's. 600 seconds. Every transaction cookie's payload names its realm, host and purpose, and `front` refuses a mismatch. |
 | `__Host-bm-gate` | protected host | The gate session (§5.3). |
 | `__Host-bm-gate-txn` | protected host | The gate transaction (§5.2). |
 

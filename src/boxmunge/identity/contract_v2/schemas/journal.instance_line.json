@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/journal.instance_line.json",
+  "$id": "https://niobiumm.example/contract/v2/journal.instance_line.json",
   "title": "instance journal line",
   "description": "One line of journal/instance.jsonl. Chain rules are prose rules (contract 9.5); the line's realm_id equals its subject's realm_id.",
   "type": "object",
@@ -23,7 +23,7 @@
       "const": "admin"
     },
     "realm_id": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_id"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
     },
     "event": {
       "enum": [
@@ -41,10 +41,10 @@
       "type": "object"
     },
     "prev": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
     },
     "hash": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
     }
   },
   "required": [
@@ -76,7 +76,7 @@
       "then": {
         "properties": {
           "subject": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_realm_created_instance"
+            "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/subject_realm_created_instance"
           }
         }
       }
@@ -95,7 +95,7 @@
       "then": {
         "properties": {
           "subject": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_realm_tombstoned_instance"
+            "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/subject_realm_tombstoned_instance"
           }
         }
       }
@@ -103,7 +103,7 @@
     {
       "properties": {
         "actor": {
-          "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/actor_admin"
+          "$ref": "https://niobiumm.example/contract/v2/journal.defs.json#/$defs/actor_admin"
         }
       }
     }

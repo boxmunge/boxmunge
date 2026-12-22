@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/audit.export.result.json",
+  "$id": "https://niobiumm.example/contract/v2/audit.export.result.json",
   "title": "audit.export result",
   "type": "object",
   "properties": {
@@ -18,7 +18,7 @@
     "first_seq": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
         },
         {
           "type": "null"
@@ -28,7 +28,7 @@
     "last_seq": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
         },
         {
           "type": "null"

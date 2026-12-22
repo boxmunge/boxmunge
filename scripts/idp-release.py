@@ -10,7 +10,7 @@ the image's names come from src/boxmunge/identity/image_pin.py.
   tree --tag TAG             the tagged tree's checks: no local_build pin, and
                              from 0.14.0 a valid image_source.json
   source                     print the pinned repo, tag and commit (tab-separated)
-  version --cargo FILE       tungstenn-ng's workspace version
+  version --cargo FILE       niobiumm's workspace version
   labels --inspect FILE --cargo FILE
                              the pushed index's per-platform labels
   index --raw FILE --ref REF the pushed index serves linux/amd64 and linux/arm64
@@ -19,6 +19,11 @@ the image's names come from src/boxmunge/identity/image_pin.py.
                              installer's embedded copy of it, then check both
   check --bundle B --installer I (--digest D | --none)
                              what ships: the pin names D (or there is none)
+  provenance --builder ID --invocation URL
+                             print the SLSA v1 provenance predicate publish
+                             attests to the image digest (cosign attest): the
+                             index itself carries no attestation, so its digest
+                             is reproducible
 """
 from __future__ import annotations
 
@@ -43,6 +48,8 @@ PLATFORMS = {"linux/amd64", "linux/arm64"}
 _TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc\.[1-9][0-9]*)?")
 _SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
 _MARK = b"\n__PAYLOAD__\n"
+BUILDKIT_PIN = REPO / "buildkit-release" / "Dockerfile"
+_BUILDKIT = re.compile(r"^FROM (moby/buildkit:v[0-9.]+@sha256:[0-9a-f]{64})$", re.M)
 
 
 class Refused(Exception):
@@ -85,8 +92,8 @@ def labels(inspect: Path, cargo: Path) -> None:
     platforms = set(doc) - {"unknown/unknown"}
     if platforms != PLATFORMS:
         raise Refused(f"the pushed index serves {sorted(platforms)}, not {sorted(PLATFORMS)}")
-    want = {"tungstenn.contract": image_pin.IDP_CONTRACT_LABEL,
-            "tungstenn.build": image_pin.IDP_BUILD_LABEL,
+    want = {"niobiumm.contract": image_pin.IDP_CONTRACT_LABEL,
+            "niobiumm.build": image_pin.IDP_BUILD_LABEL,
             "org.opencontainers.image.version": cargo_version(cargo),
             "org.opencontainers.image.revision": image_pin.load_source().commit}
     for platform in sorted(platforms):
@@ -111,6 +118,28 @@ def index(raw: Path, ref: str) -> None:
     if missing:
         raise Refused(f"{ref} has no {' or '.join(missing)} image (it has: {', '.join(sorted(found)) or 'none'})")
     print(f"{ref} serves {', '.join(sorted(found))}.")
+
+
+def provenance(builder: str, invocation: str) -> dict:
+    """What publish attests about the pushed index; build-idp-image.sh's parameters."""
+    source = image_pin.load_source()
+    found = _BUILDKIT.findall(BUILDKIT_PIN.read_text(encoding="utf-8"))
+    if len(found) != 1:
+        raise Refused(f"{BUILDKIT_PIN.relative_to(REPO)} pins no single moby/buildkit image by digest")
+    return {
+        "buildDefinition": {
+            "buildType": "https://github.com/boxmunge/boxmunge/blob/main/scripts/build-idp-image.sh",
+            "externalParameters": {
+                "source": {"repository": f"https://github.com/{source.repo}", "tag": source.tag,
+                           "commit": source.commit},
+                "platforms": sorted(PLATFORMS)},
+            "internalParameters": {
+                "buildkit": found[0], "SOURCE_DATE_EPOCH": "committer time of the source commit",
+                "output": "oci-mediatypes=true,rewrite-timestamp=true", "provenance": False, "sbom": False},
+            "resolvedDependencies": [{"uri": f"git+https://github.com/{source.repo}@refs/tags/{source.tag}",
+                                      "digest": {"gitCommit": source.commit}}]},
+        "runDetails": {"builder": {"id": builder}, "metadata": {"invocationId": invocation}},
+    }
 
 
 def _read_bundle(data: bytes) -> list[tuple[tarfile.TarInfo, bytes | None]]:
@@ -195,6 +224,9 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("index")
     p.add_argument("--raw", type=Path, required=True)
     p.add_argument("--ref", required=True)
+    p = sub.add_parser("provenance")
+    p.add_argument("--builder", required=True)
+    p.add_argument("--invocation", required=True)
     for name in ("pin", "check"):
         p = sub.add_parser(name)
         p.add_argument("--bundle", type=Path, required=True)
@@ -220,6 +252,8 @@ def main(argv: list[str]) -> int:
             labels(args.inspect, args.cargo)
         elif args.command == "index":
             index(args.raw, args.ref)
+        elif args.command == "provenance":
+            print(json.dumps(provenance(args.builder, args.invocation), indent=1, sort_keys=True))
         elif args.command == "pin":
             pin(args.bundle, args.installer, args.digest)
         else:

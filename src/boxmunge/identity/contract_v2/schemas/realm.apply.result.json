@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/realm.apply.result.json",
+  "$id": "https://niobiumm.example/contract/v2/realm.apply.result.json",
   "title": "realm.apply result",
   "type": "object",
   "properties": {
     "realm_id": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_id"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
     },
     "issuer": {
       "type": "string",
@@ -15,7 +15,7 @@
       "type": "boolean"
     },
     "revision": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "diff": {
       "type": "object",
@@ -46,10 +46,10 @@
                   "type": "object",
                   "properties": {
                     "idle_seconds": {
-                      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
                     },
                     "absolute_seconds": {
-                      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
                     }
                   },
                   "required": [
@@ -62,10 +62,10 @@
                   "type": "object",
                   "properties": {
                     "idle_seconds": {
-                      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
                     },
                     "absolute_seconds": {
-                      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
                     }
                   },
                   "required": [
@@ -121,10 +121,10 @@
               "type": "object",
               "properties": {
                 "from": {
-                  "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/limits"
+                  "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/limits"
                 },
                 "to": {
-                  "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/limits"
+                  "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/limits"
                 }
               },
               "required": [
@@ -141,7 +141,7 @@
         "roles_created": {
           "type": "array",
           "items": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
           }
         },
         "roles_reenabled": {
@@ -150,10 +150,10 @@
             "type": "object",
             "properties": {
               "name": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
               },
               "assigned_users": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
               }
             },
             "required": [
@@ -169,10 +169,10 @@
             "type": "object",
             "properties": {
               "name": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
               },
               "assigned_users": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
               }
             },
             "required": [
@@ -188,10 +188,10 @@
             "type": "object",
             "properties": {
               "name": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
               },
               "assigned_users": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
               }
             },
             "required": [
@@ -207,10 +207,10 @@
             "type": "object",
             "properties": {
               "label": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/label"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
               },
               "client_id": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/client_id"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
               }
             },
             "required": [
@@ -226,10 +226,10 @@
             "type": "object",
             "properties": {
               "label": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/label"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
               },
               "client_id": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/client_id"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
               },
               "fields": {
                 "type": "array",
@@ -258,10 +258,10 @@
             "type": "object",
             "properties": {
               "label": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/label"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
               },
               "client_id": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/client_id"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
               }
             },
             "required": [
@@ -291,13 +291,13 @@
           "type": "object",
           "properties": {
             "label": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/label"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
             },
             "client_id": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/client_id"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
             },
             "client_secret": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/client_secret"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_secret"
             }
           },
           "required": [
@@ -314,7 +314,7 @@
       "description": "null unless `mint_for` was given. The only place a client secret ever appears, exactly once."
     },
     "assets_removed": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count",
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count",
       "description": "Stored brand images deleted because the resulting brand doesn't name them."
     },
     "warnings": {

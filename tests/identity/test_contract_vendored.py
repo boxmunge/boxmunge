@@ -12,8 +12,7 @@ import boxmunge.identity as identity_pkg
 
 CONTRACT_DIR = Path(identity_pkg.__file__).parent / "contract_v2"
 
-# sha256 of every file under contract/v2 at the tag, taken from the tag itself (CI cannot reach the
-# private repository, so the manifest is checked in).
+# sha256 of every file under contract/v2 at the tag, checked in so CI needs no network.
 _MANIFEST = json.loads((Path(__file__).parent / "contract_v2_tag_manifest.json").read_text())
 PINNED_SHA256 = _MANIFEST["sha256"]
 
@@ -34,9 +33,9 @@ def test_manifest_is_for_the_pinned_tag():
 
 def test_provenance_names_tag_and_both_shas():
     text = (CONTRACT_DIR / "PROVENANCE.md").read_text()
-    assert "contract-v2.1" in text
-    assert "4e88024592a532655328955b8df88d54197c1397" in text
-    assert "d6395348de644ca44fadd86b5b8034c93272b00e" in text
+    assert "contract-v2.2" in text
+    assert "67610731f81d4e1a573deca381734709baa7756c" in text
+    assert "e80f84b1113d609f095a9fc64de4449886dbcd21" in text
     assert PINNED_SHA256["CONTRACT.md"] in text   # the sha256 the pin was cut from
 
 

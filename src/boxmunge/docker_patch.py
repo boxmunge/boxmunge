@@ -4,8 +4,8 @@
 boxmunge-docker-patch.timer runs this every 15 minutes. It acts once a night,
 inside host_patching.window, when host_patching.docker is `window` (the
 default), and only when no other boxmunge job runs (the job runner
-included), no upgrade holds upgrade.lock, and no project operation holds a
-project lock. A run:
+included), no upgrade holds upgrade.lock or is in probation, and no project
+operation holds a project lock. A run:
 
 1. leaves alone packages the operator holds with `apt-mark hold` (noted
    weekly, never alerted as a failure), refreshes apt's lists and plans the
@@ -199,6 +199,10 @@ def _run(paths: BoxPaths, night: str, *, forced: bool = False) -> int:
     busy = _busy()
     if busy:
         raise Deferred(f"waiting for {', '.join(busy)}")
+    if not forced and os.path.lexists(paths.probation):
+        # The daemon restart would fail the probation's health checks and
+        # roll a healthy release back; a later tick in the window runs it.
+        raise Deferred("waiting: an upgrade is in probation")
     if migration_in_progress(paths) is not None:
         raise Deferred("a user-namespace migration is open")
     previous = rec.read_record(paths)

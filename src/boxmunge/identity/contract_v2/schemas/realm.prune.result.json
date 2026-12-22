@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/realm.prune.result.json",
+  "$id": "https://niobiumm.example/contract/v2/realm.prune.result.json",
   "title": "realm.prune result",
   "type": "object",
   "properties": {
@@ -10,10 +10,10 @@
         "type": "object",
         "properties": {
           "name": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
           },
           "assignments_removed": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
           }
         },
         "required": [
@@ -24,7 +24,7 @@
       }
     },
     "revision": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     }
   },
   "required": [

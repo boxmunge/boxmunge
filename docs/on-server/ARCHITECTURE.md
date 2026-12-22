@@ -474,7 +474,7 @@ One signed, digest-pinned image runs as three containers (compose project `boxmu
 | `admin` | The only writer of configuration, journal and witness; applies realm changes; the only thing that opens the admin socket | none (a Unix socket) | `config`, `journal`, `witness`, `data`, `export` |
 | `front` | Serves sign-in pages, OIDC endpoints and the gate check | `boxmunge-idp-ingress` only | `data` (users, sessions) |
 
-All three run read-only, with every capability dropped, no new privileges and fixed memory and process limits. Caddy and `front` are the only members of `boxmunge-idp-ingress`; project containers cannot reach the identity service.
+All three run read-only, with every capability dropped, no new privileges and fixed memory and process limits. On amd64 each also runs under a seccomp profile measured for its role, which allows only the system calls that role makes; on arm64 they run under Docker's default profile. Caddy and `front` are the only members of `boxmunge-idp-ingress`; project containers cannot reach the identity service.
 
 ### Where each concern lives
 

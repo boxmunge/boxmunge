@@ -17,6 +17,7 @@ from boxmunge.commands import identity_ensure as helper
 from boxmunge.health_checks.hardening import IDENTITY_TIMERS
 from boxmunge.identity import host_paths, realms, service
 from boxmunge.identity.image_check import Verified
+from boxmunge.identity.seccomp import role_profiles, security_opts
 from tests.identity.conftest import REAL_START_SERVICE, REAL_STOP_SERVICE
 from tests.identity.test_reconcile import Box, manifest
 
@@ -102,15 +103,15 @@ def test_compose_runs_three_roles_from_one_digest_with_the_contract_limits(paths
     assert doc["name"] == host_paths.COMPOSE_PROJECT
     services = doc["services"]
     assert set(services) == {"signer", "admin", "front"}
-    assert {s["image"] for s in services.values()} == {"ghcr.io/boxmunge/tungstenn-ng@" + NEW}
+    assert {s["image"] for s in services.values()} == {"ghcr.io/boxmunge/niobiumm@" + NEW}
     expect = {"signer": ("64102:64102", "32m", 16, SIGNER), "admin": ("64103:64100", "64m", 32, ADMIN),
               "front": ("64101:64100", "96m", 64, FRONT)}
     for role, (user, mem, pids, name) in expect.items():
         s = services[role]
         assert (s["user"], s["mem_limit"], s["pids_limit"], s["container_name"]) == (user, mem, pids, name)
         assert s["read_only"] is True and s["cap_drop"] == ["ALL"] and "cap_add" not in s
-        assert s["security_opt"] == ["no-new-privileges:true"] and "tmpfs" not in s
-        assert s["command"] == [role] and s["healthcheck"]["test"] == ["CMD", "/tungstenn", "healthcheck", role]
+        assert s["security_opt"] == security_opts(host_paths.identity_root(paths), role_profiles())[role] and "tmpfs" not in s
+        assert s["command"] == [role] and s["healthcheck"]["test"] == ["CMD", "/niobiumm", "healthcheck", role]
     assert services["signer"]["group_add"] == ["64100"]
     assert services["signer"]["network_mode"] == services["admin"]["network_mode"] == "none"
     assert services["front"]["networks"] == ["ingress"]
@@ -125,16 +126,16 @@ def test_compose_mounts_follow_the_contract(paths):
 
     def mounts(role):
         return {v["target"]: (v["source"], v.get("read_only", False)) for v in services[role]["volumes"]}
-    assert mounts("signer") == {"/var/lib/tungstenn/keys": (f"{root}/keys", False),
-                                "/run/tungstenn/signer": ("/run/boxmunge-idp/signer", False)}
+    assert mounts("signer") == {"/var/lib/niobiumm/keys": (f"{root}/keys", False),
+                                "/run/niobiumm/signer": ("/run/boxmunge-idp/signer", False)}
     admin = mounts("admin")
-    assert admin["/run/tungstenn/admin"] == ("/run/boxmunge-idp/admin", False)
-    assert admin["/run/tungstenn/signer"][1] is True
+    assert admin["/run/niobiumm/admin"] == ("/run/boxmunge-idp/admin", False)
+    assert admin["/run/niobiumm/signer"][1] is True
     assert all(not ro for t, (_s, ro) in admin.items() if t.startswith("/var/lib"))
     front = mounts("front")
-    assert "/var/lib/tungstenn/journal" not in front and "/var/lib/tungstenn/keys" not in front
-    assert front["/var/lib/tungstenn/config"][1] and front["/var/lib/tungstenn/witness"][1]
-    assert front["/etc/tungstenn"] == (str(host_paths.token_dir(paths)), True)    # caddy/idp, read-only
+    assert "/var/lib/niobiumm/journal" not in front and "/var/lib/niobiumm/keys" not in front
+    assert front["/var/lib/niobiumm/config"][1] and front["/var/lib/niobiumm/witness"][1]
+    assert front["/etc/niobiumm"] == (str(host_paths.token_dir(paths)), True)    # caddy/idp, read-only
     assert all(v["bind"] == {"create_host_path": False} for s in services.values() for v in s["volumes"])
 
 
@@ -144,7 +145,7 @@ def test_compose_names_images_by_digest_only(paths):
     assert re.findall(r"^\s*image:(.*)$", template, re.M) == [" ${IMAGE}"]
     for verified in (_verified(), _verified(local=True)):
         images = {s["image"] for s in _rendered(paths, verified)["services"].values()}
-        assert all(re.fullmatch(r"(ghcr\.io/boxmunge/tungstenn-ng@)?sha256:[0-9a-f]{64}", i) for i in images)
+        assert all(re.fullmatch(r"(ghcr\.io/boxmunge/niobiumm@)?sha256:[0-9a-f]{64}", i) for i in images)
 
 
 # ---- stop and start order ------------------------------------------------------------------------
@@ -220,7 +221,7 @@ def test_a_first_start_brings_compose_up_and_writes_nothing_else(started):
 
 
 def test_the_same_digest_and_definition_is_not_stopped(started):
-    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + NEW)
+    docker = FakeDocker(image="ghcr.io/boxmunge/niobiumm@" + NEW)
     service.start(started, docker=docker, prepare_host=lambda p: None)   # no definition yet: stopped first
     docker.calls.clear()
     service.start(started, docker=docker, prepare_host=lambda p: None)
@@ -230,7 +231,7 @@ def test_the_same_digest_and_definition_is_not_stopped(started):
 
 def test_a_changed_definition_stops_in_order_before_compose_recreates(started):
     host_paths.compose_file(started).write_text("an older definition\n")
-    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + NEW)
+    docker = FakeDocker(image="ghcr.io/boxmunge/niobiumm@" + NEW)
     service.start(started, docker=docker, prepare_host=lambda p: None)
     assert docker.calls[:3] == [("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER)]
     assert docker.calls[3][0] == "up"
@@ -269,7 +270,7 @@ HEALTH = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "ready"}]}
 
 
 def test_another_digest_is_a_switch_snapshots_before_the_stop(started, switching):
-    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
+    docker = FakeDocker(image="ghcr.io/boxmunge/niobiumm@" + OLD)
     lines = service.start(started, docker=docker, prepare_host=lambda p: None,
                           backups_factory=lambda p: SwitchBackups(HEALTH), progress=lambda t: None)
     assert switching[0] == ("snapshots", NEW)
@@ -291,7 +292,7 @@ class FailingNew(FakeDocker):
 
 def test_a_new_image_that_goes_unhealthy_is_stopped_and_the_old_one_serves_again(started, switching):
     from boxmunge.identity.image_switch import SwitchFailed
-    docker = FailingNew(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
+    docker = FailingNew(image="ghcr.io/boxmunge/niobiumm@" + OLD)
     with pytest.raises(SwitchFailed, match="did not start .*unhealthy.*the old one .* runs again"):
         service.start(started, docker=docker, prepare_host=lambda p: None,
                       backups_factory=lambda p: SwitchBackups(HEALTH), progress=lambda t: None)
@@ -311,7 +312,7 @@ def test_a_release_rollback_switches_away_from_unhealthy_new_image_containers(st
     monkeypatch.setattr(service, "offline_snapshots",
                         lambda backups, pin, ids, progress: offline.append((pin, ids)) or [])
     monkeypatch.setattr(service, "_realm_ids", lambda paths: {"shop": "rlm_x"})
-    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + NEW, health="unhealthy")
+    docker = FakeDocker(image="ghcr.io/boxmunge/niobiumm@" + NEW, health="unhealthy")
     service.start(started, docker=docker, prepare_host=lambda p: None,
                   backups_factory=lambda p: SwitchBackups(HEALTH), progress=lambda t: None)
     assert offline == [(NEW, {"shop": "rlm_x"})]
@@ -485,7 +486,7 @@ def test_an_offline_switch_covers_every_realm_that_is_not_retired(paths, monkeyp
 def test_after_a_failed_switch_the_old_images_paused_realms_are_alerted(started, switching):
     """The new image migrated shop before it failed: on the old image shop is store_too_new."""
     from boxmunge.identity.image_switch import SwitchFailed
-    docker = FailingNew(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
+    docker = FailingNew(image="ghcr.io/boxmunge/niobiumm@" + OLD)
     health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "store_too_new"}]}
     seen = []
     with pytest.raises(SwitchFailed):

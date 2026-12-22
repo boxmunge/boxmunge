@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/envelope.response.json",
+  "$id": "https://niobiumm.example/contract/v2/envelope.response.json",
   "title": "Admin socket response envelope",
   "oneOf": [
     {
@@ -53,7 +53,7 @@
           "const": false
         },
         "error": {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/error"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/error"
         }
       },
       "required": [

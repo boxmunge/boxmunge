@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/member.list.args.json",
+  "$id": "https://niobiumm.example/contract/v2/member.list.args.json",
   "title": "member.list args",
   "type": "object",
   "properties": {
     "realm": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
     }
   },
   "required": [

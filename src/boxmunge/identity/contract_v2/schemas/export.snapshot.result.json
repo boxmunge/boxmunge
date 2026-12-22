@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/export.snapshot.result.json",
+  "$id": "https://niobiumm.example/contract/v2/export.snapshot.result.json",
   "title": "export.snapshot result",
   "type": "object",
   "properties": {
@@ -10,29 +10,29 @@
       "description": "Name relative to the export directory: `<realm_id>-<UTC yyyymmddThhmmssZ>.sqlite`."
     },
     "bytes": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "sha256": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256",
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256",
       "description": "Hash of the final file."
     },
     "realm_id": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_id"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
     },
     "realm": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
     },
     "store_schema": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "journal_head": {
       "type": "object",
       "properties": {
         "seq": {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
         },
         "hash": {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
         }
       },
       "required": [
@@ -42,7 +42,7 @@
       "additionalProperties": false
     },
     "taken_at": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
     }
   },
   "required": [

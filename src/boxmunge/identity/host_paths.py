@@ -18,7 +18,7 @@ STOP_ORDER = tuple(reversed(CONTAINERS))
 COMPOSE_PROJECT = "boxmunge-idp"
 UNIT = "boxmunge-idp.service"
 
-# The socket directories (contract §2.3 /run/tungstenn/{signer,admin}). /run is
+# The socket directories (contract §2.3 /run/niobiumm/{signer,admin}). /run is
 # a tmpfs, so the lifecycle makes them again at every start.
 RUN_ROOT = Path("/run/boxmunge-idp")
 
@@ -52,7 +52,7 @@ def service_state_file(paths) -> Path:
 
 
 def token_dir(paths) -> Path:
-    """caddy/idp/: mounted read-only into Caddy (/etc/caddy/idp) and front (/etc/tungstenn)."""
+    """caddy/idp/: mounted read-only into Caddy (/etc/caddy/idp) and front (/etc/niobiumm)."""
     return paths.caddy / "idp"
 
 

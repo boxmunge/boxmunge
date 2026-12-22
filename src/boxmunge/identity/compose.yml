@@ -1,4 +1,4 @@
-# The identity service (tungstenn-ng), contract v2 §2.2-2.3: three containers
+# The identity service (niobiumm), contract v2 §2.2-2.3: three containers
 # from one image digest. Rendered by boxmunge.identity.service into
 # identity/compose.yml (root's): the image is always named by digest, never a tag.
 # Do not edit the rendered file; every start writes it again. Each role's
@@ -39,11 +39,11 @@ services:
     mem_limit: 32m
     pids_limit: 16
     volumes:
-      - {type: bind, source: "${IDENTITY}/keys", target: /var/lib/tungstenn/keys, bind: {create_host_path: false}}
-      - {type: bind, source: "${RUN}/signer", target: /run/tungstenn/signer, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/keys", target: /var/lib/niobiumm/keys, bind: {create_host_path: false}}
+      - {type: bind, source: "${RUN}/signer", target: /run/niobiumm/signer, bind: {create_host_path: false}}
     healthcheck:
       <<: *health
-      test: ["CMD", "/tungstenn", "healthcheck", "signer"]
+      test: ["CMD", "/niobiumm", "healthcheck", "signer"]
 
   admin:
     <<: *hardening
@@ -57,16 +57,16 @@ services:
     depends_on:
       signer: {condition: service_healthy}
     volumes:
-      - {type: bind, source: "${IDENTITY}/data", target: /var/lib/tungstenn/data, bind: {create_host_path: false}}
-      - {type: bind, source: "${IDENTITY}/config", target: /var/lib/tungstenn/config, bind: {create_host_path: false}}
-      - {type: bind, source: "${IDENTITY}/journal", target: /var/lib/tungstenn/journal, bind: {create_host_path: false}}
-      - {type: bind, source: "${IDENTITY}/witness", target: /var/lib/tungstenn/witness, bind: {create_host_path: false}}
-      - {type: bind, source: "${IDENTITY}/export", target: /var/lib/tungstenn/export, bind: {create_host_path: false}}
-      - {type: bind, source: "${RUN}/signer", target: /run/tungstenn/signer, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: "${RUN}/admin", target: /run/tungstenn/admin, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/data", target: /var/lib/niobiumm/data, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/config", target: /var/lib/niobiumm/config, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/journal", target: /var/lib/niobiumm/journal, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/witness", target: /var/lib/niobiumm/witness, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/export", target: /var/lib/niobiumm/export, bind: {create_host_path: false}}
+      - {type: bind, source: "${RUN}/signer", target: /run/niobiumm/signer, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${RUN}/admin", target: /run/niobiumm/admin, bind: {create_host_path: false}}
     healthcheck:
       <<: *health
-      test: ["CMD", "/tungstenn", "healthcheck", "admin"]
+      test: ["CMD", "/niobiumm", "healthcheck", "admin"]
 
   front:
     <<: *hardening
@@ -81,15 +81,15 @@ services:
       signer: {condition: service_healthy}
       admin: {condition: service_healthy}
     volumes:
-      - {type: bind, source: "${IDENTITY}/data", target: /var/lib/tungstenn/data, bind: {create_host_path: false}}
-      - {type: bind, source: "${IDENTITY}/config", target: /var/lib/tungstenn/config, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: "${IDENTITY}/witness", target: /var/lib/tungstenn/witness, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: "${RUN}/signer", target: /run/tungstenn/signer, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/data", target: /var/lib/niobiumm/data, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/config", target: /var/lib/niobiumm/config, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/witness", target: /var/lib/niobiumm/witness, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${RUN}/signer", target: /run/niobiumm/signer, read_only: true, bind: {create_host_path: false}}
       # caddy/idp/: the proxy token, the same directory Caddy mounts read-only.
-      - {type: bind, source: "${TOKEN_DIR}", target: /etc/tungstenn, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${TOKEN_DIR}", target: /etc/niobiumm, read_only: true, bind: {create_host_path: false}}
     healthcheck:
       <<: *health
-      test: ["CMD", "/tungstenn", "healthcheck", "front"]
+      test: ["CMD", "/niobiumm", "healthcheck", "front"]
 
 networks:
   # Caddy's compose creates it (internal, no egress); only Caddy and front join it.

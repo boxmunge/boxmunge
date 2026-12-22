@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/member.list.result.json",
+  "$id": "https://niobiumm.example/contract/v2/member.list.result.json",
   "title": "member.list result",
   "type": "object",
   "properties": {
@@ -10,7 +10,7 @@
         "type": "object",
         "properties": {
           "user_id": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/user_id"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/user_id"
           },
           "display_name": {
             "type": "string"
@@ -24,19 +24,19 @@
           "roles": {
             "type": "array",
             "items": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
             }
           },
           "realm_admin": {
             "type": "boolean"
           },
           "passkeys": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
           },
           "last_sign_in_at": {
             "anyOf": [
               {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
               },
               {
                 "type": "null"
@@ -44,7 +44,7 @@
             ]
           },
           "created_at": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
           }
         },
         "required": [
@@ -67,24 +67,24 @@
         "type": "object",
         "properties": {
           "invite_id": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/invite_id"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/invite_id"
           },
           "roles": {
             "type": "array",
             "items": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
             }
           },
           "realm_admin": {
             "type": "boolean"
           },
           "expires_at": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
           },
           "for_user_id": {
             "anyOf": [
               {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/user_id"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/user_id"
               },
               {
                 "type": "null"

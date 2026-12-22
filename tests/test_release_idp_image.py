@@ -85,7 +85,7 @@ def _cargo(tmp_path, version="0.1.0"):
 
 
 def _config(**labels):
-    want = {"tungstenn.contract": "2", "tungstenn.build": "release",
+    want = {"niobiumm.contract": "2", "niobiumm.build": "release",
             "org.opencontainers.image.version": "0.1.0",
             "org.opencontainers.image.revision": SOURCE["commit"], "org.opencontainers.image.licenses": "Apache-2.0"}
     want.update(labels)
@@ -104,7 +104,7 @@ def test_a_contract_2_release_build_of_the_pinned_commit_passes(tmp_path):
 
 
 @pytest.mark.parametrize("bad", [
-    {"tungstenn.contract": "1"}, {"tungstenn.contract": None}, {"tungstenn.build": "test"},
+    {"niobiumm.contract": "1"}, {"niobiumm.contract": None}, {"niobiumm.build": "test"},
     {"org.opencontainers.image.revision": "0" * 40}, {"org.opencontainers.image.version": "0.2.0"}])
 def test_a_label_mismatch_on_any_platform_signs_nothing(tmp_path, bad):
     proc = _labels(tmp_path, {"linux/amd64": _config(), "linux/arm64": _config(**bad)})
@@ -123,7 +123,7 @@ def _index(tmp_path, arches, media="application/vnd.oci.image.index.v1+json"):
     manifests.append({"platform": {"os": "unknown", "architecture": "unknown"},
                       "annotations": {"vnd.docker.reference.type": "attestation-manifest"}})
     raw.write_text(json.dumps({"mediaType": media, "manifests": manifests}))
-    return _run("index", "--raw", raw, "--ref", "ghcr.io/boxmunge/tungstenn-ng@" + DIGEST)
+    return _run("index", "--raw", raw, "--ref", "ghcr.io/boxmunge/niobiumm@" + DIGEST)
 
 
 def test_the_anonymous_index_check(tmp_path):
@@ -224,7 +224,7 @@ def _git(repo, *args):
 
 @pytest.fixture
 def source(tree, tmp_path):
-    repo = tmp_path / "tungstenn-ng"
+    repo = tmp_path / "niobiumm"
     repo.mkdir()
     _git(repo, "init", "-q")
     (repo / "Cargo.toml").write_text('[workspace]\nmembers = []\n[workspace.package]\nversion = "0.3.1"\n')
@@ -233,7 +233,7 @@ def source(tree, tmp_path):
     _git(repo, "tag", "-a", "contract-v9", "-m", "v9")
     commit = _git(repo, "rev-parse", "HEAD")
     (tree / "src/boxmunge/identity/image_source.json").write_text(
-        json.dumps({"repo": "owner/tungstenn-ng", "tag": "contract-v9", "commit": commit}))
+        json.dumps({"repo": "owner/niobiumm", "tag": "contract-v9", "commit": commit}))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     docker = bin_dir / "docker"
@@ -250,17 +250,36 @@ def _build(tree, tmp_path, bin_dir, *args):
 
 def test_the_build_pushes_both_platforms_by_digest_only(tree, source, tmp_path):
     repo, commit, bin_dir = source
-    proc = _build(tree, tmp_path, bin_dir, repo, "push", "ghcr.io/boxmunge/tungstenn-ng", tmp_path / "m.json")
+    proc = _build(tree, tmp_path, bin_dir, repo, "push", "ghcr.io/boxmunge/niobiumm", tmp_path / "m.json")
     assert proc.returncode == 0, proc.stderr
     args = (tmp_path / "calls").read_text().splitlines()
     assert args[:2] == ["buildx", "build"] and args[-1] == str(repo)
     assert args[args.index("--platform") + 1] == "linux/amd64,linux/arm64"
-    assert args[args.index("--build-arg") + 1] == "TNG_VERSION=0.3.1"
+    epoch = _git(repo, "log", "-1", "--format=%ct", commit)
+    assert [args[i + 1] for i, a in enumerate(args) if a == "--build-arg"] == [
+        f"SOURCE_DATE_EPOCH={epoch}", "NBM_VERSION=0.3.1"]
     assert args[args.index("--label") + 1] == f"org.opencontainers.image.revision={commit}"
-    assert args[args.index("--output") + 1] == ("type=image,name=ghcr.io/boxmunge/tungstenn-ng,"
-                                                "push-by-digest=true,name-canonical=true,push=true")
+    assert args[args.index("--output") + 1] == ("type=image,name=ghcr.io/boxmunge/niobiumm,"
+                                                "push-by-digest=true,name-canonical=true,push=true,"
+                                                "oci-mediatypes=true,rewrite-timestamp=true")
     assert args[args.index("--metadata-file") + 1] == str(tmp_path / "m.json")
     assert "--tag" not in args and "-t" not in args and "--push" not in args
+    # Reproducible: no provenance or SBOM attestation inside the index.
+    assert "--provenance=false" in args and "--sbom=false" in args
+    assert not any(a.startswith("--attest") for a in args)
+
+
+def test_the_oci_build_is_the_same_reproducible_build(tree, source, tmp_path):
+    """A rehearsal (or anyone reproducing the digest) builds exactly what the release pushes."""
+    repo, commit, bin_dir = source
+    assert _build(tree, tmp_path, bin_dir, repo, "push", "r", tmp_path / "m.json").returncode == 0
+    push = (tmp_path / "calls").read_text().splitlines()
+    proc = _build(tree, tmp_path, bin_dir, repo, "oci", tmp_path / "out.tar", tmp_path / "m.json")
+    assert proc.returncode == 0, proc.stderr
+    oci = (tmp_path / "calls").read_text().splitlines()
+    output = oci.index("--output") + 1
+    assert oci[output] == f"type=oci,dest={tmp_path / 'out.tar'},oci-mediatypes=true,rewrite-timestamp=true"
+    assert oci[:output] + oci[output + 1:] == push[:output] + push[output + 1:]
 
 
 def test_a_moved_tag_stops_the_build(tree, source, tmp_path):
