@@ -128,7 +128,11 @@ def test_upgrade_new_health_errors_with_installer_gate_sources(paths, docker, ui
          "report ufw" if preexisting else "report"],
         capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == ("failed gate" if ui else "ok ufw" if preexisting else "ok")
+    verdict, _, details = result.stdout.strip().partition("\n")
+    assert verdict == ("failed gate" if ui else "ok ufw" if preexisting else "ok")
+    # Only the new error is explained, never the one the baseline had.
+    assert details.startswith("gate: ") if ui else details == ""
+    assert "ufw: " not in details
 
 
 @pytest.mark.parametrize("error, code, stderr, detail", [
