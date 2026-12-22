@@ -65,6 +65,7 @@ APP_DATA_OPERATIONS = frozenset({"app.catalog", "app.data"})
 # Box settings: reads and test alerts use the session; writes a passkey each time.
 UI_ROLE_OPERATIONS = MappingProxyType({
     "appearance.set": "ui", "walls.create": "ui", "walls.extend": "ui", "walls.end": "ui",
+    "walls.allow": "ui", "walls.link": "ui",
     "walls.list": "ui", "settings.get": "ui", "settings.set_offsite": "ui",
     "settings.clear_offsite": "ui", "settings.set_alerts": "ui", "settings.clear_alerts": "ui",
     "settings.test_alerts": "ui", "settings.set_alert_channel": "ui",
@@ -85,8 +86,8 @@ BOX_WIDE_ACTIONS = frozenset({
     "status.get", "supply_chain.accept_drift",
     "supply_chain.skip_cooldown", "supply_chain.summary",
     "supply_chain.trust_host", "supply_chain.untrust_host",
-    "themes.asset", "themes.list", "traffic.get", "usage.get", "walls.create", "walls.extend", "walls.end",
-    "walls.list",
+    "themes.asset", "themes.list", "traffic.get", "usage.get", "walls.allow", "walls.create", "walls.extend",
+    "walls.end", "walls.link", "walls.list",
 })
 
 # All listed platform actions need manage consent and the named ceremony.

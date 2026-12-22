@@ -1526,29 +1526,41 @@ listed but its read is refused, the refusal says why:
 Over SSH, `boxmunge security PROJECT` and the `supply-chain` views give the same
 data in the deploy shell or as root.
 
-Status screens use three inline, high-risk UI-role actions, each requiring a
+Status screens use five inline, high-risk UI-role actions, each requiring a
 fresh, single-use passkey approval through the normal approval flow. They do
-not require the root security flag. Creating and extending also require permission
+not require the root security flag. All but ending also require permission
 to read the bound project with `project.get`. Ending remains available after the
 plugin loses that project permission.
 
-- `walls.create` takes `{layout, label, project?, days?}`. The starter sends no
+- `walls.create` takes `{layout, label, project?, days?, allow?}`. The starter sends no
   `project` any more: a view's panels name their own projects. `project` and the
   `X-Boxmunge-Wall: <layout>@<project>` form serve only screens made from a
   project template before 0.13.6, and go in 0.14. Labels have 1–40
-  printable characters without control or bidi characters; `days` is 7, 30 or
-  90 (default 30). The host comes from the caller's active registration.
+  printable characters without control or bidi characters; `days` is 7, 30,
+  90 or 365 (default 30), and 365 only with `allow`. `allow` is the screen's
+  network limit (below). The host comes from the caller's active registration.
   It returns `{id, url}`: a single-use pairing link valid for ten minutes.
   First creation turns on status screens unless root explicitly denied them.
 - `walls.extend` takes `{id, days?}` and returns `{}`. It sets expiry to now
-  plus the chosen 7, 30 or 90 days, without changing the browser cookie.
-  Ended or expired status screens cannot be extended.
+  plus the chosen 7, 30, 90 or 365 days (365 only for a screen with a network
+  limit), without changing the browser cookie. Ended or expired status screens
+  cannot be extended.
+- `walls.allow` takes `{id, allow}` and returns `{}`. It replaces the screen's
+  network limit; an empty list removes it. Removing it brings an end date more
+  than 90 days away to 90 days from now, and the approval's plan says so.
+- `walls.link` takes `{id}` and returns `{id, url}`: a fresh single-use pairing
+  link, valid for ten minutes, for an existing screen. Name, view, network limit
+  and end date stay as they are, and displays already paired stay paired. A
+  screen has one unused link at a time, so a new one replaces an earlier unused
+  link, and at most 10 paired displays; at 10, `walls.link` is refused. An
+  unused New link lapses without ending the screen. `walls.end` unpairs every
+  display of the screen.
 - `walls.end` takes `{id}` and returns `{}`. Use a listing's 64-character hex
   id for one status screen, or `"all"` for all on the caller's host. This leaves
   owner sessions and status screen support enabled.
 
 The starter browser adapter requests these approvals with `POST /api/approval`,
-`{"action":"walls.create|walls.extend|walls.end","params":{...},"return_to":"/…"}`
+`{"action":"walls.create|walls.extend|walls.allow|walls.link|walls.end","params":{...},"return_to":"/…"}`
 (`return_to` is optional). It forwards to `POST /v1/approvals`; the gate shows
 apid's canonical plan and obtains the passkey approval. Approval state events
 and reconnect catch-up use the existing flow.
@@ -1560,6 +1572,8 @@ one of these fixed endpoints:
 | --- | --- | --- |
 | `/api/status-screens/create` | `/v1/actions/walls.create` | `{id, url}` |
 | `/api/status-screens/extend` | `/v1/actions/walls.extend` | `{}` |
+| `/api/status-screens/allow` | `/v1/actions/walls.allow` | `{}` |
+| `/api/status-screens/link` | `/v1/actions/walls.link` | `{id, url}` |
 | `/api/status-screens/end` | `/v1/actions/walls.end` | `{}` |
 
 The adapter validates the action's public fields and forwards
@@ -1581,7 +1595,7 @@ successful listing is not audited; a refused or failed one is. It returns:
 ```json
 {"walls": [{"id": "<64 hex>", "label": "Office TV", "layout": "office",
             "project": null, "created": 1765000000, "expires": 1767592000,
-            "last_seen": 1765003200}],
+            "last_seen": 1765003200, "allow": ["81.187.83.0/24"], "displays": 1}],
  "support": "on"}
 ```
 
@@ -1595,10 +1609,28 @@ Only live screens bound to the caller's own registration host are listed,
 oldest first; other plugins' screens never appear. Ended, expired, idle and
 passkey-removed screens are dropped rather than listed as ended. `id` is the
 value `walls.extend` and `walls.end` take. Times are Unix seconds; `last_seen`
-is rounded down to the minute. `support` is `on`, `denied` (root switched
+is rounded down to the minute. `allow` is the network limit (`[]` for none) and
+`displays` the number of paired displays. `support` is `on`, `denied` (root switched
 status screens off for this plugin, so no screens remain) or `unset` (no screen
 created yet). The listing never includes pairing codes, screen cookies or their
 hashes, or passkey identifiers.
+
+**Network limit.** `allow` lists up to 16 IPv4 or IPv6 ranges, such as
+`["81.187.83.0/24", "2001:db8:5::/48"]`; a bare address means that one address.
+Each range is checked strictly and stored in its standard form: a range with
+address bits after its prefix (`81.187.83.5/24`), a range broader than /8 (IPv4)
+or /16 (IPv6), an IPv4 range written in IPv6 form (`::ffff:…`), a zone id and a
+repeated range are refused with a sentence saying what to write instead. A
+limited screen's cookie, and its pairing link, work only from an address in the
+list; from anywhere else the display shows "This status screen is limited to
+other networks", with the address the box sees, and checks again every minute.
+The display keeps its pairing and a refused link stays unused. An IPv4 client
+seen as `::ffff:a.b.c.d` counts as its IPv4 address. The address is the one
+Caddy reports as `{client_ip}`, never a client-sent `X-Forwarded-For`. Behind a
+CDN that is the visitor only once `cdn.trusted_proxies` is set in boxmunge.yml
+(OPERATIONS.md); without it every display appears as the CDN's edge, and a limit
+naming your own network refuses it. A stored limit the box cannot read stops
+every status screen until the store is fixed, rather than dropping the limit.
 
 A pairing link also works in a browser signed in as the owner, which then holds
 both identities: `/wall/` and `/api/wall/` routes act only as the screen, every

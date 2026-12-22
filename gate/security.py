@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import html
 import json
 import re
 import ipaddress
@@ -13,7 +14,7 @@ from datetime import datetime
 from email.message import Message
 from http.cookies import SimpleCookie
 
-from gate.client import ApidRefused
+from gate.client import ApidRefused, ScreenNetworkRefused
 from gate.wall_paths import wall_path_allowed
 
 WALL_COOKIE = "__Host-boxmunge-wall"
@@ -136,6 +137,33 @@ def _one(headers, name):
     return values[0] if len(values) == 1 else None
 
 
+def client_address(headers):
+    """The client address Caddy set from {client_ip}: the peer, or the visitor
+    behind a CDN only once cdn.trusted_proxies names it. Caddy replaces any
+    X-Real-IP the client sent; X-Forwarded-For is never read. A missing or
+    repeated header is empty, which a network-limited screen refuses."""
+    value = _one(headers, 'X-Real-IP')
+    return value[:64] if value else ''
+
+
+def wall_network(headers, *, pairing=False):
+    """Shown on the display: the screen is limited to other networks. The
+    pairing (cookie, or the unused link) is kept for an allowed network."""
+    try:
+        seen = 'This display reaches the box from ' + html.escape(str(ipaddress.ip_address(client_address(headers)))) + '.'
+    except ValueError:
+        seen = 'The box could not read this display\'s network address.'
+    after = ('The link was not used: it still works from an allowed network until it expires.' if pairing
+             else 'This page checks again every minute.')
+    refresh = b'' if pairing else b'<meta http-equiv="refresh" content="60">'
+    return 403, {'Content-Type': 'text/html; charset=utf-8'}, (
+        b'<!doctype html><html lang="en"><meta charset="utf-8">' + refresh +
+        b'<title>Status screen unavailable</title>'
+        b'<h1>This status screen is limited to other networks.</h1>'
+        b'<p>The owner allowed it only from certain networks. ' + seen.encode() + b'</p>'
+        b'<p>Connect this display to an allowed network, or ask the owner to add this one. ' + after.encode() + b'</p></html>')
+
+
 def _wall_expiry_valid(value):
     if not isinstance(value, str) or not re.fullmatch(
             r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z', value):
@@ -159,11 +187,13 @@ def wall_forward(gate, host, headers, secret):
     except ValueError:
         return wall_ended(heading='This status screen is not valid.')
     try:
-        result = gate.check('wall.check', host, secret)
+        result = gate.check('wall.check', host, secret, client_address(headers))
     except ApidRefused as exc:
         return 503, {}, str(exc)[:300].encode()
     except OSError:
         return 503, {}, WALL_UNAVAILABLE
+    except ScreenNetworkRefused:
+        return wall_network(headers)
     except ValueError as exc:
         from gate.app import UpstreamBusy
         if isinstance(exc, UpstreamBusy):
@@ -191,11 +221,13 @@ def wall_exchange(gate, host, headers, query):
         return 400, {}, b'This status screen link is invalid. Create a new one.'
     gate.limits.attempt(headers.get('X-Real-IP', 'unknown'), 'exchange')
     try:
-        result = gate._apid('wall.exchange', {'host': host, 'code': values[0]})
+        result = gate._apid('wall.exchange', {'host': host, 'code': values[0], 'address': client_address(headers)})
     except ApidRefused as exc:
         return 503, {}, str(exc)[:300].encode()
     except OSError:
         return 503, {}, WALL_UNAVAILABLE
+    except ScreenNetworkRefused:
+        return wall_network(headers, pairing=True)
     except ValueError as exc:
         from gate.app import UpstreamBusy
         if isinstance(exc, UpstreamBusy):
@@ -204,6 +236,8 @@ def wall_exchange(gate, host, headers, query):
         if screen:
             probe = Message()
             probe['X-Forwarded-Uri'], probe['X-Forwarded-Method'] = '/wall/', 'GET'
+            if client_address(headers):
+                probe['X-Real-IP'] = client_address(headers)
             checked = wall_forward(gate, host, probe, screen)
             if checked[0] == 200:
                 from gate.app import ASSETS

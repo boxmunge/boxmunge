@@ -96,7 +96,7 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        sudo boxmunge-server ui walls revoke ID|--all
        sudo boxmunge-server ui walls create PLUGIN --layout ID --label LABEL
            --credential ID [--project PROJECT] [--days 7|30|90]
-       sudo boxmunge-server ui walls extend ID [--days 7|30|90]
+       sudo boxmunge-server ui walls extend ID [--days 7|30|90|365]
        boxmunge ui theme install DIR [--yes]
        boxmunge ui theme install - --yes < theme.tar
        boxmunge ui theme list
