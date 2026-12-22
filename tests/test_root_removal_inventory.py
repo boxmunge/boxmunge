@@ -84,7 +84,7 @@ _ROOT_CONF = ("a file in a directory only root writes (caddy/ is root:deploy 075
 
 _THEME_STDIN = ("runs only as deploy (root refuses ui theme install -): it unpacks stdin into a private mkdtemp directory of its own and renames and removes only inside it")
 ALLOWED: dict[str, tuple[int, str]] = {
-    "aide_rebaseline.py:rebaseline": (2, "AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package); paths come from root's aide.conf"),
+    "aide_rebaseline.py:rebaseline": (3, "AIDE's database directory /var/lib/aide (root and _aide only, from Debian's aide package): its own new database file beside database_in, which comes from root's aide.conf"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
     "manual_update.py:record_manual": (1, _DIRECT_CHILD),

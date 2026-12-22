@@ -60,14 +60,19 @@ def box(paths, tmp_path, monkeypatch):
     out = tmp_path / "report.txt"
     log = tmp_path / "aide-calls"
     aide = tmp_path / "fake-aide"
-    aide.write_text(f'#!/bin/sh\necho "$@" >> {log}\nfor a; do last=$a; done\ncase "$last" in\n'
+    # --init writes where `-B database_out=file:X` says, else aide.conf's aide.db.new.
+    aide.write_text(f'#!/bin/sh\necho "$@" >> {log}\ndbout={db_dir}/aide.db.new\n'
+                    'for a; do case "$a" in database_out=file:*) dbout=${a#database_out=file:};; esac; last=$a; done\n'
+                    'case "$last" in\n'
                     f'--check) cat {out}; exit "$(cat {tmp_path}/rc)";;\n'
-                    f'--init) echo new > {db_dir}/aide.db.new; exit 0;;\n'
+                    '--init) echo new > "$dbout"; exit 0;;\n'
                     f'--compare) cat {tmp_path}/compare 2>/dev/null || cat {out}; exit "$(cat {tmp_path}/rc)";;\nesac\n')
     aide.chmod(0o755)
     (tmp_path / "rc").write_text("0")
     for name, value in (("AIDE", str(aide)), ("CONFIG", conf), ("RULES", rules)):
         monkeypatch.setattr(mod, name, value)
+    vouched: set[str] = set()   # what dpkg vouches for (aide_packages has its own tests)
+    monkeypatch.setattr(mod, "unmodified", lambda found: vouched & set(found))
     paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
 
     def run(text, rc=0):
@@ -75,6 +80,7 @@ def box(paths, tmp_path, monkeypatch):
         (tmp_path / "rc").write_text(str(rc))
         return mod.rebaseline(paths, root)
     run.db, run.log, run.root, run.dir, run.conf = db_dir / "aide.db", log, root, db_dir, conf
+    run.private, run.vouched = db_dir / mod.PRIVATE_NAME, vouched
     run.compare = lambda text: (tmp_path / "compare").write_text(text)
     run.record = lambda: json.loads(paths.aide_rebaseline.read_text())
     return run
@@ -84,8 +90,8 @@ def test_only_docker_and_boxmunge_differences_rebuild_the_database(box) -> None:
     status, message = box(report(added=[f"{box.root}/bin/x"], removed=["/var/lib/docker/vfs/a", "/var/lib/containerd/b"], changed=[]), rc=7)
     assert status == "rebuilt", message
     assert box.db.read_text() == "new\n"
-    assert not box.db.with_name("aide.db.new").exists()
-    assert "--init" in box.log.read_text()
+    assert not box.private.exists() and not box.db.with_name("aide.db.new").exists()
+    assert f"-B database_out=file:{box.private} --init" in box.log.read_text()
     assert box.record()["status"] == "rebuilt"
 
 
@@ -130,12 +136,12 @@ def test_a_missing_aide_skips_without_a_record(paths, monkeypatch, tmp_path) -> 
     assert not paths.aide_rebaseline.exists()
 
 
-def test_health_reports_a_refusal_without_sudo_wording(box, paths) -> None:
+def test_health_records_a_refusal_without_warning(box, paths) -> None:
+    """A refusal leaves AIDE as it was; its daily report stays the signal."""
     box(report(changed=["/etc/passwd"]), rc=4)
-    text = mod.problem(paths)
-    assert text.startswith(mod.REFUSED) and "/etc/passwd" in text and "sudo" not in text
-    box(report(), rc=0)
-    assert mod.problem(paths) is None
+    assert box.record()["status"] == "refused" and mod.problem(paths) is None
+    box(report(), rc=17)
+    assert mod.problem(paths).startswith("the AIDE check failed") and "sudo" not in mod.problem(paths)
 
 
 def test_the_command_is_root_only_and_registered() -> None:
@@ -185,14 +191,14 @@ def test_changes_made_between_the_check_and_the_init_are_not_blessed(box) -> Non
     status, message = box(report(changed=["/var/lib/docker/x"]), rc=4)
     assert status == "refused" and box.record()["examples"] == ["/etc/passwd"]
     assert box.db.read_text() == "old", "the old database is kept"
-    assert not box.db.with_name("aide.db.new").exists(), "a refused new database is removed"
+    assert not box.private.exists(), "a refused new database is removed"
 
 
 def test_a_clean_comparison_replaces_the_database(box) -> None:
     box.compare(report(changed=["/var/lib/docker/x"]))
     assert box(report(changed=["/var/lib/docker/x"]), rc=4)[0] == "rebuilt"
     assert "--compare" in box.log.read_text() and box.db.read_text() == "new\n"
-    assert f"-B database_new=file:{box.db.with_name('aide.db.new')} --compare" in box.log.read_text()
+    assert f"-B database_new=file:{box.private} --compare" in box.log.read_text()
 
 
 def test_a_move_across_filesystems_is_recorded_and_the_old_database_kept(box, monkeypatch) -> None:
@@ -225,10 +231,10 @@ def test_the_command_writes_its_marker_only_when_it_reached_a_verdict(box, paths
 
 
 def test_a_stale_new_database_is_never_taken_for_this_inits_output(box, monkeypatch) -> None:
-    """aideinit leaves aide.db.new behind; an --init that exits 0 without writing must not
-    let that stale file be compared and swapped in."""
+    """An interrupted run's output left behind; an --init that exits 0 without writing
+    must not let that stale file be compared and swapped in."""
     import subprocess
-    stale = box.db.with_name("aide.db.new")
+    stale = box.private
     stale.write_text("stale\n")
     real = mod._run
 
@@ -240,3 +246,28 @@ def test_a_stale_new_database_is_never_taken_for_this_inits_output(box, monkeypa
     monkeypatch.setattr(mod, "_run", silent_init)
     status, _ = box(report(changed=["/var/lib/docker/x"]), rc=4)
     assert status == "failed" and box.db.read_text() == "old" and not stale.exists()
+
+
+def test_the_daily_checks_database_out_is_never_touched(box) -> None:
+    """Debian's dailyaidecheck writes aide.conf's database_out (aide.db.new) and can run
+    mid-rebaseline; the rebuild reads and writes only its own file."""
+    daily = box.db.with_name("aide.db.new")
+    daily.write_text("daily\n")
+    box.compare(report(changed=["/var/lib/docker/x"]))
+    assert box(report(changed=["/var/lib/docker/x"]), rc=4)[0] == "rebuilt"
+    assert box.db.read_text() == "new\n" and daily.read_text() == "daily\n"
+    calls = box.log.read_text().splitlines()
+    assert [c for c in calls if c.endswith("--init")] == [f"--config {box.conf} -B database_out=file:{box.private} --init"]
+    assert [c for c in calls if c.endswith("--compare")] == [f"--config {box.conf} -B database_new=file:{box.private} --compare"]
+
+
+def test_package_files_dpkg_vouches_for_do_not_stop_the_rebuild(box) -> None:
+    """The VM legs' case: apparmor and auditd were installed after aideinit."""
+    pkg = ["/etc/apparmor/easyprof.conf", "/etc/apparmor/logprof.conf", "/etc/apparmor/severity.db",
+           "/etc/audit", "/etc/audit/audisp-filter.conf"]
+    box.vouched.update(pkg)
+    assert box(report(added=pkg, changed=["/var/lib/docker/x"]), rc=5)[0] == "rebuilt"
+    box.vouched.discard("/etc/apparmor/logprof.conf")
+    box.db.write_text("old")
+    status, _ = box(report(added=pkg), rc=1)
+    assert status == "refused" and box.record()["examples"] == ["/etc/apparmor/logprof.conf"]

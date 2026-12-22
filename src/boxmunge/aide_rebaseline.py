@@ -8,10 +8,15 @@ and the daily report is noisy. The rebuild is only safe if the database is not
 hiding anything: `aide --check` runs with the NEW rules against the old
 database, and the database is rebuilt (`aide --init`, then moved into place,
 as Debian's aideinit does) only when every difference it reports is under a
-path the new rules exclude, under boxmunge's own root, or a file the installer
-writes (aide_paths: the upgrade itself changes those). Any other
+path the new rules exclude, under boxmunge's own root, a file the installer
+writes (aide_paths: the upgrade itself changes those), or a package's own
+unmodified file or directory (aide_packages: dpkg vouches for it). Any other
 difference might be a real change that rebuilding would bless, so the database
-is left alone and the root record says so; the AIDE health row shows it.
+is left alone and the root record says so; AIDE's daily report stays the signal.
+
+The new database is written to a file of its own (PRIVATE_NAME, beside the
+database), never to aide.conf's database_out: Debian's daily check
+(dailyaidecheck) writes that file and may run at the same time.
 
 The record is upgrade-root/aide-rebaseline.json (root_record: root's alone).
 """
@@ -25,15 +30,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from boxmunge import root_record
+from boxmunge.aide_packages import unmodified
 from boxmunge.aide_paths import installer_writes
 from boxmunge.paths import BoxPaths
 
 AIDE = os.environ.get("BOXMUNGE_AIDE", "aide")
 CONFIG = Path(os.environ.get("BOXMUNGE_AIDE_CONFIG", "/etc/aide/aide.conf"))
 RULES = Path(os.environ.get("BOXMUNGE_AIDE_RULES", "/etc/aide/aide.conf.d/90_boxmunge"))
-# Debian's aide.conf, when it does not say (aideinit uses the same defaults).
+# Debian's aide.conf, when it does not say (aideinit uses the same default).
 DEFAULT_DB = Path("/var/lib/aide/aide.db")
-DEFAULT_DB_NEW = Path("/var/lib/aide/aide.db.new")
+# The rebuild's own output, beside the database (same filesystem, so the move is atomic).
+PRIVATE_NAME = "aide.db.boxmunge-new"
 CHECK_TIMEOUT = 3 * 3600
 REFUSED = ("AIDE found changes outside boxmunge's paths; its database was not rebuilt. "
            "Review the AIDE report")
@@ -75,11 +82,14 @@ def _exclusions() -> list[re.Pattern[str]]:
 
 
 def outside(paths_found: list[str], root: Path) -> list[str]:
-    """The paths neither excluded by the new rules, nor under boxmunge's root, nor files the installer writes."""
+    """The paths neither excluded by the new rules, nor under boxmunge's root, nor
+    files the installer writes, nor a package's own unmodified files and directories."""
     exclusions = _exclusions()
-    return [p for p in paths_found
+    left = [p for p in paths_found
             if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")
             and not installer_writes(p)]
+    vouched = unmodified(left) if left else set()
+    return [p for p in left if p not in vouched]
 
 
 class ConfigError(Exception):
@@ -98,26 +108,19 @@ def _config_text() -> str:
     return "\n".join(chunks)
 
 
-def _db_paths() -> tuple[Path, Path, Path]:
-    """database_in, database_out and database_new, with @@{NAME} expanded from the
-    `@@define NAME value` lines. Debian's own aide.conf writes plain paths (checked
-    in aide 0.17, 0.18 and 0.19), but a box's may not. A value still holding `@@`
-    raises ConfigError."""
+def _database() -> Path:
+    """database_in, with @@{NAME} expanded from the `@@define NAME value` lines.
+    Debian's own aide.conf writes a plain path (checked in aide 0.17, 0.18 and
+    0.19), but a box's may not. A value still holding `@@` raises ConfigError."""
     text = _config_text()
     defines = dict(re.findall(r"^@@define\s+(\S+)\s+(\S+)\s*$", text, re.M))
-
-    def find(key: str, default: Path | None) -> Path:
-        m = re.search(rf"^\s*{key}\s*=\s*file:(\S+)", text, re.M)
-        if not m:
-            if default is None:
-                raise ConfigError(f"{CONFIG} sets no {key}")
-            return default
-        value = re.sub(r"@@\{(\w+)\}", lambda v: defines.get(v.group(1), v.group(0)), m.group(1))
-        if "@@" in value:
-            raise ConfigError(f"{key} is {m.group(1)!r}, which uses a @@ setting boxmunge cannot resolve")
-        return Path(value)
-    out = find("database_out", DEFAULT_DB_NEW)
-    return find("database_in", DEFAULT_DB), out, find("database_new", out)
+    m = re.search(r"^\s*database_in\s*=\s*file:(\S+)", text, re.M)
+    if not m:
+        return DEFAULT_DB
+    value = re.sub(r"@@\{(\w+)\}", lambda v: defines.get(v.group(1), v.group(0)), m.group(1))
+    if "@@" in value:
+        raise ConfigError(f"database_in is {m.group(1)!r}, which uses a @@ setting boxmunge cannot resolve")
+    return Path(value)
 
 
 def _record(paths: BoxPaths, status: str, message: str, examples: list[str] | None = None) -> None:
@@ -151,12 +154,10 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     if shutil.which(AIDE) is None or not CONFIG.is_file():
         raise Skipped("AIDE is not installed on this box")
     try:
-        db, db_out, db_new = _db_paths()
+        db = _database()
     except ConfigError as e:
         return _done(paths, "failed", f"{e}; the AIDE database was not rebuilt")
-    if db_new != db_out:
-        return _done(paths, "failed", f"aide.conf's database_new ({db_new}) is not its database_out ({db_out}), so the "
-                                     "new database cannot be compared before it is used; the old one was kept")
+    db_out = db.with_name(PRIVATE_NAME)
     if not db.is_file():
         if not db.parent.is_dir():
             raise Skipped(f"AIDE has no database directory {db.parent}")
@@ -177,12 +178,15 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
         return _done(paths, "current", "the AIDE database already matches boxmunge's rules")
     replaced = False
     try:
-        # A stale database_out (aideinit leaves one) must never stand in for this init's output.
+        # A stale output (an interrupted run's) must never stand in for this init's.
         db_out.unlink(missing_ok=True)
-        init = _run("--init")
+        # -B lines are read before aide.conf, so these set database_out / database_new
+        # instead of aide.conf's (the daily check's file). An aide that let aide.conf
+        # win would write elsewhere, the is_file check below fails the run, and
+        # --compare (same option handling) is never reached.
+        init = _run("-B", f"database_out=file:{db_out}", "--init")
         if init.returncode != 0 or not db_out.is_file():
             return _done(paths, "failed", f"aide --init failed (exit {init.returncode}); the old database was kept")
-        # --compare reads database_new; stock aide.conf may not set it, so name it here.
         compare = _run("-B", f"database_new=file:{db_out}", "--compare")
         changed, problem_ = _differences(compare, root, "comparison of the new database")
         if problem_:
