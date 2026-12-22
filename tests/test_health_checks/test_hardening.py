@@ -224,6 +224,26 @@ class TestCheckSysctl:
 
 class TestCheckTimers:
     @patch("boxmunge.health_checks.hardening.subprocess.run")
+    def test_a_box_without_identity_does_not_expect_its_timers(self, mock_run: MagicMock) -> None:
+        from pathlib import Path
+        from boxmunge.health_checks.hardening import IDENTITY_TIMERS
+
+        def side_effect(cmd, **kwargs):
+            if cmd[1] == "is-enabled":
+                assert cmd[-1] == "boxmunge-idp.service"
+                return MagicMock(returncode=1)
+            if cmd[-1] in IDENTITY_TIMERS:       # absent or inactive here: must not be asked
+                return MagicMock(returncode=3)
+            return MagicMock(returncode=0, stdout="NextElapseUSecMonotonic=5min\n")
+
+        mock_run.side_effect = side_effect
+        check = check_systemd_timers()
+        assert check.status == "ok"
+        checked = {c.args[0][-1] for c in mock_run.call_args_list if c.args[0][1] == "is-active"}
+        shipped = {p.name for p in (Path(__file__).parents[2] / "systemd").glob("*.timer")}
+        assert checked == shipped - set(IDENTITY_TIMERS)
+
+    @patch("boxmunge.health_checks.hardening.subprocess.run")
     def test_all_active(self, mock_run: MagicMock) -> None:
         mock_run.return_value = MagicMock(returncode=0, stdout="NextElapseUSecMonotonic=5min\n")
         check = check_systemd_timers()

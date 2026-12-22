@@ -13,12 +13,21 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "bootstrap" / "systemd-units.sh"
 TIMERS = sorted(p.name for p in (REPO / "systemd").glob("*.timer"))
 PATHS = sorted(p.name for p in (REPO / "systemd").glob("*.path"))
-ENABLED = sorted(TIMERS + PATHS)
+IDENTITY_TIMERS = ["boxmunge-identity-journal.timer", "boxmunge-identity-probe.timer"]
+ENABLED = sorted(t for t in TIMERS + PATHS if t not in IDENTITY_TIMERS)
+IDENTITY_OFF = "disable --now " + " ".join(IDENTITY_TIMERS)
 # The setup helper's socket: on every box, started even under the shim (it runs nothing unasked).
 SETUPD = "enable --now boxmunge-setupd.socket"
 
 
 def _run(tmp_path: Path, bundle: Path, **env: str) -> list[str]:
+    """The systemctl calls, less the closing identity-timer call (see the identity tests)."""
+    calls = _run_full(tmp_path, bundle, **env)
+    assert "identity" in calls[-1]
+    return calls[:-1]
+
+
+def _run_full(tmp_path: Path, bundle: Path, **env: str) -> list[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "systemctl.log"
@@ -27,6 +36,7 @@ def _run(tmp_path: Path, bundle: Path, **env: str) -> list[str]:
                     'if [[ "$1" == is-active ]]; then\n'
                     '  case " ${ACTIVE_TIMERS:-} " in *" ${*: -1} "*) exit 0 ;; *) exit 3 ;; esac\n'
                     'fi\n'
+                    'if [[ "$1" == is-enabled ]]; then [[ "${IDP_ENABLED:-0}" == 1 ]]; exit; fi\n'
                     f'echo "$*" >> "{log}"\n'
                     'if [[ "$1" == restart && "${FAIL_TIMER_RESTART:-0}" == 1 ]]; then exit 1; fi\n')
     stub.chmod(0o755)
@@ -341,3 +351,27 @@ def test_install_creates_the_plugin_runner_writable_root_dirs(tmp_path):
     assert ((home / ".cache" / "trivy").stat().st_mode & 0o777) == 0o700
     assert ((home / ".cache").stat().st_mode & 0o777) == 0o700
     assert ((home / ".docker").stat().st_mode & 0o777) == 0o755
+
+
+def test_a_box_without_identity_has_its_identity_timers_disabled(tmp_path) -> None:
+    bundle = _bundle(tmp_path)
+    calls = _run_full(tmp_path, bundle)
+    assert calls[-1] == IDENTITY_OFF
+    assert not any(t in " ".join(calls[:-1]) for t in IDENTITY_TIMERS)
+    # A changed identity timer is not restarted: a restart would start a disabled timer.
+    changed = bundle / "systemd" / IDENTITY_TIMERS[0]
+    changed.write_text(changed.read_text() + "# changed\n")
+    assert not [c for c in _run_full(tmp_path, bundle) if c.startswith("restart")]
+    assert _run_full(tmp_path, bundle, FROM_UPGRADE_SHIM="1")[-1] == IDENTITY_OFF
+
+
+def test_a_box_using_identity_keeps_its_identity_timers(tmp_path) -> None:
+    bundle = _bundle(tmp_path)
+    assert _run_full(tmp_path, bundle, IDP_ENABLED="1")[-1] == "enable --now " + " ".join(IDENTITY_TIMERS)
+    changed = bundle / "systemd" / IDENTITY_TIMERS[0]
+    changed.write_text(changed.read_text() + "# changed\n")
+    calls = _run_full(tmp_path, bundle, IDP_ENABLED="1")
+    assert f"restart {IDENTITY_TIMERS[0]}" in calls
+    assert not any(c.startswith("disable") for c in calls)
+    assert _run_full(tmp_path, bundle, IDP_ENABLED="1", FROM_UPGRADE_SHIM="1")[-1] == (
+        "enable " + " ".join(IDENTITY_TIMERS))
