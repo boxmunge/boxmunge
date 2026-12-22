@@ -8,10 +8,19 @@ and the daily report is noisy. The rebuild is only safe if the database is not
 hiding anything: `aide --check` runs with the NEW rules against the old
 database, and the database is rebuilt (`aide --init`, then moved into place,
 as Debian's aideinit does) only when every difference it reports is under a
-path the new rules exclude, under boxmunge's own root, or a file the installer
-writes (aide_paths: the upgrade itself changes those). Any other
+path the new rules exclude, under boxmunge's own root, a file the installer
+writes (aide_paths: the upgrade itself changes those), or a package's own
+unmodified file or directory (aide_packages: dpkg vouches for it). Any other
 difference might be a real change that rebuilding would bless, so the database
-is left alone and the root record says so; the AIDE health row shows it.
+is left alone and the root record says so (the health row's detail repeats it);
+AIDE's daily report stays the signal.
+
+The new database is written to a file of its own (PRIVATE_NAME, beside the
+database), never to aide.conf's database_out: Debian's daily check
+(dailyaidecheck) writes that file and may run at the same time. --init and
+--compare run with a private copy of aide.conf whose database_out and
+database_new name that file; every other line, database_in and the
+@@x_include of aide.conf.d included, is kept. No reliance on -A/-B ordering.
 
 The record is upgrade-root/aide-rebaseline.json (root_record: root's alone).
 """
@@ -21,19 +30,22 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from boxmunge import root_record
+from boxmunge.aide_packages import unmodified
 from boxmunge.aide_paths import installer_writes
 from boxmunge.paths import BoxPaths
 
 AIDE = os.environ.get("BOXMUNGE_AIDE", "aide")
 CONFIG = Path(os.environ.get("BOXMUNGE_AIDE_CONFIG", "/etc/aide/aide.conf"))
 RULES = Path(os.environ.get("BOXMUNGE_AIDE_RULES", "/etc/aide/aide.conf.d/90_boxmunge"))
-# Debian's aide.conf, when it does not say (aideinit uses the same defaults).
+# Debian's aide.conf, when it does not say (aideinit uses the same default).
 DEFAULT_DB = Path("/var/lib/aide/aide.db")
-DEFAULT_DB_NEW = Path("/var/lib/aide/aide.db.new")
+# The rebuild's own output, beside the database (same filesystem, so the move is atomic).
+PRIVATE_NAME = "aide.db.boxmunge-new"
 CHECK_TIMEOUT = 3 * 3600
 REFUSED = ("AIDE found changes outside boxmunge's paths; its database was not rebuilt. "
            "Review the AIDE report")
@@ -75,59 +87,77 @@ def _exclusions() -> list[re.Pattern[str]]:
 
 
 def outside(paths_found: list[str], root: Path) -> list[str]:
-    """The paths neither excluded by the new rules, nor under boxmunge's root, nor files the installer writes."""
+    """The paths neither excluded by the new rules, nor under boxmunge's root, nor
+    files the installer writes, nor a package's own unmodified files and directories."""
     exclusions = _exclusions()
-    return [p for p in paths_found
+    left = [p for p in paths_found
             if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")
             and not installer_writes(p)]
+    vouched = unmodified(left) if left else set()
+    return [p for p in left if p not in vouched]
 
 
 class ConfigError(Exception):
     """aide.conf could not be resolved to concrete database paths."""
 
 
-def _config_text() -> str:
-    """aide.conf plus the files its `@@x_include DIR REGEX` lines pull in, so a
+_OUT_NEW = re.compile(r"^[ \t]*database_(?:out|new)[ \t]*=.*\n?", re.M)
+
+
+def _config_parts() -> tuple[str, list[str]]:
+    """aide.conf, and the files its `@@x_include DIR REGEX` lines pull in, so a
     `@@define` or a database_* line in either is seen."""
     text = CONFIG.read_text()
-    chunks = [text]
+    included = []
     for directory, regex in re.findall(r"^@@x_include\s+(\S+)\s+(\S+)\s*$", text, re.M):
         base = Path(directory)
         if base.is_dir():
-            chunks += [f.read_text() for f in sorted(base.iterdir()) if f.is_file() and re.fullmatch(regex, f.name)]
-    return "\n".join(chunks)
+            included += [f.read_text() for f in sorted(base.iterdir()) if f.is_file() and re.fullmatch(regex, f.name)]
+    return text, included
 
 
-def _db_paths() -> tuple[Path, Path, Path]:
-    """database_in, database_out and database_new, with @@{NAME} expanded from the
-    `@@define NAME value` lines. Debian's own aide.conf writes plain paths (checked
-    in aide 0.17, 0.18 and 0.19), but a box's may not. A value still holding `@@`
-    raises ConfigError."""
-    text = _config_text()
+def _private_config(main: str, included: list[str], db_out: Path) -> str:
+    """aide.conf's text with its database_out and database_new lines replaced by
+    db_out. A setting made in an included file would come back through the
+    include, so that raises ConfigError instead."""
+    if any(_OUT_NEW.search(text) for text in included):
+        raise ConfigError("a file aide.conf includes sets database_out or database_new, so the rebuild cannot "
+                          "write a database of its own")
+    body = _OUT_NEW.sub("", main)
+    return f"{body}{'' if body.endswith(chr(10)) else chr(10)}database_out=file:{db_out}\ndatabase_new=file:{db_out}\n"
+
+
+def _write_config(directory: Path, text: str) -> Path:
+    """The private aide.conf, 0600, beside the database (root's directory)."""
+    fd, name = tempfile.mkstemp(prefix=".boxmunge-aide-", suffix=".conf", dir=directory)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    return Path(name)
+
+
+def _database(main: str, included: list[str]) -> Path:
+    """database_in, with @@{NAME} expanded from the `@@define NAME value` lines.
+    Debian's own aide.conf writes a plain path (checked in aide 0.17, 0.18 and
+    0.19), but a box's may not. A value still holding `@@` raises ConfigError."""
+    text = "\n".join([main, *included])
     defines = dict(re.findall(r"^@@define\s+(\S+)\s+(\S+)\s*$", text, re.M))
-
-    def find(key: str, default: Path | None) -> Path:
-        m = re.search(rf"^\s*{key}\s*=\s*file:(\S+)", text, re.M)
-        if not m:
-            if default is None:
-                raise ConfigError(f"{CONFIG} sets no {key}")
-            return default
-        value = re.sub(r"@@\{(\w+)\}", lambda v: defines.get(v.group(1), v.group(0)), m.group(1))
-        if "@@" in value:
-            raise ConfigError(f"{key} is {m.group(1)!r}, which uses a @@ setting boxmunge cannot resolve")
-        return Path(value)
-    out = find("database_out", DEFAULT_DB_NEW)
-    return find("database_in", DEFAULT_DB), out, find("database_new", out)
+    m = re.search(r"^\s*database_in\s*=\s*file:(\S+)", text, re.M)
+    if not m:
+        return DEFAULT_DB
+    value = re.sub(r"@@\{(\w+)\}", lambda v: defines.get(v.group(1), v.group(0)), m.group(1))
+    if "@@" in value:
+        raise ConfigError(f"database_in is {m.group(1)!r}, which uses a @@ setting boxmunge cannot resolve")
+    return Path(value)
 
 
 def _record(paths: BoxPaths, status: str, message: str, examples: list[str] | None = None) -> None:
     root_record.write_json(paths, paths.aide_rebaseline, {
-        "status": status, "message": message, "examples": (examples or [])[:5],
+        "status": status, "message": message, "count": len(examples or []), "examples": (examples or [])[:5],
         "at": datetime.now(timezone.utc).isoformat()}, "the AIDE rebaseline record")
 
 
-def _run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([AIDE, "--config", str(CONFIG), *args], capture_output=True, text=True,
+def _run(*args: str, config: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([AIDE, "--config", str(config or CONFIG), *args], capture_output=True, text=True,
                           timeout=CHECK_TIMEOUT, check=False)
 
 
@@ -151,12 +181,12 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     if shutil.which(AIDE) is None or not CONFIG.is_file():
         raise Skipped("AIDE is not installed on this box")
     try:
-        db, db_out, db_new = _db_paths()
+        main, included = _config_parts()
+        db = _database(main, included)
+        private_conf = _private_config(main, included, db.with_name(PRIVATE_NAME))
     except ConfigError as e:
         return _done(paths, "failed", f"{e}; the AIDE database was not rebuilt")
-    if db_new != db_out:
-        return _done(paths, "failed", f"aide.conf's database_new ({db_new}) is not its database_out ({db_out}), so the "
-                                     "new database cannot be compared before it is used; the old one was kept")
+    db_out = db.with_name(PRIVATE_NAME)
     if not db.is_file():
         if not db.parent.is_dir():
             raise Skipped(f"AIDE has no database directory {db.parent}")
@@ -176,12 +206,15 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     if not found:
         return _done(paths, "current", "the AIDE database already matches boxmunge's rules")
     replaced = False
+    conf: Path | None = None
     try:
-        init = _run("--init")
+        # A stale output (an interrupted run's) must never stand in for this init's.
+        db_out.unlink(missing_ok=True)
+        conf = _write_config(db.parent, private_conf)
+        init = _run("--init", config=conf)
         if init.returncode != 0 or not db_out.is_file():
             return _done(paths, "failed", f"aide --init failed (exit {init.returncode}); the old database was kept")
-        # --compare reads database_new; stock aide.conf may not set it, so name it here.
-        compare = _run("-B", f"database_new=file:{db_out}", "--compare")
+        compare = _run("--compare", config=conf)
         changed, problem_ = _differences(compare, root, "comparison of the new database")
         if problem_:
             return _done(paths, "failed", f"{problem_}. The old database was kept")
@@ -198,6 +231,8 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     except OSError as e:
         return _done(paths, "failed", f"the new AIDE database could not be moved into place ({e}); the old one was kept")
     finally:
+        if conf is not None:
+            conf.unlink(missing_ok=True)
         if not replaced:
             # A database that was not accepted must not linger: health would count it as present.
             db_out.unlink(missing_ok=True)
@@ -210,13 +245,19 @@ def _done(paths: BoxPaths, status: str, message: str, examples: list[str] | None
     return status, message
 
 
-def problem(paths: BoxPaths) -> str | None:
-    """What the AIDE health row says when the rebaseline did not finish well;
-    None when it did, never ran, or the caller is not root (PermissionError
-    from root_record is for the caller to treat as 'cannot see')."""
+def health_row(paths: BoxPaths) -> tuple[str, str] | None:
+    """(status, detail) for the AIDE health row from root's record. Only a rebuild
+    that FAILED warns. A refused one leaves AIDE exactly as it was before this
+    release and AIDE's own daily report stays the tamper signal, so the row stays
+    OK and says why the database was not rebuilt. None when it was rebuilt, was
+    current, or never ran (PermissionError from root_record is for the caller to
+    treat as 'cannot see')."""
     doc = root_record.read_json(paths, paths.aide_rebaseline, "the AIDE rebaseline record")
-    if doc.get("status") in ("refused", "failed"):
-        examples = doc.get("examples") or []
-        more = f" (for example {', '.join(map(str, examples[:3]))})" if examples else ""
-        return f"{doc.get('message', REFUSED)}{more}"
+    examples = ", ".join(map(str, (doc.get("examples") or [])[:3]))
+    if doc.get("status") == "failed":
+        return "warn", f"{doc.get('message')}{f' (for example {examples})' if examples else ''}"
+    if doc.get("status") == "refused":
+        return "ok", (f"AIDE installed with database; database not rebuilt under boxmunge's rules: "
+                      f"{doc.get('count', 0)} change(s) outside boxmunge's paths, e.g. {examples}. "
+                      "AIDE's daily report lists them")
     return None
