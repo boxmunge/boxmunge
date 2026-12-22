@@ -99,7 +99,9 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             _pre_pass(paths, "the dashboard worker heal", lambda: heal(paths))
             from boxmunge.app_admin_heal import heal as heal_app_admin
             from boxmunge.caddy_ingress_heal import heal as heal_ingress
+            from boxmunge.gate_socket_heal import heal as heal_gate_socket
             _pre_pass(paths, "the app admin heal", lambda: heal_app_admin(paths))
+            _pre_pass(paths, "the gate socket heal", lambda: heal_gate_socket(paths))
             _pre_pass(paths, "the Caddy ingress heal", lambda: heal_ingress(paths))
     projects_dir = paths.projects
     if not projects_dir.exists():

@@ -201,3 +201,53 @@ def test_app_admin_heal_never_touches_a_disabled_unit(paths, monkeypatch):
     heal.heal(paths, show=box.show)
     assert not any(c[0] in ('reset-failed', 'start') for c in box.calls)
     assert box.state == 'failed' and heal.failures(paths) == 0
+
+
+# --- the gate API socket (gate_socket_heal) ---
+
+GATE = 'boxmunge-apid-gate.socket'
+
+
+def test_failed_gate_socket_is_pending_then_asks_for_a_look(paths, monkeypatch):
+    from boxmunge import gate_socket_heal
+    monkeypatch.setattr('os.geteuid', lambda: 0)
+    states = {UNIT: {'ActiveState': 'active'}, GATE: {'ActiveState': 'failed', 'Result': 'start-limit-hit'}}
+    check = check_app_admin(paths, show=lambda: states)
+    assert check.status == 'warn' and 'boxmunge-apid-gate.socket failed (start-limit-hit)' in check.detail
+    assert 'passkey gate cannot start' in check.detail and 'restarts it every 5 minutes' in check.detail
+    assert 'sudo' not in check.detail
+    monkeypatch.setattr(gate_socket_heal, 'failures', lambda p: 3)
+    check = check_app_admin(paths, show=lambda: states)
+    assert check.status == 'error' and 'stopped trying' in check.detail and f'journalctl -u {GATE}' in check.detail
+
+
+def _gate_heal_box(paths, monkeypatch, **kw):
+    heal, box = _heal_box(paths, monkeypatch, **kw)
+    from boxmunge import gate_socket_heal
+    monkeypatch.setattr(gate_socket_heal, '_systemctl', heal._systemctl)
+    box.show = lambda: {GATE: {'ActiveState': box.state}}
+    return gate_socket_heal, box
+
+
+def test_gate_socket_heal_resets_and_starts_a_failed_enabled_socket(paths, monkeypatch):
+    heal, box = _gate_heal_box(paths, monkeypatch)
+    heal.heal(paths, show=box.show)
+    assert [c for c in box.calls if c[0] != 'is-enabled'] == [('reset-failed', GATE), ('start', GATE)]
+    assert box.state == 'active' and heal.failures(paths) == 0
+
+
+def test_gate_socket_heal_is_three_tries_per_release_and_never_touches_a_disabled_socket(paths, monkeypatch):
+    heal, box = _gate_heal_box(paths, monkeypatch, start_works=False)
+    for expected in (1, 2, 3):
+        heal.heal(paths, show=box.show)
+        assert heal.failures(paths) == expected
+    box.calls.clear()
+    heal.heal(paths, show=box.show)
+    assert not any(c[0] == 'start' for c in box.calls)
+    monkeypatch.setattr('boxmunge.heal_tries.get_release_semver', lambda: '0.13.8')
+    box.start_works = True
+    heal.heal(paths, show=box.show)
+    assert heal.failures(paths) == 0 and box.state == 'active'
+    off, off_box = _gate_heal_box(paths, monkeypatch, enabled=False)
+    off.heal(paths, show=off_box.show)
+    assert not any(c[0] in ('reset-failed', 'start') for c in off_box.calls)
