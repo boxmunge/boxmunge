@@ -307,6 +307,12 @@ def prepare(paths) -> str | None:
 
 # ---- the start hook and the stop ------------------------------------------------------------------
 
+def _enable_timers() -> None:
+    if systemctl("enable", "--now", *IDENTITY_TIMERS) != 0:
+        raise ServiceError(f"The identity timers could not be enabled. Read journalctl -u {JOURNAL_UNIT}, fix "
+                           f"what it names, then deploy again.")
+
+
 def ensure_running(paths, *, wait: float = START_WAIT, sleep: Callable[[float], None] = time.sleep,
                    clock=time.monotonic) -> list[str]:
     """Started by the first identity ensure, before it talks to the admin socket.
@@ -317,6 +323,7 @@ def ensure_running(paths, *, wait: float = START_WAIT, sleep: Callable[[float], 
     pull can take longer, and then the deploy is told to run again rather
     than being cut off."""
     if systemctl("is-active", "--quiet", host_paths.UNIT) == 0:
+        _enable_timers()    # idempotent: a retried deploy, or a box whose service predates them
         return []
     first = systemctl("is-enabled", "--quiet", host_paths.UNIT) != 0
     if systemctl("enable", "--now", "--no-block", host_paths.UNIT) != 0:
@@ -331,9 +338,7 @@ def ensure_running(paths, *, wait: float = START_WAIT, sleep: Callable[[float], 
             raise ServiceError(f"The identity service is still starting (its first start fetches and checks its "
                                f"image). Deploy again in a minute; journalctl -u {host_paths.UNIT} shows progress.")
         sleep(1)
-    if systemctl("enable", "--now", *IDENTITY_TIMERS) != 0:
-        raise ServiceError(f"The identity timers could not be enabled. Read journalctl -u {JOURNAL_UNIT}, fix "
-                           f"what it names, then deploy again.")
+    _enable_timers()
     return [STARTED_FIRST if first else "Started the identity service again (it was stopped)."]
 
 

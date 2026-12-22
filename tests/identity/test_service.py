@@ -341,6 +341,16 @@ def test_identity_timers_that_cannot_be_enabled_fail_the_start(paths, ctl, monke
         service.ensure_running(paths)
 
 
+def test_an_already_running_service_still_gets_its_timers(paths, ctl, monkeypatch):
+    ctl.active = ctl.enabled = True
+    assert service.ensure_running(paths) == []
+    assert ("enable", "--now", *IDENTITY_TIMERS) in ctl.calls
+    monkeypatch.setattr(service, "systemctl",
+                        lambda *a: 1 if a == ("enable", "--now", *IDENTITY_TIMERS) else ctl(*a))
+    with pytest.raises(service.ServiceError, match="identity timers could not be enabled"):
+        service.ensure_running(paths)
+
+
 def test_ensure_running_says_when_it_was_only_stopped(paths, ctl):
     ctl.enabled = True
     assert service.ensure_running(paths) == ["Started the identity service again (it was stopped)."]
@@ -368,8 +378,10 @@ def test_first_ensure_on_a_fresh_box_starts_the_service_exactly_once(tmp_path, m
     box.deploy("blog", manifest("blog", realm="shop"))
     box.write("shop", manifest("shop"))
     assert box.run("ensure", "shop") == 0
-    assert [c for c in ctl.calls if c[0] == "enable"] == [("enable", "--now", "--no-block", host_paths.UNIT),
-                                                          ("enable", "--now", *IDENTITY_TIMERS)]
+    enables = [c for c in ctl.calls if c[0] == "enable"]
+    assert enables.count(("enable", "--now", "--no-block", host_paths.UNIT)) == 1
+    # The timers' enable is idempotent and repeats with each ensure, nothing else enables.
+    assert set(enables) == {("enable", "--now", "--no-block", host_paths.UNIT), ("enable", "--now", *IDENTITY_TIMERS)}
 
 
 def test_ensure_without_identity_never_touches_the_service(tmp_path, monkeypatch, ctl):
