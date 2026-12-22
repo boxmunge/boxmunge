@@ -41,10 +41,10 @@ def wired(screens, sock_path, monkeypatch):
     from gate.client import Apid
     from gate.security import wall_cookie
     service, _, code = amendment.paired(screens)
-    secret = service.call('wall.exchange', {'host': HOST, 'code': code})['session']
+    secret = service.call('wall.exchange', {'host': HOST, 'code': code, 'address': '203.0.113.9'})['session']
     cookie = wall_cookie(GATE_KEY, HOST, secret).split(';', 1)[0]
     gate = Gate({'auth_host': 'auth.example.com', 'hosts': {HOST: 'dashboard'}}, Apid(str(sock_path)), GATE_KEY, TOKEN)
-    with serving(GateApiApp(screens[0], service), sock_path):
+    with serving(GateApiApp(screens[0].paths, service), sock_path):
         yield lambda: gate.handle('GET', '/forward-auth', forward_headers(cookie), b''), secret
 
 
@@ -57,7 +57,7 @@ def test_same_host_reinstall_keeps_screen_paired(screens, paths, wired):
     assert status == 503 and 'Set-Cookie' not in response
     set_phase(paths, doc, 'active')
     assert check()[0] == 200
-    assert feature.store(paths).check(secret, HOST)['plugin'] == 'dashboard'
+    assert feature.store(paths).check(secret, HOST, '203.0.113.9')['plugin'] == 'dashboard'
 
 
 @pytest.mark.parametrize('phase', ['installing', 'failed'])
@@ -67,7 +67,7 @@ def test_transient_phase_is_unavailable_not_ended(screens, paths, wired, phase):
     status, response, _ = check()
     assert status == 503 and 'Set-Cookie' not in response
     with pytest.raises(ActionError) as caught:
-        feature.store(paths).check(secret, HOST)
+        feature.store(paths).check(secret, HOST, '203.0.113.9')
     assert caught.value.code is ErrorCode.UNAVAILABLE
     assert len(feature.store(paths).listing()) == 1
 
@@ -77,10 +77,10 @@ def test_pairing_link_waits_out_reinstall(screens, paths, phase):
     service, _, code = amendment.paired(screens)
     set_phase(paths, screens[-1], phase)
     with pytest.raises(ActionError) as caught:
-        service.call('wall.exchange', {'host': HOST, 'code': code})
+        service.call('wall.exchange', {'host': HOST, 'code': code, 'address': '203.0.113.9'})
     assert caught.value.code is ErrorCode.UNAVAILABLE
     set_phase(paths, screens[-1], 'active')
-    assert service.call('wall.exchange', {'host': HOST, 'code': code})['session']
+    assert service.call('wall.exchange', {'host': HOST, 'code': code, 'address': '203.0.113.9'})['session']
 
 
 @pytest.mark.parametrize('change', ['removed', 'host', 'denied', 'role', 'removing'])
@@ -102,4 +102,4 @@ def test_terminal_changes_still_clear_cookie(screens, paths, wired, change, phas
     status, response, _ = check()
     assert status == 401 and 'Max-Age=0' in response['Set-Cookie']
     with pytest.raises(VerificationError):
-        feature.store(paths).check(secret, HOST)
+        feature.store(paths).check(secret, HOST, '203.0.113.9')

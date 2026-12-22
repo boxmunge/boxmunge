@@ -27,6 +27,7 @@ from boxmunge.pause import is_paused, read_paused_state
 from boxmunge.paths import BoxPaths
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.state import StateError
+from boxmunge.cmd_hint import cmd_hint
 
 _STAYS = "it keeps its previous overlay and bind record and stays offline"
 
@@ -153,12 +154,12 @@ def offline_exit(paths: BoxPaths, name: str) -> str:
     deploy = f"`boxmunge {redeploy_or_bare(paths, name)}`"
     back = "once the project's files are back as deployed"
     if not is_paused(name, paths):
-        return (f"run `boxmunge security resume {name}` {back}, or {deploy} to deploy them "
+        return (f"run `{cmd_hint(f'security resume {name}')}` {back}, or {deploy} to deploy them "
                 f"as they are (its images are scanned first; once it starts the quarantine "
                 f"lifts)")
-    from_pause = f"`boxmunge resume {name} --no-start`, then {deploy}"
+    from_pause = f"`{cmd_hint(f'resume {name} --no-start')}`, then {deploy}"
     if not is_quarantined(name, paths):
-        return f"run `boxmunge resume {name}` {back}, or {from_pause} to deploy them as they are"
+        return f"run `{cmd_hint(f'resume {name}')}` {back}, or {from_pause} to deploy them as they are"
     return (f"run {from_pause}: its images are scanned first, and once it starts the pause "
             f"ends and the quarantine lifts")
 
@@ -183,14 +184,14 @@ def unreadable_record(paths: BoxPaths, name: str) -> UnreadableRecord | None:
         read_quarantine_state(name, paths)
     except QuarantineError as e:
         problems.append(f"its quarantine record cannot be read ({e})")
-        ways.append(f"`boxmunge security scan {name}`, which quarantines it again if its "
+        ways.append(f"`{cmd_hint(f'security scan {name}')}`, which quarantines it again if its "
                     f"images still call for it")
     try:
         read_paused_state(name, paths)
     except StateError as e:
         problems.append(f"its pause record cannot be read ({e})")
         # Its containers are stopped: a pause's snapshot has nothing to dump.
-        ways.append(f"`boxmunge pause {name} --no-snapshot` to keep it paused")
+        ways.append(f"`{cmd_hint(f'pause {name} --no-snapshot')}` to keep it paused")
     if not problems:
         return None
     it = "them" if len(problems) > 1 else "it"

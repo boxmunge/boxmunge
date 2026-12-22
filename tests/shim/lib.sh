@@ -254,9 +254,11 @@ case "$1" in
         elif [[ -f "$state" ]]; then printf 'LoadState=loaded\nResult=%s\n' "$(cat "$state")"; else printf 'LoadState=not-found\nResult=success\n'; fi ;;
     is-active) exit 0 ;;
     reset-failed) [[ -f "$state" ]] || { echo "Unit ${*: -1} not loaded." >&2; exit 1; }; rm -f "$state" ;;
-    list-units|list-unit-files) ;;
+    list-units) [[ "$*" != *"boxmunge-apid-gate.socket"* ]] || printf '%s' "${SHIM_API_SOCKETS:-}" ;;
+    list-unit-files) ;;
     is-enabled) exit 1 ;;
     daemon-reload|enable|disable|restart|try-restart|stop) ;;   # the units a rollback restores or removes (units.sh)
+    start) [[ "${*: -1}" == boxmunge-apid*.service ]] || { echo "systemctl stand-in: unexpected $*" >&2; exit 64; } ;;  # held API services (units.sh)
     *) echo "systemctl stand-in: unexpected $*" >&2; exit 64 ;;
 esac
 EOF
@@ -300,6 +302,7 @@ new_root() {
     export BOXMUNGE_SYSTEMD_DIR="$BOXMUNGE_ROOT/etc-systemd"
     mkdir -p "$BOXMUNGE_SYSTEMD_DIR"
     export BOXMUNGE_ROOT_HOME="$BOXMUNGE_ROOT/root-home"
+    export BOXMUNGE_APID_HOLD="$BOXMUNGE_ROOT/run/apid-upgrade-hold"
     for s in a b; do
         mkdir -p "$BOXMUNGE_ROOT/env-$s/bin"
         mock_server "$s" 'exit 0'

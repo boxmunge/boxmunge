@@ -345,8 +345,8 @@ upgrade tries again.
 
   Caddy's generated `caddy/compose.override.yml` then publishes only 80 and 443/tcp
   (`ports: !override [...]`). Do not edit that file by hand: every install and image approval
-  rewrites it. Caddy still sends `alt-svc: h3`. A browser that tries HTTP/3 and gets no answer
-  falls back to HTTP/2 by itself.
+  rewrites it. With HTTP/3 off, Caddy stops sending `alt-svc: h3` (the managed `servers` region
+  limits it to `protocols h1 h2`), so browsers do not try UDP 443 at all.
 - **No free Docker subnet.** The network takes its IPv4 subnet from Docker's default address
   pools. On a box where every range is in use (many project networks), install stops with a
   message naming `default-address-pools`. Removing networks needs root (the supervisor's shell): list them with `docker network ls`, then
@@ -4268,6 +4268,26 @@ With swap on, a project service's `limits.memory` caps its RAM, not its total: D
 container with a memory limit and no `memswap_limit` use as much swap again. To keep a service out
 of swap, set `memswap_limit` to the same value as its memory limit in the project's compose.yml.
 CrowdSec and its firewall bouncer have no swap allowance (`MemorySwapMax=0`).
+
+### Memory on small boxes
+
+2 GB of RAM is the minimum box size: the platform with two to four small projects, swap on and
+builds one at a time. 1 GB is not supported: the platform alone takes most of it and one build
+goes beyond it. 4 GB is comfortable for the dashboard and about a dozen small containers.
+
+With the UI enabled, the gate's API service (`boxmunge-apid-gate`) and each plugin's API service
+(`boxmunge-apid@<uid>`) stop after five minutes with no requests and start again on the next one,
+so a dashboard nobody is looking at holds no memory for them. The first request after a quiet
+spell takes about a second longer. An open dashboard tab or a status screen keeps them running.
+While stopped, `systemctl status` shows them as inactive with `TriggeredBy:` their socket; that
+is normal, and the socket shows `active (listening)`. The app worker (`boxmunge-apid-worker`)
+always runs, since it records the usage history. During an upgrade both stay running on the
+release being replaced until the new release has applied, then restart on it.
+If one fails to start ten times in a minute, systemd stops starting it and its socket stops
+listening, so the dashboard answers that the gate cannot reach apid. Fix the cause the journal
+names (`journalctl -u boxmunge-apid-gate`), then, as root, run
+`systemctl reset-failed boxmunge-apid-gate.service boxmunge-apid-gate.socket` and
+`systemctl start boxmunge-apid-gate.socket` (the same for `boxmunge-apid@<uid>`).
 
 ### OS security updates
 

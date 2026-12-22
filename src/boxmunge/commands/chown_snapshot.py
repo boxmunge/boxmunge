@@ -26,6 +26,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.redeploy_hint import redeploy_command
 from boxmunge.pending_snapshot import age, pending_for_live
 from boxmunge.release_txn import open_install_reason
+from boxmunge.cmd_hint import cmd_hint
 
 NO_SNAPSHOT_COST = "a rollback of the next deploy then cannot restore data"
 
@@ -66,12 +67,12 @@ def _why_stopped(paths: BoxPaths, project: str, backup_service: str) -> tuple[st
             and is_paused(project, paths):
         # A lift while paused starts nothing (quarantine_lift.start_hold).
         return ("the project is paused and CVE-quarantined",
-                f"run `boxmunge security resume {project}` once its images are clean (it "
-                f"stays paused), then `boxmunge resume {project}` (that starts it, and the "
+                f"run `{cmd_hint(f'security resume {project}')}` once its images are clean (it "
+                f"stays paused), then `{cmd_hint(f'resume {project}')}` (that starts it, and the "
                 f"backup dumps from the running service), then run data chown again")
     if block is not None and block.reason is BlockReason.QUARANTINED:
         return ("the project is CVE-quarantined",
-                f"run `boxmunge security resume {project}` once its images are clean (that "
+                f"run `{cmd_hint(f'security resume {project}')}` once its images are clean (that "
                 f"starts it, and the backup dumps from the running service), then run "
                 f"data chown again")
     if block is not None and block.reason is BlockReason.PAUSED and \
@@ -80,14 +81,14 @@ def _why_stopped(paths: BoxPaths, project: str, backup_service: str) -> tuple[st
                 f"deploy it (`{redeploy_command(paths, project)}`; the pause ends once it "
                 f"starts), then run data chown again. If that deploy is the user change "
                 f"this chown is for, it is refused until the data is re-owned: run "
-                f"`boxmunge resume {project}` instead (it starts the release as it was and "
+                f"`{cmd_hint(f'resume {project}')}` instead (it starts the release as it was and "
                 f"ends the pause), then run data chown again")
     if block is not None and block.reason is BlockReason.PAUSED:
         return ("the project is paused",
-                f"run `boxmunge resume {project}`, then run data chown again")
+                f"run `{cmd_hint(f'resume {project}')}`, then run data chown again")
     if is_monitor_stopped(project, paths):
         return ("the health monitor stopped the project",
-                f"fix the cause and run `boxmunge recover {project}`, then run data chown "
+                f"fix the cause and run `{cmd_hint(f'recover {project}')}`, then run data chown "
                 f"again")
     return (f"{backup_service} is stopped",
             f"start {backup_service} (`{redeploy_command(paths, project)}` does), then run "

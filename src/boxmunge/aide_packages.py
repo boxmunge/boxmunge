@@ -43,7 +43,13 @@ _VERIFY = re.compile(r"^(?:[?.0-9A-Za-z]{9}|missing  ) [c ] (/.*)$")
 _MD5SUMS = re.compile(r"^[0-9a-f]{32}  (.+)$")
 _PATTERN_CHARS = set("*?[]\\\n")
 # Merged /usr: /bin is /usr/bin and so on, and dpkg may know a file by either name.
+# Only where the top-level link really exists: on an unmerged host /bin/x and
+# /usr/bin/x are different files.
 _MERGED = ("/bin/", "/sbin/", "/lib/", "/lib32/", "/lib64/", "/libx32/")
+
+
+def _is_merged(top: str) -> bool:
+    return os.path.islink(top.rstrip("/"))
 
 
 class DpkgError(Exception):
@@ -53,9 +59,9 @@ class DpkgError(Exception):
 def spellings(path: str) -> set[str]:
     """The path and, under a merged-/usr directory, its other name."""
     for top in _MERGED:
-        if path.startswith(top):
+        if path.startswith(top) and _is_merged(top):
             return {path, f"/usr{path}"}
-        if path.startswith(f"/usr{top}"):
+        if path.startswith(f"/usr{top}") and _is_merged(top):
             return {path, path[4:]}
     return {path}
 
@@ -131,14 +137,14 @@ def _recorded(package: str) -> set[str]:
             found.add(f"/{m.group(1)}")
     except FileNotFoundError:
         pass
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise DpkgError(f"{package}.md5sums could not be read ({e})") from e
     try:
         # One path per line, maybe after a flag such as "remove-on-upgrade".
         found |= {line.split()[-1] for line in (INFO / f"{package}.conffiles").read_text().splitlines() if line.strip()}
     except FileNotFoundError:
         pass
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise DpkgError(f"{package}.conffiles could not be read ({e})") from e
     return found
 
@@ -161,13 +167,14 @@ def _kind(path: str) -> str | None:
 def unmodified(paths: list[str]) -> set[str]:
     """The paths that are a package's own unmodified files or its directories.
     Any dpkg failure forgives nothing (said on stderr, which the unit's journal keeps)."""
-    candidates = [p for p in dict.fromkeys(paths) if p.startswith("/") and not set(p) & _PATTERN_CHARS
-                  and _kind(p) is not None]
+    kinds = {p: _kind(p) for p in dict.fromkeys(paths) if p.startswith("/") and not set(p) & _PATTERN_CHARS}
+    kinds = {p: k for p, k in kinds.items() if k is not None}   # one look per path: it cannot change type midway
+    candidates = list(kinds)
     if not candidates:
         return set()
     try:
         owners = _owners(candidates)
-        files = {p: pkgs for p, pkgs in owners.items() if _kind(p) == "file"}
+        files = {p: pkgs for p, pkgs in owners.items() if kinds[p] == "file"}
         packages = sorted(set().union(*files.values()))
         listed = {pkg: _modified(pkg) for pkg in packages}
         recorded = {pkg: _recorded(pkg) for pkg in packages}

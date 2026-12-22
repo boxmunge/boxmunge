@@ -1,0 +1,27 @@
+upgrade start 22:51:59 load { 8.14 7.80 7.89 }
+spawn ssh -tt -o StrictHostKeyChecking=yes -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=12 -p 39302 deploy@localhost upgrade --target 0.13.6-rc.1
+2026-12-21T22:52:00Z boxmunge-upgrade: Targeted upgrade: 0.13.6-rc.1
+2026-12-21T22:52:01Z boxmunge-upgrade: Targeted upgrade: 0.13.6-rc.1
+2026-12-21T22:52:02Z boxmunge-upgrade: Checking health before the upgrade...
+2026-12-21T22:52:08Z boxmunge-upgrade: Preparing standby venv (slot b)...
+2026-12-21T22:52:12Z boxmunge-upgrade: Downloading bundle from https://github.com/boxmunge/boxmunge/releases/download/v0.13.6-rc.1/boxmunge-0.13.6-rc.1.tar.gz
+2026-12-21T22:52:15Z boxmunge-upgrade: Cosign signature on SHA256SUMS verified (release-workflow identity)
+boxmunge-0.13.6-rc.1.tar.gz: OK
+upgrade-notes.json: OK
+  WARN: Service 'web' has no resource limits. Consider setting memory/cpu limits to prevent resource starvation.
+  WARN: No smoke tests configured. Strongly recommended to set 'smoke' on at least one service.
+  Unchanged (containers kept running): hand134, late134, plain134
+[4/6] Adopting the backup snapshots taken before signing...
+  Not needed: 0.13.4 already signs its snapshots.
+[5/6] Applying log retention bounds...
+  logging.max_age unset: nothing to do.
+[6/6] Starting the boxmunge timers...
+  Started: boxmunge-health.timer, boxmunge-backup.timer, boxmunge-backup-sync.timer, boxmunge-auto-update.timer, boxmunge-maintenance.timer, boxmunge-kev-watch.timer, boxmunge-audit-rotate.timer, boxmunge-docker-patch.timer, boxmunge-log-retention.timer, boxmunge-userns-commit.timer, boxmunge-jobs.path, boxmunge-plugin-runner.path
+  Dashboard updated from 0.13.4 to 0.13.6-rc.1.
+2026-12-21T22:56:16Z boxmunge-upgrade: Running health check...
+2026-12-21T22:56:22Z boxmunge-upgrade: Entering probation for 0.13.6-rc.1...
+2026-12-21T22:56:22Z boxmunge-upgrade: Installed docs from /opt/boxmunge/env-b/boxmunge-docs
+2026-12-21T22:56:26Z boxmunge-upgrade: Upgrade to 0.13.6-rc.1 complete, probation started
+
+[tty.exp: prompted=0 answer='YES' exit status 0]
+exit=0 at 22:56:26

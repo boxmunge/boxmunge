@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import sys
 
-from boxmunge.aide_rebaseline import Skipped, rebaseline
+from boxmunge.aide_rebaseline import GENERATION, Skipped, rebaseline
 from boxmunge.commands.argv import parse_args
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_walk import running_as_root
@@ -35,7 +35,8 @@ def cmd_aide_rebaseline(args: list[str]) -> None:
         print(f"WARNING: AIDE rebaseline: {message}", file=sys.stderr)
         sys.exit(1)
     # Rebuilt, current or refused (recorded for health): done, so upgrades stop starting it.
-    atomic_write_bytes(paths.aide_rules_written, b"", mode=0o600, owner=(os.geteuid(), os.getegid()))
+    atomic_write_bytes(paths.aide_rules_written, f"{GENERATION}\n".encode(), mode=0o600,
+                       owner=(os.geteuid(), os.getegid()))
     if status == "refused":
         log_warning(COMPONENT, message, paths)
         print(f"WARNING: AIDE rebaseline: {message}", file=sys.stderr)

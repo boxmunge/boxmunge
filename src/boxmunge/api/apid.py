@@ -16,22 +16,24 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from boxmunge.api.actions import build_registry
-from boxmunge.api.audit import AuditLog
-from boxmunge.api.dev.fixture import FixtureError, make_fixture, require_fixture
-from boxmunge.api.dev.fixture_host import FixtureHost
-from boxmunge.api.invoke import Invoker
-from boxmunge.api.principal import Principal, Tier
-from boxmunge.api.server import ApiApp, ServerError, UnixHTTPServer, prepare_socket_path
+# Each mode imports what it serves inside its own branch: the gate and the
+# per-plugin frontends never load the action set (tests/api/test_apid_imports).
+from boxmunge.api.server import ServerError, UnixHTTPServer, prepare_socket_path
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.paths import BoxPaths
 
 DEV_SOCKET_MODE = 0o600
-DEV_SERVED_TIERS = frozenset({Tier.OBSERVE})
 
 
-def build_dev_app(root: Path, plugin: str, *, controls=False, dev_apps=()) -> ApiApp:
+def build_dev_app(root: Path, plugin: str, *, controls=False, dev_apps=()):
     """Build a marked fixture, with only explicitly selected test controls/apps."""
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.audit import AuditLog
+    from boxmunge.api.dev.fixture import require_fixture
+    from boxmunge.api.dev.fixture_host import FixtureHost
+    from boxmunge.api.invoke import Invoker
+    from boxmunge.api.principal import Principal, Tier
+    from boxmunge.api.server import ApiApp
     if controls or dev_apps:
         from boxmunge.api.dev.controls import build
         app = build(root, plugin, dev_apps=dev_apps)
@@ -42,7 +44,7 @@ def build_dev_app(root: Path, plugin: str, *, controls=False, dev_apps=()) -> Ap
     require_fixture(root)
     paths = BoxPaths(root.resolve())
     invoker = Invoker(build_registry(), paths, FixtureHost(paths),
-                      AuditLog(paths.audit_log, create=True), served_tiers=DEV_SERVED_TIERS)
+                      AuditLog(paths.audit_log, create=True), served_tiers=frozenset({Tier.OBSERVE}))
     return ApiApp(invoker, Principal.plugin(plugin), mode="dev")
 
 
@@ -51,7 +53,7 @@ def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bo
     _serve(app, root, socket_path, plugin, exit_on_stdin_eof=exit_on_stdin_eof)
 
 
-def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated_fd=None):
+def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated_fd=None, idle_exit=False):
     if exit_on_stdin_eof:
         os.fstat(_STDIN_FD)  # a closed stdin must fail now, not leave the server unwatched
     if activated_fd is None:
@@ -60,8 +62,13 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
     # the try below, so a stop at any point after the bind unwinds through the
     # socket cleanup.
     held = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
-    server = UnixHTTPServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True,
-                            activated_fd=activated_fd)
+    if idle_exit:
+        from boxmunge.api.idle_exit import IdleExitServer
+        server = IdleExitServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True,
+                                activated_fd=activated_fd)
+    else:
+        server = UnixHTTPServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True,
+                                activated_fd=activated_fd)
     live = _enable_live_state(app)
     _keep_metrics(app)
     stop = _ShutdownRequest(server)
@@ -82,6 +89,9 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
             else:
                 print(f"boxmunge-apid: serving {app._mode} on its systemd socket.", file=sys.stderr)
             server.serve_forever()
+            if getattr(server, "idled", False):
+                print(f"boxmunge-apid: no requests for {server.idle_after:g} s; exiting. "
+                      "Its systemd socket starts it again on the next request.", file=sys.stderr)
         finally:
             server.server_close()
             if activated_fd is None:
@@ -257,6 +267,11 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--dev-controls only applies to --dev fixture mode")
     if args.exit_on_stdin_eof and not args.dev:
         parser.error("--exit-on-stdin-eof only applies to --dev")
+    installed = bool(args.gate or args.app_worker or args.installed_plugin or args.installed_uid is not None)
+    errors: tuple[type[Exception], ...] = (ServerError, ValueError, OSError)
+    if not installed:
+        from boxmunge.api.dev.fixture import FixtureError, make_fixture
+        errors += (FixtureError,)
     try:
         if args.make_fixture is not None:
             make_fixture(args.make_fixture)
@@ -264,8 +279,7 @@ def main(argv: list[str] | None = None) -> None:
                   f"Serve it with: boxmunge-apid --dev --root {args.make_fixture} "
                   f"--socket ./api.sock")
             return
-        if args.gate or args.app_worker or args.installed_plugin or args.installed_uid is not None:
-            from boxmunge.api.ui_runtime import build
+        if installed:
             if args.socket is not None or args.root is not None:
                 parser.error("Installed mode uses the host root and systemd socket, not --root or --socket")
             if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
@@ -278,12 +292,16 @@ def main(argv: list[str] | None = None) -> None:
             else:
                 if os.geteuid() != 0:
                     parser.error("Host API services must run as root")
+                from boxmunge.api.ui_runtime import build
                 app = build(paths, plugin=args.installed_plugin, worker=args.app_worker)
-            _serve(app, paths.root, Path("systemd"), args.installed_plugin, activated_fd=3)
+            # The gate and the plugin frontends exit when idle (api/idle_exit); the
+            # worker stays up: it records the usage history from boot.
+            _serve(app, paths.root, Path("systemd"), args.installed_plugin, activated_fd=3,
+                   idle_exit=args.gate or args.installed_uid is not None)
             return
         run_dev(args.root, args.socket, args.plugin,
                     exit_on_stdin_eof=args.exit_on_stdin_eof, controls=args.dev_controls, dev_apps=args.dev_app)
-    except (FixtureError, ServerError, ValueError, OSError) as e:
+    except errors as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
 

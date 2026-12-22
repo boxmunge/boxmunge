@@ -10,6 +10,7 @@ its own environment sanitising; it never crosses sudo (nothing in the shell
 path uses sudo, and a person's own `sudo boxmunge-server` is not the shell).
 """
 import os
+import re
 
 DEPLOY_SHELL_ENV = "BOXMUNGE_DEPLOY_SHELL"
 
@@ -21,3 +22,14 @@ def mark_deploy_shell() -> None:
 def cmd_hint(command: str) -> str:
     """`command` as the reader of this process types it."""
     return command if os.environ.get(DEPLOY_SHELL_ENV) == "1" else f"boxmunge {command}"
+
+
+_PREFIXED = re.compile(r"(?m)^(Usage: |\s+)boxmunge (?=[a-z])|`boxmunge (?=[a-z])")
+
+
+def surface_text(text: str) -> str:
+    """Fixed help text written with the `boxmunge ` prefix, as the reader of
+    this process types it (usage lines and `boxmunge x` in backticks)."""
+    if os.environ.get(DEPLOY_SHELL_ENV) != "1":
+        return text
+    return _PREFIXED.sub(lambda m: "`" if m.group(0).startswith("`") else m.group(1), text)

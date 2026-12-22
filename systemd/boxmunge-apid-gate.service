@@ -3,6 +3,13 @@ Description=boxmunge gate login and approval API
 Requires=boxmunge-apid-gate.socket
 After=boxmunge-apid-gate.socket
 
+# It starts on demand many times a day, so a short failure (a full disk, memory
+# under MemoryMax) must not exhaust the default five starts in ten seconds:
+# a service past its limit fails its socket too, and sign-in stays down
+# until reset-failed.
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
 [Service]
 Type=exec
 User=root
@@ -26,5 +33,8 @@ CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs /opt/boxmunge/config/ui-state
 MemoryMax=128M
 TasksMax=32
+# apid exits (status 0) after five idle minutes (api/idle_exit.py); the socket
+# keeps listening and starts it again on the next request. Only a failure restarts it.
 Restart=on-failure
+RestartSec=2
 TimeoutStopSec=10

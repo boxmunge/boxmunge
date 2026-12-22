@@ -1,0 +1,12 @@
+{
+ "id": "0.13.7-aide-rebuild-once-more",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "AIDE's database rebuild runs once more",
+ "change": "The AIDE database rebuild that 0.13.6 started now also accepts the auditd rules and links and the systemd enable and mask links that boxmunge's own setup makes. On a box where the earlier rebuild was left undone (or failed), this upgrade starts it once more as a background job (boxmunge-aide-rebaseline) at low priority, so it does not compete with sites. It runs only this once: after it rebuilds or leaves the database, later upgrades do not start it again (a job that fails outright is tried again on the next upgrade, as before). As before, any change outside boxmunge's own files leaves the database as it was and the job records why. A box whose rebuild already went through, a new install and a box without AIDE are unchanged.",
+ "verify": "While the job runs (it can take some minutes), health's aide row still shows the earlier result, for example 'database not rebuilt under boxmunge's rules: N change(s) outside boxmunge's paths'. When it ends, the row is a plain OK if the database was rebuilt, or shows the new count and examples if it was left undone; Debian's daily AIDE report lists those changes, so review it as usual. systemctl status boxmunge-aide-rebaseline shows the job while it runs and nothing once it has finished.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

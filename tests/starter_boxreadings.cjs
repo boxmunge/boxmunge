@@ -29,9 +29,13 @@ const BM = context.BM, plain = v => JSON.parse(JSON.stringify(v));
   assert.equal(BM.select(metrics, 'samples.0.box.cpu_pct'), 10);
   assert.deepEqual(plain(BM.select(metrics, 'samples.box.cpu_pct')), [{t: 100, v: 10}, {t: 160, v: 30}]);
   assert.deepEqual(plain(BM.select(metrics, 'samples.-1.projects')), [{project: 'b'}]);
+  assert.deepEqual(plain(BM.select({xs: ['a', 'b']}, 'xs.length')).map(p => p.t), [0, 1]); // a string's inherited `at` is not a time
   assert.equal(BM.select(metrics, 'samples.nothing.here').every(p => p.v === undefined), true);
   assert.equal(BM.select(metrics, ''), metrics);
   assert.equal(BM.select({a: {b: 1}}, 'a.b'), 1); assert.equal(BM.select({a: null}, 'a.b'), undefined);
+  assert.equal(BM.select(JSON.parse('{"__proto__":{"x":1}}'), '__proto__.x'), 1); // an own key is still read
+  assert.equal(BM.select({a: 1}, '__proto__'), undefined); assert.equal(BM.select({a: 1}, 'constructor'), undefined);
+  assert.equal(BM.select({a: 'text'}, 'a.length'), undefined);
   const traffic = {windows: [{window: '15m'}, {window: '24h', box: {requests: 9, status: {'5xx': 2}}, series: [{at: 1, box: {requests: 4, '5xx': 1}}, {at: 2, box: {requests: 5, '5xx': 1}}]}]};
   assert.equal(BM.select(traffic, 'windows.1.box.status.5xx'), 2);
   assert.deepEqual(plain(BM.select(traffic, 'windows.1.series.box.requests')), [{t: 1, v: 4}, {t: 2, v: 5}]);

@@ -24,7 +24,8 @@ exit 0"
     run_shim check-probation
 }
 
-calls() { grep -v -- '--version' "$BOXMUNGE_ROOT/calls" | tr '\n' ';'; }
+# The API service hold's socket listing (units.sh) is not one of the calls checked here.
+calls() { grep -v -- '--version' "$BOXMUNGE_ROOT/calls" | grep -v '^systemctl list-units --plain --no-legend --state=listening ' | tr '\n' ';'; }
 
 probation_failure 0 0
 expect 1 "Rollback complete" "clean rollback exits 1"

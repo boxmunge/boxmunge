@@ -112,7 +112,7 @@ def test_host_change_ends_screens_before_old_host_is_reused(paths, monkeypatch):
     plugin_wall.set_support(paths, 'dashboard', True)
     walls = store(paths)
     record = walls.create('key', 'ui.example.com', 'office', None, 'Office', 30, plugin='dashboard')
-    secret = walls.exchange(record['code'], 'ui.example.com')
+    secret = walls.exchange(record['code'], 'ui.example.com', '203.0.113.9')
     install(manager, host='new.example.com')
     assert walls.listing() == []
     assert 'plugin host changed' in paths.audit_log.read_text()
@@ -124,7 +124,7 @@ def test_host_change_ends_screens_before_old_host_is_reused(paths, monkeypatch):
     service = UiService(SimpleNamespace(paths=paths, ceremonies=None, sessions=None,
         grants=PluginGrants(paths, owner=os.getuid())))
     with pytest.raises(VerificationError):
-        service.call('wall.check', {'host': 'ui.example.com', 'session': secret})
+        service.call('wall.check', {'host': 'ui.example.com', 'session': secret, 'address': '203.0.113.9'})
 
 
 @pytest.mark.parametrize('action', ['walls.extend', 'walls.end'])

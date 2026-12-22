@@ -57,6 +57,7 @@ $(BUNDLE): $(BUNDLE_DEPS)
 	@# older releases' shims included, copies only scripts/boxmunge-upgrade.
 	python3 scripts/build-shim.py scripts/boxmunge-upgrade $(STAGE)/boxmunge/scripts/boxmunge-upgrade
 	rm -rf $(STAGE)/boxmunge/scripts/boxmunge-upgrade.d
+	rm -rf $(STAGE)/boxmunge/scripts/gate
 	@for d in $(BUNDLE_STAGED_DIRS); do \
 	    if [ ! -d "$(STAGE)/boxmunge/$$d" ]; then \
 	        echo "ERROR: bundle staging missing declared dir: $$d" >&2; exit 1; \

@@ -52,6 +52,7 @@ from boxmunge.upgrade_exclusions import (
 )
 from boxmunge.userns.daemon_ctl import ControlError, SystemdTimers
 from boxmunge.version import read_installed_version, write_installed_version, get_build_version, parse_version_string
+from boxmunge.cmd_hint import cmd_hint
 
 
 def _run_dry(paths: BoxPaths) -> int:
@@ -388,7 +389,7 @@ def _signer_unusable(paths: BoxPaths) -> bool:
         signer_client.check(paths)
     except SignerError as e:
         message = (f"Self-test skipped: its canary backup needs the backup signer, which "
-                   f"cannot sign ({e.cause}). Fix: {e.fix}. Then run `boxmunge self-test`. "
+                   f"cannot sign ({e.cause}). Fix: {e.fix}. Then run `{cmd_hint('self-test')}`. "
                    f"The upgrade goes on; backups fail, and alert, until the signer is fixed.")
         print(f"  WARN: {message}", file=sys.stderr)
         log_warning("upgrade", message, paths)

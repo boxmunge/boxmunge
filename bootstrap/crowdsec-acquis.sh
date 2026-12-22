@@ -245,11 +245,20 @@ logged_since() {
 
 # explain_takes <type> <line> <parser or scenario>...: prints cscli explain's
 # verdict on the line and fails unless it parsed and each one named took it.
+# cscli explain leaves bucket-dump.yaml, bucketpour-dump.yaml and parser-dump.yaml
+# in its temp directory (gate A8: /tmp), so it runs in a private one (TMPDIR and
+# working directory) that is removed whatever the outcome.
 explain_takes() {
-    local type="$1" line="$2" out item
+    local type="$1" line="$2" out item scratch rc=0
     shift 2
-    out="$(cscli explain --log "${line}" --type "${type}" --color no 2>&1)" \
-        || { echo "cscli explain failed: ${out}"; return 1; }
+    scratch="$(mktemp -d "${TMPDIR:-/tmp}/boxmunge-cscli-explain.XXXXXX")"
+    out="$(cd "${scratch}" && TMPDIR="${scratch}" cscli explain --log "${line}" --type "${type}" --color no 2>&1)" \
+        || rc=$?
+    rm -rf "${scratch}"
+    if (( rc != 0 )); then
+        echo "cscli explain failed: ${out}"
+        return 1
+    fi
     echo "${out}"
     grep -qF "parser success" <<<"${out}" || return 1
     for item in "$@"; do

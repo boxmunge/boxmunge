@@ -10,12 +10,22 @@ def describe(action: str, params: dict, plan: dict) -> str:
                     f"for {params['days']} days, label {params['label']!r}")
             if params.get('project'):
                 text += f", project {params['project']!r}"
+            if params.get('allow'):
+                text += f", only from {', '.join(params['allow'])}"
             if params['turn_on']:
                 text += f", and turns on status screens for {params['plugin']}"
             return text+'.'
         target = 'all status screens' if params['id'] == 'all' else f"status screen {params['label']!r} (layout {params['layout']!r})"
         if action == 'walls.extend':
             return f"Extend {target} on {params['host']} for {params['days']} days."
+        if action == 'walls.allow':
+            if params['allow']:
+                return f"Limit {target} on {params['host']} to networks {', '.join(params['allow'])}."
+            trim = " Its end date moves to 90 days from now, the longest an unlimited screen runs." if params['trim'] else ""
+            return f"Remove the network limit from {target} on {params['host']}.{trim}"
+        if action == 'walls.link':
+            return (f"New one-time pairing link for {target} on {params['host']}. Displays already paired stay "
+                    f"paired; an earlier unused link stops working.")
         return f"End {target} on {params['host']}."
     if action.startswith('settings.'):
         return _settings(action, params, plan)

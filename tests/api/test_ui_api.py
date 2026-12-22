@@ -28,7 +28,7 @@ def test_gate_login_exchange_cookie_host_and_revocation(system):
 
 def test_gate_never_gets_key_material_or_general_actions(system):
     invoker, auth, _, _, _ = system
-    app = GateApiApp(invoker, UiService(auth))
+    app = GateApiApp(invoker.paths, UiService(auth))
     for method, path in (("GET", "/v1/actions"), ("POST", "/v1/actions/project.pause"), ("GET", "/v1/jobs/x")):
         status, body = app.handle(method, path, b"{}")
         assert status == 403 and not body["ok"]

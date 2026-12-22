@@ -302,4 +302,5 @@ def usage_for(command: str) -> str:
     Raises KeyError for an unknown command: a handler asking for usage it
     does not have is a programming error, not something to paper over.
     """
-    return USAGE[command]
+    from boxmunge.cmd_hint import surface_text
+    return surface_text(USAGE[command])

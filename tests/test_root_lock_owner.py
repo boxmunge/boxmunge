@@ -273,6 +273,18 @@ def test_install_refuses_a_linked_lock_without_following_it(paths, tmp_path):
     assert _mode(target) == 0o644
 
 
+def test_a_lock_replaced_while_opened_says_run_again_not_sudo_rm(paths, monkeypatch):
+    import errno
+    paths.upgrade_root.mkdir(mode=0o700, parents=True)
+
+    def churning(*args, **kwargs):
+        raise OSError(errno.EAGAIN, "was replaced")
+    monkeypatch.setattr(root_lock_heal, "open_regular_nofollow", churning)
+    with pytest.raises(root_lock_heal.RootLockHealError) as refused:
+        root_lock_heal.heal(paths, DEPLOY)
+    assert "sudo rm" not in str(refused.value) and "again" in str(refused.value)
+
+
 def test_install_runs_the_heal_with_the_release_being_installed():
     from pathlib import Path
     install = (Path(__file__).resolve().parents[1] / "install.sh").read_text()

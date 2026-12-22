@@ -104,8 +104,8 @@ html.bm body{margin:0;min-height:100vh;background-image:var(--bm-bg-image);backg
 .pk::after{content:"";position:absolute;top:4px;right:4px;width:5px;height:5px;border-radius:50%;background:var(--bm-risk-passkey)}
 .btn.sm.pk:not(.ibtn){padding-right:14px}
 .busy>.ic{display:none}
-.busy::before{content:"";width:13px;height:13px;border-radius:50%;border:1.6px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite;flex:none}
-.spin{display:inline-block;width:12px;height:12px;border-radius:50%;border:1.6px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite;flex:none}
+.busy::before{content:"";width:13px;height:13px;border-radius:50%;border:1.6px solid currentColor;border-right-color:transparent;animation:spin .8s steps(8) infinite;flex:none}
+.spin{display:inline-block;width:12px;height:12px;border-radius:50%;border:1.6px solid currentColor;border-right-color:transparent;animation:spin .8s steps(8) infinite;flex:none}
 @keyframes spin{to{transform:rotate(1turn)}}
 .seg{display:inline-flex;align-items:stretch;border:var(--bm-bw) solid var(--bm-surface-border);border-radius:var(--bm-r-md);background:var(--bm-raised);overflow:hidden}
 .seg>.btn{border:0;border-radius:0;background:none}

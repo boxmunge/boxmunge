@@ -20,7 +20,7 @@ def test_pairing_retry_preserves_valid_screen(reason, cookie_state):
         if operation == 'wall.exchange':
             raise ValueError(reason)
         assert operation == 'wall.check'
-        assert params == {'host': 'ui.example.com', 'session': SECRET}
+        assert params == {'host': 'ui.example.com', 'session': SECRET, 'address': ''}
         if cookie_state == 'ended':
             raise ValueError('ended')
         return {'plugin': 'dashboard', 'layout': 'office', 'project': None, 'expires': EXPIRES}

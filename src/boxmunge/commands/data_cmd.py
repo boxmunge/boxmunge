@@ -69,11 +69,13 @@ from boxmunge.run_as import (
     MAX_ID, SOURCE_CHOWN, RunAsError, ServiceUser, numeric_ids, read_users, write_users,
 )
 from boxmunge.state import StateError
+from boxmunge.cmd_hint import cmd_hint
 
 _VOLUME_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 _STOP_TIMEOUT = 15
-_USAGE = ("usage: boxmunge data adopt <project> <service>:<path> <name> | "
-          "boxmunge data chown <project> <service> <uid>:<gid> [--no-snapshot | --staging]")
+def _usage() -> str:
+    return (f"usage: {cmd_hint('data adopt <project> <service>:<path> <name>')} | "
+            f"{cmd_hint('data chown <project> <service> <uid>:<gid> [--no-snapshot | --staging]')}")
 _TAKEN_BY = "data chown"
 
 
@@ -229,12 +231,12 @@ def _regenerates(paths: BoxPaths, project: str) -> str:
     block = is_blocked(project, paths)
     paused = is_paused(project, paths) and not awaiting_deploy(project, paths)
     if block is not None and block.reason is BlockReason.QUARANTINED:
-        lift = f"`boxmunge security resume {project}` once its images are clean"
+        lift = f"`{cmd_hint(f'security resume {project}')}` once its images are clean"
         if paused:
-            return f"{lift} (it stays paused), then `boxmunge resume {project}`"
+            return f"{lift} (it stays paused), then `{cmd_hint(f'resume {project}')}`"
         return f"a deploy of a fixed release, or {lift}"
     if block is not None and block.reason is BlockReason.PAUSED and paused:
-        return f"`boxmunge resume {project}`"
+        return f"`{cmd_hint(f'resume {project}')}`"
     return f"`{redeploy_command(paths, project)}`"
 
 
@@ -255,8 +257,8 @@ def _regenerate_overlay(paths: BoxPaths, project: str, manifest: dict, service: 
                         f"recorded, but regenerating the compose overlay failed: {e}. Every "
                         f"start that does not regenerate it is refused until then: fix the "
                         f"cause and run {_regenerates(paths, project)}. Staging's copies "
-                        f"were not given to the new user: then run `boxmunge data chown "
-                        f"{project} {service} {ids[0]}:{ids[1]} --staging`") from e
+                        f"were not given to the new user: then run "
+                        f"`{cmd_hint(f'data chown {project} {service} {ids[0]}:{ids[1]} --staging')}`") from e
 
 
 def _hold_restarts(paths: BoxPaths, project: str, service: str) -> None:
@@ -368,7 +370,7 @@ def run_data_chown(paths: BoxPaths, project: str, service: str, spec: str,
 
 
 def _usage_error(detail: str = "") -> None:
-    print(f"ERROR: {detail}{_USAGE}", file=sys.stderr)
+    print(f"ERROR: {detail}{_usage()}", file=sys.stderr)
     sys.exit(2)
 
 

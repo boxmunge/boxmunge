@@ -41,6 +41,13 @@
     if (c.width !== W) c.width = W;
     if (c.height !== H) c.height = H;
   }
+  // A window dragged to a display of another density changes the scale without changing the layout: resize again.
+  function watchDpr() {
+    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", () => {
+      for (const c of charts) size(c);
+      schedule(); watchDpr();
+    }, {once: true});
+  }
   /** Ease cur toward want over dt ms (time-based, so 60 and 120 Hz look alike); snaps once within
       0.5 % of the axis span, or when `done` (the ease has run EASE_MAX_MS). Returns [value, settled]. */
   const EASE = 0.12, EASE_MAX_MS = 700;   // share of the gap closed per 60 Hz frame; longest ease
@@ -74,10 +81,11 @@
     const win = d.win || metrics.N, step = w / (win - 1), pad = d.kind === "spark" ? 2 : 4;
     const dim = typeof d.dim === "function" ? d.dim() : !!d.dim;
     const dt = d.t == null ? Infinity : now - d.t; d.t = now;
-    if (!c._easing) d.easeFrom = now;
+    const [vlo, vhi] = visibleRange(series, win);
+    const target = vlo + "|" + vhi;                      // new data moves the target: ease for a fresh span
+    if (!c._easing || d.target !== target) { d.easeFrom = now; d.target = target; }
     const done = now - d.easeFrom >= EASE_MAX_MS;
     let lo = 0, top, easing = false;
-    const [vlo, vhi] = visibleRange(series, win);
     if (d.range && Number.isFinite(vlo)) {               // sparkline shape: scale to the visible range, eased
       const span = Math.max(vhi - vlo, Math.abs(vhi) * 0.04, 1e-6);
       const [l, ls] = ease(d.lo, vlo - span * 0.25, dt, span, done), [hi, hs] = ease(d.hi, vhi + span * 0.25, dt, span, done);
@@ -209,6 +217,8 @@
     if (c && c._def) onHover(e, c); else if (hover.group) offHover();
   });
 
+  // The pointer left the window from a chart: no pointermove follows, so drop the hover line and cursor here.
+  document.addEventListener("mouseout", e => { if (!e.relatedTarget && hover.group) offHover(); });
   BM.on("metrics", () => { updateReadouts(); invalidate(); });
   // A snapshot or preference can dim a chart or swap its series (a project stopped, staging down).
   BM.on("snapshot", () => invalidate());
@@ -217,7 +227,7 @@
   matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => requestAnimationFrame(readColors));
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { updateReadouts(); invalidate(); } });
   function setLive(on) { live = on; frozen = new WeakMap(); if (!on) frozenAt = performance.now(); updateReadouts(); invalidate(); }
-  function start() { readColors(); }
+  function start() { readColors(); watchDpr(); }
 
   BM.charts = {mount, readout, start, setLive, readColors, get live() { return live; }, get frozenAt() { return frozenAt; }};
 })();

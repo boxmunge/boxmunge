@@ -230,7 +230,9 @@
         : `<div class="panel problem c-warn">${ic("warn")}<span class="grow">${esc(sayErr(catErr))}</span></div>`;
       else if (!catalog) body = `<div class="panel"><span class="skel"></span></div>`;
       else if (!catalog.data?.length) body = acts.length ? "" : `<div class="panel empty"${tip("Apps can share counts, tables and buttons here by declaring them in their manifest.")}>No app data</div>`;
-      else body = `<div class="panel appdata">${catalog.data.map(d => itemHtml(d, catalog.data.length > 1)).join("")}</div>`;
+      else if (catalog.data.length > 1 && catalog.data.every(d => items.get(d.name)?.offline)) {   // one line, not one per item
+        body = `<div class="panel problem c-info">${ic("info")}<span class="grow">${esc(items.get(catalog.data[0].name).error)}</span></div>`;
+      } else body = `<div class="panel appdata">${catalog.data.map(d => itemHtml(d, catalog.data.length > 1)).join("")}</div>`;
       // Keep a running action's button node: BM.actions owns its busy state and the result line after it.
       const allow = acts.length && !BM.store.can("app.action", project)
         ? `<a class="allow" href="${esc(BM.router.href(project, "settings", "access"))}"${tip("This dashboard can view the app but not run its actions.")}>View only · Allow ›</a>` : "";

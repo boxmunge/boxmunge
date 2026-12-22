@@ -24,5 +24,8 @@ body.bm{margin:0;min-height:100vh;padding:var(--bm-s4) var(--bm-s5);font-size:va
 #wall-state{padding-block:var(--bm-s3);color:var(--bm-text)}
 #wall-state[hidden],.wall-footer [hidden]{display:none}
 @media(max-width:720px){body.bm{padding:var(--bm-s3)}#wall-grid{grid-template-columns:minmax(0,1fr)!important}#wall-grid>.bm-panel{grid-column:1!important;grid-row:auto!important}}
+/* Screens run 24/7: the live halo pulses a few times and rests; an attention ring holds steady instead of breathing. */
+body.bm :is(.bm-live .bm-dot,.bm-conn[data-conn="live"] .bm-dot,.bm-hero[data-live])::after{animation-iteration-count:5}
+body.bm :is(.bm-panel[data-attn],.bm-tile[data-attn],.bm-banner[data-tone="error"])::after{animation:none}
 @media(prefers-reduced-motion:reduce){body.bm,body.bm *,body.bm::after{animation:none!important;transition:none!important}}
 #wall-grid .bm-t3,#wall-grid .bm-chart__x,#wall-grid .bm-chart__y{color:var(--bm-text-2);font-size:var(--bm-size-2)}

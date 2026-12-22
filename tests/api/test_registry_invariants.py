@@ -21,7 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 API_SRC = REPO / "src" / "boxmunge" / "api"
 REGISTRY = build_registry()
 
-WALL_ACTIONS = {"walls.create", "walls.extend", "walls.end"}
+WALL_ACTIONS = {"walls.create", "walls.extend", "walls.allow", "walls.link", "walls.end"}
 # The UI-role dashboard's own screen listing: inline, session-proof only.
 WALL_READS = {"walls.list"}
 
