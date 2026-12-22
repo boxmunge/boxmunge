@@ -137,10 +137,10 @@ def fleet_targets(paths: BoxPaths) -> tuple[list[GateTarget], list[AuthTarget]]:
 def running_image(paths: BoxPaths) -> str:
     """The Caddy image (by digest) the override names: what Caddy runs.
     Raises StateError."""
-    from boxmunge.supply_chain.caddy_digest import SERVICE, override_path
+    from boxmunge.supply_chain.caddy_digest import SERVICE, load_override, override_path
     path = override_path(paths)
     try:
-        doc = yaml.safe_load(read_bytes_nofollow(path).decode("utf-8"))
+        doc = load_override(read_bytes_nofollow(path).decode("utf-8"))
         image = doc["services"][SERVICE]["image"]
     except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError) as e:
         raise StateError(f"cannot tell which Caddy digest runs: {path} is unreadable ({e}); install "

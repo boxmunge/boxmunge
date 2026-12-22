@@ -31,7 +31,7 @@ src/boxmunge/            server package
   mcp_server.py          MCP tool registry (_TOOL_DEFS); mcp_tools.py holds the handlers
   paths.py               every on-box path, derived from one root (BoxPaths)
   manifest.py            manifest loading and validation; migration.py upgrades old schemas
-  manifest_future.py     keys reserved for a later boxmunge, and the top-level keys this one reads
+  manifest_future.py     keys only projects may carry (refused in plugin manifests), and the top-level keys this one reads
   compose.py             generates the compose overlay (networking, env, limits)
   security_overlay.py    per-service container hardening
   compose_validate.py    rejects unsafe user compose files, checked on the resolved model from
