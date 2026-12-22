@@ -4433,6 +4433,7 @@ self-test
 
 ## Upgrading the Platform
 
+From 0.14.0 the upgrade floor and bridge are 0.13.2: a 0.12.x box goes through 0.13.x first.
 An upgrade from the 0.12.10 bridge to 0.13.0 or later first migrates Docker to user-namespace
 remapping, unless the box is already remapped. `upgrade-howto --version X.Y.Z` and
 `upgrade-check --version X.Y.Z` show the required preparation, space need and backup state.
