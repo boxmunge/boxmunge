@@ -9,7 +9,8 @@ restarted (queued, --no-block: the restart stops and starts all three in order,
 which takes longer than a tick should wait). The try counts until a later tick
 finds all three running. After MAX_TRIES tries in a row (per release, heal_tries)
 it stops, and the identity health row asks the owner to look. A unit the owner
-disabled, or the last retire stopped, is never started.
+disabled, or the last retire stopped, is never started; nor are containers a
+restore or switch is working on, or left stopped on purpose (identity.maintenance).
 """
 from __future__ import annotations
 
@@ -41,7 +42,12 @@ def stopped(statuses: dict[str, str | None]) -> list[str]:
 
 
 def heal(paths, *, systemctl: Callable = _systemctl, statuses: Callable[[], dict] = _statuses) -> None:
-    """One tick's attempt. Run as root."""
+    """One tick's attempt. Run as root. Never while a restore or an image switch has the
+    containers stopped (maintenance.busy), nor after one left them stopped on purpose
+    (the left-stopped marker): neither counts as a try."""
+    from boxmunge.identity import maintenance
+    if maintenance.busy(paths) or maintenance.left_stopped(paths) is not None:
+        return
     count = TRIES.failures(paths)
     if systemctl("is-enabled", "--quiet", host_paths.UNIT).returncode:
         return

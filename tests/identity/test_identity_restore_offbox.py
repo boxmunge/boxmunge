@@ -7,7 +7,7 @@ import os
 import pytest
 
 from boxmunge.commands.identity_restore import Refused
-from boxmunge.identity import auth_host_list, host_paths
+from boxmunge.identity import auth_host_list, host_paths, maintenance
 from boxmunge.identity.backup_store import _JOURNAL_KEYS, _check
 from boxmunge.identity.idp_runtime import HostRuntime, PlaceError
 from boxmunge.identity.journal_ship import read_state, tick
@@ -169,6 +169,29 @@ def test_a_failed_place_starts_the_service_only_if_the_old_store_is_intact(ibox,
         assert runtime.calls == ["stop", "place_snapshot", "start"]
     else:
         assert runtime.calls == ["stop", "place_snapshot"] and "left stopped" in str(raised.value)
+    assert (maintenance.left_stopped(ibox.paths) is None) == intact
+
+
+def test_a_failed_place_keeps_the_heal_off_until_a_restore_succeeds(ibox, monkeypatch):
+    """Root's tick must not start a half-placed store; the restore that finishes clears it."""
+    import subprocess
+    from boxmunge.identity import idp_heal
+    monkeypatch.setattr(idp_heal, "log_warning", lambda *a, **k: None)
+    snap = _snapshot(ibox)
+    with pytest.raises(Refused):
+        Run(ibox, runtime=FailingPlace(ibox.fake, intact=False))("shop", snap, "--yes")
+    calls = []
+
+    def ctl(*args):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "active\n" if args[0] == "show" else "", "")
+    stopped = dict.fromkeys(host_paths.CONTAINERS, "exited")
+    idp_heal.heal(ibox.paths, systemctl=ctl, statuses=lambda: stopped)
+    assert calls == []
+    assert Run(ibox)("shop", snap, "--yes") == 0
+    assert maintenance.left_stopped(ibox.paths) is None
+    idp_heal.heal(ibox.paths, systemctl=ctl, statuses=lambda: stopped)
+    assert ("restart", "--no-block", host_paths.UNIT) in calls
 
 
 def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):

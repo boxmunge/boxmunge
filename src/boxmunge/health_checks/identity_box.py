@@ -62,9 +62,10 @@ def container_status(docker, name: str) -> str | None:
 
 def health_state(paths: BoxPaths, docker, unit_active, unit_enabled, heal_tries=None) -> dict:
     """active and enabled, this release's pinned digest, its version once checked on this box
-    (else None), each container's image and state, and the heal's tries in a row (idp_heal).
+    (else None), each container's image and state, the heal's tries in a row (idp_heal), and
+    whether a restore or switch holds the service or left it stopped (maintenance).
     Raises ImageRefused for an unreadable pin or record."""
-    from boxmunge.identity import idp_heal
+    from boxmunge.identity import idp_heal, maintenance
     from boxmunge.identity.image_check import box_pin
     from boxmunge.identity.service import pinned
     record = pinned(paths)
@@ -72,13 +73,20 @@ def health_state(paths: BoxPaths, docker, unit_active, unit_enabled, heal_tries=
             "version": None if record is None else record.version,
             "containers": {n: container_image(docker, n) for n in host_paths.CONTAINERS},
             "states": {n: container_status(docker, n) for n in host_paths.CONTAINERS},
-            "heal_tries": (heal_tries or idp_heal.failures)(paths)}
+            "heal_tries": (heal_tries or idp_heal.failures)(paths),
+            "maintenance": maintenance.busy(paths), "left_stopped": maintenance.left_stopped(paths)}
 
 
 def _heal_fix(state: dict, names: str) -> str:
     """While root's tick is still restarting it (idp_heal), the owner only waits. A unit
     that is not enabled is never started by the heal (it is off on purpose, or by hand)."""
     from boxmunge.heal_tries import MAX_TRIES
+    stopped = state["left_stopped"]
+    if stopped is not None:
+        return f"It was left stopped on purpose, and nothing restarts it on its own: {stopped['why']} {stopped['fix']}"
+    if state["maintenance"]:
+        return ("Nothing to run: a realm restore or an image switch has the identity service stopped while it "
+                "works, and starts it when it is done. Check boxmunge health again in a few minutes")
     if not state["enabled"]:
         return f"It is not enabled, so nothing starts it on its own: {ENABLE}; if it fails, {logs(UNIT)}"
     tries = state["heal_tries"]

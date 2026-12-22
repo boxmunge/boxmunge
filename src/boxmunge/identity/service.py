@@ -222,9 +222,30 @@ def _backups(paths):
 def start(paths, *, docker: Docker | None = None, progress: Callable[[str], None] = print,
           backups_factory=_backups, prepare_host=_prepare_host) -> list[str]:
     """Bring the service up on the pinned image; an image switch when it runs another.
-    Returns the per-realm lines of a switch ([] otherwise). Raises ServiceError or ImageRefused."""
+    Returns the per-realm lines of a switch ([] otherwise). Raises ServiceError or ImageRefused.
+    Holds the maintenance lock throughout (a switch stops the containers itself), refuses
+    while a failed restore left the service stopped, and records a switch that could not
+    bring the old image back (identity.maintenance)."""
+    from boxmunge.identity import maintenance
+    from boxmunge.identity.image_switch import SwitchFailed
+    with maintenance.held(paths):
+        stopped = maintenance.left_stopped(paths)
+        if stopped is not None and stopped["by"] == "restore":
+            raise ServiceError(f"{stopped['why']} Fix: {stopped['fix']}")
+        try:
+            lines = _start(paths, docker or Docker(), progress, backups_factory, prepare_host)
+        except SwitchFailed as failed:
+            if not failed.old_runs:
+                maintenance.mark_left_stopped(paths, "switch", str(failed),
+                                              f"Read journalctl -u {host_paths.UNIT}, fix what it names, then "
+                                              f"run sudo systemctl restart {host_paths.UNIT} (needs root)")
+            raise
+        maintenance.clear_left_stopped(paths, "switch")
+        return lines
+
+
+def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> list[str]:
     from boxmunge.identity import image_switch
-    docker = docker or Docker()
     verified = ensure_image(paths, box_pin(), _release())
     if not docker.network_exists(INGRESS):
         raise ServiceError(f"The {INGRESS} network does not exist, so front would have no way to Caddy. Start "

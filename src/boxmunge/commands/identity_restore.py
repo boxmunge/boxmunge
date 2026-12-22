@@ -36,7 +36,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from boxmunge.identity import realms
+from boxmunge.identity import maintenance, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
@@ -51,6 +51,8 @@ from boxmunge.identity.restore_source import (
     SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot,
     survey)
 from boxmunge.identity.root_dir import RootDirError
+from boxmunge.lock_file import RootLockDirError
+from boxmunge.state import StateError
 
 USAGE = ("sudo boxmunge-server identity restore <realm> (<snapshot> | --pre-upgrade) "
          "[--incident-cut <seq>] [--yes]")
@@ -261,8 +263,14 @@ class Restore:
         return fd
 
     def _swap(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]]) -> None:
-        """Stop, place, start. When placing fails, the containers start again only if the
-        realm's old store is intact; otherwise they stay stopped and the owner is told."""
+        """Stop, place, start, holding the maintenance lock throughout (root's heal starts
+        nothing meanwhile). When placing fails, the containers start again only if the
+        realm's old store is intact; otherwise they stay stopped, marked so (maintenance),
+        and the owner is told."""
+        with maintenance.held(self.paths):
+            self._swap_held(args, realm_id, plain, journals)
+
+    def _swap_held(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]]) -> None:
         intact = True
         try:
             self.runtime.stop()
@@ -278,12 +286,14 @@ class Restore:
             if intact:
                 self.runtime.start()
                 raise
-            raise Refused(f"Placing the snapshot of realm {args.realm} failed after its store was replaced "
-                          f"({exc}). The identity service is left stopped, so every realm on this box stays "
-                          f"paused rather than serving a half-placed store.",
-                          f"Fix what it names, then run the restore again; it places everything again: {USAGE}") \
-                from exc
+            why = (f"Placing the snapshot of realm {args.realm} failed after its store was replaced ({exc}). The "
+                   f"identity service is left stopped, so every realm on this box stays paused rather than "
+                   f"serving a half-placed store.")
+            fix = f"Fix what it names, then run the restore again; it places everything again: {USAGE}"
+            maintenance.mark_left_stopped(self.paths, "restore", why, fix)
+            raise Refused(why, fix) from exc
         self.runtime.start()
+        maintenance.clear_left_stopped(self.paths, "restore")
 
     def _accept_keys(self, args: Args, view: View) -> None:
         """Records signed by keys this box doesn't trust: each key's fingerprint is shown and
@@ -425,7 +435,8 @@ def main(argv: list[str] | None = None) -> int:
                           lambda text: deliver(paths, who, None, [text]))
         return restore.run(args)
     except (Refused, SourceRefused, RestoreError, IdpRuntimeError, IdentityRefusal, ProvisionRefused,
-            OffboxError, SealRefused, BackupsBusy, RootDirError, ConfigError, realms.RealmsFileError) as exc:
+            OffboxError, SealRefused, BackupsBusy, RootDirError, ConfigError, realms.RealmsFileError,
+            StateError, RootLockDirError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 65
 

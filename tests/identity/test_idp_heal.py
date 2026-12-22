@@ -12,7 +12,7 @@ import pytest
 from boxmunge.health_checks import identity_box
 from boxmunge.health_checks.identity_findings import Findings
 from boxmunge.heal_tries import MAX_TRIES
-from boxmunge.identity import host_paths, idp_heal
+from boxmunge.identity import host_paths, idp_heal, maintenance
 from boxmunge.staging_access import StagingAccess
 
 SIGNER, ADMIN, FRONT = host_paths.CONTAINERS
@@ -82,13 +82,70 @@ def test_a_missing_container_counts_as_stopped(root):
     assert len(ctl.restarts) == 1
 
 
+# ---- never during a restore or switch, nor after one left it stopped -------------------------------
+
+def test_no_heal_while_a_restore_or_switch_holds_the_maintenance_lock(root):
+    ctl = Ctl()
+    with maintenance.held(root):
+        idp_heal.heal(root, systemctl=ctl, statuses=_states(**{FRONT: "exited", ADMIN: "exited"}))
+    assert ctl.calls == [] and idp_heal.failures(root) == 0
+    idp_heal.heal(root, systemctl=ctl, statuses=_states(**{FRONT: "exited"}))   # released: heals again
+    assert len(ctl.restarts) == 1
+
+
+def test_no_heal_and_no_try_counted_while_the_service_is_left_stopped(root):
+    host_paths.identity_root(root).mkdir(parents=True)
+    maintenance.mark_left_stopped(root, "restore", "Placing failed.", "Run the restore again.")
+    ctl = Ctl()
+    for _ in range(MAX_TRIES + 1):
+        idp_heal.heal(root, systemctl=ctl, statuses=_states(**{SIGNER: "exited"}))
+    assert ctl.calls == [] and idp_heal.failures(root) == 0
+
+
+@pytest.mark.parametrize("body", [b"{", b'{"by": "nobody"}'])
+def test_a_marker_that_cannot_be_read_is_refused_not_ignored(root, body):
+    from boxmunge.state import StateError
+    host_paths.identity_root(root).mkdir(parents=True)
+    maintenance.marker_path(root).write_bytes(body)
+    with pytest.raises(StateError, match="stays stopped"):
+        maintenance.left_stopped(root)
+    ctl = Ctl()
+    with pytest.raises(StateError):
+        idp_heal.heal(root, systemctl=ctl, statuses=_states(**{FRONT: "exited"}))
+    assert ctl.calls == []
+
+
+def test_the_row_says_a_restore_or_switch_is_at_work():
+    text = " ".join(t for _s, t in _row(_state(states={FRONT: "exited"}, maintenance_held=True)).items)
+    assert "restore or an image switch has the identity service stopped" in text and "sudo" not in text
+
+
+def test_the_row_says_it_was_left_stopped_on_purpose_with_the_real_recovery():
+    left = {"by": "restore", "why": "Placing the snapshot of realm shop failed.", "fix": "Run the restore again.",
+            "at": "2026-12-22T10:00:00Z"}
+    text = " ".join(t for _s, t in _row(_state(active=False, left=left)).items)
+    assert "left stopped on purpose" in text and "Placing the snapshot of realm shop failed." in text
+    assert "Run the restore again." in text and "on its own (" not in text
+
+
+def test_a_start_refuses_while_a_restore_left_it_stopped(root):
+    from boxmunge.identity import service
+    host_paths.identity_root(root).mkdir(parents=True)
+    maintenance.mark_left_stopped(root, "restore", "Placing failed.", "Run the restore again.")
+    with pytest.raises(service.ServiceError, match="Placing failed. Fix: Run the restore again."):
+        service.start(root, docker=object())
+
+
 # ---- the health row --------------------------------------------------------------------------------
 
-def _state(tries=0, enabled=True, active=True, **states):
+def _state(tries=0, enabled=True, active=True, states: dict[str, str] | None = None,
+           maintenance_held=False, left=None):
     image = "ghcr.io/boxmunge/tungstenn-ng@sha256:" + "c" * 64
+    states = states or {}
     return {"active": active, "enabled": enabled, "digest": "sha256:" + "c" * 64, "version": "0.1.0",
             "containers": {n: image for n in host_paths.CONTAINERS},
-            "states": {n: states.get(n, "running") for n in host_paths.CONTAINERS}, "heal_tries": tries}
+            "states": {n: states.get(n, "running") for n in host_paths.CONTAINERS}, "heal_tries": tries,
+            "maintenance": maintenance_held, "left_stopped": left}
 
 
 def _row(state):
@@ -98,7 +155,7 @@ def _row(state):
 
 
 def test_the_row_names_the_stopped_container_and_that_the_heal_is_trying_without_sudo():
-    found = _row(_state(tries=1, **{FRONT: "exited"}))
+    found = _row(_state(tries=1, states={FRONT: "exited"}))
     assert found.status == "error"
     text = " ".join(t for _s, t in found.items)
     assert f"{FRONT} (exited) is not running" in text
@@ -106,7 +163,7 @@ def test_the_row_names_the_stopped_container_and_that_the_heal_is_trying_without
 
 
 def test_once_the_heal_gave_up_the_row_says_so_and_names_the_restart():
-    found = _row(_state(tries=MAX_TRIES, **{ADMIN: "exited"}))
+    found = _row(_state(tries=MAX_TRIES, states={ADMIN: "exited"}))
     text = " ".join(t for _s, t in found.items)
     assert f"Automatic restarts stopped after {MAX_TRIES} tries" in text
     assert identity_box.RESTART in text and ADMIN in text
