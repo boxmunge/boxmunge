@@ -177,6 +177,8 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
         return _done(paths, "current", "the AIDE database already matches boxmunge's rules")
     replaced = False
     try:
+        # A stale database_out (aideinit leaves one) must never stand in for this init's output.
+        db_out.unlink(missing_ok=True)
         init = _run("--init")
         if init.returncode != 0 or not db_out.is_file():
             return _done(paths, "failed", f"aide --init failed (exit {init.returncode}); the old database was kept")
@@ -211,11 +213,14 @@ def _done(paths: BoxPaths, status: str, message: str, examples: list[str] | None
 
 
 def problem(paths: BoxPaths) -> str | None:
-    """What the AIDE health row says when the rebaseline did not finish well;
-    None when it did, never ran, or the caller is not root (PermissionError
-    from root_record is for the caller to treat as 'cannot see')."""
+    """What the AIDE health row warns about: only a rebuild that FAILED. A refused
+    rebuild (changes outside boxmunge's paths, which ordinary package updates make on
+    most boxes) leaves AIDE exactly as it was before this release, and AIDE's own daily
+    report stays the tamper signal, so it is recorded but not raised as a warning.
+    None when it did, never ran, or the caller is not root (PermissionError from
+    root_record is for the caller to treat as 'cannot see')."""
     doc = root_record.read_json(paths, paths.aide_rebaseline, "the AIDE rebaseline record")
-    if doc.get("status") in ("refused", "failed"):
+    if doc.get("status") == "failed":
         examples = doc.get("examples") or []
         more = f" (for example {', '.join(map(str, examples[:3]))})" if examples else ""
         return f"{doc.get('message', REFUSED)}{more}"

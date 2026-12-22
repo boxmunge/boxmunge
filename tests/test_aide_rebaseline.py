@@ -222,3 +222,21 @@ def test_the_command_writes_its_marker_only_when_it_reached_a_verdict(box, paths
     except SystemExit:
         pass
     assert paths.aide_rules_written.exists() is marked
+
+
+def test_a_stale_new_database_is_never_taken_for_this_inits_output(box, monkeypatch) -> None:
+    """aideinit leaves aide.db.new behind; an --init that exits 0 without writing must not
+    let that stale file be compared and swapped in."""
+    import subprocess
+    stale = box.db.with_name("aide.db.new")
+    stale.write_text("stale\n")
+    real = mod._run
+
+    def silent_init(*args):
+        if "--init" in args:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return real(*args)
+
+    monkeypatch.setattr(mod, "_run", silent_init)
+    status, _ = box(report(changed=["/var/lib/docker/x"]), rc=4)
+    assert status == "failed" and box.db.read_text() == "old" and not stale.exists()
