@@ -13,6 +13,7 @@ can't be copied yet is listed in the state record and retried next run.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -85,6 +86,23 @@ class CollectError(Exception):
     """An exported file isn't what the identity service said it wrote."""
 
 
+class UnnamedJournals(CollectError):
+    """journal.export held realm journals no record names; every other one was stored
+    (`exported`, as export_journals returns it)."""
+
+    def __init__(self, paths, realm_ids: list[str], exported: dict[str, dict]):
+        self.realm_ids, self.exported = realm_ids, exported
+        where = ", ".join(str(host_paths.journal_dir(paths) / f"{rid}.jsonl") for rid in realm_ids)
+        super().__init__(
+            f"The identity service exported the journal of realm {', '.join(realm_ids)}, a realm it no longer "
+            f"lists and that neither this box's records (realms.json, the identity backups) nor the identity "
+            f"service's own instance journal name. Every other journal was stored and copied; this one is not "
+            f"copied off the box, and it repeats at every run. The identity service still keeps it at {where}, "
+            f"and nothing in it is lost while the box is. Its instance journal names every realm it created, "
+            f"so a gap there means that journal was replaced or damaged: check boxmunge health's identity row "
+            f"for a journal error. Fix: copy that file off the box now (as root), so a lost box doesn't lose it.")
+
+
 @dataclass
 class Backups(Shipping):
     paths: object
@@ -144,33 +162,38 @@ class Backups(Shipping):
         emptied. Returns each journal owner's exported {seq, hash}, verified or not.
         `names_by_id` is the identity service's realm_id -> realm (realm.list or health).
         A retired realm keeps its journal and the service keeps exporting it (contract
-        §6.9), but neither lists it: its name comes from the box's records (known_names)."""
+        §6.9), but neither lists it: its name comes from the box's records and the
+        instance journal (known_names). Every journal that can be named is stored; one
+        that can't raises UnnamedJournals afterwards, with what was stored."""
         result = self.idp.call("journal.export", {})
-        exported = {}
-        known: dict[str, str] | None = None
+        exported: dict[str, dict] = {}
         try:
-            for f in result["files"]:
-                owner = INSTANCE if f["journal"] == "instance" else names_by_id.get(f["journal"])
+            names = dict(names_by_id)
+            if any(f["journal"] != "instance" and f["journal"] not in names for f in result["files"]):
+                names = {**self.known_names(result["files"]), **names}
+            unnamed = []
+            # The instance journal first: it holds every tombstone, whatever else can't be stored.
+            for f in sorted(result["files"], key=lambda f: f["journal"] != "instance"):
+                owner = INSTANCE if f["journal"] == "instance" else names.get(f["journal"])
                 if owner is None:
-                    known = known if known is not None else self.known_names()
-                    owner = known.get(f["journal"])
-                if owner is None:
-                    raise CollectError(f"The identity service exported the journal of realm {f['journal']}, "
-                                       f"which neither it nor this box's records name, so it was not stored. "
-                                       f"Report it: the box's realms.json and identity backups don't know "
-                                       f"that realm.")
+                    unnamed.append(f["journal"])
+                    continue
                 self._collect_journal(owner, f)
                 exported[owner] = {"seq": f["last_seq"], "hash": f["last_hash"]}
         finally:
             for f in result["files"]:
                 self.export.remove_name(f["file"], missing_ok=True)
+        if unnamed:
+            raise UnnamedJournals(self.paths, unnamed, exported)
         return exported
 
-    def known_names(self) -> dict[str, str]:
-        """realm_id -> realm from the box's own records: the journal copies and snapshots
-        already kept, then realms.json (which keeps a retired realm's entry)."""
+    def known_names(self, files: list[dict]) -> dict[str, str]:
+        """realm_id -> realm from the box's own records (the journal copies and snapshots
+        already kept, then realms.json, which keeps a retired realm's entry), and from the
+        instance journal in `files` (journal.export's), whose realm.created and
+        realm.tombstoned lines name every realm the identity service ever had."""
         from boxmunge.identity import realms
-        names = {}
+        names = self._instance_names(files)
         for realm in self.store.realms():
             for r in self.store.journal_records(realm):
                 names[r["journal"]] = realm
@@ -181,6 +204,25 @@ class Backups(Shipping):
         except realms.RealmsFileError as exc:
             raise CollectError(f"A retired realm's journal can't be named: {exc}") from exc
         names.update({entry["id"]: realm for realm, entry in data["realms"].items()})
+        return names
+
+    def _instance_names(self, files: list[dict]) -> dict[str, str]:
+        names: dict[str, str] = {}
+        for f in files:
+            if f["journal"] != "instance":
+                continue
+            fd = self._checked_fd(f["file"], f["sha256"], f["bytes"])
+            try:
+                data = _read_all(fd, f["file"])
+            finally:
+                os.close(fd)
+            parse(data, f["file"])          # a chained journal, or JournalCopyError
+            for raw in data.splitlines():
+                line = json.loads(raw)
+                subject = line.get("subject")
+                if line.get("event") in ("realm.created", "realm.tombstoned") and isinstance(subject, dict) \
+                        and isinstance(subject.get("realm_id"), str) and isinstance(subject.get("slug"), str):
+                    names[subject["realm_id"]] = subject["slug"]
         return names
 
     def _collect_journal(self, owner: str, f: dict) -> None:
@@ -348,8 +390,6 @@ def pins_covered(switches: list[dict], record: dict) -> set[str]:
     taken for, and each switch it was reused on."""
     return {record["for_pin"]} | {s["to"] for s in switches
                                   if s.get("reused", {}).get(record["realm"]) == record["file"]}
-
-
 
 
 def _stand_in(store: Store, realm: str, realm_id: str) -> tuple[dict | None, dict | None]:

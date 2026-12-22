@@ -115,6 +115,7 @@ class Restore:
     out: Callable[[str], None] = print
     # The store schema the identity service reads (`health`, or a failed restore's marker).
     readable: int | None = field(default=None, init=False)
+    unit_left_failed: bool = field(default=False, init=False)   # this finished a restore left stopped
 
     def _check_realm(self, realm: str, stopped: dict | None) -> dict | None:
         entry = (realms.load(self.paths) or realms.empty())["realms"].get(realm)
@@ -290,11 +291,7 @@ class Restore:
         realm's old store is intact; otherwise they stay stopped, marked so (maintenance),
         and the owner is told."""
         with maintenance.held(self.paths):
-            finished = self._swap_held(args, realm_id, plain, journals, snapshot)
-        if finished:    # the unit's own start takes the lock, so only once it is let go
-            line = self.runtime.resume_unit()
-            if line:
-                self.out(line)
+            self.unit_left_failed = self._swap_held(args, realm_id, plain, journals, snapshot)
 
     def _swap_held(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]],
                    snapshot: str) -> bool:
@@ -376,6 +373,28 @@ class Restore:
 
     def _restore(self, args: Args, view: View, record: dict, members, head: dict | None,
                  behind: dict | None) -> int:
+        """The restore, then, once its realm lock is let go, the unit a boot left failed while
+        the restore was unfinished (its start may recreate containers: never mid-finalise)."""
+        try:
+            code = self._restore_locked(args, view, record, members, head, behind)
+        except BaseException:
+            if self.unit_left_failed:
+                try:
+                    self._resume_unit()
+                except IdpRuntimeError as exc:
+                    self.out(f"ERROR: {exc}")
+            raise
+        if self.unit_left_failed:
+            self._resume_unit()
+        return code
+
+    def _resume_unit(self) -> None:
+        line = self.runtime.resume_unit()
+        if line:
+            self.out(line)
+
+    def _restore_locked(self, args: Args, view: View, record: dict, members, head: dict | None,
+                        behind: dict | None) -> int:
         with realm_lock(self.paths, args.realm, "identity restore"):
             journal_placed = self._place(args, record)
             status = wait_for_realm(self.idp, args.realm)

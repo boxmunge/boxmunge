@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from boxmunge.backup import BackupError
 from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup import (
-    NOT_READY, STATE, Backups, CollectError, empty_state, parse_time, rfc3339)
+    NOT_READY, STATE, Backups, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
 from boxmunge.identity.backup_store import BackupsBusy
 from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.root_dir import RootDirError
@@ -113,6 +113,9 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
     backups.errors = []
     try:
         exported = backups.export_journals(by_id)
+    except UnnamedJournals as exc:      # the others were stored: recorded as far as it got
+        failures.append({"realm": None, "message": str(exc)})
+        exported = exc.exported
     except TICK_ERRORS as exc:
         failures.append({"realm": None, "message": f"journal.export failed: {exc}"})
         return

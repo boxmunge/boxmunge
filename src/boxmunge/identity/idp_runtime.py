@@ -88,7 +88,7 @@ class HostRuntime:
         if service.systemctl("start", "--no-block", host_paths.UNIT) != 0:
             raise IdpRuntimeError(f"The identity service runs again, but {host_paths.UNIT} could not be "
                                   f"started to show it. Run: sudo systemctl restart {host_paths.UNIT}")
-        return f"Started {host_paths.UNIT} again: a boot had left it failed while the service was stopped."
+        return f"Queued a start of {host_paths.UNIT}: a boot had left it failed while the service was stopped."
 
     def _stores(self) -> RootDir:
         return RootDir(host_paths.realm_stores_dir(self.paths), private=False)

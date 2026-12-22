@@ -17,7 +17,7 @@ from boxmunge.commands import identity_ensure as helper
 from boxmunge.commands.identity_restore import Refused
 from boxmunge.identity import host_paths, maintenance, service
 from boxmunge.identity.admin_client import AdminClient
-from boxmunge.identity.backup import CollectError, pre_upgrade
+from boxmunge.identity.backup import UnnamedJournals, pre_upgrade
 from boxmunge.identity.backup_store import INSTANCE
 from boxmunge.identity.idp_runtime import HostRuntime
 from boxmunge.identity.journal_ship import read_state, tick
@@ -82,15 +82,51 @@ def test_a_retired_journal_is_named_from_the_backups_when_realms_json_lost_it(ib
     assert len([r for r in ibox.store.journal_records("blog") if r["role"] == "latest"]) == 1
 
 
-def test_a_journal_nothing_names_is_refused_loudly_and_never_filed(ibox):
-    ibox.deploy("shop", manifest("shop"))
-    ibox.fake.tombstones["ghost"] = ibox.fake.realms["shop"].realm_id
-    ibox.fake.retired["ghost"] = ibox.fake.realms.pop("shop")
+def test_a_retired_journal_is_named_from_the_instance_journal_with_no_record_on_the_box(ibox):
+    """A box rebuilt with an older realms.json and no identity backups: the identity
+    service's instance journal (realm.tombstoned names the slug) still names it."""
     from boxmunge.identity import realms
-    realms.save_realm(ibox.paths, "shop", None)
-    with pytest.raises(CollectError, match="neither it nor this box's records name"):
-        ibox.backups().export_journals({})
-    assert ibox.store.realms() == []
+    ibox.deploy("shop", manifest("shop"))
+    ibox.deploy("blog", manifest("blog"))
+    _retire(ibox, "blog")
+    realms.save_realm(ibox.paths, "blog", None)
+    exported = ibox.backups().export_journals({ibox.fake.realms["shop"].realm_id: "shop"})
+    assert set(exported) == {"shop", "blog", INSTANCE}
+
+
+def _unnamed(ibox) -> str:
+    """blog leaves the identity service's lists with no record anywhere: not in realms.json,
+    the backups, or the instance journal (the fake's has no realm.created line)."""
+    from boxmunge.identity import realms
+    ibox.deploy("shop", manifest("shop"))
+    ibox.deploy("blog", manifest("blog"))
+    blog = ibox.fake.realms.pop("blog")
+    ibox.fake.retired["blog"] = blog
+    realms.save_realm(ibox.paths, "blog", None)
+    return blog.realm_id
+
+
+def test_an_unnamed_journal_is_refused_after_every_other_one_is_stored(ibox):
+    blog_id = _unnamed(ibox)
+    with pytest.raises(UnnamedJournals) as raised:
+        ibox.backups().export_journals({ibox.fake.realms["shop"].realm_id: "shop"})
+    assert raised.value.realm_ids == [blog_id] and set(raised.value.exported) == {"shop", INSTANCE}
+    text = str(raised.value)
+    assert blog_id in text and str(host_paths.journal_dir(ibox.paths) / f"{blog_id}.jsonl") in text
+    assert "Fix: copy that file off the box now" in text and "Report it" not in text
+    assert any(r["role"] == "latest" for r in ibox.store.journal_records("shop"))
+    assert any(r["role"] == "latest" for r in ibox.store.journal_records(INSTANCE))
+    assert blog_id not in ibox.store.realms() and "blog" not in ibox.store.realms()
+    assert list(host_paths.export_dir(ibox.paths).iterdir()) == []
+
+
+def test_the_tick_records_the_export_as_far_as_it_got(ibox):
+    blog_id = _unnamed(ibox)
+    state, _lines = tick(ibox.backups())
+    assert [f["message"] for f in state["failures"]] == [str(UnnamedJournals(ibox.paths, [blog_id], {}))]
+    assert state["last_export_at"] is not None
+    assert state["realms"]["shop"]["exported_seq"] == ibox.fake.realms["shop"].journal[-1]["seq"]
+    assert _instance_shipped(ibox) == len(ibox.fake.instance_journal)
 
 
 # ---- check 11 --------------------------------------------------------------------------------
@@ -125,6 +161,7 @@ class Rebooted(DownUntilStarted):
         super().start()
 
     def resume_unit(self):
+        assert any(op == "restore.finalise" for op, _ in self.fake.calls)    # never mid-finalise
         self.calls.append("resume_unit")
         return self.host.resume_unit()
 
@@ -161,10 +198,10 @@ def test_after_a_reboot_the_printed_rerun_finishes_and_leaves_the_unit_active(ib
     run = Run(ibox, runtime=runtime)
     assert run("shop", snap, "--yes") == 0
     assert run_dirs == set(host_paths.RUN_DIRS)
-    assert runtime.calls[:4] == ["stop", "place_snapshot", "start", "resume_unit"]
+    assert runtime.calls[:3] == ["stop", "place_snapshot", "start"] and runtime.calls[-1] == "resume_unit"
     assert maintenance.left_stopped(ibox.paths) is None
     assert unit["state"] == "active" and ("start", "--no-block", host_paths.UNIT) in unit["calls"]
-    assert f"Started {host_paths.UNIT} again" in run.text()
+    assert f"Queued a start of {host_paths.UNIT}" in run.text()
 
 
 def test_a_restore_with_no_marker_leaves_the_unit_alone(ibox):
