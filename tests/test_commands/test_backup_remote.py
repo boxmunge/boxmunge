@@ -125,6 +125,19 @@ def test_hint_ignores_the_echoed_command_line() -> None:
     assert said.startswith("the remote could not be reached")
 
 
+def test_the_echoed_command_line_is_not_shown() -> None:
+    """Gate A8: the echo says "failed", so it was picked as the first shown line."""
+    spec = RemoteSpec(name="offsite", backend="b2", bucket="bkt", path="p", key_id=KEY_ID,
+                      key=KEY, max_age="35d")
+    said = offsite_probe.summarise(
+        "Command failed in system container: rclone lsd offsite:bkt --config /tmp/boxmunge-remote-probe-1.conf\n"
+        "2026/12/22 11:00:00 CRITICAL: Failed to create file system: failed to authenticate: Unknown 401", spec)
+    assert "Command failed in system container" not in said and "rclone lsd" not in said
+    assert said.endswith("rclone said:\n  CRITICAL: Failed to create file system: failed to authenticate: Unknown 401")
+    only_echo = offsite_probe.summarise("Command failed in system container: rclone lsd offsite:bkt", spec)
+    assert only_echo == "rclone said:\n  (rclone said nothing)"
+
+
 class TestSet:
     def test_success_writes_both_files_with_modes_kept(self, box, remote, monkeypatch) -> None:
         _stdin(monkeypatch, KEY + "\n")

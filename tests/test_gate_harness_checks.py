@@ -347,6 +347,43 @@ def test_aide_rebaseline_not_run_fails_under_expect_rebaseline(box):
     assert r.status == FAIL and "did not run in this upgrade" in r.line and "--expect-rebaseline" in r.line
 
 
+SPAM = ("boxmunge-aide-rebaseline.service: Failed to open /run/systemd/transient/boxmunge-aide-rebaseline.service: "
+        "No such file or directory\n") * 50
+A8_RUN = {   # gate A8's journal (-o cat), by what the run left after the apply
+    "start": "Started boxmunge-aide-rebaseline.service - [systemd-run] /opt/boxmunge/env-a/bin/boxmunge-server "
+             "_aide-rebaseline.\n",
+    "end": "2026-12-22T10:53:35Z WARNING aide AIDE found changes outside boxmunge's paths\n"
+           "boxmunge-aide-rebaseline.service: Deactivated successfully.\n"
+           "boxmunge-aide-rebaseline.service: Consumed 5min 42.252s CPU time, 2.6G memory peak.\n",
+    "failed": "boxmunge-aide-rebaseline.service: Main process exited, code=exited, status=1/FAILURE\n"
+              "boxmunge-aide-rebaseline.service: Failed with result 'exit-code'.\n",
+}
+
+
+def _journal(box, out):
+    prefix = ("journalctl", "--no-pager", "-q", "-u", checks_host.REBASELINE_UNIT)
+    box.prefixes = [(pre, ans) for pre, ans in box.prefixes if pre != prefix]
+    box.answer_prefix(*prefix, out=out)
+
+
+def test_transient_unit_spam_after_the_run_is_not_a_run(box):
+    """A8: 802 'Failed to open /run/systemd/transient/...' lines after the collected unit ended."""
+    _rebaseline_inactive(box)
+    box.write(checks_host.AIDE_REBASELINE, json.dumps(EARLIER))
+    _journal(box, SPAM + "boxmunge-aide-rebaseline.service: Consumed 1s CPU time.\n")
+    r = checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z"))
+    assert r.status == SKIP and "did not run in this upgrade" in r.line
+
+
+@pytest.mark.parametrize("kind", ["start", "end", "failed"])
+def test_the_units_own_start_or_end_is_a_run_among_the_spam(box, kind):
+    _rebaseline_inactive(box)
+    box.write(checks_host.AIDE_REBASELINE, json.dumps(EARLIER))   # at 08:57:56, before the apply
+    _journal(box, A8_RUN[kind] + SPAM)
+    r = checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z"))
+    assert r.status == FAIL and "ran in this upgrade" in r.line
+
+
 def test_aide_rebaseline_no_entries_line_is_not_a_run_and_an_undated_record_says_so(box):
     _rebaseline_inactive(box)
     box.answer_prefix("journalctl", "--no-pager", "-q", "-u", checks_host.REBASELINE_UNIT, out="-- No entries --\n")

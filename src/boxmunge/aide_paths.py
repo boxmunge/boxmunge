@@ -96,14 +96,34 @@ NOT_REWRITTEN: dict[str, str] = {
     "/etc/ssh/sshd_config.d/*.conf": "the Include glob and a read; an upgrade writes only *boxmunge*",
 }
 
+# Caches AIDE no longer watches (bootstrap/aide-dropin.sh excludes each, with its
+# subtree; tests/test_aide_paths.py keeps the two lists equal). They churn with
+# every build and scan. Deploy's are deploy-writable anyway (single owner); root's
+# hold only build export staging, Trivy's DB and buildx state, while root's
+# docker config.json stays watched. The directory holding each counts as the
+# installer's (its mtime changes with it), as for INSTALLER_WRITES.
+CACHES: tuple[str, ...] = (
+    "/home/deploy/.cache/boxmunge-build",
+    "/home/deploy/.cache/trivy",
+    "/root/.cache/boxmunge-build",
+    "/root/.cache/trivy",
+    "/home/deploy/.docker/buildx",
+    "/home/deploy/.docker/.token_seed",
+    "/home/deploy/.docker/.token_seed.lock",
+    "/root/.docker/buildx",
+    "/root/.docker/.token_seed",
+    "/root/.docker/.token_seed.lock",
+    "/dev/disk/by-diskseq",
+)
+
 _GLOBS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in pattern) + r"\Z")
           for pattern in INSTALLER_WRITES]
 _PARENTS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in posixpath.dirname(pattern)) + r"\Z")
-            for pattern in INSTALLER_WRITES]
+            for pattern in INSTALLER_WRITES] + [re.compile(re.escape(posixpath.dirname(c)) + r"\Z") for c in CACHES]
 
 
 def installer_writes(path: str) -> bool:
     """Whether the installer could have changed `path`: one of its files, or the
-    directory directly holding one."""
+    directory directly holding one (or holding one of the CACHES)."""
     path = path.rstrip("/")
     return any(rx.match(path) for rx in _GLOBS) or any(rx.match(path) for rx in _PARENTS)
