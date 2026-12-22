@@ -96,6 +96,24 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         else:
             report(name, confined)
 
+    # The identity (sign-in) service, on a box that uses it: the list of auth
+    # hosts is deploy-readable, the service's own state is root's, so as deploy
+    # root's health record gives the answer.
+    from boxmunge.identity import auth_host_list
+    from boxmunge.state import StateError
+    try:
+        identity_in_use = bool(auth_host_list.read(paths))
+    except StateError as e:
+        identity_in_use = False
+        warn("Identity sign-in service", str(e))
+    if identity_in_use:
+        if os.geteuid() == 0:
+            from boxmunge.commands.health_cmd import run_guarded
+            from boxmunge.health_checks.identity import check_identity
+            report("Identity sign-in service", run_guarded("identity", lambda: check_identity(paths), paths, log=False))
+        else:
+            report("Identity sign-in service", _root_result(paths, "identity"))
+
     # MCP is part of every install; without it agents cannot operate the box.
     from boxmunge.commands.mcp_serve_cmd import MCP_REPAIR, mcp_import_error
     mcp_error = mcp_import_error()
