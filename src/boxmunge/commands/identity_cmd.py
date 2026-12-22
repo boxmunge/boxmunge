@@ -13,7 +13,6 @@ straight to the helper's code (identity_ensure) or the restore
 from __future__ import annotations
 
 import json
-import re
 import sys
 from typing import Any, Callable
 
@@ -37,15 +36,15 @@ def _realm(arg: str) -> str:
 
 
 def _user(arg: str) -> str:
-    from boxmunge.api.actions.identity import USER_PATTERN
-    if not re.fullmatch(USER_PATTERN, arg):
+    from boxmunge.identity.helper_args import USER_ID_RE
+    if not USER_ID_RE.fullmatch(arg):
         usage_error("identity", f"{arg!r} is not a user id; use the id `identity members <realm>` shows, "
                     f"never an email address")
     return arg
 
 
 def _ttl(value: str | None) -> dict[str, int]:
-    from boxmunge.api.actions.identity import TTL_MAX, TTL_MIN
+    from boxmunge.identity.helper_args import TTL_MAX, TTL_MIN
     if value is None:
         return {}
     if not value.isascii() or not value.isdigit() or not TTL_MIN <= int(value) <= TTL_MAX:
@@ -55,7 +54,7 @@ def _ttl(value: str | None) -> dict[str, int]:
 
 def _roles(args: list[str]) -> tuple[list[str], list[str]]:
     """(the --role values, the other arguments)."""
-    from boxmunge.api.actions.identity import ROLE_PATTERN
+    from boxmunge.identity.helper_args import ROLE_RE
     roles: list[str] = []
     rest: list[str] = []
     it = iter(args)
@@ -64,7 +63,7 @@ def _roles(args: list[str]) -> tuple[list[str], list[str]]:
             rest.append(token)
             continue
         value = next(it, None)
-        if value is None or not re.fullmatch(ROLE_PATTERN, value):
+        if value is None or not ROLE_RE.fullmatch(value):
             usage_error("identity", "--role needs a lowercase role name such as member")
         if value in roles:
             usage_error("identity", f"--role {value} is given twice")
