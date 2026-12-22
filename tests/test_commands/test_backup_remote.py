@@ -13,6 +13,7 @@ import boxmunge.commands.backup_remote_cmd as cmd
 import boxmunge.offsite_probe as offsite_probe
 from boxmunge.commands.argv import parse_args
 from boxmunge.commands.backup_remote_show import run_show
+from boxmunge.offsite_remote import RemoteSpec
 from boxmunge.paths import BoxPaths
 from boxmunge.system_container import SystemContainerError
 
@@ -112,6 +113,16 @@ def _set(paths: BoxPaths, *extra: str) -> int:
 def _snapshot(paths: BoxPaths) -> tuple[bytes, bytes, int, int]:
     return (paths.rclone_config.read_bytes(), paths.config_file.read_bytes(),
             paths.rclone_config.stat().st_mode, paths.config_file.stat().st_mode)
+
+
+def test_hint_ignores_the_echoed_command_line() -> None:
+    """The probe's random config name can hold "403"; the reading goes by rclone's output."""
+    spec = RemoteSpec(name="offsite", backend="b2", bucket="bkt", path="p", key_id=KEY_ID,
+                      key=KEY, max_age="35d")
+    said = offsite_probe.summarise(
+        "Command failed in system container: rclone rcat --config /tmp/x-0b4034.conf o:bkt/p\n"
+        "ERROR : dial tcp: lookup api.backblazeb2.com: no such host", spec)
+    assert said.startswith("the remote could not be reached")
 
 
 class TestSet:
