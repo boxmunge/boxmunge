@@ -56,11 +56,19 @@ def health_summary(h: Health) -> str:
     return s
 
 
+# Rows that are `skip` by design while the dashboard UI is off (the default on a
+# fresh box). Only that exact skip is accepted; any other status still fails.
+UI_ROWS = ("gate", "caddy-ingress")
+UI_OFF = "UI is not set up"
+
+
 def key_row_problems(h: Health, rows: tuple[str, ...] = KEY_ROWS) -> list[str]:
     out = []
     for name in rows:
         if name not in h.rows:
             out.append(f"{name} missing")
+        elif name in UI_ROWS and h.rows[name][0] == "skip" and UI_OFF in h.rows[name][1]:
+            continue
         elif h.rows[name][0] != "ok":
             out.append(f"{name} {h.rows[name][0]}: {h.rows[name][1][:120]}")
     return out
