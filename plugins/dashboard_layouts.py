@@ -11,7 +11,7 @@ import stat
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 PROJECT = re.compile(r"(?:@scope|[a-z0-9][a-z0-9-]{0,62})")
-UNSAFE = re.compile(r"[<>]|://|javascript:|data:(?:[\w.+-]*/|[;,])|url\s*\(|@import", re.I)
+UNSAFE = re.compile(r"[<>]|://|javascript:|vbscript:|data:\s*(?:[\w.+-]*/|[;,])|url\s*\(|@import", re.I)
 
 
 def _object(value, required, optional=()):

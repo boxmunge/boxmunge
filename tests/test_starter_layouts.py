@@ -105,7 +105,7 @@ def test_data_scheme_is_refused_but_a_title_with_data_colon_is_fine():
     document = example()
     document['panels'][0]['title'] = 'Backup data: daily'
     assert layouts.validate_layout(document) is document
-    for bad in ('data:text/html,x', 'DATA:;base64,xx', 'javascript:alert(1)'):
+    for bad in ('data:text/html,x', 'DATA:;base64,xx', 'javascript:alert(1)', 'data: text/html,x', 'VBScript:msgbox(1)'):
         document['panels'][0]['title'] = bad
         with pytest.raises(ValueError):
             layouts.validate_layout(document)
