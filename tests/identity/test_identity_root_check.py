@@ -99,7 +99,7 @@ def top(fake, **fields):
      "declares the brand"),
     (lambda f: f.set_state("community", "store_too_new"), "error", "restore community --pre-upgrade"),
     (lambda f: f.set_state("community", "store_not_migrated"), "error", "data upgrade failed at start-up"),
-    (lambda f: f.set_state("community", "store_not_migrated"), "error", "restore community --pre-upgrade"),
+    (lambda f: f.set_state("community", "store_not_migrated"), "error", "with `upgrade --target <previous version>` (if that is refused"),
     (lambda f: f.set_state("community", "awaiting_finalise"), "error", "identity restore community"),
     (lambda f: corrupt_health(f, journal_pending=3), "warn", "3 journal entries"),
 ])
@@ -120,7 +120,14 @@ def test_migration_failed_names_the_realm_and_target_once(box):
     assert got.status == "error"
     assert got.detail.count("data upgrade failed") == 1
     assert "Realm community did not migrate to schema 3." in got.detail
-    assert "restart the identity service" in got.detail
+    assert "roll the box back" in got.detail and "restore" not in got.detail
+
+
+def test_migration_failed_on_a_ready_realm_is_not_swallowed(box):
+    paths, fake = box
+    corrupt_health(fake, warnings=[{"code": "migration_failed", "message": "Realm community did not migrate."}])
+    got = run(paths, fake)
+    assert got.status == "warn" and "failed data upgrade" in got.detail and "Fix:" in got.detail
 
 
 def test_unreachable_service_is_an_error_with_its_fix(box):

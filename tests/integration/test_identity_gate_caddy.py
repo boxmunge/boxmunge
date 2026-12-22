@@ -167,9 +167,11 @@ def _req(host, path, headers=(), **kw):
 
 @pytest.mark.parametrize("host,path", ROUTES)
 def test_cookie_vectors(stack, host, path):
-    vectors = c.REQUEST_VECTORS
-    resps = _send(stack, [_req(host, path, [("Cookie", line) for line in v["cookie_lines"]])
-                          for v in vectors])
+    # Each vector as separate Cookie lines (HTTP/1.1), then joined into one (the HTTP/2 shape).
+    vectors = [v for v in c.REQUEST_VECTORS for _ in (0, 1)]
+    forms = [[("Cookie", line) for line in v["cookie_lines"]] if i % 2 == 0
+             else [("Cookie", "; ".join(v["cookie_lines"]))] for i, v in enumerate(vectors)]
+    resps = _send(stack, [_req(host, path, form) for form in forms])
     for vector, resp in zip(vectors, resps):
         got = _header_values(_echo(resp), "Cookie")
         if "app_pairs_one_of" in vector:

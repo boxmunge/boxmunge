@@ -15,14 +15,9 @@ import json
 import os
 from pathlib import Path
 
-from tests.identity.fake_idp import FakeIdp
+from tests.identity.fake_idp import FakeIdp, line_hash
 
 ZERO = "0" * 64
-
-
-def _line_hash(prev: str, line: dict) -> str:
-    body = json.dumps(line, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    return hashlib.sha256(bytes.fromhex(prev) + body).hexdigest()
 
 
 class ExportingIdp(FakeIdp):
@@ -31,24 +26,13 @@ class ExportingIdp(FakeIdp):
         self.export_dir = export_dir
         self.applied: dict[tuple[str, int], dict] = {}    # (realm_id, seq) -> configuration
         self.bodies: dict[str, bytes] = {}                 # snapshot file -> its bytes
-        self._subject: dict | None = None
         self.tamper: dict[str, list] = {}                  # realm slug -> journal to export instead
 
-    def journal(self, realm, event: str) -> None:
-        prev = realm.journal[-1]["hash"] if realm.journal else ZERO
-        line = {"jv": 1, "seq": len(realm.journal) + 1, "at": self.now(), "origin": "admin",
-                "realm_id": realm.realm_id, "event": event, "subject": self._subject or {},
-                "actor": {"kind": "system"}, "details": {}, "prev": prev}
-        self._subject = None
-        line["hash"] = _line_hash(prev, line)
-        realm.journal.append(line)
+    def journal(self, realm, event: str, subject: dict) -> dict:
+        line = super().journal(realm, event, subject)
         if event == "realm.applied":
-            self.applied[(realm.realm_id, line["seq"])] = copy.deepcopy(
-                {"clients": realm.clients, "roles": realm.roles, "brand": realm.brand, "revision": realm.revision})
-
-    def op_member_disable(self, args):
-        self._subject = {"user_id": args["user_id"]}
-        return super().op_member_disable(args)
+            self.applied[(realm.realm_id, line["seq"])] = self.applied_config(realm)
+        return line
 
     def op_export_snapshot(self, args):
         result = super().op_export_snapshot(args)
@@ -63,8 +47,10 @@ class ExportingIdp(FakeIdp):
     def _instance_lines(self) -> list[dict]:
         out, prev = [], ZERO
         for i, entry in enumerate(self.instance_journal, start=1):
-            line = {"seq": i, "event": entry["event"], "subject": {"realm": entry.get("realm")}, "prev": prev}
-            line["hash"] = prev = _line_hash(prev, line)
+            line = {"jv": 1, "seq": i, "at": entry["at"], "origin": "admin", "realm_id": entry["realm_id"],
+                    "event": entry["event"], "subject": {"realm_id": entry["realm_id"], "slug": entry["realm"]},
+                    "actor": {"kind": "system"}, "details": {}, "prev": prev}
+            line["hash"] = prev = line_hash(prev, line)
             out.append(line)
         return out
 
