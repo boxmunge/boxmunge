@@ -1,0 +1,7 @@
+{"ts": "2026-12-20T15:50:01.100000Z", "level": "info", "component": "upgrade", "project": null, "msg": "Apply 0.13.5-rc.7 -> 0.13.5-rc.8"}
+{"ts": "2026-12-20T15:53:06.533781Z", "level": "warn", "component": "upgrade", "project": null, "msg": "rollback initiated", "detail": {"version": "0.13.5-rc.8", "from_version": "0.13.5-rc.7", "stage": "health_immediate"}}
+{"ts": "2026-12-21T00:46:30.200000Z", "level": "info", "component": "upgrade", "project": null, "msg": "Apply 0.13.5-rc.8 -> 0.13.5-rc.9"}
+{"ts": "2026-12-21T00:48:00.612533Z", "level": "info", "component": "upgrade", "project": null, "msg": "probation entered", "detail": {"version": "0.13.5-rc.9", "prev_slot": "b", "hours": 6}}
+not json: a stray line
+{"ts": "2026-12-21T00:49:12.000000Z", "level": "error", "component": "backup", "project": "plain134", "msg": "backup failed", "detail": {"error": "Traceback (most recent call last):\n  File \"x.py\", line 1"}}
+{"ts": "2026-12-21T00:51:10.183524Z", "level": "info", "component": "upgrade", "project": null, "msg": "Probation ended early: user interaction (backup)"}
