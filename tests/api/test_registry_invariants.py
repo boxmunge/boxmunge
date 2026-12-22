@@ -95,7 +95,8 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
         if action.name in WALL_ACTIONS | SETTINGS_WRITES | SETTINGS_SESSION | {"app.action", "sessions.end", "appearance.set"}:
             assert action.kinds == frozenset({PrincipalKind.PLUGIN})
         else:
-            assert action.cli == ("identity" if action.name in GOVERN_IDENTITY else action.cli), action.name
+            if action.name in GOVERN_IDENTITY:
+                assert action.cli == "identity", action.name
             assert action.cli is not None, action.name
         if action.name in WALL_ACTIONS | SETTINGS_WRITES:
             from boxmunge.api.risk import Risk

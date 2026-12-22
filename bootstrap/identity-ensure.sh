@@ -24,16 +24,17 @@ case "$1" in
             || die "probe is the owner's step; as the supervisor run: sudo $0 probe" ;;
     ensure|commit|revert|leave|membership|status|rotate|invite|members|disable|enable|reinvite) ;;
     reconcile|retire|prune|offbox-adopt|restore|brand-clear)
+        SHOWN=$1; [ "$1" != brand-clear ] || SHOWN='brand clear'
         [ "${SUDO_USER:-}" != deploy ] \
-            || die "$1 is the owner's step; as the supervisor run: sudo boxmunge-server identity $1 <realm>" ;;
+            || die "$1 is the owner's step; as the supervisor run: sudo boxmunge-server identity $SHOWN <realm>" ;;
     keys-rotate)
         [ "${SUDO_USER:-}" != deploy ] \
-            || die "keys-rotate is the owner's step; as the supervisor run: sudo boxmunge-server identity keys-rotate"
-        [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --retire-previous-now ]; } \
-            || die 'keys-rotate takes only --retire-previous-now' ;;
+            || die "keys-rotate is the owner's step; as the supervisor run: sudo boxmunge-server identity keys-rotate <realm> [--retire-previous-now]"
+        [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --retire-previous-now ]; } \
+            || die 'usage: keys-rotate <realm> [--retire-previous-now]' ;;
     *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune offbox-adopt restore brand-clear keys-rotate" ;;
 esac
-if [ "$1" != realms ] && [ "$1" != probe ] && [ "$1" != keys-rotate ]; then
+if [ "$1" != realms ] && [ "$1" != probe ]; then
     [ "$#" -ge 2 ] || die "$1 needs a project or realm name"
     case "$2" in ''|-*|*[!a-z0-9-]*)
         die 'project and realm names must be lowercase letters, digits and hyphens' ;;
