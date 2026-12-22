@@ -31,14 +31,17 @@ class FakeDocker(service.Docker):
 
     def __init__(self, image=None, *, network=True, health="healthy"):
         self.calls: list[tuple] = []
-        self.image, self.network, self.status = image, network, health
+        self.image, self.network, self.health_status = image, network, health
 
     def container_image(self, name):
         return self.image
 
+    def status(self, name):
+        return "running" if self.image else None
+
     def health(self, name):
         self.calls.append(("health", name))
-        return self.status
+        return self.health_status
 
     def stop(self, name):
         self.calls.append(("stop", name))
@@ -178,15 +181,20 @@ def test_the_restore_runtime_stops_and_starts_in_the_same_order(monkeypatch, pat
 def test_the_unit_stops_front_first_without_python():
     unit = (UNITS / "boxmunge-idp.service").read_text()
     stops = re.findall(r"^ExecStop=(.*)$", unit, re.M)
-    assert stops == [f"/usr/bin/docker stop --time 30 {n}" for n in (FRONT, ADMIN, SIGNER)]
+    # "-": a missing container (an orphaned or half-made stack) must not keep the others running.
+    assert stops == [f"-/usr/bin/docker stop --time 30 {n}" for n in (FRONT, ADMIN, SIGNER)]
     assert "ExecStart=/opt/boxmunge/env-active/bin/python -I -m boxmunge.identity.service start" in unit
     assert "Type=oneshot" in unit and "RemainAfterExit=yes" in unit and "WantedBy=multi-user.target" in unit
     assert "PartOf=docker.service" in unit.splitlines()          # a Docker restart comes back through the unit
 
 
-def test_containers_restart_only_on_failure_so_boot_goes_through_the_unit(paths):
+def test_dockerd_never_restarts_the_containers_so_only_the_unit_starts_them(paths):
+    """A container SIGKILLed at a stop exits 137: any restart policy would let dockerd
+    revive it on its own, out of order, even with the unit gone (rehearsal checks 18, 22)."""
     services = _rendered(paths)["services"]
-    assert {s["restart"] for s in services.values()} == {"on-failure:5"}
+    assert {s["restart"] for s in services.values()} == {"no"}
+    template = (REPO / "src/boxmunge/identity/compose.yml").read_text()
+    assert re.findall(r"^\s*restart:(.*)$", template, re.M) == [' "no"']
 
 
 # ---- start ---------------------------------------------------------------------------------------
@@ -311,33 +319,29 @@ def test_a_release_rollback_switches_away_from_unhealthy_new_image_containers(st
 
 # ---- the start hook and the stop -----------------------------------------------------------------
 
-def test_ensure_running_starts_a_stopped_service_once_and_kicks_the_probe(paths, ctl):
-    lines = service.ensure_running(paths, probe_blocked=lambda p: "no probe yet")
-    assert lines[0] == service.STARTED_FIRST and "gate probe" in lines[1]
+def test_ensure_running_starts_a_stopped_service_once(paths, ctl):
+    assert service.ensure_running(paths) == [service.STARTED_FIRST]
     assert ("enable", "--now", "--no-block", host_paths.UNIT) in ctl.calls
-    assert ("start", "--no-block", service.PROBE_UNIT) in ctl.calls
-    assert service.ensure_running(paths, probe_blocked=lambda p: pytest.fail("probed")) == []
+    assert service.ensure_running(paths) == []
 
 
 def test_ensure_running_says_when_it_was_only_stopped(paths, ctl):
     ctl.enabled = True
-    assert service.ensure_running(paths, probe_blocked=lambda p: None) == [
-        "Started the identity service again (it was stopped)."]
+    assert service.ensure_running(paths) == ["Started the identity service again (it was stopped)."]
 
 
 def test_a_failed_start_names_the_journal(paths, ctl):
     ctl.failed = True
     with pytest.raises(service.ServiceError, match="did not start. Read journalctl -u boxmunge-idp.service"):
-        service.ensure_running(paths, probe_blocked=lambda p: None, sleep=lambda s: None)
+        service.ensure_running(paths, sleep=lambda s: None)
 
 
 def test_a_slow_first_start_tells_the_deploy_to_run_again_inside_the_helper_budget(paths, ctl):
     ctl.slow = True
     ticks = iter(range(100))
     with pytest.raises(service.ServiceError, match="still starting.*Deploy again in a minute"):
-        service.ensure_running(paths, probe_blocked=lambda p: None, sleep=lambda s: None,
-                               clock=lambda: next(ticks))
-    assert service.START_WAIT < helper.RUNTIME_LIMIT_SECONDS
+        service.ensure_running(paths, sleep=lambda s: None, clock=lambda: next(ticks))
+    assert service.START_WAIT < helper.SETUP_SECONDS < helper.RUNTIME_LIMIT_SECONDS
 
 
 def test_first_ensure_on_a_fresh_box_starts_the_service_exactly_once(tmp_path, monkeypatch, ctl):

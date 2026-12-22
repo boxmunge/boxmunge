@@ -325,6 +325,13 @@ def _mark_ready(project: str, paths: BoxPaths) -> StagedRelease | None:
         return None
 
 
+def _gated_paths(manifest: dict[str, Any]) -> tuple[str, ...]:
+    """The routes the generated staging site gates (the same gate as production's)."""
+    from boxmunge.identity.caddy_gate import spec_of
+    spec = spec_of(manifest)
+    return tuple(dict.fromkeys(g.path for g in spec.gated)) if spec is not None else ()
+
+
 def _announce(project: str, paths: BoxPaths, meta: StagedRelease, manifest: dict[str, Any],
               bundle_path: Path | None, access: StagingAccess) -> None:
     register_project_identity(project, manifest.get("id", ""), paths)
@@ -333,7 +340,7 @@ def _announce(project: str, paths: BoxPaths, meta: StagedRelease, manifest: dict
     print("  Staged at:")
     for host in manifest.get("hosts", []):
         print(f"    https://staging.{host}")
-    print(f"  Staging is {access.describe()}.")
+    print(f"  Staging is {access.describe(_gated_paths(manifest))}.")
     print(f"  Run 'promote {project}' to go live, or 'unstage {project}' to tear down.")
     log_operation("stage", f"Staged {meta.ref}", paths, project=project,
                   detail={"ref": meta.ref, "id": meta.id})

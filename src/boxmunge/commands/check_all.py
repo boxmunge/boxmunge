@@ -96,6 +96,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             from boxmunge.worker_heal import heal
             # Like the firewall drop record: a failure is logged, and does not fail the tick.
             _pre_pass(paths, "the dashboard worker heal", lambda: heal(paths))
+            from boxmunge.identity import idp_heal
+            _pre_pass(paths, "the identity service heal", lambda: idp_heal.heal(paths))
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")

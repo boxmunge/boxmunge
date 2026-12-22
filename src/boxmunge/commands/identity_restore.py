@@ -34,9 +34,9 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from boxmunge.identity import realms
+from boxmunge.identity import maintenance, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
@@ -51,6 +51,8 @@ from boxmunge.identity.restore_source import (
     SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot,
     survey)
 from boxmunge.identity.root_dir import RootDirError
+from boxmunge.lock_file import RootLockDirError
+from boxmunge.state import StateError
 
 USAGE = ("sudo boxmunge-server identity restore <realm> (<snapshot> | --pre-upgrade) "
          "[--incident-cut <seq>] [--yes]")
@@ -111,12 +113,16 @@ class Restore:
     ask: Callable[[str], str | None]
     notice: Callable[[str], None]                   # audited and sent as a priority-0 notice
     out: Callable[[str], None] = print
+    # The store schema the identity service reads (`health`, or a failed restore's marker).
+    readable: int | None = field(default=None, init=False)
 
-    def _check_realm(self, realm: str) -> dict | None:
+    def _check_realm(self, realm: str, stopped: dict | None) -> dict | None:
         entry = (realms.load(self.paths) or realms.empty())["realms"].get(realm)
         if entry and entry["state"] == "retired":
             raise Refused(f"Realm {realm} was retired; a retired realm is never restored.",
                           "Choose another realm name for a new realm.")
+        if stopped is not None:
+            return entry     # the service is down on purpose; realms.json has caught a retired realm
         try:
             self.idp.call("realm.status", {"realm": realm})
         except IdentityRefusal as exc:
@@ -126,6 +132,23 @@ class Restore:
             if exc.code != "realm_not_found":
                 raise
         return entry
+
+    def _left_stopped(self, realm: str) -> dict | None:
+        """A failed restore's marker, which only a restore of that realm may finish (it runs with
+        the service down). A switch's marker is the unit restart's to clear, not a restore's."""
+        stopped = maintenance.left_stopped(self.paths)
+        if stopped is None:
+            return None
+        if stopped["by"] != "restore":
+            raise Refused(f"The identity service was left stopped by a failed image switch: {stopped['why']}",
+                          stopped["fix"])
+        if stopped["realm"] != realm:
+            raise Refused(f"A restore of realm {stopped['realm']} stopped half-way, so the identity service stays "
+                          f"stopped until that restore finishes; realm {realm} can't be restored before then.",
+                          stopped["fix"])
+        self.out(f"Finishing the restore of realm {realm} that stopped half-way: the identity service stays "
+                 f"stopped until the snapshot is placed.")
+        return stopped
 
     def _confirm(self, args: Args, record: dict, members) -> None:
         names = ", ".join(m.project for m in members) or "none deployed"
@@ -230,7 +253,7 @@ class Restore:
                     newer = self._newer_journal(owner, name)
                     if newer is not None:
                         journals.append((name, newer, True))
-            self._swap(args, realm_id, plain, journals)
+            self._swap(args, realm_id, plain, journals, record["file"])
         finally:
             for fd in [plain] + [fd for _, fd, _ in journals]:
                 os.close(fd)
@@ -260,9 +283,17 @@ class Restore:
                  f"{copy[1]['last_seq']}), which extends it.")
         return fd
 
-    def _swap(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]]) -> None:
-        """Stop, place, start. When placing fails, the containers start again only if the
-        realm's old store is intact; otherwise they stay stopped and the owner is told."""
+    def _swap(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]],
+              snapshot: str) -> None:
+        """Stop, place, start, holding the maintenance lock throughout (root's heal starts
+        nothing meanwhile). When placing fails, the containers start again only if the
+        realm's old store is intact; otherwise they stay stopped, marked so (maintenance),
+        and the owner is told."""
+        with maintenance.held(self.paths):
+            self._swap_held(args, realm_id, plain, journals, snapshot)
+
+    def _swap_held(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]],
+                   snapshot: str) -> None:
         intact = True
         try:
             self.runtime.stop()
@@ -278,12 +309,16 @@ class Restore:
             if intact:
                 self.runtime.start()
                 raise
-            raise Refused(f"Placing the snapshot of realm {args.realm} failed after its store was replaced "
-                          f"({exc}). The identity service is left stopped, so every realm on this box stays "
-                          f"paused rather than serving a half-placed store.",
-                          f"Fix what it names, then run the restore again; it places everything again: {USAGE}") \
-                from exc
+            why = (f"Placing the snapshot of realm {args.realm} failed after its store was replaced ({exc}). The "
+                   f"identity service is left stopped, so every realm on this box stays paused rather than "
+                   f"serving a half-placed store.")
+            fix = (f"Fix what it names, then run the restore again (it works with the service stopped and places "
+                   f"everything again): sudo boxmunge-server identity restore {args.realm} {snapshot}")
+            maintenance.mark_left_stopped(self.paths, "restore", why, fix, realm=args.realm,
+                                          store_schema=self.readable)
+            raise Refused(why, fix) from exc
         self.runtime.start()
+        maintenance.clear_left_stopped(self.paths, "restore")
 
     def _accept_keys(self, args: Args, view: View) -> None:
         """Records signed by keys this box doesn't trust: each key's fingerprint is shown and
@@ -306,7 +341,8 @@ class Restore:
     def run(self, args: Args) -> int:
         """Read and check everything, ask every question, then hold the store lock only for
         the work (the shipping tick skips meanwhile and records that it did)."""
-        entry = self._check_realm(args.realm)
+        stopped = self._left_stopped(args.realm)
+        entry = self._check_realm(args.realm, stopped)
         view = survey(self.store, self.offbox, self.sealer, args.realm)
         for warning in view.warnings:
             self.out(f"WARNING: {warning}")
@@ -318,8 +354,9 @@ class Restore:
             for text in listing(records) or ["  none"]:
                 self.out(text)
             raise Refused("Name the snapshot to restore, or --pre-upgrade.", USAGE)
-        readable = self.idp.call("health", {})["store_schema"]
-        record, passed = pick_snapshot(records, args.realm, args.snapshot, readable)
+        self.readable = (stopped["store_schema"] if stopped is not None
+                         else self.idp.call("health", {})["store_schema"])
+        record, passed = pick_snapshot(records, args.realm, args.snapshot, self.readable)
         for text in passed:
             self.out(text)
         members = members_of(self.paths, args.realm, entry)
@@ -425,7 +462,8 @@ def main(argv: list[str] | None = None) -> int:
                           lambda text: deliver(paths, who, None, [text]))
         return restore.run(args)
     except (Refused, SourceRefused, RestoreError, IdpRuntimeError, IdentityRefusal, ProvisionRefused,
-            OffboxError, SealRefused, BackupsBusy, RootDirError, ConfigError, realms.RealmsFileError) as exc:
+            OffboxError, SealRefused, BackupsBusy, RootDirError, ConfigError, realms.RealmsFileError,
+            StateError, RootLockDirError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 65
 

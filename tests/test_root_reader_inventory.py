@@ -56,6 +56,7 @@ ELSEWHERE: dict[Site, str] = {
     ("identity/release_source.py", "read_image"): "identity/test_identity_ensure_wrapper.py (brand images read from the release tree with the no-follow cap)",
     ("identity/gate_probe.py", "last_result"): "identity/test_gate_probe.py (root-written probe record; malformed refused)",
     ("identity/gate_probe.py", "running_image"): "identity/test_gate_probe.py (approved Caddy digest from the override, bounded no-follow read)",
+    ("identity/maintenance.py", "left_stopped"): "identity/test_idp_heal.py (root's left-stopped marker: no-follow, 64 KiB cap, unreadable and malformed refused, never read as absent)",
     ("identity/auth_host_list.py", "read"): "identity/test_caddy_gate_platform.py (deploy-readable auth-host list: no-follow, 1 MiB cap, link, unreadable and malformed refused)",
     ("identity/auth_host_list.py", "write"): "identity/test_caddy_gate_platform.py (the same list, read before an unchanged rewrite is skipped)",
     ("supply_chain/caddy_revert.py", "read_history"): "test_caddy_revert.py (root's Caddy switch record in root:deploy config/: no-follow, 64 KiB cap, malformed refused)",
@@ -164,6 +165,7 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 RAW_READS: dict[str, int] = {
     "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
     "identity/image_pin.py": 2,  # image_source.json and image_pin.json: package data in the installed code
+    "identity/seccomp.py": 1,  # the vendored seccomp profiles.json: package data in the installed code
     "identity/image_check.py": 1,  # identity/service.json: root's 0600 record in root's 0711 identity/
     # identity/compose.yml: the package template, and root's 0600 render in root's 0711 identity/
     "identity/service.py": 2,

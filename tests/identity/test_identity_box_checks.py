@@ -52,7 +52,14 @@ def test_service_state_faults(box, probes, state, words):
 def test_a_stopped_service_is_reported_once_without_asking_it(box, probes):
     probes(service=service(active=False))
     got = run(*box)
-    assert got.detail.count("Fix:") == 1 and "run sudo systemctl start boxmunge-idp.service (needs root)" in got.detail
+    assert got.detail.count("Fix:") == 1 and "restarts the identity service on its own" in got.detail
+    assert "sudo" not in got.detail                       # root's heal is still trying (idp_heal)
+
+
+def test_a_stopped_service_that_is_not_enabled_names_the_enable(box, probes):
+    probes(service=service(active=False, enabled=False))
+    got = run(*box)
+    assert "run sudo systemctl enable --now boxmunge-idp.service (needs root)" in got.detail
 
 
 def test_a_version_other_than_the_pin_is_an_error(box, probes):

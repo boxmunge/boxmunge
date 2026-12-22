@@ -74,8 +74,10 @@ def rebuild_entry(status: dict, block_of: Callable[[str], dict | None]) -> dict:
 
 
 def reconcile(paths, idp: AdminClient, realm: str, *,
-              block_of: Callable[[str], dict | None] | None = None) -> list[str]:
-    """Rebuild `realm`'s entry under the realm lock; the lines say what was rebuilt."""
+              block_of: Callable[[str], dict | None] | None = None,
+              after_save: Callable[[], None] | None = None) -> list[str]:
+    """Rebuild `realm`'s entry under the realm lock; the lines say what was rebuilt.
+    `after_save` runs under the same lock once realms.json is written (the auth-host sites)."""
     block_of = block_of or (lambda project: deployed_block(paths, project, realm))
     lines: list[str] = []
     with realm_lock(paths, realm, "reconcile"):
@@ -107,6 +109,8 @@ def reconcile(paths, idp: AdminClient, realm: str, *,
                         f"from {project}, deploy, and report the stray client.")
             data["realms"][realm] = entry
             realms.save(paths, data)
+        if after_save is not None:
+            after_save()
     lines.append(f"Rebuilt realm {realm} from the identity service (revision {entry['revision']}, "
                  f"auth host {entry['auth_host']}).")
     for project, member in sorted(entry["members"].items()):

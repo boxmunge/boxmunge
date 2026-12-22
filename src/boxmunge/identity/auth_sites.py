@@ -7,7 +7,13 @@ and X-Forwarded-Proto https; the proxy answers everything else 404 itself.
 The file lives beside the UI's sites in caddy/ui-sites (root:root 0755,
 imported before the project sites), so no deploy-written site file can
 change or remove it, and Caddy serves these exact sites before any project
-wildcard. Every function here runs under caddy_config_lock.
+wildcard. Every function here runs under caddy_config_lock; `sync` takes it.
+
+`sync` is the one writer: root's identity helper runs it on every identity
+ensure (commands.identity_ensure.serve_auth_hosts), before the gate probe
+and again once a new realm is in realms.json, so a deploy's own probe finds
+its auth host served. It derives the sites from realms.json, so a later
+deploy finds them unchanged and leaves the file alone.
 """
 from __future__ import annotations
 
@@ -16,7 +22,7 @@ from collections.abc import Iterable
 
 from boxmunge import ui_sites
 from boxmunge.caddy import _access_log_lines
-from boxmunge.docker import CaddyConfigRejected, caddy_reload_locked
+from boxmunge.docker import CaddyConfigRejected, caddy_config_lock, caddy_reload_locked
 from boxmunge.fileutil import durable_unlink
 from boxmunge.identity.caddy_gate import FRONT_UPSTREAM, front_headers, transport_lines
 from boxmunge.ui_config import validate_host
@@ -52,6 +58,32 @@ def generate(auth_hosts: Iterable[str]) -> str:
                   "    handle {", f'        respond "{NOT_FOUND}" 404', "    }"]
         sites.append("\n".join([*lines, "}", ""]))
     return "\n".join(sites)
+
+
+def live_hosts(data: dict | None) -> list[str]:
+    """The auth hosts of realms.json's realms that are not retired (sorted)."""
+    if data is None:
+        return []
+    return sorted({e["auth_host"] for e in data["realms"].values() if e["state"] != "retired"})
+
+
+def sync(paths) -> bool:
+    """Make the sites serve exactly the live realms' auth hosts: write them
+    (or remove them, with no realm left) when they differ from the file.
+    True when Caddy was reloaded. An unchanged file is not reloaded: every
+    deploy reloads Caddy after it, which also finishes a publish a crash cut
+    short. Raises RealmsFileError, ValueError, OSError or DockerError
+    (CaddyConfigRejected with the file put back)."""
+    from boxmunge.identity import realms
+    hosts = live_hosts(realms.load(paths))
+    with caddy_config_lock(paths.state):
+        if not hosts:
+            return remove(paths)
+        content = generate(hosts)
+        if ui_sites._read(site(paths)) == content:
+            return False
+        publish(paths, content)
+        return True
 
 
 def publish(paths, content: str) -> None:

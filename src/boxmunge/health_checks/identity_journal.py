@@ -33,7 +33,12 @@ def shipping_findings(state: dict, rows: dict[str, dict], now: datetime, found: 
                            f"with this box.",
                   _LOGS)
     for failure in state["failures"]:
-        found.add("error", failure["message"], _LOGS)
+        # A refusal carries its own fix ("... Fix: ..."): one Fix per finding, the specific one.
+        message, sep, fix = failure["message"].rpartition(" Fix: ")
+        if sep:
+            found.add("error", message, fix)
+        else:
+            found.add("error", failure["message"], _LOGS)
     for error in state["errors"]:
         found.add("error", f"Journal copy of realm {error['realm']} at entry {error['seq']}: {error['message']}",
                   "keep every copy as it is and follow the steps in the message")

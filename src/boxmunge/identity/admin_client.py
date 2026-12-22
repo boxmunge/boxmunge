@@ -80,7 +80,8 @@ class UnixSocketTransport:
                 raise IdentityRefusal(
                     "connect", "internal", None,
                     f"Can't reach the identity service at {self.path} ({exc.strerror or exc}).",
-                    "Start it with: sudo boxmunge-server identity enable, then check boxmunge health.",
+                    ("Check boxmunge health: root's health check restarts the identity service on its own, "
+                     "and if it has stopped trying, health names the fix."),
                 ) from exc
             sock.settimeout(remaining())
             sock.sendall(line)

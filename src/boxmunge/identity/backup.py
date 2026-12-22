@@ -211,8 +211,8 @@ class Backups(Shipping):
     # ---- retention and shipping -------------------------------------------------
     def prune(self) -> list[str]:
         """Local retention: daily snapshots beyond DAILY_KEEP, superseded pre-upgrade
-        snapshots after the grace period, and pre-anchor journal copies no kept
-        snapshot predates. The same copies go off-box at the next ship, so the
+        snapshots after the grace period (never a realm's newest of a store schema), and
+        pre-anchor journal copies no kept snapshot predates. The same copies go off-box at the next ship, so the
         off-box store is bounded like the local one. Returns what was removed."""
         removed: list[str] = []
         superseded = superseded_pins(self.store)
@@ -222,8 +222,11 @@ class Backups(Shipping):
         for realm in self.store.realms():
             records = self.store.snapshot_records(realm)
             daily = [r for r in records if r["kind"] == "daily"]
+            # The newest pre-upgrade snapshot of each store schema is always kept: it is what
+            # `identity restore --pre-upgrade` picks for an identity service that reads that schema.
+            newest = {r["store_schema"]: r["file"] for r in records if r["kind"] == "pre-upgrade"}
             doomed = daily[:-DAILY_KEEP] + [
-                r for r in records if r["kind"] == "pre-upgrade"
+                r for r in records if r["kind"] == "pre-upgrade" and r["file"] not in newest.values()
                 and all(pin in superseded and now >= superseded[pin] + PRE_UPGRADE_GRACE
                         for pin in pins_covered(switches, r))]
             for r in doomed:

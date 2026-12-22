@@ -143,13 +143,36 @@ def _recover_earlier(paths, prov: Provisioner, project: str, release: str, out: 
             return
 
 
+# The service's start and the gate probe share this much of the helper's budget, so the
+# provisioning and the auth-host reload after them still fit inside RUNTIME_LIMIT_SECONDS.
+SETUP_SECONDS = 40
+
+
 def start_service(paths) -> list[str]:
-    """The identity service's start hook (identity.service.ensure_running): tests replace it."""
-    from boxmunge.identity.service import ServiceError, ensure_running
+    """The identity service's start hook: start it (identity.service.ensure_running),
+    then the gate probe it needs before any identity deploy (ensure_probed). Tests replace it."""
+    import time
+
+    from boxmunge.identity.service import ServiceError, ensure_probed, ensure_running
+    deadline = time.monotonic() + SETUP_SECONDS
     try:
-        return ensure_running(paths)
+        lines = ensure_running(paths)
+        return lines + ensure_probed(paths, deadline=deadline)
     except ServiceError as exc:
         raise HelperError(EXIT_TRANSPORT, *_split(str(exc))) from exc
+
+
+def serve_auth_hosts(paths, *, retry: str = "deploy again") -> None:
+    """Caddy serves every live realm's auth host (identity.auth_sites.sync): tests replace it.
+    `retry` ends the fix: what the owner runs once Caddy's problem is fixed."""
+    from boxmunge.docker import DockerError
+    from boxmunge.identity import auth_sites
+    try:
+        auth_sites.sync(paths)
+    except (DockerError, ValueError) as exc:
+        raise HelperError(EXIT_TRANSPORT, f"Caddy could not be given the identity realms' sign-in hosts: "
+                          f"{str(exc).rstrip('.')}.",
+                          f"Fix what it names (boxmunge health shows Caddy's state), then {retry}.") from exc
 
 
 def ensure(paths, idp_factory, req: Request) -> Outcome:
@@ -161,7 +184,8 @@ def ensure(paths, idp_factory, req: Request) -> Outcome:
     if req.staging and block is not None and identity_absent(paths):
         raise ProvisionRefused(staging_before_production(req.project, block["realm"]))
     if block is not None:
-        out.lines += start_service(paths)     # the first identity deploy starts the identity service
+        serve_auth_hosts(paths)               # the realms' sign-in hosts, which the probe checks
+        out.lines += start_service(paths)     # the first identity deploy starts the service and probes
     idp = idp_factory()
     prov = _provisioner(paths, idp, release.read_image)
     if not req.staging:
@@ -169,6 +193,8 @@ def ensure(paths, idp_factory, req: Request) -> Outcome:
     done = prov.ensure(req.project, block, staging=req.staging, release=release.ref)
     out.lines += done.lines
     out.notices += done.notices
+    if block is not None:
+        serve_auth_hosts(paths)               # a new realm's auth host, before the deploy probes it
     return out
 
 

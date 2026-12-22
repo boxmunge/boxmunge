@@ -7,7 +7,7 @@ import os
 import pytest
 
 from boxmunge.commands.identity_restore import Refused
-from boxmunge.identity import auth_host_list, host_paths
+from boxmunge.identity import auth_host_list, host_paths, maintenance
 from boxmunge.identity.backup_store import _JOURNAL_KEYS, _check
 from boxmunge.identity.idp_runtime import HostRuntime, PlaceError
 from boxmunge.identity.journal_ship import read_state, tick
@@ -169,6 +169,84 @@ def test_a_failed_place_starts_the_service_only_if_the_old_store_is_intact(ibox,
         assert runtime.calls == ["stop", "place_snapshot", "start"]
     else:
         assert runtime.calls == ["stop", "place_snapshot"] and "left stopped" in str(raised.value)
+    assert (maintenance.left_stopped(ibox.paths) is None) == intact
+
+
+class DownUntilStarted(FakeRuntime):
+    """The containers are stopped (a failed place left them so) until start: the identity
+    service answers nothing before then."""
+
+    def __init__(self, fake, up=False):
+        super().__init__(fake)
+        self.up = up
+        fake.before["health"] = fake.before["realm.status"] = self._answer
+
+    def _answer(self, fake, args):
+        if not self.up:
+            raise AssertionError("the identity service was asked while it is stopped")
+
+    def stop(self):
+        super().stop()
+        self.up = False
+
+    def start(self):
+        super().start()
+        self.up = True
+
+
+def test_a_rerun_restore_finishes_with_the_service_down_and_lets_the_heal_work_again(ibox, monkeypatch):
+    """36: the marker's fix (run the restore again) must work while everything is stopped."""
+    import subprocess
+    from boxmunge.identity import idp_heal
+    monkeypatch.setattr(idp_heal, "log_warning", lambda *a, **k: None)
+    snap = _snapshot(ibox)
+    with pytest.raises(Refused) as failed:
+        Run(ibox, runtime=FailingPlace(ibox.fake, intact=False))("shop", snap, "--yes")
+    marker = maintenance.left_stopped(ibox.paths)
+    assert marker["realm"] == "shop" and isinstance(marker["store_schema"], int)
+    assert marker["fix"].endswith(f"sudo boxmunge-server identity restore shop {snap}")
+    assert marker["fix"] in str(failed.value)
+    runtime = DownUntilStarted(ibox.fake)
+    run = Run(ibox, runtime=runtime)
+    assert run("shop", snap, "--yes") == 0
+    assert "Finishing the restore of realm shop that stopped half-way" in run.text()
+    assert runtime.calls[:3] == ["stop", "place_snapshot", "start"]
+    assert maintenance.left_stopped(ibox.paths) is None
+    calls = []
+    idp_heal.heal(ibox.paths, statuses=lambda: dict.fromkeys(host_paths.CONTAINERS, "exited"),
+                  systemctl=lambda *a: calls.append(a) or subprocess.CompletedProcess(
+                      a, 0, "active\n" if a[0] == "show" else "", ""))
+    assert ("restart", "--no-block", host_paths.UNIT) in calls
+
+
+def test_a_left_stopped_restore_of_one_realm_refuses_another(ibox):
+    snap = _snapshot(ibox)
+    with pytest.raises(Refused):
+        Run(ibox, runtime=FailingPlace(ibox.fake, intact=False))("shop", snap, "--yes")
+    with pytest.raises(Refused, match="A restore of realm shop stopped half-way"):
+        Run(ibox, runtime=DownUntilStarted(ibox.fake))("blog", "x", "--yes")
+
+
+def test_a_failed_place_keeps_the_heal_off_until_a_restore_succeeds(ibox, monkeypatch):
+    """Root's tick must not start a half-placed store; the restore that finishes clears it."""
+    import subprocess
+    from boxmunge.identity import idp_heal
+    monkeypatch.setattr(idp_heal, "log_warning", lambda *a, **k: None)
+    snap = _snapshot(ibox)
+    with pytest.raises(Refused):
+        Run(ibox, runtime=FailingPlace(ibox.fake, intact=False))("shop", snap, "--yes")
+    calls = []
+
+    def ctl(*args):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "active\n" if args[0] == "show" else "", "")
+    stopped = dict.fromkeys(host_paths.CONTAINERS, "exited")
+    idp_heal.heal(ibox.paths, systemctl=ctl, statuses=lambda: stopped)
+    assert calls == []
+    assert Run(ibox)("shop", snap, "--yes") == 0
+    assert maintenance.left_stopped(ibox.paths) is None
+    idp_heal.heal(ibox.paths, systemctl=ctl, statuses=lambda: stopped)
+    assert ("restart", "--no-block", host_paths.UNIT) in calls
 
 
 def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):

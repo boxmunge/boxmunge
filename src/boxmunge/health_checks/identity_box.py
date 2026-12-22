@@ -26,7 +26,7 @@ ROLLBACK = ("roll the box back to the previous release, whose identity service s
             "with `upgrade --target <previous version>` (if that is refused, "
             + as_root("boxmunge-upgrade force-target <previous version>")
             + "), or upgrade again with `upgrade --target <version>` once a fixed release is out")
-START = as_root(f"systemctl start {UNIT}")
+ENABLE = as_root(f"systemctl enable --now {UNIT}")
 RESTART = as_root(f"systemctl restart {UNIT}")
 
 
@@ -48,23 +48,68 @@ def container_image(docker, name: str) -> str | None:
     raise ServiceError(f"docker could not inspect {name}: {(result.stderr or '').strip()[-300:]}")
 
 
-def health_state(paths: BoxPaths, docker, unit_active) -> dict:
-    """active, this release's pinned digest, its version once checked on this box (else None),
-    and each container's image. Raises ImageRefused for an unreadable pin or record."""
+def container_status(docker, name: str) -> str | None:
+    """The container's state (running, exited, ...); None when there is no such container.
+    Raises ServiceError when Docker does not answer."""
+    from boxmunge.identity.service import ServiceError
+    result = docker.run("container", "inspect", "--format", "{{.State.Status}}", name, timeout=PROBE_TIMEOUT)
+    if result.returncode == 0:
+        return result.stdout.strip()
+    if "no such" in (result.stderr or "").lower():
+        return None
+    raise ServiceError(f"docker could not inspect {name}: {(result.stderr or '').strip()[-300:]}")
+
+
+def health_state(paths: BoxPaths, docker, unit_active, unit_enabled, heal_tries=None) -> dict:
+    """active and enabled, this release's pinned digest, its version once checked on this box
+    (else None), each container's image and state, the heal's tries in a row (idp_heal), and
+    whether a restore or switch holds the service or left it stopped (maintenance).
+    Raises ImageRefused for an unreadable pin or record."""
+    from boxmunge.identity import idp_heal, maintenance
     from boxmunge.identity.image_check import box_pin
     from boxmunge.identity.service import pinned
     record = pinned(paths)
-    return {"active": unit_active(), "digest": box_pin().digest,
+    return {"active": unit_active(), "enabled": unit_enabled(), "digest": box_pin().digest,
             "version": None if record is None else record.version,
-            "containers": {n: container_image(docker, n) for n in host_paths.CONTAINERS}}
+            "containers": {n: container_image(docker, n) for n in host_paths.CONTAINERS},
+            "states": {n: container_status(docker, n) for n in host_paths.CONTAINERS},
+            "heal_tries": (heal_tries or idp_heal.failures)(paths),
+            "maintenance": maintenance.busy(paths), "left_stopped": maintenance.left_stopped(paths)}
+
+
+def _heal_fix(state: dict, names: str) -> str:
+    """While root's tick is still restarting it (idp_heal), the owner only waits. A unit
+    that is not enabled is never started by the heal (it is off on purpose, or by hand)."""
+    from boxmunge.heal_tries import MAX_TRIES
+    stopped = state["left_stopped"]
+    if stopped is not None:
+        return f"It was left stopped on purpose, and nothing restarts it on its own: {stopped['why']} {stopped['fix']}"
+    if state["maintenance"]:
+        return ("Nothing to run: a realm restore or an image switch has the identity service stopped while it "
+                "works, and starts it when it is done. Check boxmunge health again in a few minutes")
+    if not state["enabled"]:
+        return f"It is not enabled, so nothing starts it on its own: {ENABLE}; if it fails, {logs(UNIT)}"
+    tries = state["heal_tries"]
+    if tries < MAX_TRIES:
+        done = f"it has tried {tries} of {MAX_TRIES} times" if tries else "it tries up to " + str(MAX_TRIES) + " times"
+        return (f"Nothing to run yet: root's health check restarts the identity service on its own ({done}). "
+                f"Check boxmunge health again in a few minutes")
+    return (f"Automatic restarts stopped after {MAX_TRIES} tries. Read {logs(UNIT)} and docker logs of "
+            f"{names}, fix what they name, then {RESTART}")
 
 
 def service_findings(state: dict, found: Findings) -> bool:
     """Containers against this release's pin. False when the service is not up at all."""
     if not state["active"]:
         found.add("error", "The identity service is not running, so nobody can sign in through it.",
-                  f"{START}; if it fails, {logs(UNIT)}")
+                  _heal_fix(state, "its containers"))
         return False
+    down = [n for n in host_paths.CONTAINERS
+            if state["containers"][n] is not None and state["states"][n] != "running"]
+    if down:
+        what = ", ".join(f"{n} ({state['states'][n]})" for n in down)
+        found.add("error", f"The identity service's {what} is not running, so sign-in is down until it is.",
+                  _heal_fix(state, ", ".join(down)))
     if state["version"] is None:
         found.add("warn", "This release's identity service image has not been checked on this box yet.",
                   f"{RESTART}; it checks the image before it starts")

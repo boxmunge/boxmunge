@@ -132,7 +132,7 @@ What the app sees:
 
 **Sign-out of a gated site.** `/__boxmunge/gate/signout` on any gated host shows a confirmation page; confirming ends the person's realm session (they are signed out of every app in the realm).
 
-**Gate probe.** After Caddy loads the new site and before the deploy is recorded, a probe checks the result through Caddy: a request with no cookie must get the sign-in redirect (not an error), the realm's discovery document must show the expected issuer, and the cookie handling above must hold. If it fails, the project's site is replaced with the maintenance page (`503`) and the deploy fails, naming the fix. Separately, identity deploys are refused until the running Caddy build has passed the gate probe (`sudo /opt/boxmunge/bin/boxmunge-identity probe` runs it; the refusal names it).
+**Gate probe.** After Caddy loads the new site and before the deploy is recorded, a probe checks the result through Caddy: a request with no cookie must get the sign-in redirect (not an error), the realm's discovery document must show the expected issuer, and the cookie handling above must hold. If it fails, the project's site is replaced with the maintenance page (`503`) and the deploy fails, naming the fix. Separately, identity deploys are refused until the running Caddy build has passed the gate probe. The first identity deploy on a Caddy build runs that probe itself, right after it starts the identity service, so a new box needs no manual step; if the probe takes longer than the deploy can wait, the deploy says to run it again in a minute. A failed probe is not re-run by later deploys: fix what it names, then run `sudo /opt/boxmunge/bin/boxmunge-identity probe` (the refusal names it).
 
 **Route order.** Caddy tries a site's routes longest path first, so a longer route inside a gated prefix takes its requests with its own gate or none. For example, `/admin/public` takes requests before a gated `/admin*`. Validation warns and names both routes; gate the longer route the same way or move it outside the prefix.
 
@@ -304,7 +304,7 @@ The owner's steps run as root (`sudo boxmunge-server identity ...`); the deploy 
 | Command | What it does |
 |---|---|
 | `identity reconcile <realm>` | Rebuild the realm's record on the box from the identity service. |
-| `identity retire <realm>` | End a realm for good. You type the realm name; the name can never be used again. A retire that stopped part-way is finished by running it again (no name to type then). |
+| `identity retire <realm>` | End a realm for good. You type the realm name; the name can never be used again. A retire that stopped part-way is finished by running it again (no name to type then). boxmunge can't confirm that the identity service dropped a retired realm's signing keys; restarting `boxmunge-idp.service` runs the identity service's own clean-up. |
 | `identity prune <realm>` | Purge the realm's disabled roles and their assignments. |
 | `identity restore <realm> (<snapshot> \| --pre-upgrade) [--incident-cut N] [--yes]` | Put a realm back from a snapshot, or from just before the last upgrade, and finish it. Every realm pauses while the identity service restarts. |
 | `identity offbox-adopt <realm>` | Make the realm's off-box records this box's own after a rebuild or a rollback. You type the realm name. |

@@ -151,15 +151,16 @@ def test_ensure_staging_flag(paths, monkeypatch):
     assert rec.calls[0][0][-3:] == ["ensure", "shop", "--staging"]
 
 
-def test_gate_probe_failure_refuses_identity_deploys_only(paths, monkeypatch, no_gates):
-    no_gates.deploy_blocked = lambda p: "The gate probe failed for Caddy sha256:abc (cookie strip)."
-    rec = Recorder(monkeypatch)
-    with pytest.raises(DeployRefused, match="gate probe failed"):
+def test_the_gate_probe_is_root_s_check_so_the_first_identity_deploy_reaches_the_helper(paths, monkeypatch, no_gates):
+    """Rehearsal 5a: refusing here, before the helper had started the identity
+    service and run the probe, stopped every first identity deploy. The helper
+    probes and refuses (test_first_identity_deploy.py); its refusal comes back."""
+    no_gates.deploy_blocked = lambda p: pytest.fail("the deploy side read the probe record")
+    rec = Recorder(monkeypatch, rc=65, stderr=b"Identity deploys are stopped: the gate probe failed on Caddy "
+                                                b"sha256:abc. Fix: put the previous Caddy back.\n")
+    with pytest.raises(DeployRefused, match="gate probe failed on Caddy sha256:abc. Fix: put the previous"):
         client.ensure(paths, "shop", staging=False)
-    assert rec.calls == []
-    paths.project_manifest("shop").write_text(yaml.safe_dump(manifest("shop", identity=False)))
-    client.ensure(paths, "shop", staging=False)
-    assert len(rec.calls) == 1
+    assert rec.calls[0][0][-2:] == ["ensure", "shop"]
 
 
 def _probation(paths, previous_slot="a"):
