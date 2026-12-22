@@ -269,15 +269,92 @@ def test_aide_db(box):
     box.write(checks_host.AIDE_DB, b"/etc/passwd 0 1\n")
     box.write(checks_host.AIDE_DB + ".new", b"")
     r = checks_host.check_aide_db(box.ctx())
-    assert r.status == PASS and "aide.db.new present" in r.line
+    assert r.status == PASS and "aide.db.new" not in r.line   # Debian's own file: normal
     box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, out="active\n")
     assert checks_host.check_aide_db(box.ctx()).status == SKIP
 
 
-@pytest.mark.parametrize("state,expected", [("rebuilt", PASS), ("current", PASS), ("refused", FAIL), ("failed", FAIL)])
+@pytest.mark.parametrize("state,expected", [("rebuilt", PASS), ("current", PASS), ("refused", FAIL), ("failed", FAIL)])  # empty examples
 def test_aide_rebaseline(box, state, expected):
     box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": state, "message": "m", "examples": []}))
     assert checks_host.check_aide_rebaseline(box.ctx()).status == expected
+
+
+def test_aide_rebaseline_refused_with_examples_passes_on_the_a3_record(box):
+    box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
+    r = checks_host.check_aide_rebaseline(box.ctx())
+    assert r.status == PASS and "/etc/audit/audit.rules" in r.line and "2414" in r.line
+
+
+def _a3_box(box, mtime):
+    import os
+    box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
+    box.write(checks_host.AIDE_DB, b"db")
+    os.utime(box.root / checks_host.AIDE_DB.lstrip("/"), (mtime, mtime))
+
+
+def test_aide_db_is_kept_on_a_refusal(box):
+    from datetime import datetime, timezone
+    begin = "2026-12-22T04:35:47Z"
+    began = datetime.fromisoformat(begin.replace("Z", "+00:00")).timestamp()
+    _a3_box(box, began - 4 * 86400)   # A3: aide.db dated 12-18
+    assert checks_host.check_aide_db_kept(box.ctx(since=begin)).status == PASS
+    _a3_box(box, began + 60)
+    r = checks_host.check_aide_db_kept(box.ctx(since=begin))
+    assert r.status == FAIL and "changed after the upgrade began" in r.line
+    assert checks_host.check_aide_db_kept(box.ctx(since=None, profile="fresh")).status == SKIP
+
+
+def test_aide_db_kept_skips_when_the_rebaseline_did_not_refuse(box):
+    box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": "rebuilt", "message": "m", "examples": []}))
+    assert checks_host.check_aide_db_kept(box.ctx(since="2026-12-22T04:35:47Z")).status == SKIP
+
+
+def test_aide_leftover(box):
+    assert checks_host.check_aide_leftover(box.ctx()).status == SKIP
+    box.write(checks_host.AIDE_RULES, "")
+    box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, rc=3, out="inactive\n")
+    box.write("/var/lib/aide/aide.db.new", b"")          # Debian's own: not a leftover
+    assert checks_host.check_aide_leftover(box.ctx()).status == PASS
+    box.write("/var/lib/aide/aide.db.boxmunge-new", b"")
+    box.write("/var/lib/aide/.boxmunge-aide-x1.conf", "x")
+    r = checks_host.check_aide_leftover(box.ctx())
+    assert r.status == FAIL and "aide.db.boxmunge-new" in r.line and ".boxmunge-aide-x1.conf" in r.line
+
+
+def _health_with_aide(box, row_text):
+    doc = json.loads(fx("health-root-B.json"))
+    doc["checks"] = [c for c in doc["checks"] if c["name"] != "aide"] + [json.loads(row_text)]
+    _health(box, json.dumps(doc))
+
+
+def test_aide_health_row_on_the_a3_refusal(box):
+    box.write(checks_host.AIDE_RULES, "")
+    box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
+    _health_with_aide(box, fx("aide-health-row-A3.json"))
+    assert checks_host.check_aide_health_row(box.ctx()).status == PASS
+    bad = json.loads(fx("aide-health-row-A3.json"))
+    bad["detail"] = "AIDE installed; None"
+    _health_with_aide(box, json.dumps(bad))
+    assert checks_host.check_aide_health_row(box.ctx()).status == FAIL
+    bad.update(status="warn", detail="database not rebuilt: /etc/audit/audit.rules")
+    _health_with_aide(box, json.dumps(bad))
+    assert "should be ok" in checks_host.check_aide_health_row(box.ctx()).line
+
+
+def test_an_applied_but_incomplete_install_is_an_expected_incomplete_skip_not_a_fail(box):
+    box.write("/root/up.txt", fx("upgrade-applied-incomplete-A3.txt"))
+    ctx = box.ctx(transcript="/root/up.txt", exit_code=0, expect_version="0.13.6-rc.3")
+    r = checks_upgrade.check_complete(ctx)
+    assert r.status == SKIP and r.line.startswith("expected-incomplete")
+    r = checks_upgrade.check_install_marked(ctx)
+    assert r.status == SKIP and r.line.startswith("expected-incomplete")
+    assert checks_upgrade.check_tx_incomplete(ctx).status == FAIL     # the steps themselves still fail
+    # No transcript: an absent marker is a plain failure.
+    assert checks_upgrade.check_install_marked(box.ctx(expect_version="0.13.6-rc.3")).status == FAIL
+    # The WARN names another release: not excused.
+    other = box.ctx(transcript="/root/up.txt", expect_version="0.13.7")
+    assert checks_upgrade.check_complete(other).status == FAIL
 
 
 def test_crowdsec(box):

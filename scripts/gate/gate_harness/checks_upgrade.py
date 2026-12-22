@@ -65,6 +65,10 @@ def check_install_marked(ctx: Ctx) -> Result:
     path = f"{ROOT}/upgrade-root/installer.sha256"
     if ctx.exists(path):
         return passed(f"{path} present")
+    tx = _transcript(ctx)
+    if tx is not None and tx.applied_incomplete:
+        return skipped(f"expected-incomplete: {path} absent and the transcript says install steps did not "
+                       "complete; TX-INCOMPLETE names them")
     return failed(f"{path} absent: install.sh noted a step incomplete; the transcript lists "
                   "it above 'Install not marked complete'")
 
@@ -149,7 +153,12 @@ def check_complete(ctx: Ctx) -> Result:
     tx = _transcript(ctx)
     if tx is None:
         return skipped(NO_TRANSCRIPT)
-    return passed(tx.complete) if tx.complete else failed("no completion line for this release in the transcript")
+    if tx.complete:
+        return passed(tx.complete)
+    if tx.applied_incomplete:
+        return skipped(f"expected-incomplete: the transcript has the applied-but-steps-did-not-complete WARN, "
+                       f"not the completion line ({tx.applied_incomplete[-90:]})")
+    return failed("no completion line for this release in the transcript")
 
 
 @BOX.check("TX-COSIGN", profiles=("upgrade",))

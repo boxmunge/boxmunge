@@ -1,0 +1,15 @@
+  logging.max_age unset: nothing to do.
+[6/6] Starting the boxmunge timers...
+  Started: boxmunge-health.timer, boxmunge-backup.timer, boxmunge-backup-sync.timer, boxmunge-auto-update.timer, boxmunge-maintenance.timer, boxmunge-kev-watch.timer, boxmunge-audit-rotate.timer, boxmunge-docker-patch.timer, boxmunge-log-retention.timer, boxmunge-userns-commit.timer, boxmunge-jobs.path, boxmunge-plugin-runner.path
+  Dashboard updated from 0.13.6-rc.1 to 0.13.6-rc.3.
+2026-12-22T04:37:26Z boxmunge-upgrade: Running health check...
+2026-12-22T04:37:36Z boxmunge-upgrade: Entering probation for 0.13.6-rc.3...
+2026-12-22T04:37:36Z boxmunge-upgrade: Installed docs from /opt/boxmunge/env-b/boxmunge-docs
+2026-12-22T04:37:46Z boxmunge-upgrade: WARN: alert not delivered (exit 1): boxmunge upgrade applied
+2026-12-22T04:37:46Z boxmunge-upgrade: WARN: Upgrade to 0.13.6-rc.3 is applied and on probation, but these install steps did not complete:
+  - CrowdSec's unused apache2 and nginx rules were not removed (see above)
+2026-12-22T04:37:46Z boxmunge-upgrade: Fix each as it says; the next upgrade runs install.sh again. Check with: boxmunge doctor
+2026-12-22T04:37:47Z boxmunge-upgrade: WARN: alert not delivered (exit 1): boxmunge upgrade applied, install incomplete
+
+[tty.exp: prompted=0 answer='YES' exit status 0]
+exit=0 at 04:37:47

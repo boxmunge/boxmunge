@@ -157,7 +157,7 @@ def test_registries_hold_the_documented_ids():
         "TX-COMPLETE", "TX-COSIGN", "TX-DASHBOARD", "TX-NO-ROLLBACK", "TX-INCOMPLETE", "TRACEBACK",
         "HEALTH-ROOT", "HEALTH-DEPLOY", "HEALTH-KEY-ROWS", "WORKER", "STARTER-PLATFORM",
         "EDGE-NET", "CADDY-PORTS", "UFW-RULES", "JOURNALD", "THP", "AIDE-DROPIN", "AIDE-PRIORITY",
-        "AIDE-DB", "AIDE-REBASELINE", "CROWDSEC", "BUILD-WORKER-MEM", "CLIENT-IP"}
+        "AIDE-DB", "AIDE-REBASELINE", "AIDE-DB-KEPT", "AIDE-LEFTOVER", "AIDE-HEALTH-ROW", "CROWDSEC", "BUILD-WORKER-MEM", "CLIENT-IP"}
     assert list(HOST.checks) == ["REL-VIEW", "TAG-COMMIT", "SHA256SUMS", "COSIGN-SUMS", "COSIGN-INSTALLER",
                                  "STARTER-PLATFORMS", "STARTER-SIG", "VERSION-CHECK"]
     doc = (Path(__file__).resolve().parent.parent / "docs" / "development" / "GATE_HARNESS.md").read_text()
