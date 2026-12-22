@@ -73,8 +73,8 @@ class IdleExitServer(UnixHTTPServer):
             return True
         if not self._stale_said:
             self._stale_said = True
-            print(f"boxmunge-apid: ignoring the upgrade hold {HOLD}: it is {age / 3600:.1f} h old, "
-                  "so the upgrade that made it has ended. Remove it as root.", file=sys.stderr)
+            sys.stderr.write(f"boxmunge-apid: ignoring the upgrade hold {HOLD}: it is {age / 3600:.1f} h old, "
+                             "so the upgrade that made it has ended. Remove it as root.\n")
         return False
 
     def serve_forever(self, poll_interval: float = 0.5) -> None:
