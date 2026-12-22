@@ -22,9 +22,9 @@ from boxmunge.staging_copy_plan import CopyPlan, StagingDataError, Store
 from boxmunge.staging_prepare import refuse_identity_env_copy, write_staging_overlay
 from boxmunge.version import write_installed_version
 
-OLD = "tngcs_OLDSECRETxxxxxxxxxxxx"
-NEW = "tngcs_NEWSECRETyyyyyyyyyyyy"
-STAGE = "tngcs_STAGESECRETzzzzzzzzzz"
+OLD = "nbmcs_OLDSECRETxxxxxxxxxxxx"
+NEW = "nbmcs_NEWSECRETyyyyyyyyyyyy"
+STAGE = "nbmcs_STAGESECRETzzzzzzzzzz"
 MANIFEST = {
     "schema_version": 5, "id": "01HZZZZZZZZZZZZZZZZZZZZZZZ", "source": "bundle",
     "project": "shop", "hosts": ["shop.example.com"],

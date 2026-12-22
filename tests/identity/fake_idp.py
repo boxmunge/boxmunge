@@ -116,7 +116,7 @@ class FakeIdp:
             client.previous_secret, client.previous_valid_until = client.secret, self.later(3600)
         else:
             client.previous_secret = client.previous_valid_until = None
-        client.secret = "tngcs_" + secrets.token_urlsafe(32)
+        client.secret = "nbmcs_" + secrets.token_urlsafe(32)
         client.rotated_at = self.now()
 
     def realm_or_refuse(self, slug: str) -> Realm:

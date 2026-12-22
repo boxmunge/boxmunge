@@ -122,4 +122,4 @@ def test_a_malformed_env_file_is_minted_again_not_a_dead_end(box):
     out = prov.ensure("shop", block("shop"), staging=False, release="r2")
     assert any("minted and the file written again" in line for line in out.lines)
     assert any("previous secret of shop stays valid for one hour" in line for line in out.lines)
-    assert env_files.read(paths, "shop", False)["OIDC_CLIENT_SECRET"].startswith("tngcs_")
+    assert env_files.read(paths, "shop", False)["OIDC_CLIENT_SECRET"].startswith("nbmcs_")

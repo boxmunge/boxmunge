@@ -52,7 +52,7 @@ def test_first_deploy_creates_realm_and_delivers_secret(box):
     out = deploy(prov, "shop", block("shop"))
     env = env_files.read(paths, "shop", False)
     assert env["OIDC_ISSUER"] == "https://auth.example.com/r/shop"
-    assert env["OIDC_CLIENT_SECRET"].startswith("tngcs_")
+    assert env["OIDC_CLIENT_SECRET"].startswith("nbmcs_")
     assert env["OIDC_APP_ORIGIN"] == "https://shop.example.com"
     assert any("boxmunge identity invite shop --realm-admin" in line for line in out.lines)
     assert not any(env["OIDC_CLIENT_SECRET"] in line for line in out.lines + out.notices)

@@ -11,8 +11,10 @@ repository (niobiumm), taken with `git archive` at:
 **Renamed in place, pending re-vendoring.** The identity service was renamed to niobiumm
 before boxmunge 0.14.0. Until the identity repository tags its rename-only contract version
 (for example `contract-v2.2`), this copy has the rename map applied by hand: the product name, the schema
-`$id` host `niobiumm.example`, the `niobiumm.contract` image label and the `nbmiv_` invite fragment.
-Nothing else changed. `CONTRACT.md` is now sha256 `6c41e0f470ea09615bcd0b5bae55a1e4677f5778e23aeec7b228ab4b729c2405`. Replace the
+`$id` host `niobiumm.example`, the image labels, the in-container paths and binary, the token
+prefixes (`nbmiv_`, `nbmcs_`, `nbmen_`, `nbmac_`, `nbmrt_`), the `__Host-nbm-` cookie names and the
+`nbm_enrolment_endpoint` discovery member, per the identity repository's runtime-name list.
+Nothing else changed. `CONTRACT.md` is now sha256 `02efc767c08959d5dfcaa312b6838c49c82890744fca4fa8e66bd0d03e961613`. Replace the
 whole tree with the rename-only tag's `contract/v2/`, then update this file and
 `tests/identity/contract_v2_tag_manifest.json` from that tag.
 

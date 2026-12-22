@@ -110,7 +110,7 @@ def test_compose_runs_three_roles_from_one_digest_with_the_contract_limits(paths
         assert (s["user"], s["mem_limit"], s["pids_limit"], s["container_name"]) == (user, mem, pids, name)
         assert s["read_only"] is True and s["cap_drop"] == ["ALL"] and "cap_add" not in s
         assert s["security_opt"] == ["no-new-privileges:true"] and "tmpfs" not in s
-        assert s["command"] == [role] and s["healthcheck"]["test"] == ["CMD", "/tungstenn", "healthcheck", role]
+        assert s["command"] == [role] and s["healthcheck"]["test"] == ["CMD", "/niobiumm", "healthcheck", role]
     assert services["signer"]["group_add"] == ["64100"]
     assert services["signer"]["network_mode"] == services["admin"]["network_mode"] == "none"
     assert services["front"]["networks"] == ["ingress"]
@@ -125,16 +125,16 @@ def test_compose_mounts_follow_the_contract(paths):
 
     def mounts(role):
         return {v["target"]: (v["source"], v.get("read_only", False)) for v in services[role]["volumes"]}
-    assert mounts("signer") == {"/var/lib/tungstenn/keys": (f"{root}/keys", False),
-                                "/run/tungstenn/signer": ("/run/boxmunge-idp/signer", False)}
+    assert mounts("signer") == {"/var/lib/niobiumm/keys": (f"{root}/keys", False),
+                                "/run/niobiumm/signer": ("/run/boxmunge-idp/signer", False)}
     admin = mounts("admin")
-    assert admin["/run/tungstenn/admin"] == ("/run/boxmunge-idp/admin", False)
-    assert admin["/run/tungstenn/signer"][1] is True
+    assert admin["/run/niobiumm/admin"] == ("/run/boxmunge-idp/admin", False)
+    assert admin["/run/niobiumm/signer"][1] is True
     assert all(not ro for t, (_s, ro) in admin.items() if t.startswith("/var/lib"))
     front = mounts("front")
-    assert "/var/lib/tungstenn/journal" not in front and "/var/lib/tungstenn/keys" not in front
-    assert front["/var/lib/tungstenn/config"][1] and front["/var/lib/tungstenn/witness"][1]
-    assert front["/etc/tungstenn"] == (str(host_paths.token_dir(paths)), True)    # caddy/idp, read-only
+    assert "/var/lib/niobiumm/journal" not in front and "/var/lib/niobiumm/keys" not in front
+    assert front["/var/lib/niobiumm/config"][1] and front["/var/lib/niobiumm/witness"][1]
+    assert front["/etc/niobiumm"] == (str(host_paths.token_dir(paths)), True)    # caddy/idp, read-only
     assert all(v["bind"] == {"create_host_path": False} for s in services.values() for v in s["volumes"])
 
 

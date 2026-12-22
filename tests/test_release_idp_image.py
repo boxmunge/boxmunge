@@ -85,7 +85,7 @@ def _cargo(tmp_path, version="0.1.0"):
 
 
 def _config(**labels):
-    want = {"niobiumm.contract": "2", "tungstenn.build": "release",
+    want = {"niobiumm.contract": "2", "niobiumm.build": "release",
             "org.opencontainers.image.version": "0.1.0",
             "org.opencontainers.image.revision": SOURCE["commit"], "org.opencontainers.image.licenses": "Apache-2.0"}
     want.update(labels)
@@ -104,7 +104,7 @@ def test_a_contract_2_release_build_of_the_pinned_commit_passes(tmp_path):
 
 
 @pytest.mark.parametrize("bad", [
-    {"niobiumm.contract": "1"}, {"niobiumm.contract": None}, {"tungstenn.build": "test"},
+    {"niobiumm.contract": "1"}, {"niobiumm.contract": None}, {"niobiumm.build": "test"},
     {"org.opencontainers.image.revision": "0" * 40}, {"org.opencontainers.image.version": "0.2.0"}])
 def test_a_label_mismatch_on_any_platform_signs_nothing(tmp_path, bad):
     proc = _labels(tmp_path, {"linux/amd64": _config(), "linux/arm64": _config(**bad)})

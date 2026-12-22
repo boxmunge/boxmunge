@@ -59,7 +59,7 @@ def test_revert_staging_removes_only_the_staging_client(box, capsys):
     assert member["staging_client_id"] is None and member["client_id"] is not None
     assert box.run("revert", "shop", "--staging") == 0      # idempotent
     assert box.run("ensure", "shop", "--staging") == 0      # the next stage mints again
-    assert env_files.read(box.paths, "shop", True)["OIDC_CLIENT_SECRET"].startswith("tngcs_")
+    assert env_files.read(box.paths, "shop", True)["OIDC_CLIENT_SECRET"].startswith("nbmcs_")
 
 
 def test_revert_without_staging_keeps_the_staging_client(box):

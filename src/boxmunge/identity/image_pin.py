@@ -27,7 +27,7 @@ from pathlib import Path
 IDP_IMAGE_REPOSITORY = "ghcr.io/boxmunge/niobiumm"
 # The `niobiumm.contract` label an image must carry (contract v2).
 IDP_CONTRACT_LABEL = "2"
-# `tungstenn.build` on a release build; "test" marks a test-hooks build.
+# `niobiumm.build` on a release build; "test" marks a test-hooks build.
 IDP_BUILD_LABEL = "release"
 
 HERE = Path(__file__).resolve().parent

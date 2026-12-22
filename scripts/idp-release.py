@@ -93,7 +93,7 @@ def labels(inspect: Path, cargo: Path) -> None:
     if platforms != PLATFORMS:
         raise Refused(f"the pushed index serves {sorted(platforms)}, not {sorted(PLATFORMS)}")
     want = {"niobiumm.contract": image_pin.IDP_CONTRACT_LABEL,
-            "tungstenn.build": image_pin.IDP_BUILD_LABEL,
+            "niobiumm.build": image_pin.IDP_BUILD_LABEL,
             "org.opencontainers.image.version": cargo_version(cargo),
             "org.opencontainers.image.revision": image_pin.load_source().commit}
     for platform in sorted(platforms):
