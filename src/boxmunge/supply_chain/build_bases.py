@@ -204,6 +204,15 @@ def _frontend(text: str, args: Mapping[str, str | None]) -> FromLine | None:
     return None if value is None else FromLine(value, value, frontend=True, via="# syntax")
 
 
+class UnreadableMount(ValueError):
+    """A `--mount=` spec that cannot be read; `spec` is what it said (its first 80
+    characters: a spec may be long or carry values, and it is shown and keyed on)."""
+
+    def __init__(self, spec: str, why: object) -> None:
+        self.spec = spec if len(spec) <= 80 else spec[:80] + "..."
+        super().__init__(f"RUN --mount={self.spec} cannot be read: {why}")
+
+
 def _mount_from(spec: str) -> str | None:
     """The `from` of one `--mount=` spec (comma-separated key=value
     fields, CSV-quoted as BuildKit reads them), or None when it names
@@ -211,7 +220,7 @@ def _mount_from(spec: str) -> str | None:
     try:
         (fields,) = csv.reader([spec])
     except (csv.Error, ValueError) as e:
-        raise ValueError(f"RUN --mount={spec} cannot be read: {e}") from e
+        raise UnreadableMount(spec, e) from e
     for item in fields:
         key, _, value = item.partition("=")
         if key.strip().lower() == "from" and value.strip():
@@ -319,8 +328,8 @@ def dockerfile_bases(text: str, args: Mapping[str, str | None],
         elif seen_from and word in ("COPY", "ADD", "RUN"):
             try:
                 flags = _from_flags(word, rest)
-            except ValueError as e:   # an unreadable mount: reported, never ignored
-                reader.add(FromLine(rest, None, str(e), via="RUN --mount from"))
+            except UnreadableMount as e:   # reported, never ignored; named by its spec, not the whole RUN line
+                reader.add(FromLine(e.spec, None, str(e), via="RUN --mount from"))
                 continue
             for via, value in flags:
                 reader.flag(via, value)
