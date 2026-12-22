@@ -98,6 +98,7 @@ NOT_DOCKER = {
     ("userns/steps.py", "crowdsec_tails_caddy", "systemctl"): "restarts CrowdSec after the switch",
     ("userns/orphans.py", "gnu_tar_problem", "tar"): "tar --version: is the host's tar GNU tar; never talks to Docker",
     ("version.py", "get_build_version", "git"): "reads the source commit",
+    ("identity/service.py", "systemctl", "systemctl"): "starts, stops and asks the fixed identity service and timer units; its Docker calls pass docker_env()",
 }
 
 PARENT_ENVS = [

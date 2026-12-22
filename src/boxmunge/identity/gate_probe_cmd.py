@@ -28,7 +28,9 @@ def run(paths) -> list[str]:
                           "the probe again.") from e
     if problems:
         detail = " ".join(problems[:3]) + (f" ({len(problems) - 3} more)" if len(problems) > 3 else "")
+        from boxmunge.supply_chain.caddy_revert import COMMAND as REVERT
         raise HelperError(EXIT_REFUSED, f"The gate probe failed on Caddy {image}, so identity deploys "
                           f"stay stopped: {detail}",
-                          f"Fix what it names, then run {gate_probe.probe_command(paths)} again.")
+                          f"If Caddy moved to this digest recently, put the previous one back: {REVERT}. "
+                          f"Otherwise fix what it names, then run {gate_probe.probe_command(paths)} again.")
     return [f"Gate probe passed on Caddy {image}; identity deploys may go ahead."]

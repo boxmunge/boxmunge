@@ -24,6 +24,7 @@ BOXMUNGE_TIMERS = (
     "boxmunge-maintenance.timer", "boxmunge-kev-watch.timer",
     "boxmunge-audit-rotate.timer", "boxmunge-docker-patch.timer",
     "boxmunge-log-retention.timer", "boxmunge-userns-commit.timer",
+    "boxmunge-identity-journal.timer", "boxmunge-identity-probe.timer",
 )
 # The path unit that starts the job runner, enabled with the timers.
 JOBS_PATH_UNIT = "boxmunge-jobs.path"

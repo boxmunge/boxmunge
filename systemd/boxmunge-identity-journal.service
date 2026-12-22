@@ -1,0 +1,18 @@
+[Unit]
+Description=boxmunge identity journal shipping and realm snapshots
+After=docker.service network-online.target
+# Runs only while the identity service is enabled (its first deploy enables
+# it; retiring the last realm disables it): elsewhere the timer fires and this
+# unit is skipped, so nothing runs.
+ConditionPathExists=/etc/systemd/system/multi-user.target.wants/boxmunge-idp.service
+
+[Service]
+Type=oneshot
+User=root
+Environment=LC_ALL=C PYTHONSAFEPATH=1
+WorkingDirectory=/
+ExecStart=/opt/boxmunge/env-active/bin/python -I -m boxmunge.identity.journal_ship
+# A tick snapshots realms (up to 30 s each, 64 at most) and copies them off-box.
+TimeoutStartSec=1h
+StandardOutput=journal
+StandardError=journal

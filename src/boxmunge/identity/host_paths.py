@@ -11,12 +11,53 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# Start order is signer -> admin -> front (contract §2.2); stop is the reverse.
+# Start order is signer -> admin -> front (contract §2.2); stop is the reverse,
+# front first, so nothing is staged after admin's final journal flush on SIGTERM.
 CONTAINERS = ("boxmunge-idp-signer", "boxmunge-idp-admin", "boxmunge-idp-front")
+STOP_ORDER = tuple(reversed(CONTAINERS))
+COMPOSE_PROJECT = "boxmunge-idp"
+UNIT = "boxmunge-idp.service"
+
+# The socket directories (contract §2.3 /run/tungstenn/{signer,admin}). /run is
+# a tmpfs, so the lifecycle makes them again at every start.
+RUN_ROOT = Path("/run/boxmunge-idp")
+
+# The identity service's own directories under identity/ (contract §2.3), by
+# the role that owns each: (owner role, group role, mode). Roles are the
+# container uids 64100-64103, mapped through the userns remap on the host.
+GROUP, FRONT, SIGNER, ADMIN = 64100, 64101, 64102, 64103
+SERVICE_DIRS = {
+    "data": (ADMIN, GROUP, 0o2770),
+    "config": (ADMIN, GROUP, 0o2750),
+    "witness": (ADMIN, GROUP, 0o2750),
+    "journal": (ADMIN, ADMIN, 0o700),
+    "export": (ADMIN, ADMIN, 0o700),
+    "keys": (SIGNER, SIGNER, 0o700),
+}
+RUN_DIRS = {"signer": (SIGNER, GROUP, 0o750), "admin": (ADMIN, ADMIN, 0o700)}
 
 
 def identity_root(paths) -> Path:
     return paths.root / "identity"
+
+
+def compose_file(paths) -> Path:
+    """The rendered compose file the service runs (root's, 0600)."""
+    return identity_root(paths) / "compose.yml"
+
+
+def service_state_file(paths) -> Path:
+    """Root's record of the verified image the service runs (image_check)."""
+    return identity_root(paths) / "service.json"
+
+
+def token_dir(paths) -> Path:
+    """caddy/idp/: mounted read-only into Caddy (/etc/caddy/idp) and front (/etc/tungstenn)."""
+    return paths.caddy / "idp"
+
+
+def token_file(paths) -> Path:
+    return token_dir(paths) / "proxy-token"
 
 
 def data_dir(paths) -> Path:

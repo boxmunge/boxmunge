@@ -61,3 +61,54 @@ def test_every_prerequisite_is_run_by_install_sh_before_it_changes_anything() ->
         assert ENTRY.fullmatch(entry), entry
         assert (REPO / entry).is_file(), entry
         assert f'bash "${{SCRIPT_DIR}}/{entry}"' in head, f"install.sh does not run {entry} before it changes anything"
+
+
+# ---- 0.14.0: the identity helper's sudo entry ------------------------------------------------------
+
+FIXTURE_0132 = REPO / "tests" / "fixtures" / "installer-fingerprint-v0.13.2.txt"
+IDENTITY_ENTRY = "/root/bin/boxmunge-identity *"
+
+
+def _sudoers_rule() -> str:
+    import subprocess
+    return subprocess.run(["bash", "-c", "source scripts/boxmunge-upgrade.d/system.sh; BIN_DIR=/root/bin; sudoers_rule"],
+                          cwd=REPO, capture_output=True, text=True, check=True).stdout
+
+
+def test_installer_fingerprint_differs_from_v0_13_2(tmp_path: Path) -> None:
+    """0.14.0's identity entry reaches a box only through install.sh: the
+    fingerprint over a bundle that adds bootstrap/identity-ensure.sh must differ
+    from the floor release's (computed once from `git archive v0.13.2`)."""
+    old = FIXTURE_0132.read_text().strip()
+    assert re.fullmatch(r"[0-9a-f]{64}", old), old
+    assert (REPO / "bootstrap" / "identity-ensure.sh").is_file()
+    assert _fingerprint(REPO, tmp_path) != old
+
+
+def test_the_deploy_rule_holds_the_identity_entry_once_beside_app_keys() -> None:
+    rule = _sudoers_rule()
+    (alias,) = [line for line in rule.splitlines() if line.startswith("Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = ")]
+    entries = alias.split(" = ", 1)[1].split(", ")
+    assert entries.count(IDENTITY_ENTRY) == 1
+    assert entries[entries.index(IDENTITY_ENTRY) - 1] == "/root/bin/boxmunge-app-keys ensure *"
+
+
+def test_the_rule_with_the_identity_entry_passes_visudo(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+    visudo = shutil.which("visudo") or next((p for p in ("/usr/sbin/visudo", "/sbin/visudo")
+                                             if Path(p).exists()), None)
+    if visudo is None:
+        import pytest
+        pytest.skip("visudo is not installed here; CI's Debian image has it")
+    rule = tmp_path / "boxmunge-deploy"
+    rule.write_text(_sudoers_rule())
+    result = subprocess.run([visudo, "-cqf", str(rule)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_install_and_the_skipped_install_both_write_the_identity_wrapper() -> None:
+    install = (REPO / "install.sh").read_text()
+    assert install.index('bootstrap/app-keys.sh"') < install.index('bootstrap/identity-ensure.sh"')
+    system = (REPO / "scripts" / "boxmunge-upgrade.d" / "system.sh").read_text()
+    assert '"$bundle/bootstrap/identity-ensure.sh"' in system

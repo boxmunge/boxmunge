@@ -1,0 +1,17 @@
+[Unit]
+Description=boxmunge identity gate probe (the Caddy that runs gates every realm's routes)
+After=docker.service
+# Runs only while the identity service is enabled: a box without identity, or
+# whose last realm was retired, skips it.
+ConditionPathExists=/etc/systemd/system/multi-user.target.wants/boxmunge-idp.service
+
+[Service]
+Type=oneshot
+User=root
+Environment=LC_ALL=C PYTHONSAFEPATH=1
+WorkingDirectory=/
+ExecStart=/opt/boxmunge/env-active/bin/python -I -m boxmunge.commands.identity_ensure probe
+# A throwaway Caddy and the live checks of every gated route.
+TimeoutStartSec=30min
+StandardOutput=journal
+StandardError=journal

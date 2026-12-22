@@ -307,6 +307,7 @@ API_FRONTENDS = frozenset({
     "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans
     "commands/retention_apply_cmd.py",  # retention-apply --purge-now: recorded in the audit log
     "identity/notices.py",  # an identity notice is recorded in the action audit log
+    "supply_chain/caddy_revert.py",  # the owner's Caddy-approval revert is recorded in the action audit log
     "holds/actions.py",  # hold start/renew/end: recorded in the audit log
     "consent_snapshot_records.py",  # privileged consent snapshot outcomes use the standard audit log records
     "commands/audit_cmd.py",  # _audit-seal / _audit-rotate: root seal and rotation of the audit log

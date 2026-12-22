@@ -295,6 +295,18 @@ Images are uploaded by the deploy that carries the brand, and unreferenced image
 
 ---
 
+## How the identity service runs on the box
+
+- **It starts with the first project that uses identity.** That deploy prints "Started the identity service (first project using it)." There is nothing to enable or disable by hand. Retiring the last realm (`sudo boxmunge-server identity retire <realm>`) copies the journals once more and stops it; the next identity deploy starts it again.
+- **Three containers from one image**, the compose project `boxmunge-idp`: `boxmunge-idp-signer`, `boxmunge-idp-admin` and `boxmunge-idp-front`. They start in that order, each healthy before the next, and stop the other way round, front first. systemd runs them as `boxmunge-idp.service`. Every container is read-only, has no capabilities, and runs as one of the uids 64100 to 64103 inside the user-namespace remap. Only front has a network: `boxmunge-idp-ingress`, which only Caddy shares. Restarting it never restarts Caddy.
+- **Where its files are.** `/opt/boxmunge/identity/` holds its data, configuration, journal and signing keys, each owned by the container that writes it. `/run/boxmunge-idp/` holds its sockets. The admin socket is the only way to manage it, and only root reaches it.
+- **The proxy token.** `/opt/boxmunge/caddy/idp/proxy-token` is made at the first start. Caddy sends it with every request to front, and front refuses any request without it. Caddy and front can read it; the deploy user can't. Every box has the empty `caddy/idp/` directory, so Caddy's mount of it works before identity is used.
+- **The image is pinned by digest.** Each boxmunge release names one identity service image by digest in its signed release, and the box checks it before it runs: its contract label, and its release signature. An image that fails either check doesn't run, and the message names the fix. On an upgrade, the new image is fetched and checked before the switch, so an image the box can't fetch or trust stops the upgrade with the current one still running.
+- **An image switch** (an upgrade or a rollback that changes the pinned image) first snapshots every realm and copies the journals off the box, printing "Snapshotting realm 3 of 7: community…". Every realm pauses for a few seconds while the containers swap. A realm whose data the newer image already upgraded stays paused after a rollback, and health and an alert give the exact restore command. Nothing is ever restored without you.
+- **The gate probe** runs once a day (`boxmunge-identity-probe.timer`) and after Caddy starts on an upgrade. When it fails, identity deploys stop until it passes. If Caddy moved to a new digest just before, put the previous one back with `sudo boxmunge-server supply-chain caddy-revert`. That approves the earlier digest in the supply-chain ledger, marks the newer one so it isn't offered again, probes the earlier digest first, recreates Caddy, probes again and writes an audit line.
+
+---
+
 ## When the identity service is down
 
 Gated routes answer `503` (they fail closed), ungated routes keep working, and OIDC logins in apps fail with the app's own error.

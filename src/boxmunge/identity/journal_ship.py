@@ -12,8 +12,8 @@ Each tick reads `health` and:
 What it did is in the state record (backup_store `state.json`), which root's
 health check reads: the last export, each realm's exported head and last
 snapshot, retention errors, failed snapshots, and an off-box copy that
-failed. Health itself never exports. The systemd unit runs only on a box
-with identity in use (its ConditionPathExists names realms.json).
+failed. Health itself never exports. The systemd unit runs only while the
+identity service is enabled (its ConditionPathExists names the enablement link).
 """
 from __future__ import annotations
 

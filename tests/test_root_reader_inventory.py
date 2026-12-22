@@ -58,6 +58,7 @@ ELSEWHERE: dict[Site, str] = {
     ("identity/gate_probe.py", "running_image"): "identity/test_gate_probe.py (approved Caddy digest from the override, bounded no-follow read)",
     ("identity/auth_host_list.py", "read"): "identity/test_caddy_gate_platform.py (deploy-readable auth-host list: no-follow, 1 MiB cap, link, unreadable and malformed refused)",
     ("identity/auth_host_list.py", "write"): "identity/test_caddy_gate_platform.py (the same list, read before an unchanged rewrite is skipped)",
+    ("supply_chain/caddy_revert.py", "read_history"): "test_caddy_revert.py (root's Caddy switch record in root:deploy config/: no-follow, 64 KiB cap, malformed refused)",
     ("identity/gate_probe_sandbox.py", "_cdn_lines"): "identity/test_gate_probe.py (trusted-CDN lines copied into the throwaway probe only)",
     ("cve/scan_state.py", "never_scanned"): "test_cve_scan_freshness.py (no-follow read; a link or unreadable file is not \"never scanned\", so scan_problem's unreadable row stands)",
     ("commands/app_keys_ensure.py", "ensure"): "test_app_keys_ensure.py (bounded registry; links, FIFO, oversize and missing registry refused before key access)",
@@ -163,6 +164,9 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 RAW_READS: dict[str, int] = {
     "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
     "identity/image_pin.py": 2,  # image_source.json and image_pin.json: package data in the installed code
+    "identity/image_check.py": 1,  # identity/service.json: root's 0600 record in root's 0711 identity/
+    # identity/compose.yml: the package template, and root's 0600 render in root's 0711 identity/
+    "identity/service.py": 2,
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
     "aide_rebaseline.py": 3,  # /etc/aide/aide.conf, its included files and drop-in are root's: deploy cannot write them

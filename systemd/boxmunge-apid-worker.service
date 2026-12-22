@@ -10,6 +10,11 @@ ExecStart=/opt/boxmunge/bin/boxmunge-apid --app-worker
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+# The identity service's admin socket and data: reaching the socket is the
+# authorisation (contract v2 §6.1), so no plugin API process can see either.
+# No "-": both always exist (tmpfiles.d and install, bootstrap/identity-dirs.sh),
+# and a missing one fails the unit rather than leaving it unmasked.
+InaccessiblePaths=/run/boxmunge-idp/admin /opt/boxmunge/identity
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
