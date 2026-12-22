@@ -200,6 +200,22 @@ The agent tier exists on MCP only. There, the action API refuses an agent the go
 
 ---
 
+## Application identity
+
+Identity (passkey sign-in for the users of an app) is opt-in per project; `agent-help identity` has the full guide. Rules for an agent:
+
+- **Declare it in the repo, never by hand.** `identity:` and route `gate:` live in `manifest.yml` (`schema_version: 5`) and take effect at the next deploy. A gated route is access control only: the app gets no identity header. An app that needs the user uses OIDC and reads `identity.env`.
+- **Read-only checks are free:** `identity realms`, `identity status <project>`, `identity members <realm>`. `identity rotate-secret <project>` writes a new client secret to `identity.env` and never prints it; use `--revoke-previous` only for a leaked secret, and `--revoke-sessions` only when the operator accepts that everyone signs in again.
+- **An invite link is a credential.** `identity invite` and `identity reinvite` print it once. Give it to the operator in the reply, never put it in a commit, a log, an issue or a file, and never use it to enrol yourself. `members` lists personal data: summarise, don't paste.
+- **Disabling or re-inviting a user** (`identity disable`, `enable`, `reinvite`) changes a person's access. Run it only when the operator named that user.
+- **Owner steps are the operator's.** `reconcile`, `retire`, `prune`, `restore`, `offbox-adopt`, `keys-rotate` and `brand clear` run as root (`sudo boxmunge-server identity ...`) and several ask the operator to type the realm name. Never ask for them as a shortcut; report the realm's state and let the operator run the command the message prints.
+- **Gate probe failure after a Caddy digest change.** Identity deploys stop until the probe passes. Don't work around it: tell the operator to run `sudo boxmunge-server supply-chain caddy-revert`, which approves the previous Caddy digest, re-probes and writes an audit line.
+- **Rollbacks.** A rollback never changes a project's realm. `rollback <project> --leave-realm` is for a release without `identity:` and takes the project out of its realm: confirm it with the operator. A platform rollback below 0.13.4 on a box using identity needs the operator's `force-target <version> --accept-ungated-identity-routes`; never suggest it without saying that gated routes would then be served without their gate.
+- **Plugins can't use identity.** A plugin manifest that declares `identity` or `gate` is refused. Application identity never signs in operators, plugins or the dashboard.
+- **Branding is realm-wide.** Every member project that declares `brand` must declare an identical one; a mismatch is refused. Check contrast: `identity status` prints advice when text on its background falls below 4.5:1.
+
+---
+
 ## Security settings: identify the archetype first
 
 Before you write or change a project's `security:` block, or answer a question about
