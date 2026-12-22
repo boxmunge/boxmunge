@@ -22,8 +22,8 @@ BASE = {
     "services": {"web": {"port": 3000, "smoke": "x.sh", "limits": {"memory": "1g"},
                          "routes": [{"path": "/"}]}},
 }
-FIX = ("is reserved for a later boxmunge; remove it from manifest.yml "
-       "(this boxmunge ignores it) or upgrade boxmunge to use it.")
+FIX = ("is for projects; plugin hosts use the operator gate. "
+       "Remove it from the plugin manifest.")
 IDENTITY = f"`identity:` {FIX}"
 GATE = f"route `gate:` {FIX}"
 
@@ -71,10 +71,28 @@ def test_plugin_identity_is_refused() -> None:
     assert IDENTITY in validate_manifest(manifest, "dashboard")[0]
 
 
+@pytest.mark.parametrize("schema", [3, 4])
+def test_plugin_identity_and_gate_refused_at_every_schema(schema: int) -> None:
+    for edit in (lambda m: m.update(identity={}), lambda m: m["plugin"]["routes"].update(gate="required")):
+        manifest = document(schema)
+        edit(manifest)
+        with pytest.raises(ValueError, match="plugin hosts use the operator gate"):
+            release_manifest(manifest)
+        assert any("plugin hosts use the operator gate" in e for e in validate_manifest(manifest, "dashboard")[0])
+
+
+@pytest.mark.parametrize("schema", [3, 4])
+def test_plain_plugin_manifest_still_accepted(schema: int) -> None:
+    manifest = document(schema)
+    release_manifest(manifest)
+    assert problems(manifest) == []
+    assert not any("operator gate" in e for e in validate_manifest(manifest, "dashboard")[0])
+
+
 def test_plugin_route_gate_is_refused() -> None:
     manifest = document()
     manifest["plugin"]["routes"]["gate"] = "required"
-    with pytest.raises(ValueError, match="route `gate:` is reserved for a later boxmunge; remove it"):
+    with pytest.raises(ValueError, match="route `gate:` is for projects; plugin hosts use the operator gate"):
         release_manifest(manifest)
     assert problems(manifest) == [GATE]
     errors, _ = validate_manifest(manifest, "dashboard")
@@ -106,5 +124,5 @@ def test_plugin_keys_are_known_only_in_a_plugin_manifest() -> None:
 def test_shipped_manifests_draw_no_reserved_or_unknown_key_finding(path: Path) -> None:
     manifest = yaml.safe_load(path.read_text())
     errors, warnings = validate_manifest(manifest, manifest.get("project", ""))
-    assert not [e for e in errors if "reserved for a later boxmunge" in e]
+    assert not [e for e in errors if "plugin hosts use the operator gate" in e]
     assert not [w for w in warnings if w.startswith("this boxmunge ignores")]
