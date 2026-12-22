@@ -416,7 +416,6 @@ cmd_repair_deps() {
 # Refuse source registrations while the active release can still explain them.
 # 0.13.0's reader rejects them before its dry run can name the plugin.
 source_plugins_guard_target() {
-    identity_guard_target "$1"  # P8b moves this call beside the other guards
     [[ "${1%%[-+]*}" == 0.13.0 ]] || return 0
     semver_lt "$1" "$(installed_version)" || return 0
     local reason
@@ -436,10 +435,35 @@ PYPLUGIN
 }
 
 # Refuse a downgrade below the rollback-safety floor while a project uses identity.
-# Older releases would regenerate its Caddy site without the gate.
+# Older releases would regenerate its Caddy site without the gate. The
+# supervisor's --accept-ungated-identity-routes (ACCEPT_UNGATED_IDENTITY=1,
+# force-target only) accepts that: it is audited and alerted, never silent.
 identity_guard_target() {
-    semver_lt "$1" "$(installed_version)" || return 0
     local reason
+    if [[ "${ACCEPT_UNGATED_IDENTITY:-}" == 1 ]]; then
+        semver_lt "$1" "$(installed_version)" \
+            || die "--accept-ungated-identity-routes refused: $1 is not a downgrade, so there is nothing to accept. Run force-target without the flag."
+        reason="$(BM_ROOT="$BOXMUNGE_ROOT" BM_TARGET="$1" "$(active_venv)/bin/python" - <<'PYACCEPT' 2>&1
+import os
+from pathlib import Path
+from boxmunge.paths import BoxPaths
+from boxmunge.identity.downgrade import ungated_acceptance
+from boxmunge.safe_text import line
+try:
+    print(", ".join(ungated_acceptance(BoxPaths(root=Path(os.environ['BM_ROOT'])), os.environ['BM_TARGET'])))
+except Exception as exc:
+    raise SystemExit(line(str(exc)))
+PYACCEPT
+)" || die "$reason No downgrade was started and no blocklist entry was made."
+        local who msg
+        who="$(printable "${SUDO_USER:-root}")"
+        msg="Downgrading to $1 with --accept-ungated-identity-routes (by $who): the gated routes of $reason become public the first time this release regenerates their sites. Redeploy those projects without identity: and route gate: first if that is not what you want."
+        bm_log warn upgrade "$msg"
+        log "WARN: $msg"
+        send_notification "boxmunge downgrade ungates identity routes" "$msg" 1
+        return 0
+    fi
+    semver_lt "$1" "$(installed_version)" || return 0
     reason="$(BM_ROOT="$BOXMUNGE_ROOT" BM_TARGET="$1" "$(active_venv)/bin/python" - <<'PYIDENT' 2>&1
 import os
 from pathlib import Path
@@ -452,5 +476,5 @@ except Exception as exc:
     raise SystemExit(line(f'Cannot check identity before downgrading: {exc}'))
 PYIDENT
 )" || die "$reason. No downgrade was started and no blocklist entry was made. Fix that, then retry."
-    [[ -z "$reason" ]] || die "$reason"
+    [[ -z "$reason" ]] || die "$reason Supervisors who accept publishing those routes can add --accept-ungated-identity-routes to force-target."
 }
