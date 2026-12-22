@@ -1,20 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/restore.finalise.args.json",
+  "$id": "https://niobiumm.example/contract/v2/restore.finalise.args.json",
   "title": "restore.finalise args",
   "type": "object",
   "properties": {
     "realm": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
     },
     "expected_journal_head": {
       "type": "object",
       "properties": {
         "seq": {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
         },
         "hash": {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
         }
       },
       "required": [

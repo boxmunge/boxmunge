@@ -8,7 +8,7 @@ Sign-in for the people who use your apps: passkeys, invitation only, one login a
 
 - Identity is **opt-in per project**. A box where no manifest has an `identity:` block runs no identity service, and nothing in this document applies to it.
 - Add `identity:` to `manifest.yml` (with `schema_version: 5`). The first deploy that does so starts the identity service, creates a **realm** (a group of users), and gives you a sign-in site at `https://<auth_host>/r/<realm>`.
-- People enrol from a one-time invite link, `https://<auth_host>/r/<realm>/invite#tngiv_...`; the first link is for a realm admin, who registers a passkey and invites the others.
+- People enrol from a one-time invite link, `https://<auth_host>/r/<realm>/invite#nbmiv_...`; the first link is for a realm admin, who registers a passkey and invites the others.
 - Two things you can then use, together or separately:
   - **A gated route.** `gate:` on a route makes Caddy let only realm members through. The app needs no code and sees no identity header.
   - **OIDC login for the app.** boxmunge registers the app as an OIDC client and writes its credentials to `identity.env`. Use a maintained OIDC client library (see `examples/identity-oidc/`).
@@ -58,7 +58,7 @@ An agent with deploy access can do all of this from the manifest and the deploy 
    ```
 
 4. **Deploy as usual** (`prod-deploy <project>`). The first deploy that declares `identity:` starts the identity service, creates the realm and gives it its sign-in site at `https://<auth_host>/r/<realm>`. Deploy production first: a staging copy joins the realm production created.
-5. **Enrol the first admin.** Enrolment is by invite link: a one-time `<issuer>/invite#tngiv_...` URL. The part after `#` is the secret and is never sent to a server, so keep the whole link. The first link is a realm-admin link; whoever opens it registers a passkey and can then invite everyone else from the realm's admin page. A link expires after 72 hours by default. The deploy output names the command that creates it.
+5. **Enrol the first admin.** Enrolment is by invite link: a one-time `<issuer>/invite#nbmiv_...` URL. The part after `#` is the secret and is never sent to a server, so keep the whole link. The first link is a realm-admin link; whoever opens it registers a passkey and can then invite everyone else from the realm's admin page. A link expires after 72 hours by default. The deploy output names the command that creates it.
 6. **Invite everyone else** from the realm's admin page.
 7. **If the app uses OIDC**, read `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_APP_ORIGIN` from the service's environment (see "OIDC login for an app").
 

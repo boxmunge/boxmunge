@@ -186,7 +186,7 @@ def test_a_start_refuses_while_a_restore_left_it_stopped(root):
 
 def _state(tries=0, enabled=True, active=True, states: dict[str, str] | None = None,
            maintenance_held=False, left=None):
-    image = "ghcr.io/boxmunge/tungstenn-ng@sha256:" + "c" * 64
+    image = "ghcr.io/boxmunge/niobiumm@sha256:" + "c" * 64
     states = states or {}
     return {"active": active, "enabled": enabled, "digest": "sha256:" + "c" * 64, "version": "0.1.0",
             "containers": {n: image for n in host_paths.CONTAINERS},

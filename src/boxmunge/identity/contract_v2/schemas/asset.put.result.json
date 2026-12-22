@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/asset.put.result.json",
+  "$id": "https://niobiumm.example/contract/v2/asset.put.result.json",
   "title": "asset.put result",
   "type": "object",
   "properties": {
     "sha256": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
     },
     "media_type": {
       "enum": [

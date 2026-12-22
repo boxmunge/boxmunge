@@ -273,7 +273,7 @@ def test_invite_and_member_changes(box, capsys):
     capsys.readouterr()
     assert box.run("invite", "shop", "--role", "admin", "--realm-admin", "--ttl", "3600") == 0
     inv = _json(capsys)
-    assert set(inv) == {"invite_id", "url", "expires_at"} and "#tngiv_" in inv["url"]
+    assert set(inv) == {"invite_id", "url", "expires_at"} and "#nbmiv_" in inv["url"]
     uid = box.fake.add_user("shop", roles=["member"])
     box.fake.add_user("shop", roles=["admin"], realm_admin=True)
     assert box.run("disable", "shop", uid) == 0
@@ -292,11 +292,11 @@ def test_member_list_and_invite_link_never_reach_logs_or_audit(box, capsys, capl
     assert box.run("members", "shop") == 0
     assert box.run("invite", "shop") == 0
     out = capsys.readouterr().out
-    assert "Unique Person Name" in out and "#tngiv_" in out
+    assert "Unique Person Name" in out and "#nbmiv_" in out
     url = json.loads(out.splitlines()[-1])["url"]
     logged = caplog.text + box.paths.audit_log.read_text() + "".join(
         p.read_text(errors="replace") for p in box.paths.logs.rglob("*") if p.is_file())
-    assert "Unique Person Name" not in logged and url not in logged and "tngiv_" not in logged
+    assert "Unique Person Name" not in logged and url not in logged and "nbmiv_" not in logged
 
 
 def test_transport_and_busy_exit_codes(box, capsys, tmp_path):

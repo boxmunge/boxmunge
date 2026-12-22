@@ -1,22 +1,22 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/client.rotate.result.json",
+  "$id": "https://niobiumm.example/contract/v2/client.rotate.result.json",
   "title": "client.rotate result",
   "type": "object",
   "properties": {
     "label": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/label"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
     },
     "client_id": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/client_id"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
     },
     "client_secret": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/client_secret"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_secret"
     },
     "previous_secret_valid_until": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
         },
         {
           "type": "null"
@@ -24,7 +24,7 @@
       ]
     },
     "families_revoked": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     }
   },
   "required": [

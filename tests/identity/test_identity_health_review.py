@@ -72,7 +72,7 @@ def test_a_release_pin_other_than_the_verified_record_is_caught(box, monkeypatch
     pin = SimpleNamespace(digest=DIGEST)
     monkeypatch.setattr("boxmunge.identity.service.box_pin", lambda: pin)
     monkeypatch.setattr("boxmunge.identity.image_check.box_pin", lambda: pin)
-    docker = FakeDocker({n: f"ghcr.io/boxmunge/tungstenn-ng@{OLD}" for n in host_paths.CONTAINERS})
+    docker = FakeDocker({n: f"ghcr.io/boxmunge/niobiumm@{OLD}" for n in host_paths.CONTAINERS})
     state = identity_box.health_state(paths, docker, lambda: True, lambda: True, lambda p: 0)
     assert state["digest"] == DIGEST and state["version"] is None
     assert set(docker.timeouts) == {identity_box.PROBE_TIMEOUT}

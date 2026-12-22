@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/restore.finalise.result.json",
+  "$id": "https://niobiumm.example/contract/v2/restore.finalise.result.json",
   "title": "restore.finalise result",
   "type": "object",
   "properties": {
     "realm_id": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_id"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
     },
     "restore_epoch": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
     },
     "journal": {
       "enum": [
@@ -19,53 +19,53 @@
       "description": "complete: the journal covers the snapshot and everything since; missing: no journal, accept_journal_gap was given; gap: journal ended before the snapshot, accept_journal_gap was given."
     },
     "journal_entries_replayed": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "journal_entries_skipped": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "journal_entries_rejected": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "revision": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count",
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count",
       "description": "Configuration revision after replay."
     },
     "users_disabled_by_replay": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "passkeys_removed_by_replay": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "clients_removed_by_replay": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "users_joined_after_snapshot": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "passkeys_added_after_snapshot": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "sessions_ended": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "secrets_invalidated": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "keys_retired": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "realm_admins_signable": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
     },
     "brand_assets_missing": {
       "type": "array",
       "items": {
-        "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+        "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
       }
     },
     "active_kid": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/kid"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/kid"
     },
     "configuration": {
       "enum": [

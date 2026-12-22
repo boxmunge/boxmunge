@@ -1,4 +1,4 @@
-# tungstenn-ng contract v2
+# niobiumm contract v2
 
 Status: Contract 2. Additive to contract 1. Once approved it is frozen and tagged `contract-v2`. `contract/v1/` stays frozen and unchanged.
 
@@ -8,7 +8,7 @@ Contract 2.1: an additive erratum to contract 2 (see "Changes in 2.1"). It chang
 
 This directory is a complete copy of contract 1 with these changes applied. Everything not listed here is unchanged.
 
-- §2.1: the `tungstenn.contract` image label is `2`.
+- §2.1: the `niobiumm.contract` image label is `2`.
 - §1: the `tngen_` prefix (app enrolment token).
 - §4.1: the `/enrol` endpoint.
 - §4.2: `tng_enrolment_endpoint` in the discovery document.
@@ -23,11 +23,11 @@ This directory is a complete copy of contract 1 with these changes applied. Ever
 - §9.4: a realm using `enrolment` or `limits` can't be read by a contract-1 image.
 - §9.5 (new): journal lines, with `schemas/journal.realm_line.json`, `schemas/journal.instance_line.json` and `schemas/journal.defs.json`, and the chain rules a schema can't express.
 - §10: the admin socket `v` stays `1`; `health.contract` is `2`.
-- Schemas: `realm.apply.args.json`, `realm.apply.result.json`, `health.result.json`, `common.json` (`$defs/limits`, the realm state `store_not_migrated`) and `index.json` change; `journal.defs.json`, `journal.realm_line.json` and `journal.instance_line.json` are new; every `$id` base is `https://tungstenn-ng.example/contract/v2/`.
+- Schemas: `realm.apply.args.json`, `realm.apply.result.json`, `health.result.json`, `common.json` (`$defs/limits`, the realm state `store_not_migrated`) and `index.json` change; `journal.defs.json`, `journal.realm_line.json` and `journal.instance_line.json` are new; every `$id` base is `https://niobiumm.example/contract/v2/`.
 
 ## Changes in 2.1
 
-Contract 2.1 amends this document in place. It is additive: no schema changes, the `tungstenn.contract` image label and `health.contract` stay `2`, and nothing is removed except the two superseded lines named below (§4.3 and §5.1 row 5). A control plane that pinned contract 2 sees no change in any admin-socket shape.
+Contract 2.1 amends this document in place. It is additive: no schema changes, the `niobiumm.contract` image label and `health.contract` stay `2`, and nothing is removed except the two superseded lines named below (§4.3 and §5.1 row 5). A control plane that pinned contract 2 sees no change in any admin-socket shape.
 
 - §4.3: `/authorize` accepts the gate client with a `redirect_uri` that is one of its own callbacks (§5.2) and refuses it with any other, so the gate's sign-in redirect can use it. §5.2 states the rule. Supersedes the line "If `client_id` is unknown (or names the gate client)…".
 - §5.1: a check of an existing, valid gate session never depends on the signer's health. Only the sign-in redirect (row 6 on navigation) and the callback (§5.3) consult it, and they answer `503` with a page saying sign-in is briefly unavailable. Row 5 no longer lists "signer down". Supersedes the old row 5.
@@ -36,7 +36,7 @@ Contract 2.1 amends this document in place. It is additive: no schema changes, t
 - §5.4: the sign-out text is made exact: what `GET` shows without a live gate session, and what `POST` does with a stale one.
 - §7.1: the vectors are also published as `vectors/cookie-strip.json`.
 
-This document is the interface between tungstenn-ng (the identity provider) and the control plane that runs it. Today that control plane is boxmunge. The JSON Schemas in `schemas/` are normative for the admin socket. Where this prose and a schema disagree, that is a bug: report it, and don't pick one.
+This document is the interface between niobiumm (the identity provider) and the control plane that runs it. Today that control plane is boxmunge. The JSON Schemas in `schemas/` are normative for the admin socket. Where this prose and a schema disagree, that is a bug: report it, and don't pick one.
 
 Everything a control plane needs in order to run, provision, back up, restore and health-check the IdP is in this document. Nothing outside it may be relied on.
 
@@ -74,7 +74,7 @@ Examples use `example.com`, `auth.example.com`, `shop.example.com` and `forum.ex
   | `tngcs_` | client secret |
   | `tngrt_` | refresh token |
   | `tngac_` | authorization code |
-  | `tngiv_` | invite token |
+  | `nbmiv_` | invite token |
 | `tngen_` | app enrolment (§4.10) |
 
   Session and gate cookie values have no prefix: they never leave the cookie jar.
@@ -89,7 +89,7 @@ Examples use `example.com`, `auth.example.com`, `shop.example.com` and `forum.ex
 - Signed and pinned by digest through the control plane's release chain.
 - Labels:
   - `org.opencontainers.image.version`: the IdP's semantic version.
-  - `tungstenn.contract`: `2`.
+  - `niobiumm.contract`: `2`.
   - `org.opencontainers.image.licenses`: the licence.
 - The entrypoint is `/tungstenn`, a single binary. Its first argument selects the role: `front`, `signer`, `admin` or `healthcheck <role>`. No other configuration exists: no environment variables and no config file. All paths below are fixed.
 
@@ -201,7 +201,7 @@ The issuer is `https://<auth_host>/r/<realm>`. It never changes for the life of 
 | End session (RP-initiated logout 1.0) | `/end-session` | GET, POST |
 | Enrolment (back channel) | `/enrol` | POST (`application/json`) |
 
-The pages under the issuer (sign-in, invite, account, realm admin) are described in the spec. They are not contract, except that the invite link has the shape `<issuer>/invite#<tngiv_ token>`.
+The pages under the issuer (sign-in, invite, account, realm admin) are described in the spec. They are not contract, except that the invite link has the shape `<issuer>/invite#<nbmiv_ token>`.
 
 ### 4.2 Discovery document
 
@@ -786,7 +786,7 @@ Refused with `conflict` for a client with no `redirect_uris` (a gate-only client
 | `ttl_seconds` | Optional (default 259,200, 72 hours). Range 600-1,209,600. |
 | `name_hint` | Optional. 1-64 characters. It pre-fills the display name, which the invitee may change. |
 
-`result: {"invite_id", "url": "https://auth.example.com/r/shop/invite#tngiv_…", "expires_at"}`.
+`result: {"invite_id", "url": "https://auth.example.com/r/shop/invite#nbmiv_…", "expires_at"}`.
 
 - The URL is returned once and never stored. Only its hash is stored.
 - The invite is single-use. Redeeming it creates the user and their first passkey in one transaction.

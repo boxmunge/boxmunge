@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SCHEMA_DIR = Path(__file__).parent / "contract_v2" / "schemas"
-_BASE = "https://tungstenn-ng.example/contract/v2/"
+_BASE = "https://niobiumm.example/contract/v2/"
 
 # Keywords that carry no validation meaning.
 _ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "$defs"})

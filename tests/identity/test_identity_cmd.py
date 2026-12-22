@@ -10,7 +10,7 @@ from boxmunge.commands import identity_cmd, identity_render
 from boxmunge.commands.usage import USAGE
 from boxmunge.mcp_server import _TOOL_DEFS
 
-URL = "https://auth.example.com/r/shop/invite#tngiv_" + "A" * 43
+URL = "https://auth.example.com/r/shop/invite#nbmiv_" + "A" * 43
 USER = "0" * 26
 OWNER = ("reconcile", "retire", "prune", "restore", "offbox-adopt", "keys-rotate", "brand")
 
@@ -43,7 +43,7 @@ def test_invite_passes_roles_ttl_and_realm_admin_and_prints_the_link_once(calls,
     assert calls == [("identity.invite", {"realm": "shop", "ttl_seconds": 900, "roles": ["admin", "editor"],
                                           "realm_admin": True})]
     out = capsys.readouterr().out
-    assert out.count(URL) == 1 and "#tngiv_" in out
+    assert out.count(URL) == 1 and "#nbmiv_" in out
     assert "Expires: 2026-12-30T00:00:00Z" in out and "Roles: admin, editor; realm admin" in out
 
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=boxmunge identity service (tungstenn-ng: signer, admin, front)
+Description=boxmunge identity service (niobiumm: signer, admin, front)
 Requires=docker.service
 After=docker.service
 # Restarted with Docker. Its containers have no restart policy, so this unit is

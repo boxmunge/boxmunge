@@ -1,20 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/realm.status.result.json",
+  "$id": "https://niobiumm.example/contract/v2/realm.status.result.json",
   "title": "realm.status result",
   "type": "object",
   "properties": {
     "realm_id": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_id"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
     },
     "realm": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
     },
     "issuer": {
       "type": "string"
     },
     "auth_host": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/host"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/host"
     },
     "display_name": {
       "anyOf": [
@@ -27,12 +27,12 @@
       ]
     },
     "state": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_state"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_state"
     },
     "revision": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
         },
         {
           "type": "null"
@@ -45,10 +45,10 @@
           "type": "object",
           "properties": {
             "idle_seconds": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
             },
             "absolute_seconds": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
             }
           },
           "required": [
@@ -65,7 +65,7 @@
     "brand": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/brand"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/brand"
         },
         {
           "type": "null"
@@ -77,7 +77,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
           }
         },
         {
@@ -93,7 +93,7 @@
             "type": "object",
             "properties": {
               "name": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
               },
               "state": {
                 "enum": [
@@ -104,7 +104,7 @@
               "disabled_at": {
                 "anyOf": [
                   {
-                    "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+                    "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
                   },
                   {
                     "type": "null"
@@ -112,7 +112,7 @@
                 ]
               },
               "assigned_users": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
               }
             },
             "required": [
@@ -137,33 +137,33 @@
             "type": "object",
             "properties": {
               "label": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/label"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/label"
               },
               "client_id": {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/client_id"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/client_id"
               },
               "redirect_uris": {
                 "type": "array",
                 "items": {
-                  "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/https_redirect_uri"
+                  "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/https_redirect_uri"
                 }
               },
               "post_logout_redirect_uris": {
                 "type": "array",
                 "items": {
-                  "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/https_redirect_uri"
+                  "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/https_redirect_uri"
                 }
               },
               "allowed_roles": {
                 "type": "array",
                 "items": {
-                  "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+                  "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
                 }
               },
               "gate_routes": {
                 "type": "array",
                 "items": {
-                  "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/gate_route"
+                  "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/gate_route"
                 }
               },
               "has_secret": {
@@ -172,7 +172,7 @@
               "secret_rotated_at": {
                 "anyOf": [
                   {
-                    "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+                    "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
                   },
                   {
                     "type": "null"
@@ -182,7 +182,7 @@
               "previous_secret_valid_until": {
                 "anyOf": [
                   {
-                    "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+                    "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
                   },
                   {
                     "type": "null"
@@ -215,13 +215,13 @@
           "type": "object",
           "properties": {
             "active": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
             },
             "disabled": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
             },
             "invited": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
             }
           },
           "required": [
@@ -239,7 +239,7 @@
     "realm_admins": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
         },
         {
           "type": "null"
@@ -249,7 +249,7 @@
     "realm_admins_signable": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
         },
         {
           "type": "null"
@@ -262,13 +262,13 @@
           "type": "object",
           "properties": {
             "active_kid": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/kid"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/kid"
             },
             "next_kid": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/kid"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/kid"
             },
             "active_since": {
-              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+              "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
             }
           },
           "required": [
@@ -286,7 +286,7 @@
     "created_at": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
         },
         {
           "type": "null"
@@ -296,7 +296,7 @@
     "finalised_at": {
       "anyOf": [
         {
-          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/time"
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
         },
         {
           "type": "null"

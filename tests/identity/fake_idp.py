@@ -307,7 +307,7 @@ class FakeIdp:
         inv = {"invite_id": self.new_id("inv_"), "roles": list(roles), "realm_admin": realm_admin,
                "expires_at": self.later(ttl), "for_user_id": for_user}
         r.invites.append(inv)
-        url = f"https://{r.auth_host}/r/{r.slug}/invite#tngiv_{secrets.token_urlsafe(32)}"
+        url = f"https://{r.auth_host}/r/{r.slug}/invite#nbmiv_{secrets.token_urlsafe(32)}"
         return {"invite_id": inv["invite_id"], "url": url, "expires_at": inv["expires_at"]}
 
     def op_member_list(self, args):

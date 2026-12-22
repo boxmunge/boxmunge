@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/realm.list.result.json",
+  "$id": "https://niobiumm.example/contract/v2/realm.list.result.json",
   "title": "realm.list result",
   "type": "object",
   "properties": {
@@ -10,13 +10,13 @@
         "type": "object",
         "properties": {
           "realm_id": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_id"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_id"
           },
           "realm": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
           },
           "auth_host": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/host"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/host"
           },
           "display_name": {
             "anyOf": [
@@ -29,12 +29,12 @@
             ]
           },
           "state": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_state"
+            "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_state"
           },
           "revision": {
             "anyOf": [
               {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
               },
               {
                 "type": "null"
@@ -44,7 +44,7 @@
           "clients": {
             "anyOf": [
               {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
               },
               {
                 "type": "null"
@@ -54,7 +54,7 @@
           "users_active": {
             "anyOf": [
               {
-                "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count"
+                "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
               },
               {
                 "type": "null"

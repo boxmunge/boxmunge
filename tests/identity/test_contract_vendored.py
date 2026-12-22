@@ -12,8 +12,9 @@ import boxmunge.identity as identity_pkg
 
 CONTRACT_DIR = Path(identity_pkg.__file__).parent / "contract_v2"
 
-# sha256 of every file under contract/v2 at the tag, taken from the tag itself (CI cannot reach the
-# private repository, so the manifest is checked in).
+# sha256 of every file under contract/v2 at the tag, checked in so CI needs no network. Until the
+# identity repository's rename-only contract tag is vendored, these are the hashes of the
+# contract-v2.1 copy with the niobiumm rename applied in place (PROVENANCE.md).
 _MANIFEST = json.loads((Path(__file__).parent / "contract_v2_tag_manifest.json").read_text())
 PINNED_SHA256 = _MANIFEST["sha256"]
 

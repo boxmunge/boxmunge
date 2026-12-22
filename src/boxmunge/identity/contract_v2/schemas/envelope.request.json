@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/envelope.request.json",
+  "$id": "https://niobiumm.example/contract/v2/envelope.request.json",
   "title": "Admin socket request envelope",
   "type": "object",
   "properties": {
@@ -69,7 +69,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/realm.apply.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/realm.apply.args.json"
           }
         }
       }
@@ -88,7 +88,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/realm.status.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/realm.status.args.json"
           }
         }
       }
@@ -107,7 +107,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/realm.list.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/realm.list.args.json"
           }
         }
       }
@@ -126,7 +126,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/realm.prune.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/realm.prune.args.json"
           }
         }
       }
@@ -145,7 +145,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/realm.tombstone.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/realm.tombstone.args.json"
           }
         }
       }
@@ -164,7 +164,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/client.rotate.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/client.rotate.args.json"
           }
         }
       }
@@ -183,7 +183,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/invite.create.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/invite.create.args.json"
           }
         }
       }
@@ -202,7 +202,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/member.list.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/member.list.args.json"
           }
         }
       }
@@ -221,7 +221,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/member.disable.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/member.disable.args.json"
           }
         }
       }
@@ -240,7 +240,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/member.enable.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/member.enable.args.json"
           }
         }
       }
@@ -259,7 +259,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/member.reinvite.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/member.reinvite.args.json"
           }
         }
       }
@@ -278,7 +278,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/keys.rotate.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/keys.rotate.args.json"
           }
         }
       }
@@ -297,7 +297,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/export.snapshot.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/export.snapshot.args.json"
           }
         }
       }
@@ -316,7 +316,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/journal.export.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/journal.export.args.json"
           }
         }
       }
@@ -335,7 +335,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/audit.export.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/audit.export.args.json"
           }
         }
       }
@@ -354,7 +354,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/restore.finalise.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/restore.finalise.args.json"
           }
         }
       }
@@ -373,7 +373,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/health.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/health.args.json"
           }
         }
       }
@@ -392,7 +392,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/ping.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/ping.args.json"
           }
         }
       }
@@ -411,7 +411,7 @@
       "then": {
         "properties": {
           "args": {
-            "$ref": "https://tungstenn-ng.example/contract/v2/asset.put.args.json"
+            "$ref": "https://niobiumm.example/contract/v2/asset.put.args.json"
           }
         }
       }

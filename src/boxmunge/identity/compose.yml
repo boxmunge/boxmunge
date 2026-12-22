@@ -1,4 +1,4 @@
-# The identity service (tungstenn-ng), contract v2 §2.2-2.3: three containers
+# The identity service (niobiumm), contract v2 §2.2-2.3: three containers
 # from one image digest. Rendered by boxmunge.identity.service into
 # identity/compose.yml (root's): the image is always named by digest, never a tag.
 # Do not edit the rendered file; every start writes it again. Each role's

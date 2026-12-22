@@ -14,7 +14,7 @@ from boxmunge.identity import seccomp, service
 from boxmunge.identity.seccomp import NO_NEW_PRIVILEGES, ROLES, SeccompError, security_opts
 
 COMMIT = "d974010" + "0" * 33
-IMAGE = "ghcr.io/boxmunge/tungstenn-ng@sha256:" + "2" * 64
+IMAGE = "ghcr.io/boxmunge/niobiumm@sha256:" + "2" * 64
 
 
 def _vendor(directory, *, commit=COMMIT, roles=ROLES, files=ROLES):
@@ -72,7 +72,7 @@ def test_a_manifest_without_exactly_the_three_roles_is_refused(tmp_path, roles):
 
 def test_profiles_of_another_commit_are_refused(tmp_path):
     directory = _vendor(tmp_path / "seccomp", commit="e" * 40)
-    with pytest.raises(SeccompError, match="measured on tungstenn-ng eeeeeeeeeeee.*Re-vendor"):
+    with pytest.raises(SeccompError, match="measured on niobiumm eeeeeeeeeeee.*Re-vendor"):
         _opts(directory)
 
 
@@ -108,7 +108,7 @@ def test_a_render_with_an_incomplete_vendored_set_fails_as_a_start_error(paths, 
 def _pin(monkeypatch, commit: str, *, local_build: bool):
     from boxmunge.identity import image_check
     from boxmunge.identity.image_pin import IdpPin, ImageSource, load_source
-    source = load_source() if commit == "release" else ImageSource("jdlondon/tungstenn-ng", "rehearsal-m4", commit)
+    source = load_source() if commit == "release" else ImageSource("boxmunge/niobiumm", "rehearsal-m4", commit)
     monkeypatch.setattr(image_check, "box_pin", lambda: IdpPin("sha256:" + "4" * 64, source, local_build))
     return source.commit
 
@@ -129,5 +129,5 @@ def test_a_release_pin_is_compared_with_image_source(tmp_path, monkeypatch):
 
 def test_a_release_pin_whose_source_is_not_image_source_is_refused(tmp_path, monkeypatch):
     _pin(monkeypatch, "1" * 40, local_build=False)
-    with pytest.raises(SeccompError, match="pin names tungstenn-ng 111111111111, but this release builds it"):
+    with pytest.raises(SeccompError, match="pin names niobiumm 111111111111, but this release builds it"):
         security_opts(directory=_vendor(tmp_path / "seccomp", commit="1" * 40), machine="x86_64")

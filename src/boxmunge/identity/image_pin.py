@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The identity service's image: where it comes from and how a box trusts it.
 
-`image_source.json` (committed) names the tungstenn-ng tag and commit a
+`image_source.json` (committed) names the niobiumm tag and commit a
 release builds. The release workflow builds that commit, pushes the image to
 IDP_IMAGE_REPOSITORY by digest only, signs the index digest keyless as the
 release workflow of this release's tag (the dashboard starter's identity),
@@ -24,8 +24,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-IDP_IMAGE_REPOSITORY = "ghcr.io/boxmunge/tungstenn-ng"
-# The `tungstenn.contract` label an image must carry (contract v2).
+IDP_IMAGE_REPOSITORY = "ghcr.io/boxmunge/niobiumm"
+# The `niobiumm.contract` label an image must carry (contract v2).
 IDP_CONTRACT_LABEL = "2"
 # `tungstenn.build` on a release build; "test" marks a test-hooks build.
 IDP_BUILD_LABEL = "release"

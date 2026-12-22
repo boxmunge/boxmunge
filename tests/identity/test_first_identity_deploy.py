@@ -263,7 +263,7 @@ class Stack(service.Docker):
 @pytest.fixture
 def rendered(paths, monkeypatch):
     host_paths.identity_root(paths).mkdir(parents=True)
-    service._write_compose(paths, "ghcr.io/boxmunge/tungstenn-ng@sha256:" + "2" * 64)
+    service._write_compose(paths, "ghcr.io/boxmunge/niobiumm@sha256:" + "2" * 64)
     return paths
 
 
@@ -275,13 +275,13 @@ def rendered(paths, monkeypatch):
 ])
 def test_a_partly_running_stack_is_stopped_in_order_before_the_unit_starts_it(rendered, states, stopped):
     docker = Stack(states)
-    service._up(rendered, "ghcr.io/boxmunge/tungstenn-ng@sha256:" + "2" * 64, docker, exists=True)
+    service._up(rendered, "ghcr.io/boxmunge/niobiumm@sha256:" + "2" * 64, docker, exists=True)
     assert docker.calls == [("stop", n) for n in stopped] + [("up",)]
 
 
 def test_a_changed_definition_stops_what_runs_so_compose_recreates_without_a_restart_policy(rendered):
     docker = Stack({FRONT: "running", ADMIN: "running", SIGNER: "running"})
-    service._up(rendered, "ghcr.io/boxmunge/tungstenn-ng@sha256:" + "3" * 64, docker, exists=True)
+    service._up(rendered, "ghcr.io/boxmunge/niobiumm@sha256:" + "3" * 64, docker, exists=True)
     assert docker.calls == [("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER), ("up",)]
 
 

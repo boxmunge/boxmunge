@@ -1,16 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v2/invite.create.args.json",
+  "$id": "https://niobiumm.example/contract/v2/invite.create.args.json",
   "title": "invite.create args",
   "type": "object",
   "properties": {
     "realm": {
-      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/realm_slug"
     },
     "roles": {
       "type": "array",
       "items": {
-        "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+        "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/role_name"
       },
       "description": "Optional (default []). Every entry must be an active role."
     },

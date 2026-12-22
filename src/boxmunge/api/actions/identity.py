@@ -144,7 +144,7 @@ MEMBER = obj({"user_id": STRING, "display_name": STRING, "state": STRING, "roles
 PENDING = obj({"invite_id": STRING, "roles": arr(STRING), "realm_admin": BOOLEAN,
                "expires_at": STRING, "for_user_id": NULLABLE_STRING})
 MEMBERS = obj({"members": arr(MEMBER), "pending_invites": arr(PENDING)})
-LINK = {"type": "string", "pattern": r"https://[^#]+/r/[^#]+/invite#tngiv_[A-Za-z0-9_-]{43}",
+LINK = {"type": "string", "pattern": r"https://[^#]+/r/[^#]+/invite#nbmiv_[A-Za-z0-9_-]{43}",
         "secret": True,
         "description": "The enrolment link, with its # fragment. Shown once, never stored."}
 INVITED = obj({"realm": STRING, "invite_id": STRING, "url": LINK, "expires_at": TIME,
