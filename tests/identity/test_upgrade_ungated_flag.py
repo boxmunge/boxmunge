@@ -103,4 +103,4 @@ def test_the_callers_environment_cannot_set_the_flag() -> None:
     text = SHIM.read_text()
     head = text[:text.index("set -euo pipefail")]
     assert "ACCEPT_UNGATED_IDENTITY" not in head
-    assert text[text.index("set -euo pipefail"):].splitlines()[1].startswith("ACCEPT_UNGATED_IDENTITY=")
+    assert text[text.index("\numask 022\n"):].splitlines()[2].startswith("ACCEPT_UNGATED_IDENTITY=")

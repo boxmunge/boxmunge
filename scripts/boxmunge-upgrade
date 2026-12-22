@@ -43,7 +43,6 @@
 # later one. Every later shim must honour them before it deletes any slot.
 
 set -euo pipefail
-ACCEPT_UNGATED_IDENTITY=  # only force-target's flag sets it, never the caller's environment
 # The caller's locale reaches root through sudo, and in a collating locale a
 # bracket range such as [0-9] in a `=~` test matches more than ASCII digits.
 # Every version and state check here is byte-wise ASCII.
@@ -53,6 +52,7 @@ export LC_ALL=C
 # top of the caller's umask, systemd defaults to 022). Set, so a stricter or
 # looser caller umask cannot change them; platform-files health checks them.
 umask 022
+ACCEPT_UNGATED_IDENTITY=  # only force-target's flag sets it, never the caller's environment
 
 # Root starts in the caller's directory (sudo keeps it), which deploy may
 # control, and `python3 -c` / `python3 -` put the working directory first on
