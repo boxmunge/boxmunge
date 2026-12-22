@@ -22,6 +22,10 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/etc/systemd/system/boxmunge-*",
     "/etc/systemd/system/*.d/boxmunge-*",
     "/etc/systemd/system/*.wants/boxmunge-*",
+    # bootstrap/auditd.sh's `systemctl enable auditd` and harden.sh's `systemctl mask`
+    "/etc/systemd/system/multi-user.target.wants/auditd.service",
+    "/etc/systemd/system/multi-user.target.wants/audit-rules.service",
+    "/etc/systemd/system/ctrl-alt-del.target",
     "/etc/systemd/journald.conf.d/50-boxmunge-*",
     "/etc/tmpfiles.d/boxmunge-*",
     "/etc/sudoers.d/boxmunge*",

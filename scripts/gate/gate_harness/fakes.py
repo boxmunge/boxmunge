@@ -11,7 +11,7 @@ from gate_harness.core import Cmd, Ctx
 def box_opts(**over) -> SimpleNamespace:
     """gate-check's options with their defaults, as argparse would give them."""
     opts = dict(expect_version="0.13.6-rc.1", profile="upgrade", transcript=None, exit_code=None,
-                since=None, require_probation_ended=False, no_http3=False, source_starter=False,
+                since=None, require_probation_ended=False, expect_rebaseline=False, no_http3=False, source_starter=False,
                 probe_client_ip=False, probe_host=None)
     opts.update(over)
     return SimpleNamespace(**opts)

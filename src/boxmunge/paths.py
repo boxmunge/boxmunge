@@ -232,7 +232,7 @@ class BoxPaths:
         self.regen_pending = self.upgrade_root / "regen-pending.json"
         # What the one-off AIDE rebaseline did (aide_rebaseline).
         self.aide_rebaseline = self.upgrade_root / "aide-rebaseline.json"
-        # Written by the rebaseline when it ran to a verdict; aide-dropin.sh starts it until then.
+        # Holds the rebaseline GENERATION that ran to a verdict; aide-dropin.sh starts it until then.
         self.aide_rules_written = self.upgrade_root / "aide-rules-written"
         # Snapshots an upgrade could not adopt yet, retried by root's check-all
         # (backup_adopt).

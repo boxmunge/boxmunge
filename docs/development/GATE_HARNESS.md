@@ -53,6 +53,7 @@ Options:
 | `--exit-code N` | The upgrade or install command's exit status. It feeds `TX-EXIT`. |
 | `--since T` | The UTC start for `TRACEBACK` (`2026-12-22T10:00:00`). The default is the upgrade's apply entry. |
 | `--require-probation-ended` | `UPG-PROBATION` fails while probation is still running. |
+| `--expect-rebaseline` | The upgrade must have run the AIDE rebaseline (a leg built to prove its re-arm): `AIDE-REBASELINE` and `AIDE-DB-KEPT` fail, instead of skipping, when it did not run. |
 | `--no-http3` | The box sets `http3: {enabled: false}`, so no 443/udp is expected. |
 | `--source-starter` | The gate swapped in a source-built dashboard, so `STARTER-PLATFORM` accepts an image with no ghcr digest. |
 | `--probe-client-ip`, `--probe-host H` | Run `CLIENT-IP` (see below). |
@@ -101,9 +102,9 @@ It needs `gh`, `git`, `cosign`, `docker buildx` and `curl`. Assets and evidence 
 | `THP` | both | THP is not `[always]`. |
 | `AIDE-DROPIN` | both | `aide.conf.d/90_boxmunge` exists with the Docker exclusions, `90_boxmunge.conf` is gone, and the name matches aide.conf's `@@x_include` regex. |
 | `AIDE-PRIORITY` | both | The `dailyaidecheck.service` drop-in sets `Nice=19` and `IOSchedulingClass=idle`. |
-| `AIDE-DB` | both | `aide.db` has no `/var/lib/docker` or `/var/lib/containerd` entries. Debian's own `aide.db.new` is normal and not reported. The row SKIPs while `boxmunge-aide-rebaseline` runs. |
-| `AIDE-REBASELINE` | upgrade | `upgrade-root/aide-rebaseline.json` says `rebuilt`, `current`, or `refused` with examples (a refusal leaves AIDE as it was). With no record, the row SKIPs. |
-| `AIDE-DB-KEPT` | upgrade | When the rebaseline refused, `aide.db` is older than the upgrade's apply (or `--since`). SKIPs otherwise. |
+| `AIDE-DB` | both | `aide.db` has no `/var/lib/docker` or `/var/lib/containerd` entries, unless the rebaseline record says `refused` (a refusal keeps the old database, entries and all). Debian's own `aide.db.new` is normal and not reported. The row SKIPs while `boxmunge-aide-rebaseline` is loaded (running, or waiting behind the daily check). |
+| `AIDE-REBASELINE` | upgrade | `upgrade-root/aide-rebaseline.json` says `rebuilt`, `current`, or `refused` with examples (a refusal leaves AIDE as it was). With no record, or when the unit logged nothing since the apply (the rebaseline did not run in this upgrade), the row SKIPs; `--expect-rebaseline` makes the latter a FAIL. It FAILs when the unit ran but the record's `at` is before the apply. SKIPs while the unit is loaded. |
+| `AIDE-DB-KEPT` | upgrade | When the rebaseline refused in this upgrade, `aide.db` is older than the upgrade's apply (or `--since`). Same did-it-run rule as `AIDE-REBASELINE`. SKIPs otherwise. |
 | `AIDE-LEFTOVER` | both | No `aide.db.boxmunge-new` and no `.boxmunge-aide-*.conf` in `/var/lib/aide`. SKIPs while the rebaseline runs. |
 | `AIDE-HEALTH-ROW` | both | Root's `aide` health row has no `None` or line break; after a refusal it is OK, says the database was not rebuilt and names the first example. |
 | `CROWDSEC` | both | `crowdsec` and `crowdsec-firewall-bouncer` are active and `crowdsecurity/caddy` is enabled. The line shows the apache2 and nginx states. |

@@ -13,6 +13,12 @@ set -euo pipefail
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
 DIR="${BOXMUNGE_AIDE_CONF_DIR:-/etc/aide/aide.conf.d}"
 MARKER="${BOXMUNGE_AIDE_MARKER:-${BOXMUNGE_ROOT}/upgrade-root/aide-rules-written}"
+RECORD="${BOXMUNGE_AIDE_RECORD:-${BOXMUNGE_ROOT}/upgrade-root/aide-rebaseline.json}"
+# The rebaseline generation (aide_rebaseline.GENERATION; a test keeps the two equal).
+# The marker holds the generation whose rebaseline reached a verdict (empty: 1, the
+# release that wrote it empty). A release that widens what the rebaseline may bless
+# bumps this, and a box whose last verdict was refused or failed runs it once more.
+GENERATION=2
 SYSTEMD_RUN="${BOXMUNGE_SYSTEMD_RUN:-systemd-run}"
 # install.sh passes the NEW release's own binary: during an upgrade env-active
 # (what bin/boxmunge-server execs) is still the previous release, which has no
@@ -30,6 +36,38 @@ fi
 first=0
 if [[ -e "${DIR}/90_boxmunge.conf" || ( ! -e "${MARKER}" && "${BOXMUNGE_AIDE_FRESH:-0}" != 1 ) ]]; then
     first=1
+fi
+# The generation the marker records (only read when it exists).
+marker_generation() {
+    local g
+    g="$(<"${MARKER}")"
+    g="${g//[[:space:]]/}"
+    if [[ -z "${g}" ]]; then
+        echo 1
+    elif [[ "${g}" =~ ^[0-9]+$ ]]; then
+        echo "${g}"
+    else
+        echo "  AIDE: ${MARKER} holds '${g}', not a rebaseline generation; remove it to rebuild once" >&2
+        return 1
+    fi
+}
+# Re-arm once: the marker is from an earlier generation and that rebaseline did not
+# rebuild (refused or failed), so the wider list of this one may let it through.
+# Otherwise the earlier verdict stands and the marker is brought up to date below.
+# A marker that is not a generation is reported, the rules are still written, and
+# the script then exits 1 (install marked incomplete).
+stale=0
+bad_marker=0
+if (( ! first )) && [[ -e "${MARKER}" && "${BOXMUNGE_AIDE_FRESH:-0}" != 1 ]]; then
+    if ! have="$(marker_generation)"; then
+        bad_marker=1
+    elif (( 10#${have} < GENERATION )); then
+        stale=1
+        if grep -Eqs '"status": "(refused|failed)"' "${RECORD}"; then
+            first=1
+            echo "  AIDE: its last database rebuild did not go through, and this release covers more of boxmunge's own files; trying it once more"
+        fi
+    fi
 fi
 rm -f "${DIR}/90_boxmunge.conf"
 cat > "${DIR}/90_boxmunge.new" <<EOF
@@ -62,6 +100,9 @@ ${BOXMUNGE_ROOT}/config Full
 EOF
 mv -f "${DIR}/90_boxmunge.new" "${DIR}/90_boxmunge"
 echo "  AIDE: boxmunge rules in ${DIR}/90_boxmunge"
+if (( bad_marker )); then
+    exit 1
+fi
 
 # The database already on the box was built without these rules (Docker's data
 # is in it), so the daily report is noisy until it is rebuilt. A one-off
@@ -88,10 +129,13 @@ if (( first )); then
         exit 1
     fi
 fi
-# Written here only when there is nothing to rebuild; otherwise the rebuild itself
-# writes it once it has reached a verdict, so a failed or missing job runs again
-# on the next upgrade.
-if [[ "${first}" == 0 || "${BOXMUNGE_AIDE_FRESH:-0}" == 1 ]]; then
+# Written here only when there is nothing to rebuild (a fresh database, or an
+# earlier generation's rebuild that stands); otherwise the rebuild itself writes it
+# once it has reached a verdict, so a failed or missing job runs again on the next
+# upgrade.
+if [[ "${BOXMUNGE_AIDE_FRESH:-0}" == 1 || ( "${first}" == 0 && "${stale}" == 1 ) ]]; then
     install -d -m 700 "$(dirname "${MARKER}")"
-    touch "${MARKER}"
+    printf '%s\n' "${GENERATION}" > "${MARKER}.new"
+    chmod 600 "${MARKER}.new"
+    mv -f "${MARKER}.new" "${MARKER}"
 fi

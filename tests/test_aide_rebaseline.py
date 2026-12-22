@@ -236,6 +236,8 @@ def test_the_command_writes_its_marker_only_when_it_reached_a_verdict(box, paths
     except SystemExit:
         pass
     assert paths.aide_rules_written.exists() is marked
+    if marked:   # the generation aide-dropin.sh compares against (tests/test_aide_rearm.py)
+        assert paths.aide_rules_written.read_text() == f"{mod.GENERATION}\n"
 
 
 def test_a_stale_new_database_is_never_taken_for_this_inits_output(box, monkeypatch) -> None:

@@ -25,6 +25,8 @@ AIDE_DB_PRIVATE = "aide.db.boxmunge-new"
 AIDE_PRIORITY = "/etc/systemd/system/dailyaidecheck.service.d/boxmunge-priority.conf"
 AIDE_REBASELINE = "/opt/boxmunge/upgrade-root/aide-rebaseline.json"
 REBASELINE_UNIT = "boxmunge-aide-rebaseline.service"
+NO_ENTRIES = "-- No entries --"   # journalctl's line for an empty result (-q should suppress it)
+NO_RECORD_EXPECTED = "expected a rebaseline this upgrade (--expect-rebaseline), but there is no record"
 
 
 @BOX.check("EDGE-NET")
@@ -130,8 +132,8 @@ def check_aide_db(ctx: Ctx) -> Result:
     """AIDE's database exists and holds no Docker or containerd paths."""
     if not ctx.exists(AIDE_DIR):
         return skipped("AIDE not installed")
-    if ctx.run(["systemctl", "is-active", REBASELINE_UNIT]).out.strip() in ("active", "activating"):
-        return skipped(f"{REBASELINE_UNIT} still running; run this check again when it ends")
+    if _rebaseline_pending(ctx):
+        return skipped(f"{REBASELINE_UNIT} still running or waiting to start; run this check again when it ends")
     raw = ctx.read_bytes(AIDE_DB)
     if raw is None:
         return failed(f"{AIDE_DB} absent")
@@ -139,6 +141,10 @@ def check_aide_db(ctx: Ctx) -> Result:
     counts = parse.aide_docker_entries(db)
     # aide.db.new is Debian's own (aideinit and the daily check write it): normal, not looked at.
     line = f"docker {counts['docker']}, containerd {counts['containerd']} entries"
+    if any(counts.values()) and (_rebaseline_record(ctx) or {}).get("status") == "refused":
+        # A refusal keeps the old database, Docker's entries and all; AIDE-REBASELINE
+        # and AIDE-DB-KEPT judge the refusal itself.
+        return passed(f"{line}, kept: the rebaseline refused (see AIDE-REBASELINE)")
     return failed(line) if any(counts.values()) else passed(line)
 
 
@@ -147,14 +153,62 @@ def _rebaseline_record(ctx: Ctx) -> dict | None:
     return None if text is None else json.loads(text)
 
 
+def _rebaseline_pending(ctx: Ctx) -> bool:
+    """The rebaseline unit is loaded: running, or queued behind dailyaidecheck (loaded but
+    inactive). --collect unloads it once it ends. Same test as bootstrap/aide-dropin.sh."""
+    return ctx.run(["systemctl", "show", "-p", "LoadState", "--value", REBASELINE_UNIT]).out.strip() == "loaded"
+
+
+def _ran_this_apply(ctx: Ctx, start: str) -> bool:
+    """The rebaseline unit logged anything since the apply began (it ran in this upgrade)."""
+    stamp = start.replace("T", " ")[:19] + " UTC"
+    cmd = ctx.run(["journalctl", "--no-pager", "-q", "-u", REBASELINE_UNIT, "--since", stamp, "-o", "cat"],
+                  timeout=120)
+    if not cmd.ok:
+        raise HarnessError(f"journalctl -u {REBASELINE_UNIT} failed (rc {cmd.rc}): {cmd.err.strip()[:120]}")
+    return any(ln.strip() and ln.strip() != NO_ENTRIES for ln in cmd.out.splitlines())
+
+
+def _not_this_upgrades(ctx: Ctx, doc: dict, start: str) -> Result | None:
+    """A Result when the record is not this upgrade's to judge, else None.
+    The rebaseline did not run since the apply: SKIP (FAIL under --expect-rebaseline).
+    It ran but the record's "at" is before the apply (or missing): FAIL."""
+    at = doc.get("at")
+    if not _ran_this_apply(ctx, start):
+        dated = f"record from {at}" if isinstance(at, str) else "record with no date"
+        line = f"the rebaseline did not run in this upgrade ({dated}, {doc.get('status')}); nothing to judge"
+        return failed(f"{line}, but --expect-rebaseline was given") if ctx.opts.expect_rebaseline else skipped(line)
+    if not isinstance(at, str):
+        return failed("the rebaseline ran in this upgrade but its record has no time (\"at\")")
+    written = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    applied = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    if applied.tzinfo is None:
+        applied = applied.replace(tzinfo=written.tzinfo)
+    if written < applied:
+        return failed(f"the rebaseline ran in this upgrade, but its record is from an earlier release "
+                      f"(at {at[:19]}, this upgrade applied {start[:19]})")
+    return None
+
+
 @BOX.check("AIDE-REBASELINE", profiles=("upgrade",))
 def check_aide_rebaseline(ctx: Ctx) -> Result:
-    """The upgrade's AIDE rebaseline record says rebuilt or current, or refused with examples."""
+    """The upgrade's AIDE rebaseline record, written by this upgrade, says rebuilt or
+    current, or refused with examples."""
     text = ctx.read(AIDE_REBASELINE)
     if text is None:
+        if ctx.opts.expect_rebaseline:
+            return failed(NO_RECORD_EXPECTED)
         return skipped("no rebaseline record (the rules were already in place before this upgrade)")
+    if _rebaseline_pending(ctx):
+        return skipped(f"{REBASELINE_UNIT} still running or waiting to start; run this check again when it ends")
     ctx.note(text)
     doc = json.loads(text)
+    start = checks_upgrade.since(ctx)
+    if start is None:
+        raise HarnessError("no upgrade apply time to date the rebaseline record against (see UPG-APPLY)")
+    verdict = _not_this_upgrades(ctx, doc, start)
+    if verdict is not None:
+        return verdict
     status = doc.get("status")
     line = f"{status}: {doc.get('message', '')[:100]}"
     if status == "refused" and doc.get("examples"):
@@ -167,11 +221,16 @@ def check_aide_rebaseline(ctx: Ctx) -> Result:
 def check_aide_db_kept(ctx: Ctx) -> Result:
     """When the rebaseline refused, aide.db is older than the upgrade (it was not replaced)."""
     doc = _rebaseline_record(ctx)
+    if doc is None and ctx.opts.expect_rebaseline:
+        return failed(NO_RECORD_EXPECTED)
     if doc is None or doc.get("status") != "refused":
         return skipped("the rebaseline did not refuse")
     start = checks_upgrade.since(ctx)
     if start is None:
         return skipped("no upgrade start time (see UPG-APPLY)")
+    verdict = _not_this_upgrades(ctx, doc, start)
+    if verdict is not None:
+        return verdict
     if not ctx.exists(AIDE_DB):
         return failed(f"{AIDE_DB} absent")
     changed = ctx.path(AIDE_DB).stat().st_mtime
@@ -185,8 +244,8 @@ def check_aide_leftover(ctx: Ctx) -> Result:
     """The rebaseline left no private database or aide.conf copy behind."""
     if not ctx.exists(AIDE_DIR):
         return skipped("AIDE not installed")
-    if ctx.run(["systemctl", "is-active", REBASELINE_UNIT]).out.strip() in ("active", "activating"):
-        return skipped(f"{REBASELINE_UNIT} still running; run this check again when it ends")
+    if _rebaseline_pending(ctx):
+        return skipped(f"{REBASELINE_UNIT} still running or waiting to start; run this check again when it ends")
     left = [*ctx.glob(f"{AIDE_STATE}/{AIDE_DB_PRIVATE}"), *ctx.glob(f"{AIDE_STATE}/.boxmunge-aide-*.conf")]
     return failed(f"left behind: {', '.join(left)}") if left else passed(f"no aide.db.boxmunge-new or private aide.conf in {AIDE_STATE}")
 
