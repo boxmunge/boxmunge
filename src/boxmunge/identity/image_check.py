@@ -146,6 +146,10 @@ def _signature(pin: IdpPin, release: str) -> None:
 
 def read_verified(paths) -> list[Verified]:
     """The last VERIFIED_KEEP images that passed every check here, oldest first."""
+    return [v for v, _at in _rows(paths)]
+
+
+def _rows(paths) -> list[tuple[Verified, str]]:
     path = host_paths.service_state_file(paths)
     try:
         raw = path.read_bytes()   # root's 0600 file in root's 0711 identity/
@@ -159,7 +163,7 @@ def read_verified(paths) -> list[Verified]:
         for row in doc["verified"]:
             if set(row) != _STATE_KEYS:
                 raise ValueError(f"record keys {sorted(row)}")
-            out.append(Verified(row["digest"], row["version"], row["local_build"]))
+            out.append((Verified(row["digest"], row["version"], row["local_build"]), row["verified_at"]))
         return out
     except (ValueError, TypeError, AttributeError) as exc:
         raise ImageRefused(f"{path} is not the record this release writes ({exc}). Remove it as root; the next "
@@ -174,9 +178,9 @@ def verified_for(paths, digest: str) -> Verified | None:
 def _record(paths, verified: Verified) -> None:
     from boxmunge.fileutil import atomic_write_bytes
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    kept = [v for v in read_verified(paths) if v.digest != verified.digest] + [verified]
-    rows = [{"digest": v.digest, "version": v.version, "local_build": v.local_build, "verified_at": now}
-            for v in kept[-VERIFIED_KEEP:]]
+    kept = [(v, at) for v, at in _rows(paths) if v.digest != verified.digest] + [(verified, now)]
+    rows = [{"digest": v.digest, "version": v.version, "local_build": v.local_build, "verified_at": at}
+            for v, at in kept[-VERIFIED_KEEP:]]
     atomic_write_bytes(host_paths.service_state_file(paths), (json.dumps({"verified": rows}, indent=1) + "\n").encode(),
                        0o600, (os.geteuid(), os.getegid()), refuse_link=True)
 

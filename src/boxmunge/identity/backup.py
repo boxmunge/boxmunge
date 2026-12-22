@@ -349,23 +349,57 @@ def _reusable(backups: Backups, row: dict, head_ok: bool | None) -> dict:
                            f"image switch to stand in for it, so the image switch stops here; nothing was "
                            f"switched. Restore the realm first: sudo boxmunge-server identity restore {realm} "
                            f"<snapshot>, or roll the box back to the release it ran before.")
-    if head_ok is False:
-        raise CollectError(f"Realm {realm} (store_not_migrated) reports journal_head_ok false: its journal was "
-                           f"truncated or changed on this box, so the image switch stops here; nothing was "
+    if head_ok is not True:
+        raise CollectError(f"Realm {realm} (store_not_migrated) reports journal_head_ok {head_ok!r}, not true: its "
+                           f"journal can't be shown intact, so the image switch stops here; nothing was "
                            f"switched. Treat it as a security signal; see boxmunge health for the fix.")
     return record
+
+
+def _check_extends(backups: Backups, record: dict) -> None:
+    """The journal copy just exported for `record`'s realm holds the head the snapshot
+    attests (seq and hash): the reused snapshot and the journal finalise will replay
+    are one history. Raises CollectError otherwise."""
+    realm, head = record["realm"], record["journal_head"]
+    latest = [r for r in backups.store.journal_records(realm) if r["role"] == "latest"]
+    problem = None
+    if any(e["realm"] == realm for e in backups.errors):
+        problem = "the journal it just exported does not extend the last copy kept (truncated or changed)"
+    elif len(latest) != 1:
+        problem = f"there are {len(latest)} latest journal copies, not one"
+    else:
+        fd = backups.store.open_plain(backups.store.journals(realm), latest[0]["file"])
+        try:
+            parsed = parse(_read_all(fd, latest[0]["file"]), latest[0]["file"])
+        finally:
+            os.close(fd)
+        if head["seq"] != 0 and parsed.hashes.get(head["seq"]) != head["hash"]:
+            problem = (f"its exported journal does not hold the snapshot's head (seq {head['seq']}, hash "
+                       f"{head['hash'][:12]}…)")
+    if problem:
+        raise CollectError(f"Realm {realm} (store_not_migrated): {problem}, so its pre-upgrade snapshot of "
+                           f"{record['taken_at']} can't stand in for it. The image switch stops here; nothing was "
+                           f"switched. See boxmunge health for the fix.")
 
 
 def pre_upgrade_offline(backups: Backups, running_pin: str, realm_ids: dict[str, str],
                         progress: Callable[[str], None] = print) -> list[dict]:
     """The switch away from an identity service image that doesn't come up healthy
-    (a switch killed part-way, or a new image a release rollback leaves): nothing can
-    be snapshotted through it, and nothing was served by it, so every realm reuses
-    its snapshot from the switch to it, by the store_not_migrated rule. `realm_ids`
-    is realms.json's realm -> realm_id. Raises CollectError when a realm has none."""
+    (a switch killed part-way, or a new image that never started): nothing can be
+    snapshotted through it, and nothing was served by it, so every realm reuses its
+    snapshot from the switch to it, by the store_not_migrated rule. Only while that
+    switch is `pending` or `failed`: an image whose switch finished has served, and
+    its realms' snapshot would roll back everything since, so that is refused.
+    `realm_ids` is realms.json's realm -> realm_id. Raises CollectError."""
     records = []
     for realm, realm_id in sorted(realm_ids.items()):
         latest, record = _stand_in(backups.store, realm, realm_id)
+        if latest is not None and latest["to"] == running_pin and latest.get("state", "done") == "done":
+            raise CollectError(f"The identity service ({running_pin[:19]}…) isn't healthy, and it served realm "
+                               f"{realm} after its switch finished, so the snapshot from that switch would roll "
+                               f"back everything since. Nothing was switched. Read docker logs boxmunge-idp-admin "
+                               f"and fix the service, or restore the realm from its latest daily snapshot and "
+                               f"journal: sudo boxmunge-server identity restore {realm} <snapshot>.")
         if latest is None or latest["to"] != running_pin or record is None:
             raise CollectError(f"The identity service ({running_pin[:19]}…) isn't healthy, so realm {realm} can't "
                                f"be snapshotted, and no snapshot from the switch to that image stands in for it. "
@@ -409,6 +443,9 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
         backups.dump(state)
         state.update(sync_error=problem, sync_warnings=backups.warnings, errors=state["errors"] + backups.errors)
         backups.store.write_json(STATE, state)
+        for i, row in enumerate(listed):
+            if row["state"] == "store_not_migrated":
+                _check_extends(backups, records[i])
     if problem:
         raise OffboxError(problem + " The identity image switch stops here; nothing was switched.")
     return records

@@ -186,7 +186,7 @@ def test_the_unit_stops_front_first_without_python():
 
 def test_containers_restart_only_on_failure_so_boot_goes_through_the_unit(paths):
     services = _rendered(paths)["services"]
-    assert {s["restart"] for s in services.values()} == {"on-failure"}
+    assert {s["restart"] for s in services.values()} == {"on-failure:5"}
 
 
 # ---- start ---------------------------------------------------------------------------------------
@@ -446,3 +446,17 @@ def test_an_offline_switch_covers_every_realm_that_is_not_retired(paths, monkeyp
     data["realms"]["shop"]["state"] = "not-ready-yet"          # any state but retired must be covered
     monkeypatch.setattr(realms, "load", lambda p: data)
     assert service._realm_ids(paths) == {"shop": data["realms"]["shop"]["id"]}
+
+
+def test_after_a_failed_switch_the_old_images_paused_realms_are_alerted(started, switching):
+    """The new image migrated shop before it failed: on the old image shop is store_too_new."""
+    from boxmunge.identity.image_switch import SwitchFailed
+    docker = FailingNew(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
+    health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "store_too_new"}]}
+    seen = []
+    with pytest.raises(SwitchFailed):
+        service.start(started, docker=docker, prepare_host=lambda p: None,
+                      backups_factory=lambda p: SwitchBackups(health), progress=seen.append)
+    (alert,) = [e for e in switching if e[0] == "alert"]
+    assert "identity restore shop --pre-upgrade" in alert[1][0]
+    assert any("Sign-in for realm shop is paused" in line for line in seen)

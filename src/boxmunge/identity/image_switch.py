@@ -72,7 +72,11 @@ def realm_lines(health: dict) -> tuple[list[str], list[str]]:
 
 
 class SwitchFailed(Exception):
-    """The new image did not start; the message says what runs now."""
+    """The new image did not start; the message says what runs now (`old_runs`)."""
+
+    def __init__(self, message: str, *, old_runs: bool):
+        super().__init__(message)
+        self.old_runs = old_runs
 
 
 def switch(backups: Backups, from_digest: str, to_digest: str, *, stop: Callable[[], None],
@@ -99,11 +103,12 @@ def switch(backups: Backups, from_digest: str, to_digest: str, *, stop: Callable
             finish_switch(backups.store, "failed", now())
             raise SwitchFailed(f"The new identity service image {to_digest[:19]}… did not start ({exc}), and the "
                                f"old one did not start again either ({again}). Every realm is paused. Read docker "
-                               f"logs boxmunge-idp-admin, then run: sudo systemctl restart boxmunge-idp.service"
-                               ) from again
+                               f"logs boxmunge-idp-admin, then run: sudo systemctl restart boxmunge-idp.service",
+                               old_runs=False) from again
         finish_switch(backups.store, "failed", now())
         raise SwitchFailed(f"The new identity service image {to_digest[:19]}… did not start ({exc}); the old one "
-                           f"({from_digest[:19]}…) runs again. Report it; the next upgrade tries again.") from exc
+                           f"({from_digest[:19]}…) runs again. Report it; the next upgrade tries again.",
+                           old_runs=True) from exc
     finish_switch(backups.store, "done", now())
 
 
