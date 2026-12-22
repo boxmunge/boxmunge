@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+"""An apid server that exits once nothing has used it for IDLE_EXIT seconds.
+
+The gate and per-plugin services are socket-activated (systemd keeps the
+listening socket), so a clean exit costs nothing: the next connection waits
+in the socket's queue and systemd starts the service again to answer it. The
+check runs on the serving thread between accepts, which is the only thread
+that admits connections, so no connection is admitted after the decision;
+one arriving later stays queued for the next start. An open connection (a
+request, a keep-alive or an event stream) keeps the server up; the idle time
+counts from the last one to close.
+"""
+from __future__ import annotations
+
+import time
+
+from boxmunge.api.server import UnixHTTPServer
+
+# Long enough that an owner moving between pages, or a status screen polling
+# every 15 s, never waits for a start; short enough that a box nobody is
+# looking at gives the memory back within minutes.
+IDLE_EXIT = 300.0
+
+
+class _Idle(Exception):
+    """Raised on the serving thread to leave serve_forever."""
+
+
+class IdleExitServer(UnixHTTPServer):
+    def __init__(self, *args, idle_after: float = IDLE_EXIT, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.idle_after = idle_after
+        self.idled = False
+        self._last_active = time.monotonic()
+
+    def _request_done(self, request) -> None:
+        with self._live_changed:
+            super()._request_done(request)
+            self._last_active = time.monotonic()
+
+    def service_actions(self) -> None:
+        super().service_actions()
+        with self._live_changed:
+            due = not self._live and time.monotonic() - self._last_active >= self.idle_after
+        if due:
+            raise _Idle
+
+    def serve_forever(self, poll_interval: float = 0.5) -> None:
+        try:
+            super().serve_forever(poll_interval)
+        except _Idle:
+            self.idled = True

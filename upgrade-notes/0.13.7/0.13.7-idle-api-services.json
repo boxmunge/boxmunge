@@ -1,0 +1,12 @@
+{
+ "id": "0.13.7-idle-api-services",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Dashboard API services stop when idle",
+ "change": "With the UI enabled, the gate's API service (boxmunge-apid-gate) and each plugin's API service (boxmunge-apid@<uid>) now stop after five minutes with no requests, and their sockets start them again on the next request. The first request after a quiet spell takes about a second longer; an open dashboard tab or a status screen keeps them running. Both also start with far fewer modules loaded, and the gate no longer samples host metrics it never served. Together this frees roughly 60 to 100 MB on a box where nobody is looking at the dashboard. The app worker (boxmunge-apid-worker) is unchanged and always runs.",
+ "verify": "Five minutes after closing every dashboard tab, systemctl status boxmunge-apid-gate.service shows inactive (dead) with TriggeredBy: boxmunge-apid-gate.socket, and the socket shows active (listening). Opening the dashboard again signs in and loads normally. The journal shows 'no requests for 300 s; exiting' at each stop.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

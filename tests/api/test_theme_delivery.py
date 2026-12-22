@@ -37,7 +37,7 @@ def installed(paths, tmp_path, monkeypatch):
 
 def test_routes_admit_plugin_and_gate_but_refuse_unknown(system, paths, installed):
     invoker, auth, _ = observe_only(system, paths)
-    for app in (ApiApp(invoker, PLUGIN, mode='installed'), GateApiApp(invoker, UiService(auth))):
+    for app in (ApiApp(invoker, PLUGIN, mode='installed'), GateApiApp(invoker.paths, UiService(auth))):
         status, body = app.handle('GET', '/v1/themes', None)
         assert status == 200
         records = body['data']['themes']
@@ -191,7 +191,7 @@ def test_custom_theme_delivery_over_gate_socket(system, paths, installed, sock_p
     from tests.test_gate import KEY, TOKEN, headers
     invoker, auth, _ = observe_only(system, paths)
     appearance.write(paths, {'theme': 'custom-theme', 'mode': 'dark'})
-    with serving(GateApiApp(invoker, UiService(auth)), sock_path):
+    with serving(GateApiApp(invoker.paths, UiService(auth)), sock_path):
         connection = UnixHTTPConnection(sock_path)
         try:
             connection.request('GET', '/v1/themes/custom-theme/fonts/x.woff2')
@@ -221,7 +221,7 @@ def test_asset_content_types_are_fixed(system, paths, installed, name, content_t
 def test_gate_asset_boundary_keeps_plugin_access(system, paths, installed, name):
     invoker, auth, _ = observe_only(system, paths)
     target = '/v1/themes/custom-theme/' + name
-    status, doc = GateApiApp(invoker, UiService(auth)).handle('GET', target, None)
+    status, doc = GateApiApp(invoker.paths, UiService(auth)).handle('GET', target, None)
     assert status == 404 and doc['error']['message']
     status, asset = ApiApp(invoker, PLUGIN, mode='installed').handle('GET', target, None)
     assert status == 200 and asset.body == (installed / name).read_bytes()
@@ -280,6 +280,6 @@ def test_two_readers_share_lock_and_remove_waits(paths, installed, read):
 def test_gate_socket_refuses_dashboard_assets(system, paths, installed, sock_path, name):
     from tests.api.unix_http import call, serving
     invoker, auth, _ = observe_only(system, paths)
-    with serving(GateApiApp(invoker, UiService(auth)), sock_path):
+    with serving(GateApiApp(invoker.paths, UiService(auth)), sock_path):
         status, doc = call(sock_path, 'GET', '/v1/themes/custom-theme/' + name)
         assert status == 404 and doc['error']['message']

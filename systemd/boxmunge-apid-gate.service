@@ -21,5 +21,7 @@ CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs /opt/boxmunge/config/ui-state
 MemoryMax=128M
 TasksMax=32
+# apid exits (status 0) after five idle minutes (api/idle_exit.py); the socket
+# keeps listening and starts it again on the next request. Only a failure restarts it.
 Restart=on-failure
 TimeoutStopSec=10

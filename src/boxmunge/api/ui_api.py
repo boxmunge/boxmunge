@@ -170,10 +170,18 @@ class UiService:
 
 
 class GateApiApp(ApiApp):
-    def __init__(self, invoker, service):
+    """The gate invokes no actions, so it has no invoker: no action set, host
+    sampler or live-state collector is loaded into its process."""
+    _invoker = None
+
+    def __init__(self, paths, service):
         from boxmunge.api.principal import Principal
-        super().__init__(invoker, Principal.gate(), mode="gate")
+        self._paths, self._principal, self._mode = paths, Principal.gate(), "gate"
         self.service = service
+
+    @property
+    def paths(self):
+        return self._paths
 
     def _route(self, method, path, body):
         from boxmunge.api.themes import route

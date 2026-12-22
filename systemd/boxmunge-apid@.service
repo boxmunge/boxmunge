@@ -40,5 +40,7 @@ CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP
 
 MemoryMax=256M
 TasksMax=64
+# apid exits (status 0) after five idle minutes (api/idle_exit.py); the socket
+# keeps listening and starts it again on the next request. Only a failure restarts it.
 Restart=on-failure
 TimeoutStopSec=10
