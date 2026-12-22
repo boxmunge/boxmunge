@@ -434,8 +434,7 @@ def test_reuse_is_refused_when_the_exported_journal_does_not_hold_the_snapshot_h
     taken = _failed_b_switch(ibox)
     ibox.store.write_snapshot_record({**taken, "journal_head": {"seq": taken["journal_head"]["seq"],
                                                                 "hash": "f" * 64}})
-    with pytest.raises(CollectError, match="does not hold the snapshot's head.*nothing was\nswitched|"
-                                           "does not hold the snapshot's head"):
+    with pytest.raises(CollectError, match="does not hold the snapshot's head.*nothing was switched"):
         pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
 
 
