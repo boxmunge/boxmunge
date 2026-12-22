@@ -46,8 +46,15 @@ def heal(paths, *, systemctl: Callable = _systemctl, statuses: Callable[[], dict
     containers stopped (maintenance.busy), nor after one left them stopped on purpose
     (the left-stopped marker): neither counts as a try."""
     from boxmunge.identity import maintenance
-    if maintenance.busy(paths) or maintenance.left_stopped(paths) is not None:
-        return
+    with maintenance.try_held(paths) as free:
+        # Held through the restart's queueing: no restore or switch begins between the look
+        # and the restart. The restart only queues (--no-block), so the unit's own start,
+        # which takes the lock blocking, runs after this lets go.
+        if free and maintenance.left_stopped(paths) is None:
+            _heal(paths, systemctl, statuses)
+
+
+def _heal(paths, systemctl: Callable, statuses: Callable[[], dict]) -> None:
     count = TRIES.failures(paths)
     if systemctl("is-enabled", "--quiet", host_paths.UNIT).returncode:
         return

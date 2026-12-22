@@ -84,6 +84,26 @@ def test_a_missing_container_counts_as_stopped(root):
 
 # ---- never during a restore or switch, nor after one left it stopped -------------------------------
 
+def test_heal_holds_the_lock_through_its_decision_not_a_check_then_release(root):
+    """A restore or switch that starts while the heal looks waits until the restart is queued."""
+    seen = []
+
+    def statuses():
+        with maintenance.try_held(root) as free:        # a concurrent holder, mid-decision
+            seen.append(free)
+        return {SIGNER: "running", ADMIN: "running", FRONT: "exited"}
+    ctl = Ctl()
+
+    def systemctl(*args):
+        if args[0] == "restart":
+            with maintenance.try_held(root) as free:
+                seen.append(free)
+        return ctl(*args)
+    idp_heal.heal(root, systemctl=systemctl, statuses=statuses)
+    assert seen == [False, False] and len(ctl.restarts) == 1
+    assert not maintenance.busy(root)                  # let go once the restart is queued
+
+
 def test_no_heal_while_a_restore_or_switch_holds_the_maintenance_lock(root):
     ctl = Ctl()
     with maintenance.held(root):
@@ -95,7 +115,8 @@ def test_no_heal_while_a_restore_or_switch_holds_the_maintenance_lock(root):
 
 def test_no_heal_and_no_try_counted_while_the_service_is_left_stopped(root):
     host_paths.identity_root(root).mkdir(parents=True)
-    maintenance.mark_left_stopped(root, "restore", "Placing failed.", "Run the restore again.")
+    maintenance.mark_left_stopped(root, "restore", "Placing failed.", "Run the restore again.", realm="shop",
+                                  store_schema=1)
     ctl = Ctl()
     for _ in range(MAX_TRIES + 1):
         idp_heal.heal(root, systemctl=ctl, statuses=_states(**{SIGNER: "exited"}))
@@ -131,7 +152,8 @@ def test_the_row_says_it_was_left_stopped_on_purpose_with_the_real_recovery():
 def test_a_start_refuses_while_a_restore_left_it_stopped(root):
     from boxmunge.identity import service
     host_paths.identity_root(root).mkdir(parents=True)
-    maintenance.mark_left_stopped(root, "restore", "Placing failed.", "Run the restore again.")
+    maintenance.mark_left_stopped(root, "restore", "Placing failed.", "Run the restore again.", realm="shop",
+                                  store_schema=1)
     with pytest.raises(service.ServiceError, match="Placing failed. Fix: Run the restore again."):
         service.start(root, docker=object())
 
