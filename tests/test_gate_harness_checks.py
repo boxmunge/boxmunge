@@ -274,16 +274,66 @@ def test_aide_db(box):
     assert checks_host.check_aide_db(box.ctx()).status == SKIP
 
 
+def test_aide_db_defers_to_a_refused_rebaseline(box):
+    """A7/A3: a refusal keeps the old database, so its Docker entries are expected."""
+    box.write(checks_host.AIDE_RULES, "")
+    _rebaseline_inactive(box)
+    box.write(checks_host.AIDE_DB, gzip.compress(fx("aide-db-docker-C.txt").encode()))
+    box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
+    r = checks_host.check_aide_db(box.ctx())
+    assert r.status == PASS and "containerd 3" in r.line and "refused" in r.line
+    for state in ("rebuilt", "current", "failed"):
+        box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": state, "message": "m", "examples": []}))
+        assert checks_host.check_aide_db(box.ctx()).status == FAIL, state
+
+
+A3_APPLY = "2026-12-22T04:35:47Z"   # the A3 record is at 04:44:55, after this
+
+
+def _rebaseline_inactive(box):
+    box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, rc=3, out="inactive\n")
+
+
 @pytest.mark.parametrize("state,expected", [("rebuilt", PASS), ("current", PASS), ("refused", FAIL), ("failed", FAIL)])  # empty examples
 def test_aide_rebaseline(box, state, expected):
-    box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": state, "message": "m", "examples": []}))
-    assert checks_host.check_aide_rebaseline(box.ctx()).status == expected
+    _rebaseline_inactive(box)
+    box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": state, "message": "m", "examples": [],
+                                                       "at": "2026-12-22T05:00:00+00:00"}))
+    assert checks_host.check_aide_rebaseline(box.ctx(since=A3_APPLY)).status == expected
 
 
 def test_aide_rebaseline_refused_with_examples_passes_on_the_a3_record(box):
+    _rebaseline_inactive(box)
     box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
-    r = checks_host.check_aide_rebaseline(box.ctx())
+    r = checks_host.check_aide_rebaseline(box.ctx(since=A3_APPLY))
     assert r.status == PASS and "/etc/audit/audit.rules" in r.line and "2414" in r.line
+
+
+@pytest.mark.parametrize("state", ["rebuilt", "refused"])
+def test_aide_rebaseline_record_from_an_earlier_release_fails(box, state):
+    """A7: 0.13.7's upgrade left 0.13.6's record (08:57:56) in place; apply was 09:07:00."""
+    _rebaseline_inactive(box)
+    box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": state, "message": "m", "examples": ["/etc/x"],
+                                                       "count": 1, "at": "2026-12-22T08:57:56.1+00:00"}))
+    r = checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z"))
+    assert r.status == FAIL and "from an earlier release" in r.line and "did not run the rebaseline" in r.line
+    assert checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T08:57:56Z")).status == PASS   # at or after
+
+
+def test_aide_rebaseline_without_a_time_or_an_apply_time_fails(box):
+    _rebaseline_inactive(box)
+    box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": "rebuilt", "message": "m", "examples": []}))
+    r = checks_host.check_aide_rebaseline(box.ctx(since=A3_APPLY))
+    assert r.status == FAIL and "no time" in r.line
+    box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
+    with pytest.raises(checks_host.HarnessError, match="no upgrade apply time"):
+        checks_host.check_aide_rebaseline(box.ctx(since=None, profile="fresh"))
+
+
+def test_aide_rebaseline_skips_while_the_job_runs(box):
+    box.answer("systemctl", "is-active", checks_host.REBASELINE_UNIT, out="activating\n")
+    box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
+    assert checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z")).status == SKIP
 
 
 def _a3_box(box, mtime):
@@ -303,6 +353,13 @@ def test_aide_db_is_kept_on_a_refusal(box):
     r = checks_host.check_aide_db_kept(box.ctx(since=begin))
     assert r.status == FAIL and "changed after the upgrade began" in r.line
     assert checks_host.check_aide_db_kept(box.ctx(since=None, profile="fresh")).status == SKIP
+
+
+def test_aide_db_kept_fails_on_a_record_from_an_earlier_release(box):
+    from datetime import datetime
+    _a3_box(box, datetime.fromisoformat("2026-12-18T08:41:04+00:00").timestamp())
+    r = checks_host.check_aide_db_kept(box.ctx(since="2026-12-22T09:07:00Z"))   # record at 04:44:55
+    assert r.status == FAIL and "from an earlier release" in r.line
 
 
 def test_aide_db_kept_skips_when_the_rebaseline_did_not_refuse(box):

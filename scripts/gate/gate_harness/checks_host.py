@@ -139,6 +139,10 @@ def check_aide_db(ctx: Ctx) -> Result:
     counts = parse.aide_docker_entries(db)
     # aide.db.new is Debian's own (aideinit and the daily check write it): normal, not looked at.
     line = f"docker {counts['docker']}, containerd {counts['containerd']} entries"
+    if any(counts.values()) and (_rebaseline_record(ctx) or {}).get("status") == "refused":
+        # A refusal keeps the old database, Docker's entries and all; AIDE-REBASELINE
+        # and AIDE-DB-KEPT judge the refusal itself.
+        return passed(f"{line}, kept: the rebaseline refused (see AIDE-REBASELINE)")
     return failed(line) if any(counts.values()) else passed(line)
 
 
@@ -147,14 +151,39 @@ def _rebaseline_record(ctx: Ctx) -> dict | None:
     return None if text is None else json.loads(text)
 
 
+def _stale_record(ctx: Ctx, doc: dict) -> str | None:
+    """Why the record cannot be this upgrade's (its "at" is before the apply), or None.
+    Raises HarnessError when the apply time is unknown."""
+    start = checks_upgrade.since(ctx)
+    if start is None:
+        raise HarnessError("no upgrade apply time to date the rebaseline record against (see UPG-APPLY)")
+    at = doc.get("at")
+    if not isinstance(at, str):
+        return "the rebaseline record has no time (\"at\"), so it cannot be shown to be this upgrade's"
+    written = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    applied = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    if applied.tzinfo is None:
+        applied = applied.replace(tzinfo=written.tzinfo)
+    if written < applied:
+        return (f"the rebaseline record is from an earlier release (at {at[:19]}, this upgrade applied {start[:19]}): "
+                "this upgrade did not run the rebaseline")
+    return None
+
+
 @BOX.check("AIDE-REBASELINE", profiles=("upgrade",))
 def check_aide_rebaseline(ctx: Ctx) -> Result:
-    """The upgrade's AIDE rebaseline record says rebuilt or current, or refused with examples."""
+    """The upgrade's AIDE rebaseline record, written by this upgrade, says rebuilt or
+    current, or refused with examples."""
     text = ctx.read(AIDE_REBASELINE)
     if text is None:
         return skipped("no rebaseline record (the rules were already in place before this upgrade)")
+    if ctx.run(["systemctl", "is-active", REBASELINE_UNIT]).out.strip() in ("active", "activating"):
+        return skipped(f"{REBASELINE_UNIT} still running; run this check again when it ends")
     ctx.note(text)
     doc = json.loads(text)
+    stale = _stale_record(ctx, doc)
+    if stale:
+        return failed(stale)
     status = doc.get("status")
     line = f"{status}: {doc.get('message', '')[:100]}"
     if status == "refused" and doc.get("examples"):
@@ -172,6 +201,9 @@ def check_aide_db_kept(ctx: Ctx) -> Result:
     start = checks_upgrade.since(ctx)
     if start is None:
         return skipped("no upgrade start time (see UPG-APPLY)")
+    stale = _stale_record(ctx, doc)
+    if stale:
+        return failed(stale)
     if not ctx.exists(AIDE_DB):
         return failed(f"{AIDE_DB} absent")
     changed = ctx.path(AIDE_DB).stat().st_mtime

@@ -524,6 +524,14 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
                 raise ServerError("Systemd must pass exactly one listening Unix stream socket.")
             self.server_address = self.socket.getsockname()
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A client that hung up before its response was written is not a server
+        fault: one line, no traceback. Anything else keeps socketserver's full report."""
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            sys.stderr.write("apid: the client hung up before its response was sent\n")
+            return
+        super().handle_error(request, client_address)
+
     def process_request(self, request: Any, client_address: Any) -> None:
         busy = None
         try:

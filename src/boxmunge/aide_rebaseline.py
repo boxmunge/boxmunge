@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """One-off AIDE rebaseline, run by install.sh (as a background unit) the first
-time boxmunge's AIDE rules take effect on a box.
+time boxmunge's AIDE rules take effect on a box, and once more on a box whose last
+one did not rebuild when a release bumps GENERATION.
 
 Until then AIDE ran on its defaults (the drop-in was never read, see
 bootstrap/aide-dropin.sh), so its database holds Docker's and containerd's data
@@ -49,6 +50,12 @@ DEFAULT_DB = Path("/var/lib/aide/aide.db")
 # The rebuild's own output, beside the database (same filesystem, so the move is atomic).
 PRIVATE_NAME = "aide.db.boxmunge-new"
 CHECK_TIMEOUT = 3 * 3600
+# What the marker (paths.aide_rules_written) records once a rebaseline reaches a
+# verdict. Bumped by a release that widens what may be blessed, so a box whose
+# earlier rebaseline refused or failed runs it once more (bootstrap/aide-dropin.sh
+# holds the same number; tests/test_memory_tuning_static.py keeps them equal).
+# 2: 0.13.7 (auditd's rules and links, systemctl enable and mask links).
+GENERATION = 2
 REFUSED = ("AIDE found changes outside boxmunge's paths; its database was not rebuilt. "
            "Review the AIDE report")
 _SECTIONS = ("Added entries:", "Removed entries:", "Changed entries:")

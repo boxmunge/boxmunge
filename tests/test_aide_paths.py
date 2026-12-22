@@ -60,3 +60,17 @@ def test_known_cases() -> None:
     for path in ("/etc/passwd", "/etc/shadow", "/etc/ssh/sshd_config", "/etc/sudoers", "/etc/ssh",
                  "/etc/systemd/system/sshd.service", "/etc/sudoers.d/other", "/etc/audit/audit.rules", "/etc/rc2.d/S01auditd", "/usr/local/bin/evil", "/etc/crontab"):
         assert not installer_writes(path), path
+
+
+def test_systemctl_enable_and_mask_links_boxmunge_makes_are_forgiven_exactly() -> None:
+    """auditd.sh's `systemctl enable auditd` and harden.sh's `systemctl mask ctrl-alt-del.target`."""
+    for path in ("/etc/systemd/system/multi-user.target.wants/auditd.service",
+                 "/etc/systemd/system/multi-user.target.wants/audit-rules.service",
+                 "/etc/systemd/system/ctrl-alt-del.target",
+                 "/etc/systemd/system/multi-user.target.wants"):
+        assert installer_writes(path), path
+    for path in ("/etc/systemd/system/multi-user.target.wants/ssh.service",
+                 "/etc/systemd/system/multi-user.target.wants/auditd.service.bak",
+                 "/etc/systemd/system/getty.target.wants/auditd.service",
+                 "/etc/systemd/system/reboot.target", "/etc/systemd/system/ctrl-alt-del.target.d/x.conf"):
+        assert not installer_writes(path), path
