@@ -65,9 +65,10 @@ acquis_tool() {
 }
 
 # A Python or module failure is not a hub failure: say which it is.
-if [[ ! -x "${PYTHON}" ]] || ! (cd / && "${PYTHON}" -I -c 'import boxmunge.crowdsec_acquis') 2>/dev/null; then
+if ! import_error="$(cd / && "${PYTHON}" -I -c 'import boxmunge.crowdsec_acquis' 2>&1)"; then
     echo "  CrowdSec: unused apache2 and nginx rules not removed: ${PYTHON} is missing or cannot import" \
-         "boxmunge.crowdsec_acquis (a boxmunge install problem, not the CrowdSec hub); will retry next upgrade" >&2
+         "boxmunge.crowdsec_acquis (a boxmunge install problem, not the CrowdSec hub);" \
+         "will retry next upgrade. It said: ${import_error##*$'\n'}" >&2
     exit 1
 fi
 

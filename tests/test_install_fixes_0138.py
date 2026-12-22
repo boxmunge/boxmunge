@@ -74,6 +74,7 @@ def test_trim_with_a_venv_lacking_the_module_fails_naming_python_not_the_hub(tmp
     result = _trim(_trim_box(tmp_path, new_has_module=False), shim=True)
     assert result.returncode == 1
     assert "not the CrowdSec hub" in result.stderr
+    assert "It said: No module named boxmunge.crowdsec_acquis" in result.stderr
     assert not (tmp_path / "cscli-calls").exists()
 
 
