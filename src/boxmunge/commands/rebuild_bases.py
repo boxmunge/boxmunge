@@ -67,6 +67,7 @@ from boxmunge.supply_chain.ledger import How, Ledger, read_ledger, update_ledger
 from boxmunge.supply_chain.registry_probe import probe_digest
 from boxmunge.supply_chain.release_digests import rebuilding_on
 from boxmunge.supply_chain.stance import held
+from boxmunge.cmd_hint import cmd_hint
 
 if TYPE_CHECKING:
     from boxmunge.container_update_targets import UpdateTarget
@@ -194,8 +195,8 @@ def _back_steps(project: str, before: Ledger, bases: Mapping[str, Mapping[str, s
         for service, refs in sorted(bases.items()) for ref in sorted(refs))
     return (f"boxmunge will not retry {rebuild.moved_text(bases)}. To run this release on the "
             f"bases it ran before, pin them: {pins}, then deploy that release (a git project: "
-            f"commit it, then `boxmunge prod-deploy {project}`; a bundle: upload it, then "
-            f"`boxmunge prod-deploy {project}`). Not `prod-deploy --redeploy`: it builds on "
+            f"commit it, then `{cmd_hint('prod-deploy ' + project)}`; a bundle: upload it, then "
+            f"`{cmd_hint('prod-deploy ' + project)}`). Not `prod-deploy --redeploy`: it builds on "
             f"each tag's current digest, the failed one while the tag names it. Not "
             f"`rollback {project}`: it returns to the release before this one and restores "
             f"that release's older data snapshot.")

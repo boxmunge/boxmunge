@@ -22,13 +22,14 @@ def test_ok_when_caddy_is_on_every_network(paths, monkeypatch):
 
 
 def test_error_names_the_missing_network(paths, monkeypatch):
+    import os
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
     _ui(monkeypatch, ["boxmunge-gate-ingress", "boxmunge-plugin-d-ingress"])
     monkeypatch.setattr(ipv6_edge, "caddy_networks", lambda: {"boxmunge-gate-ingress": {}})
     check = row.check_caddy_ingress(paths)
     assert check.status == "error"
     assert "boxmunge-plugin-d-ingress" in check.detail and "boxmunge-gate-ingress" not in check.detail
-    assert "needs root" in check.detail and "sudo boxmunge-server plugin heal" in check.detail
-    assert "over SSH" not in check.detail
+    assert "reattaches it every 5 minutes" in check.detail and "sudo" not in check.detail
 
 
 def test_error_when_caddy_cannot_be_inspected(paths, monkeypatch):
@@ -59,3 +60,61 @@ def test_the_shims_incomplete_step_list_ends_in_a_newline():
     from pathlib import Path
     shim = (Path(__file__).parent.parent / "scripts" / "boxmunge-upgrade").read_text()
     assert """printf '%s\\n' "$SYSTEM_INCOMPLETE" >&2""" in shim
+
+
+def test_root_row_counts_the_tries_and_gives_up_without_a_sudo_chain(paths, monkeypatch):
+    import os
+    from boxmunge import caddy_ingress_heal
+    _ui(monkeypatch, ["boxmunge-gate-ingress"])
+    monkeypatch.setattr(ipv6_edge, "caddy_networks", lambda: {})
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(caddy_ingress_heal, "failures", lambda p: 1)
+    pending = row.check_caddy_ingress(paths).detail
+    assert "1 of 3 tries failed so far" in pending and "sudo" not in pending
+    monkeypatch.setattr(caddy_ingress_heal, "failures", lambda p: 3)
+    monkeypatch.setattr(caddy_ingress_heal, "gave_up", lambda p: True)
+    gave_up = row.check_caddy_ingress(paths).detail
+    assert "stopped" in gave_up and "sudo" not in gave_up
+
+
+def _heal_env(paths, monkeypatch, *, attached, written=True):
+    import os
+    from boxmunge import caddy_ingress_heal, ui_sites
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid())
+    monkeypatch.setattr("boxmunge.heal_tries.get_release_semver", lambda: "0.13.7")
+    monkeypatch.setattr("boxmunge.root_record.dir_ok", lambda p, create, what: p.upgrade_root.mkdir(exist_ok=True) or True)
+    monkeypatch.setattr(ui_sites, "written", lambda p: written)
+    _ui(monkeypatch, ["boxmunge-gate-ingress", "boxmunge-plugin-d-ingress"])
+    monkeypatch.setattr(ipv6_edge, "caddy_networks", lambda: dict.fromkeys(attached, {}))
+    calls = []
+    monkeypatch.setattr(plugin_host, "restore_ingress_networks", lambda p: calls.append("compose"))
+    monkeypatch.setattr(plugin_host, "docker", lambda *a: calls.append(a))
+    return caddy_ingress_heal, calls
+
+
+def test_heal_reattaches_missing_networks_and_persists_them(paths, monkeypatch):
+    heal, calls = _heal_env(paths, monkeypatch, attached=["boxmunge-gate-ingress"])
+    heal.heal(paths)
+    assert calls == ["compose", ("network", "connect", "boxmunge-plugin-d-ingress", "boxmunge-caddy")]
+    assert heal.failures(paths) == 0
+
+
+def test_heal_does_nothing_without_written_ui_sites_or_when_attached(paths, monkeypatch):
+    heal, calls = _heal_env(paths, monkeypatch, attached=[], written=False)
+    heal.heal(paths)
+    heal, calls2 = _heal_env(paths, monkeypatch, attached=["boxmunge-gate-ingress", "boxmunge-plugin-d-ingress"])
+    heal.heal(paths)
+    assert calls == [] and calls2 == []
+
+
+def test_heal_gives_up_after_three_failed_tries(paths, monkeypatch):
+    heal, calls = _heal_env(paths, monkeypatch, attached=[])
+    def boom(*a):
+        raise ValueError("no such network")
+    monkeypatch.setattr(plugin_host, "docker", boom)
+    for expected in (1, 2, 3):
+        heal.heal(paths)
+        assert heal.failures(paths) == expected
+    calls.clear()
+    heal.heal(paths)
+    assert calls == [] and heal.gave_up(paths)

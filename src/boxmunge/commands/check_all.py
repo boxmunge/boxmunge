@@ -11,6 +11,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Callable, TypeVar
 
+from boxmunge.cmd_hint import cmd_hint
 from boxmunge import compose_inventory, host_config_alert
 from boxmunge.commands import check
 from boxmunge.commands.argv import parse_args
@@ -96,6 +97,10 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             from boxmunge.worker_heal import heal
             # Like the firewall drop record: a failure is logged, and does not fail the tick.
             _pre_pass(paths, "the dashboard worker heal", lambda: heal(paths))
+            from boxmunge.app_admin_heal import heal as heal_app_admin
+            from boxmunge.caddy_ingress_heal import heal as heal_ingress
+            _pre_pass(paths, "the app admin heal", lambda: heal_app_admin(paths))
+            _pre_pass(paths, "the Caddy ingress heal", lambda: heal_ingress(paths))
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
@@ -326,7 +331,7 @@ def _check_one(name: str, paths: BoxPaths, read_only: bool,
     # successful deploy (audit C-04).
     if tick_sees_stop(name, paths):
         print(f"{name}: CRITICAL (stopped by the health monitor; "
-              f"run 'boxmunge recover {name}' or redeploy)")
+              f"run '{cmd_hint(f'recover {name}')}' or redeploy)")
         if not read_only:
             record_still_stopped(name, paths)
         return 2

@@ -60,7 +60,7 @@ _READ_LIMIT = 256 * 1024
 # as root it gives back a logs/ left closed, which locks upgrade-root/.
 ROOT_CHECKS = frozenset({
     "age-key", "aide", "app-admin", "appearance", "audit-log", "backup-signing",
-    "crowdsec-bouncer", "crowdsec-firewall", "crowdsec-online", "dashboard-version",
+    "caddy-ingress", "crowdsec-bouncer", "crowdsec-firewall", "crowdsec-online", "dashboard-version",
     "docker-patching", "docker-userns", "fail2ban", "offsite-retention",
     "overlay-regen", "platform-files", "plugin-runner", "retention-bounds",
     "retention-holds", "sshd-deploy-env", "ufw", "ui-walls",

@@ -27,6 +27,7 @@ from boxmunge.compose_guard import ComposeRefused, compose_up_checked
 from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.pause import is_paused
 from boxmunge.docker_containers import ProjectContainer
+from boxmunge.cmd_hint import cmd_hint
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -55,10 +56,10 @@ def start_refusal(paths: BoxPaths, project: str, *,
                     f"that quarantine is resolved.")
         if is_paused(project, paths):   # is_blocked names the quarantine first
             return (f"Project '{project}' is paused as well as quarantined for the patch; "
-                    f"`boxmunge resume {project}` brings it back.")
+                    f"`{cmd_hint(f'resume {project}')}` brings it back.")
     if is_monitor_stopped(project, paths):
         return (f"Project '{project}' was stopped by the health monitor; "
-                f"`boxmunge recover {project}` brings it back.")
+                f"`{cmd_hint(f'recover {project}')}` brings it back.")
     return None
 
 

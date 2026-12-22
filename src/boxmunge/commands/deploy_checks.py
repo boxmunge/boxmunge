@@ -34,6 +34,7 @@ from boxmunge.image_probe import DirOwner, probe_dir
 from boxmunge.paths import BoxPaths
 from boxmunge.release_target import ReleaseTarget
 from boxmunge.run_as import ServiceUser, describe, identity, read_users
+from boxmunge.cmd_hint import cmd_hint
 
 _SHOWN = 10  # unreadable paths listed per mount
 _OVERFLOW_UID = 65534
@@ -314,7 +315,7 @@ def _staging_owner_problem(target: ReleaseTarget, model: dict[str, Any],
                 f" it too. Run the services that write it as one user (security.user in "
                 f"manifest.yml), then stage again")
     remove = f"rm -rf {m.source}" if m.kind == "bind" else f"docker volume rm {volume}"
-    discard = (f"`boxmunge unstage {target.project}` (which keeps it), then as the "
+    discard = (f"`{cmd_hint(f'unstage {target.project}')}` (which keeps it), then as the "
                f"supervisor: {remove}; then stage again")
     text = (f"{head}staging's own data in {where} belongs to another user (the stage did "
             f"not copy it from production), so its files would be unwritable. ")

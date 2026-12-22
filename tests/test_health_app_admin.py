@@ -3,10 +3,19 @@ from boxmunge.health_checks.app_admin import UNIT, check_app_admin
 from boxmunge.health_checks.jobs_runner import ShowFailed
 
 
-def test_failed_unit_is_an_error_with_the_fix(paths):
+def test_failed_unit_is_pending_while_root_repairs_it_and_names_no_sudo(paths, monkeypatch):
+    monkeypatch.setattr('os.geteuid', lambda: 0)
     check = check_app_admin(paths, show=lambda: {UNIT: {'ActiveState': 'failed', 'Result': 'exit-code'}})
-    assert check.status == 'error' and 'boxmunge-app-admin.service failed (exit-code)' in check.detail
-    assert 'reset-failed' in check.detail and 'ui app-keys heal' in check.detail
+    assert check.status == 'warn' and 'boxmunge-app-admin.service failed (exit-code)' in check.detail
+    assert 'restarts it every 5 minutes' in check.detail and 'sudo' not in check.detail
+
+
+def test_failed_unit_asks_for_a_look_once_root_gave_up(paths, monkeypatch):
+    from boxmunge import app_admin_heal
+    monkeypatch.setattr('os.geteuid', lambda: 0)
+    monkeypatch.setattr(app_admin_heal, 'failures', lambda p: 3)
+    check = check_app_admin(paths, show=lambda: {UNIT: {'ActiveState': 'failed', 'Result': 'exit-code'}})
+    assert check.status == 'error' and 'stopped trying' in check.detail and 'sudo' not in check.detail
 
 
 def test_active_or_absent_unit_is_ok(paths):
@@ -61,14 +70,15 @@ def test_probe_includes_worker_socket(monkeypatch):
     assert 'boxmunge-apid-worker.socket' in calls[0]
 
 
-def test_inactive_worker_socket_with_app_keys_warns_with_start_command(paths, monkeypatch):
+def test_inactive_worker_socket_with_app_keys_warns_and_root_starts_it(paths, monkeypatch):
     monkeypatch.setattr('os.geteuid', lambda: 0)
     (paths.config / 'app-keys').mkdir(parents=True)
     (paths.config / 'app-keys' / 'myapp.key').write_text('k')
     check = check_app_admin(paths, show=lambda: {
         UNIT: {'ActiveState': 'active'}, 'boxmunge-apid-worker.socket': {'ActiveState': 'inactive'}})
     assert check.status == 'warn'
-    assert 'sudo systemctl start boxmunge-apid-worker.socket' in check.detail
+    assert 'inactive but app keys are provisioned' in check.detail
+    assert 'restarts it every 5 minutes' in check.detail and 'sudo' not in check.detail
 
 
 def test_inactive_worker_socket_without_app_keys_is_ok(paths, monkeypatch):
@@ -131,3 +141,60 @@ def test_probe_includes_worker_service(monkeypatch):
                         calls.append(cmd) or CompletedProcess(cmd, 0, 'Id=boxmunge-apid-worker.service\n', ''))
     app_admin.unit_state()
     assert 'boxmunge-apid-worker.service' in calls[0]
+
+
+# --- root's repair of the app admin units (app_admin_heal) ---
+
+def test_app_admin_heal_repairs_a_failed_unit_then_stops_after_three_failures(paths, monkeypatch):
+    import os
+    from boxmunge import app_admin_heal
+    from boxmunge.commands import ui_app_keys
+    monkeypatch.setattr(os, 'geteuid', lambda: os.getuid())
+    monkeypatch.setattr(app_admin_heal, 'get_release_semver', lambda: '0.13.7', raising=False)
+    monkeypatch.setattr('boxmunge.heal_tries.get_release_semver', lambda: '0.13.7')
+    monkeypatch.setattr('boxmunge.root_record.dir_ok', lambda paths, create, what: paths.upgrade_root.mkdir(exist_ok=True) or True)
+    calls, state = [], {'failed': True}
+    monkeypatch.setattr(app_admin_heal, '_systemctl', lambda *a: calls.append(a) or type('R', (), {'returncode': 0})())
+    ran = []
+    def run_heal(args, p):
+        ran.append(args)
+        if not healable[0]:
+            raise ValueError('no')
+        state['failed'] = False
+    healable = [False]
+    monkeypatch.setattr(ui_app_keys, 'run_app_keys', run_heal)
+    show = lambda: {UNIT: {'ActiveState': 'failed' if state['failed'] else 'active'}}
+    for expected in (1, 2, 3):
+        app_admin_heal.heal(paths, show=show)
+        assert app_admin_heal.failures(paths) == expected
+    assert app_admin_heal.gave_up(paths) and ran == [['heal']] * 3
+    app_admin_heal.heal(paths, show=show)
+    assert len(ran) == 3                      # given up: no more tries
+    monkeypatch.setattr('boxmunge.heal_tries.get_release_semver', lambda: '0.13.8')
+    healable[0] = True
+    app_admin_heal.heal(paths, show=show)     # a new release tries again
+    assert app_admin_heal.failures(paths) == 0 and ('reset-failed', UNIT) in calls
+
+
+def test_app_admin_heal_starts_an_enabled_inactive_socket_with_keys_only(paths, monkeypatch):
+    import os
+    from boxmunge import app_admin_heal
+    from boxmunge.health_checks.app_admin import SOCKET
+    monkeypatch.setattr(os, 'geteuid', lambda: os.getuid())
+    monkeypatch.setattr('boxmunge.heal_tries.get_release_semver', lambda: '0.13.7')
+    monkeypatch.setattr('boxmunge.root_record.dir_ok', lambda paths, create, what: paths.upgrade_root.mkdir(exist_ok=True) or True)
+    monkeypatch.setattr('boxmunge.health_checks.app_admin.has_app_keys', lambda p: True)
+    enabled, active, calls = [True], [False], []
+    def systemctl(*a):
+        calls.append(a)
+        if a[0] == 'start':
+            active[0] = True
+        return type('R', (), {'returncode': 0 if (a[0] != 'is-enabled' or enabled[0]) else 1})()
+    monkeypatch.setattr(app_admin_heal, '_systemctl', systemctl)
+    show = lambda: {SOCKET: {'ActiveState': 'active' if active[0] else 'inactive'}}
+    enabled[0] = False   # ui disable
+    app_admin_heal.heal(paths, show=show)
+    assert not any(c[0] == 'start' for c in calls)
+    enabled[0] = True
+    app_admin_heal.heal(paths, show=show)
+    assert ('start', SOCKET) in calls and app_admin_heal.failures(paths) == 0
