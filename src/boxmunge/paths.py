@@ -26,7 +26,8 @@ STAGING_SUFFIX = "-staging"
 # and /opt/boxmunge/system, named after their directories). A project with
 # one of these names would share that compose project, and its
 # `up --remove-orphans` would remove the platform's containers.
-RESERVED_PROJECT_NAMES: frozenset[str] = frozenset({"caddy", "system"})
+# "boxmunge-idp" is the identity service stack (identity/service.py).
+RESERVED_PROJECT_NAMES: frozenset[str] = frozenset({"caddy", "system", "boxmunge-idp"})
 
 # The platform names its own containers, networks, compose projects and Caddy
 # site files `boxmunge` or `boxmunge-<x>` (the gate, plugin UIs, the UI site
