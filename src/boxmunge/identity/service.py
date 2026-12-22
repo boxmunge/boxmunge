@@ -101,8 +101,8 @@ class Docker:
     def network_exists(self, name: str) -> bool:
         return self.run("network", "inspect", name).returncode == 0
 
-    def compose_up(self, compose_file) -> None:
-        self.check("compose", "-p", host_paths.COMPOSE_PROJECT, "-f", str(compose_file), "up", "-d",
+    def compose_up(self, compose_file, *, project_name: str) -> None:
+        self.check("compose", "-p", project_name, "-f", str(compose_file), "up", "-d",
                    "--pull", "never", "--remove-orphans", "--wait", "--wait-timeout", str(HEALTHY_WAIT),
                    timeout=HEALTHY_WAIT + 60)
 
@@ -169,7 +169,7 @@ def _up(paths, image: str, docker: Docker, *, exists: bool) -> None:
     first, in order."""
     if _write_compose(paths, image) and exists:
         stop_containers(docker)
-    docker.compose_up(host_paths.compose_file(paths))
+    docker.compose_up(host_paths.compose_file(paths), project_name=host_paths.COMPOSE_PROJECT)
 
 
 def _release() -> str:

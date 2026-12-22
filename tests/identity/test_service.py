@@ -49,7 +49,8 @@ class FakeDocker(service.Docker):
     def network_exists(self, name):
         return self.network
 
-    def compose_up(self, compose_file):
+    def compose_up(self, compose_file, *, project_name):
+        assert project_name == host_paths.COMPOSE_PROJECT
         self.calls.append(("up", Path(compose_file).read_text()))
 
 
@@ -270,7 +271,8 @@ def test_another_digest_is_a_switch_snapshots_before_the_stop(started, switching
 
 
 class FailingNew(FakeDocker):
-    def compose_up(self, compose_file):
+    def compose_up(self, compose_file, *, project_name):
+        assert project_name == host_paths.COMPOSE_PROJECT
         text = Path(compose_file).read_text()
         self.calls.append(("up", text))
         if NEW in text:
