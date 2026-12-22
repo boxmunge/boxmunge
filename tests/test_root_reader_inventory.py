@@ -161,6 +161,7 @@ def _goes_around_the_helpers(call: ast.Call) -> bool:
 # match when convenient.
 RAW_READS: dict[str, int] = {
     "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
+    "identity/image_pin.py": 2,  # image_source.json and image_pin.json: package data in the installed code
     "api/dev/controls.py": 1,  # explicit synthetic fixture mode, never an installed reader
     "api/dev/fixture_host.py": 4, "backup.py": 1,
     "api/worker_identity.py": 2,  # /proc is kernel-owned: deploy cannot write it
