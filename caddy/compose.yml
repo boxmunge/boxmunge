@@ -6,9 +6,14 @@ services:
     image: caddy:2-alpine
     container_name: boxmunge-caddy
     restart: unless-stopped
+    # Published on boxmunge-edge, the top gw_priority network: Docker DNATs
+    # both families to Caddy there, keeping each visitor's address
+    # (bootstrap/caddy-edge.sh). 443/udp serves HTTP/3, which Caddy
+    # advertises with alt-svc.
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./sites:/etc/caddy/sites:ro
@@ -23,9 +28,11 @@ services:
       # empty one instead of failing or growing a file-shaped directory.
       - ./idp:/etc/caddy/idp:ro
     networks:
-      - boxmunge-proxy
+      boxmunge-edge:
+        gw_priority: 100
+      boxmunge-proxy: {}
       # identity (0.14): Caddy and the identity service's front only.
-      - boxmunge-idp-ingress
+      boxmunge-idp-ingress: {}
     # Site access logs go to stdout as JSON; the host's CrowdSec reads them
     # through the Docker API (bootstrap/crowdsec-acquis.sh), so no host file
     # this container could replace is ever opened by root. Pinned to a
@@ -51,6 +58,8 @@ volumes:
   caddy_config:
 
 networks:
+  boxmunge-edge:
+    external: true
   boxmunge-proxy:
     external: true
   # identity (0.14): internal (no egress), created by Compose if missing, so

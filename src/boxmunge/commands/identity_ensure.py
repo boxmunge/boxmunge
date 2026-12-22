@@ -3,7 +3,7 @@
 
 Run as `python -I -m boxmunge.commands.identity_ensure <verb> ...` through the
 sudo wrapper `$BOXMUNGE_ROOT/bin/boxmunge-identity` (bootstrap/identity-ensure.sh).
-Reaching the admin socket is the authorisation (contract v1 §6.1), so nothing
+Reaching the admin socket is the authorisation (contract v2 §6.1), so nothing
 else on the box connects to it.
 
 Output: data verbs print exactly one JSON line on stdout and nothing else;

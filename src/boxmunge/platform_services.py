@@ -10,20 +10,44 @@ from boxmunge.userns.daemon_ctl import ControlError, _systemctl
 WORKER_SOCKET, WORKER_SERVICE = "boxmunge-apid-worker.socket", "boxmunge-apid-worker.service"
 
 
+def _fail(paths, message):
+    log_warning("platform-services", message, paths)
+    print(f"  WARNING: {message}", file=sys.stderr)
+
+
+def start_worker_units(*, socket_wanted=False):
+    """Reset and start the worker socket or service. Returns why it could not
+    be started, or None. A socket that failed (its start limit hit through
+    Wants= from the worker) is reset and started first; a socket that is
+    neither active nor failed is off on purpose (the UI is not enabled) and
+    stays off, unless `socket_wanted` (root's heal knows it failed earlier)."""
+    if _systemctl("is-enabled", "--quiet", WORKER_SOCKET).returncode:
+        return None  # the owner disabled it (ui disable); never started again from here
+    if socket_wanted or _systemctl("is-failed", "--quiet", WORKER_SOCKET).returncode == 0:
+        _systemctl("reset-failed", WORKER_SOCKET, WORKER_SERVICE)
+        if _systemctl("start", WORKER_SOCKET).returncode:
+            return (f"Cannot start {WORKER_SOCKET}, so app job workers cannot use the signing socket "
+                    f"and the usage history is not recorded; the app-admin health check reports it. "
+                    f"Inspect journalctl -u {WORKER_SOCKET}.")
+    elif _systemctl("is-active", "--quiet", WORKER_SOCKET).returncode:
+        return None
+    _systemctl("reset-failed", WORKER_SERVICE)  # a start-limit-hit unit refuses start until reset
+    if _systemctl("start", WORKER_SERVICE).returncode:
+        return (f"Cannot start {WORKER_SERVICE}, so the usage history is not recorded until a request "
+                f"starts it; the app-admin health check reports it. Inspect journalctl -u {WORKER_SERVICE}.")
+    return None
+
+
 def _start_stopped_worker(paths):
     """The worker records the usage history, so with its socket up it runs
     even before any request. A box upgraded from a release that started it
-    on first use, or whose worker failed, gets it started here. Not being
-    able to start it never fails the apply: the socket still starts it on
-    the next request, and the app-admin health check warns meanwhile."""
-    if _systemctl("is-active", "--quiet", WORKER_SOCKET).returncode:
-        return
-    _systemctl("reset-failed", WORKER_SERVICE)  # a start-limit-hit unit refuses start until reset
-    if _systemctl("start", WORKER_SERVICE).returncode:
-        message = (f"Cannot start {WORKER_SERVICE}, so the usage history is not recorded until a request "
-                   f"starts it; the app-admin health check reports it. Inspect journalctl -u {WORKER_SERVICE}.")
-        log_warning("platform-services", message, paths)
-        print(f"  WARNING: {message}", file=sys.stderr)
+    on first use, or whose worker failed, gets it started here. A start that
+    fails is reported in the log and on stderr; it does not fail the apply,
+    since the socket starts the worker on the next request and root's health
+    tick retries (worker_heal)."""
+    problem = start_worker_units()
+    if problem:
+        _fail(paths, problem)
 
 
 def restart(paths, *, tolerate_ui_failure=False):

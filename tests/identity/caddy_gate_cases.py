@@ -4,7 +4,11 @@ header rewrites emulated, and an RFC 6265 cookie parser.
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
+
+import boxmunge.identity as identity_pkg
 
 PROJECT = "shop"
 HOSTS = ["shop.example.com", "www.shop.example.com"]
@@ -21,18 +25,12 @@ def manifest(*, ws: bool = True) -> dict:
             "identity": {"auth_host": "auth.example.com", "roles": ["admin"]}}
 
 
-# Contract §7.1 vectors 1-8: (number, Cookie lines sent, cookies the app parses).
-_G, _T = "__Host-bm-gate", "__Host-bm-gate-txn"
-COOKIE_VECTORS = [
-    (1, [f"{_G}=abc"], []),
-    (2, [f"a=1; {_G}=abc; b=2"], [("a", "1"), ("b", "2")]),
-    (3, [f"{_G}=abc;b=2"], [("b", "2")]),
-    (4, [f"a=1;   {_G}  =abc ;b=2"], [("a", "1"), ("b", "2")]),
-    (5, [f"{_T}=x; {_G}=y"], []),
-    (6, [f"{_G}x=1; {_G}-other=2"], [(f"{_G}x", "1"), (f"{_G}-other", "2")]),
-    (7, ["__host-bm-gate=1; __HOST-BM-GATE=2"], [("__host-bm-gate", "1"), ("__HOST-BM-GATE", "2")]),
-    (8, [f"a=1; {_G}=x", f"{_T}=y; b=2"], [("a", "1"), ("b", "2")]),
-]
+# Contract §7.1 vectors, as vendored (contract/v2/vectors/cookie-strip.json).
+_VECTORS = json.loads((Path(identity_pkg.__file__).parent / "contract_v2" / "vectors"
+                       / "cookie-strip.json").read_text())
+STRIP_NAMES = _VECTORS["strip_names"]
+REQUEST_VECTORS = _VECTORS["request"]
+RESPONSE_VECTORS = _VECTORS["response"]
 
 
 # --- the site, as Caddy would read it -------------------------------------
@@ -109,3 +107,14 @@ def set_cookie_name(line: str) -> str | None:
     if not name and not value:
         return None
     return name if name else value   # nameless: sent as its value
+
+
+def app_pairs(header_values: list[str]) -> list[str]:
+    """The `name=value` pairs the app is left with, whitespace-trimmed, in order."""
+    return [part.strip(" \t") for value in header_values for part in value.split(";") if part.strip(" \t")]
+
+
+def browser_receives(set_cookie_lines: list[str]) -> list[str]:
+    """The Set-Cookie lines that still reach the browser: a line emptied by the
+    rewrite is dropped by Caddy, so blank ones are not received."""
+    return [line for line in set_cookie_lines if line.strip()]

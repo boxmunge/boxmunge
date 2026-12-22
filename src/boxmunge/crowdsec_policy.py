@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from boxmunge.config import ConfigError, load_config
 from boxmunge.config_values import crowdsec_problem
 from boxmunge.crowdsec_files import sync_file
+from boxmunge.crowdsec_self import self_allowlist_text
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -168,6 +169,7 @@ def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
     if not crowdsec_dir.is_dir():
         raise CrowdsecPolicyError(f"CrowdSec is not installed: {crowdsec_dir} does not exist")
     allowlist = crowdsec_dir / "parsers" / "s02-enrich" / "boxmunge-operator-allowlist.yaml"
+    self_allowlist = crowdsec_dir / "parsers" / "s02-enrich" / "boxmunge-self-allowlist.yaml"
     profiles = crowdsec_dir / "profiles.yaml"
     scenario = crowdsec_dir / "scenarios" / "http-generic-bf.yaml"
     if not scenario.is_symlink() and not scenario.exists():
@@ -186,6 +188,8 @@ def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
         changed = []
         if sync_file(allowlist, allowlist_text(policy)):
             changed.append("CrowdSec's operator allowlist")
+        if sync_file(self_allowlist, self_allowlist_text(paths)):
+            changed.append("CrowdSec's allowlist for the box's own addresses")
         if sync_file(profiles, new_profiles):
             changed.append("the generic 401/403 ban length")
         if sync_file(scenario, scenario_file_text()):
@@ -198,5 +202,5 @@ def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
         except (OSError, subprocess.SubprocessError) as e:
             raise CrowdsecPolicyError(
                 f"CrowdSec's files were written ({', '.join(changed)}) but are not live: "
-                f"reloading CrowdSec (systemctl try-reload-or-restart) failed ({e}). Run 'sudo systemctl restart crowdsec'; if it will not start, see 'journalctl -u crowdsec'.") from e
+                f"reloading CrowdSec (systemctl try-reload-or-restart) failed ({e}). Restarting CrowdSec (systemctl restart crowdsec) needs root; if it will not start, see 'journalctl -u crowdsec'.") from e
     return changed

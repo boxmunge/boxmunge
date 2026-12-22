@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v2/audit.export.args.json",
+  "title": "audit.export args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+    },
+    "after_seq": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/count",
+      "description": "Optional (default 0). Records with seq > after_seq are written, at most 100,000 per call."
+    }
+  },
+  "required": [
+    "realm"
+  ],
+  "additionalProperties": false
+}

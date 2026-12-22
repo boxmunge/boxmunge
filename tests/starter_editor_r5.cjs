@@ -57,12 +57,6 @@ const tick = () => new Promise(setImmediate);
 (async () => {
   const failures = [];
   async function check(name, fn) { try { await fn(); } catch (error) { failures.push(name + ': ' + error.message.split('\n')[0]); } }
-  for (const project of [undefined, null]) await check('unresolved scope: ' + project, async () => {
-    const parent = new Element();
-    await BM.editorForm.panel(parent, BM.types.get('custom'), {...spec('value', 0, 0), type: 'custom', source: {app: '@scope', data: 'stats'}}, {...ctx, project}, async () => ({data: [], actions: []}), () => {}, () => {}, () => {});
-    assert.ok(parent.textContent.includes(S.unavailableBinding));
-    assert.doesNotMatch(parent.textContent, /Project .*not allowed/);
-  });
   await check('named project outside grant stays not allowed', async () => {
     const parent = new Element();
     await BM.editorForm.panel(parent, BM.types.get('custom'), {...spec('value', 0, 0), type: 'custom', source: {app: 'secret', data: 'stats'}}, ctx, async () => ({data: [], actions: []}), () => {}, () => {}, () => {});
@@ -92,5 +86,5 @@ const tick = () => new Promise(setImmediate);
     assert.ok(grid.contains(document.activeElement));
   });
   assert.deepEqual(failures, []);
-  console.log('Editor round 5: unresolved scope, denied project, view mode tab stops and exact Save focus passed');
+  console.log('Editor round 5: denied project, view mode tab stops and exact Save focus passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

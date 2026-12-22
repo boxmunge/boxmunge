@@ -109,10 +109,13 @@ def identity_refusal_hint(entry, name, kind, request):
 
 
 def plugin_install_command(entry, name, request=None):
-    """The root source install needed when a deploy-user selector is refused."""
+    """The root install that restores a plugin when a deploy-user request is refused."""
     import shlex
     release = (entry or {}).get('release', {})
     if release.get('kind') != 'source':
+        if isinstance(release.get('publisher'), dict) and release.get('image'):
+            from boxmunge.plugin_registry_update import install_command
+            return install_command(entry, name)  # reinstalls the recorded signed release
         return remove_then_install(name)
     source = release['source'] if len(release['commit_or_sha256']) == 40 else (request or {}).get(
         'bundle', release.get('selector', {}).get('bundle', release['source']))

@@ -9,8 +9,11 @@ const tick = async () => { for (let i = 0; i < 10; i++) await new Promise(setImm
 const id = 'a'.repeat(64), url = 'https://dash.example.com/__boxmunge/wall?code=ABCD-EFGH-JKLM';
 const wall = {id, kind: 'wall', label: 'Office <TV>', layout: 'office', host: 'dash.example.com', project: null,
   created: 1800000000, last_seen: 1800000060, expires: 1802592000};
-const layouts = [{id: 'office', document: {title: 'Office board', scope: 'box'}}, {id: 'project-ops', document: {title: 'Project operations', scope: 'project'}},
-  {id: 'broken', error: 'Unreadable', document: null}];
+const office = {id: 'office', kind: 'view', document: {title: 'Office board', panels: [{id: 'a', type: 'stat'}, {id: 'b', type: 'chart'}, {id: 'c', type: 'action'}]},
+  screen: {a: {shown: true}, b: {shown: false, reason: 'This source is not shown on a status screen.'}, c: {shown: true}}};
+const layouts = [office, {id: 'overview', kind: 'template', document: {title: 'Overview', panels: []}},
+  {id: 'project-ops', kind: 'template', document: {title: 'Project operations', scope: 'project', panels: []}},
+  {id: 'broken', kind: 'view', error: 'Unreadable', document: null}];
 
 function setup({support = 'on', walls = [wall]} = {}) {
   const s = {posts: [], runs: [], asks: [], answers: [], outcomes: [], toasts: [], copied: [], timers: 0, handlers: new Map(), walls, support};
@@ -54,6 +57,7 @@ function setup({support = 'on', walls = [wall]} = {}) {
   assert.equal(s.host.listeners.length, 1, 'one delegated click handler per element');
   assert.match(s.host.html, /Office &lt;TV&gt;/); assert.doesNotMatch(s.host.html, /Office <TV>/);
   assert.match(s.host.html, /Office board/); assert.match(s.host.html, /Whole box/); assert.match(s.host.html, /1 screen/);
+  assert.doesNotMatch(s.host.html, /legacy/, 'a screen of a view is not legacy');
   const visible = s.host.html.replace(/<[^>]*>/g, ' ');
   assert.doesNotMatch(visible, /[{}]|walls\.|\boffice\b|aaaaaaaa/, 'no JSON, action names, layout ids or screen ids in the text');
   for (const act of ['extend', 'end']) assert.match(s.host.html, new RegExp(`class="btn ghost ibtn sm pk[^"]*" data-act="${act}" aria-label="[^"]+"[^>]*data-tip="[^"]*passkey`));
@@ -64,9 +68,11 @@ function setup({support = 'on', walls = [wall]} = {}) {
   s.outcomes.push({ok: true, data: {id, url}, job: null});
   const newButton = s.click('new'); await tick();
   const ask = s.asks[0];
-  same(ask.fields.map(f => [f.name, f.type]), [['label', 'string'], ['layout', 'enum'], ['project', 'enum'], ['days', 'enum']]);
-  same(ask.fields[1].options.map(o => o.value), ['office', 'project-ops'], 'unreadable layouts are not offered');
-  same(ask.fields[3].options.map(o => o.value), [7, 30, 90]); assert.equal(ask.passkey, true);
+  same(ask.fields.map(f => [f.name, f.type]), [['label', 'string'], ['layout', 'enum'], ['days', 'enum']], 'no project field: panels name their own project');
+  same(ask.fields[1].options.map(o => o.value), ['office', 'overview'], 'views and an original; no scoped template, no unreadable view');
+  assert.equal(ask.fields[1].options[0].label, 'Office board: 1 of 3 panels show on a screen; 1 action shows its label only');
+  assert.equal(ask.fields[1].options[1].label, 'Overview: no panels yet');
+  same(ask.fields[2].options.map(o => o.value), [7, 30, 90]); assert.equal(ask.passkey, true);
   same(s.runs[0].spec, {action: 'walls.create', params: {label: 'Office TV', layout: 'office', days: 30}, label: 'New status screen', passkey: true, inline: '/api/status-screens/create'});
   assert.equal(s.runs[0].button, newButton);
   assert.equal(s.posts.length, 2, 'the list is read again after the change');
@@ -99,18 +105,15 @@ function setup({support = 'on', walls = [wall]} = {}) {
   assert.match(s.host.html, /Screen ready/); assert.doesNotMatch(s.host.html, /scr-entry/);
   s.click('dismiss'); s.walls = [wall]; s.runs.splice(runsBefore);
 
-  // A project layout needs one of the owner's projects; an unknown one never runs.
-  s.answers.push({label: 'Shop TV', layout: 'project-ops', project: 'shop', days: 7});
+  // A scoped template is no longer offered, so a stale answer naming one never runs; no project is ever sent.
+  s.answers.push({label: 'Shop TV', layout: 'project-ops', days: 7});
   s.click('new'); await tick();
-  same(s.runs[1].spec.params, {label: 'Shop TV', layout: 'project-ops', days: 7, project: 'shop'});
-  s.answers.push({label: 'Shop TV', layout: 'project-ops', project: 'other', days: 7});
-  s.click('new'); await tick();
-  assert.equal(s.runs.length, 2); assert.match(s.toasts.at(-1), /Choose a project/);
+  assert.equal(s.runs.length, 1); assert.match(s.toasts.at(-1), /Choose a view/);
   for (const bad of [{label: '', layout: 'office', days: 30}, {label: 'x'.repeat(41), layout: 'office', days: 30}, {label: 'a‮b', layout: 'office', days: 30}, {label: 'TV', layout: 'broken', days: 30}, {label: 'TV', layout: 'office', days: 45}]) {
     s.answers.push(bad); s.click('new'); await tick();
   }
-  assert.equal(s.runs.length, 2, 'invalid answers never run');
-  s.click('new'); await tick(); assert.equal(s.runs.length, 2, 'a cancelled sheet does nothing');
+  assert.equal(s.runs.length, 1, 'invalid answers never run');
+  s.click('new'); await tick(); assert.equal(s.runs.length, 1, 'a cancelled sheet does nothing');
 
   // A pairing result for another origin or path is refused, not shown.
   s.answers.push({label: 'TV', layout: 'office', days: 30}); s.outcomes.push({ok: true, data: {url: 'https://evil.example/__boxmunge/wall?code=ABCD-EFGH-JKLM'}});
@@ -131,6 +134,14 @@ function setup({support = 'on', walls = [wall]} = {}) {
   // Session end forgets the list and any pairing link.
   s.handlers.get('session-expired')();
   assert.doesNotMatch(s.host.html, /Office/); assert.match(s.host.html, /Loading screens/);
+
+  // Legacy screens (made from a project template) say so; an original is "(template)"; a deleted view is "(removed)".
+  s = setup({walls: [wall, {...wall, id: 'b'.repeat(64), label: 'Shop TV', layout: 'project-ops', project: 'shop'},
+    {...wall, id: 'c'.repeat(64), label: 'Hall', layout: 'overview'}, {...wall, id: 'd'.repeat(64), label: 'Gone', layout: 'deleted-view'}]});
+  s.c.BM.screens.mount(s.host); await tick();
+  assert.match(s.host.html, /shop \(legacy\)/); assert.match(s.host.html, /Project operations \(template\)/); assert.match(s.host.html, /Overview \(template\)/);
+  assert.match(s.host.html, /deleted-view \(removed\)/);
+  assert.equal(s.host.html.match(/Made from a project template/g).length, 1, 'only the legacy screen carries the hint');
 
   // Root switched screens off: the list says so and New is disabled.
   s = setup({support: 'denied', walls: []}); s.c.BM.screens.mount(s.host); await tick();

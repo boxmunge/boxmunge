@@ -6,7 +6,7 @@ underscore in the command name); not in shell.ALLOWED_COMMANDS.
 
 Without --auto, discovers the newest release of any class (manual
 upgrade). With --auto, discovers what auto-update would apply under this
-box's boxmunge.yml (security, plus break-fix unless disabled).
+box's boxmunge.yml (security, plus non-breaking unless disabled).
 
 Always prints JSON to stdout. Exits 0 on successful discovery
 (JSON contract carries success/error info via "action" field).

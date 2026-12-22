@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`realm.apply` and `asset.put` for the fake identity service (contract v1 §6.5, §6.21-6.22).
+"""`realm.apply` and `asset.put` for the fake identity service (contract v2 §6.5, §6.21-6.22).
 
 Split from fake_idp.py for size. Every refusal raises `Refuse`, which the
 dispatcher turns into a contract error envelope; a refused op changes nothing
@@ -11,14 +11,24 @@ import base64
 import copy
 import hashlib
 import json
+import re
 import unicodedata
 from dataclasses import dataclass, field
+
+from boxmunge.identity import contract_schema as cs
 
 RESERVED_REALMS = {"platform", "boxmunge", "admin", "system"}
 DEFAULT_SESSION = {"idle_seconds": 864000, "absolute_seconds": 2592000}
 CLIENT_CAP, ROUTE_CAP, ROLE_CAP, ARGS_CAP, ASSET_CAP = 32, 256, 64, 262_144, 16
 CLIENT_FIELDS = ("redirect_uris", "post_logout_redirect_uris", "allowed_roles", "gate_routes")
 _PAIRS = (("text", "background"), ("text", "surface"), ("muted_text", "surface"), ("accent_text", "accent"))
+
+# Brand limits read from the vendored schemas, not from boxmunge's own model (which is checked against them).
+_COMMON = cs.load("common.json")["$defs"]
+SCHEMA_TEXT_LIMITS = {slot: spec["maxLength"] for slot, spec in _COMMON["brand_text"]["properties"].items()}
+SCHEMA_IMAGE_MAX_BYTES = int(re.search(r"At most ([\d,]+) bytes decoded",
+                                       cs.load("asset.put.args.json")["properties"]["data"]["description"]
+                                       ).group(1).replace(",", ""))
 
 
 class Refuse(Exception):
@@ -115,10 +125,9 @@ def _check_brand(realm: Realm | None, brand: dict) -> None:
                          f"The {slot} image isn't stored for this realm.", "Store the image with asset.put first.")
     if "logo" in brand and "alt" in brand["logo"]:
         _text_rule(brand["logo"]["alt"], 120, "/args/spec/brand/logo/alt")
-    from boxmunge.identity.model import BRAND_TEXT_LIMITS
     for lang, slots in brand.get("text", {}).items():
         for slot, value in slots.items():
-            _text_rule(value, BRAND_TEXT_LIMITS[slot], f"/args/spec/brand/text/{lang}/{slot}")
+            _text_rule(value, SCHEMA_TEXT_LIMITS[slot], f"/args/spec/brand/text/{lang}/{slot}")
 
 
 def _brand_changed(old: dict, new: dict) -> list[str]:
@@ -171,7 +180,7 @@ def apply(fake, args: dict) -> dict:
     changed = current is None or _spec_changed(diff)
     if changed:
         new.revision = (current.revision if current else 0) + 1
-        fake.journal(new, "realm.applied")
+        fake.journal(new, "realm.applied", {"revision": new.revision, "config": fake.config_json(new)})
     removed = brand_images(new.brand)
     assets_removed = len([s for s in new.assets if s not in removed])
     new.assets = {s: b for s, b in new.assets.items() if s in removed}
@@ -354,8 +363,8 @@ def asset_put(fake, args: dict) -> dict:
         data = base64.b64decode(args["data"], validate=True)
     except ValueError:
         raise Refuse("invalid_value", "/args/data", "data isn't standard base64.", "Encode the file with padding.") from None
-    if len(data) > 65536:
-        raise Refuse("invalid_value", "/args/data", "The image is larger than 65,536 bytes.", "Use a smaller image.")
+    if len(data) > SCHEMA_IMAGE_MAX_BYTES:
+        raise Refuse("invalid_value", "/args/data", f"The image is larger than {SCHEMA_IMAGE_MAX_BYTES:,} bytes.", "Use a smaller image.")
     media = media_type(data)
     if media is None:
         raise Refuse("invalid_value", "/args/data", "This isn't a PNG, JPEG, WebP or SVG file.",

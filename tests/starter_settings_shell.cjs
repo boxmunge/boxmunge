@@ -41,8 +41,6 @@ assert.equal(S.offsiteLine({...offsite, inline: true}, now).text, 'Custom remote
 assert.equal(S.offsiteLine({...offsite, last_success: null}, now).tone, 'stale');
 assert.equal(S.offsiteLine({...offsite, failing_since: '2026-12-17T03:00:00Z'}, now).tone, 'danger');
 assert.equal(S.offsiteLine({configured: false}).text, 'Off');
-assert.equal(S.alertsLine({configured: true, user_key: '****wxyz', app_token: 'set'}).text, 'Pushover · ****wxyz');
-assert.equal(S.alertsLine(null).text, 'Off');
 
 // off-site params: trimmed, one retention choice, S3 extras only for S3, empty required fields refused
 const base = {backend: 'b2', bucket: ' b ', path: 'p', key_id: 'k', key: 's', max_age: '35d', region: 'r', lifecycle_external: false};

@@ -72,7 +72,7 @@ class TestOneMalformedHook:
         _, problems = read_config(paths)
         assert [p.setting for p in problems] == ["webhooks[1].events"]
         sent: list[str] = []
-        with patch("boxmunge.notify.send_notification",
+        with patch("boxmunge.alert_channels.pushover.send_notification",
                    lambda key, token, title, body, priority=0: sent.append(body) or True):
             host_config_alert.report(paths, "check-all")
         _fired(paths)
@@ -117,7 +117,7 @@ class TestWhilePushoverFails:
             attempts.append(title)
             return delivery["ok"]
 
-        with patch("boxmunge.notify.send_notification", send):
+        with patch("boxmunge.alert_channels.pushover.send_notification", send):
             yield paths, attempts, delivery
 
     def _an_hour_passes(self, paths: BoxPaths) -> None:
@@ -151,7 +151,7 @@ class TestWhilePushoverFails:
 
 def test_a_refused_backup_sync_is_logged(paths, capsys) -> None:
     _write(paths, backup_remote=["offsite:bucket"])
-    with patch("boxmunge.notify.send_notification", lambda *a, **k: True):
+    with patch("boxmunge.alert_channels.pushover.send_notification", lambda *a, **k: True):
         assert run_backup_sync(paths) == 1
     assert "'backup_remote'" in capsys.readouterr().err
     entries = [json.loads(line) for line in paths.log_file.read_text().splitlines()]

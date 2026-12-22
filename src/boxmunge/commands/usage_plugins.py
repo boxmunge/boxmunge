@@ -16,13 +16,24 @@ Queue a source plugin deploy, keeping root's name, role, host and source locatio
 FILE is a plain inbox filename. Wait up to 15 minutes for the root runner.""",
     "plugin-rollback": """Usage: boxmunge plugin-rollback NAME
 
-Restore the previous source image through the root runner, after its scan gate.""",
+Restore the previous image of a source or registry plugin through the root
+runner, after its scan gate.""",
+    "plugin-update": """Usage: boxmunge plugin-update NAME --version X.Y.Z
+
+Queue an update of a signed registry plugin to another release; no sudo.
+Root takes the image repository and publisher pin from the installed
+registration, verifies the signature at exactly that version's tag, refuses a
+version the pin's tag pattern does not accept, refuses any change of plugin
+name or role, and scans the image before it starts. The previous image is
+kept for plugin-rollback. A new publisher, image, host or role is a trust
+change: root reviews it and runs sudo boxmunge-server plugin install.
+Wait up to 15 minutes for the root runner.""",
     "plugin-status": """Usage: boxmunge plugin-status NAME
 
-Show the last root runner result for a source plugin.""",
+Show the last root runner result for a plugin request.""",
     "_plugin-runner": """Usage: boxmunge _plugin-runner [--initialize]
 
-Internal: reconcile any interrupted swap, then drain the source plugin queue as root.
+Internal: reconcile any interrupted swap, then drain the plugin request queue as root.
 --initialize only makes and checks the spool directories during install.""",
     "plugin": """Usage: boxmunge plugin list [--json]
        sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z
@@ -86,9 +97,10 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        sudo boxmunge-server ui walls create PLUGIN --layout ID --label LABEL
            --credential ID [--project PROJECT] [--days 7|30|90]
        sudo boxmunge-server ui walls extend ID [--days 7|30|90]
-       sudo boxmunge-server ui theme install DIR [--yes]
-       boxmunge-server ui theme list
-       sudo boxmunge-server ui theme remove ID
+       boxmunge ui theme install DIR [--yes]
+       boxmunge ui theme install - --yes < theme.tar
+       boxmunge ui theme list
+       boxmunge ui theme remove ID
        sudo boxmunge-server ui app-keys provision PROJECT [--uid UID --gid GID]
        sudo boxmunge-server ui app-keys rotate PROJECT [--uid UID --gid GID]
        sudo boxmunge-server ui app-keys heal
@@ -118,5 +130,8 @@ ui passkeys list and prints a one-use link that expires in ten minutes.
 Enroll and recover passkeys over SSH. Links expire after ten minutes.
 --wait checks for completion for two minutes. Removing a key revokes its sessions
 and unused approvals. Changing the host requires removing all passkeys first;
-enroll them again afterwards. Setup creates keys once and never replaces them.""",
+enroll them again afterwards. Setup creates keys once and never replaces them.
+theme install and remove run from the deploy shell through root's fixed helper;
+root reads only package files the calling account owns. install - reads a tar of
+the package from stdin (at most 8 MiB, files and directories only).""",
 }

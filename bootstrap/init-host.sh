@@ -395,6 +395,19 @@ else
     docker network create boxmunge-proxy
 fi
 
+# Caddy's own network, where its published ports land (dual-stack where the
+# host has IPv6), and HTTP/3's 443/udp in UFW. Before Caddy's first start.
+# Exit 3 (another service holds UDP 443): free it before installing; once
+# installed, `http3: {enabled: false}` in boxmunge.yml is the other way out.
+EDGE_RC=0
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "$(dirname "$0")/caddy-edge.sh" || EDGE_RC=$?
+if [[ "${EDGE_RC}" -eq 3 ]]; then
+    echo "ERROR: free UDP port 443 for Caddy's HTTP/3 (see above), then run the install again." >&2
+    exit 1
+elif [[ "${EDGE_RC}" -ne 0 ]]; then
+    exit "${EDGE_RC}"
+fi
+
 # Backup encryption key (age identity)
 age-keygen -o "${BOXMUNGE_ROOT}/config/backup.key" 2>/dev/null
 # shellcheck disable=SC2034  # read by summary.sh

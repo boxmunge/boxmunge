@@ -64,6 +64,7 @@ def test_traffic_and_shield_read_routes():
     assert route_api('/api/traffic') == ('traffic.get', {})
     assert route_api('/api/traffic?project=shop') == ('traffic.get', {'project': 'shop'})
     assert route_api('/api/shield') == ('shield.get', {})
+    assert route_api('/api/schedule') == ('schedule.get', {})
     for path in ['/api/shield?project=shop', '/api/traffic?limit=5', '/api/traffic?project=../x']:
         with pytest.raises(ValueError):
             route_api(path)

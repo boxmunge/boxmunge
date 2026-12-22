@@ -236,14 +236,15 @@ def _report_off(paths, doc):
 
 
 def _alert(paths, title, body):
-    """Whether the alert is settled: delivered, or Pushover is not configured
-    (the operational log and health carry it then)."""
+    """Whether the alert is settled: delivered, or no alert channel is
+    configured (the operational log and health carry it then)."""
     from boxmunge import notify
+    from boxmunge.alert_channels import configured
     try:
-        user_key, app_token = notify.pushover_credentials(notify.load_config(paths))
+        config = notify.load_config(paths)
     except notify.ConfigError:
         return False
-    if not user_key or not app_token:
+    if not configured(config):
         return True
     return notify.notify(paths, title, body, component="ui", priority=1)
 

@@ -303,6 +303,7 @@ API_FRONTENDS = frozenset({
     "commands/ui_walls.py",  # root-only screen administration through the local operator API
     "commands/plugin_cmd.py",  # root-only status screen support changes under the shared store lock
     "commands/ui_theme.py",  # operator-only theme removal reads the appearance selection under its lock
+    "ui_theme_deploy.py",  # a deploy-route install over the selected theme: appearance selection under its lock, audit lines
     "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans
     "commands/retention_apply_cmd.py",  # retention-apply --purge-now: recorded in the audit log
     "identity/notices.py",  # an identity notice is recorded in the action audit log

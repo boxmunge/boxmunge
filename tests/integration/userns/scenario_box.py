@@ -75,6 +75,9 @@ def make_box(root: Path) -> BoxPaths:
                                "import /etc/caddy/sites/*.conf\n")
     os.chmod(paths.caddyfile, 0o640)  # install.sh's mode: the migration makes it 0644
     sh("docker", "network", "create", "boxmunge-proxy")
+    # IPv4 only here (bootstrap/caddy-edge.sh adds IPv6 where the host has it);
+    # the migration recreates it on the remapped daemon from its inventory.
+    sh("docker", "network", "create", "boxmunge-edge")
     compose_up_platform(paths.system, ["compose.yml"], "system", build=True)
     compose_up_platform(paths.caddy, list(CADDY_COMPOSE_FILES), "caddy", build=False)
     return paths

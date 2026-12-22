@@ -123,11 +123,11 @@ def test_an_undelivered_hold_alert_is_sent_again_next_scan(box, monkeypatch) -> 
     """The record says which alerts went out: it is written only once one is
     delivered, so a Pushover outage does not swallow the only alert."""
     paths, pushover = box
-    monkeypatch.setattr("boxmunge.notify.send_notification", lambda *a, **k: False)
+    monkeypatch.setattr("boxmunge.alert_channels.pushover.send_notification", lambda *a, **k: False)
     scan_one_project(paths, "demo", kev=_kev(), alerts=[])
     assert is_quarantined("demo", paths)
     assert not _sent(pushover, HELD)
-    monkeypatch.setattr("boxmunge.notify.send_notification", pushover._send)
+    monkeypatch.setattr("boxmunge.alert_channels.pushover.send_notification", pushover._send)
     for _ in range(2):
         scan_one_project(paths, "demo", kev=_kev(), alerts=[])
     assert len(_sent(pushover, HELD)) == 1

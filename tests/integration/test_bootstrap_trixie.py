@@ -51,7 +51,7 @@ def test_aide_sh_installs_its_config_on_trixie() -> None:
     """aide.sh must not depend on aide's Recommends for /etc/aide (issue #1)."""
     result = _run_on_trixie(
         "bash /bootstrap/aide.sh > /tmp/aide.log 2>&1 || { tail -20 /tmp/aide.log; exit 1; }\n"
-        "cat /etc/aide/aide.conf.d/90_boxmunge.conf\n"
+        "cat /etc/aide/aide.conf.d/90_boxmunge\n"
         "test -x /etc/cron.daily/boxmunge-aide-check\n"
     )
     assert result.returncode == 0, result.stdout + result.stderr

@@ -68,6 +68,7 @@ html.cz-open body{overflow:hidden}
 .cz-t{font-size:var(--bm-size-4);font-weight:var(--bm-w-medium)}
 .cz-pick .input{height:var(--bm-ctl-h);min-width:12rem}
 .cz-note{display:inline-flex;align-items:center;gap:var(--bm-s1);font-size:var(--bm-size-2)}
+.cz-hint{margin:0 0 var(--bm-s3);font-size:var(--bm-size-2)}
 .cz-body{flex:1;min-height:0;display:flex}
 .cz-canvas{flex:1;min-width:0;overflow:auto;padding:var(--bm-s4) var(--bm-s5)}
 .cz-side{width:300px;flex:none;overflow:auto;padding:var(--bm-s4);border-left:var(--bm-bw) solid var(--bm-surface-border);background:var(--bm-surface-solid)}
@@ -80,3 +81,8 @@ html.cz-open body{overflow:hidden}
 .cz #layout-editor .bm-editor-drawer{width:100%;max-width:none;animation:none}
 .cz #layout-editor .bm-h3{font-size:var(--bm-size-3)}
 .cz .bm-dialog[open]{position:fixed;z-index:60;margin:auto;inset:0;height:fit-content}
+
+/* what a status screen does with each panel: the box's own verdict, shown in the panel's tool row */
+.bm-editor-screen{align-self:center;margin-inline-start:auto;padding-inline:var(--bm-s2);border-inline-start:3px solid var(--bm-text-3);color:var(--bm-text)}
+.bm-editor-screen[data-screen="shown"],.bm-editor-screen[data-screen="label"]{border-inline-start-color:var(--bm-ok)}
+.bm-editor-screen[data-screen="hidden"]{border-inline-start-color:var(--bm-warn)}

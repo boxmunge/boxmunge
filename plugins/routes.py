@@ -13,10 +13,15 @@ PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstag
 SCREEN_ACTIONS = {"/api/status-screens/" + operation: "walls." + operation
                   for operation in ("create", "extend", "end")}
 WALLS_LIST_TARGET = "/v1/actions/walls.list"
-# Box settings: two session-proof reads (empty body) and four passkey-approved writes.
+# Box settings: session-proof reads (empty body, or one channel name) and passkey-approved writes.
 SETTINGS_READS = {"/api/settings": "settings.get", "/api/settings/test-alerts": "settings.test_alerts"}
+SETTINGS_NAMED_READS = {"/api/settings/test-alert-channel": "settings.test_alert_channel"}
 SETTINGS_WRITES = {"/api/settings/" + op.replace("_", "-"): "settings." + op
-                   for op in ("set_offsite", "clear_offsite", "set_alerts", "clear_alerts")}
+                   for op in ("set_offsite", "clear_offsite", "set_alerts", "clear_alerts",
+                              "set_alert_channel", "clear_alert_channel")}
+CHANNEL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+CHANNEL_FIELDS = {"server", "topic", "token", "bot_token", "chat_id", "webhook_url", "hmac_secret", "allow_private"}
+LONG_FIELDS = {"server", "webhook_url"}   # URLs: up to 2048 characters, as apid allows
 # Controls that wait on the outside world (an off-site storage probe, a test
 # alert, saving alert keys: its Pushover send plus the settings lock can take
 # ~15 s): the adapter runs them one at a time on a read slot, off the control
@@ -24,16 +29,19 @@ SETTINGS_WRITES = {"/api/settings/" + op.replace("_", "-"): "settings." + op
 # case while one runs: owner reads share the other read slot; live-state reads
 # answer in milliseconds, a cold app-data read in ~0.6 s, so the 6-read
 # backlog clears in ~4 s, well inside the 15 s lane wait.
-SLOW_CONTROLS = ["/api/settings/set-offsite", "/api/settings/test-alerts", "/api/settings/set-alerts"]
+SLOW_CONTROLS = ["/api/settings/set-offsite", "/api/settings/test-alerts", "/api/settings/set-alerts",
+                 "/api/settings/set-alert-channel", "/api/settings/test-alert-channel"]
 SETTINGS_FIELDS = {
     "settings.set_offsite": ({"backend", "bucket", "path", "key_id", "key"},
                              {"max_age", "lifecycle_external", "region", "provider", "endpoint"}),
     "settings.clear_offsite": (set(), set()),
     "settings.set_alerts": ({"user_key", "app_token"}, set()),
     "settings.clear_alerts": (set(), set()),
+    "settings.set_alert_channel": ({"name", "type"}, CHANNEL_FIELDS),
+    "settings.clear_alert_channel": ({"name"}, set()),
 }
 POST_ROUTES = ({"/api/status-screens", "/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end", "/api/appearance"}
-               | SCREEN_ACTIONS.keys() | SETTINGS_READS.keys() | SETTINGS_WRITES.keys())
+               | SCREEN_ACTIONS.keys() | SETTINGS_READS.keys() | SETTINGS_NAMED_READS.keys() | SETTINGS_WRITES.keys())
 
 
 def settings_params(action, params):
@@ -42,11 +50,14 @@ def settings_params(action, params):
     if not isinstance(params, dict) or not required <= params.keys() or params.keys() - required - optional:
         raise ValueError("Send this settings change's fields only.")
     for key, value in params.items():
-        if key == "lifecycle_external":
+        if key in ("lifecycle_external", "allow_private"):
             if value is not True:
-                raise ValueError("lifecycle_external is true or left out.")
-        elif not isinstance(value, str) or not 1 <= len(value) <= 1024:
-            raise ValueError(f"{key} needs 1–1024 characters.")
+                raise ValueError(f"{key} is true or left out.")
+        elif key == "name" and action in ("settings.set_alert_channel", "settings.clear_alert_channel"):
+            if not isinstance(value, str) or not CHANNEL_NAME.fullmatch(value):
+                raise ValueError("A channel name is 1–32 lowercase letters, digits or -.")
+        elif not isinstance(value, str) or not 1 <= len(value) <= (2048 if key in LONG_FIELDS else 1024):
+            raise ValueError(f"{key} needs 1–{2048 if key in LONG_FIELDS else 1024} characters.")
 
 
 def screen_params(action, params):
@@ -115,6 +126,11 @@ def post_route(path, body, *, fixture):
         if body:
             raise ValueError("This settings read takes an empty object and no approval.")
         return "/v1/actions/" + SETTINGS_READS[path], {"params": {}}
+    if path in SETTINGS_NAMED_READS:
+        if (set(body) != {"name"} or not isinstance(body["name"], str)
+                or not CHANNEL_NAME.fullmatch(body["name"])):
+            raise ValueError("Send one alert channel name only.")
+        return "/v1/actions/" + SETTINGS_NAMED_READS[path], {"params": {"name": body["name"]}}
     if path in SETTINGS_WRITES:
         if (set(body) != {"params", "approval_id"} or not isinstance(body["approval_id"], str)
                 or not JOB.fullmatch(body["approval_id"])):
@@ -202,6 +218,7 @@ ROUTES = {
     "/api/traffic": ("traffic.get", ()),
     "/api/shield": ("shield.get", ()),
     "/api/usage": ("usage.get", ("window",)),
+    "/api/schedule": ("schedule.get", ()),
 }
 # Optional query fields per read, beyond its required ones.
 OPTIONAL = {"jobs.list": {"project"}, "metrics.get": {"project", "after", "limit"}, "traffic.get": {"project"},

@@ -240,7 +240,7 @@ def test_a_data_driven_exception_still_warns(paths, exc):
     assert run_guarded("cve-hardening", check, paths).status == "warn"
 
 
-@pytest.mark.parametrize("broken", ["boxmunge.health_checks.alerts", "boxmunge.notify"],
+@pytest.mark.parametrize("broken", ["boxmunge.health_checks.alerts", "boxmunge.alert_channels"],
                          ids=["check-module", "module-it-imports"])
 @pytest.mark.usefixtures("docker_down", "platform_ok")
 def test_an_unimportable_module_fails_its_check_with_exit_2(paths, monkeypatch, capsys, broken):

@@ -77,7 +77,8 @@ def leaked(paths, *texts):
 
 
 def test_the_operation_set_is_closed():
-    assert set(OPERATIONS) == {"offsite.set", "offsite.clear", "alerts.set", "alerts.clear"}
+    assert set(OPERATIONS) == {"offsite.set", "offsite.clear", "alerts.set", "alerts.clear",
+                               "alerts.channel.set", "alerts.channel.clear"}
     for op in OPERATIONS.values():
         assert op.params["additionalProperties"] is False
 
@@ -264,7 +265,8 @@ def test_units_only_root_reaches_the_socket():
 
 def test_secret_fields_come_from_the_schemas():
     from boxmunge.setup_lane.binding import SECRET_FIELDS
-    assert SECRET_FIELDS == {"key_id", "key", "user_key", "app_token"}
+    assert SECRET_FIELDS == {"key_id", "key", "user_key", "app_token", "topic", "token",
+                             "bot_token", "webhook_url", "hmac_secret"}
 
 
 def test_secrets_are_struck_from_failures_and_their_log(box, monkeypatch):

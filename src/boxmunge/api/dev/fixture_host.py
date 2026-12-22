@@ -33,6 +33,11 @@ class FixtureHost:
         from boxmunge.traffic_shield.watcher import fixture_watcher
         return fixture_watcher(self._paths).shield(detail=detail)
 
+    def schedule(self) -> dict[str, Any]:
+        """Synthetic jobs around now: one running, one failed, the rest due."""
+        from boxmunge.scheduled_jobs.fixture import schedule
+        return schedule()
+
     def usage(self, window: str) -> dict[str, Any]:
         """The fixture box's own usage history. A dev apid is the fixture's
         only process, so it is the recorder even before keep_usage."""

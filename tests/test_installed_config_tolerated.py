@@ -40,7 +40,7 @@ def box(tmp_path: Path):
     sent: list[tuple[str, str]] = []
     with patch("boxmunge.compose_guard.compose_up") as up, \
             patch("boxmunge.compose_guard.start_containers"), \
-            patch("boxmunge.notify.send_notification",
+            patch("boxmunge.alert_channels.pushover.send_notification",
                   lambda u, t, title, body, priority=0: sent.append((title, body)) or True):
         yield paths, project_dir, up, sent
 

@@ -11,6 +11,7 @@ WALL_FILE_TABLE = {
     '/wall/main.js': 'wall.js',
     '/wall/style.css': 'wall.css',
     '/wall/layout.js': 'layout.js',
+    '/wall/share-model.js': 'share-model.js',
     '/wall/tokens.css': 'tokens.css',
     '/wall/themes.json': 'themes.json',
     '/wall/wall-fonts.css': '@fonts/css',
@@ -28,7 +29,7 @@ WALL_FILE_TABLE = {
     '/__boxmunge/wall/session.js': '@gate/session-script',
 }
 WALL_FILE_TABLE.update({f'/wall/panels/{name}.js': f'panels/{name}.js' for name in (
-    'stat', 'sparkline', 'heading', 'health-strip', 'table', 'timeline', 'status-grid', 'chart', 'feed')})
+    'stat', 'sparkline', 'heading', 'health-strip', 'table', 'timeline', 'status-grid', 'chart', 'feed', 'donut')})
 WALL_FILE_TABLE.update({f'/wall/icons/{name}.svg': f'icons/{name}.svg' for name in (
     'box', 'stat', 'chart', 'list', 'heading', 'info', 'ok', 'warn', 'fail', 'check', 'unknown', 'shield', 'archive')})
 _TOKENS = {'name': r'[a-z0-9][a-z0-9_-]{0,47}', 'index': r'[0-9]{1,2}',

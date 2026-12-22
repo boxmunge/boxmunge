@@ -1,0 +1,403 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v2/common.json",
+  "title": "tungstenn-ng contract v1 shared definitions",
+  "$defs": {
+    "realm_slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "description": "Realm slug. Not expressible as a pattern here (prose rules): No `--`, no trailing `-`. Reserved, so refused: `platform`, `boxmunge`, `admin`, `system`."
+    },
+    "label": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "description": "Client label. Same pattern as the realm slug, with the same `--` and trailing-`-` rules (not expressed by the pattern). The reserved realm names don't apply. Unique and immutable within the realm."
+    },
+    "role_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "route_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "ulid": {
+      "type": "string",
+      "pattern": "^[0-7][0-9a-hjkmnp-tv-z]{25}$",
+      "description": "26-character lowercase Crockford ULID."
+    },
+    "realm_id": {
+      "type": "string",
+      "pattern": "^rlm_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+    },
+    "client_id": {
+      "type": "string",
+      "pattern": "^cl_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+    },
+    "user_id": {
+      "type": "string",
+      "pattern": "^[0-7][0-9a-hjkmnp-tv-z]{25}$",
+      "description": "26-character ULID with no prefix. It is the OIDC `sub` and is opaque."
+    },
+    "invite_id": {
+      "type": "string",
+      "pattern": "^inv_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+    },
+    "kid": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "RFC 7638 JWK thumbprint (SHA-256, base64url, no padding)."
+    },
+    "host": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$",
+      "description": "Lowercase ASCII DNS name, IDNs in A-label form. Not an IP literal, not a wildcard, no port, no trailing dot. (The not-an-IP-literal rule is not expressed by the pattern.)"
+    },
+    "https_redirect_uri": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*/[\\x21\\x22\\x24-\\x29\\x2b-\\x3e\\x40-\\x5b\\x5d-\\x7e]*$",
+      "description": "Absolute `https://` URL with a host (host rules as `host`), no port, no userinfo, no query, no fragment, and a path that starts with `/` and contains no `//`, `\\`, `/./`, `/../`, percent-encoded `.` or `/`, or control characters. Printable ASCII only, at most 512 characters. No duplicates within the list. No `*` anywhere. The pattern checks scheme, host shape, leading `/`, printable ASCII, and the absence of `?`, `#`, `\\` and `*`; the rules `//`, `/./`, `/../`, percent-encoded `.` or `/`, and no-IP-literal host are not expressed here."
+    },
+    "time": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+      "description": "RFC 3339 UTC, second precision, `Z` suffix."
+    },
+    "realm_state": {
+      "enum": [
+        "ready",
+        "awaiting_finalise",
+        "store_too_new",
+        "store_not_migrated",
+        "journal_too_new"
+      ]
+    },
+    "client_secret": {
+      "type": "string",
+      "pattern": "^tngcs_[A-Za-z0-9_-]{43}$"
+    },
+    "invite_url": {
+      "type": "string",
+      "pattern": "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*/r/[a-z0-9][a-z0-9-]{0,62}/invite#tngiv_[A-Za-z0-9_-]{43}$",
+      "description": "`<issuer>/invite#<tngiv_ token>`, where issuer is `https://<auth_host>/r/<realm>`."
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "bad_json",
+            "request_too_large",
+            "unsupported_version",
+            "unknown_op",
+            "unknown_field",
+            "missing_field",
+            "invalid_value",
+            "realm_not_found",
+            "realm_tombstoned",
+            "realm_not_ready",
+            "revision_conflict",
+            "cap_exceeded",
+            "conflict",
+            "internal"
+          ]
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(/([^/~]|~[01])*)*$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "RFC 6901 JSON Pointer into the request object, or null."
+        },
+        "message": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "field",
+        "message",
+        "fix"
+      ],
+      "additionalProperties": false
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "gate_route": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/host"
+        },
+        "route_id": {
+          "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/route_id"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+          }
+        }
+      },
+      "required": [
+        "host",
+        "route_id",
+        "roles"
+      ],
+      "additionalProperties": false,
+      "description": "An empty `roles` means any active realm user."
+    },
+    "export_stamp": {
+      "type": "string",
+      "pattern": "^\\d{8}T\\d{6}Z$"
+    },
+    "brand_text": {
+      "type": "object",
+      "properties": {
+        "tab_title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "1-60 characters after NFC normalisation, no control characters (prose rule). Rendered as escaped plain text."
+        },
+        "sign_in_heading": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "1-80 characters after NFC normalisation, no control characters (prose rule). Rendered as escaped plain text."
+        },
+        "sign_in_intro": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280,
+          "description": "1-280 characters after NFC normalisation, no control characters (prose rule). Rendered as escaped plain text."
+        },
+        "invite_heading": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "1-80 characters after NFC normalisation, no control characters (prose rule). Rendered as escaped plain text."
+        },
+        "invite_intro": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280,
+          "description": "1-280 characters after NFC normalisation, no control characters (prose rule). Rendered as escaped plain text."
+        },
+        "signed_out_message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280,
+          "description": "1-280 characters after NFC normalisation, no control characters (prose rule). Rendered as escaped plain text."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "brand": {
+      "type": "object",
+      "properties": {
+        "colors": {
+          "type": "object",
+          "properties": {
+            "accent": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "accent_text": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "background": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "surface": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "text": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "muted_text": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            }
+          },
+          "required": [
+            "accent",
+            "accent_text",
+            "background",
+            "surface",
+            "text",
+            "muted_text"
+          ],
+          "additionalProperties": false,
+          "description": "Light palette. When given without colors_dark, pages are light only."
+        },
+        "colors_dark": {
+          "type": "object",
+          "properties": {
+            "accent": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "accent_text": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "background": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "surface": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "text": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            },
+            "muted_text": {
+              "type": "string",
+              "pattern": "^#[0-9a-f]{6}$"
+            }
+          },
+          "required": [
+            "accent",
+            "accent_text",
+            "background",
+            "surface",
+            "text",
+            "muted_text"
+          ],
+          "additionalProperties": false,
+          "description": "Dark palette, used when the browser prefers a dark scheme."
+        },
+        "font": {
+          "enum": [
+            "system-sans",
+            "system-serif",
+            "system-rounded",
+            "system-mono"
+          ],
+          "description": "Default system-sans."
+        },
+        "radius": {
+          "enum": [
+            "none",
+            "small",
+            "medium",
+            "large"
+          ],
+          "description": "0, 4, 8 or 16 px. Default medium."
+        },
+        "logo": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+            },
+            "alt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "description": "sha256 must name an image stored with asset.put for this realm, else conflict. alt defaults to display_name."
+        },
+        "favicon": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+            }
+          },
+          "required": [
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "description": "sha256 must name a stored image, else conflict."
+        },
+        "text": {
+          "type": "object",
+          "maxProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{1,8})*$"
+          },
+          "additionalProperties": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/brand_text"
+          },
+          "description": "Keyed by language tag. v1 accepts at most one language."
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "The realm's brand (contract 6.21). Every member optional; {} is the built-in look."
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "enrolments_per_client_per_10min": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 100000
+        },
+        "live_enrolments_per_realm": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 200000
+        },
+        "ceremony_starts_per_ip_per_min": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 10000
+        },
+        "ceremonies_per_ip": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 10000
+        },
+        "ceremonies_per_realm": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 200000
+        },
+        "failures_per_ip_per_10min": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 10000
+        },
+        "authorize_per_ip_per_min": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 10000
+        }
+      },
+      "additionalProperties": false,
+      "description": "Realm abuse limits (§6.5). Each key optional; an omitted key means its default."
+    }
+  }
+}

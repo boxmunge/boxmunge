@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="/settings.css">
   <link rel="stylesheet" href="/sheets.css">
   <link rel="stylesheet" href="/screens.css">
+  <link rel="stylesheet" href="/views.css">
   <script src="/core.js" defer></script>
   <script src="/store.js" defer></script>
   <script src="/strings.js" defer></script>
@@ -24,12 +25,15 @@
   <script src="/shell.js" defer></script>
   <script src="/share-model.js" defer></script>
   <script src="/share.js" defer></script>
+  <script src="/schedule.js" defer></script>
   <script src="/home.js" defer></script>
   <script src="/appdata.js" defer></script>
   <script src="/project.js" defer></script>
   <script src="/screens-strings.js" defer></script>
   <script src="/screens.js" defer></script>
+  <script src="/views.js" defer></script>
   <script src="/customise.js" defer></script>
+  <script src="/alerts.js" defer></script>
   <script src="/settings.js" defer></script>
   <script src="/main.js" defer></script>
 </head>
@@ -44,6 +48,7 @@
     <header class="top">
       <a class="brand" href="#/"><span class="mark"><i class="ic" data-i="box" aria-hidden="true"></i></span><span>boxmunge</span></a>
       <nav class="crumbs" id="crumbs" aria-label="Where you are"></nav>
+      <button class="btn ghost vw-menu" id="views-menu" type="button" aria-haspopup="menu" aria-expanded="false" data-tip="Switch between the overview, projects and your own views"><span>Views</span><i class="ic sm" data-i="chev" aria-hidden="true"></i></button>
       <span class="spacer"></span>
       <button class="jobpill" id="jobpill" type="button" hidden></button>
       <button class="live" id="live" type="button" data-state="connecting" aria-pressed="false"><i></i><span>Connecting</span></button>
@@ -53,6 +58,7 @@
     <div class="wrap">
       <main class="view" id="v-home" aria-label="Box"></main>
       <main class="view" id="v-project" aria-label="Project" hidden></main>
+      <main class="view" id="v-view" aria-label="View" hidden></main>
     </div>
   </div>
 </div>

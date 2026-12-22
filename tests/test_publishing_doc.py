@@ -22,13 +22,20 @@ def _installs():
     return [c for c in commands if c[:4] == ["sudo", "boxmunge-server", "plugin", "install"]]
 
 
+def _updates():
+    commands = [shlex.split(block) for block in _blocks("sh")]
+    return [c for c in commands if c[:2] == ["boxmunge", "plugin-update"]]
+
+
 def test_first_install_and_update_record_the_same_stable_pin():
-    first, update = _installs()
-    pins = [{flag: c[c.index(flag) + 1] for flag in ("--publisher-issuer", "--publisher-subject",
-                                                    "--publisher-repository")} for c in (first, update)]
-    assert pins[0] == pins[1]
-    assert first[first.index("--version") + 1] != update[update.index("--version") + 1]
-    assert "--auth-host" in first and "--auth-host" not in update
+    (first,) = _installs()
+    (update,) = _updates()
+    # The update names only the plugin and version; the pin comes from the registration.
+    assert update[3:4] == ["--version"] and len(update) == 5
+    pins = [{flag: first[first.index(flag) + 1] for flag in ("--publisher-issuer", "--publisher-subject",
+                                                            "--publisher-repository")}]
+    assert first[first.index("--version") + 1] != update[4]
+    assert "--auth-host" in first
     subject = pins[0]["--publisher-subject"]
     Identity(pins[0]["--publisher-issuer"], subject, first[4], pins[0]["--publisher-repository"])
     for tag in ("1.2.3", "1.2.4", "10.0.0"):
@@ -65,7 +72,7 @@ def test_the_guide_lists_every_accepted_tag_suffix():
 
 def test_the_taught_pins_bind_to_one_exact_signer_per_version():
     from boxmunge.plugin_publisher import TAG_SUFFIXES, for_version
-    first, _ = _installs()
+    (first,) = _installs()
     issuer, subject, repository = (first[first.index(flag) + 1] for flag in (
         "--publisher-issuer", "--publisher-subject", "--publisher-repository"))
     rc_pin = "^" + subject[1:].split("@refs/tags/")[0] + TAG_SUFFIXES[2]

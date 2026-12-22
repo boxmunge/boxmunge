@@ -184,7 +184,7 @@ class TestResumeAlertOutsideLock:
              patch.object(resume_cmd, "prepare_caddy_config"), \
              patch.object(resume_cmd, "prepare_compose_override"), \
              patch.object(resume_cmd, "run_smoke", return_value=(False, "boom")), \
-             patch("boxmunge.notify.send_notification", fake_send):
+             patch("boxmunge.alert_channels.pushover.send_notification", fake_send):
             rc = resume_cmd.run_resume("app", paths, yes=True)
         assert rc == 0
         assert sent == [False]

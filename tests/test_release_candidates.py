@@ -36,13 +36,13 @@ def _run(*args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, check=False)
 
 
-def _pending(files: dict, version: str = "0.12.0", cls: str = "feature",
+def _pending(files: dict, version: str = "0.12.0", cls: str = "breakfix",
              breaking: bool = True) -> None:
     files["pending"].write_text(json.dumps({"version": version, "class": cls,
                                             "breaking": breaking}))
 
 
-def _tree(tmp_path: Path, pyproject: str = "0.12.0rc1", cls: str = "feature",
+def _tree(tmp_path: Path, pyproject: str = "0.12.0rc1", cls: str = "breakfix",
           breaking: bool = True, *, shipped: bool = False) -> dict:
     """0.11.11 released; 0.12.0 pending (its candidates' tree), or, with
     shipped, listed in releases.json (the release's own tree)."""
@@ -75,8 +75,9 @@ class TestPlan:
 
     def test_a_breaking_candidate_carries_the_breaking_marker(self, tmp_path):
         plan = _plan(_tree(tmp_path))
-        assert plan.title == "v0.12.0-rc.1 [breaking]"
-        lint.verify_release(plan.title, plan.notes, "feature", True)
+        assert plan.title == "v0.12.0-rc.1 [breakfix] [breaking]"
+        assert "(a breaking release)" in plan.notes
+        lint.verify_release(plan.title, plan.notes, "breakfix", True)
 
     def test_a_release_is_not_a_prerelease(self, tmp_path):
         plan = _plan(_tree(tmp_path, pyproject="0.12.0", shipped=True), "v0.12.0")
@@ -156,7 +157,7 @@ class TestPlan:
                     "--notes-out", str(tmp_path / "n"))
         assert proc.returncode == 0, proc.stderr
         assert "prerelease=true\n" in out.read_text()
-        assert "title=v0.12.0-rc.1 [breaking]\n" in out.read_text()
+        assert "title=v0.12.0-rc.1 [breakfix] [breaking]\n" in out.read_text()
 
     def test_version_prints_pyproject_in_semver(self, tmp_path):
         proc = _run("version", "--pyproject", str(_tree(tmp_path)["pyproject"]))
@@ -166,8 +167,8 @@ class TestPlan:
 class TestVerifyPrerelease:
     def _verify(self, tmp_path, view: dict, prerelease: str) -> subprocess.CompletedProcess:
         path = tmp_path / "view.json"
-        path.write_text(json.dumps({"name": "v0.12.0-rc.1", "body": "x", **view}))
-        return _run("verify", "--release-json", str(path), "--class", "feature",
+        path.write_text(json.dumps({"name": "v0.12.0-rc.1 [breakfix]", "body": "x", **view}))
+        return _run("verify", "--release-json", str(path), "--class", "breakfix",
                     "--breaking", "false", "--prerelease", prerelease)
 
     @pytest.mark.parametrize("flag", [True, False])
@@ -185,7 +186,7 @@ class TestVerifyPrerelease:
     def test_the_flag_argument_is_required(self, tmp_path):
         path = tmp_path / "view.json"
         path.write_text(json.dumps({"name": "v0.12.0", "body": "x", "isPrerelease": False}))
-        proc = _run("verify", "--release-json", str(path), "--class", "feature",
+        proc = _run("verify", "--release-json", str(path), "--class", "breakfix",
                     "--breaking", "false")
         assert proc.returncode == 2
 
@@ -239,9 +240,9 @@ class TestNotes:
         doc = self._doc(tmp_path)
         assert doc["release"] == "0.12.0-rc.1"
         assert doc["releases"] == {"0.11.11": {"class": "breakfix", "breaking": False},
-                                   "0.12.0-rc.1": {"class": "feature", "breaking": True}}
+                                   "0.12.0-rc.1": {"class": "breakfix", "breaking": True}}
         notes = parse_notes(doc)
-        assert notes.releases["0.12.0-rc.1"] == ReleaseInfo("feature", True)
+        assert notes.releases["0.12.0-rc.1"] == ReleaseInfo("breakfix", True)
         assert [e.id for e in notes.entries] == ["0.12.0-x"]
         assert [e.id for e in select(notes, "0.11.11").box_before] == ["0.12.0-x"]
 

@@ -377,11 +377,11 @@ check_policy() {
     if is_blocklisted "$version"; then
         if [[ "$mode" == "run" ]]; then
             log "Version $version is blocklisted, skipping"
-            bm_log warn upgrade "Version $version is blocklisted on this box, so it was not installed. To install it, clear it as supervisor: sudo $BIN_DIR/boxmunge-upgrade clear-blocklist $version" \
+            bm_log warn upgrade "Version $version is blocklisted on this box, so it was not installed. Auto-update checks every 4 hours and moves on by itself when a newer release is published. To retry $version now, once the cause is fixed, run: upgrade --clear-blocklist $version, then upgrade (from the deploy shell)" \
                 "{\"version\": \"$version\"}"
             exit 0
         fi
-        die "Version $version is blocklisted on this box (it failed an earlier upgrade). $operator_hint"
+        die "Version $version is blocklisted on this box (it failed an earlier upgrade). Once the cause is fixed, run upgrade --clear-blocklist $version from the deploy shell, then upgrade --target $version. $operator_hint"
     fi
     installed="$(installed_version)"
     if semver_lt "$version" "$installed"; then

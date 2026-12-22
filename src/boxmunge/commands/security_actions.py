@@ -197,9 +197,14 @@ def _send_digest(paths: BoxPaths, run: FleetRun) -> None:
 
 def _enforce_fleet(paths: BoxPaths, run: FleetRun) -> None:
     """Phase 2: new quarantines for the whole run, via the circuit breaker."""
-    from boxmunge.commands.security_scan_inputs import source_plugins
-    plugins = source_plugins(paths)
+    from boxmunge.commands.security_scan_inputs import scanned_plugins
+    plugins = scanned_plugins(paths)
     try:
+        from boxmunge.cve.breaker import forget_held
+        from boxmunge.log import log_operation
+        for name in forget_held(paths, plugins):  # held by the old project path; logged once
+            log_operation("cve-scan", f"cleared a stale circuit-breaker hold for plugin {name}; "
+                          "plugins are alerted, not quarantined", paths, project=name)
         phase2 = apply_new_quarantines(paths, {name: scan for name, scan in run.scans.items()
                                              if name not in plugins})
     except BreakerError as e:

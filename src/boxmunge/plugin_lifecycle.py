@@ -78,7 +78,7 @@ class PluginManager:
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
             entries, name, published, set_up = {}, None, False, False
-            built = None
+            built, pulled = None, None
             try:
                 if not source_kind:
                     self.store.initialize()
@@ -116,6 +116,7 @@ class PluginManager:
                     version = built.version
                 else:
                     artifact = self.backend.artifact(source, version, signer)
+                    pulled = artifact["image"]
                 block = release_manifest(artifact["manifest"])
                 if block["ignored_grant"]:
                     print("plugin.grant is ignored for access; access comes from box policy and project consent.")
@@ -145,6 +146,8 @@ class PluginManager:
                 from boxmunge.platform_names import locked_platform_projects, require_plugin_names
                 require_plugin_names(self.paths, name, installed_plugins=entries)
                 self.backend.preflight(ui_host)
+                if not source_kind:
+                    self._scan_registry(name, version, artifact["image"], previous)
                 BoxConsent.create_empty(self.paths)
                 if previous is None:
                     existing_consent_notice(self.paths, name)
@@ -180,6 +183,9 @@ class PluginManager:
                         from boxmunge.commands.quarantine_gate import scan_plugin_image
                         scan_plugin_image(self.paths, name, entry['release']['image_id'])
                     self.backend.activate(name, entry, entries)
+                    if previous is None:   # a reinstall or heal says nothing about the plugin's age
+                        from boxmunge.first_deployed import stamp_first_deployed
+                        stamp_first_deployed(self.paths, name)
                     if source_kind:
                         from boxmunge.plugin_admission import admit
                         admit(self.paths, name, entry['release']['image_id'])
@@ -189,6 +195,9 @@ class PluginManager:
             except BaseException as exc:
                 if built is not None and built.resources is not None and not published:
                     built.resources.cleanup()
+                pulled = pulled or getattr(exc, "pulled", None)
+                if pulled is not None and not published:
+                    self._discard(pulled, entries)
                 if published:
                     entries[name]["phase"] = "failed"
                     self.store.write(entries)
@@ -204,6 +213,25 @@ class PluginManager:
                 raise
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
+
+    def _scan_registry(self, name, version, image, previous):
+        """The pre-start scan gate plugin-update uses, before anything changes."""
+        from boxmunge.plugin_registry_update import scan_refusal
+        try:
+            self.backend.scan_registry_image(name, image)
+        except Exception as exc:
+            unchanged = (f"Nothing was changed: {name} keeps running its installed release." if previous
+                         else "Nothing was installed.")
+            raise ValueError(scan_refusal(exc, version, unchanged, "the same plugin install")) from exc
+
+    def _discard(self, image, entries):
+        """Refused before registration: drop the pull unless a registration pins
+        it. A failed removal is reported and never replaces the install's error."""
+        try:
+            self.backend.discard_registry_image(image, [entry["release"] for entry in entries.values()])
+        except Exception as exc:  # reported here; the install's own error is raised by the caller
+            print(f"WARNING: the refused image {image} could not be removed ({type(exc).__name__}: {exc}); "
+                  f"remove it with sudo docker image rm {image} once nothing uses it.", file=sys.stderr)
 
     def _end_sessions(self, host, *, reason='plugin removed'):
         """Sign out every browser session on a plugin host being removed."""
@@ -377,7 +405,8 @@ def redeploy_event(paths, request, uid, status, reason='', revision=None):
         from boxmunge.plugin_admission import admit
         name = request['plugin']
         entry = PluginStore(paths, owner=plugin_policy.OWNER).entries()[name]
-        admit(paths, name, entry['release']['image_id'])
+        if entry['release'].get('kind') == 'source':  # admission records source images only
+            admit(paths, name, entry['release']['image_id'])
     AuditLog(paths.audit_log, create=False).append(audit_record(
         f"uid:{uid}", "plugin.redeploy." + status,
         status if status in ("accepted", "refused", "failed") else "succeeded", params={

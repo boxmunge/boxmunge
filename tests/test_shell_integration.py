@@ -44,7 +44,9 @@ class TestAllCommandsDispatch:
             assert run_command(command, ["doctor"]) == 0
             mock_run.assert_not_called()
             return
-        result = run_command(command, [])
+        # docker-patch runs only as --status or --now here (bare is its timer's run).
+        args = ["--status"] if command == "docker-patch" else []
+        result = run_command(command, args)
         # `upgrade` is special-cased: routed through the root-context shim
         # via sudo so it can stash root-owned config and swap the venv.
         if command == "upgrade":
@@ -52,7 +54,7 @@ class TestAllCommandsDispatch:
                 ["sudo", "-n", "/opt/boxmunge/bin/boxmunge-upgrade", "auto"]
             )
         else:
-            mock_run.assert_called_once_with(["boxmunge-server", command])
+            mock_run.assert_called_once_with(["boxmunge-server", command, *args])
         assert result == 0
 
     @pytest.mark.parametrize("command", [

@@ -21,13 +21,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.commands.health_state import last_started
+from boxmunge.commands.health_state import first_deployed, last_started
 from boxmunge.config import ConfigError
 from boxmunge.cve.exploited import ExploitedSource, load_exploited
 from boxmunge.cve.kev_config import kev_config
 from boxmunge.cve.kev_watch_state import read_watch
 from boxmunge.cve.policy import PolicyError, parse_posture, penalty_can_decide_downtime
-from boxmunge.cve.scan_state import SCAN_MAX_AGE, read_scan_state, scan_problem
+from boxmunge.cve.scan_state import SCAN_MAX_AGE, never_scanned, read_scan_state, scan_problem
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_inventory import (
     Inventory, classify, damaged_among, damaged_detail, project_dirs,
@@ -116,6 +116,7 @@ def check_cve_scan_freshness(paths: BoxPaths, *, now: datetime | None = None) ->
     # A bad registry line may be a project the scan cannot see.
     problems = [f"not a project name, so never scanned: {p}" for p in registry.problems]
     problems += [f"{n}: {damaged_detail(n)}" for n in damaged_among(projects, paths)]
+    waiting: list[str] = []
     for name in projects:
         try:
             started = last_started(name, paths)
@@ -123,8 +124,22 @@ def check_cve_scan_freshness(paths: BoxPaths, *, now: datetime | None = None) ->
             problems.append(f"{name}: {e}")
             continue
         problem = scan_problem(paths.project_scan_state(name), name, now, started)
+        if problem and never_scanned(paths.project_scan_state(name)):
+            # First deployed less than a night ago: its first scan is pending. A redeploy
+            # does not restart the clock; no record means not young.
+            try:
+                first = first_deployed(name, paths)
+            except StateError as e:
+                problems.append(f"{name}: {e}")
+                continue
+            if first is not None and now - first <= SCAN_MAX_AGE:
+                waiting.append(name)
+                continue
         if problem:
             problems.append(problem)
+    if not problems and waiting:
+        return HealthCheck(name="cve-scan", status="warn",
+                           detail="waiting for the first scan tonight: " + ", ".join(waiting))
     if problems:
         return HealthCheck(
             name="cve-scan", status="warn",

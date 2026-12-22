@@ -39,7 +39,7 @@ class TestNeutraliseMarkers:
 
 
 class TestComposeNotes:
-    @pytest.mark.parametrize("cls", ["security", "breakfix", "feature"])
+    @pytest.mark.parametrize("cls", ["security", "breakfix"])
     @pytest.mark.parametrize("breaking", [True, False])
     def test_composed_notes_verify_as_listed(self, tmp_path, cls, breaking):
         """The v0.11.5 failure: generated notes quoting a '[held] ...' PR

@@ -1,0 +1,158 @@
+{
+  "source": "contract/v2/CONTRACT.md §7.1",
+  "strip_names": [
+    "__Host-bm-gate",
+    "__Host-bm-gate-txn"
+  ],
+  "request": [
+    {
+      "id": 1,
+      "cookie_lines": [
+        "__Host-bm-gate=abc"
+      ],
+      "app_pairs": [],
+      "note": "No Cookie header, or an empty one."
+    },
+    {
+      "id": 2,
+      "cookie_lines": [
+        "a=1; __Host-bm-gate=abc; b=2"
+      ],
+      "app_pairs": [
+        "a=1",
+        "b=2"
+      ],
+      "note": "The gate pair is removed from the middle."
+    },
+    {
+      "id": 3,
+      "cookie_lines": [
+        "__Host-bm-gate=abc;b=2"
+      ],
+      "app_pairs": [
+        "b=2"
+      ],
+      "note": "No space after the semicolon."
+    },
+    {
+      "id": 4,
+      "cookie_lines": [
+        "a=1;   __Host-bm-gate  =abc ;b=2"
+      ],
+      "app_pairs": [
+        "a=1",
+        "b=2"
+      ],
+      "note": "Whitespace around the name and before `=` is tolerated."
+    },
+    {
+      "id": 5,
+      "cookie_lines": [
+        "__Host-bm-gate-txn=x; __Host-bm-gate=y"
+      ],
+      "app_pairs": [],
+      "note": "Both gate names are stripped; no cookies remain."
+    },
+    {
+      "id": 6,
+      "cookie_lines": [
+        "__Host-bm-gatex=1; __Host-bm-gate-other=2"
+      ],
+      "app_pairs": [
+        "__Host-bm-gatex=1",
+        "__Host-bm-gate-other=2"
+      ],
+      "note": "Only the two exact names are stripped."
+    },
+    {
+      "id": 7,
+      "cookie_lines": [
+        "__host-bm-gate=1; __HOST-BM-GATE=2"
+      ],
+      "app_pairs": [
+        "__host-bm-gate=1",
+        "__HOST-BM-GATE=2"
+      ],
+      "note": "Case variants are different cookies and pass through unchanged; front reads only the exact-case names."
+    },
+    {
+      "id": 8,
+      "cookie_lines": [
+        "a=1; __Host-bm-gate=x",
+        "__Host-bm-gate-txn=y; b=2"
+      ],
+      "app_pairs": [
+        "a=1",
+        "b=2"
+      ],
+      "lines": "separate_or_joined",
+      "note": "Two Cookie header lines (HTTP/2 splits cookies like this); no gate cookie in either, as separate lines or joined."
+    },
+    {
+      "id": 9,
+      "cookie_lines": [
+        "a=\"x;__Host-bm-gate=y\""
+      ],
+      "app_pairs_one_of": [
+        [
+          "a=\"x",
+          "__Host-bm-gate=y\""
+        ],
+        [
+          "a=\"x"
+        ]
+      ],
+      "never_parsable": "__Host-bm-gate",
+      "note": "A quoted value containing the name: either unchanged or with the gate pair stripped. The app must never receive a parsable gate cookie."
+    }
+  ],
+  "response": [
+    {
+      "id": 10,
+      "set_cookie": [
+        "__Host-bm-gate=evil; Path=/; Secure; HttpOnly"
+      ],
+      "browser_receives": [],
+      "note": "Removed."
+    },
+    {
+      "id": 11,
+      "set_cookie": [
+        "__Host-bm-gate-txn=evil; Path=/; Secure"
+      ],
+      "browser_receives": [],
+      "note": "Removed."
+    },
+    {
+      "id": 12,
+      "set_cookie": [
+        "a=1",
+        "__Host-bm-gate=evil",
+        "b=2"
+      ],
+      "browser_receives": [
+        "a=1",
+        "b=2"
+      ],
+      "note": "Three Set-Cookie lines; only a=1 and b=2 reach the browser."
+    },
+    {
+      "id": 13,
+      "set_cookie": [
+        " __Host-bm-gate =evil"
+      ],
+      "browser_receives": [],
+      "note": "Extra whitespace around the name (the value keeps the second space after the colon); removed."
+    },
+    {
+      "id": 14,
+      "set_cookie": [
+        "app_session=1; Path=/"
+      ],
+      "browser_receives": [
+        "app_session=1; Path=/"
+      ],
+      "note": "Unchanged."
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "0.13.6-clear-blocklist-deploy-shell",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "A blocklisted version is cleared from the deploy shell; a newer release supersedes it by itself",
+  "change": "After a failed upgrade the shim blocklists that version and auto-update skips it. A newer release now replaces a blocklisted one without any step: auto-update takes the newest release as its candidate and installs it (it checks every 4 hours). To retry the blocklisted version sooner, once the cause is fixed, run upgrade --clear-blocklist VERSION and then upgrade from the deploy shell, no sudo. It runs one fixed sudo rule (boxmunge-upgrade clear-blocklist *), and the verb accepts exactly one X.Y.Z version and says so when that version is not blocklisted. This adds no trust: deploy could already write upgrade-state/blocklist.json, and the retry is still signature-verified, probed and rolled back like any other upgrade. force-target stays supervisor-only. The skip warning, alert and platform-updates health text now say both of these things instead of telling you to sudo.",
+  "verify": "After the upgrade, check that sudo -l -U deploy lists boxmunge-upgrade clear-blocklist *. When a release is skipped for the blocklist, read the warning in the platform-updates health check or the alert. Downgrade: the older release's sudo rule has no clear-blocklist entry and its deploy shell has no --clear-blocklist, so clearing is again a supervisor step: sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist VERSION.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}

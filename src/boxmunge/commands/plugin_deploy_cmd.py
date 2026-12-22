@@ -18,6 +18,10 @@ def cmd_plugin_rollback(args):
     _command('plugin-rollback', args, 'rollback')
 
 
+def cmd_plugin_update(args):
+    _command('plugin-update', args, 'update')
+
+
 def cmd_plugin_status(args):
     try:
         parsed = parse_args('plugin-status', args, min_positional=1, max_positional=1)
@@ -39,14 +43,16 @@ def cmd_plugin_status(args):
 
 def _command(command, args, action):
     try:
-        parsed = parse_args(command, args, min_positional=1, max_positional=1,
-                            options={'--ref', '--bundle'} if action == 'deploy' else set())
+        options = {'deploy': {'--ref', '--bundle'}, 'update': {'--version'}}.get(action, set())
+        parsed = parse_args(command, args, min_positional=1, max_positional=1, options=options)
         if parsed.get('--ref') is not None and parsed.get('--bundle') is not None:
             usage_error(command, 'Choose --ref or --bundle.')
+        if action == 'update' and parsed.get('--version') is None:
+            usage_error(command, 'Name the release to install with --version X.Y.Z.')
         name = parsed.positional[0]
         validate_project_name(name)
         request = {'v': 1, 'id': secrets.token_hex(8), 'plugin': name, 'action': action}
-        for option in ('--ref', '--bundle'):
+        for option in sorted(options):
             if parsed.get(option) is not None:
                 request[option[2:]] = parsed.get(option)
         spool = Spool(BoxPaths())

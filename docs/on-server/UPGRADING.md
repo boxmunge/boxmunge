@@ -1,5 +1,13 @@
 # Upgrading to 0.13.0
 
+A failed upgrade blocklists that version on the box, and auto-update skips it. A newer
+release supersedes a blocklisted one: auto-update installs it on its own (it checks every
+4 hours). To retry the blocklisted version sooner, once the cause is fixed, run
+`upgrade --clear-blocklist VERSION` and then `upgrade` from the deploy shell (from 0.13.6).
+On a box that runs an older release, clearing is a supervisor step:
+`sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist VERSION`, which is what the steps
+below name, since they upgrade from older releases.
+
 Docker user-namespace remapping is required from 0.13.0. Install the **0.12.10 bridge**
 first (`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.12.10`). A box below 0.12.10 is
 refused before the 0.13 upgrade changes it, naming that bridge. Auto-update never
@@ -119,7 +127,7 @@ over anything older than 0.11.0, so a 0.9 or 0.10 box goes to 0.11.6 first.
 | 0.11.0 or later | this page is not for you: see "Upgrading the Platform" in OPERATIONS.md |
 
 Once you are on 0.11.6, upgrade to 0.11.12 (`sudo /opt/boxmunge/bin/boxmunge-upgrade target
-0.11.12`, or let auto-update install it: it is a break-fix release). From 0.12 on, a release
+0.11.12`, or let auto-update install it: it is a non-breaking release). From 0.12 on, a release
 installs only over 0.11.12 or later. Then `upgrade` takes you the rest of the way.
 
 For the later upgrade from 0.12 to 0.13, see
@@ -512,7 +520,7 @@ Once every project has been deployed and probation is over, take a fresh backup 
 ### Keep going
 
 You are now on 0.11. `upgrade` installs the newest release when you choose to, and
-auto-update installs security and break-fix releases by itself.
+auto-update installs security and non-breaking releases by itself.
 
 **A project the upgrade `LEFT AS IS` because of a staged release must be resolved on 0.11.6
 before the box goes any further.** From 0.11.7 on there is no `legacy-stage` command, and the
@@ -574,13 +582,19 @@ blocklist and run the upgrade again, as above.
 **`Rollback PARTIAL`.** The rollback switched back to your old release, but could not
 re-apply it. In the rehearsal that happened when Caddy was not running:
 `ERROR: upgrade failed: Caddy reload failed: Caddy is not running ...`. Fix what it names,
-then re-apply the old release and check:
+then re-apply the old release and check. There is no upgrade-shim command for the
+re-apply: the shim itself runs the restored release's `boxmunge-server upgrade --apply`
+(migrate, regenerate, reload, restart) and that step is what failed. Once you have fixed the
+cause, run the same step by hand, as root; it is safe to repeat:
 
 ```
 sudo docker start boxmunge-caddy     # the fix in that case
-sudo boxmunge-server upgrade --apply
+sudo /opt/boxmunge/env-active/bin/boxmunge-server upgrade --apply
 deploy> doctor
 ```
+
+The release that failed is blocklisted; when you want to retry it (or auto-update has moved on to
+a newer one), see the top of this page.
 
 ## Getting help
 

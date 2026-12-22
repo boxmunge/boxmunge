@@ -46,6 +46,21 @@ def test_a_project_due_a_backup_with_no_snapshot_is_named_never_ok(box) -> None:
     assert check_backup_freshness(box, now=_hours(1)).detail == "shop: no backup yet"
 
 
+def test_a_project_started_tonight_waits_for_its_first_backup(box) -> None:
+    from boxmunge.state import write_state
+    path = box.project_deploy_state(P)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_state(path, {"current_ref": "v1", "last_started_at": T0.isoformat(),
+                       "first_deployed_at": T0.isoformat()})
+    check = check_backup_freshness(box, now=_hours(3))
+    assert (check.status, check.detail) == ("warn", "waiting for the first backup tonight: shop")
+    assert check_backup_freshness(box, now=_hours(30)).detail == "shop: no backup yet"
+    # A redeploy tonight does not make it young again.
+    write_state(path, {"current_ref": "v1", "last_started_at": _hours(29).isoformat(),
+                       "first_deployed_at": T0.isoformat()})
+    assert check_backup_freshness(box, now=_hours(30)).detail == "shop: no backup yet"
+
+
 def test_a_box_upgraded_with_yesterdays_snapshot_is_fresh_until_its_backups_stop(box) -> None:
     """The snapshot on disk is the evidence: no record is needed."""
     name = stored_snapshot(box, P, T0)

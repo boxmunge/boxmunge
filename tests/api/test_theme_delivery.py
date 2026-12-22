@@ -108,7 +108,7 @@ def test_set_custom_and_health_error_after_damage(system, paths, installed):
     (installed / 'tokens.css').unlink()
     assert appearance.read(paths) == params  # Consumers need the selected ID to report the fallback.
     health = check_appearance(paths)
-    assert health.status == 'error' and 'custom-theme' in health.detail and 'sudo boxmunge-server ui theme list' in health.detail
+    assert health.status == 'error' and 'custom-theme' in health.detail and 'Run ui theme list over SSH' in health.detail and 'sudo' not in health.detail
 
 
 @pytest.mark.parametrize('first', ['set', 'remove'])
@@ -164,7 +164,7 @@ def test_missing_selected_custom_theme_is_health_error(paths, installed):
     import shutil
     shutil.rmtree(installed)
     health = check_appearance(paths)
-    assert health.status == 'error' and 'sudo boxmunge-server ui theme list' in health.detail
+    assert health.status == 'error' and 'Run ui theme list over SSH' in health.detail and 'sudo' not in health.detail
     assert appearance.read(paths)['theme'] == 'custom-theme'
 
 

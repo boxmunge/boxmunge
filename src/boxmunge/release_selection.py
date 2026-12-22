@@ -30,6 +30,10 @@ from typing import Any, Callable
 
 GITHUB_REPO = "boxmunge/boxmunge"
 RELEASE_PAGE_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/"
+# Wire values, fixed: old boxes' shims refuse any other class name. Owners
+# hear them as non-breaking (breakfix, breaking false), breaking (the
+# breaking flag) and security; `feature` is historical only (0.13.0 and
+# earlier) and still parsed, and a GitHub release without a marker reads as it.
 RELEASE_CLASSES = ("feature", "breakfix", "security")
 AUTO_CLASSES = frozenset({"breakfix", "security"})
 MODES = ("security", "breakfix", "latest")

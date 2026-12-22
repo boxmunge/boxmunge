@@ -5,7 +5,7 @@ This guide is for people, and the coding agents they work with, who want to make
 This guide describes the theme contract and custom packages shipped in 0.13.1.
 
 0.13.0 ships the four built-ins only. 0.13.1 adds custom theme packages and
-their installation (`sudo boxmunge-server ui theme install`), with token
+their installation (`ui theme install`), with token
 grammar validation, contrast enforcement and dashboard CSS checking applied at
 install time.
 
@@ -418,15 +418,29 @@ of `.bm-app` or `.bm-gate`, not the viewport; use `@container bm (...)`.
 
 ## 9. Theme package and installation
 
-Themes are installed per box, over SSH:
+Themes are installed per box, over SSH to the deploy shell (no sudo):
 
 ```sh
-sudo boxmunge-server ui theme install <dir>
-sudo boxmunge-server ui theme list
-sudo boxmunge-server ui theme remove <id>
+ssh deploy@<box> ui theme install - --yes < theme.tar
+ssh deploy@<box> ui theme install <dir> [--yes]
+ssh deploy@<box> ui theme list
+ssh deploy@<box> ui theme remove <id>
 ```
 
-`<dir>` and `<id>` are placeholders. Installation validates and snapshots the
+`<dir>` and `<id>` are placeholders. The deploy shell cannot place a directory
+on the box, so `install -` reads a tar of the package from stdin, for example
+`tar -cf - -C my-theme . | ssh deploy@<box> ui theme install - --yes`. The tar
+may hold the package files at its top level or inside one top-level directory;
+it is at most 8 MiB and may contain only regular files and directories. Because
+stdin carries the package, `install -` needs `--yes` and never prompts; review
+the package before sending it. The deploy shell unpacks and validates the
+package as deploy, then runs root's fixed helper (`boxmunge-ui theme install`
+or `theme remove`), which accepts only an absolute package path or a theme id.
+Root validates the package again and reads only files and directories owned by
+the account that ran the command; anything else is refused with the owning uid.
+Root may also run these commands directly (`sudo boxmunge-server ui theme ...`).
+
+Installation validates and snapshots the
 package, prints `Checked:` and `Not checked:` lines describing the checks and
 their limits, then reminds you to inspect its CSS and preview both variants.
 The checks cover package structure and metadata, token grammar and bounds,
@@ -517,9 +531,11 @@ digests while device, inode, nanosecond modification time and size are unchanged
 asset serving always hashes the bytes returned. The root-owned `.themes.lock`
 has mode 0600. Root readers open the existing lock read-only. Non-root readers
 skip it, relying on atomic directory publication and indexed digest checks.
-Deploy can list readable installed packages; if store
-permissions prevent this, the command names `sudo boxmunge-server ui theme list`.
-Installation and removal require root.
+Deploy can list readable installed packages; if store permissions prevent this,
+the command says that installing or reinstalling any theme with
+`ui theme install` resets the store directories to mode 0755.
+Installation and removal are root's; the deploy shell reaches them through
+root's fixed helper.
 Remove prints `Removed theme <id>.`. Removing the selected theme is refused;
 select and save another theme first. Removal does not prompt.
 
@@ -548,7 +564,7 @@ read adapter; the platform does not inject styles into an arbitrary frontend.
 
 If the selected theme is missing or broken, the gate and starter show graphite
 and keep the stored selection for inspection. Health reports **ERR** (doctor
-**FAIL**) with a remedy: run `sudo boxmunge-server ui theme list`, reinstall the
+**FAIL**) with a remedy: run `ui theme list` over SSH, reinstall the
 package or select a built-in. The gate logs a broken selection once; sign-in,
 enrolment and approval remain available. On a transient upstream failure, it
 keeps the last successful theme and assets for the same selection; with no good

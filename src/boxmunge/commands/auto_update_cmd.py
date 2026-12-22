@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """boxmunge auto-update — check for and apply automatic platform releases.
 
-Security releases are always applied. Break-fix releases (important
-fixes that prevent issues) are applied unless boxmunge.yml sets
-``auto_update.breakfix: false``. Feature releases are never applied here,
+Security releases are always applied. Non-breaking releases (wire class
+``breakfix``: features or fixes that need nothing from the owner) are
+applied unless boxmunge.yml sets ``auto_update.breakfix: false``. A
+breaking release is never applied here (nor a historical ``feature`` one),
 and neither is any release across a breaking release or into a new major
-version. When such a security or break-fix release is all there is, the
+version. When such a security or non-breaking release is all there is, the
 operator is alerted instead (boxmunge.blocked_update). With
 ``version_check.enabled: false`` it discovers nothing and says so. Every run also checks
 that OS security updates are arriving and alerts when they are not
@@ -24,9 +25,10 @@ import sys
 from boxmunge.config import ConfigError, version_check_enabled
 from boxmunge.host_config_alert import load_for_job
 from boxmunge.log import log_operation, log_error, log_warning
+from boxmunge.blocked_update import CLASS_WORD
 from boxmunge.paths import BoxPaths
 
-_SCOPE = {"breakfix": "security and break-fix", "security": "security"}
+_SCOPE = {"breakfix": "security and non-breaking", "security": "security"}
 # How long discovery waits for upgrade.lock. A readiness check (deploy's
 # `upgrade-check`) holds it for at most about ten minutes, and the next one
 # starts ten minutes after that one ends, so waiting this long means no
@@ -145,8 +147,9 @@ def run_auto_update(paths: BoxPaths) -> int:
         return 1
     if action == "upgrade":
         version, url, release_class = result["version"], result["url"], result["class"]
-        print(f"Applying {release_class} release {version}")
-        log_operation("auto-update", f"Applying {release_class} release {version}", paths,
+        word = CLASS_WORD[release_class].lower()
+        print(f"Applying {word} release {version}")
+        log_operation("auto-update", f"Applying {word} release {version}", paths,
                       detail={"version": version, "class": release_class,
                               "policy": mode, "source": result["source"]})
         shim = str(paths.bin / "boxmunge-upgrade")
