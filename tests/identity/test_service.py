@@ -293,7 +293,7 @@ class FailingNew(FakeDocker):
 def _recorded(paths, digest):
     """The old image was started by a release that recorded its (default) seccomp profiles."""
     from boxmunge.identity import seccomp_record
-    seccomp_record.remember(host_paths.identity_root(paths), digest, {})
+    seccomp_record.remember(paths, digest, {})
 
 
 def test_a_new_image_that_goes_unhealthy_is_stopped_and_the_old_one_serves_again(started, switching):

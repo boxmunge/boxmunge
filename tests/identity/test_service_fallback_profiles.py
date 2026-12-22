@@ -149,13 +149,57 @@ def test_an_old_profile_that_is_gone_or_changed_is_refused(started, switching, m
         _run(started, docker)
     files[0].unlink()
     with pytest.raises(SeccompError, match="is missing"):
-        seccomp_record.recall(root, OLD)
+        seccomp_record.recall(started, OLD)
 
 
-def test_only_the_two_newest_images_stay_recorded(tmp_path):
-    for digest in ("sha256:a", "sha256:b", "sha256:c"):
-        seccomp_record.remember(tmp_path, digest, {})
-    assert list(json.loads((tmp_path / seccomp_record.RECORD).read_text())) == ["sha256:b", "sha256:c"]
-    assert seccomp_record.recall(tmp_path, "sha256:c") == {}
+def test_only_the_two_newest_images_stay_recorded(paths):
+    host_paths.identity_root(paths).mkdir(parents=True)
+    for digest in ("sha256:a", "sha256:b", "sha256:c", "sha256:d"):
+        seccomp_record.remember(paths, digest, {})
+    assert _recorded_digests(paths) == ["sha256:c", "sha256:d"]
+    assert seccomp_record.recall(paths, "sha256:d") == {}
     with pytest.raises(SeccompError, match="No record"):
-        seccomp_record.recall(tmp_path, "sha256:a")
+        seccomp_record.recall(paths, "sha256:a")
+
+
+def _recorded_digests(paths):
+    return list(json.loads((host_paths.identity_root(paths) / seccomp_record.RECORD).read_text()))
+
+
+DAMAGED = {"empty": "", "invalid json": "{not json", "not a map": "[1, 2]"}
+
+
+@pytest.mark.parametrize("text", DAMAGED.values(), ids=DAMAGED)
+def test_a_damaged_record_never_blocks_a_start_and_is_replaced(started, monkeypatch, text):
+    (host_paths.identity_root(started) / seccomp_record.RECORD).write_text(text)
+    warned = []
+    from boxmunge.log import log_warning  # noqa: F401  (the name patched below)
+    monkeypatch.setattr("boxmunge.log.log_warning", lambda component, message, paths, **kw: warned.append(message))
+    _release(monkeypatch, NEW, NEW_SET)
+    _run(started, Docker())
+    assert _recorded_digests(started) == [NEW]
+    assert len(warned) == 1 and "seccomp-by-image.json" in warned[0] and "unprotected" in warned[0]
+
+
+@pytest.mark.parametrize("text", DAMAGED.values(), ids=DAMAGED)
+def test_recall_refuses_a_damaged_record_and_says_what_recovers(started, text):
+    (host_paths.identity_root(started) / seccomp_record.RECORD).write_text(text)
+    with pytest.raises(SeccompError, match="Deleting the file doesn't bring that image's entry back"):
+        seccomp_record.recall(started, OLD)
+
+
+def test_the_image_being_left_survives_an_interrupted_switch_and_a_later_release(started, switching, monkeypatch):
+    """A runs; A->B renders B and dies; a later release renders C, which fails: A is still recalled.
+    The from-digest is the image of the containers, A, as long as B never replaced them."""
+    docker = _old_runs(started, monkeypatch)                        # A = OLD
+    b = "sha256:" + "3" * 64
+    _release(monkeypatch, b, NEW_SET)
+    seccomp.install(host_paths.identity_root(started), NEW_SET)
+    service._write_compose(started, IMAGE + b)                      # A->B rendered, then interrupted
+    _release(monkeypatch, NEW, NEW_SET)                             # a later release: C = NEW
+    docker.broken = (NEW,)
+    with pytest.raises(SwitchFailed, match="runs again"):
+        _run(started, docker)
+    assert OLD in _recorded_digests(started) and NEW in _recorded_digests(started)
+    assert len(_recorded_digests(started)) == 2
+    assert _profile_contents([c[1] for c in docker.calls if c[0] == "up"][-1]) == OLD_SET
