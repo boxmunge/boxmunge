@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from boxmunge.paths import InvalidProjectName
 from boxmunge.state import StateError, read_state
+from boxmunge.cmd_hint import cmd_hint
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -89,5 +90,5 @@ def project_dir_names(paths: BoxPaths) -> list[str]:
 
 def damaged_detail(name: str) -> str:
     return (f"deployed before, but its manifest.yml is missing (or links to nothing); "
-            f"upload a new bundle and run `boxmunge prod-deploy {name}`, or restore the "
+            f"upload a new bundle and run `{cmd_hint('prod-deploy ' + name)}`, or restore the "
             f"manifest from a backup")

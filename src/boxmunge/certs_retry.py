@@ -54,6 +54,7 @@ from boxmunge.manifest import ManifestError
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError, read_state, write_state
 from boxmunge.tls_log import project_tls_log
+from boxmunge.cmd_hint import cmd_hint
 
 COMPONENT = "certs"
 COOLDOWN = timedelta(minutes=15)
@@ -140,7 +141,7 @@ def _claim(paths: BoxPaths, project: str, failing: list[str]) -> str | None:
                     f"Each retry gives every name on the box without a certificate an "
                     f"attempt, and Let's Encrypt allows 5 failed validations per name per "
                     f"hour. Caddy keeps retrying on its own meanwhile "
-                    f"(`boxmunge tls-log {project}`).")
+                    f"(`{cmd_hint(f'tls-log {project}')}`).")
         write_state(paths.certs_retry_state,
                     {"at": now.isoformat(), "project": project, "hosts": failing})
     return None
@@ -197,7 +198,7 @@ def _report(project: str, probes: dict[str, CertProbe],
         print(f"{project}: every host has a valid certificate.")
         return RetryOutcome(0, views)
     print(f"ERROR: {project}: not every host has a valid certificate after "
-          f"{POLL_FOR:g}s. Caddy keeps trying on its own; `boxmunge tls-log {project}` "
+          f"{POLL_FOR:g}s. Caddy keeps trying on its own; `{cmd_hint(f'tls-log {project}')}` "
           f"shows each attempt. The next retry on this box is allowed in "
           f"{int(COOLDOWN.total_seconds() // 60)} minutes.", file=sys.stderr)
     return RetryOutcome(1, views)

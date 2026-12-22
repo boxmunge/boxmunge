@@ -2,7 +2,7 @@
 
 import sys
 
-from boxmunge.commands.usage import USAGE
+from boxmunge.commands.usage import USAGE, usage_for
 
 HELP_TEXT = """\
 boxmunge — minimalist, agent-friendly VPS hosting framework
@@ -327,7 +327,7 @@ def cmd_help(args: list[str], deploy_shell: bool = False) -> None:
     if len(args) > 1:
         print(f"ERROR: unexpected argument(s): {' '.join(args[1:])}",
               file=sys.stderr)
-        print(USAGE["help"], file=sys.stderr)
+        print(usage_for("help"), file=sys.stderr)
         sys.exit(2)
     if args:
         if args[0] not in USAGE:
@@ -338,7 +338,7 @@ def cmd_help(args: list[str], deploy_shell: bool = False) -> None:
             from boxmunge.shell import OPERATOR_ONLY_COMMANDS
             if args[0] in OPERATOR_ONLY_COMMANDS:
                 print(SHELL_OPERATOR_NOTE)
-        print(USAGE[args[0]])
+        print(usage_for(args[0]))
         sys.exit(0)
     text = HELP_TEXT
     if deploy_shell:
@@ -349,7 +349,7 @@ def cmd_help(args: list[str], deploy_shell: bool = False) -> None:
 
 def cmd_init_host(args: list[str]) -> None:
     """init-host is the root bootstrap script, not a server command."""
-    print(f"ERROR: {USAGE['init-host']}", file=sys.stderr)
+    print(f"ERROR: {usage_for('init-host')}", file=sys.stderr)
     sys.exit(2)
 
 
@@ -358,7 +358,7 @@ def cmd_agent_help(args: list[str]) -> None:
     if len(args) > 1:
         print(f"ERROR: unexpected argument(s): {' '.join(args[1:])}",
               file=sys.stderr)
-        print(USAGE["agent-help"], file=sys.stderr)
+        print(usage_for("agent-help"), file=sys.stderr)
         sys.exit(2)
 
     if args:

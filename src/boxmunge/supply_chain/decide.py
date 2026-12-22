@@ -70,6 +70,7 @@ from boxmunge.supply_chain.signatures import signature_check
 from boxmunge.supply_chain.stance import MANUAL, Held, held
 from boxmunge.supply_chain.timestamps import to_z
 from boxmunge.ulid import generate_ulid
+from boxmunge.cmd_hint import cmd_hint
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -105,7 +106,7 @@ def updates_target(paths: BoxPaths, project: str) -> tuple[UpdateTarget | None, 
     try:
         if classify(project, paths) is Inventory.AWAITING:
             raise Refused(f"{project} is not deployed yet: upload a release and run "
-                           f"`boxmunge prod-deploy {project}`; its first deploy records its "
+                           f"`{cmd_hint('prod-deploy ' + project)}`; its first deploy records its "
                            f"digests")
         config = _config(paths)
         if config.get("container_updates", {}).get("enabled", True) is False:
@@ -145,8 +146,8 @@ def service_entry(paths: BoxPaths, project: str, service: str) -> Entry:
     entry = read_ledger(paths, project).services.get(service)
     if entry is None:
         raise Refused(f"{project} has no registry service {service} in "
-                       f"{paths.supply_chain_ledger(project)}; `boxmunge supply-chain "
-                       f"{project}` lists its services")
+                       f"{paths.supply_chain_ledger(project)}; `{cmd_hint(f'supply-chain {project}')}` "
+                       f"lists its services")
     if entry.approved is None:
         raise Refused(f"{project}/{service} is not yet identified, so there is no approved "
                        f"digest to hold it at; the next container-update identifies it")
@@ -169,7 +170,7 @@ def pin_locked(paths: BoxPaths, project: str, service: str, reason: str, actor: 
         def add(decisions: tuple[Decision, ...]) -> tuple[Decision, ...]:
             if any(d.kind == "pin" and d.service == service for d in decisions):
                 raise Refused(f"{project}/{service} is already pinned; "
-                               f"`boxmunge supply-chain unpin {project} {service}` releases it")
+                               f"`{cmd_hint(f'supply-chain unpin {project} {service}')}` releases it")
             return (*decisions, decision)
         update_decisions(paths, project, add)
     except (Refused, StateError) as e:
@@ -180,7 +181,7 @@ def pin_locked(paths: BoxPaths, project: str, service: str, reason: str, actor: 
                   project=project, detail={"service": service, "digest": decision.digest,
                                            "reason": decision.reason, "actor": actor})
     print(f"Pinned {project}/{service} at {decision.digest}. A new digest waits for "
-          f"`boxmunge supply-chain approve {project} {service}`.")
+          f"`{cmd_hint(f'supply-chain approve {project} {service}')}`.")
     return 0
 
 
@@ -189,7 +190,7 @@ def _no_pin_to_release(paths: BoxPaths, project: str, service: str) -> str:
     if entry is not None and entry.approved is not None and entry.approved.how == "compose":
         return (f"{project}/{service} is pinned by its compose file, which names the "
                 f"digest: there is no pin to release, and only a deploy moves it")
-    return (f"{project}/{service} is not pinned; `boxmunge supply-chain {project}` "
+    return (f"{project}/{service} is not pinned; `{cmd_hint(f'supply-chain {project}')}` "
             f"shows which services are")
 
 
@@ -217,7 +218,7 @@ def unpin_locked(paths: BoxPaths, project: str, service: str, actor: str) -> int
               f"or until container updates are turned back on.")
     elif target.update_stance == "manual":
         print(f"Unpinned {project}/{service}, but {project} has the {MANUAL}: a new digest "
-              f"still waits for `boxmunge supply-chain approve {project} {service}`.")
+              f"still waits for `{cmd_hint(f'supply-chain approve {project} {service}')}`.")
     elif target.cooldown_hours:
         print(f"Unpinned {project}/{service}: container-update applies its new digests "
               f"after the {target.cooldown_hours}h cooldown.")
@@ -234,8 +235,8 @@ def _not_held(project: str, service: str, entry: Entry, now: datetime, hours: in
     if (waiting := soaking(entry, now, hours)) is not None:
         return (f"{service} is not pinned: it is in cooldown until "
                 f"{to_z(clears_at(waiting, hours))} and container-update applies it then. "
-                f"The operator can apply it now with: boxmunge supply-chain skip-cooldown "
-                f"{project} {service} --reason ...")
+                f"The operator can apply it now with: "
+                f"{cmd_hint(f'supply-chain skip-cooldown {project} {service} --reason ...')}")
     if (done := newest_soaked(entry, now, hours)) is not None \
             and done.digest != named_now(entry):
         return f"{service} is not pinned: {left_text(done)}; nothing waits for an approval"
@@ -286,8 +287,8 @@ def _refuse_blocked(paths: BoxPaths, project: str) -> None:
     if is_monitor_stopped(project, paths):
         log_operation(COMPONENT, f"Refused to approve for '{project}': stopped by the "
                       f"health monitor", paths, project=project)
-        raise Refused(f"{project} was stopped by the health monitor: `boxmunge recover "
-                       f"{project}` restarts it, then approve")
+        raise Refused(f"{project} was stopped by the health monitor: `{cmd_hint(f'recover {project}')}` "
+                       f"restarts it, then approve")
 
 
 def _plan(paths: BoxPaths, project: str, service: str | None,
@@ -313,7 +314,7 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
                        and e.approved.how != "compose")
     if not names:
         raise Refused(f"nothing to approve for {project}: no service is pinned "
-                       f"(`boxmunge supply-chain pin {project} <service> --reason ...`)"
+                       f"(`{cmd_hint(f'supply-chain pin {project} <service> --reason ...')}`)"
                        if not holds.manual else
                        f"nothing to approve for {project}: under the {MANUAL} it has no "
                        f"identified registry service")
@@ -321,7 +322,7 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
     if record is not None:
         raise Refused(f"an update of {project} was interrupted at "
                        f"{to_z(record.started_at)} ({paths.supply_chain_inflight(project)}): "
-                       f"`boxmunge container-update {project}` puts its previous approvals "
+                       f"`{cmd_hint(f'container-update {project}')}` puts its previous approvals "
                        f"back; approve after that")
     ledger, probed = _observed(paths, project, names, now)
     check = signature_check(paths, project, now)
@@ -354,7 +355,7 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
     drift = drift_texts(paths, project, ledger)
     if drift:
         raise Refused(f"{project} has digest drift, so nothing is approved: "
-                       f"{'; '.join(drift)}. `boxmunge supply-chain {project}` shows it")
+                       f"{'; '.join(drift)}. `{cmd_hint(f'supply-chain {project}')}` shows it")
     return target, holds, pending, notes
 
 

@@ -33,6 +33,7 @@ from boxmunge.snapshot_age import expire_projects
 from boxmunge.snapshot_pairings import prune_unpaired
 from boxmunge.signer_client import SignerError
 from boxmunge.snapshot_publish import SignerCheck, SnapshotNotStored, store_snapshot
+from boxmunge.cmd_hint import cmd_hint
 
 # Total wall-clock budget for retrying lock-held projects in run_backup_all.
 # Bounded so a stuck deploy doesn't keep nightly backup running forever.
@@ -209,13 +210,13 @@ def snapshot_locked(
         # structured log entry, returning 0.
         print(
             f"{project_name}: skipping backup — CVE-quarantined "
-            f"(use `boxmunge security resume` to lift)",
+            f"(use `{cmd_hint('security resume')}` to lift)",
         )
         log_operation(
             "backup", block.skip_message,
             paths, project=project_name,
         )
-        return BackupResult(0, skipped="it is CVE-quarantined (`boxmunge security resume` "
+        return BackupResult(0, skipped=f"it is CVE-quarantined (`{cmd_hint('security resume')}` "
                                        "lifts it, or deploy a fixed release)")
     project_dir = paths.project_dir(project_name)
     if not project_dir.exists():

@@ -24,17 +24,24 @@ def _path(paths):
     return paths.upgrade_root / "worker-heal.json"
 
 
-def needs_heal(mid_heal: bool) -> bool:
+def keys_provisioned(paths) -> bool:
+    """App keys are provisioned, so the signing socket is wanted. Root only."""
+    keys = paths.config / "app-keys"
+    return keys.is_dir() and any(keys.iterdir())
+
+
+def needs_heal(mid_heal: bool, keyed: bool = False) -> bool:
     """`mid_heal`: an earlier try failed. Its reset-failed left the socket
     inactive, so an inactive but still enabled socket is the same failure,
-    not one that is off on purpose. A socket the owner disabled (ui disable
+    not one that is off on purpose; so is an enabled one with app keys
+    provisioned (`keyed`), which app job workers need. A socket the owner disabled (ui disable
     runs `disable --now`, which leaves a failed unit failed) is never healed."""
     if _systemctl("is-enabled", "--quiet", WORKER_SOCKET).returncode:
         return False
     if _systemctl("is-failed", "--quiet", WORKER_SOCKET).returncode == 0:
         return True
     if _systemctl("is-active", "--quiet", WORKER_SOCKET).returncode:
-        return mid_heal
+        return mid_heal or keyed
     # The worker does not exit when idle (no idle timeout in its unit or code,
     # Restart=on-failure), so a stopped service behind a live socket is a fault.
     return _systemctl("is-active", "--quiet", WORKER_SERVICE).returncode != 0
@@ -60,14 +67,15 @@ def heal(paths) -> None:
     count = failures(paths)
     # An earlier failure under any release: the socket's inactive state is that failure's reset.
     mid_heal = int(read_json(paths, _path(paths), _WHAT).get("failures", 0)) > 0
-    if not needs_heal(mid_heal):
+    keyed = keys_provisioned(paths)
+    if not needs_heal(mid_heal, keyed):
         if mid_heal:
             _record(paths, 0)
         return
     if count >= MAX_TRIES:
         return
-    problem = start_worker_units(socket_wanted=mid_heal)
-    if problem is None and not needs_heal(False):
+    problem = start_worker_units(socket_wanted=mid_heal or keyed)
+    if problem is None and not needs_heal(False, keyed):
         _record(paths, 0)
         return
     _record(paths, count + 1)
