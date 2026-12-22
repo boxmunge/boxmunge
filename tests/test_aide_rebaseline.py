@@ -335,3 +335,42 @@ def test_health_text_is_one_printable_line_and_never_none(paths) -> None:
     assert "\n" not in detail and "\x07" not in detail
     status, detail = row({"status": "failed"})
     assert status == "warn" and "None" not in detail
+
+
+def _audit_fake(tmp_path, monkeypatch, *, rc=0, out="/usr/sbin/augenrules: No change\n", sleep=False):
+    from boxmunge import aide_audit
+    fake = tmp_path / "fake-augenrules"
+    fake.write_text(f"#!/bin/sh\n{'sleep 4' if sleep else ''}\nprintf %s '{out}'\nexit {rc}\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(aide_audit, "AUGENRULES", str(fake))
+    monkeypatch.setattr(aide_audit, "TIMEOUT", 1 if sleep else 20)
+    return aide_audit
+
+
+@pytest.mark.parametrize("kw,blessed", [
+    ({}, True),
+    ({"rc": 1, "out": "Rules have changed and should be updated by running augenrules --load\\n"}, False),
+    ({"rc": 0, "out": "something else\\n"}, False),
+    ({"rc": 2, "out": ""}, False),
+    ({"sleep": True}, False),
+])
+def test_audit_rules_are_blessed_only_when_augenrules_says_up_to_date(tmp_path, monkeypatch, kw, blessed):
+    audit = _audit_fake(tmp_path, monkeypatch, **kw)
+    assert (audit.AUDIT_RULES in audit.blessed([audit.AUDIT_RULES])) is blessed
+
+
+def test_a_missing_augenrules_blesses_nothing(tmp_path, monkeypatch):
+    from boxmunge import aide_audit
+    monkeypatch.setattr(aide_audit, "AUGENRULES", str(tmp_path / "absent"))
+    assert aide_audit.blessed([aide_audit.AUDIT_RULES]) == set()
+
+
+def test_rc_links_are_blessed_only_when_they_point_at_the_init_script(tmp_path, monkeypatch):
+    import os
+    from boxmunge import aide_audit
+    real = os.readlink
+    targets = {"/etc/rc2.d/S01auditd": "../init.d/auditd", "/etc/rc0.d/K01auditd": "/tmp/evil",
+               "/etc/rc3.d/S01auditd": "../init.d/other"}
+    monkeypatch.setattr(os, "readlink", lambda p: targets[p] if p in targets else real(p))
+    found = [*targets, "/etc/rc2.d", "/etc/rc0.d", "/etc/rc4.d/S01auditd", "/etc/rc2.d/S02auditd"]
+    assert aide_audit.blessed(found) == {"/etc/rc2.d/S01auditd", "/etc/rc2.d"}

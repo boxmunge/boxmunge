@@ -28,8 +28,7 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/etc/sysctl.d/*boxmunge*",
     "/etc/modprobe.d/boxmunge-*",
     "/etc/audit/rules.d/boxmunge*",
-    "/etc/audit/audit.rules",       # augenrules --load (bootstrap/auditd.sh) regenerates both
-    "/etc/audit/audit.rules.prev",
+    "/etc/audit/audit.rules.prev",  # augenrules --load keeps the last rules here (audit.rules itself: aide_audit)
     "/etc/apparmor.d/boxmunge-*",
     "/etc/profile.d/boxmunge.sh",
     "/etc/cron.daily/boxmunge-*",
@@ -66,10 +65,6 @@ INSTALLER_WRITES: tuple[str, ...] = (
     # the wrappers and cosign
     "/usr/local/bin/boxmunge*",
     "/usr/local/bin/cosign",
-    # auditd's postinst (update-rc.d, run when auditd.sh installs the package) makes the
-    # SysV links; dpkg -S does not list them, so dpkg cannot vouch for them
-    *(f"/etc/rc{n}.d/{kind}01auditd" for n, kind in
-      ((0, "K"), (1, "K"), (2, "S"), (3, "S"), (4, "S"), (5, "S"), (6, "K"))),
 )
 
 # Paths the scripts name that an upgrade must not be excused for: read only, edited
@@ -82,6 +77,7 @@ NOT_REWRITTEN: dict[str, str] = {
     "/etc/group": "read; accounts change by hand",
     "/etc/sudoers": "watched; boxmunge writes only /etc/sudoers.d/boxmunge*",
     "/etc/subuid": "watched and read, never written by name",
+    "/etc/audit/audit.rules": "augenrules --load writes it; blessed by aide_audit only when augenrules --check agrees",
     "/etc/subgid": "watched and read, never written by name",
     "/etc/os-release": "read",
     "/etc/ssh/sshd_config": "bootstrap only (init-host); an upgrade writes only sshd_config.d/*boxmunge*",

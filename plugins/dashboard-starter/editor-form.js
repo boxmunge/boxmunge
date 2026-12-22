@@ -4,7 +4,7 @@ BM.editorForm = (() => {
   const S = BM.editorStrings, node = BM.node;
   const identifier = /^[a-z][a-z0-9_-]{0,62}$/;
   function title(value) {
-    if (typeof value !== "string" || !value.trim() || value.length > 256 || /[<>]|:\/\/|javascript:|vbscript:|data:\s*(?:[\w.+-]*\/|[;,])|url\s*\(|@import/i.test(value)) throw new Error(S.invalidTitle);
+    if (typeof value !== "string" || !value.trim() || value.length > 256 || /[<>]|:\/\/|javascript:|vbscript:|data:\s*(?:[;,]|[\w.+-]+\/[\w.+-]+\s*[;,])|url\s*\(|@import/i.test(value)) throw new Error(S.invalidTitle);
     return value;
   }
   function field(parent, name, schema = {}, value, required = false) {

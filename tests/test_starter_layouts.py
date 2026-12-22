@@ -103,9 +103,10 @@ def test_layout_refuses_markup_urls_unknown_fields_and_ambiguous_shapes(mutate):
 
 def test_data_scheme_is_refused_but_a_title_with_data_colon_is_fine():
     document = example()
-    document['panels'][0]['title'] = 'Backup data: daily'
-    assert layouts.validate_layout(document) is document
-    for bad in ('data:text/html,x', 'DATA:;base64,xx', 'javascript:alert(1)', 'data: text/html,x', 'VBScript:msgbox(1)'):
+    for fine in ('Backup data: daily', 'Data: in/out', 'Data: read/write', 'Metadata: 5/10', 'data: a/b c'):
+        document['panels'][0]['title'] = fine
+        assert layouts.validate_layout(document) is document, fine
+    for bad in ('data:text/html,x', 'DATA:;base64,xx', 'javascript:alert(1)', 'data: text/html,x', 'data:text/html;base64,xx', 'data: text/plain ,x', 'data:  ;x', 'VBScript:msgbox(1)'):
         document['panels'][0]['title'] = bad
         with pytest.raises(ValueError):
             layouts.validate_layout(document)
@@ -502,3 +503,11 @@ def test_editor_handles_keep_a_touch_minimum_independent_of_density():
     rule = re.search(r'\.bm-grid\[data-editing="true"\] :is\(\.bm-handle,\.bm-resize\)\{([^}]+)\}', css)[1]
     assert 'min-width:44px' in rule and 'min-height:44px' in rule
     assert 'padding-inline-end:calc(max(44px,var(--bm-s4) * 2) + var(--bm-s2))' in css
+
+
+def test_the_editor_form_title_pattern_matches_the_layout_validators():
+    import re
+    from pathlib import Path
+    source = (Path(layouts.__file__).parent / 'dashboard-starter' / 'editor-form.js').read_text()
+    literal = re.search(r'value\.length > 256 \|\| /(.+?)/i\.test\(value\)', source).group(1)
+    assert literal.replace('\\/', '/') == layouts.UNSAFE.pattern

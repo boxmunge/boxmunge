@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from boxmunge import root_record
+from boxmunge.aide_audit import blessed as audit_blessed
 from boxmunge.aide_packages import unmodified
 from boxmunge.aide_paths import installer_writes
 from boxmunge.paths import BoxPaths
@@ -94,7 +95,7 @@ def outside(paths_found: list[str], root: Path) -> list[str]:
     left = [p for p in paths_found
             if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")
             and not installer_writes(p)]
-    vouched = unmodified(left) if left else set()
+    vouched = (unmodified(left) | audit_blessed(left)) if left else set()
     return [p for p in left if p not in vouched]
 
 
