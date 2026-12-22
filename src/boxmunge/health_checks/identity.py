@@ -78,9 +78,10 @@ def _realm_problems(row: dict, found: _Findings, now: datetime) -> None:
         why = next((w["message"] for w in row["warnings"] if w["code"] == "migration_failed"), "")
         found.add("error", f"Sign-in for realm {name} is paused: its data upgrade failed at start-up. "
                            f"The identity service tries again at every start. {why}".rstrip(),
-                  "roll the box back to the previous release, whose identity service still reads the data "
-                  "(the operator runs sudo boxmunge-upgrade force-target <previous version>), or upgrade "
-                  "again with `upgrade --target <version>` once a fixed release is out")
+                  "roll the box back to the previous release, whose identity service still reads the data, "
+                  "with `upgrade --target <previous version>` (if that is refused, the operator runs "
+                  "sudo boxmunge-upgrade force-target <previous version>), or upgrade again with "
+                  "`upgrade --target <version>` once a fixed release is out")
     elif state != "ready":
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   f"run sudo boxmunge-server identity restore {name} --pre-upgrade"

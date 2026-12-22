@@ -99,7 +99,7 @@ def top(fake, **fields):
      "declares the brand"),
     (lambda f: f.set_state("community", "store_too_new"), "error", "restore community --pre-upgrade"),
     (lambda f: f.set_state("community", "store_not_migrated"), "error", "data upgrade failed at start-up"),
-    (lambda f: f.set_state("community", "store_not_migrated"), "error", "boxmunge-upgrade force-target"),
+    (lambda f: f.set_state("community", "store_not_migrated"), "error", "with `upgrade --target <previous version>` (if that is refused"),
     (lambda f: f.set_state("community", "awaiting_finalise"), "error", "identity restore community"),
     (lambda f: corrupt_health(f, journal_pending=3), "warn", "3 journal entries"),
 ])
