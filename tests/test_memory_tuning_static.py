@@ -208,16 +208,22 @@ labels:
 """
 
 
+def _stock(tmp_path) -> str:
+    """The stock text with /var/log/ moved under tmp_path, so the host's own logs
+    (CI runners have nginx logs) cannot decide the test."""
+    return DEBIAN_STOCK_ACQUIS.replace("/var/log/", f"{tmp_path}/varlog/")
+
+
 def test_debians_real_stock_acquis_yaml_lets_both_collections_go(tmp_path) -> None:
     result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/apache2", "crowdsecurity/nginx"],
-                          acquis=DEBIAN_STOCK_ACQUIS)
+                          acquis=_stock(tmp_path))
     assert "removed CrowdSec's apache2 rules" in result.stdout and "removed CrowdSec's nginx rules" in result.stdout
 
 
 def test_an_existing_log_in_stock_acquis_keeps_that_server_only(tmp_path) -> None:
     (tmp_path / "logs").mkdir()
     (tmp_path / "logs" / "a.log").write_text("x")
-    stock = DEBIAN_STOCK_ACQUIS.replace("/var/log/apache2/*.log", f"{tmp_path}/logs/*.log")
+    stock = _stock(tmp_path).replace(f"{tmp_path}/varlog/apache2/*.log", f"{tmp_path}/logs/*.log")
     result, calls = _trim(tmp_path, CADDY_SET + ["crowdsecurity/apache2", "crowdsecurity/nginx"], acquis=stock)
     assert "kept apache2 rules" in result.stdout and "removed CrowdSec's nginx rules" in result.stdout
 
