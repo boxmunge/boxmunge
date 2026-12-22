@@ -166,3 +166,69 @@ def test_a_malformed_record_is_a_warning(box):
     scan, alerts = _scan(box)
     assert box.scanned == [WEB_ID] and alerts == []
     assert any("runtime_bases is malformed" in w for w in scan.warnings)
+
+
+# --- review follow-ups -----------------------------------------------------------
+
+_TWO = "FROM golang:1 AS build\nFROM python:3 AS app\nFROM nginx:1\n"
+
+
+def test_build_target_is_the_stage_the_build_ends_at():
+    assert runtime_base_refs(_TWO, {}, {}) == {"nginx:1"}
+    assert runtime_base_refs(_TWO, {}, {}, "App") == {"python:3"}
+    with pytest.raises(ValueError, match="names no stage"):
+        runtime_base_refs(_TWO, {}, {}, "missing")
+
+
+def test_runtime_bases_honours_build_target_and_leaves_out_a_bad_one(tmp_path):
+    (tmp_path / "Dockerfile").write_text(_TWO)
+    target = SimpleNamespace(compose=SimpleNamespace(project_directory=tmp_path, cwd=tmp_path))
+    services = {"app": {"build": {"context": ".", "target": "app"}},
+                "bad": {"build": {"context": ".", "target": "nope"}}}
+    assert runtime_bases(target, services) == {"app": frozenset({"python:3"})}
+
+
+def test_an_unreadable_mount_is_refused_not_ignored(monkeypatch):
+    from boxmunge.supply_chain import build_bases
+
+    def broken(_):
+        raise build_bases.csv.Error("bad quoting")
+    monkeypatch.setattr(build_bases.csv, "reader", broken)
+    text = "FROM python:3\nRUN --mount=from=rust:1,target=/r true\n"
+    with pytest.raises(ValueError, match="cannot be read"):
+        runtime_base_refs(text, {}, {})
+    [line] = [b for b in build_bases.dockerfile_bases(text, {}, {}) if b.ref is None]
+    assert line.via == "RUN --mount from" and "cannot be read" in line.why
+
+
+def test_a_build_only_failure_never_stops_the_scan_record(box, monkeypatch):
+    from boxmunge.commands import security_scan_build_only
+    from boxmunge.state import StateError
+    _record(box, {"web": ["python:3"]})
+    box.kev_in = {BUILDER}
+    _, first = _scan(box)
+    assert len(first) == 1
+
+    def fail(*a, **kw):
+        raise StateError("grace record unreadable")
+    monkeypatch.setattr(security_scan_core, "build_only_alert", fail)
+    scan, alerts = _scan(box)
+    assert alerts == [] and scan.record_error is None
+    assert any("not judged" in w for w in scan.warnings)
+    state = read_scan_state(box.project_scan_state("demo"))
+    assert [d["image_ref"] for d in state["decisions"]] == [WEB_ID]
+    assert state["build_only_alerted"]                     # kept: no repeat alert later
+    monkeypatch.setattr(security_scan_core, "build_only_alert",
+                        security_scan_build_only.build_only_alert)
+    _, again = _scan(box)
+    assert again == []
+
+
+def test_a_scan_with_nothing_to_scan_keeps_the_alerted_findings(box, fake_containers):
+    _record(box, {"web": ["python:3"]})
+    box.kev_in = {BUILDER}
+    _scan(box)
+    fake_containers.remove("demo")
+    scan, _ = _scan(box)
+    assert scan.decisions == ()
+    assert read_scan_state(box.project_scan_state("demo"))["build_only_alerted"]

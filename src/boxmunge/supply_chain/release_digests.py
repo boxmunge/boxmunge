@@ -273,7 +273,9 @@ def runtime_bases(target: ReleaseTarget, services: dict[str, dict]) -> dict[str,
     under. Every other recorded base is build-only: the CVE scan scans it
     and alerts, never gates. A service whose Dockerfile is not on this box,
     or whose runtime bases cannot be worked out (an ARG with no value, a
-    variable in a --from), is left out: none of its bases is build-only."""
+    variable in a --from, an unreadable mount, a build.target naming no
+    stage), is left out: none of its bases is build-only. The stage the
+    build ends at is compose's build.target when set, else the last."""
     release = target.compose.project_directory or target.compose.cwd
     out: dict[str, frozenset[str]] = {}
     for service, svc in sorted(services.items()):
@@ -286,7 +288,10 @@ def runtime_bases(target: ReleaseTarget, services: dict[str, dict]) -> dict[str,
                 continue
             spec = build if isinstance(build, dict) else {}
             args, contexts = _build_inputs(spec)
-            out[service] = frozenset(runtime_base_refs(text, args, contexts))
+            stage = spec.get("target")
+            if stage is not None and not isinstance(stage, str):
+                continue
+            out[service] = frozenset(runtime_base_refs(text, args, contexts, stage))
         except (DeployRefused, ValueError):
             continue
     return out

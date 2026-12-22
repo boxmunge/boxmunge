@@ -54,6 +54,7 @@ from boxmunge.cve.scanner import (
     scan_image,
 )
 from boxmunge.fileutil import project_lock
+from boxmunge.state import StateError
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
 
@@ -369,9 +370,11 @@ def scan_one_project_locked(
         gone: tuple[Suppression, ...] = ()
         if not audit_only:
             outcome = _enforce(paths, project, meta, None, {}, defer_new=defer_new)
+            # Nothing scanned now; the build-only findings alerted stay alerted.
             record_error = _record(
                 scan_state_path, decisions=(), judged_on=today,
                 unscanned=tuple(_unscanned(unidentified=unidentified)), **basis,
+                build_only_alerted=tuple(sorted(prior_alerted(paths, project))),
             )
             gone = expired_between(supps, prior_date, today)
             _raise_recorded(outcome.error, record_error, Expiry(
@@ -424,8 +427,15 @@ def scan_one_project_locked(
     # above, in what is left of the budget (security_scan_build_only).
     build_only = _BuildOnly()
     if not audit_only:
-        build_only = _judge_build_only(paths, project, meta, profile, supps, exploited,
-                                       today, now, scanned, started, alerts)
+        try:
+            build_only = _judge_build_only(paths, project, meta, profile, supps, exploited,
+                                           today, now, scanned, started, alerts)
+        except (StateError, ScannerError) as e:
+            # Alert-only: a problem here never stops the scan being recorded.
+            log_warning("cve-scan", f"build-only bases of {project} not judged: {e}",
+                        paths, project=project, detail={"error": str(e)})
+            build_only = _BuildOnly(alerted=tuple(sorted(prior_alerted(paths, project))),
+                                    warnings=(f"build-only bases not judged: {e}",))
         warnings.extend(build_only.warnings)
 
     # A write failure must not discard the scan: enforcement has run, and the
