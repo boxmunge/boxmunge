@@ -402,7 +402,7 @@ class TestWorkflowPrivileges:
                       if j.get("permissions", {}).get("id-token") == "write"
                       or j.get("permissions", {}).get("contents") == "write"]
         assert privileged == ["publish"]
-        assert jobs["publish"]["needs"] == "build"
+        assert jobs["publish"]["needs"] == ["build", "idp-source"]
 
     def test_no_step_may_fail_softly(self):
         for job in self._workflow()["jobs"].values():

@@ -38,7 +38,7 @@ def test_publish_job_builds_and_signs_upgrade_notes():
     assert '--tag "$GITHUB_REF_NAME"' in run and "--out dist/upgrade-notes.json" in run
     sums = re.search(r"sha256sum ([^>\n]+)> SHA256SUMS", steps[sign]["run"])
     assert sums and sums.group(1).split() == [
-        "boxmunge-install.sh", "boxmunge-*.tar.gz", "upgrade-notes.json", "sbom.json"]
+        "boxmunge-install.sh", "boxmunge-*.tar.gz", "upgrade-notes.json", "sbom.json", '"${idp_assets[@]}"']
     create = next(s for s in steps if "action-gh-release" in (s.get("uses") or ""))
     assert "dist/upgrade-notes.json" in create["with"]["files"].split()
     assert all(BUILD_NOTES not in (s.get("run") or "") for s in jobs["build"]["steps"]), \
