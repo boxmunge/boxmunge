@@ -155,23 +155,30 @@ def _digest_of(reference: str) -> str:
     return reference.rpartition("@")[2] if "@" in reference else reference
 
 
-def render_compose(paths, image: str) -> str:
-    """The compose file for `image`, a digest reference (Verified.reference).
+def render_compose(paths, image: str, profiles: dict[str, bytes] | None = None) -> str:
+    """The compose file for `image`, a digest reference (Verified.reference), naming the
+    seccomp `profiles` (this release's unless given; seccomp.install puts them on the host).
     Raises SeccompError (a ValueError) for vendored seccomp profiles it can't use."""
     import json
 
-    from boxmunge.identity.seccomp import security_opts
+    from boxmunge.identity.seccomp import role_profiles, security_opts
+    root = host_paths.identity_root(paths)
+    chosen = role_profiles() if profiles is None else profiles
     template = resources.files("boxmunge.identity").joinpath("compose.yml").read_text(encoding="utf-8")
-    opts = {f"{role.upper()}_SECURITY_OPT": json.dumps(values) for role, values in security_opts().items()}
+    opts = {f"{role.upper()}_SECURITY_OPT": json.dumps(values)
+            for role, values in security_opts(root, chosen).items()}
     return string.Template(template).substitute(
-        IMAGE=image, IDENTITY=str(host_paths.identity_root(paths)),
+        IMAGE=image, IDENTITY=str(root),
         RUN=str(host_paths.RUN_ROOT), TOKEN_DIR=str(host_paths.token_dir(paths)), **opts)
 
 
 def _write_compose(paths, image: str) -> bool:
-    """Write compose.yml; True when it changed (or is new)."""
+    """Write compose.yml and the seccomp profiles it names; True when it changed (or is new)."""
     from boxmunge.fileutil import atomic_write_bytes
-    path, text = host_paths.compose_file(paths), render_compose(paths, image).encode()
+    from boxmunge.identity import seccomp
+    profiles = seccomp.role_profiles()
+    path, text = host_paths.compose_file(paths), render_compose(paths, image, profiles).encode()
+    seccomp.install(host_paths.identity_root(paths), profiles)
     try:
         if path.read_bytes() == text:   # root's 0600 file in root's 0711 identity/
             return False

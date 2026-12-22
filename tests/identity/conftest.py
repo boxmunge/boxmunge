@@ -14,6 +14,7 @@ from boxmunge.identity.image_pin import IdpPin, load_source
 REAL_START_SERVICE = identity_ensure.start_service
 REAL_STOP_SERVICE = identity_admin_cmd.stop_service
 REAL_SERVE_AUTH_HOSTS = identity_ensure.serve_auth_hosts
+REAL_BOX_PIN = image_check.box_pin
 
 
 @pytest.fixture(autouse=True)
