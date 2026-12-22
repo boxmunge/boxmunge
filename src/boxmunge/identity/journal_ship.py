@@ -65,7 +65,7 @@ def tick(backups: Backups) -> tuple[dict | None, list[str]]:
 
 def _tick(backups: Backups) -> tuple[dict, list[str]]:
     now = backups.now()
-    state = backups.store.read_json(STATE, empty_state())
+    state = {**empty_state(), **backups.store.read_json(STATE, empty_state())}   # `unnamed` is new in 0.14
     backups.load(state)
     lines: list[str] = []
     failures: list[dict] = []
@@ -109,16 +109,21 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
     # instance journal, which health doesn't report, so the export is due now.
     retired = sorted(set(known) - {r["realm"] for r in health["realms"]})
     if not (snapped or advanced or retired or _due(state["last_export_at"], now, EXPORT_EVERY)):
+        if state["unnamed"]:        # still unnamed: said at every run until an export names them
+            failures.append({"realm": None, "message": state["unnamed"]["message"]})
         return
     backups.errors = []
     try:
         exported = backups.export_journals(by_id)
     except UnnamedJournals as exc:      # the others were stored: recorded as far as it got
+        state["unnamed"] = {"realm_ids": exc.realm_ids, "message": str(exc)}
         failures.append({"realm": None, "message": str(exc)})
         exported = exc.exported
     except TICK_ERRORS as exc:
         failures.append({"realm": None, "message": f"journal.export failed: {exc}"})
         return
+    else:
+        state["unnamed"] = None
     state["last_export_at"] = rfc3339(now)
     state["errors"] = backups.errors
     for realm, entry in known.items():

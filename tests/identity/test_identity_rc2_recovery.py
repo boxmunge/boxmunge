@@ -223,3 +223,81 @@ def test_a_unit_that_will_not_start_says_so(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "systemctl", lambda *a: 3 if a[0] == "is-active" else 1)
     with pytest.raises(IdpRuntimeError, match="sudo systemctl restart boxmunge-idp.service"):
         HostRuntime(tmp_path).resume_unit()
+
+
+# ---- names from the instance journal are checked, and sources that disagree name nothing --------
+
+def _instance_line(ibox, realm_id: str, slug: str, event: str = "realm.tombstoned") -> None:
+    ibox.fake.instance_journal.append({"event": event, "realm": slug, "realm_id": realm_id, "at": ibox.fake.epoch()})
+
+
+def _dirs(ibox) -> set:
+    root = ibox.store.root.path
+    return {p.relative_to(root.parent) for p in root.parent.rglob("*") if p.is_dir()}
+
+
+@pytest.mark.parametrize("slug", ["..", "_instance", "a/b", "Blog", "."])
+def test_an_instance_journal_name_that_is_not_a_realm_name_names_nothing(ibox, slug):
+    blog_id = _unnamed(ibox)
+    _instance_line(ibox, blog_id, slug)
+    before = _dirs(ibox)
+    with pytest.raises(UnnamedJournals) as raised:
+        ibox.backups().export_journals({ibox.fake.realms["shop"].realm_id: "shop"})
+    assert raised.value.realm_ids == [blog_id]
+    root = ibox.store.root.path.name
+    assert {d for d in _dirs(ibox) - before if d.parts[0] != root} == set()      # nothing outside the store
+    assert {d.parts[1] for d in _dirs(ibox) if d.parts[0] == root and len(d.parts) > 1} == {"shop", INSTANCE}
+
+
+def test_a_good_instance_journal_name_names_it_and_a_bad_realm_id_is_ignored(ibox):
+    blog_id = _unnamed(ibox)
+    _instance_line(ibox, "../escape", "escape")
+    _instance_line(ibox, blog_id, "blog")
+    exported = ibox.backups().export_journals({ibox.fake.realms["shop"].realm_id: "shop"})
+    assert set(exported) == {"shop", "blog", INSTANCE} and "escape" not in ibox.store.realms()
+
+
+def test_two_ids_with_one_name_leave_both_unnamed(ibox):
+    blog_id = _unnamed(ibox)
+    shop_id = ibox.fake.realms["shop"].realm_id
+    _instance_line(ibox, blog_id, "shop")
+    with pytest.raises(UnnamedJournals) as raised:
+        ibox.backups().export_journals({shop_id: "shop"})
+    assert sorted(raised.value.realm_ids) == sorted([shop_id, blog_id])
+    assert set(raised.value.exported) == {INSTANCE} and "shop" not in ibox.store.realms()
+    assert "two realm ids with one name" in str(raised.value)
+
+
+def test_one_id_named_two_ways_is_left_unnamed(ibox):
+    blog_id = _unnamed(ibox)
+    _instance_line(ibox, blog_id, "blog", "realm.created")
+    _instance_line(ibox, blog_id, "blogx")
+    with pytest.raises(UnnamedJournals) as raised:
+        ibox.backups().export_journals({ibox.fake.realms["shop"].realm_id: "shop"})
+    assert raised.value.realm_ids == [blog_id] and "blog" not in ibox.store.realms()
+
+
+def test_a_store_owner_that_is_not_a_realm_name_is_refused_before_any_path(ibox):
+    from boxmunge.identity.root_dir import RootDirError
+    for owner in ("..", "a/b", "rlm_x", "Shop"):
+        for make in (ibox.store.journals, ibox.store.snapshots, ibox.store.fetched, ibox.store.head):
+            with pytest.raises(RootDirError, match="is not a realm name"):
+                make(owner)
+
+
+def test_an_unnamed_journal_stays_a_failure_at_every_run_until_named(ibox):
+    blog_id = _unnamed(ibox)
+    state, _ = tick(ibox.backups())
+    message = state["unnamed"]["message"]
+    assert state["unnamed"]["realm_ids"] == [blog_id] and [f["message"] for f in state["failures"]] == [message]
+    ibox.later(minutes=5)
+    state, lines = tick(ibox.backups())                      # nothing to export: still said
+    assert not any(line.startswith("Exported") for line in lines)
+    assert [f["message"] for f in state["failures"]] == [message]
+    _instance_line(ibox, blog_id, "blog")
+    ibox.later(hours=25)
+    state, _ = tick(ibox.backups())                          # the next export names it: cleared
+    assert state["unnamed"] is None and state["failures"] == []
+    ibox.later(minutes=5)
+    state, _ = tick(ibox.backups())
+    assert state["failures"] == []
