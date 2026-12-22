@@ -115,7 +115,7 @@ panels. Customise can save, duplicate, download or reset views; see the
 | POST `/api/settings`, `/api/settings/test-alerts` | `settings.get`, `settings.test_alerts` | Empty body; run on the sign-in session |
 | POST `/api/settings/test-alert-channel` | `settings.test_alert_channel` | `{name}` of one alert channel; run on the sign-in session |
 | POST `/api/settings/{set-offsite,clear-offsite,set-alerts,clear-alerts,set-alert-channel,clear-alert-channel}` | `settings.*` | Closed `params` and a fresh `approval_id`; passkey approved |
-| POST `/api/status-screens[/{create,extend,end}]` | `walls.list`, `walls.*` | List, then closed `params` and a fresh `approval_id` for changes |
+| POST `/api/status-screens[/{create,extend,allow,link,end}]` | `walls.list`, `walls.*` | List, then closed `params` and a fresh `approval_id` for changes |
 | POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires the root security flag and a passkey |
 
 The sign-in session also unlocks the read-only `/api/logs` and `/api/security`

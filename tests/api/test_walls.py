@@ -59,7 +59,7 @@ def test_policy_tables_and_inline_single_use(screens, paths):
     from boxmunge.api.security_ceremony import WALL_OPERATIONS, INLINE_CEREMONIES
     from boxmunge.api.plans import PLUGIN_READY
     from boxmunge.plugin_policy import UI_ROLE_OPERATIONS, BOX_WIDE_ACTIONS
-    assert WALL_OPERATIONS == {'walls.create', 'walls.extend', 'walls.end'}
+    assert WALL_OPERATIONS == {'walls.create', 'walls.extend', 'walls.allow', 'walls.link', 'walls.end'}
     for name in WALL_OPERATIONS:
         action = invoker._registry.get(name)
         assert action.tier is Tier.OPERATE and action.risk is Risk.HIGH and not action.job
@@ -183,18 +183,18 @@ def test_store_exchange_revocation_and_owner_proof_isolation(screens, paths):
     code = parse_qs(urlsplit(result['url']).query)['code'][0]
     walls = store(paths)
     with pytest.raises(VerificationError):
-        walls.exchange(code, 'other.example.com')
-    secret = walls.exchange(code, 'ui.example.com')
+        walls.exchange(code, 'other.example.com', '203.0.113.9')
+    secret = walls.exchange(code, 'ui.example.com', '203.0.113.9')
     with pytest.raises(VerificationError):
-        walls.exchange(code, 'ui.example.com')
-    assert walls.check(secret, 'ui.example.com')['layout'] == 'office'
+        walls.exchange(code, 'ui.example.com', '203.0.113.9')
+    assert walls.check(secret, 'ui.example.com', '203.0.113.9')['layout'] == 'office'
     with pytest.raises(VerificationError):
         screens[1].sessions.touch(secret, 'ui.example.com')
     with pytest.raises(VerificationError):
         screens[1].sessions.consume(make_proof(shared.KEY, secret, 'dashboard'), 'dashboard')
     walls.revoke(result['id'], reason='root')
     with pytest.raises(VerificationError):
-        walls.check(secret, 'ui.example.com')
+        walls.check(secret, 'ui.example.com', '203.0.113.9')
     text = paths.audit_log.read_text()
     assert secret not in text and code not in text
     assert 'ui.wall_create' in text and 'ui.wall_exchange' in text and 'ui.wall_end' in text
@@ -205,13 +205,13 @@ def test_lifetimes_idle_throttling_and_capacity(paths):
     now = [1000]
     walls = WallSessions(paths, credential_active=lambda _: True, clock=lambda: now[0], binding_active=lambda _: True)
     first = walls.create('key', 'ui.example.com', 'office', None, 'Office', 90, plugin='dashboard')
-    secret = walls.exchange(first['code'], 'ui.example.com')
+    secret = walls.exchange(first['code'], 'ui.example.com', '203.0.113.9')
     before = walls.file.read_bytes()
     now[0] += 30
-    walls.check(secret, 'ui.example.com')
+    walls.check(secret, 'ui.example.com', '203.0.113.9')
     assert walls.file.read_bytes() == before
     now[0] += 31
-    walls.check(secret, 'ui.example.com')
+    walls.check(secret, 'ui.example.com', '203.0.113.9')
     assert walls.file.read_bytes() != before
     with pytest.raises(VerificationError):
         walls.extend(first['id'], 91)
@@ -230,17 +230,17 @@ def test_expired_ended_and_passkey_removed_cannot_revive(paths):
     now, active = [1000], [True]
     walls = WallSessions(paths, credential_active=lambda _: active[0], clock=lambda: now[0], binding_active=lambda _: True)
     record = walls.create('key', 'ui.example.com', 'office', None, 'Office', 7, plugin='dashboard')
-    secret = walls.exchange(record['code'], 'ui.example.com')
+    secret = walls.exchange(record['code'], 'ui.example.com', '203.0.113.9')
     now[0] += 7 * DAY
     with pytest.raises(VerificationError):
         walls.extend(record['id'], 7)
     record = walls.create('key', 'ui.example.com', 'office', None, 'Office', 7, plugin='dashboard')
     active[0] = False
     with pytest.raises(VerificationError):
-        walls.exchange(record['code'], 'ui.example.com')
+        walls.exchange(record['code'], 'ui.example.com', '203.0.113.9')
     assert walls.listing() == []
     with pytest.raises(VerificationError):
-        walls.check(secret, 'ui.example.com')
+        walls.check(secret, 'ui.example.com', '203.0.113.9')
 
 
 def test_stash_restore_and_layout_replacement_do_not_resurrect_revoked_binding(screens, paths):
@@ -250,7 +250,7 @@ def test_stash_restore_and_layout_replacement_do_not_resurrect_revoked_binding(s
     walls = store(paths)
     archive = create_stash(paths).path
     code = parse_qs(urlsplit(result['url']).query)['code'][0]
-    secret = walls.exchange(code, 'ui.example.com')
+    secret = walls.exchange(code, 'ui.example.com', '203.0.113.9')
     layout = paths.project_dir('myapp') / 'layouts/office.json'
     layout.parent.mkdir()
     layout.write_text('{"id":"office"}')
@@ -260,7 +260,7 @@ def test_stash_restore_and_layout_replacement_do_not_resurrect_revoked_binding(s
     restore_stash(paths, archive)
     # A fresh daemon after a project-data restore still reads the deleted binding.
     with pytest.raises(VerificationError):
-        store(paths).check(secret, 'ui.example.com')
+        store(paths).check(secret, 'ui.example.com', '203.0.113.9')
 
 
 def test_gate_service_checks_support_and_passkey_on_every_request(screens, paths):
@@ -270,23 +270,23 @@ def test_gate_service_checks_support_and_passkey_on_every_request(screens, paths
     result = create(screens)
     code = parse_qs(urlsplit(result['url']).query)['code'][0]
     service = UiService(screens[1])
-    secret = service.call('wall.exchange', {'host': 'ui.example.com', 'code': code})['session']
+    secret = service.call('wall.exchange', {'host': 'ui.example.com', 'code': code, 'address': '203.0.113.9'})['session']
     expires = datetime.fromtimestamp(store(paths).get(result['id'])['expires'], timezone.utc)
-    assert service.call('wall.check', {'host': 'ui.example.com', 'session': secret}) == {
+    assert service.call('wall.check', {'host': 'ui.example.com', 'session': secret, 'address': '203.0.113.9'}) == {
         'plugin': 'dashboard', 'layout': 'office', 'project': None,
         'expires': expires.isoformat().replace('+00:00', 'Z')}
     plugin_wall.set_support(paths, 'dashboard', False)
     with pytest.raises(VerificationError):
-        service.call('wall.check', {'host': 'ui.example.com', 'session': secret})
+        service.call('wall.check', {'host': 'ui.example.com', 'session': secret, 'address': '203.0.113.9'})
     plugin_wall.set_support(paths, 'dashboard', True)
     result = create(screens)
     code = parse_qs(urlsplit(result['url']).query)['code'][0]
-    secret = service.call('wall.exchange', {'host': 'ui.example.com', 'code': code})['session']
+    secret = service.call('wall.exchange', {'host': 'ui.example.com', 'code': code, 'address': '203.0.113.9'})['session']
     keys = PasskeyStore(paths)
     key = keys.listing_for_gate()[0]['credential_id']
     keys.remove(Principal.operator(), key)
     with pytest.raises(VerificationError):
-        service.call('wall.check', {'host': 'ui.example.com', 'session': secret})
+        service.call('wall.check', {'host': 'ui.example.com', 'session': secret, 'address': '203.0.113.9'})
     assert store(paths).listing() == []
 
 
@@ -308,7 +308,7 @@ def test_expired_pairing_link_is_refused_without_storing_bearers(paths):
     assert result['code'] not in raw and walls._secret(result['code']) not in raw
     now[0] += 601
     with pytest.raises(VerificationError):
-        walls.exchange(result['code'], 'ui.example.com')
+        walls.exchange(result['code'], 'ui.example.com', '203.0.113.9')
 
 
 def test_health_states_and_unreadable_store(screens, paths, monkeypatch):
@@ -367,11 +367,11 @@ def test_plugin_removal_deletes_support_and_sessions(paths, monkeypatch):
     plugin_wall.set_support(paths, 'dashboard', True)
     walls = store(paths)
     record = walls.create('key', 'ui.example.com', 'office', None, 'Office', 30, plugin='dashboard')
-    secret = walls.exchange(record['code'], 'ui.example.com')
+    secret = walls.exchange(record['code'], 'ui.example.com', '203.0.113.9')
     manager.remove('dashboard')
     assert not plugin_wall.path(paths, 'dashboard').exists()
     with pytest.raises(VerificationError):
-        walls.check(secret, 'ui.example.com')
+        walls.check(secret, 'ui.example.com', '203.0.113.9')
 
 
 def test_real_stash_selection_excludes_private_ui_state(screens, paths):
@@ -472,7 +472,7 @@ def test_http_approval_cannot_be_requested_with_status_screen_proof(screens, pat
     from boxmunge.api.server import ApiApp
     created = create(screens)
     code = parse_qs(urlsplit(created['url']).query)['code'][0]
-    secret = store(paths).exchange(code, 'ui.example.com')
+    secret = store(paths).exchange(code, 'ui.example.com', '203.0.113.9')
     app = ApiApp(screens[0], shared.PLUGIN, mode='installed')
     proof = make_proof(shared.KEY, secret, 'dashboard')
     for target, payload in (
@@ -508,7 +508,7 @@ def test_record_expiry_reaches_gate_and_changes_after_extension(screens, paths, 
     result = create(screens)
     code = parse_qs(urlsplit(result['url']).query)['code'][0]
     service = UiService(screens[1])
-    secret = service.call('wall.exchange', {'host': 'ui.example.com', 'code': code})['session']
+    secret = service.call('wall.exchange', {'host': 'ui.example.com', 'code': code, 'address': '203.0.113.9'})['session']
     gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}},
                 service.call, b'g'*32, TOKEN)
     h = headers()
@@ -519,7 +519,7 @@ def test_record_expiry_reaches_gate_and_changes_after_extension(screens, paths, 
             store(paths).extend(result['id'], days)
         record = store(paths).get(result['id'])
         expected = datetime.fromtimestamp(record['expires'], timezone.utc).isoformat().replace('+00:00', 'Z')
-        checked = service.call('wall.check', {'host': 'ui.example.com', 'session': secret})
+        checked = service.call('wall.check', {'host': 'ui.example.com', 'session': secret, 'address': '203.0.113.9'})
         assert checked == {'layout': record['layout'], 'project': record['project'],
                            'plugin': record['plugin'], 'expires': expected}
         h['X-Boxmunge-Wall-Expires'] = 'spoofed'

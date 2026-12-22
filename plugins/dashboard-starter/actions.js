@@ -18,6 +18,7 @@
   /** Inline (non-job) passkey actions: adapter path -> the action the approval is for. */
   const INLINE = {
     "/api/status-screens/create": "walls.create", "/api/status-screens/extend": "walls.extend", "/api/status-screens/end": "walls.end",
+    "/api/status-screens/allow": "walls.allow", "/api/status-screens/link": "walls.link",
     "/api/settings/set-offsite": "settings.set_offsite", "/api/settings/clear-offsite": "settings.clear_offsite",
     "/api/settings/set-alerts": "settings.set_alerts", "/api/settings/clear-alerts": "settings.clear_alerts",
     "/api/settings/set-alert-channel": "settings.set_alert_channel", "/api/settings/clear-alert-channel": "settings.clear_alert_channel",

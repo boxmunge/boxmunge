@@ -44,7 +44,7 @@ def operator(screens, monkeypatch):
     ('cap', CAP),
     ('unknown', 'Unknown status screen id; see ui walls list.'),
     ('ended', 'This status screen has ended. Create a new one.'),
-    ('days', 'Choose 7, 30 or 90 days for this status screen.'),
+    ('days', 'Choose 7, 30, 90 or 365 days for this status screen.'),
     ('denied', 'Root switched status screens off for dashboard. Root command: '
                'sudo boxmunge-server plugin wall dashboard on'),
     ('fields', 'Extend a status screen with its id and days.'),

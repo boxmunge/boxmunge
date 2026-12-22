@@ -42,7 +42,7 @@ class UiService:
     def call(self, name: str, params: dict) -> dict:
         fields = {
             "appearance.get": set(),
-            "wall.exchange": {"host", "code"}, "wall.check": {"host", "session"},
+            "wall.exchange": {"host", "code", "address"}, "wall.check": {"host", "session", "address"},
             "login.start": {"host", "nonce_hash", "address"}, "login.complete": {"host", "id", "response", "address", "nonce_hash"},
             "session.exchange": {"host", "code", "nonce_hash"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
@@ -98,8 +98,8 @@ class UiService:
             from boxmunge.api.wall_sessions import WallSessions
             walls = WallSessions.live(self.auth.paths, actor="gate")
             if name == 'wall.exchange':
-                return {'session': walls.exchange(p['code'], p['host'])}
-            record = walls.check(p['session'], p['host'])
+                return {'session': walls.exchange(p['code'], p['host'], p['address'])}
+            record = walls.check(p['session'], p['host'], p['address'])
             return {'layout': record['layout'], 'project': record['project'], 'plugin': record['plugin'],
                     'expires': format_utc(datetime.fromtimestamp(record['expires'], timezone.utc))}
         c = self.ceremonies
