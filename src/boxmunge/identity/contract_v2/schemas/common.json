@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tungstenn-ng.example/contract/v2/common.json",
-  "title": "tungstenn-ng contract v2 shared definitions",
+  "title": "tungstenn-ng contract v1 shared definitions",
   "$defs": {
     "realm_slug": {
       "type": "string",

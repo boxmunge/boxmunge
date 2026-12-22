@@ -31,7 +31,7 @@ src/boxmunge/            server package
   mcp_server.py          MCP tool registry (_TOOL_DEFS); mcp_tools.py holds the handlers
   paths.py               every on-box path, derived from one root (BoxPaths)
   manifest.py            manifest loading and validation; migration.py upgrades old schemas
-  manifest_future.py     keys reserved for a later boxmunge, and the top-level keys this one reads
+  manifest_future.py     keys only projects may carry (refused in plugin manifests), and the top-level keys this one reads
   compose.py             generates the compose overlay (networking, env, limits)
   security_overlay.py    per-service container hardening
   compose_validate.py    rejects unsafe user compose files, checked on the resolved model from
@@ -652,6 +652,14 @@ repo-wide guard test, then the unit tests of the modules you changed against `or
 - CI's unit job runs the same guard set as its first test step, so a guard failure shows early.
 
 Agent briefs: tell the agent to run `make check` before pushing, not a list of test names.
+
+**Identity service rehearsals.** A rehearsal VM that runs a locally built identity service image
+(an uncommitted `src/boxmunge/identity/image_pin.json` with `"local_build": true`, from
+`scripts/build-idp-image.sh` or a `docker build` of tungstenn-ng on the VM) must be provisioned with
+the rehearsal marker: `install -m 0644 -o root -g root /dev/null /etc/boxmunge-rehearsal-vm`. Every
+other box refuses a `local_build` pin (`boxmunge.identity.image_check`). The pin's digest is the
+image's ID on the VM. `tests/integration/test_identity_token_access.py` (root and Docker) runs at the
+VM gate; set `BOXMUNGE_TEST_USERNS_OFFSET` on a remapped daemon.
 
 ## Dependencies are hash-pinned
 

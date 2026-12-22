@@ -27,7 +27,8 @@ src="$1" mode="$2" target="${3:-}" metadata="${4:-}"
 [[ ( "$mode" == verify && $# == 2 ) || ( "$mode" =~ ^(push|oci)$ && $# == 4 ) ]] || usage
 here="$(cd "$(dirname "$0")" && pwd)"
 
-IFS=$'\t' read -r repo tag commit < <(python3 "$here/idp-release.py" source)
+source_line="$(python3 "$here/idp-release.py" source)"
+IFS=$'\t' read -r repo tag commit <<< "$source_line"
 [[ -n "$commit" ]] || { echo "ERROR: no pinned tungstenn-ng commit" >&2; exit 1; }
 [[ -d "$src/.git" ]] || { echo "ERROR: $src is not a git checkout of $repo" >&2; exit 1; }
 head="$(git -C "$src" rev-parse --verify 'HEAD^{commit}')"

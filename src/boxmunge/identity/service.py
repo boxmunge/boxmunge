@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from importlib import resources
 
 from boxmunge.identity import host_paths
-from boxmunge.identity.image_check import ImageRefused, Verified, box_pin, ensure_image, read_verified
+from boxmunge.identity.image_check import ImageRefused, Verified, box_pin, ensure_image, verified_for
 
 INGRESS = "boxmunge-idp-ingress"
 PROBE_UNIT = "boxmunge-identity-probe.service"
@@ -59,7 +59,8 @@ def start_errors() -> tuple[type[BaseException], ...]:
     from boxmunge.identity.offbox import OffboxError
     from boxmunge.identity.root_dir import RootDirError
     from boxmunge.userns.offset import RemapError
-    return (ServiceError, ImageRefused, HostSetupError, RemapError, CollectError, OffboxError, BackupsBusy,
+    from boxmunge.identity.image_switch import SwitchFailed
+    return (ServiceError, SwitchFailed, ImageRefused, HostSetupError, RemapError, CollectError, OffboxError, BackupsBusy,
             IdentityRefusal, RootDirError, ConfigError, OSError, ValueError)
 
 
@@ -91,6 +92,16 @@ class Docker:
     def health(self, name: str) -> str:
         return self.check("container", "inspect", "--format", "{{.State.Health.Status}}", name).strip()
 
+    def wait_healthy(self, name: str, wait: float = HEALTHY_WAIT, sleep: Callable[[float], None] = time.sleep,
+                     clock=time.monotonic) -> None:
+        deadline = clock() + wait
+        while (status := self.health(name)) != "healthy":
+            if status == "unhealthy" or clock() >= deadline:
+                raise ServiceError(f"{name} did not become healthy within {wait:g} s (it is "
+                                   f"{status or 'not reporting health'}). Read docker logs {name}; every realm "
+                                   f"stays paused until it is.")
+            sleep(1)
+
     def stop(self, name: str) -> None:
         self.check("stop", "--time", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 30)
 
@@ -100,10 +111,12 @@ class Docker:
     def network_exists(self, name: str) -> bool:
         return self.run("network", "inspect", name).returncode == 0
 
-    def compose_up(self, compose_file) -> None:
-        self.check("compose", "-p", host_paths.COMPOSE_PROJECT, "-f", str(compose_file), "up", "-d",
-                   "--pull", "never", "--remove-orphans", "--wait", "--wait-timeout", str(HEALTHY_WAIT),
-                   timeout=HEALTHY_WAIT + 60)
+    def bring_up(self, compose_file) -> None:
+        """compose up of the IdP stack, a platform stack like Caddy, then each container healthy."""
+        from boxmunge.compose_guard import compose_up_platform
+        compose_up_platform(compose_file.parent, [compose_file.name], host_paths.COMPOSE_PROJECT, build=False)
+        for name in host_paths.CONTAINERS:
+            self.wait_healthy(name)
 
 
 def systemctl(*args: str) -> int:
@@ -120,19 +133,13 @@ def stop_containers(docker: Docker | None = None) -> None:
         docker.stop(name)
 
 
-def start_containers(docker: Docker | None = None, *, wait: float = HEALTHY_WAIT,
-                     sleep: Callable[[float], None] = time.sleep, clock=time.monotonic) -> None:
+def start_idp_in_order(docker: Docker | None = None, *, wait: float = HEALTHY_WAIT,
+                       sleep: Callable[[float], None] = time.sleep, clock=time.monotonic) -> None:
     """Signer, then admin, then front, each healthy before the next starts."""
     docker = docker or Docker()
     for name in host_paths.CONTAINERS:
         docker.start(name)
-        deadline = clock() + wait
-        while (status := docker.health(name)) != "healthy":
-            if status == "unhealthy" or clock() >= deadline:
-                raise ServiceError(f"{name} did not become healthy within {wait:g} s (it is "
-                                   f"{status or 'not reporting health'}). Read docker logs {name}; every realm "
-                                   f"stays paused until it is.")
-            sleep(1)
+        docker.wait_healthy(name, wait, sleep, clock)
 
 
 # ---- start ---------------------------------------------------------------------------------------
@@ -141,17 +148,18 @@ def _digest_of(reference: str) -> str:
     return reference.rpartition("@")[2] if "@" in reference else reference
 
 
-def render_compose(paths, verified: Verified) -> str:
+def render_compose(paths, image: str) -> str:
+    """The compose file for `image`, a digest reference (Verified.reference)."""
     template = resources.files("boxmunge.identity").joinpath("compose.yml").read_text(encoding="utf-8")
     return string.Template(template).substitute(
-        IMAGE=verified.reference, IDENTITY=str(host_paths.identity_root(paths)),
+        IMAGE=image, IDENTITY=str(host_paths.identity_root(paths)),
         RUN=str(host_paths.RUN_ROOT), TOKEN_DIR=str(host_paths.token_dir(paths)))
 
 
-def _write_compose(paths, verified: Verified) -> bool:
+def _write_compose(paths, image: str) -> bool:
     """Write compose.yml; True when it changed (or is new)."""
     from boxmunge.fileutil import atomic_write_bytes
-    path, text = host_paths.compose_file(paths), render_compose(paths, verified).encode()
+    path, text = host_paths.compose_file(paths), render_compose(paths, image).encode()
     try:
         if path.read_bytes() == text:   # root's 0600 file in root's 0711 identity/
             return False
@@ -161,13 +169,13 @@ def _write_compose(paths, verified: Verified) -> bool:
     return True
 
 
-def _up(paths, verified: Verified, docker: Docker, *, exists: bool) -> None:
-    """compose up on `verified`. A changed definition would let Compose recreate
+def _up(paths, image: str, docker: Docker, *, exists: bool) -> None:
+    """compose up on `image`. A changed definition would let Compose recreate
     signer and admin while front still runs, so the old containers are stopped
     first, in order."""
-    if _write_compose(paths, verified) and exists:
+    if _write_compose(paths, image) and exists:
         stop_containers(docker)
-    docker.compose_up(host_paths.compose_file(paths))
+    docker.bring_up(host_paths.compose_file(paths))
 
 
 def _release() -> str:
@@ -206,15 +214,46 @@ def start(paths, *, docker: Docker | None = None, progress: Callable[[str], None
     prepare_host(paths)
     running = docker.container_image(host_paths.CONTAINERS[1])
     if running is None or _digest_of(running) == verified.digest:
-        _up(paths, verified, docker, exists=running is not None)
+        _up(paths, verified.reference, docker, exists=running is not None)
         return []
-    start_containers(docker)        # the old image serves the snapshots
+    from_digest = _digest_of(running)
     backups = backups_factory(paths)
-    image_switch.switch(backups, _digest_of(running), verified.digest, stop=lambda: stop_containers(docker),
-                        start=lambda: _up(paths, verified, docker, exists=False), progress=progress)
+    try:
+        start_idp_in_order(docker)      # the old image serves the snapshots
+        snapshots = None
+    except ServiceError as exc:
+        progress(f"The running identity service isn't healthy ({exc}); switching away from it without "
+                 f"snapshots through it.")
+        snapshots = lambda: offline_snapshots(backups, from_digest, _realm_ids(paths), progress)  # noqa: E731
+    try:
+        image_switch.switch(backups, from_digest, verified.digest, stop=lambda: stop_containers(docker),
+                            start=lambda: _up(paths, verified.reference, docker, exists=False),
+                            fallback=lambda: _up(paths, running, docker, exists=False),
+                            snapshots=snapshots, progress=progress)
+    except image_switch.SwitchFailed as failed:
+        if failed.old_runs:
+            # A realm the new image migrated before it failed is store_too_new on the old one: alert it.
+            lines, alerts = image_switch.realm_lines(backups.idp.call("health", {}))
+            image_switch.alert(paths, alerts)
+            for line in lines:
+                progress(line)
+        raise
     lines, alerts = image_switch.realm_lines(backups.idp.call("health", {}))
     image_switch.alert(paths, alerts)
     return lines
+
+
+def offline_snapshots(backups, running_pin, realm_ids, progress):
+    from boxmunge.identity.backup import pre_upgrade_offline
+    return pre_upgrade_offline(backups, running_pin, realm_ids, progress)
+
+
+def _realm_ids(paths) -> dict[str, str]:
+    """realms.json's realms that aren't retired -> realm_id (the box's own record, no
+    service needed). Every one must have a stand-in snapshot, or the switch refuses."""
+    from boxmunge.identity import realms
+    data = realms.load(paths) or realms.empty()
+    return {name: entry["id"] for name, entry in data["realms"].items() if entry["state"] != "retired"}
 
 
 def prepare(paths) -> str | None:
@@ -283,14 +322,17 @@ def stop_after_last_retire(paths) -> list[str]:
 
 
 def pinned(paths) -> Verified | None:
-    """The image the service was last checked to run (digest and version): what P6's health compares against."""
-    return read_verified(paths)
+    """This release's pinned image as checked on this box (digest and version), or None
+    before it was checked: what P6's health compares the running service against.
+    Raises ImageRefused when the release's pin or the box's record can't be read
+    (a caller reports that as an error naming the fix, never as "no pin")."""
+    return verified_for(paths, box_pin().digest)
 
 
 def service_state(paths, docker: Docker | None = None) -> dict:
     """For `identity status`: enabled, active, and the digest each container runs."""
     docker = docker or Docker()
-    pin = read_verified(paths)
+    pin = pinned(paths)
     return {"enabled": systemctl("is-enabled", "--quiet", host_paths.UNIT) == 0,
             "active": systemctl("is-active", "--quiet", host_paths.UNIT) == 0,
             "pinned": None if pin is None else {"digest": pin.digest, "version": pin.version},

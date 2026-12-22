@@ -9,7 +9,10 @@ x-hardening: &hardening
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
-  restart: unless-stopped
+  # on-failure: a crash restarts the container, but boot and a Docker restart
+  # always go through boxmunge-idp.service (PartOf=docker.service), which keeps
+  # the start order. unless-stopped would let dockerd start all three at once.
+  restart: "on-failure:5"
   logging:
     driver: json-file
     options: {max-size: "10m", max-file: "3"}

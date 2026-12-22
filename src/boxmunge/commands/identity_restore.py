@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`identity restore <realm> <snapshot>|--pre-upgrade` (root only; contract v1 §9.2, brief §4.1).
+"""`identity restore <realm> <snapshot>|--pre-upgrade` (root only; contract v2 §9.2, brief §4.1).
 
 A realm restore is a security event and a visible outage, so it is the
 owner's explicit step and never runs unattended:

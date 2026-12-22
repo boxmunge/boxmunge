@@ -2,6 +2,8 @@
 Description=boxmunge identity service (tungstenn-ng: signer, admin, front)
 Requires=docker.service
 After=docker.service
+# Restarted with Docker, so its containers (restart: on-failure) come back in order.
+PartOf=docker.service
 # Enabled by the first identity deploy (boxmunge.identity.service.ensure_running)
 # and disabled when the last realm is retired; the installer only copies it.
 

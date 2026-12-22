@@ -96,6 +96,24 @@ def test_newer_manifest_schema_is_refused(fake_remote) -> None:
         check_server_compatibility(CONFIG, manifest_schema=4)
 
 
+def test_schema5_manifest_accepted_when_server_reports_5(fake_remote) -> None:
+    _reply(fake_remote, schema_version=5)
+    assert check_server_compatibility(CONFIG, manifest_schema=5).schema_version == 5
+
+
+def test_schema5_manifest_refused_by_a_server_that_reports_3(fake_remote) -> None:
+    with pytest.raises(HandshakeError, match="schema_version 5.*up to 3"):
+        check_server_compatibility(CONFIG, manifest_schema=5)
+
+
+def test_scaffolded_manifest_stays_at_schema_3(tmp_path) -> None:
+    """Schema 5 is written only for identity: or a route gate:, never by default."""
+    from boxmunge_cli.init_cmd import _load_template
+    text = _load_template("manifest.yml")
+    keys = [line.split(":")[0].strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert "schema_version: 3" in text and "identity" not in keys and "gate" not in keys
+
+
 def test_version_ordering() -> None:
     ordered = ["0.1.0", "0.2.0.dev1", "0.2.0a1", "0.2.0b2", "0.2.0rc1", "0.2.0",
                "0.2.0.post1", "0.2.1", "0.10.0", "1.0"]

@@ -49,7 +49,7 @@ class FakeDocker(service.Docker):
     def network_exists(self, name):
         return self.network
 
-    def compose_up(self, compose_file):
+    def bring_up(self, compose_file):
         self.calls.append(("up", Path(compose_file).read_text()))
 
 
@@ -90,7 +90,7 @@ def _verified(digest=NEW, local=False):
 # ---- compose -------------------------------------------------------------------------------------
 
 def _rendered(paths, verified=None) -> dict:
-    return yaml.safe_load(service.render_compose(paths, verified or _verified()))
+    return yaml.safe_load(service.render_compose(paths, (verified or _verified()).reference))
 
 
 def test_compose_runs_three_roles_from_one_digest_with_the_contract_limits(paths):
@@ -153,7 +153,7 @@ def test_stop_is_front_then_admin_then_signer():
 
 def test_start_is_signer_admin_front_each_healthy_first():
     docker = FakeDocker()
-    service.start_containers(docker)
+    service.start_idp_in_order(docker)
     assert docker.calls == [("start", SIGNER), ("health", SIGNER), ("start", ADMIN), ("health", ADMIN),
                             ("start", FRONT), ("health", FRONT)]
 
@@ -161,7 +161,7 @@ def test_start_is_signer_admin_front_each_healthy_first():
 def test_an_unhealthy_container_stops_the_start_naming_it():
     docker = FakeDocker(health="unhealthy")
     with pytest.raises(service.ServiceError, match=f"{SIGNER} did not become healthy.*docker logs"):
-        service.start_containers(docker)
+        service.start_idp_in_order(docker)
     assert ("start", ADMIN) not in docker.calls
 
 
@@ -181,6 +181,12 @@ def test_the_unit_stops_front_first_without_python():
     assert stops == [f"/usr/bin/docker stop --time 30 {n}" for n in (FRONT, ADMIN, SIGNER)]
     assert "ExecStart=/opt/boxmunge/env-active/bin/python -I -m boxmunge.identity.service start" in unit
     assert "Type=oneshot" in unit and "RemainAfterExit=yes" in unit and "WantedBy=multi-user.target" in unit
+    assert "PartOf=docker.service" in unit.splitlines()          # a Docker restart comes back through the unit
+
+
+def test_containers_restart_only_on_failure_so_boot_goes_through_the_unit(paths):
+    services = _rendered(paths)["services"]
+    assert {s["restart"] for s in services.values()} == {"on-failure:5"}
 
 
 # ---- start ---------------------------------------------------------------------------------------
@@ -234,24 +240,73 @@ class SwitchBackups:
         return self.health
 
 
-def test_another_digest_is_a_switch_snapshots_before_the_stop(started, monkeypatch):
+@pytest.fixture
+def switching(monkeypatch):
     from boxmunge.identity import image_switch
     events = []
-    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
     monkeypatch.setattr(image_switch, "pre_upgrade",
-                        lambda backups, pin, progress: events.append(("snapshots", pin, len(docker.calls))) or [])
+                        lambda backups, pin, progress: events.append(("snapshots", pin)) or [])
     monkeypatch.setattr(image_switch, "record_switch",
-                        lambda store, a, b, at, reused: events.append(("record", a, b, reused)))
+                        lambda store, a, b, at, reused, state: events.append(("record", a, b, reused, state)))
+    monkeypatch.setattr(image_switch, "finish_switch", lambda store, state, at: events.append(("finish", state)))
     monkeypatch.setattr(image_switch, "alert", lambda paths, alerts: events.append(("alert", alerts)))
-    health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "ready"}]}
+    return events
+
+
+HEALTH = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "ready"}]}
+
+
+def test_another_digest_is_a_switch_snapshots_before_the_stop(started, switching):
+    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
     lines = service.start(started, docker=docker, prepare_host=lambda p: None,
-                          backups_factory=lambda p: SwitchBackups(health), progress=lambda t: None)
-    assert events[0] == ("snapshots", NEW, 6)        # after the old image was brought up, before any stop
-    assert events[1] == ("record", OLD, NEW, {})
+                          backups_factory=lambda p: SwitchBackups(HEALTH), progress=lambda t: None)
+    assert switching[0] == ("snapshots", NEW)
+    assert switching[1] == ("record", OLD, NEW, {}, "pending")
     names = [c for c in docker.calls if c[0] in ("stop", "up")]
     assert [c[:2] for c in names[:3]] == [("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER)]
     assert names[3][0] == "up" and NEW in names[3][1]
-    assert lines == ["Realm shop: serving on identity service 0.1.0."] and events[2] == ("alert", [])
+    assert switching[2] == ("finish", "done")
+    assert lines == ["Realm shop: serving on identity service 0.1.0."] and switching[3] == ("alert", [])
+
+
+class FailingNew(FakeDocker):
+    def bring_up(self, compose_file):
+        text = Path(compose_file).read_text()
+        self.calls.append(("up", text))
+        if NEW in text:
+            raise service.ServiceError("boxmunge-idp-admin is unhealthy")
+
+
+def test_a_new_image_that_goes_unhealthy_is_stopped_and_the_old_one_serves_again(started, switching):
+    from boxmunge.identity.image_switch import SwitchFailed
+    docker = FailingNew(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
+    with pytest.raises(SwitchFailed, match="did not start .*unhealthy.*the old one .* runs again"):
+        service.start(started, docker=docker, prepare_host=lambda p: None,
+                      backups_factory=lambda p: SwitchBackups(HEALTH), progress=lambda t: None)
+    ups = [c[1] for c in docker.calls if c[0] == "up"]
+    assert NEW in ups[0] and OLD in ups[1] and NEW not in ups[1]
+    after_failure = docker.calls[docker.calls.index(("up", ups[0])) + 1:]
+    assert after_failure[:3] == [("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER)]
+    assert ("finish", "failed") in switching and ("finish", "done") not in switching
+    assert OLD in host_paths.compose_file(started).read_text()
+
+
+def test_a_release_rollback_switches_away_from_unhealthy_new_image_containers(started, switching, monkeypatch):
+    """The containers run the new image and never got healthy; the rollback's pin is the old one.
+    Nothing can be snapshotted through them, so the switch-to-them's snapshots stand in."""
+    monkeypatch.setattr(service, "ensure_image", lambda paths, pin, release: _verified(OLD))
+    offline = []
+    monkeypatch.setattr(service, "offline_snapshots",
+                        lambda backups, pin, ids, progress: offline.append((pin, ids)) or [])
+    monkeypatch.setattr(service, "_realm_ids", lambda paths: {"shop": "rlm_x"})
+    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + NEW, health="unhealthy")
+    service.start(started, docker=docker, prepare_host=lambda p: None,
+                  backups_factory=lambda p: SwitchBackups(HEALTH), progress=lambda t: None)
+    assert offline == [(NEW, {"shop": "rlm_x"})]
+    assert not any(e[0] == "snapshots" for e in switching)            # nothing asked of the sick service
+    ups = [c[1] for c in docker.calls if c[0] == "up"]
+    assert len(ups) == 1 and OLD in ups[0]
+    assert ("finish", "done") in switching
 
 
 # ---- the start hook and the stop -----------------------------------------------------------------
@@ -378,7 +433,30 @@ def test_identity_timers_run_nothing_unless_the_service_is_enabled(unit):
                                   "boxmunge-apid-gate.service"])
 def test_no_plugin_api_unit_can_reach_the_admin_socket_or_identity_data(unit):
     lines = (UNITS / unit).read_text().splitlines()
-    assert "InaccessiblePaths=-/run/boxmunge-idp/admin -/opt/boxmunge/identity" in lines
+    # No "-": a missing path fails the unit instead of leaving it unmasked (bootstrap/identity-dirs.sh makes both).
+    assert "InaccessiblePaths=/run/boxmunge-idp/admin /opt/boxmunge/identity" in lines
     from boxmunge.identity.admin_client import ADMIN_SOCKET
     assert ADMIN_SOCKET.startswith("/run/boxmunge-idp/admin/")
     assert json.dumps(str(host_paths.RUN_ROOT)) == '"/run/boxmunge-idp"'
+
+
+def test_an_offline_switch_covers_every_realm_that_is_not_retired(paths, monkeypatch):
+    _realms(paths, {"shop": "ready", "old": "retired"})
+    data = realms.load(paths)
+    data["realms"]["shop"]["state"] = "not-ready-yet"          # any state but retired must be covered
+    monkeypatch.setattr(realms, "load", lambda p: data)
+    assert service._realm_ids(paths) == {"shop": data["realms"]["shop"]["id"]}
+
+
+def test_after_a_failed_switch_the_old_images_paused_realms_are_alerted(started, switching):
+    """The new image migrated shop before it failed: on the old image shop is store_too_new."""
+    from boxmunge.identity.image_switch import SwitchFailed
+    docker = FailingNew(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
+    health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "store_too_new"}]}
+    seen = []
+    with pytest.raises(SwitchFailed):
+        service.start(started, docker=docker, prepare_host=lambda p: None,
+                      backups_factory=lambda p: SwitchBackups(health), progress=seen.append)
+    (alert,) = [e for e in switching if e[0] == "alert"]
+    assert "identity restore shop --pre-upgrade" in alert[1][0]
+    assert any("Sign-in for realm shop is paused" in line for line in seen)

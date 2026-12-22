@@ -18,9 +18,9 @@
 # project name. It reads deployed consent itself; no caller paths or content.
 # The identity entry (bootstrap/identity-ensure.sh) takes any words: its
 # wrapper accepts only the identity helper's verbs and refuses the owner's
-# (retire, reconcile, prune, offbox-adopt, probe) for deploy; restore and
-# keys-rotate are not helper verbs at all, and the helper validates every
-# argument again.
+# (retire, reconcile, prune, offbox-adopt, restore, brand-clear, keys-rotate,
+# probe) for deploy, and the helper refuses them for deploy again and
+# validates every argument.
 # The ui entries accept only `enable` and one auth host, `theme install` and
 # one absolute package path, or `theme remove` and one theme id, which the
 # wrapper (bootstrap/ui-enable.sh) checks before root's ui validates them
@@ -269,7 +269,7 @@ system_upgrade() {
         fi
         if [[ -f "$bundle/bootstrap/identity-ensure.sh" ]]; then
             if ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/identity-ensure.sh" \
-                || ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/identity-token-dir.sh"; then
+                || ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/identity-dirs.sh"; then
                 restore_previous_shim "$previous_shim"
                 preflight_fail "$version" "$from_version" "identity_helper_failed" \
                     "ERROR: identity helper refresh failed; aborting upgrade before slot swap" system_upgrade
