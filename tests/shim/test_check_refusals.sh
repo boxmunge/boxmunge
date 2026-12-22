@@ -44,7 +44,7 @@ drop_root
 box
 printf '{"1.5.0": {"reason": "apply", "failed_at": "x"}}\n' > "$BOXMUNGE_ROOT/upgrade-state/blocklist.json"
 run_check 1.5.0
-refused "sudo $BOXMUNGE_ROOT/bin/boxmunge-upgrade clear-blocklist 1.5.0" "check: a blocklisted version is refused, naming clear-blocklist"
+refused "run upgrade --clear-blocklist 1.5.0 from the deploy shell" "check: a blocklisted version is refused, naming clear-blocklist"
 printf 'not json' > "$BOXMUNGE_ROOT/upgrade-state/blocklist.json"
 run_check 1.5.0
 [[ "$RC" -eq 1 && -z "$JSON" && "$ERR" == *"blocklist.json is malformed; inspect it and repair or remove it"* ]] \

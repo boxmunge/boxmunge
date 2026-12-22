@@ -48,7 +48,7 @@ The `deploy` user can operate on any project — this is by design, not a gap. T
 - deploy accepts no client environment beyond `LANG`, `LC_*`, `COLORTERM` and `NO_COLOR`, and `~/.ssh/environment` and `~/.ssh/rc` are ignored. A variable such as `BASH_ENV` could otherwise run code before the shell does.
 - Every deploy session runs the restricted shell (`ForceCommand /opt/boxmunge/bin/boxmunge-shell`), a subsystem request included. sshd uses the first `Subsystem sftp` it reads, so a drop-in such as a hardened image's `Subsystem sftp internal-sftp` would otherwise serve deploy SFTP inside sshd, where the shell never runs.
 
-Every install, and every upgrade whose installer changed, rewrites the file. It then checks with `sshd -t` and `sshd -T` that sshd gives deploy and supervisor these settings. If sshd does not, the install puts the previous file back, leaves the running sshd alone and fails, naming what to change. An upgrade then stops before switching releases and blocklists that version: fix the setting, then `sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist <version>`. `health` reports the file as missing or changed (`sshd-hardening`). Run as root, it also asks sshd (`sshd -T`) for the settings deploy actually gets and reports a later setting that widens what deploy accepts, or a missing forced command (`sshd-deploy-env`); `doctor` checks the forced command the same way.
+Every install, and every upgrade whose installer changed, rewrites the file. It then checks with `sshd -t` and `sshd -T` that sshd gives deploy and supervisor these settings. If sshd does not, the install puts the previous file back, leaves the running sshd alone and fails, naming what to change. An upgrade then stops before switching releases and blocklists that version: fix the setting, then run `upgrade --clear-blocklist <version>` from the deploy shell (on a box still on a release before 0.13.6: `sudo /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist <version>`). `health` reports the file as missing or changed (`sshd-hardening`). Run as root, it also asks sshd (`sshd -T`) for the settings deploy actually gets and reports a later setting that widens what deploy accepts, or a missing forced command (`sshd-deploy-env`); `doctor` checks the forced command the same way.
 
 A second factor through keyboard-interactive (`AuthenticationMethods publickey,keyboard-interactive`, a TOTP PAM module for example) cannot be kept. With keyboard-interactive off, `sshd -t` refuses that configuration, so the install fails as above without locking anyone out. To keep two factors, use a FIDO2 security key (`ssh-keygen -t ed25519-sk`), which sshd treats as a public key. Then remove the `AuthenticationMethods` line and re-run the installer.
 
@@ -364,11 +364,17 @@ On a host with no deploy user the hook is not run and the deploy fails, saying s
 
 ### What deploy may ask root to do
 
-`/etc/sudoers.d/boxmunge-deploy` grants deploy exactly five shim invocations and
-the backup signer's two (see "The backup signer" below):
+`/etc/sudoers.d/boxmunge-deploy` grants deploy exactly six shim invocations, the
+backup signer's two (see "The backup signer" below), and fixed entries for root's
+narrow helpers, each a wrapper that accepts only its own words and checks them
+before root's command checks them again: the consent snapshot (`publish` or
+`remove` and one project), app keys (`ensure` and one project), `boxmunge-ui`
+(`enable` and one auth host, `theme install` and one absolute package path,
+which root reads only as files the caller owns, or `theme remove` and one theme
+id) and `boxmunge-docker-patch` (exactly `now`):
 
 ```text
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-upgrade clear-blocklist *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *, /opt/boxmunge/bin/boxmunge-consent-snapshot publish *, /opt/boxmunge/bin/boxmunge-consent-snapshot remove *, /opt/boxmunge/bin/boxmunge-app-keys ensure *, /opt/boxmunge/bin/boxmunge-ui enable *, /opt/boxmunge/bin/boxmunge-ui theme install *, /opt/boxmunge/bin/boxmunge-ui theme remove *, /opt/boxmunge/bin/boxmunge-docker-patch now
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 ```
@@ -397,7 +403,7 @@ not group- or other-writable; `health` (`platform-files`) warns if that, or this
     otherwise (a network error, another HTTP error) is retried, never
     blocklisted.
   - **Class does not matter, only crossing:** an upgrade that crosses no
-    breaking release installs ungated, as every security and break-fix update
+    breaking release installs ungated, as every security and non-breaking update
     within a minor line does. One that crosses a breaking release is gated
     whatever its class.
   - **What the gate runs:**
@@ -462,8 +468,19 @@ not group- or other-writable; `health` (`platform-files`) warns if that, or this
   `SHA256SUMS` verifies it (at most 1 MiB). It runs no release code, takes no
   lock and changes nothing.
 
+- `clear-blocklist <version>` forgets that an upgrade to `version` failed, so a
+  retry is allowed (`upgrade --clear-blocklist <version>` in the deploy shell).
+  It takes exactly one version, which must be `X.Y.Z` (the verb refuses extra
+  words, which sudo's `*` would pass). It adds no trust: deploy can already
+  write `upgrade-state/blocklist.json`, and the retry that follows is verified,
+  probed and rolled back like any other upgrade; only root's own record of the
+  failure (`upgrade-root/blocklist-record.json`) goes with the entry. The
+  `force-target` override stays root-only. Auto-update needs none of this when
+  a newer release is published: it takes the newest release as its candidate, so
+  the blocklisted one is superseded.
+
 Everything else is root-only: `run` (the auto-update timer), `check-probation`
-(the health timer), `clear-blocklist`, `install-sudoers`, `install-docs`, the
+(the health timer), `install-sudoers`, `install-docs`, the
 `userns-*` commands, `_check-run` (the part of `check` that holds the upgrade
 lock), and `force-target <version>`, the operator override that skips the
 blocklist and the downgrade floor. sudo matches the whole argument string, so
@@ -612,7 +629,15 @@ boundary against deploy.
 
 boxmunge hardens the VPS as part of installation:
 
-- **UFW firewall** — deny all inbound except SSH, HTTP, HTTPS
+- **UFW firewall** — deny all inbound except SSH, HTTP, HTTPS and HTTP/3 (443/udp).
+  - **Docker bypasses it.** UFW does not govern the ports Docker publishes: Docker forwards Caddy's
+    80, 443 and 443/udp (DNAT) before UFW's input rules apply. This is true on IPv4, and, since
+    0.13.6, on IPv6 when Caddy's `boxmunge-edge` network is dual-stack. A UFW rule restricting
+    IPv6 web access stops applying then.
+  - **Where UFW decides.** UFW decides those ports only for IPv6 on a box whose edge network is
+    IPv4 only, where docker-proxy on the host relays them.
+  - **What protects those ports.** CrowdSec's bans, on the forward hook, and Caddy itself.
+    (OPERATIONS.md, "IPv6 and HTTP/3")
 - **CrowdSec** — community threat intelligence IPS. It reads Caddy's access log from the
   container's stdout through the Docker API, never from a file: a file would sit in a
   directory Caddy (remapped, so it owns that directory) controls, and root CrowdSec would
@@ -635,8 +660,11 @@ boxmunge hardens the VPS as part of installation:
   pulls CrowdSec's decisions; `health` (`crowdsec-bouncer`)
   warns when it is not active or not registered. The bans are dropped on both the input hook and the forward hook (boxmunge's nftables tables
   `crowdsec` and `crowdsec6`; the bouncer only fills their sets), so they also cover the ports
-  Docker publishes, Caddy's 80 and 443, which Docker forwards to the container rather than
-  delivering to the host; `health` (`crowdsec-firewall`) warns when either hook drops nothing.
+  Docker publishes, Caddy's 80, 443 and 443/udp, which Docker forwards to the container rather than
+  delivering to the host. Caddy's own network, `boxmunge-edge`, is dual-stack where the host has
+  IPv6, so IPv6 visitors reach Caddy, and CrowdSec, with their own address rather than one shared
+  internal one. Bans are per address: a client rotating addresses within its IPv6 /64 can get
+  round one; `health` (`crowdsec-firewall`) warns when either hook drops nothing.
   OpenSSH 10's failed logins (logged as `sshd-session`) reach CrowdSec's SSH scenarios through
   boxmunge's parser `s01-boxmunge/sshd-session.yaml`; `health` (`crowdsec-sshd`) warns when it
   is missing
@@ -662,7 +690,7 @@ boxmunge hardens the VPS as part of installation:
   that fails. The operator alone can hold them (`host_patching.docker: manual` with
   `accept_unpatched_docker: true`); `health` (`docker-patching`) then warns while an update is
   pending (OPERATIONS.md, "Docker patching")
-- **Automatic security and break-fix updates** — every 4 hours boxmunge checks for its own releases and applies security releases, plus break-fix releases unless `auto_update.breakfix` is `false`
+- **Automatic security and non-breaking updates** — every 4 hours boxmunge checks for its own releases and applies security releases, plus non-breaking releases unless `auto_update.breakfix` is `false`
 
 ## Per-Project Container Hardening
 
@@ -730,23 +758,26 @@ failures, and emits Pushover notifications. That form is what the systemd
 health timer drives. Use `--read-only` for an introspection-only run that
 prints the same report with no side effects.
 
-## Security and Break-fix Releases
+## Security, Non-breaking and Breaking Releases
 
-Every release has a class recorded in the version-check service's
-`releases.json`: `security`, `breakfix` (an important fix that prevents issues; you shouldn't fall behind on it), or
-`feature`. Security releases are applied automatically within 12 hours.
-Break-fix releases are applied the same way unless the box sets
-`auto_update.breakfix: false` in `boxmunge.yml`. Feature releases are never
-applied automatically. Each release is also marked `breaking` or not.
+Every release is non-breaking, breaking or security, recorded in the
+version-check service's `releases.json` (on the wire a non-breaking release
+is class `breakfix` with `breaking: false`, a breaking one has
+`breaking: true`, and a security one is class `security`; releases up to
+0.13.0 could also be class `feature`, never applied automatically). Security
+releases are applied automatically within 12 hours. Non-breaking releases,
+whether they add features or fix things, are applied the same way unless the
+box sets `auto_update.breakfix: false` in `boxmunge.yml`. Breaking releases
+are never applied automatically.
 Automatic updates may move a box to a newer minor line, but only when no
 release between the box's version and the candidate (the candidate
 included) is breaking, and never into a new major version. A box that
-cannot reach a security or break-fix release for that reason alerts its
+cannot reach a security or non-breaking release for that reason alerts its
 operator and reports a `platform-updates` health warning instead. The
 version-check circuit breaker can hold a broken release fleet-wide. Only
 the maintainer trips it: the failure reports boxes send are unauthenticated,
 so they never hold a release, and only alert the maintainer. A box
-honours a hold whenever the service answers: a held release (a feature
+honours a hold whenever the service answers: a held release (a breaking
 release too) is never installed, automatically or by a plain `upgrade`;
 only `upgrade --target` installs it, deliberately. GitHub is consulted only when the service
 cannot be reached at all; an error answer from the service (a 429, a 5xx, a

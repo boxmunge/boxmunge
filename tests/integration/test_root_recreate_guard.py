@@ -91,7 +91,7 @@ def compose_commands(monkeypatch) -> list[list[str]]:
 def alerts(monkeypatch) -> list[str]:
     sent: list[str] = []
     monkeypatch.setattr(
-        "boxmunge.notify.send_notification",
+        "boxmunge.alert_channels.pushover.send_notification",
         lambda user, token, title, body, priority=0: sent.append(f"{title}: {body}") or True)
     return sent
 

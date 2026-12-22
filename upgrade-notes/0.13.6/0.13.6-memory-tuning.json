@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-memory-tuning",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Lower memory and IO use on small boxes",
+ "change": "The install and upgrade now set transparent huge pages to madvise only where the kernel default `always` is in effect (a tmpfiles.d entry, boxmunge-thp.conf, and the running kernel); an operator's `never` or `madvise` is left alone, and a kernel without the file is skipped. Where Debian's dailyaidecheck.service exists it runs at idle priority (Nice=19, IOSchedulingClass=idle, CPUWeight=20, MemoryHigh=300M); new AIDE databases skip /var/lib/docker and /var/lib/containerd, an existing database keeps its rules.",
+ "verify": "cat /sys/kernel/mm/transparent_hugepage/enabled shows [madvise] (or the value you chose). systemctl cat dailyaidecheck.service shows the boxmunge-priority.conf drop-in (if AIDE is installed). Downgrade: the older release leaves these files in place; remove them by hand if unwanted.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

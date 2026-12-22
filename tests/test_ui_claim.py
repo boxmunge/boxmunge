@@ -89,9 +89,24 @@ def wrapper(tmp_path):
     ["enable", "auth-.example.com"], ["enable", "auth.example-"], ["enable", "auth.-example.com"],
     ["enable", "auth..example.com"], ["enable", "auth.example.com."], ["enable", HOST, "--all-projects", "x"],
     ["enable", "--all-projects", HOST], ["enable", HOST, "--all-projects=yes"],
+    # theme forms: exactly `theme install ABS_PATH` or `theme remove ID`
+    ["theme"], ["theme", "install"], ["theme", "remove"], ["theme", "list"], ["theme", "list", "x"],
+    ["theme", "install", "/srv/t", "--yes"], ["theme", "install", "--yes", "/srv/t"],
+    ["theme", "install", "/srv/t", "/srv/u"], ["theme", "install", "srv/t"], ["theme", "install", "./t"],
+    ["theme", "install", "-"], ["theme", "install", "--help"], ["theme", "install", "/srv/../etc"],
+    ["theme", "install", "/srv/t/.."], ["theme", "install", "/srv/-x"], ["theme", "install", "/srv/t x"],
+    ["theme", "install", "/srv/t;id"], ["theme", "install", "/srv/$t"], ["theme", "install", "/srv/t\n"],
+    ["theme", "install", "/" + "a" * 1024], ["theme", "install", ""],
+    ["theme", "remove", "a", "b"], ["theme", "remove", "--yes"], ["theme", "remove", "-x"],
+    ["theme", "remove", "Bad"], ["theme", "remove", "1abc"], ["theme", "remove", "a"],
+    ["theme", "remove", "a" * 33], ["theme", "remove", "a_b"], ["theme", "remove", "a.b"],
+    ["theme", "remove", "../x"], ["theme", "remove", ""], ["theme", "upgrade", "x"],
+    ["themes", "install", "/srv/t"], ["enable", "theme", "install", "/srv/t"],
 ])
 def test_the_wrapper_passes_nothing_but_enable_and_one_host(wrapper, args):
-    result = subprocess.run([str(wrapper), *args], capture_output=True, text=True)
+    # With a valid caller, so each theme form is refused for its own words.
+    result = subprocess.run([str(wrapper), *args], capture_output=True, text=True,
+                            env={"PATH": os.environ["PATH"], "SUDO_UID": "1000"})
     assert result.returncode == 64 and result.stdout == ""
     assert result.stderr.startswith("boxmunge-ui: ")
 
@@ -138,16 +153,49 @@ def test_the_wrapper_scrubs_the_environment_and_runs_only_ui_enable(wrapper, tmp
     env = dict(line.split("=", 1) for line in lines[2:] if "=" in line)
     for key in ("PWD", "SHLVL", "_"):
         env.pop(key, None)
-    assert env == {"LC_ALL": "C", "PYTHONSAFEPATH": "1", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    assert env == {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
                    "SUDO_USER": "deploy", "SUDO_UID": "1000"}
     assert "hidden input" not in result.stdout
 
 
-def test_sudoers_names_only_enable_and_install_refreshes_the_wrapper():
+@pytest.mark.parametrize("uid", [None, "", "0", "00", "-1", "1000x", " 1000", "1e3", "1" * 11])
+def test_theme_install_refuses_without_a_numeric_non_root_caller(wrapper, tmp_path, uid):
+    """Fail closed: root's owner check needs SUDO_UID, so no caller, root or junk is refused."""
+    fake = tmp_path / "python"
+    fake.write_text("#!/bin/sh\necho ran\n")
+    fake.chmod(0o755)
+    local = tmp_path / "wrapper"
+    local.write_text(wrapper.read_text().replace("/opt/boxmunge/env-active/bin/python", str(fake)))
+    env = {"PATH": os.environ["PATH"], **({} if uid is None else {"SUDO_UID": uid})}
+    result = subprocess.run(["sh", str(local), "theme", "install", "/srv/t"], env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 64 and "ran" not in result.stdout
+    assert "SUDO_UID" in result.stderr
+
+
+@pytest.mark.parametrize("args, expected", [
+    (["theme", "install", "/tmp/boxmunge-theme-ab_1/package"],
+     "-I -m boxmunge ui theme install /tmp/boxmunge-theme-ab_1/package --yes"),
+    (["theme", "install", "/home/deploy/My.Theme-2"], "-I -m boxmunge ui theme install /home/deploy/My.Theme-2 --yes"),
+    (["theme", "remove", "custom-theme"], "-I -m boxmunge ui theme remove custom-theme"),
+    (["theme", "remove", "a" * 32], "-I -m boxmunge ui theme remove " + "a" * 32),
+])
+def test_the_wrapper_runs_exactly_the_theme_forms(wrapper, tmp_path, args, expected):
+    local = _local_wrapper(wrapper, tmp_path, has_claim=True)
+    lines = subprocess.run(["sh", str(local), *args],
+                           env={"PATH": os.environ["PATH"], "SUDO_UID": "1000", "PYTHONPATH": "/evil"},
+                           capture_output=True, text=True, check=True).stdout.splitlines()
+    assert lines[1] == f"args={expected}"
+    assert "SUDO_UID=1000" in lines and not any(line.startswith("PYTHONPATH=") for line in lines)
+
+
+def test_sudoers_names_only_the_helper_forms_and_install_refreshes_the_wrapper():
     sudoers = subprocess.run(["bash", "-c", "source scripts/boxmunge-upgrade.d/system.sh; BIN_DIR=/root/bin; sudoers_rule"],
                              cwd=REPO, capture_output=True, text=True, check=True).stdout
     alias = next(line for line in sudoers.splitlines() if line.startswith("Cmnd_Alias"))
-    assert [entry for entry in alias.split(", ") if "boxmunge-ui " in entry] == ["/root/bin/boxmunge-ui enable *"]
+    assert sorted(entry.strip() for entry in alias.split(",") if "boxmunge-ui " in entry) == [
+        "/root/bin/boxmunge-ui enable *", "/root/bin/boxmunge-ui theme install *",
+        "/root/bin/boxmunge-ui theme remove *"]
     assert "bootstrap/ui-enable.sh" in (REPO / "install.sh").read_text()
     assert "bootstrap/ui-enable.sh" in (REPO / "scripts/boxmunge-upgrade.d/system.sh").read_text()
 

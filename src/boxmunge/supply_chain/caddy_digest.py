@@ -57,6 +57,22 @@ _HEADER = (
     "# Do not edit: every install, upgrade and approval rewrites it.\n")
 
 
+# `http3: {enabled: false}` in boxmunge.yml: Caddy's ports without 443/udp,
+# for a box where another service holds UDP 443 (bootstrap/caddy-edge.sh).
+NO_HTTP3_PORTS = '    ports: !override\n      - "80:80"\n      - "443:443"\n'
+
+
+def _http3(paths: BoxPaths) -> bool:
+    """boxmunge.yml's http3.enabled; True on a box with no config yet."""
+    from boxmunge.config import ConfigError, load_config
+    if not paths.config_file.exists():
+        return True
+    try:
+        return load_config(paths, reads=("http3",))["http3"]["enabled"] is not False
+    except ConfigError as e:
+        raise StateError(f"Caddy's compose override cannot be written: {e}") from e
+
+
 def override_path(paths: BoxPaths) -> Path:
     return paths.caddy / OVERRIDE
 
@@ -119,6 +135,8 @@ def render(paths: BoxPaths, *, probe_first: bool = True) -> Path:
     if probe_first:
         _probe_before_switch(paths, path, approved)
     body = yaml.safe_dump({"services": {SERVICE: {"image": approved}}}, sort_keys=False)
+    if not _http3(paths):
+        body += NO_HTTP3_PORTS
     try:
         atomic_write_bytes(path, (_HEADER + body).encode(), _MODE, _owner(), refuse_link=True)
     except LinkedTargetError as e:

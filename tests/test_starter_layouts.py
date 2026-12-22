@@ -205,7 +205,7 @@ def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_fra
     assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
 
 
-@pytest.mark.parametrize('script', ['starter_actions_sheets.cjs', 'starter_app_panels.cjs', 'starter_charts.cjs', 'starter_editor.cjs', 'starter_editor_r4.cjs', 'starter_editor_r5.cjs', 'starter_editor_prefetch.cjs', 'starter_home.cjs', 'starter_layouts.cjs', 'starter_live_charts.cjs', 'starter_project.cjs', 'starter_read_error_text.cjs', 'starter_reads.cjs', 'starter_render_wait.cjs', 'starter_screens.cjs', 'starter_settings_shell.cjs', 'starter_share.cjs', 'starter_store.cjs', 'starter_wall.cjs', 'starter_wall_poll.cjs'])
+@pytest.mark.parametrize('script', ['starter_actions_sheets.cjs', 'starter_alerts.cjs', 'starter_app_panels.cjs', 'starter_charts.cjs', 'starter_editor.cjs', 'starter_editor_r4.cjs', 'starter_editor_r5.cjs', 'starter_editor_prefetch.cjs', 'starter_home.cjs', 'starter_layouts.cjs', 'starter_live_charts.cjs', 'starter_project.cjs', 'starter_read_error_text.cjs', 'starter_reads.cjs', 'starter_render_wait.cjs', 'starter_schedule.cjs', 'starter_screens.cjs', 'starter_settings_shell.cjs', 'starter_share.cjs', 'starter_store.cjs', 'starter_wall.cjs', 'starter_wall_poll.cjs'])
 def test_starter_browser_contracts(script):
     result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -322,7 +322,8 @@ def test_editor_assets_and_accessible_responsive_controls():
     html = (ASSETS / 'index.html').read_text()
     assert dev_server.ASSETS['/customise.js'] == ('customise.js', 'text/javascript; charset=utf-8')
     assert '/customise.js' in html
-    loader = (ASSETS / 'customise.js').read_text()
+    # The renderer file list (style.css, layout.js, panels) lives in core.js as BM.panelFiles; the editor files in customise.js.
+    loader = (ASSETS / 'core.js').read_text() + (ASSETS / 'customise.js').read_text()
     for name in ('style.css', 'layout.js', 'editor-strings.js', 'editor-grid.js', 'editor-form.js', 'editor.js', 'editor.css'):
         assert dev_server.ASSETS['/' + name][0] == name
         assert (ASSETS / name).is_file()
@@ -360,15 +361,15 @@ def test_owner_page_loads_its_own_token_only_styles():
     html = (ASSETS / 'index.html').read_text()
     # The owner page loads app.css and the screen sheets; style.css and starter.css serve walls and the editor.
     assert '/style.css' not in html and '/starter.css' not in html
-    for name in ('app.css', 'home.css', 'share.css', 'project.css', 'settings.css', 'sheets.css', 'screens.css'):
+    for name in ('app.css', 'home.css', 'share.css', 'project.css', 'settings.css', 'sheets.css', 'screens.css', 'views.css'):
         assert dev_server.ASSETS['/' + name] == (name, 'text/css; charset=utf-8')
         assert '/' + name in html
         css = (ASSETS / name).read_text()
         # Colours come from tokens; only the scrim's and a knob shadow's black are literal.
         assert not re.search(r'#[0-9a-fA-F]{3,8}\b', re.sub(r'#000[0-9a-fA-F]?\b', '', css)), name
         assert not re.search(r'\brgba?\(|\bhsla?\(|@import', css), name
-    for name in ('core.js', 'store.js', 'strings.js', 'charts.js', 'actions.js', 'sheets.js', 'shell.js', 'share-model.js', 'share.js', 'home.js',
-                 'appdata.js', 'project.js', 'settings.js', 'customise.js', 'main.js'):
+    for name in ('core.js', 'store.js', 'strings.js', 'charts.js', 'actions.js', 'sheets.js', 'shell.js', 'share-model.js', 'share.js', 'schedule.js', 'home.js',
+                 'appdata.js', 'project.js', 'alerts.js', 'settings.js', 'views.js', 'customise.js', 'main.js'):
         assert dev_server.ASSETS['/' + name] == (name, 'text/javascript; charset=utf-8')
         assert '/' + name in html
     assert not re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', css), 'the gate takes theme tokens only'

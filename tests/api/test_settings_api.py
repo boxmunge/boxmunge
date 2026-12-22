@@ -20,7 +20,7 @@ from tests.test_setup_lane import ALERTS, APP_TOKEN, OFFSITE, SECRETS, USER_KEY,
 
 system = shared.system
 WRITES = ("settings.set_offsite", "settings.clear_offsite", "settings.set_alerts",
-          "settings.clear_alerts")
+          "settings.clear_alerts", "settings.set_alert_channel", "settings.clear_alert_channel")
 
 
 @pytest.fixture(autouse=True)
@@ -108,9 +108,10 @@ def test_policy_tables():
         action = registry.get(name)
         assert action.tier is Tier.OPERATE and action.risk is Risk.HIGH and not action.job
         assert name in INLINE_CEREMONIES & PLUGIN_READY & BOX_WIDE_ACTIONS
-    for name in WRITES + ("settings.get", "settings.test_alerts"):
+    session = ("settings.get", "settings.test_alerts", "settings.test_alert_channel")
+    for name in WRITES + session:
         assert UI_ROLE_OPERATIONS[name] == "ui"
-    assert {"settings.get", "settings.test_alerts"} <= SESSION_CALLS
+    assert set(session) <= SESSION_CALLS
     for secret in ("key_id", "key"):
         assert registry.get("settings.set_offsite").params["properties"][secret]["secret"] is True
 
@@ -262,13 +263,24 @@ def test_bad_values_are_refused_before_the_passkey(ui, box):
         approval(ui, "settings.set_offsite", {**OFFSITE, "lifecycle_external": True})
 
 
-def test_test_alerts_uses_the_saved_keys_and_the_session(ui, box):
+def test_test_alerts_uses_the_saved_keys_and_the_session(ui, box, monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+
+    def deliver(_paths, targets, alert):
+        calls.append(([c.name for c in targets], alert))
+        return [SimpleNamespace(name=c.name, type=c.type, delivered=True, reason=None)
+                for c in targets]
+    monkeypatch.setattr("boxmunge.api.settings_view._deliver", deliver)
+    monkeypatch.setattr("boxmunge.api.settings_view._test", lambda box: box)
     with pytest.raises(ActionError) as unset:
         ui[0].invoke("settings.test_alerts", {}, shared.PLUGIN, session_proof=proof(ui))
-    assert unset.value.code is ErrorCode.INVALID_PARAMS
+    assert unset.value.code is ErrorCode.INVALID_PARAMS and calls == []
     _configure(box)
     data = ui[0].invoke("settings.test_alerts", {}, shared.PLUGIN, session_proof=proof(ui)).data
-    assert data == {"sent": True}
+    assert data == {"sent": True, "channels": [{"name": "pushover", "type": "pushover",
+                                                "delivered": True, "reason": None}]}
+    assert calls == [(["pushover"], "box1.example.com")]
 
 
 def test_offsite_set_and_clear_through_the_api(ui, box, remote):

@@ -2,8 +2,8 @@
 # gate.sh — an upgrade that crosses a breaking release runs the target's
 # readiness check first, and installs only when it passes; and after any
 # upgrade, the to-do alert: what each project must change before its next
-# deploy. Security and break-fix releases are non-breaking by definition, so
-# they install ungated (one unready project must not hold a fix hostage for
+# deploy. A release that crosses no breaking release (non-breaking or
+# security) installs ungated (one unready project must not hold a fix hostage for
 # the whole box), and the to-do alert tells what their new rules ask.
 # Whether an upgrade crosses a breaking release is read from the target's
 # own signed upgrade-notes.json, never from the unsigned discovery answer.

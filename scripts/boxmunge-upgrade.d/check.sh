@@ -102,7 +102,7 @@ check_refusals() {
     ! semver_lt "$v" "$FIRST_NOTES_RELEASE" \
         || check_refused "$v predates the readiness check (releases carry it from $FIRST_NOTES_RELEASE on), so it cannot be checked; upgrade to it from the deploy shell: upgrade --target $v"
     ! is_blocklisted "$v" \
-        || check_refused "$v is blocklisted on this box (it failed an earlier upgrade). The operator clears it as supervisor (sudo $BIN_DIR/boxmunge-upgrade clear-blocklist $v), then run upgrade-check --version $CHECK_VERSION again"
+        || check_refused "$v is blocklisted on this box (it failed an earlier upgrade). Once the cause is fixed, run upgrade --clear-blocklist $v from the deploy shell, then upgrade-check --version $CHECK_VERSION again"
     check_probation
     state="$(userns_state)" \
         || check_refused "the userns migration journal is malformed; the operator inspects it as supervisor: sudo $BIN_DIR/boxmunge-upgrade userns-migrate --check"

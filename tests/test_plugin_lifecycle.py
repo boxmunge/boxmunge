@@ -38,6 +38,23 @@ class Backend:
     def default_host(self, _):
         return "ui.example.com"
 
+    def scan_registry_image(self, name, image):
+        # The pre-start scan; not in `calls`, which lists lifecycle steps.
+        self.scanned = [*getattr(self, "scanned", []), image]
+        if getattr(self, "scan_refusal", None):
+            raise self.scan_refusal
+
+    def discard_registry_image(self, image, releases):
+        from boxmunge.plugin_registry_update import discard_unless_pinned
+        from boxmunge import plugin_images
+        removed = []
+        real, plugin_images._remove = plugin_images._remove, lambda kind, name: removed.append(name)
+        try:
+            discard_unless_pinned(image, releases)
+        finally:
+            plugin_images._remove = real
+        self.discarded = [*getattr(self, "discarded", []), *removed]
+
     def image_present(self, image):
         # Heal's record check; deliberately not in `calls`, which lists lifecycle steps.
         return image not in getattr(self, "missing_images", ())
@@ -138,6 +155,32 @@ def test_install_remove_and_heal(manager):
     assert not manager.store.entries()
     assert manager.backend.calls == ["artifact", "preflight", "check_provision", "provision", "activate", "refresh",
         "provision", "activate", "remove"]
+
+
+def test_fresh_install_stamps_first_deployed_once_and_an_update_leaves_it(manager, paths):
+    from boxmunge.commands.health_state import first_deployed
+    install(manager)
+    stamped = first_deployed("dashboard", paths)
+    assert stamped is not None
+    install(manager, confirm_operate=False)
+    assert first_deployed("dashboard", paths) == stamped
+
+
+def test_plugin_heal_does_not_make_an_old_plugin_young(manager, paths):
+    from boxmunge.commands.health_state import first_deployed
+    install(manager)
+    paths.project_deploy_state("dashboard").unlink()
+    manager.heal()
+    assert first_deployed("dashboard", paths) is None
+
+
+def test_stamp_never_moves_a_project_that_has_deployed(paths):
+    from boxmunge.first_deployed import stamp_first_deployed
+    from boxmunge.state import read_state, write_state
+    path = paths.project_deploy_state("old")
+    write_state(path, {"current_ref": "abc"})
+    stamp_first_deployed(paths, "old")
+    assert "first_deployed_at" not in read_state(path)
 
 
 def test_update_keeps_legacy_bytes_for_downgrade_without_grant_prompt(manager):

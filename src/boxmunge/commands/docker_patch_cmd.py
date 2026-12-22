@@ -4,6 +4,7 @@ plugins in the maintenance window (boxmunge.docker_patch), or show their state."
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 
 from boxmunge.commands.argv import parse_args
@@ -35,6 +36,35 @@ def _status(paths: BoxPaths) -> int:
     return 0
 
 
+def _status_as_deploy(paths: BoxPaths) -> int:
+    """deploy cannot read the patch record or boxmunge.yml: show root's
+    docker-patching result from its five-minute health record."""
+    from boxmunge.root_health import root_check
+    from boxmunge.health_checks.docker_patching import NAME
+    found = root_check(paths, NAME)
+    if found is None:
+        print(f"Docker patching: root's health record has no {NAME} result yet; "
+              "root's health timer writes it every 5 minutes", file=sys.stderr)
+        return 1
+    print(f"Docker patching: {found.status.upper()}: {found.detail}")
+    return 0
+
+
+# Root's fixed entry for deploy (bootstrap/docker-patch.sh): exactly `now`.
+HELPER = "boxmunge-docker-patch"
+
+
+def _now_as_deploy(paths: BoxPaths) -> int:
+    helper = paths.bin / HELPER
+    if not os.path.lexists(helper):
+        print(f"ERROR: this box has no Docker patch helper yet ({helper}); the upgrade to this "
+              "release installs it. Run upgrade, then retry. Nothing was changed.", file=sys.stderr)
+        return 1
+    return subprocess.run(["sudo", "-n", str(helper), "now"], stdin=subprocess.DEVNULL,
+                          check=False,
+                          env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}).returncode
+
+
 def cmd_docker_patch(args: list[str]) -> None:
     parsed = parse_args("docker-patch", args, flags={"--now", "--status"})
     paths = BoxPaths()
@@ -42,12 +72,16 @@ def cmd_docker_patch(args: list[str]) -> None:
         print("ERROR: --now and --status are two different runs; give one", file=sys.stderr)
         sys.exit(2)
     try:
+        if os.geteuid() != 0:
+            if parsed.has("--status"):
+                sys.exit(_status_as_deploy(paths))
+            if parsed.has("--now"):
+                sys.exit(_now_as_deploy(paths))
+            print("ERROR: the scheduled Docker patch run is its timer's (as root); from the "
+                  "deploy shell use docker-patch --now or --status", file=sys.stderr)
+            sys.exit(1)
         if parsed.has("--status"):
             sys.exit(_status(paths))
-        if os.geteuid() != 0:
-            print("ERROR: docker-patch installs packages: run it as root "
-                  "(sudo boxmunge-server docker-patch)", file=sys.stderr)
-            sys.exit(1)
         from boxmunge import docker_patch
         sys.exit(docker_patch.run_now(paths) if parsed.has("--now")
                  else docker_patch.run_scheduled(paths))

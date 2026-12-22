@@ -33,7 +33,7 @@ ALLOWED_COMMANDS: set[str] = {
     # Project lifecycle
     "add-git-project", "stage", "promote", "unstage",
     "prod-deploy", "rollback", "project-delete", "diff",
-    "plugin-deploy", "plugin-rollback", "plugin-status", "plugin-layouts",
+    "plugin-deploy", "plugin-rollback", "plugin-status", "plugin-layouts", "plugin-update",
     "project-add", "project-list",
     "pause", "resume", "recover",
     # Data: `data adopt` names an anonymous volume; `data chown` gives a
@@ -87,19 +87,25 @@ ALLOWED_COMMANDS: set[str] = {
     # and upgrade-check run as deploy and reach the shim's guide and check
     # verbs through sudo themselves.
     "upgrade", "upgrade-howto", "upgrade-check",
+    # Docker patching: `--status` (root's health record) and `--now` (root's
+    # fixed boxmunge-docker-patch helper); every other form is refused by
+    # operator_only_reason below.
+    "docker-patch",
     # MCP server
     "mcp-serve",
 }
 
 # USAGE entries that are not box commands for an operator to run: the root
-# bootstrap script, the commands the upgrade shim, a timer or the job runner
-# run, and the userns migration (the shim's userns-* subcommands).
+# bootstrap script, the commands the upgrade shim, a timer, the job runner or
+# a deploy step run (prod-deploy reaches app-keys and plugin-consent through
+# their fixed sudo helpers), and the userns migration (the shim's userns-*
+# subcommands).
 NOT_OPERATOR_COMMANDS: frozenset[str] = frozenset({
-    "init-host", "userns", "staging-teardown-all",
+    "init-host", "userns", "staging-teardown-all", "app-keys", "plugin-consent",
     "_discover-update", "_audit-rotate", "_run-job", "_job-runner",
     "_plugin-runner", "_supply-chain-caddy-seed", "_supply-chain-grandfather",
-    "_caddy-trust-apply", "_caddy-metrics-apply", "_caddy-sites-check", "_crowdsec-apply",
-    "_kev-prime", "_backup-key-ensure", "_audit-seal",
+    "_caddy-trust-apply", "_caddy-metrics-apply", "_caddy-sites-check", "_caddy-ingress-restore", "_crowdsec-apply",
+    "_kev-prime", "_backup-key-ensure", "_audit-seal", "_aide-rebaseline",
 })
 
 # Commands the deploy shell refuses outright: documented, but run as root.
@@ -171,6 +177,9 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
         if named and _supervisor_only(named[0]):
             return (f"{named[0]} is supervisor-only: run it as the supervisor account: "
                     f"sudo boxmunge-server job {' '.join(shlex.quote(a) for a in args)}")
+    if command == "docker-patch" and args not in (["--status"], ["--now"], ["-h"], ["--help"]):
+        return ("the deploy shell runs only `docker-patch --status` and `docker-patch --now`; "
+                "the scheduled run is its timer's")
     if command == "security" and args[:1] == ["autofix-queue"]:
         # Deliberately refused: it patches and restarts any project as root.
         # The scans start its unit; a deploy-shell `security scan <project>`
@@ -196,7 +205,8 @@ This is a restricted shell. Available commands:
   status              Dashboard of all projects
   plugin-deploy <name>   Redeploy a source plugin through the root runner
   plugin-layouts <name>  Fetch edited source-plugin layouts (tar; --id for JSON)
-  plugin-rollback <name> Restore the previous source image
+  plugin-rollback <name> Restore the previous plugin image
+  plugin-update <name> --version X  Update a signed registry plugin
   plugin-status <name>   Show the last plugin request result
   prod-deploy <project>  Deploy to production (skip staging)
   stage <project>     Stage for verification
@@ -426,8 +436,8 @@ _UPGRADE_IN_PROCESS = (["--dry-run"], ["-h"], ["--help"])
 def _run_upgrade(args: list[str]) -> int:
     """Route `upgrade` the same way MCP does: through the sudo shim.
 
-    The shim (root, via a sudo rule scoped to `auto`, `target <version>` and
-    `repair-deps`) verifies the release signature, swaps venvs and runs
+    The shim (root, via a sudo rule scoped to `auto`, `target <version>`,
+    `repair-deps` and `clear-blocklist <version>`) verifies the release signature, swaps venvs and runs
     probation, or for --repair-deps installs the live release's hash-pinned
     dependencies. The shim-internal `--apply` would do none of that if run
     here as deploy, so it is refused, as is anything else this function does
@@ -435,12 +445,22 @@ def _run_upgrade(args: list[str]) -> int:
     """
     from boxmunge.paths import BoxPaths
     from boxmunge.release_version import ReleaseVersionError
-    from boxmunge.upgrade_shim import repair_deps_command, shim_command
+    from boxmunge.upgrade_shim import clear_blocklist_command, repair_deps_command, shim_command
 
     if not args:
         argv = shim_command(BoxPaths())
     elif args == ["--repair-deps"]:
         argv = repair_deps_command(BoxPaths())
+    elif args[0] == "--clear-blocklist":
+        if len(args) != 2:
+            print("ERROR: --clear-blocklist takes exactly one version "
+                  "(e.g. `upgrade --clear-blocklist 0.13.6`)", file=sys.stderr)
+            return 2
+        try:
+            argv = clear_blocklist_command(BoxPaths(), args[1])
+        except ReleaseVersionError as e:
+            print(f"ERROR: --clear-blocklist takes a release version: {e}", file=sys.stderr)
+            return 2
     elif args[0] == "--target":
         if len(args) != 2 or not args[1]:
             print(
@@ -460,8 +480,8 @@ def _run_upgrade(args: list[str]) -> int:
     else:
         print(
             f"ERROR: `upgrade {' '.join(args)}` is not available from the deploy shell. "
-            "Use `upgrade`, `upgrade --target <version>`, `upgrade --repair-deps` "
-            "or `upgrade --dry-run`.",
+            "Use `upgrade`, `upgrade --target <version>`, `upgrade --repair-deps`, "
+            "`upgrade --clear-blocklist <version>` or `upgrade --dry-run`.",
             file=sys.stderr,
         )
         return 2
@@ -534,6 +554,8 @@ def main() -> None:
     With no command: starts an interactive loop.
     """
     restrict_environment(os.environ)
+    from boxmunge.cmd_hint import mark_deploy_shell
+    mark_deploy_shell()
     # SSH passes the command via -c when used as a login shell
     if len(sys.argv) >= 3 and sys.argv[1] == "-c":
         _dispatch_string(sys.argv[2])

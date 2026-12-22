@@ -52,7 +52,7 @@ keep upgrade paths clean and tested, and can hold a release if failures are
 observed.
 
 If you decline: with version_check.enabled: false the box discovers no
-releases, so security and break-fix releases are not installed automatically.
+releases, so security and non-breaking releases are not installed automatically.
 `health` and `doctor` warn. You then watch https://github.com/boxmunge/boxmunge/releases
 and run `upgrade --target X.Y.Z` yourself.
 
@@ -187,7 +187,7 @@ The restricted shell does not allow:
 - Running commands as root (`sudo`)
 - Accessing documentation files directly (use `agent-help <topic>` instead)
 - Any command that is not a boxmunge subcommand
-- The operator-only commands (run `help` for the full list under "Operator-only (run as root)") and forms: `container-update`, `docker-patch`, `install-txn`,
+- The operator-only commands (run `help` for the full list under "Operator-only (run as root)") and forms: `container-update`, `docker-patch` without `--now` or `--status`, `install-txn`,
   host-scope suppressions (`security suppress --host`, `security unsuppress --host`),
   `security scan --apply-held`, `supply-chain skip-cooldown` and
   `supply-chain accept-drift` (they set aside the cooldown or the drift check; never ask for

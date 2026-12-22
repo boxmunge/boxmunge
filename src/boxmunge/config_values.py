@@ -18,6 +18,7 @@ import ipaddress
 import re
 from typing import Any, Callable, Iterable, NamedTuple
 
+from boxmunge.alert_channels import list_problems as alert_channel_problems
 from boxmunge.host_patching import DOCKER_MODES, acknowledgement_problem, parse_window
 from boxmunge.manifest_fields import VALID_STRATEGIES
 from boxmunge.backup_signing_config import setting_problems as signing_problems
@@ -353,6 +354,8 @@ def value_problems(config: dict[str, Any], where: object) -> list[Problem]:
     if "webhooks" in config:
         problems += [Problem(name, f"'{name}' in {where} must be {must_be}, found {kind}")
                      for name, must_be, kind in hook_problems(config["webhooks"])]
+    problems += [Problem(name, f"'{name}' in {where} {what}")
+                 for name, what in alert_channel_problems(config)]
     return problems
 
 

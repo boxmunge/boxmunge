@@ -109,13 +109,19 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     else:
         warn("Backup key exists", "Not found — run init-host or generate manually")
 
-    # Pushover config
+    # Alert channels: the `pushover:` block and `alerts.channels`.
     if config:
-        pushover = config.get("pushover", {})
-        if pushover.get("user_key") and pushover.get("app_token"):
-            check("Pushover configured", True)
+        from boxmunge.alert_channels import channels as alert_channels
+        usable, broken = alert_channels(config)
+        unusable = "; ".join(f"{label}: {why}" for label, why in broken)
+        if usable and not broken:
+            check("Alert channels", True, ", ".join(c.name for c in usable))
+        elif usable:
+            warn("Alert channels", f"{', '.join(c.name for c in usable)} configured; "
+                 f"not used: {unusable}")
         else:
-            warn("Pushover configured", "Credentials empty — alerts won't work")
+            warn("Alert channels", "None configured — alerts won't be sent"
+                 + (f" (not used: {unusable})" if unusable else ""))
 
     # Update discovery: the version-check opt-out costs every automatic update.
     if config and not version_check_enabled(config):

@@ -44,6 +44,7 @@ def test_remove_holds_the_host_while_tearing_down_and_frees_it_at_the_end(paths,
     runtime = paths.config / "plugin-runtime" / "dashboard"
     runtime.mkdir(parents=True)
     (runtime / "compose.yml").write_text("services: {}\n")
+    (runtime / "project-owner.json").write_text("{}")
     backend = plugin_backend.DockerPluginBackend.__new__(plugin_backend.DockerPluginBackend)
     backend.paths, backend.auth_host, backend.offset = paths, "auth.example.com", 1048576
     backend._refresh_gate = lambda entries: "t"

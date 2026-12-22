@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable
 
-from boxmunge import alerts_settings, offsite_settings
+from boxmunge import alert_channels, alert_channels_settings, alerts_settings, offsite_settings
+from boxmunge.alert_channels.urls import MAX_URL
 from boxmunge.api.schema import BOOLEAN, obj
 from boxmunge.offsite_probe import Occupied
 from boxmunge.offsite_remote import (
@@ -41,12 +42,38 @@ OFFSITE_SET = obj({
 ALERTS_SET = obj({"user_key": PUSHOVER_KEY, "app_token": PUSHOVER_KEY})
 NOTHING = obj({})
 
+CHANNEL_NAME = {"type": "string", "pattern": alert_channels.NAME_PATTERN}
+_URL = {"type": "string", "minLength": 1, "maxLength": MAX_URL}
+# Every field a list channel can have; check_entry judges which a type takes.
+_CHANNEL_FIELDS = {
+    "server": _URL,
+    "topic": {"type": "string", "pattern": alert_channels.TOPIC_PATTERN},
+    "token": {"type": "string", "pattern": alert_channels.TOKEN_PATTERN},
+    "bot_token": {"type": "string", "pattern": alert_channels.BOT_TOKEN_PATTERN},
+    "chat_id": {"type": "string", "pattern": alert_channels.CHAT_ID_PATTERN},
+    "webhook_url": _URL,
+    "hmac_secret": {"type": "string", "pattern": alert_channels.HMAC_PATTERN},
+    "allow_private": BOOLEAN,
+}
+if set(_CHANNEL_FIELDS) != set(alert_channels.FIELDS):
+    raise RuntimeError("the alerts.channel.set schema must list exactly alert_channels.FIELDS")
+ALERT_CHANNEL_SET = obj({
+    "name": CHANNEL_NAME, "type": {"type": "string", "enum": list(alert_channels.TYPES)},
+    **{f: ({**_CHANNEL_FIELDS[f], "secret": True} if f in alert_channels.SECRET_FIELDS
+           else _CHANNEL_FIELDS[f]) for f in alert_channels.FIELDS},
+}, optional=alert_channels.FIELDS)
+ALERT_CHANNEL_CLEAR = obj({"name": CHANNEL_NAME})
+
 
 @dataclass(frozen=True)
 class Operation:
     name: str
     params: dict[str, Any]
     run: Callable[[BoxPaths, dict[str, Any], str], dict[str, Any]]
+    # What the schema subset cannot say (a field another type has, http
+    # without the opt-in): why the params are refused, or None. Run before
+    # anything is read or written; the message never holds a value.
+    check: Callable[[dict[str, Any]], str | None] | None = None
 
 
 def offsite_spec(params: dict[str, Any]) -> RemoteSpec:
@@ -113,9 +140,30 @@ def _alerts_clear(paths: BoxPaths, _params: dict[str, Any], version: str) -> dic
     return {"was_set": alerts_settings.clear(paths, expect_version=version, wait=False)}
 
 
+def _channel_set(paths: BoxPaths, params: dict[str, Any], version: str) -> dict[str, Any]:
+    return {"replaced": alert_channels_settings.apply(paths, params, expect_version=version,
+                                                      wait=False)}
+
+
+def _channel_clear(paths: BoxPaths, params: dict[str, Any], version: str) -> dict[str, Any]:
+    return {"type": alert_channels_settings.clear(paths, params["name"], expect_version=version,
+                                                  wait=False)}
+
+
+def _clear_problem(params: dict[str, Any]) -> str | None:
+    if params["name"] == alert_channels.PUSHOVER:
+        return ("the pushover channel is the `pushover:` block; turn it off with the "
+                "Pushover settings (alerts.clear) instead")
+    return None
+
+
 OPERATIONS = MappingProxyType({op.name: op for op in (
     Operation("offsite.set", OFFSITE_SET, _offsite_set),
     Operation("offsite.clear", NOTHING, _offsite_clear),
     Operation("alerts.set", ALERTS_SET, _alerts_set),
     Operation("alerts.clear", NOTHING, _alerts_clear),
+    Operation("alerts.channel.set", ALERT_CHANNEL_SET, _channel_set,
+              check=alert_channels_settings.problem),
+    Operation("alerts.channel.clear", ALERT_CHANNEL_CLEAR, _channel_clear,
+              check=_clear_problem),
 )})

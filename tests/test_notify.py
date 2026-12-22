@@ -17,7 +17,7 @@ def _unsent_lines(paths: BoxPaths) -> list[dict]:
     if not paths.log_file.exists():
         return []
     entries = [json.loads(line) for line in paths.log_file.read_text().splitlines() if line]
-    return [e for e in entries if "Pushover is not configured" in e["msg"]]
+    return [e for e in entries if "no alert channel is configured" in e["msg"]]
 
 
 def _notify_at(paths, now, title="t"):
@@ -67,7 +67,7 @@ def test_unreadable_throttle_state_logs_and_is_replaced(paths):
 def test_configured_pushover_failures_are_still_logged_every_time(paths):
     paths.config_file.parent.mkdir(parents=True, exist_ok=True)
     paths.config_file.write_text(BASE + "pushover:\n  user_key: u\n  app_token: a\n")
-    with patch("boxmunge.notify.send_notification", return_value=False):
+    with patch("boxmunge.alert_channels.pushover.send_notification", return_value=False):
         for minutes in (0, 5):
             assert _notify_at(paths, T0 + timedelta(minutes=minutes)) is False
     entries = [json.loads(line) for line in paths.log_file.read_text().splitlines()]
@@ -86,6 +86,6 @@ def test_every_title_names_the_box(paths):
     """An operator with several boxes must know which one is talking."""
     paths.config_file.parent.mkdir(parents=True, exist_ok=True)
     paths.config_file.write_text(BASE + "pushover:\n  user_key: u\n  app_token: a\n")
-    with patch("boxmunge.notify.send_notification", return_value=True) as send:
+    with patch("boxmunge.alert_channels.pushover.send_notification", return_value=True) as send:
         assert notify(paths, "OS updates are not being installed", "b", component="x")
     assert send.call_args.args[2] == "[box.example.com] OS updates are not being installed"

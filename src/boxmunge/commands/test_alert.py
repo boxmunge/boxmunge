@@ -1,34 +1,47 @@
-"""boxmunge test-alert — send a test Pushover notification."""
+"""boxmunge test-alert — send a test alert to every alert channel."""
 
 import sys
+from datetime import datetime, timezone
 
+from boxmunge.alert_channels import channels
+from boxmunge.alert_channels.send import Alert, deliver
 from boxmunge.config import load_config, ConfigError
-from boxmunge.notify import notify, pushover_credentials
 from boxmunge.paths import BoxPaths
 
 
 def cmd_test_alert(args: list[str]) -> None:
-    """Send a test Pushover notification to verify alerting works."""
+    """Send a test alert to every configured channel and say what each did."""
     from boxmunge.commands.argv import parse_args
     parse_args("test-alert", args)
     paths = BoxPaths()
 
     try:
-        user_key, app_token = pushover_credentials(load_config(paths, strict=True))
+        config = load_config(paths, strict=True)
     except ConfigError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
 
-    if not user_key or not app_token:
-        print("ERROR: Pushover credentials not configured in boxmunge.yml", file=sys.stderr)
-        print("Set pushover.user_key and pushover.app_token")
+    usable, broken = channels(config)
+    for label, problem in broken:
+        print(f"  {label}: not used: {problem}", file=sys.stderr)
+    if not usable:
+        print("ERROR: no alert channel is configured in boxmunge.yml", file=sys.stderr)
+        print("Set pushover.user_key and pushover.app_token, or add an entry under "
+              "alerts.channels")
         sys.exit(1)
 
-    print("Sending test notification...")
-    # Through notify, so the test exercises exactly what real alerts do.
-    if notify(paths, "test alert",
-              "If you see this, alerting from this box works.", component="test-alert"):
-        print("Test alert sent successfully.")
-        sys.exit(0)
-    print("ERROR: Failed to send test alert. Check credentials and network.", file=sys.stderr)
-    sys.exit(1)
+    print(f"Sending a test alert to {len(usable)} channel(s)...")
+    # Through deliver, as notify sends, so each channel's health row records it.
+    alert = Alert(box=str(config["hostname"]), title="test alert",
+                  message="If you see this, alerting from this box works.", priority=0,
+                  component="test-alert", time=datetime.now(timezone.utc))
+    outcomes = deliver(paths, usable, alert)
+    for o in outcomes:
+        print(f"  {o.name} ({o.type}): " + ("delivered" if o.delivered else o.reason))
+    failed = sum(not o.delivered for o in outcomes)
+    if failed:
+        print(f"ERROR: {failed} of {len(outcomes)} channel(s) did not deliver the test alert.",
+              file=sys.stderr)
+        sys.exit(1)
+    print("Test alert delivered to every channel.")
+    sys.exit(0)

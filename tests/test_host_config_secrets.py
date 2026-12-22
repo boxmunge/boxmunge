@@ -66,7 +66,7 @@ def _said(paths: BoxPaths, capsys) -> str:
         invoker = make_invoker(paths)
         return invoker.invoke("platform.info", {}, Principal.plugin("webui")).data
 
-    with patch("boxmunge.notify.send_notification", send):
+    with patch("boxmunge.alert_channels.pushover.send_notification", send):
         attempt(lambda: load_config(paths, strict=True), ConfigError)
         attempt(lambda: kev_config(paths).sources, ConfigError)
         attempt(lambda: recorded_offset(paths), RemapError)

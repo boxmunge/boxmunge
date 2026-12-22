@@ -52,7 +52,7 @@ above. The plugin cannot request access in its own schema-4 manifest.
 
 Default platform reads need no project consent: `status.get`, `health.get`,
 `jobs.list`, `job.get`, `project.get`, `backups.list`, `metrics.get`, `traffic.get`,
-`shield.get` and `usage.get`. This list excludes app
+`shield.get`, `usage.get` and `schedule.get`. This list excludes app
 catalog/data, logs, environment, config, secrets and raw files. Platform actions
 are off until manage consent exists. There is no `platform` manifest key.
 Appearance/theme reads remain cosmetic; only a UI-role plugin may set appearance.
@@ -372,6 +372,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `traffic.get` | `project`? | Web traffic per 15 min and 24 h window, box-wide and per project, with a series per window; see [Web traffic and shield](#web-traffic-and-shield) |
 | `shield.get` | none | CrowdSec bans and the last day's top attack kinds in plain words, failed passkey sign-ins: counts only; see [Web traffic and shield](#web-traffic-and-shield) |
 | `usage.get` | `window` (`24h`, `7d` or `30d`) | Each project's CPU seconds, requests and bytes out over the window, with the rest of the box's, for share-of-box charts; see [Usage history](#usage-history) |
+| `schedule.get` | none | The box's scheduled jobs: which run now, how each last ended, when each runs next; see [Scheduled jobs](#scheduled-jobs) |
 | `project.get` | `project` | `backup_type`, `backup_available` (whether the manifest enables backups), `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `project`, `exit_code`, `status`, `smoke`, and optional `admin` listener health |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
@@ -963,7 +964,7 @@ the audit log over 24 hours. The result:
 | `bans` | `active` (bans in force), `new_24h` (bans issued), `alerts_24h` (attacks detected), `capped` (true when the day had 2000 alerts or more: the two 24 h counts are of the newest 2000) |
 | `scenarios_24h` | Up to 8 `{scenario, label, alerts}`, most alerts first; `label` is plain words, e.g. `crowdsecurity/ssh-bf` is "SSH password guessing". A scenario that is not `author/name` (a manual ban's free text) is `manual` ("Manual ban") or `other` ("Other") |
 | `passkey_failures` | `count_24h`, and `since`: the count is whole from then (later than 24 hours ago when the audit log was rotated or is longer than the watcher reads on start) |
-| `firewall` | Packets the firewall dropped, counts only (see below) |
+| `firewall` | Packets the firewall dropped, counts only, and what they are (see below) |
 | `unavailable` | `{source, reason}` for `bans`, `alerts` or `passkeys`; that source's fields are `null` |
 
 Reasons: `CrowdSec not installed`, `source unreadable`, `source output too large`,
@@ -1000,6 +1001,44 @@ trusted` (not root's alone), `firewall record dated in the future` and
 `first reading pending`. If the watcher itself fails, both reads answer `failed`
 for 30 seconds and then start a fresh run. The preview adapters relay
 `/api/traffic` (`project`?) and `/api/shield`.
+
+**What the drops are.** `firewall.detail` comes from a second record root's
+tick refreshes every 15 minutes, counts only, never an address:
+
+| Field | Meaning |
+|---|---|
+| `as_of` | When root last wrote the record; `null` when there is none |
+| `ports` | `{logged, unparsed, top}`: UFW's `[UFW BLOCK]` and `[UFW LIMIT BLOCK]` kernel log lines of the last 24 hours this boot (`journalctl -k`, at most 20 seconds and 16 MiB), and the 5 most blocked `{proto, port, count}` (`port` is `null` for ICMP and other protocols without one); `unparsed` counts UFW lines without `PROTO`, left out of `top`. UFW rate-limits its log, so these are a sample of the drops, not every one |
+| `bans` | `{total, top}`: CrowdSec's active bans, and the 8 largest groups `{scenario, label, origin, count}`, counted read-only in CrowdSec's database. `origin`: `crowdsec` (detected on this box), `community` (the community blocklist), `lists` (subscribed blocklists), `manual` (cscli or the console) or `other`; `scenario` and `label` as in `scenarios_24h` |
+| `unavailable` | `{source, reason}` for `ports` or `bans`; that field is `null` |
+
+Reasons: `source unreadable`, `source output too large`, `unexpected source
+format` (a ban whose end time cannot be read),
+`CrowdSec not installed`, `firewall detail not recorded yet`, `firewall detail
+record stale` (not written in 45 minutes), `firewall detail record not
+trusted`, `firewall detail record dated in the future` and `first reading
+pending`.
+
+### Scheduled jobs
+
+`schedule.get` is a default read at the observe level. systemd's timers start
+boxmunge's periodic work and a few of the OS's own; root's five-minute health
+tick asks systemd about each (one `systemctl show` with explicit properties,
+`TZ=UTC` and `LC_ALL=C`, at most 10 seconds) and keeps the answer in a record the API worker reads. The
+answer is as of that tick: a job that started or ended since shows as it was
+then. The health tick itself is not listed; `as_of` is its last run.
+
+| Field | Meaning |
+|---|---|
+| `as_of` | When root last wrote the record; `null` when there is none |
+| `jobs` | Running jobs first, then by next run. Each: `unit` (the systemd service), `label` (plain words), `kind` (`boxmunge` or `os`: AIDE's `dailyaidecheck`, `apt-daily`, `apt-daily-upgrade`, listed only when installed), `state`, `started_at` (while running), `last`, `last_trigger_at` (when its timer last fired; kept across reboots, unlike `last`), `next_at` (`null` while its timer is stopped) |
+| `state` | `running`; `scheduled` (its timer waits); `off` (its timer is stopped: it runs only when started by hand); `missing` (a boxmunge timer systemd does not know) |
+| `last` | The last run since boot, `null` if none or while running: `started_at`, `ended_at`, `ok`, `result` (systemd's, with `_` for `-`: `success`, `exit_code`, `signal`, `core_dump`, `timeout`, `watchdog`, `start_limit_hit`, `resources`, `oom_kill`, `exec_condition`, `protocol` or `other`) and `exit_status` (the exit code, or the signal's number) |
+| `unavailable` | `null`, or why `jobs` is empty or old: `source unreadable`, `source output too large`, `unexpected source format` (a time systemd printed in another form than `@<seconds>` for `*Timestamp` or `Tue 2026-12-22 02:01:08 UTC` for a timer's next and last run, a unit missing from its answer), `schedule not recorded yet`, `schedule record stale` (not written in 15 minutes; the last `jobs` are kept), `schedule record not trusted`, `schedule record dated in the future` |
+
+The nightly maintenance job runs the CVE scan and then the container update,
+each allowed to fail without failing the job: their own alerts report them.
+The preview adapters relay `/api/schedule`.
 
 ### Usage history
 
@@ -1515,7 +1554,10 @@ not require the root security flag. Creating and extending also require permissi
 to read the bound project with `project.get`. Ending remains available after the
 plugin loses that project permission.
 
-- `walls.create` takes `{layout, label, project?, days?}`. Labels have 1–40
+- `walls.create` takes `{layout, label, project?, days?}`. The starter sends no
+  `project` any more: a view's panels name their own projects. `project` and the
+  `X-Boxmunge-Wall: <layout>@<project>` form serve only screens made from a
+  project template before 0.13.6, and go in 0.14. Labels have 1–40
   printable characters without control or bidi characters; `days` is 7, 30 or
   90 (default 30). The host comes from the caller's active registration.
   It returns `{id, url}`: a single-use pairing link valid for ten minutes.
@@ -1614,6 +1656,15 @@ It validates grid and panel numbers before setting CSS and explains broken panel
 HTTP 401, 403 and 410 stop polling. Unreadable responses show a plain message;
 transient failures back off, then stop after five failed polls with a reload prompt.
 
+A screen can also show three box reads, through closed projections of at most
+50 rows with fixed fields and plain reason words: `metrics.get` (`project?`,
+`limit?`), `traffic.get` (`project?`; no firewall or shield counts) and `usage.get`
+(`window`: `24h`, `7d` or `30d`; staging is folded into the `other` figures), and
+the `donut` panel type. Series from `metrics.get` and `traffic.get` are
+downsampled across the whole window. `GET /api/layouts` reports each panel's
+screen verdict, computed by the code that enforces it, so an editor never keeps
+its own copy of the safe list.
+
 Screen reads have their own two-request lane and four-request backlog, separate
 from owner reads. Successful wall-safe panel projections are coalesced and reused
 for ten seconds per layout, project, panel and layout revision. Raw reads and
@@ -1667,11 +1718,45 @@ or as `"**** (short; hidden)"` when the value is short. The secret key and the
 application token show only as `"set"` or `null`. A remote written as an inline
 rclone connection string, which can carry keys, is reported only as `inline: true`.
 `default_path` is the path inside the bucket that the dashboard should suggest.
-`settings.test_alerts` sends a test alert with the saved keys and returns
-`{"sent": true}`. It fails with `failed` if Pushover refuses the alert, and with
-`invalid_params` if no keys are set.
+`settings.test_alerts` sends a test alert to every configured channel and returns
+`{"sent": true, "channels": [{"name": "pushover", "type": "pushover", "delivered": true,
+"reason": null}]}`, one entry per channel. `sent` is true when at least one channel took
+the alert; `reason` says why a channel did not, with no URL path or secret. It fails with
+`failed` if no channel took the alert, and with `invalid_params` if none is configured.
 
-The four writes are high-risk and run inline. Each needs a fresh, single-use
+`settings.get` also returns `channels`, every usable channel (Pushover first when its
+keys are set, then the entries of `alerts.channels`), and `broken`:
+
+```json
+{"channels": [{"name": "phone", "type": "ntfy", "target": "https://ntfy.sh", "allow_private": false,
+               "secrets": {"topic": "****k9x2", "token": null, ...},
+               "last": {"at": "2026-12-19T04:00:00Z", "ok": true, "reason": null,
+                        "retry_after": null}},
+              {"name": "ops", "type": "discord", "target": "https://discord.com", "allow_private": false,
+               "secrets": {"webhook_url": "https://discord.com ****AbCd", ...}, "last": null}],
+ "broken": [{"name": "hook", "problem": "webhook_url must use https ..."}]}
+```
+
+`target` is the non-secret place the channel sends to (`scheme://host` of the server or webhook,
+the Telegram chat ID), or `null` for Pushover; it is for display. A change form fills in
+`server` (an ntfy channel's whole server URL, with its port and path) and `chat_id` (a
+Telegram channel's), each `null` for other types. `secrets` always has every secret field of
+every type (`user_key`, `app_token`, `topic`, `token`, `bot_token`, `webhook_url`,
+`hmac_secret`); each is `null` when the channel has none, or shows only its last four
+characters, as `"****abcd"` (`"**** (short; hidden)"` when short); `webhook_url` shows
+its scheme and host before that. `last` is root's record of the channel's last attempt, or
+`null` before the first; when that record cannot be read or trusted, or is missing for a
+channel in a boxmunge.yml unchanged for a day, `last` is `null` and
+`last_problem` says why and how to fix it (otherwise `null`), and the other channels are
+shown as usual. `broken` lists entries that cannot be used and why, so a client can offer to
+fix or remove them. The Pushover-only `alerts` key is unchanged.
+
+`settings.test_alert_channel` takes `{name}`, sends a test alert to that one channel, and
+returns `{name, type, sent: true}`. It uses a login `session_proof` and no passkey. A
+channel that does not take the alert is `failed`, with the reason; an unknown or broken
+`name` is `invalid_params`.
+
+The four writes above are high-risk and run inline. Each needs a fresh, single-use
 passkey approval through the normal approval flow, and none needs project
 consent or the security flag:
 
@@ -1694,6 +1779,20 @@ consent or the security flag:
   unless Pushover accepts it. It returns `{replaced}`.
 - `settings.clear_alerts` takes `{}` and turns alerts off, after which health's
   `alerts` check warns. It returns `{was_set}`.
+
+Two more writes manage the other alert channels, with the same approval flow and the
+same redaction (each secret is a keyed hash in the approval):
+
+- `settings.set_alert_channel` takes `{name, type}` plus that type's fields: ntfy
+  `topic` (required), `server`, `token`, `allow_private`; telegram `bot_token`, `chat_id`;
+  discord and slack `webhook_url`; webhook `webhook_url`, `hmac_secret` (64 hex),
+  `allow_private`. An existing `name` is replaced. A test alert is sent to the new
+  channel first, and nothing is saved unless it is delivered. It returns `{replaced}`.
+  Bad fields are `invalid_params`; a URL that breaks the network rules (https only,
+  `allow_private` for private addresses, never loopback or link-local) is refused the same way.
+- `settings.clear_alert_channel` takes `{name}` and removes that channel. It returns
+  `{type}`, the removed channel's type; a name no channel has is `failed`. Pushover is
+  cleared with `settings.clear_alerts`, not here (`pushover` is `invalid_params`).
 
 An approval binds the parameters with each secret replaced by a keyed hash. The
 approval page, the ceremony store and the nightly digest never hold a secret.
@@ -1801,10 +1900,10 @@ responses and assets cannot supply its theme. The gate and starter ship their
 own local CSS, fonts and fixed icons, generated from the same built-in tokens.
 The appearance read preserves a custom ID even if its installed files later
 become unreadable. A missing or broken selected custom theme makes health ERR
-and doctor FAIL, naming `sudo boxmunge-server ui theme list` and a repair. The
+and doctor FAIL, naming `ui theme list` (deploy shell) and a repair. The
 gate uses graphite and logs the failure once; login, enrolment and approvals
 remain available. The starter uses graphite and shows a persistent status
-banner naming the selected ID and the same command. The stored selection is
+banner naming the selected ID and a command that shows the reason. The stored selection is
 retained for inspection. See [THEMES.md](plugins/THEMES.md) for tokens and the fixed markup.
 Unreadable appearance state fails the read with `failed` and
 `details: {"reason":"appearance_unreadable"}`. Doctor fails and health warns,

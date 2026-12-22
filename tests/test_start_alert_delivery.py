@@ -34,7 +34,7 @@ def box(tmp_path: Path) -> BoxPaths:
 
 def _refuse(paths: BoxPaths, delivered: bool) -> int:
     """One refusal; how many times Pushover was tried."""
-    with patch("boxmunge.notify.send_notification", return_value=delivered) as send:
+    with patch("boxmunge.alert_channels.pushover.send_notification", return_value=delivered) as send:
         compose_guard._refused(paths, NAME, "health", REASON)
     return send.call_count
 

@@ -42,7 +42,7 @@ SCOPES = ("box", "project")
 WHENS = ("before", "after")
 KINDS = ("required", "recommended", "fact")
 FILES = ("manifest.yml", "compose.yml", "Dockerfile")
-CLASSES = ("feature", "breakfix", "security")
+CLASSES = ("feature", "breakfix", "security")  # wire values; feature is historical
 # The upgrade shim's NOTES_MAX_BYTES: every box refuses a larger document.
 MAX_BYTES = 1_048_576
 TEXT_LIMITS = {"title": 100, "change": 1000, "verify": 500}

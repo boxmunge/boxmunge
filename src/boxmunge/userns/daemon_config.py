@@ -89,3 +89,22 @@ def merged_daemon_json(raw: bytes | None) -> bytes:
               "userns-remap": DAEMON_REMAP_VALUE, "storage-driver": "overlay2",
               "features": {**doc.get("features", {}), "containerd-snapshotter": False}}
     return (json.dumps(merged, indent=4) + "\n").encode()
+
+
+def ipv6_nat_blocker(doc: dict[str, Any]) -> str | None:
+    """Why Docker would not DNAT IPv6 to a container with the visitor's own
+    address, or None. Docker 27+ has ip6tables on unless daemon.json turns it
+    (or iptables) off; then docker-proxy relays IPv6 from the network's
+    gateway, one address for every visitor. Keep in step with
+    bootstrap/caddy-edge.sh's ipv6_blocker."""
+    for key in ("iptables", "ip6tables"):
+        if doc.get(key) is False:
+            return (f'"{key}": false in daemon.json stops Docker forwarding IPv6 with the '
+                    f"visitor's address")
+    return None
+
+
+def userland_proxy_off(doc: dict[str, Any]) -> bool:
+    """daemon.json turns docker-proxy off: nothing then answers a published
+    port on the host's own IPv6 loopback."""
+    return doc.get("userland-proxy") is False

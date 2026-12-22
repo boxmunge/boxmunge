@@ -52,6 +52,14 @@ def last_started(project_name: str, paths: BoxPaths) -> datetime | None:
     return _parse_ts(deploy_state.get("last_started_at", ""))
 
 
+def first_deployed(project_name: str, paths: BoxPaths) -> datetime | None:
+    """When the project was first deployed, from its deploy state; None when
+    no first deploy is recorded (a project deployed before it was kept).
+    Raises StateError."""
+    deploy_state = read_state(paths.project_deploy_state(project_name))
+    return _parse_ts(deploy_state.get("first_deployed_at", ""))
+
+
 def _within_deploy_grace(project_name: str, paths: BoxPaths, now_iso: str) -> bool:
     """True if the project was started within DEPLOY_GRACE_SECONDS.
 

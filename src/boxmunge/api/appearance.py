@@ -115,7 +115,7 @@ def write(paths, params):
                 why = 'theme is not installed' if isinstance(exc, FileNotFoundError) else str(exc)
                 raise ActionError(ErrorCode.INVALID_PARAMS,
                     f"Cannot select theme {params['theme']!r}: {why}. Valid built-ins: "
-                    + ', '.join(theme_ids()) + '. Run sudo boxmunge-server ui theme list for installed themes.') from exc
+                    + ', '.join(theme_ids()) + '. Run ui theme list over SSH for installed themes.') from exc
             _write_locked(paths, params)
     return dict(params)
 
@@ -134,5 +134,5 @@ def _write_locked(paths, params):
 class CustomThemeUnreadable(ValueError):
     def __init__(self, identity, reason):
         super().__init__(f"Selected theme {identity!r} cannot be read: {reason}. "
-            "Run sudo boxmunge-server ui theme list for the reason, then reinstall it "
+            "Run ui theme list over SSH for the reason, then reinstall it "
             "or select a built-in theme. The gate and starter show the default meanwhile.")

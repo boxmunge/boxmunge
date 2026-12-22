@@ -20,6 +20,7 @@ _EXPIRY = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z')
 _PROJECT = re.compile(r'[a-z0-9][a-z0-9-]{0,62}')
 _NAME = re.compile(r'[a-z][a-z0-9_]{0,62}')
 _UNAVAILABLE = 'Cannot update this status screen. Ask the owner to check the dashboard.'
+_NOT_ON_SCREEN = 'This panel is not available on this screen.'
 
 
 class Refused(Exception):
@@ -53,12 +54,15 @@ def _binding(headers):
     return *match.groups(), expiry
 
 
-def _read(reader, method, target, params=None):
+def _read(reader, method, target, params=None, *, panel=False):
     try:
         status, envelope = reader(method, target, params)
     except Exception as exc:
         # Transport exceptions can include local socket paths or API details.
         raise Refused(503, _UNAVAILABLE) from exc
+    if panel and status in (403, 404):
+        # A panel naming a project the plugin grant cannot read: a fixed message, never apid's own words.
+        raise Refused(403, _NOT_ON_SCREEN)
     if (status != 200 or not isinstance(envelope, dict) or envelope.get('ok') is not True
             or not isinstance(envelope.get('data'), dict)):
         raise Refused(503, _UNAVAILABLE)
@@ -81,8 +85,7 @@ def _layout(reader, identity, project):
     return record, 200
 
 
-SCREEN_PANEL_TYPES = frozenset({'stat', 'sparkline', 'heading', 'health-strip', 'table', 'timeline',
-                                'status-grid', 'chart', 'feed', 'action'})
+SCREEN_PANEL_TYPES = frozenset({*wall_views.SAFE_PANEL_TYPES, 'action'})
 
 
 def _display(record):
@@ -127,8 +130,8 @@ def _panel_data(reader, name, params):
                 or not isinstance(arguments, str) or len(arguments.encode('utf-8')) > 16384):
             raise Refused(403, 'This status screen has an invalid app data binding.')
         json.loads(arguments)
-        return _read(reader, 'GET', f'/v1/apps/{project}/data/{endpoint}?' + urlencode({'arguments': arguments}))
-    return _read(reader, 'POST', '/v1/actions/' + name, params)
+        return _read(reader, 'GET', f'/v1/apps/{project}/data/{endpoint}?' + urlencode({'arguments': arguments}), panel=True)
+    return _read(reader, 'POST', '/v1/actions/' + name, params, panel=True)
 
 
 def serve(path: str, query: str, headers: Mapping[str, str], reader: Callable) -> tuple[int, list[tuple[str, str]], bytes] | None:

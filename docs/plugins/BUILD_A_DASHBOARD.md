@@ -47,8 +47,8 @@ it when a supervising process closes its input.
 | `dashboard-starter/shell.js`, `home.js`, `share-model.js`, `share.js`, `project.js`, `appdata.js` | Rail and top bar; the Box screen; its by-project donuts (pure model, then drawing); the Project screen; app data and app actions |
 | `dashboard-starter/actions.js`, `sheets.js` | Action runner (low-risk on click, passkey through the gate popup, job polling); job, jobs, logs and action sheets |
 | `dashboard-starter/charts.js` | Live canvas charts fed by the store's metrics history |
-| `dashboard-starter/settings.js`, `screens.js`, `customise.js`, `main.js` | Settings modal; status screens; layout editing; boot and routing |
-| `dashboard-starter/app.css`, `home.css`, `share.css`, `project.css`, `settings.css`, `sheets.css` | Owner-screen rules, token-only, without theme selectors |
+| `dashboard-starter/settings.js`, `screens.js`, `views.js`, `customise.js`, `main.js` | Settings modal; status screens; the Views menu and view page; view editing; boot and routing |
+| `dashboard-starter/app.css`, `home.css`, `share.css`, `project.css`, `settings.css`, `sheets.css`, `screens.css`, `views.css` | Owner-screen rules, token-only, without theme selectors |
 | `dashboard-starter/tokens.css`, `themes.json` | Generated built-in theme values and ids |
 | `dashboard-starter/layouts/*.json`, `layout.schema.json` | Built-in overview and project-scoped layouts, with their format |
 | `dashboard-starter/layout.js`, `panels/`, `editor*.js`, `style.css`, `wall.*` | Layout renderer, panel modules and editor; used by Customise and status screens only |
@@ -74,14 +74,15 @@ The preference is stored by apid, so the gate reads the same value independently
 Local browser mode and glass overrides stay in that browser.
 
 The owner screens (Box and Project) are designed pages, not rendered from
-layouts. Layout files drive the status screens shown on a TV or tablet, and
-**Settings > Layout > Customise** edits them (desktop only). A
+layouts. Custom **views** are layouts the owner designs: the **Views** menu in the
+top bar opens one (`#/v/<id>`), status screens on a TV or tablet show them, and
+**Edit** (or **Settings > Layout > Customise**) changes them (desktop only). A
 `/data/layouts/<id>.json` file overrides the shipped layout with the same id
 and is marked as different from the shipped copy. Loading never rewrites it.
-Project-scoped layouts show a picker containing only granted projects; `@scope`
-is replaced before the normal grant check. Unknown panel types and refused
-sources remain visible as broken panels. Customise can save, duplicate,
-download or revert layouts; see the
+Each panel names its own project, and the project must be one the plugin may
+read. Project-scoped layouts are templates: **New view** copies one and asks
+which project. Unknown panel types and refused sources remain visible as broken
+panels. Customise can save, duplicate, download or reset views; see the
 [editor guide](CUSTOM_DASHBOARDS.md#4-customisation-in-0131).
 
 ## Browser contract
@@ -112,7 +113,8 @@ download or revert layouts; see the
 | GET `/api/session` | POST `/v1/session` | Current session, with the gate proof forwarded by the backend |
 | GET `/api/security/{sessions,passkeys,signins,audit,shield}` | `/v1/security/…` | Without `approval_id`, runs on the sign-in session; with one, GET carrying that approval. Only `signins` and `audit` accept `limit` and `cursor`; needs the root security flag |
 | POST `/api/settings`, `/api/settings/test-alerts` | `settings.get`, `settings.test_alerts` | Empty body; run on the sign-in session |
-| POST `/api/settings/{set-offsite,clear-offsite,set-alerts,clear-alerts}` | `settings.*` | Closed `params` and a fresh `approval_id`; passkey approved |
+| POST `/api/settings/test-alert-channel` | `settings.test_alert_channel` | `{name}` of one alert channel; run on the sign-in session |
+| POST `/api/settings/{set-offsite,clear-offsite,set-alerts,clear-alerts,set-alert-channel,clear-alert-channel}` | `settings.*` | Closed `params` and a fresh `approval_id`; passkey approved |
 | POST `/api/status-screens[/{create,extend,end}]` | `walls.list`, `walls.*` | List, then closed `params` and a fresh `approval_id` for changes |
 | POST `/api/session-end` | `sessions.end` | `id` and `approval_id`; requires the root security flag and a passkey |
 
@@ -271,6 +273,10 @@ The starter Dockerfiles build a private plugin image from the repository root.
 Its manifest lives at `/boxmunge/manifest.yml` in the image. A publisher must sign
 that exact image. Installation verifies its digest and the operator's chosen
 publisher identity before starting it. No image is published by these examples.
+
+A plugin install also scans the Dockerfile's build bases, builder stages included.
+Use lean builders (`golang:<v>-alpine`) and check a base first with
+`trivy image <base@digest>`; see [Publishing](PUBLISHING.md).
 
 The local build is only a build check. To distribute it, publish an explicit
 `X.Y.Z` registry tag, resolve and keylessly sign that exact image digest, and

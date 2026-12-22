@@ -94,10 +94,12 @@ report_failure(os.environ['BM_VERSION'], os.environ['BM_FROM_VERSION'], os.envir
 " || { log "WARNING: the upgrade failure report could not be sent"; } || :
 }
 
-# notify_via <python> <title> <message> [priority]: send a Pushover alert
-# through that venv's python, its title prefixed with [<hostname>]. Returns 0
-# when sent, 3 when Pushover is not configured, anything else when it could
-# not be sent. A bare load_config stops over no setting the alert does not
+# notify_via <python> <title> <message> [priority]: send an alert to every
+# alert channel through that venv's python, its title prefixed with
+# [<hostname>]. Returns 0 when at least one channel took it, 3 when no channel
+# is configured, anything else when it could not be sent. A venv from before
+# 0.13.6 has no boxmunge.alert_channels and sends to Pushover only, as that
+# release did. A bare load_config stops over no setting the alert does not
 # use, in any release: an older shim still in memory during the hop calls it
 # exactly like this.
 notify_via() {
@@ -105,17 +107,30 @@ notify_via() {
     BM_TITLE="$title" BM_MESSAGE="$message" BM_PRIORITY="$priority" "$python" -c "
 import os, sys
 from boxmunge.config import load_config
-from boxmunge.pushover import send_notification
 from boxmunge.paths import BoxPaths
-config = load_config(BoxPaths())
-po = config.get('pushover', {})
-if not (po.get('user_key') and po.get('app_token')):
+paths = BoxPaths()
+config = load_config(paths)
+title, message = os.environ['BM_TITLE'], os.environ['BM_MESSAGE']
+priority = int(os.environ['BM_PRIORITY'])
+try:
+    from boxmunge.alert_channels import channels
+    from boxmunge.alert_channels.send import Alert, deliver
+except ImportError:   # a release before 0.13.6: Pushover only
+    from boxmunge.pushover import send_notification
+    po = config.get('pushover', {})
+    if not (po.get('user_key') and po.get('app_token')):
+        sys.exit(3)
+    # Every alert's title starts with the box's hostname, as notify does.
+    title = '[%s] %s' % (config['hostname'], title)
+    sys.exit(0 if send_notification(po['user_key'], po['app_token'], title, message,
+                                    priority) else 1)
+from datetime import datetime, timezone
+usable = channels(config)[0]
+if not usable:
     sys.exit(3)
-# Every alert's title starts with the box's hostname (boxmunge.notify does the
-# same for the rest), so an operator with several boxes knows which one it is.
-title = '[%s] %s' % (config['hostname'], os.environ['BM_TITLE'])
-sys.exit(0 if send_notification(po['user_key'], po['app_token'], title, os.environ['BM_MESSAGE'],
-                                int(os.environ['BM_PRIORITY'])) else 1)
+alert = Alert(box=str(config['hostname']), title=title, message=message, priority=priority,
+              component='upgrade', time=datetime.now(timezone.utc))
+sys.exit(0 if any(o.delivered for o in deliver(paths, usable, alert)) else 1)
 " 2>/dev/null
 }
 

@@ -67,7 +67,7 @@ def test_restart_skips_refused_projects(paths) -> None:
 
 
 @patch("boxmunge.commands.upgrade_cmd.caddy_reload")
-@patch("boxmunge.notify.send_notification", return_value=True)
+@patch("boxmunge.alert_channels.pushover.send_notification", return_value=True)
 @patch("boxmunge.compose_guard.compose_up")
 def test_apply_does_not_rebuild_or_rerun_refused_project(
     up, pushover, _reload, paths, capsys,
@@ -92,7 +92,7 @@ def test_apply_does_not_rebuild_or_rerun_refused_project(
 
 
 @patch("boxmunge.commands.upgrade_cmd.caddy_reload")
-@patch("boxmunge.notify.send_notification", return_value=True)
+@patch("boxmunge.alert_channels.pushover.send_notification", return_value=True)
 @patch("boxmunge.compose_guard.compose_up")
 def test_no_alert_when_nothing_is_refused(up, pushover, _reload, paths) -> None:
     paths.project_compose("bad").write_text("services:\n  web:\n    image: nginx:1.25\n")
@@ -102,7 +102,7 @@ def test_no_alert_when_nothing_is_refused(up, pushover, _reload, paths) -> None:
     assert len(up.call_args_list) == 2
 
 
-@patch("boxmunge.notify.send_notification", return_value=True)
+@patch("boxmunge.alert_channels.pushover.send_notification", return_value=True)
 @patch("boxmunge.compose_guard.compose_up")
 def test_dry_run_reports_projects_the_new_validator_refuses(
     up, pushover, paths, capsys,

@@ -56,7 +56,7 @@ class _Exec:
 def test_the_periodic_tick_sets_the_context(paths):
     run = _Exec()
     with patch("boxmunge.service_exec.run_bounded", run), \
-         patch("boxmunge.notify.send_notification", MagicMock(return_value=True)):
+         patch("boxmunge.alert_channels.pushover.send_notification", MagicMock(return_value=True)):
         assert run_check_all(paths, read_only=False) == 0
     [cmd] = run.cmds
     assert cmd[:4] == ["docker", "exec", "-e", PERIODIC_ENV]

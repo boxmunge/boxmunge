@@ -64,6 +64,15 @@ def inspect(source, version, publisher):
     verify_identity(publisher, parsed.repository, digest)
     image = parsed.by_digest(digest)
     docker("pull", "--quiet", image)
+    try:
+        return _read_manifest(image)
+    except Exception as exc:
+        exc.pulled = image  # the plugin runner removes a refused pull nothing pins
+        raise
+
+
+def _read_manifest(image):
+    """The pulled image's /boxmunge/manifest.yml, read without running it."""
     _refuse_reserved_labels(image)
     name = "boxmunge-plugin-inspect-" + uuid.uuid4().hex[:12]
     created = False

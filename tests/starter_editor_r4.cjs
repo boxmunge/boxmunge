@@ -136,7 +136,7 @@ const tick = () => new Promise(setImmediate);
     const {host} = await setup();
     reply = {status: 409, error: {code: 'already_shipped', message: 'Already the shipped layout; nothing to revert.'}};
     await button(host, S.revert).click(); await button(host.querySelector('dialog'), S.revert).click();
-    assert.match(host.textContent, /Already the shipped layout/); assert.doesNotMatch(host.textContent, /changed elsewhere/);
+    assert.match(host.textContent, /Already the original/); assert.doesNotMatch(host.textContent, /changed elsewhere/);
     assert.equal(button(host, S.keepMine), undefined);
   });
   assert.deepEqual(failures, []);

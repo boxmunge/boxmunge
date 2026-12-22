@@ -26,7 +26,7 @@ from tests.test_commands.cve_helpers import (
 @pytest.fixture
 def docker(monkeypatch):
     monkeypatch.setattr(
-        "boxmunge.notify.send_notification", lambda *a, **k: True,
+        "boxmunge.alert_channels.pushover.send_notification", lambda *a, **k: True,
     )
     return Docker(monkeypatch)
 

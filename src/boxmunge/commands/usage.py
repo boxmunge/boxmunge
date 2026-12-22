@@ -18,15 +18,17 @@ USAGE: dict[str, str] = {
 
 Root's deploy helper sets up app keys from the registered project's deployed
 admin service and recorded numeric user. No UID/GID, path or unit arguments
-are accepted. Deploy uses the installed boxmunge-app-keys sudoers helper.
-For explicit repair, use sudo boxmunge-server ui app-keys.""",
+are accepted. Internal: deploy runs it through the installed boxmunge-app-keys
+sudoers helper; nothing to run by hand. For explicit repair, use
+sudo boxmunge-server ui app-keys.""",
     "plugin-consent": """Usage: boxmunge plugin-consent publish <project>
        boxmunge plugin-consent remove <project>
 
-Run as root with sudo boxmunge-server plugin-consent. Root publishes consent
-from the project's recorded active release, or removes
-its snapshot and project box-consent entries. No release, path or consent
-can be supplied. Deploy, rollback and delete use the installed sudoers helper.""",
+Internal: deploy, rollback and delete run it through the installed
+boxmunge-consent-snapshot sudoers helper; nothing to run by hand. Root
+publishes consent from the project's recorded active release, or removes its
+snapshot and project box-consent entries. No release, path or consent can be
+supplied.""",
     "help": """\
 Usage: boxmunge help [command]
 
@@ -430,14 +432,18 @@ Build a validated project bundle (normally run by the client).""",
 Usage: boxmunge upgrade [--dry-run | --apply] [--skip-self-test]
        boxmunge upgrade --target VERSION   (deploy shell only)
        boxmunge upgrade --repair-deps      (deploy shell only)
+       boxmunge upgrade --clear-blocklist VERSION   (deploy shell only)
 
 Upgrade the boxmunge platform. From the deploy shell, plain `upgrade`,
-`upgrade --target` and `upgrade --repair-deps` go through the root upgrade
-shim; there only those and --dry-run are accepted. --target refuses a version
-older than the installed one. --repair-deps installs the installed release's
-hash-pinned dependencies (MCP among them) into the live environment from its
-signed bundle; it works during probation. As root, run the shim itself:
-boxmunge-upgrade target VERSION, or boxmunge-upgrade repair-deps.
+`upgrade --target`, `upgrade --repair-deps` and `upgrade --clear-blocklist`
+go through the root upgrade shim; there only those and --dry-run are
+accepted. --target refuses a version older than the installed one.
+--repair-deps installs the installed release's hash-pinned dependencies (MCP
+among them) into the live environment from its signed bundle; it works during
+probation. --clear-blocklist forgets that an upgrade to VERSION failed on this
+box, so auto-update or `upgrade` may try it again once the cause is fixed (a
+newer release is installed without it). As root, run the shim itself:
+boxmunge-upgrade target VERSION, repair-deps or clear-blocklist VERSION.
   --dry-run         Check migrations and config regeneration; change nothing
   --apply           Migrate/regenerate/restart only (called by the shim)
   --skip-self-test  Skip the post-upgrade self-test""",
@@ -509,7 +515,11 @@ their checked start, and paused, quarantined and monitor-stopped ones stay down.
 A failure alerts, and a failed daemon is rolled back.
 --now patches now, whatever the setting and the time. --status shows the
 setting, what is pending and the last run, and changes nothing.
-Operator-only: run it as root, as boxmunge-server.""",
+From the deploy shell: `docker-patch --status` shows root's docker-patching
+health result (its age included), and `docker-patch --now` runs root's fixed
+boxmunge-docker-patch helper, which starts the patch as its own system unit
+(a dropped SSH session does not stop it) and prints the state afterwards.
+The scheduled run (no flag) is the timer's.""",
     "_discover-update": """\
 Usage: boxmunge _discover-update --json [--auto]
 
@@ -569,6 +579,21 @@ Usage: boxmunge _caddy-sites-check
 Internal: exit 1, naming the file, while a site file in caddy/sites names the
 UI sign-in host or a plugin's UI host (or what reserves them cannot be read).
 Run by install.sh before it recreates or reloads Caddy itself. Reads only.""",
+    "_caddy-ingress-restore": """\
+Usage: boxmunge _caddy-ingress-restore
+
+Internal: put the UI's ingress networks (the gate's and each installed plugin's)
+back into caddy/compose.yml after install.sh replaces it from the release.
+Writes the Compose file only. Run by install.sh, as root, before it recreates Caddy.""",
+    "_aide-rebaseline": """\
+Usage: boxmunge _aide-rebaseline
+
+Internal: rebuild AIDE's database under boxmunge's rules, once, when that is
+safe. Checks the old database against the new rules; if every difference is
+in Docker or containerd data or in boxmunge's own files it rebuilds the
+database, otherwise it leaves it and records why (health's aide row shows
+it). Started by install.sh as a background unit, as root, the first time the
+rules take effect.""",
     "_kev-prime": """\
 Usage: boxmunge _kev-prime
 

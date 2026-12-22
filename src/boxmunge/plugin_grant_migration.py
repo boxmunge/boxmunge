@@ -143,6 +143,11 @@ def _publish_project(paths, project):
     try:
         publish(paths, project)
     except Exception as exc:
+        from boxmunge.project_inventory import _records_a_deploy
+        never = isinstance(exc, FileNotFoundError) or str(exc).startswith('Active release_id')
+        if never and not _records_a_deploy(paths.project_deploy_state(project)):
+            return (f'WARNING: {project}: consent snapshot skipped: not deployed yet; '
+                    f'its custom consent starts empty until its first deploy.')
         return f'WARNING: {project}: consent snapshot skipped: {type(exc).__name__}: {exc}'
     return None
 

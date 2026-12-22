@@ -54,7 +54,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     pre-pass (docker-userns, backup alerts, certificates, and as root the
     retry of backup adoptions an upgrade deferred and the root health
     record) that fails, are reported the same way. As root the tick also
-    records firewall drops; that never fails the tick.
+    records firewall drops, what they are and the scheduled jobs' states;
+    none of those fails the tick.
 
     Returns the worst per-project status (0 ok, 1 warning, 2 critical),
     at least 1 if any project could not be checked, and 2 if docker-userns
@@ -92,6 +93,9 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
                              lambda: retry_pending(paths))[0]:
                 worst = max(worst, 1)
                 soak_bad.append("backup adoption failed")
+            from boxmunge.worker_heal import heal
+            # Like the firewall drop record: a failure is logged, and does not fail the tick.
+            _pre_pass(paths, "the dashboard worker heal", lambda: heal(paths))
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
@@ -131,6 +135,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
 def _finish_tick(paths, read_only, worst, soak_bad):
     if not read_only and running_as_root():
         _record_firewall_drops(paths)
+        _record_firewall_detail(paths)
+        _record_scheduled_jobs(paths)
         # After the projects: a slow image pull never delays their checks.
         _update_dashboard(paths)
         # An unclaimed dashboard switches itself off at its deadline (ui_claim).
@@ -206,6 +212,22 @@ def _record_firewall_drops(paths: BoxPaths) -> None:
     stale or missing."""
     from boxmunge.firewall_drops.record import tick as firewall_tick
     _pre_pass(paths, "the firewall drop record", lambda: firewall_tick(paths))
+
+
+def _record_firewall_detail(paths: BoxPaths) -> None:
+    """Root's record of what the firewall drops (firewall_drops.detail):
+    blocked ports from the kernel log, CrowdSec's bans by kind. As the drop
+    record, its failures are logged once a day and never fail the tick."""
+    from boxmunge.firewall_drops.detail import tick as detail_tick
+    _pre_pass(paths, "the firewall detail record", lambda: detail_tick(paths))
+
+
+def _record_scheduled_jobs(paths: BoxPaths) -> None:
+    """Root's record of the scheduled jobs' states (scheduled_jobs.record),
+    for the dashboard's Running now. As the drop record, its failures are
+    logged once a day and never fail the tick."""
+    from boxmunge.scheduled_jobs.record import tick as jobs_tick
+    _pre_pass(paths, "the scheduled jobs record", lambda: jobs_tick(paths))
 
 
 def _update_dashboard(paths: BoxPaths) -> None:

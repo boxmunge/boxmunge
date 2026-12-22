@@ -108,7 +108,7 @@ def test_safe_box_reads_use_existing_action_path(reader, source, params, result,
     assert bound == ({'limit': 50} if source == 'jobs.list' else {'project': 'shop'} if source in {'project.get', 'backups.list'} else params)
 
 
-@pytest.mark.parametrize('kind', ['stat', 'sparkline', 'heading', 'health-strip', 'table', 'timeline', 'status-grid', 'chart', 'feed'])
+@pytest.mark.parametrize('kind', ['stat', 'sparkline', 'heading', 'health-strip', 'table', 'timeline', 'status-grid', 'chart', 'feed', 'donut'])
 def test_fixed_safe_panel_types(reader, kind):
     reader.save(document(kind=kind))
     decoded(serve(reader))
@@ -221,12 +221,33 @@ def test_unscoped_layout_needs_no_project(reader):
     assert decoded(serve(reader, headers={**HEADERS, 'X-Boxmunge-Wall': 'office'})) == {'checks': []}
 
 
-@pytest.mark.parametrize('response', [(403, {'ok': False, 'error': {'message': '/secret/path', 'code': 'forbidden'}}),
+@pytest.mark.parametrize('response', [(500, {'ok': False, 'error': {'message': '/secret/path', 'code': 'failed'}}),
     (200, {'ok': True, 'data': []}), (200, {'ok': False}), (200, {}), (200, {'ok': True, 'data': {'json': 'broken'}})])
 def test_unexpected_or_refused_apid_result_is_never_relayed(reader, response):
     reader.response = response
     error = decoded(serve(reader), 503)
     assert 'secret' not in json.dumps(error)
+
+
+@pytest.mark.parametrize('status', [403, 404])
+def test_panel_naming_an_unreadable_project_gets_a_fixed_message(reader, status):
+    reader.response = (status, {'ok': False, 'error': {'message': '/secret/path', 'code': 'forbidden'}})
+    error = decoded(serve(reader), 403)
+    assert error['message'] == 'This panel is not available on this screen.' and 'secret' not in json.dumps(error)
+
+
+@pytest.mark.parametrize('source,params,result,expected', [
+    ('metrics.get', {'limit': 5}, {'interval_s': 2, 'cpus': 1, 'samples': [], 'host': '/secret'}, {'interval_s': 2, 'cpus': 1, 'samples': []}),
+    ('traffic.get', {}, {'step_s': 10, 'since': None, 'windows': [], 'unavailable': [], 'firewall': {'x': 1}},
+     {'step_s': 10, 'since': None, 'windows': [], 'unavailable': []}),
+])
+def test_box_sources_are_projected_on_the_screen_read(reader, source, params, result, expected):
+    doc = document({'box': source}, 'chart')
+    doc['panels'][0]['params'] = params
+    reader.save(doc)
+    reader.response = (200, {'ok': True, 'data': result})
+    assert decoded(serve(reader)) == expected
+    assert reader.calls[0][1] == '/v1/actions/' + source
 
 
 def test_unreachable_reader_is_closed(reader):

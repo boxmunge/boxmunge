@@ -121,6 +121,7 @@ def test_fresh_install_is_remapped_and_caddy_works(daemon, tmp_path: Path) -> No
 
     compose = ["compose", "-f", str(root / "caddy" / "compose.yml")]
     docker("network", "create", "boxmunge-proxy", check=False)
+    docker("network", "create", "boxmunge-edge", check=False)
     try:
         up = docker(*compose, "up", "-d", "--wait", "--wait-timeout", "120", check=False)
         assert up.returncode == 0, up.stderr + docker("logs", "boxmunge-caddy", check=False).stderr
@@ -135,3 +136,4 @@ def test_fresh_install_is_remapped_and_caddy_works(daemon, tmp_path: Path) -> No
     finally:
         docker(*compose, "down", "-v", check=False)
         docker("network", "rm", "boxmunge-proxy", check=False)
+        docker("network", "rm", "boxmunge-edge", check=False)
