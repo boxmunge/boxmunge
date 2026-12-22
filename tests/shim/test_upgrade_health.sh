@@ -35,7 +35,7 @@ stub "$FIXTURE/venv/bin/boxmunge-server" 'case "$1" in
     --version) echo "boxmunge 1.5.0" ;;
     health) eval "$NEW_HEALTH"; exit ;;
     upgrade) [[ ! -e "$BOXMUNGE_APID_HOLD" ]] || echo "apply: held" >> "$BOXMUNGE_ROOT/calls"
-        [[ -z "${APPLY_FAILS:-}" ]] || exit 1 ;;
+        [[ -z "${APPLY_FAILS:-}" || "$2" != --apply ]] || exit 1 ;;
 esac
 exit 0'
 stub "$FIXTURE/venv/bin/python" 'if [[ "$1" == "-" ]]; then cat >/dev/null; exit 0; fi
