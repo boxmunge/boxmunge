@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Usage text for `identity` (application identity: realms, members, invites)."""
 
-# The Caddy-approval revert is P3's root command. Its name is not decided yet:
-# set it here, once, and every text that points at it follows.
-CADDY_APPROVAL_REVERT = "<CADDY-APPROVAL-REVERT: name pending from P3>"
+# The root command that reverts the Caddy approval to the previous digest (P3).
+CADDY_APPROVAL_REVERT = "sudo boxmunge-server supply-chain caddy-revert"
 
 IDENTITY_USAGE: dict[str, str] = {
     "identity": f"""\
