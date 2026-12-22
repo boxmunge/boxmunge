@@ -12,7 +12,7 @@ VERSION = "0.1.0"   # what fake_idp reports
 
 
 def service(**over) -> dict:
-    return {"enabled": True, "active": True, "pinned": {"digest": DIGEST, "version": VERSION},
+    return {"active": True, "digest": DIGEST, "version": VERSION,
             "containers": {n: f"ghcr.io/boxmunge/tungstenn-ng@{DIGEST}" for n in host_paths.CONTAINERS}} | over
 
 
@@ -20,11 +20,19 @@ def ship(exported_at: str, **over) -> dict:
     return {**empty_state(), "last_export_at": exported_at, "skipped_since": None} | over
 
 
+def adapted(*sites: tuple[list[str], list[str]]) -> dict:
+    """Caddy's adapted config shape: per site, a route matching its hosts whose handlers name route ids."""
+    return {"apps": {"http": {"servers": {"srv0": {"routes": [
+        {"match": [{"host": hosts}], "handle": [{"handler": "subroute", "routes": [
+            {"handle": [{"handler": "reverse_proxy", "rewrite": {"uri": f"/gate/check?route={rid}"}}]}
+            for rid in rids]}]} for hosts, rids in sites]}}}}}
+
+
 def gated_everywhere(paths, names):
-    """Adapted config naming every deployed gated route."""
+    """Adapted config gating every deployed gated route on its hosts."""
     data = realms.load(paths)
-    return {"routes": [f"/gate/check?route={g['route_id']}" for e in data["realms"].values()
-                       for m in e["members"].values() if m["deployed"] for g in m["deployed"]["gated"]]}
+    return adapted(*[(m["deployed"]["hosts"], [g["route_id"] for g in m["deployed"]["gated"]])
+                     for e in data["realms"].values() for m in e["members"].values() if m["deployed"]])
 
 
 def valid_cert(host):

@@ -20,6 +20,15 @@ class Findings:
         return max((s for s, _ in self.items), key=_RANK.__getitem__, default="ok")
 
 
+def as_root(command: str) -> str:
+    """A remedy that needs root, said once and the same way in every fix."""
+    return f"run sudo {command} (needs root)"
+
+
+def logs(unit: str) -> str:
+    return f"journalctl -u {unit} says why (reading it may need root)"
+
+
 def utc(text: str) -> datetime:
     """A timestamp with a time zone; a naive one is refused."""
     moment = datetime.fromisoformat(text.replace("Z", "+00:00"))

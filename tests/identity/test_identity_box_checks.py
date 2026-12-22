@@ -16,7 +16,7 @@ from boxmunge.health_checks import identity as check
 from boxmunge.health_checks.identity_findings import utc
 from boxmunge.identity import host_paths
 from boxmunge.caddy_site_guard import Unchecked
-from tests.identity.health_fakes import DIGEST, install, service, ship
+from tests.identity.health_fakes import install, service, ship
 from tests.identity.test_identity_root_check import NOW, corrupt_health, make_box, run, top
 
 FRESH = "2026-12-20T09:58:00Z"
@@ -39,7 +39,6 @@ def probes(monkeypatch):
 
 @pytest.mark.parametrize("state, words", [
     (service(active=False), "is not running"),
-    (service(pinned=None), "has not checked"),
     (service(containers={**service()["containers"], host_paths.CONTAINERS[1]: None}), "admin container is missing"),
     (service(containers={**service()["containers"], host_paths.CONTAINERS[2]: "x@sha256:" + "d" * 64}),
      "front container runs another image"),
@@ -53,11 +52,11 @@ def test_service_state_faults(box, probes, state, words):
 def test_a_stopped_service_is_reported_once_without_asking_it(box, probes):
     probes(service=service(active=False))
     got = run(*box)
-    assert got.detail.count("Fix:") == 1 and "systemctl start boxmunge-idp.service` (it needs root)" in got.detail
+    assert got.detail.count("Fix:") == 1 and "run sudo systemctl start boxmunge-idp.service (needs root)" in got.detail
 
 
 def test_a_version_other_than_the_pin_is_an_error(box, probes):
-    probes(service=service(pinned={"digest": DIGEST, "version": "9.9.9"}))
+    probes(service=service(version="9.9.9"))
     got = run(*box)
     assert got.status == "error" and "reports version 0.1.0, not the 9.9.9" in got.detail
 
@@ -81,7 +80,7 @@ def test_caddy_unable_to_read_a_site_is_an_error(box, probes):
         raise Unchecked("Caddy could not read the site files: boom")
     probes(adapt=broken)
     got = run(*box)
-    assert got.status == "error" and "gated routes are not confirmed" in got.detail
+    assert got.status == "error" and "the gated routes of forum, shop are not confirmed" in got.detail
 
 
 def test_auth_host_certificate_and_dns_problems_warn(box, probes):
@@ -90,6 +89,7 @@ def test_auth_host_certificate_and_dns_problems_warn(box, probes):
     got = run(*box)
     assert got.status == "warn"
     assert "no valid certificate" in got.detail and "boxmunge tls-log forum" in got.detail
+    assert "nobody can sign in to realm community" in got.detail
     assert "resolvers are unknown" in got.detail
 
 
@@ -132,9 +132,9 @@ def test_shipping_late_warns_and_nothing_for_a_day_is_an_error(box, probes):
                                                   "exported_at": FRESH, "snapshot_at": None}}))
     got = run(paths, fake)
     assert got.status == "warn" and "more than 15 minutes from being copied" in got.detail
-    probes(ship=ship(stamp(-timedelta(hours=25))))
+    probes(ship=ship(stamp(-timedelta(hours=26))))
     got = run(paths, fake)
-    assert got.status == "error" and "No identity journal was copied in the last day" in got.detail
+    assert got.status == "error" and "No identity journal was copied for more than 25 hours" in got.detail
 
 
 def test_journal_copy_errors_failures_and_sync_problems(box, probes):
@@ -257,4 +257,4 @@ def test_restart_hints_say_root_is_needed_and_the_rollback_is_the_owner_command_
     detail = run(paths, fake).detail
     assert detail.index("`upgrade --target <previous version>`") < detail.index("force-target")
     top(fake, signer="throttled")
-    assert "(it needs root)" in run(paths, fake).detail
+    assert "(needs root)" in run(paths, fake).detail

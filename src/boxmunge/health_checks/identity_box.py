@@ -10,45 +10,71 @@ from __future__ import annotations
 
 import json
 import os
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from boxmunge.health_checks.identity_findings import Findings
+from boxmunge.health_checks.identity_findings import Findings, as_root, logs
 from boxmunge.identity import host_paths
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 UNIT = host_paths.UNIT
+PROBE_TIMEOUT = 10   # seconds for each systemctl and docker inspect of the health tick
 ROLLBACK = ("roll the box back to the previous release, whose identity service still reads the data, "
-            "with `upgrade --target <previous version>` (if that is refused, the operator runs "
-            "sudo boxmunge-upgrade force-target <previous version>), or upgrade again with "
-            "`upgrade --target <version>` once a fixed release is out")
-START = f"the operator runs `sudo systemctl start {UNIT}` (it needs root)"
-RESTART = f"the operator runs `sudo systemctl restart {UNIT}` (it needs root)"
+            "with `upgrade --target <previous version>` (if that is refused, "
+            + as_root("boxmunge-upgrade force-target <previous version>")
+            + "), or upgrade again with `upgrade --target <version>` once a fixed release is out")
+START = as_root(f"systemctl start {UNIT}")
+RESTART = as_root(f"systemctl restart {UNIT}")
 
 
 def _digest(reference: str) -> str:
     return reference.rpartition("@")[2]
 
 
+# ---- the service's containers against this release's pin -------------------------------------
+
+def container_image(docker, name: str) -> str | None:
+    """The image reference a container was created from; None when there is no such container.
+    Raises ServiceError when Docker does not answer, so a dead daemon is never "missing"."""
+    from boxmunge.identity.service import ServiceError
+    result = docker.run("container", "inspect", "--format", "{{.Config.Image}}", name, timeout=PROBE_TIMEOUT)
+    if result.returncode == 0:
+        return result.stdout.strip()
+    if "no such" in (result.stderr or "").lower():
+        return None
+    raise ServiceError(f"docker could not inspect {name}: {(result.stderr or '').strip()[-300:]}")
+
+
+def health_state(paths: BoxPaths, docker, unit_active) -> dict:
+    """active, this release's pinned digest, its version once checked on this box (else None),
+    and each container's image. Raises ImageRefused for an unreadable pin or record."""
+    from boxmunge.identity.image_check import box_pin
+    from boxmunge.identity.service import pinned
+    record = pinned(paths)
+    return {"active": unit_active(), "digest": box_pin().digest,
+            "version": None if record is None else record.version,
+            "containers": {n: container_image(docker, n) for n in host_paths.CONTAINERS}}
+
+
 def service_findings(state: dict, found: Findings) -> bool:
-    """Containers and image against this release's pin. False when the service is not up at all."""
+    """Containers against this release's pin. False when the service is not up at all."""
     if not state["active"]:
         found.add("error", "The identity service is not running, so nobody can sign in through it.",
-                  f"{START}; if it fails, journalctl -u {UNIT} says why")
+                  f"{START}; if it fails, {logs(UNIT)}")
         return False
-    pin = state["pinned"]
-    if pin is None:
-        found.add("error", "The identity service is running an image this release has not checked.",
+    if state["version"] is None:
+        found.add("warn", "This release's identity service image has not been checked on this box yet.",
                   f"{RESTART}; it checks the image before it starts")
-        return True
+    pin = state["digest"]
     for name, reference in sorted(state["containers"].items()):
         if reference is None:
-            found.add("error", f"The identity service's {name} container is missing.",
-                      f"{RESTART}")
-        elif _digest(reference) != pin["digest"]:
+            found.add("error", f"The identity service's {name} container is missing.", RESTART)
+        elif _digest(reference) != pin:
             found.add("error", f"The identity service's {name} container runs another image than this "
-                               f"release's ({_digest(reference)[:19]}, not {pin['digest'][:19]}).",
+                               f"release's ({_digest(reference)[:19]}, not {pin[:19]}).",
                       f"{RESTART}; it switches images after taking snapshots")
     return True
 
@@ -56,41 +82,106 @@ def service_findings(state: dict, found: Findings) -> bool:
 def release_findings(health: dict, state: dict, found: Findings) -> None:
     """The service's own report of its version and contract against the pin."""
     from boxmunge.identity.image_pin import IDP_CONTRACT_LABEL
-    pin = state["pinned"]
     if health["contract"] != int(IDP_CONTRACT_LABEL):
         found.add("error", f"The identity service speaks contract {health['contract']}, not "
                            f"{IDP_CONTRACT_LABEL} as this release expects.",
                   f"{RESTART}; if it persists, upgrade or roll back the box")
-    if pin is not None and health["version"] != pin["version"]:
+    if state["version"] is not None and health["version"] != state["version"]:
         found.add("error", f"The identity service reports version {health['version']}, not the "
-                           f"{pin['version']} this release pins.", f"{RESTART}")
+                           f"{state['version']} this release pins.", RESTART)
 
 
-def gate_findings(paths: BoxPaths, project: str, realm: str, block: dict, found: Findings, adapt) -> None:
-    """Every gated route of a deployed member must be in what Caddy reads from its site file."""
+def refused_finding(error: Exception, found: Findings) -> None:
+    """The pinned image record or pin file was refused (ImageRefused): a row, never a traceback."""
+    found.add("error", f"The identity service's image cannot be checked: {error}",
+              f"{RESTART}, which checks the image again; if it is refused again, upgrade the box")
+
+
+# ---- Caddy's gates: one `caddy adapt` per tick for every gated site -------------------------
+
+@dataclass(frozen=True)
+class GateSite:
+    project: str
+    realm: str
+    staging: bool
+    site: str                   # the site file's name in caddy/sites
+    hosts: tuple[str, ...]
+    wanted: dict[str, str]      # route id -> route path
+    override: Path
+
+    @property
+    def label(self) -> str:
+        return f"{self.project} (staging)" if self.staging else self.project
+
+
+def production_site(paths: BoxPaths, project: str, realm: str, block: dict) -> GateSite:
+    return GateSite(project, realm, False, paths.project_caddy_site(project).name, tuple(block["hosts"]),
+                    {g["route_id"]: g["path"] for g in block["gated"]}, paths.project_caddy_override(project))
+
+
+def staging_site(paths: BoxPaths, project: str) -> GateSite | None:
+    """The staged release's gated routes on its staging. hosts, when staging is up and gates any.
+    Raises ManifestError when staging is up but its release's manifest cannot be read."""
+    from boxmunge.identity.manifest import parse
+    from boxmunge.identity.membership import gate_route_id
+    from boxmunge.manifest import ManifestError, load_manifest
+    from boxmunge.staged_release import release_dir, slot_dir
+    site = paths.project_staging_caddy_site(project)
+    if not os.path.lexists(site):
+        return None
+    manifest = load_manifest(release_dir(slot_dir(paths, project)) / "manifest.yml")
+    spec, errors = parse(manifest)
+    if errors:
+        raise ManifestError(f"{project}'s staged manifest: {' '.join(errors)}")
+    if spec is None or not spec.gated:
+        return None
+    return GateSite(project, spec.realm, True, site.name, tuple(f"staging.{h}" for h in manifest["hosts"]),
+                    {gate_route_id(g.service, g.path): g.path for g in spec.gated},
+                    paths.project_staging_caddy_override(project))
+
+
+def _host_routes(node: Any, host: str) -> list[str]:
+    """Every route (as JSON) whose host matcher names `host`, at any depth of the adapted config."""
+    if isinstance(node, dict):
+        match = node.get("match")
+        if isinstance(match, list) and any(isinstance(m, dict) and host in (m.get("host") or [])
+                                           for m in match):
+            return [json.dumps(node)]
+        return [r for v in node.values() for r in _host_routes(v, host)]
+    if isinstance(node, list):
+        return [r for v in node for r in _host_routes(v, host)]
+    return []
+
+
+def gate_findings(paths: BoxPaths, sites: list[GateSite], found: Findings, adapt) -> None:
+    """Every gated route of every site must be gated, on each of its hosts, in what Caddy reads."""
     from boxmunge.caddy_site_guard import Unchecked
-    wanted = {g["route_id"]: g["path"] for g in block["gated"]}
-    if not wanted:
+    sites = [s for s in sites if s.wanted]
+    if not sites:
         return
-    site = paths.project_caddy_site(project)
     try:
-        adapted = json.dumps(adapt(paths, [site.name]))
+        adapted = adapt(paths, sorted({s.site for s in sites}))
     except Unchecked as e:
-        found.add("error", f"Caddy could not read {project}'s site file, so its gated routes are not "
-                           f"confirmed: {e}", f"fix what it names, then deploy {project} again")
+        names = ", ".join(sorted({s.label for s in sites}))
+        found.add("error", f"Caddy could not read the site files, so the gated routes of {names} are not "
+                           f"confirmed: {e}", "fix what it names (deploying the project it names again "
+                                              "rewrites its site file), and check that Caddy runs")
         return
-    override = paths.project_caddy_override(project)
-    for rid, path in sorted(wanted.items()):
-        if f"/gate/check?route={rid}" in adapted:
-            continue
-        if os.path.lexists(override):
-            found.add("error", f"{project}'s {override.name} replaces the generated site, so the gate on "
-                               f"{path} (realm {realm}) does not apply and the route is open.",
-                      f"remove {override.name} from {project}, or the gate from its manifest, then deploy")
-        else:
-            found.add("error", f"{project}'s route {path} should be behind the sign-in gate (realm {realm}) "
-                               f"but Caddy's config for it has no gate.", f"deploy {project} again")
+    for s in sites:
+        for rid, path in sorted(s.wanted.items()):
+            if all(any(f"/gate/check?route={rid}" in r for r in _host_routes(adapted, h)) for h in s.hosts):
+                continue
+            verb = "stage" if s.staging else "deploy"
+            if os.path.lexists(s.override):
+                found.add("error", f"{s.label}'s {s.override.name} replaces the generated site, so the gate on "
+                                   f"{path} (realm {s.realm}) does not apply and the route is open.",
+                          f"remove {s.override.name} from {s.project}, or the gate from its manifest, then {verb}")
+            else:
+                found.add("error", f"{s.label}'s route {path} should be behind the sign-in gate (realm {s.realm}) "
+                                   f"but Caddy's config for it has no gate.", f"{verb} {s.project} again")
 
+
+# ---- the sign-in hosts and retired realms -----------------------------------------------------
 
 def auth_host_findings(paths: BoxPaths, host: str, realm: str, project: str, found: Findings,
                        probe_cert, check_dns) -> None:
@@ -100,35 +191,38 @@ def auth_host_findings(paths: BoxPaths, host: str, realm: str, project: str, fou
         return
     cert = probe_cert(host)
     if not cert.valid:
-        found.add("warn", f"Sign-in host {host} (realm {realm}) has no valid certificate: {cert.detail}.",
+        found.add("warn", f"Sign-in host {host} (realm {realm}) has no valid certificate: {cert.detail}. "
+                          f"Until it has one, nobody can sign in to realm {realm}.",
                   f"once its DNS points here, Caddy gets one by itself; boxmunge tls-log {project} shows why")
     elif cert.days_left is not None and cert.days_left < 14:
         found.add("warn", f"The certificate of sign-in host {host} (realm {realm}) expires in "
-                          f"{cert.days_left} days, so its renewal is failing.",
-                  f"boxmunge tls-log {project} shows why")
+                          f"{cert.days_left} days, so its renewal is failing. Once it expires, nobody can "
+                          f"sign in to realm {realm}.", f"boxmunge tls-log {project} shows why")
     problems = problem_lines(check_dns(paths, [host]))
     if problems:
         found.add("warn", f"DNS for sign-in host {host} (realm {realm}): {' '.join(problems)}",
                   "point its DNS record at this box; Caddy then gets the certificate by itself")
 
 
+def _named_realm(manifest: dict) -> str | None:
+    """The realm a manifest's identity block names (or defaults to), even when the rest has errors."""
+    block = manifest.get("identity")
+    if "plugin" in manifest or not isinstance(block, dict):
+        return None
+    realm = block["realm"] if "realm" in block else manifest.get("project")
+    return realm if isinstance(realm, str) else None
+
+
 def retired_findings(paths: BoxPaths, retired: set[str], found: Findings) -> None:
     """A project whose manifest names a retired realm: its deploys are refused and its routes give 503."""
-    from boxmunge.identity.manifest import parse
     from boxmunge.manifest import ManifestError, load_manifest
     from boxmunge.project_inventory import project_dir_names
     for project in project_dir_names(paths):
         try:
-            spec, _ = parse(load_manifest(paths.project_manifest(project)))
+            realm = _named_realm(load_manifest(paths.project_manifest(project)))
         except ManifestError:
             continue   # the project's own checks name a manifest that cannot be read
-        if spec is not None and spec.realm in retired:
-            found.add("error", f"{project} names realm {spec.realm}, which was retired, so its deploys are "
+        if realm in retired:
+            found.add("error", f"{project} names realm {realm}, which was retired, so its deploys are "
                                f"refused and its gated routes answer 503.",
                       f"remove identity: from {project}'s manifest and deploy, or name another realm")
-
-
-def refused_finding(error: Exception, found: Findings) -> None:
-    """The pinned image record or pin file was refused (ImageRefused): a row, never a traceback."""
-    found.add("error", f"The identity service's image cannot be checked: {error}",
-              f"{RESTART}, which checks the image again; if it is refused again, upgrade the box")

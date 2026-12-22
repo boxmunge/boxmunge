@@ -8,14 +8,17 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from boxmunge.health_checks.identity_findings import Findings, utc
+from boxmunge.health_checks.identity_findings import Findings, as_root, logs, utc
+from boxmunge.identity.journal_ship import EXPORT_EVERY
 from boxmunge.identity.service import JOURNAL_UNIT
 
 LATE_AFTER = timedelta(minutes=15)       # a revocation must be off the box within this
-DEAD_AFTER = timedelta(hours=24)         # nothing shipped for this long: a dead box would lose revocations
+# Nothing copied for this long: a dead box would lose revocations. The export is due every
+# EXPORT_EVERY; the margin covers the shipping timer and the health tick running out of phase.
+DEAD_AFTER = EXPORT_EVERY + timedelta(hours=1)
 PURGE_AFTER = timedelta(days=30)
 PURGE_WARN = timedelta(days=7)
-_LOGS = f"journalctl -u {JOURNAL_UNIT} says why"
+_LOGS = logs(JOURNAL_UNIT)
 
 
 def shipping_findings(state: dict, rows: dict[str, dict], now: datetime, found: Findings) -> None:
@@ -25,8 +28,9 @@ def shipping_findings(state: dict, rows: dict[str, dict], now: datetime, found: 
         found.add("warn", "The identity journals have not been copied yet.",
                   f"the shipping timer runs every five minutes; if this stays, {_LOGS}")
     elif now - exported > DEAD_AFTER:
-        found.add("error", f"No identity journal was copied in the last day (the last was at "
-                           f"{state['last_export_at']}), so revocations would be lost with this box.",
+        found.add("error", f"No identity journal was copied for more than {DEAD_AFTER.total_seconds() / 3600:g} "
+                           f"hours (the last was at {state['last_export_at']}), so revocations would be lost "
+                           f"with this box.",
                   _LOGS)
     for failure in state["failures"]:
         found.add("error", failure["message"], _LOGS)
@@ -52,9 +56,10 @@ def shipping_findings(state: dict, rows: dict[str, dict], now: datetime, found: 
         if head is not None and row["journal_last_seq"] is not None and head["seq"] > row["journal_last_seq"]:
             found.add("error", f"Realm {name}'s journal ends at entry {row['journal_last_seq']}, but the off-box "
                                f"copy has entry {head['seq']}: entries were lost on this box.",
-                      f"treat it as a security signal: restore the realm from its last snapshot "
-                      f"(sudo boxmunge-server identity restore {name})")
-        behind = shipped is None or row["journal_last_seq"] > shipped
+                      f"treat it as a security signal: restore the realm from its last snapshot: "
+                      f"{as_root(f'boxmunge-server identity restore {name}')}")
+        last = row["journal_last_seq"]
+        behind = last is not None and (shipped is None or last > shipped)
         if behind and row["journal_last_at"] and now - utc(row["journal_last_at"]) > LATE_AFTER:
             found.add("warn", f"Realm {name}'s newest journal entries (since {shipped or 0}) are more than 15 minutes "
                               f"from being copied.", _LOGS)
@@ -71,4 +76,4 @@ def purge_findings(name: str, status: dict, journal_last_at: str | None, now: da
         roles = ", ".join(f"{role} on {when:%Y-%m-%d}" for role, when in due)
         found.add("warn", f"Disabled roles in realm {name} will be purged with their assignments: {roles}.",
                   f"to keep one, declare it again in a project's identity: roles and deploy; "
-                  f"to purge now, run sudo boxmunge-server identity prune {name}")
+                  f"to purge now, {as_root(f'boxmunge-server identity prune {name}')}")

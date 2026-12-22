@@ -99,6 +99,7 @@ NOT_DOCKER = {
     ("userns/orphans.py", "gnu_tar_problem", "tar"): "tar --version: is the host's tar GNU tar; never talks to Docker",
     ("version.py", "get_build_version", "git"): "reads the source commit",
     ("identity/service.py", "systemctl", "systemctl"): "starts, stops and asks the fixed identity service and timer units; its Docker calls pass docker_env()",
+    ("health_checks/identity.py", "_unit_active", "systemctl"): "systemctl is-active of the fixed identity service unit; never talks to Docker",
 }
 
 PARENT_ENVS = [
