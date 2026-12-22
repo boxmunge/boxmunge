@@ -54,7 +54,8 @@ def test_known_cases() -> None:
     for path in ("/etc/systemd/system/boxmunge-apid.service", "/etc/systemd/system/timers.target.wants/boxmunge-x.timer",
                  "/etc/systemd/system/crowdsec.service.d/boxmunge-limits.conf", "/etc/sudoers.d/boxmunge-deploy",
                  "/etc/sysctl.d/90-boxmunge.conf", "/etc/systemd/system", "/etc/sudoers.d", "/usr/local/bin/boxmunge-server",
-                 "/etc/aide/aide.conf.d/90_boxmunge", "/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml"):
+                 "/etc/aide/aide.conf.d/90_boxmunge", "/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml",
+                 "/etc/audit/audit.rules", "/etc/audit/audit.rules.prev", "/etc/rc0.d/K01auditd", "/etc/rc2.d/S01auditd"):
         assert installer_writes(path), path
     for path in ("/etc/passwd", "/etc/shadow", "/etc/ssh/sshd_config", "/etc/sudoers", "/etc/ssh",
                  "/etc/systemd/system/sshd.service", "/etc/sudoers.d/other", "/usr/local/bin/evil", "/etc/crontab"):
