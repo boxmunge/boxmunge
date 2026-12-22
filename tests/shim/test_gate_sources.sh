@@ -52,6 +52,7 @@ rm "$BOXMUNGE_ROOT/env-b/bin/python"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BOXMUNGE_ROOT/env-b/bin/python"
 chmod +x "$BOXMUNGE_ROOT/env-b/bin/python"
 write_probation '1.2.3' b "$SOON"
+failed_once
 run_shim check-probation
 expect 1 'Rollback complete' 'failed probation restores sources before old apply'
 [[ -f "$BOXMUNGE_ROOT/previous-gate-used" ]] \
@@ -121,6 +122,7 @@ rm "$BOXMUNGE_ROOT/env-a/bin/python"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BOXMUNGE_ROOT/env-a/bin/python"
 chmod +x "$BOXMUNGE_ROOT/env-a/bin/python"
 write_probation '1.2.4' a "$SOON"
+failed_once
 run_shim check-probation
 expect 1 'Rollback complete' 'rollback after three upgrades restores the latest prior release'
 [[ -f "$BOXMUNGE_ROOT/r3-gate-used" && "$(cat "$BOXMUNGE_ROOT/gate/app.py")" == r3 ]] \

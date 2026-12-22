@@ -251,7 +251,8 @@ logged_since() {
 explain_takes() {
     local type="$1" line="$2" out item scratch rc=0
     shift 2
-    scratch="$(mktemp -d "${TMPDIR:-/tmp}/boxmunge-cscli-explain.XXXXXX")"
+    scratch="$(mktemp -d "${TMPDIR:-/tmp}/boxmunge-cscli-explain.XXXXXX")" \
+        || { echo "cscli explain: no private temp dir"; return 1; }
     out="$(cd "${scratch}" && TMPDIR="${scratch}" cscli explain --log "${line}" --type "${type}" --color no 2>&1)" \
         || rc=$?
     rm -rf "${scratch}"

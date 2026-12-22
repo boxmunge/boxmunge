@@ -28,6 +28,7 @@ for standby in absent half-built inflight; do
         inflight) echo "9.9.9" > "$BOXMUNGE_ROOT/env-b/upgrade-inflight" ;;
     esac
     write_probation "9.9.9" "b" "$SOON"
+    failed_once
     for fire in 1 2; do
         run_shim check-probation
         expect 1 "9.9.9 failed its probation health check, but cannot be rolled back" "$standby standby: check-probation fire $fire refuses the rollback"

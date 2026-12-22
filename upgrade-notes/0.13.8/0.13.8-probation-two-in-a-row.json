@@ -1,0 +1,12 @@
+{
+ "id": "0.13.8-probation-two-in-a-row",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Upgrade probation rolls back only on an error seen twice in a row",
+ "change": "The timers health check now reads each timer once and counts a timer whose job is running, or just finishing, as scheduled, so it no longer reports a healthy timer as unscheduled. A timer it cannot read is reported as 'could not read'. During an upgrade's probation a new health error now rolls the release back only when the same check reports it on two health runs in a row (5 minutes apart); the first time is logged with the check's own words. The nightly Docker patch waits while an upgrade is in probation; if the probation ends while the patch window is still open it runs later in that window, otherwise that night's run is skipped and it runs in the next night's window.",
+ "verify": "health shows the timers row as ok. During a probation, log --component upgrade shows any first-time error with the check's detail, followed by either a clean run or a rollback that names the same check.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
