@@ -1,9 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tungstenn-ng.example/contract/v1/health.args.json",
-  "title": "health args",
-  "type": "object",
-  "properties": {},
-  "required": [],
-  "additionalProperties": false
-}

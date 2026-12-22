@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v2/realm.prune.args.json",
+  "title": "realm.prune args",
+  "type": "object",
+  "properties": {
+    "realm": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_slug"
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/role_name"
+      },
+      "minItems": 1,
+      "description": "Optional (minItems 1 when present); when omitted, every disabled role is purged. Each named role must be disabled, or the op is refused with `conflict`."
+    }
+  },
+  "required": [
+    "realm"
+  ],
+  "additionalProperties": false
+}

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""An in-memory identity service speaking contract v1 on the admin socket.
+"""An in-memory identity service speaking contract v2 on the admin socket.
 
 Built from the vendored schemas and strict in both directions:
 - every request is validated against the request envelope and the op's args
@@ -28,6 +28,7 @@ import json
 import os
 import secrets
 import socket
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 
 from boxmunge.identity import contract_schema as cs
@@ -79,11 +80,30 @@ class FakeIdp:
         kid = lambda: secrets.token_urlsafe(32)  # noqa: E731 - 43 base64url chars
         return {"active_kid": kid(), "next_kid": kid(), "active_since": self.now()}
 
-    def journal(self, realm: Realm, event: str) -> None:
+    @staticmethod
+    def applied_config(realm: Realm) -> dict:
+        return copy.deepcopy({"clients": realm.clients, "roles": realm.roles, "brand": realm.brand,
+                              "revision": realm.revision})
+
+    @staticmethod
+    def config_json(realm: Realm) -> dict:
+        """The realm's configuration as plain JSON, for a realm.applied journal line (no secrets)."""
+        clients = [{k: v for k, v in asdict(c).items() if "secret" not in k and k not in ("previous_valid_until", "rotated_at")}
+                   for c in realm.clients.values()]
+        return {"clients": clients, "roles": copy.deepcopy(realm.roles), "brand": copy.deepcopy(realm.brand)}
+
+    def epoch(self) -> int:
+        return int(self.clock.timestamp())
+
+    def journal(self, realm: Realm, event: str, subject: dict) -> dict:
+        """Append one contract 9.5 journal line (schema-valid, canonically hashed) to the realm."""
         prev = realm.journal[-1]["hash"] if realm.journal else "0" * 64
-        seq = len(realm.journal) + 1
-        realm.journal.append({"seq": seq, "event": event, "at": self.now(),
-                              "hash": hashlib.sha256(f"{prev}{seq}{event}".encode()).hexdigest()})
+        line = {"jv": 1, "seq": len(realm.journal) + 1, "at": self.epoch(), "origin": "admin",
+                "realm_id": realm.realm_id, "event": event, "subject": subject,
+                "actor": {"kind": "system"}, "details": {}, "prev": prev}
+        line["hash"] = line_hash(prev, line)
+        realm.journal.append(line)
+        return line
 
     @staticmethod
     def assigned(realm: Realm, role: str) -> int:
@@ -119,7 +139,7 @@ class FakeIdp:
         realm.users.append({"user_id": uid, "display_name": name, "state": state, "roles": list(roles),
                             "realm_admin": realm_admin, "passkeys": passkeys, "last_sign_in_at": None,
                             "created_at": self.now()})
-        self.journal(realm, "user.created")
+        self.journal(realm, "user.created", {"user_id": uid})
         return uid
 
     def set_state(self, slug: str, state: str) -> None:
@@ -152,12 +172,12 @@ class FakeIdp:
             return self._refusal(req_id, "unsupported_version", "/v", "Only version 1 is supported.", "Send v: 1.")
         op = request.get("op")
         if op not in cs.op_names():
-            return self._refusal(req_id, "unknown_op", "/op", f"{op!r} isn't an op.", "Use a contract v1 op.")
+            return self._refusal(req_id, "unknown_op", "/op", f"{op!r} isn't an op.", "Use a contract v2 op.")
         bad = cs.validate(request, "envelope.request.json")
         if bad:
             v = bad[0]
             return self._refusal(req_id, cs.refusal_code(v), v.pointer, f"{v.pointer} {v.message}.",
-                                 "Correct the request to match contract v1.")
+                                 "Correct the request to match contract v2.")
         return self._run(req_id, op, request["args"])
 
     def _run(self, req_id: str, op: str, args: dict) -> dict:
@@ -234,7 +254,7 @@ class FakeIdp:
         names = args.get("roles")
         if names == []:
             raise Refuse("invalid_value", "/args/roles", "roles is empty.", "Omit roles to purge every disabled role.")
-        if r.journal and self.now() < r.journal[-1]["at"]:
+        if r.journal and self.epoch() < r.journal[-1]["at"]:
             raise Refuse("conflict", "/args/realm", "The clock reads earlier than the last journal entry.",
                          "Fix the system clock, then prune again.")
         names = names if names is not None else [n for n, v in r.roles.items() if v["state"] == "disabled"]
@@ -249,7 +269,8 @@ class FakeIdp:
             purged.append({"name": name, "assignments_removed": removed})
         if purged:
             r.revision += 1
-            self.journal(r, "realm.pruned")
+            for item in purged:
+                self.journal(r, "role.purged", {"role": item["name"]})
         return {"purged": purged, "revision": r.revision}
 
     def op_realm_tombstone(self, args):
@@ -258,7 +279,8 @@ class FakeIdp:
             raise Refuse("invalid_value", "/args/confirm", "confirm doesn't equal the realm.", "Type the realm name.")
         self.tombstones[r.slug] = r.realm_id
         del self.realms[r.slug]
-        self.instance_journal.append({"event": "realm.tombstoned", "realm": r.slug})
+        self.instance_journal.append({"event": "realm.tombstoned", "realm": r.slug, "realm_id": r.realm_id,
+                                      "at": self.epoch()})
         return {"realm_id": r.realm_id, "tombstoned_at": self.now()}
 
     def op_client_rotate(self, args):
@@ -305,7 +327,7 @@ class FakeIdp:
         voided = [i for i in r.invites if i["for_user_id"] == u["user_id"]]
         r.invites = [i for i in r.invites if i not in voided]
         u["state"] = "disabled"
-        self.journal(r, "user.disabled")
+        self.journal(r, "user.disabled", {"user_id": u["user_id"]})
         return {"user_id": u["user_id"], "state": "disabled", "sessions_ended": 1, "families_revoked": 1,
                 "invites_voided": len(voided)}
 
@@ -313,7 +335,7 @@ class FakeIdp:
         r = self.ready_realm(args["realm"])
         u = self._user(r, args["user_id"])
         u["state"] = "active"
-        self.journal(r, "user.enabled")
+        self.journal(r, "user.enabled", {"user_id": u["user_id"]})
         return {"user_id": u["user_id"], "state": "active", "sessions_ended": 0, "families_revoked": 0,
                 "invites_voided": 0}
 
@@ -339,15 +361,16 @@ class FakeIdp:
 
     def op_export_snapshot(self, args):
         r = self.realm_or_refuse(args["realm"])
-        if r.state in ("store_too_new", "journal_too_new"):
+        if r.state in ("store_too_new", "store_not_migrated", "journal_too_new"):
             raise Refuse("realm_not_ready", "/args/realm", f"Realm {r.slug} is {r.state}.", "Upgrade the identity service.")
         file = f"{r.realm_id}-{self.clock.strftime('%Y%m%dT%H%M%SZ')}.sqlite"
         self.snapshots[file] = copy.deepcopy(r)
         body = os.urandom(32)
         head = r.journal[-1] if r.journal else {"seq": 0, "hash": "0" * 64}
-        self.journal(r, "snapshot.taken")
+        self.journal(r, "snapshot.taken", {"generation_sha256": hashlib.sha256(body).hexdigest(),
+                                               "head": {"seq": head["seq"], "hash": head["hash"]}})
         return {"file": file, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
-                "realm_id": r.realm_id, "realm": r.slug, "store_schema": 1,
+                "realm_id": r.realm_id, "realm": r.slug, "store_schema": 2,
                 "journal_head": {"seq": head["seq"], "hash": head["hash"]}, "taken_at": self.now()}
 
     def op_journal_export(self, args):
@@ -392,7 +415,7 @@ class FakeIdp:
         r.state, r.finalised_at = "ready", self.now()
         r.revision += 1
         r.keys = self.new_keys()
-        self.journal(r, "realm.applied")
+        self.journal(r, "realm.applied", {"revision": r.revision, "config": self.config_json(r)})
         admins = [u for u in r.users if u["realm_admin"] and u["state"] == "active" and u["passkeys"] > 0]
         return {"realm_id": r.realm_id, "restore_epoch": self.now(),
                 "journal": "complete" if r.journal[:-1] else "missing",
@@ -416,12 +439,22 @@ class FakeIdp:
                 warnings.append({"code": "brand_asset_missing", "message": f"Realm {r.slug} misses a brand image."})
             last = r.journal[-1] if r.journal else None
             rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": r.state,
-                         "store_schema": 1 if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
-                         "journal_last_seq": last["seq"] if last else 0, "journal_last_at": last["at"] if last else None,
+                         "store_schema": 2 if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
+                         "journal_last_seq": last["seq"] if last else 0, "journal_last_at": _iso(last["at"]) if last else None,
                          "journal_pending": 0, "journal_head_ok": True, "keys_consistent": True,
                          "warnings": warnings, "key_rotation_due_at": self.later(86400 * 90) if ready else None})
-        return {"version": VERSION, "contract": 1, "store_schema": 1, "signer": self.signer,
+        return {"version": VERSION, "contract": 2, "store_schema": 2, "signer": self.signer,
                 "journal_writable": True, "warnings": [], "realms": rows}
+
+
+def line_hash(prev: str, line: dict) -> str:
+    """Contract 9.5: sha256(prev bytes || canonical JSON of the line without its hash)."""
+    body = json.dumps(line, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha256(bytes.fromhex(prev) + body).hexdigest()
+
+
+def _iso(epoch: int) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def cs_max_line() -> int:

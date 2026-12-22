@@ -35,25 +35,37 @@ def _ops(gated_site: str, path: str):
     return c.rewrites(c.handle_block(_sites()[gated_site], path))
 
 
-# --- contract §7.1, request Cookie (1-9) -----------------------------------
+# --- contract §7.1 vectors, request Cookie then response Set-Cookie ----------
 
+def test_vectors_strip_exactly_the_gate_cookie_names():
+    assert c.STRIP_NAMES == [GATE, TXN]
+
+
+def test_integration_stub_app_sends_the_vendored_response_vectors():
+    from tests.integration.identity_stub_front import SET_COOKIES
+    assert {str(v["id"]): v["set_cookie"] for v in c.RESPONSE_VECTORS} \
+        == {k: v for k, v in SET_COOKIES.items() if k != "nameless"}
+
+
+def _request_vector_id(v):
+    return f"v{v['id']}"
 
 
 @pytest.mark.parametrize("site,path", ROUTES)
-@pytest.mark.parametrize("num,sent,received", c.COOKIE_VECTORS, ids=[f"v{v[0]}" for v in c.COOKIE_VECTORS])
-def test_cookie_vectors(site, path, num, sent, received):
-    out = c.apply(_ops(site, path), "up", "Cookie", sent)
-    assert c.request_cookies(out) == received
-    if num in (2, 3):
-        assert out == [{2: "a=1; b=2", 3: "b=2"}[num]]
-    if num in (6, 7):
-        assert out == sent   # look-alikes and case variants pass unchanged
-
-
-@pytest.mark.parametrize("site,path", ROUTES)
-def test_cookie_vector_9_quoted_value(site, path):
-    out = c.apply(_ops(site, path), "up", "Cookie", ['a="x;__Host-bm-gate=y"'])
-    assert all(name not in (GATE, TXN) for name, _ in c.request_cookies(out))
+@pytest.mark.parametrize("vector", c.REQUEST_VECTORS, ids=_request_vector_id)
+def test_request_cookie_vectors(site, path, vector):
+    ops = _ops(site, path)
+    sends = [vector["cookie_lines"]]
+    if vector.get("lines") == "separate_or_joined":
+        sends.append(["; ".join(vector["cookie_lines"])])
+    for sent in sends:
+        out = c.apply(ops, "up", "Cookie", sent)
+        if "app_pairs_one_of" in vector:
+            assert c.app_pairs(out) in vector["app_pairs_one_of"]
+        else:
+            assert c.app_pairs(out) == vector["app_pairs"]
+        if "never_parsable" in vector:
+            assert all(name != vector["never_parsable"] for name, _ in c.request_cookies(out))
 
 
 HOSTILE_COOKIES = [
@@ -73,25 +85,13 @@ def test_no_gate_cookie_survives_odd_spellings(site, path, sent):
         assert not re.search(rf"(^|[\s;,]){re.escape(GATE)}(-txn)?\s*=", value)
 
 
-# --- contract §7.1, response Set-Cookie (10-14) ----------------------------
-
-SET_COOKIE_VECTORS = [
-    (10, [f"{GATE}=evil; Path=/; Secure; HttpOnly"], []),
-    (11, [f"{TXN}=evil; Path=/; Secure"], []),
-    (12, ["a=1", f"{GATE}=evil", "b=2"], ["a", "b"]),
-    (13, [f" {GATE} =evil"], []),
-    (14, ["app_session=1; Path=/"], ["app_session"]),
-]
-
+# --- response Set-Cookie: odd spellings ---------------------------------------
 
 @pytest.mark.parametrize("site,path", ROUTES)
-@pytest.mark.parametrize("num,sent,kept", SET_COOKIE_VECTORS, ids=[f"v{v[0]}" for v in SET_COOKIE_VECTORS])
-def test_set_cookie_vectors(site, path, num, sent, kept):
-    out = c.apply(_ops(site, path), "down", "Set-Cookie", sent)
-    stored = [n for n in map(c.set_cookie_name, out) if n is not None]
-    assert stored == kept
-    if num == 14:
-        assert out == sent
+@pytest.mark.parametrize("vector", c.RESPONSE_VECTORS, ids=_request_vector_id)
+def test_set_cookie_vectors(site, path, vector):
+    out = c.apply(_ops(site, path), "down", "Set-Cookie", vector["set_cookie"])
+    assert c.browser_receives(out) == vector["browser_receives"]
 
 
 @pytest.mark.parametrize("site,path", ROUTES)

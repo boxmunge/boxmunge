@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Strict validation against the vendored contract v1 JSON Schemas.
+"""Strict validation against the vendored contract v2 JSON Schemas.
 
 A small validator for exactly the JSON Schema keywords the contract uses. A
 keyword it doesn't know is a `SchemaUnsupported` error, never skipped: a new
@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-SCHEMA_DIR = Path(__file__).parent / "contract_v1" / "schemas"
-_BASE = "https://tungstenn-ng.example/contract/v1/"
+SCHEMA_DIR = Path(__file__).parent / "contract_v2" / "schemas"
+_BASE = "https://tungstenn-ng.example/contract/v2/"
 
 # Keywords that carry no validation meaning.
 _ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "$defs"})
@@ -202,6 +202,11 @@ def _check_combinators(value, schema: dict, ptr: str, out: list[Violation]) -> N
 def validate(instance, schema_name: str, base_pointer: str = "") -> list[Violation]:
     """Every violation of `instance` against the named schema file."""
     return _matches(instance, load(schema_name), base_pointer)
+
+
+def validate_def(instance, schema_name: str, def_name: str) -> list[Violation]:
+    """Every violation of `instance` against one `$defs` entry of a schema file."""
+    return _matches(instance, load(schema_name)["$defs"][def_name], "")
 
 
 def args_schema(op: str) -> str:

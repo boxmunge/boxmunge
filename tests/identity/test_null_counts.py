@@ -54,7 +54,8 @@ def test_realm_status_null_revision_on_a_ready_realm_fails(fake):
 
 
 @pytest.mark.parametrize("state, refused", [("ready", True), ("awaiting_finalise", False),
-                                            ("store_too_new", False), ("journal_too_new", False),
+                                            ("store_too_new", False), ("store_not_migrated", False),
+                                            ("journal_too_new", False),
                                             ("some_future_state", True)])
 def test_rule_names_the_realm_and_allows_only_awaiting_or_not_ready(state, refused):
     row = {"realm": "shop", "state": state, "display_name": "Shop", "revision": 3, "clients": None,

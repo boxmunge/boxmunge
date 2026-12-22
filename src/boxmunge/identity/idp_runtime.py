@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The offline steps of a realm restore (contract v1 §9.2): stop the identity
+"""The offline steps of a realm restore (contract v2 §9.2): stop the identity
 service, place a snapshot (and, on a rebuilt box, the journals), start it.
 
 Every realm on the box pauses while the three containers are stopped. The

@@ -74,6 +74,14 @@ def _realm_problems(row: dict, found: _Findings, now: datetime) -> None:
     if state == "store_too_new":
         found.add("error", f"Realm {name}'s data is newer than the identity service, so it is not being served.",
                   f"run sudo boxmunge-server identity restore {name} --pre-upgrade")
+    elif state == "store_not_migrated":
+        why = next((w["message"] for w in row["warnings"] if w["code"] == "migration_failed"), "")
+        found.add("error", f"Sign-in for realm {name} is paused: its data upgrade failed at start-up. "
+                           f"The identity service tries again at every start. {why}".rstrip(),
+                  "roll the box back to the previous release, whose identity service still reads the data, "
+                  "with `upgrade --target <previous version>` (if that is refused, the operator runs "
+                  "sudo boxmunge-upgrade force-target <previous version>), or upgrade again with "
+                  "`upgrade --target <version>` once a fixed release is out")
     elif state != "ready":
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   f"run sudo boxmunge-server identity restore {name} --pre-upgrade"
@@ -91,10 +99,10 @@ def _realm_problems(row: dict, found: _Findings, now: datetime) -> None:
         found.add("warn", f"Realm {name} has {row['journal_pending']} journal entries not yet written.",
                   "wait a minute; if it persists, restart the identity service")
     for w in row["warnings"]:
-        _warning(name, w, found)
+        _warning(name, w, found, state)
 
 
-def _warning(name: str, w: dict, found: _Findings) -> None:
+def _warning(name: str, w: dict, found: _Findings, state: str) -> None:
     code = w["code"]
     if code == "store_schema_tampered":
         found.add("error", f"Realm {name}'s data store looks altered ({w['message']})",
@@ -108,6 +116,11 @@ def _warning(name: str, w: dict, found: _Findings) -> None:
     elif code == "brand_asset_missing":
         found.add("warn", f"Realm {name}'s sign-in pages are missing a brand image ({w['message']})",
                   f"redeploy a project in realm {name} that declares the brand")
+    elif code == "migration_failed" and state == "store_not_migrated":
+        return   # reported with the realm's state in _realm_problems
+    elif code == "migration_failed":
+        found.add("warn", f"Realm {name} reports a failed data upgrade ({w['message']}) but is {state.replace('_', ' ')}.",
+                  "roll the box back or upgrade again as for a paused realm, then check this row again")
     elif code == "intent_open":
         return   # a deploy resumes it; boxmunge's own intent age is judged in _members
     elif code not in _FROM_SIGNER:

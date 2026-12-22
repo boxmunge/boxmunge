@@ -21,7 +21,7 @@ referencing = pytest.importorskip("referencing")
 
 
 def _reference_validator(name: str):
-    resources = [(f"https://tungstenn-ng.example/contract/v1/{p.name}",
+    resources = [(f"https://tungstenn-ng.example/contract/v2/{p.name}",
                   referencing.Resource.from_contents(json.loads(p.read_text())))
                  for p in cs.SCHEMA_DIR.glob("*.json") if p.name != "index.json"]
     registry = referencing.Registry().with_resources(resources)
