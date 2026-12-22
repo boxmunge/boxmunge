@@ -28,7 +28,8 @@ exit 0"
     write_probation "1.2.3" "b" "$SOON"
     run_shim check-probation
 }
-calls() { grep -v -- '--version' "$BOXMUNGE_ROOT/calls" | grep -v ' health' | tr '\n' ';'; }
+# The API service hold's socket listing (units.sh) is not one of the calls checked here.
+calls() { grep -v -- '--version' "$BOXMUNGE_ROOT/calls" | grep -v '^systemctl list-units --plain --no-legend --state=listening ' | grep -v ' health' | tr '\n' ';'; }
 notes() { cat "$BOXMUNGE_ROOT/notes" 2>/dev/null || true; }
 
 probation_failure 0
