@@ -25,6 +25,8 @@ AIDE_DB_PRIVATE = "aide.db.boxmunge-new"
 AIDE_PRIORITY = "/etc/systemd/system/dailyaidecheck.service.d/boxmunge-priority.conf"
 AIDE_REBASELINE = "/opt/boxmunge/upgrade-root/aide-rebaseline.json"
 REBASELINE_UNIT = "boxmunge-aide-rebaseline.service"
+NO_ENTRIES = "-- No entries --"   # journalctl's line for an empty result (-q should suppress it)
+NO_RECORD_EXPECTED = "expected a rebaseline this upgrade (--expect-rebaseline), but there is no record"
 
 
 @BOX.check("EDGE-NET")
@@ -160,10 +162,11 @@ def _rebaseline_pending(ctx: Ctx) -> bool:
 def _ran_this_apply(ctx: Ctx, start: str) -> bool:
     """The rebaseline unit logged anything since the apply began (it ran in this upgrade)."""
     stamp = start.replace("T", " ")[:19] + " UTC"
-    cmd = ctx.run(["journalctl", "--no-pager", "-u", REBASELINE_UNIT, "--since", stamp, "-o", "cat"], timeout=120)
+    cmd = ctx.run(["journalctl", "--no-pager", "-q", "-u", REBASELINE_UNIT, "--since", stamp, "-o", "cat"],
+                  timeout=120)
     if not cmd.ok:
         raise HarnessError(f"journalctl -u {REBASELINE_UNIT} failed (rc {cmd.rc}): {cmd.err.strip()[:120]}")
-    return bool(cmd.out.strip())
+    return any(ln.strip() and ln.strip() != NO_ENTRIES for ln in cmd.out.splitlines())
 
 
 def _not_this_upgrades(ctx: Ctx, doc: dict, start: str) -> Result | None:
@@ -172,7 +175,8 @@ def _not_this_upgrades(ctx: Ctx, doc: dict, start: str) -> Result | None:
     It ran but the record's "at" is before the apply (or missing): FAIL."""
     at = doc.get("at")
     if not _ran_this_apply(ctx, start):
-        line = f"the rebaseline did not run in this upgrade (record from {at}, {doc.get('status')}); nothing to judge"
+        dated = f"record from {at}" if isinstance(at, str) else "record with no date"
+        line = f"the rebaseline did not run in this upgrade ({dated}, {doc.get('status')}); nothing to judge"
         return failed(f"{line}, but --expect-rebaseline was given") if ctx.opts.expect_rebaseline else skipped(line)
     if not isinstance(at, str):
         return failed("the rebaseline ran in this upgrade but its record has no time (\"at\")")
@@ -192,6 +196,8 @@ def check_aide_rebaseline(ctx: Ctx) -> Result:
     current, or refused with examples."""
     text = ctx.read(AIDE_REBASELINE)
     if text is None:
+        if ctx.opts.expect_rebaseline:
+            return failed(NO_RECORD_EXPECTED)
         return skipped("no rebaseline record (the rules were already in place before this upgrade)")
     if _rebaseline_pending(ctx):
         return skipped(f"{REBASELINE_UNIT} still running or waiting to start; run this check again when it ends")
@@ -215,6 +221,8 @@ def check_aide_rebaseline(ctx: Ctx) -> Result:
 def check_aide_db_kept(ctx: Ctx) -> Result:
     """When the rebaseline refused, aide.db is older than the upgrade (it was not replaced)."""
     doc = _rebaseline_record(ctx)
+    if doc is None and ctx.opts.expect_rebaseline:
+        return failed(NO_RECORD_EXPECTED)
     if doc is None or doc.get("status") != "refused":
         return skipped("the rebaseline did not refuse")
     start = checks_upgrade.since(ctx)

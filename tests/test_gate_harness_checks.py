@@ -301,7 +301,7 @@ def _rebaseline_inactive(box):
 
 def _ran(box, ran=True):
     """Whether the rebaseline unit logged anything since the apply (any --since)."""
-    prefix = ("journalctl", "--no-pager", "-u", checks_host.REBASELINE_UNIT)
+    prefix = ("journalctl", "--no-pager", "-q", "-u", checks_host.REBASELINE_UNIT)
     box.prefixes = [(pre, ans) for pre, ans in box.prefixes if pre != prefix]
     box.answer_prefix(*prefix, out="Started boxmunge-aide-rebaseline.service\n" if ran else "")
 
@@ -321,7 +321,7 @@ def test_aide_rebaseline_refused_with_examples_passes_on_the_a3_record(box):
     box.write(checks_host.AIDE_REBASELINE, fx("aide-rebaseline-refused-A3.json"))
     r = checks_host.check_aide_rebaseline(box.ctx(since=A3_APPLY))
     assert r.status == PASS and "/etc/audit/audit.rules" in r.line and "2414" in r.line
-    assert ["journalctl", "--no-pager", "-u", checks_host.REBASELINE_UNIT, "--since", "2026-12-22 04:35:47 UTC",
+    assert ["journalctl", "--no-pager", "-q", "-u", checks_host.REBASELINE_UNIT, "--since", "2026-12-22 04:35:47 UTC",
             "-o", "cat"] in box.calls
 
 
@@ -345,6 +345,33 @@ def test_aide_rebaseline_not_run_fails_under_expect_rebaseline(box):
     box.write(checks_host.AIDE_REBASELINE, json.dumps(EARLIER))
     r = checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z", expect_rebaseline=True))
     assert r.status == FAIL and "did not run in this upgrade" in r.line and "--expect-rebaseline" in r.line
+
+
+def test_aide_rebaseline_no_entries_line_is_not_a_run_and_an_undated_record_says_so(box):
+    _rebaseline_inactive(box)
+    box.answer_prefix("journalctl", "--no-pager", "-q", "-u", checks_host.REBASELINE_UNIT, out="-- No entries --\n")
+    box.write(checks_host.AIDE_REBASELINE, json.dumps({"status": "rebuilt", "message": "m", "examples": []}))
+    r = checks_host.check_aide_rebaseline(box.ctx(since="2026-12-22T09:07:00Z"))
+    assert r.status == SKIP and "record with no date" in r.line and "None" not in r.line
+
+
+def test_aide_rebaseline_journalctl_failure_is_a_harness_error_fail(box):
+    from gate_harness.core import BOX, run_checks
+    _rebaseline_inactive(box)
+    box.answer_prefix("journalctl", "--no-pager", "-q", "-u", checks_host.REBASELINE_UNIT, rc=1, out="")
+    box.write(checks_host.AIDE_REBASELINE, json.dumps(EARLIER))
+    planned = [(c, r) for c, r in BOX.plan("upgrade", set(), ["AIDE-REBASELINE"], None) if r is None]
+    rows = run_checks(planned, box.ctx(since="2026-12-22T09:07:00Z"), None)
+    assert [row[0] for row in rows] == ["AIDE-REBASELINE"] and rows[0][1].status == FAIL
+    assert rows[0][1].line.startswith("harness error: journalctl -u boxmunge-aide-rebaseline.service failed (rc 1)")
+
+
+def test_a_missing_record_fails_only_under_expect_rebaseline(box):
+    ctx = box.ctx(since="2026-12-22T09:07:00Z", expect_rebaseline=True)
+    for check in (checks_host.check_aide_rebaseline, checks_host.check_aide_db_kept):
+        r = check(ctx)
+        assert r.status == FAIL and "expected a rebaseline this upgrade" in r.line and "no record" in r.line
+        assert check(box.ctx(since="2026-12-22T09:07:00Z")).status == SKIP
 
 
 def test_aide_rebaseline_ran_but_record_is_older_than_the_apply_fails(box):
