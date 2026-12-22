@@ -58,6 +58,28 @@ def test_a_key_row_in_error_or_missing_is_named():
     assert "ERR: caddy-ingress" in parse.health_summary(h)
 
 
+def test_ui_rows_skipped_because_the_ui_is_off_pass_but_other_skips_fail():
+    """A fresh box has the UI off: gate and caddy-ingress are skip by design (leg C3)."""
+    doc = json.loads(fx("health-root-B.json"))
+    for c in doc["checks"]:
+        if c["name"] in ("gate", "caddy-ingress"):
+            c["status"], c["detail"] = "skip", "UI is not set up"
+        if c["name"] == "aide":
+            c["status"], c["detail"] = "skip", "AIDE is not installed"
+    problems = parse.key_row_problems(parse.parse_health_json(json.dumps(doc)))
+    assert not any(p.startswith(("gate", "caddy-ingress")) for p in problems)
+    assert any(p.startswith("aide skip") for p in problems)
+
+
+def test_a_ui_row_skipped_for_another_reason_still_fails():
+    doc = json.loads(fx("health-root-B.json"))
+    for c in doc["checks"]:
+        if c["name"] == "gate":
+            c["status"], c["detail"] = "skip", "could not read the gate record"
+    problems = parse.key_row_problems(parse.parse_health_json(json.dumps(doc)))
+    assert any(p.startswith("gate skip") for p in problems)
+
+
 def test_health_output_that_is_not_json_is_a_harness_error():
     with pytest.raises(HarnessError):
         parse.parse_health_json("boxmunge health report:\n  OK docker")
