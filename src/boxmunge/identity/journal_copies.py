@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Journal copies: reading one, and the retention rule (contract v1 §6.18).
+"""Journal copies: reading one, and the retention rule (contract v2 §6.18).
 
 A journal is append-only and hash-chained, so a newer export holds every
 older one as a prefix. For each journal boxmunge keeps:
@@ -18,6 +18,8 @@ import enum
 import json
 import re
 from dataclasses import dataclass
+
+from boxmunge.identity import contract_schema as cs
 
 ZERO_HASH = "0" * 64
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -53,6 +55,11 @@ def parse(data: bytes, what: str) -> Parsed:
             raise JournalCopyError(f"{what} line {number} has seq {seq} after {previous}")
         if first is None:
             subject = line.get("subject") if isinstance(line.get("subject"), dict) else {}
+            if event == "journal.started":   # the one subject boxmunge reads (contract §9.5)
+                bad = cs.validate_def(subject, "journal.defs.json", "subject_journal_started")
+                if bad:
+                    raise JournalCopyError(f"{what} line {number} is a journal.started whose subject "
+                                           f"{bad[0].pointer or '/'} {bad[0].message}")
             first = {"event": event, "superseded_last_seq": subject.get("superseded_last_seq"),
                      "superseded_last_hash": subject.get("superseded_last_hash")}
         hashes[seq] = digest

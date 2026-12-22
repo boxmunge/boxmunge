@@ -167,27 +167,27 @@ def _req(host, path, headers=(), **kw):
 
 @pytest.mark.parametrize("host,path", ROUTES)
 def test_cookie_vectors(stack, host, path):
-    vectors = {v[0]: v for v in c.COOKIE_VECTORS}
-    resps = _send(stack, [_req(host, path, [("Cookie", line) for line in sent])
-                          for _, sent, _ in vectors.values()])
-    for (num, sent, received), resp in zip(vectors.values(), resps):
-        got = c.request_cookies(_header_values(_echo(resp), "Cookie"))
-        assert got == received, (num, sent, got)
-    (quoted,) = _send(stack, [_req(host, path, [("Cookie", 'a="x;__Host-bm-gate=y"')])])
-    assert all(n not in (GATE, TXN) for n, _ in c.request_cookies(_header_values(_echo(quoted), "Cookie")))
+    vectors = c.REQUEST_VECTORS
+    resps = _send(stack, [_req(host, path, [("Cookie", line) for line in v["cookie_lines"]])
+                          for v in vectors])
+    for vector, resp in zip(vectors, resps):
+        got = _header_values(_echo(resp), "Cookie")
+        if "app_pairs_one_of" in vector:
+            assert c.app_pairs(got) in vector["app_pairs_one_of"], (vector["id"], got)
+        else:
+            assert c.app_pairs(got) == vector["app_pairs"], (vector["id"], got)
+        if "never_parsable" in vector:
+            assert all(n != vector["never_parsable"] for n, _ in c.request_cookies(got)), (vector["id"], got)
 
 
 @pytest.mark.parametrize("host,path", ROUTES)
-@pytest.mark.parametrize("which,kept", [("10", []), ("11", []), ("12", ["a", "b"]), ("13", []),
-                                        ("14", ["app_session"]), ("nameless", ["keep"])])
+@pytest.mark.parametrize("which,kept", [(str(v["id"]), v["browser_receives"]) for v in c.RESPONSE_VECTORS]
+                         + [("nameless", ["keep=1"])])
 def test_set_cookie_vectors(stack, host, path, which, kept):
     (resp,) = _send(stack, [_req(host, f"{path}?set={which}")])
     assert resp["status"] in (200, 101), resp            # the app answered
-    lines = [v.strip() for k, v in resp["headers"] if k.lower() == "set-cookie"]
-    names = [n for n in map(c.set_cookie_name, lines) if n is not None]
-    assert names == kept
-    if which == "14":
-        assert lines == ["app_session=1; Path=/"]
+    lines = c.browser_receives([v.strip() for k, v in resp["headers"] if k.lower() == "set-cookie"])
+    assert lines == kept
 
 
 # --- stripped headers, the token, XFF ----------------------------------------------

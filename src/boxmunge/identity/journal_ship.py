@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The identity journal-shipping tick (contract v1 §6.18), root, every 5 minutes.
+"""The identity journal-shipping tick (contract v2 §6.18), root, every 5 minutes.
 
 Each tick reads `health` and:
 - takes a daily snapshot of each realm whose last one is 24 h old (always

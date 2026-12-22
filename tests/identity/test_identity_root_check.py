@@ -87,7 +87,7 @@ def top(fake, **fields):
     (lambda f: top(f, signer="unreachable"), "error", "signer is unreachable"),
     (lambda f: top(f, signer="throttled"), "warn", "signer is throttled"),
     (lambda f: top(f, journal_writable=False), "error", "cannot write its journal"),
-    (lambda f: top(f, contract=2), "error", "breaks contract v1"),
+    (lambda f: top(f, contract=1), "error", "breaks contract v2"),
     (lambda f: corrupt_health(f, journal_head_ok=False), "error", "truncated or changed"),
     (lambda f: corrupt_health(f, keys_consistent=False), "error", "signing keys disagree"),
     (lambda f: corrupt_health(f, key_rotation_due_at="2026-12-01T00:00:00Z"), "warn", "identity keys-rotate"),
@@ -98,6 +98,8 @@ def top(fake, **fields):
     (lambda f: corrupt_health(f, warnings=[{"code": "brand_asset_missing", "message": "x"}]), "warn",
      "declares the brand"),
     (lambda f: f.set_state("community", "store_too_new"), "error", "restore community --pre-upgrade"),
+    (lambda f: f.set_state("community", "store_not_migrated"), "error", "data upgrade failed at start-up"),
+    (lambda f: f.set_state("community", "store_not_migrated"), "error", "restore community --pre-upgrade"),
     (lambda f: f.set_state("community", "awaiting_finalise"), "error", "identity restore community"),
     (lambda f: corrupt_health(f, journal_pending=3), "warn", "3 journal entries"),
 ])
@@ -107,6 +109,18 @@ def test_service_faults_map_with_a_fix(box, fault, status, words):
     got = run(paths, fake)
     assert got.status == status and words in got.detail, got.detail
     assert "Fix:" in got.detail
+
+
+def test_migration_failed_names_the_realm_and_target_once(box):
+    paths, fake = box
+    fake.set_state("community", "store_not_migrated")
+    corrupt_health(fake, warnings=[{"code": "migration_failed",
+                                    "message": "Realm community did not migrate to schema 3."}])
+    got = run(paths, fake)
+    assert got.status == "error"
+    assert got.detail.count("data upgrade failed") == 1
+    assert "Realm community did not migrate to schema 3." in got.detail
+    assert "restart the identity service" in got.detail
 
 
 def test_unreachable_service_is_an_error_with_its_fix(box):

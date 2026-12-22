@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tungstenn-ng.example/contract/v2/journal.instance_line.json",
+  "title": "instance journal line",
+  "description": "One line of journal/instance.jsonl. Chain rules are prose rules (contract 9.5); the line's realm_id equals its subject's realm_id.",
+  "type": "object",
+  "properties": {
+    "jv": {
+      "const": 1,
+      "description": "Newer than understood: the reader refuses the file as journal_too_new (prose rule)."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 18446744073709551615
+    },
+    "at": {
+      "type": "integer",
+      "minimum": -9223372036854775808,
+      "maximum": 9223372036854775807
+    },
+    "origin": {
+      "const": "admin"
+    },
+    "realm_id": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/realm_id"
+    },
+    "event": {
+      "enum": [
+        "realm.created",
+        "realm.tombstoned"
+      ]
+    },
+    "subject": {
+      "type": "object"
+    },
+    "actor": {
+      "type": "object"
+    },
+    "details": {
+      "type": "object"
+    },
+    "prev": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+    },
+    "hash": {
+      "$ref": "https://tungstenn-ng.example/contract/v2/common.json#/$defs/sha256"
+    }
+  },
+  "required": [
+    "jv",
+    "seq",
+    "at",
+    "origin",
+    "realm_id",
+    "event",
+    "subject",
+    "actor",
+    "details",
+    "prev",
+    "hash"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "realm.created"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_realm_created_instance"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "realm.tombstoned"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/subject_realm_tombstoned_instance"
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "actor": {
+          "$ref": "https://tungstenn-ng.example/contract/v2/journal.defs.json#/$defs/actor_admin"
+        }
+      }
+    }
+  ]
+}
