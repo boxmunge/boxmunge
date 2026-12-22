@@ -207,6 +207,23 @@ def test_two_set_asides_in_one_second_keep_both_files(tmp_path) -> None:
     assert sorted(p.read_bytes() for p in tmp_path.glob("usage-history.json.corrupt-*")) == [b"one", b"two"]
 
 
+def test_a_busy_open_is_not_unreadable_and_nothing_is_set_aside(tmp_path, monkeypatch) -> None:
+    import errno
+    from boxmunge.host_metrics import usage_store
+    from boxmunge.host_metrics.usage_store import UsageBusy
+    path = tmp_path / "usage-history.json"
+    path.write_text(json.dumps(GOOD))
+    path.chmod(0o600)
+
+    def churning(*args, **kwargs):
+        raise OSError(errno.EAGAIN, "was replaced")
+    monkeypatch.setattr(usage_store, "open_regular_nofollow", churning)
+    store = UsageStore(path, report=lambda text: None)
+    with pytest.raises(UsageBusy):
+        store.load(lambda doc: doc)
+    assert path.exists() and not list(tmp_path.glob("*.corrupt-*"))
+
+
 def test_a_file_others_can_write_is_not_trusted(tmp_path) -> None:
     path, reports = tmp_path / "usage-history.json", []
     path.write_text(json.dumps(GOOD))

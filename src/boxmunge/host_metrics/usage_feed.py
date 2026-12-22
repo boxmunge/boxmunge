@@ -23,7 +23,7 @@ from typing import Any
 
 from boxmunge.host_metrics import DailyWarnings, Missing
 from boxmunge.host_metrics.usage_history import UsageHistory
-from boxmunge.host_metrics.usage_store import FLUSH_EVERY, UsageStore, UsageUnreadable, Version
+from boxmunge.host_metrics.usage_store import FLUSH_EVERY, UsageBusy, UsageStore, UsageUnreadable, Version
 
 Unit = tuple[str, str]                              # (project, environment)
 CpuStep = tuple[float, int, dict[Unit, int], int]   # seconds, box busy usec, usec per unit, CPUs
@@ -125,6 +125,8 @@ class UsageRecorder:
                 return self._read[1]
             try:
                 history = None if version is None else self._store.read(self._parse)
+            except UsageBusy as e:
+                raise UsageUnavailable(f"{e}; ask again") from e
             except UsageUnreadable as e:
                 self._read = None
                 self._warnings.warn("usage history", f"cannot be read here: {e}")

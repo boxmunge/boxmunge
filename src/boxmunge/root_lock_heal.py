@@ -18,6 +18,7 @@ other user is refused, naming the fix: nothing boxmunge runs makes one.
 """
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 import stat
@@ -54,7 +55,10 @@ def _settle(path: Path, make: bool, dir_fd: int, deploy: tuple[int, int] | None)
         fd = open_regular_nofollow(Path(path.name), flags, MODE, dir_fd=dir_fd)
     except FileNotFoundError:
         return None
-    except OSError as e:  # a link, FIFO, directory or extra hard link at the name
+    except OSError as e:
+        if e.errno == errno.EAGAIN:  # the name kept being replaced as it was opened: not tampering
+            raise RootLockHealError(f"{e} Run the install again.") from e
+        # a link, FIFO, directory or extra hard link at the name
         raise RootLockHealError(f"{e} As the supervisor: sudo rm {path}, then run the "
                                 "install again") from e
     try:
