@@ -72,6 +72,17 @@ def test_every_box_gets_the_header_timeout_in_one_servers_block(box) -> None:
     assert cdn_trust.apply(box, allowlist=box.allowlist) == []
 
 
+def test_http3_off_drops_h3_from_the_advertised_protocols_and_back_on_restores_it(box) -> None:
+    _config(box, http3={"enabled": False})
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    text = box.caddyfile.read_text()
+    assert "        protocols h1 h2\n" in text and _servers_blocks(text) == 1
+    assert cdn_trust.apply(box, allowlist=box.allowlist) == []
+    _config(box, http3={"enabled": True})
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    assert "protocols" not in box.caddyfile.read_text().replace("protocols only with http3 off", "")
+
+
 def test_the_timeout_and_the_cdn_lines_share_one_servers_block_in_either_order(box) -> None:
     _config(box)
     cdn_trust.apply(box, allowlist=box.allowlist)      # timeout first, then the cdn lines

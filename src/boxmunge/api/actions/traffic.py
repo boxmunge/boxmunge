@@ -40,8 +40,18 @@ FIREWALL_SOURCE = obj({
     "per_min": NULLABLE_NUMBER, "packets_24h": NULLABLE_INTEGER, "bytes_24h": NULLABLE_INTEGER,
     "covered_s": INTEGER,
 })
+FIREWALL_DETAIL = obj({
+    "as_of": NULLABLE_TIMESTAMP,
+    "ports": nullable(obj({"logged": INTEGER, "unparsed": INTEGER,
+                           "top": arr(obj({"proto": STRING, "port": NULLABLE_INTEGER, "count": INTEGER}))})),
+    "bans": nullable(obj({"total": INTEGER, "top": arr(obj({
+        "scenario": STRING, "origin": enum("crowdsec", "community", "lists", "manual", "other"),
+        "label": STRING, "count": INTEGER}))})),
+    "unavailable": arr(obj({"source": enum("ports", "bans"), "reason": STRING})),
+})
 FIREWALL = obj({"as_of": NULLABLE_TIMESTAMP, "ufw": FIREWALL_SOURCE, "crowdsec": FIREWALL_SOURCE,
-                "unavailable": arr(obj({"source": enum("ufw", "crowdsec"), "reason": STRING}))})
+                "unavailable": arr(obj({"source": enum("ufw", "crowdsec"), "reason": STRING})),
+                "detail": FIREWALL_DETAIL})
 SHIELD = obj({
     "checked_at": NULLABLE_TIMESTAMP,
     "bans": obj({"active": NULLABLE_INTEGER, "new_24h": NULLABLE_INTEGER, "alerts_24h": NULLABLE_INTEGER,
@@ -97,7 +107,8 @@ ACTIONS = (
         name="shield.get", tier=Tier.OBSERVE,
         summary="The box's defences in counts: active and new CrowdSec bans, the last day's top "
                 "attack kinds in plain words, failed passkey sign-ins, and packets the firewall "
-                "(UFW, CrowdSec's bans) dropped in the last 5 min and 24 h. No addresses.",
+                "(UFW, CrowdSec's bans) dropped in the last 5 min and 24 h, with the most blocked ports "
+                "and the bans by kind. No addresses.",
         params=obj({}),
         result=SHIELD, handler=_shield_get,
     ),

@@ -69,6 +69,7 @@ from boxmunge.notify import notify
 from boxmunge.pause import is_paused
 from boxmunge.state import StateError
 from boxmunge.paths import BoxPaths
+from boxmunge.printable_text import one_line
 from boxmunge.release_policies import ReleasePolicyError, release_policies
 from boxmunge.release_target import (
     DeployRefused, ReleaseTarget, production_target, resolved_services,
@@ -79,25 +80,58 @@ class QuarantineRefused(DeployRefused):
     """The release cannot ship as a quarantine's fix; nothing was started."""
 
 
-def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str) -> ProjectScan:
+def _safe(text: str) -> str:
+    """Scanner and image text is a publisher's: one printable line, so it cannot forge output lines."""
+    return one_line(text, 200)
+
+
+def _blocking_lines(scan: ProjectScan, image_id: str) -> list[str]:
+    """One line per scanned target with quarantine-level findings that gates
+    the install: the built image, or a recorded base that reaches it (the
+    runtime base, or any base of an image built before runtime bases were
+    recorded), then each CVE with package, installed and fixed version.
+    Findings in build-only bases do not gate (build_only_notes)."""
+    from boxmunge.commands.security_scan_plugins import hit_lines
+    lines = []
+    for d in scan.decisions:
+        if d.image_ref in scan.build_only_images:
+            continue
+        found = hit_lines(d)
+        if not found:
+            continue
+        ref = _safe(d.image_ref)
+        where = (f"the built image {ref}" if d.image_ref == image_id
+                 else f"recorded build base {ref}")
+        lines.append(f"  in {where}:")
+        lines.extend(found)
+    return lines
+
+
+def scan_plugin_image(paths: BoxPaths, plugin: str, image_id: str, *, registry: bool = False) -> ProjectScan:
     """Rescan a source image and recorded bases before any swap or restart.
 
     B2's runner serializes image changes and calls this again immediately
     before starting, including recovery and rollback. No cached clearance
-    or live scan-state write can authorize another image.
+    or live scan-state write can authorize another image. `registry`: the
+    image is a signed registry release, scanned alone (it has no build bases
+    on this box), also before its plugin is registered.
     """
     from boxmunge.commands.security_scan_plugins import PluginScanIncomplete, scan_plugin_locked
     try:
         refresh_db(strict=True)
         scan = scan_plugin_locked(paths, plugin, image_id=image_id, kev=load_kev(paths),
-                                  audit_only=True)
+                                  audit_only=True, registry=registry)
     except (ScannerError, ProjectScanError, StateError, OSError) as exc:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan: {exc}") from exc
-    blocking = sorted({f.finding.cve_id for d in scan.decisions for f in d.findings
-                       if f.disposition == Disposition.QUARANTINE})
-    if blocking:
-        raise ProjectScanError(f"Plugin {plugin}: image {image_id} is still quarantinable "
-                               f"({', '.join(blocking)}); ship a fixed source release")
+    from boxmunge.commands.security_scan_plugins import build_only_notes
+    notes = build_only_notes(scan.decisions, scan.build_only_images)
+    if notes:
+        print(f"ALERT: plugin {plugin}: build-only bases have quarantine-level findings; they are not "
+              f"in the running image, so the install continues:\n" + "\n".join(notes), file=sys.stderr)
+    lines = _blocking_lines(scan, image_id)
+    if lines:
+        raise ProjectScanError(f"Plugin {plugin}: refused, quarantine-level findings in:\n" + "\n".join(lines)
+                               + "\nShip a fixed release; the image a finding sits in is named above.")
     if not scan.complete:
         raise PluginScanIncomplete(f"Plugin {plugin}: incomplete scan; refusing image change: "
                                    + "; ".join([*scan.incomplete_reasons(), *scan.warnings]))

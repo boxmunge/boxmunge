@@ -29,13 +29,14 @@ THEME_READS = {"themes.list", "themes.asset"}
 # UI-role box settings: passkey-per-use writes run by the setup helper, and a
 # session-proof read and test send.
 SETTINGS_WRITES = {"settings.set_offsite", "settings.clear_offsite", "settings.set_alerts",
-                   "settings.clear_alerts"}
+                   "settings.clear_alerts", "settings.set_alert_channel",
+                   "settings.clear_alert_channel"}
 SETTINGS_READS = {"settings.get"}
-SETTINGS_SESSION = {"settings.test_alerts"}
+SETTINGS_SESSION = {"settings.test_alerts", "settings.test_alert_channel"}
 
 PHASE_A_ACTIONS = {
     "appearance.get", "platform.info", "status.get", "projects.list", "health.get", "metrics.get",
-    "traffic.get", "shield.get", "usage.get",
+    "traffic.get", "shield.get", "usage.get", "schedule.get",
     "project.get", "project.health", "inbox.list",
     "project.logs", "oplog.query",
     "domains.list", "domain.lookup", "project.tls_log",
@@ -178,7 +179,7 @@ def _sweep_calls(paths) -> list[tuple[str, dict]]:
     return [
         ("appearance.get", {}), ("platform.info", {}), ("status.get", {}), ("projects.list", {}), ("health.get", {}),
         ("metrics.get", {}), ("traffic.get", {}), ("shield.get", {}),
-        ("usage.get", {"window": "24h"}),
+        ("usage.get", {"window": "24h"}), ("schedule.get", {}),
         ("project.get", {"project": "shop"}), ("project.get", {"project": "newapp"}),
         ("project.health", {"project": "wiki"}),
         ("inbox.list", {}),

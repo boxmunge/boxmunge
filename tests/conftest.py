@@ -100,6 +100,9 @@ def _no_real_nft(request, monkeypatch):
     if request.node.get_closest_marker("integration"):
         return
     monkeypatch.setattr("boxmunge.firewall_drops.nft.PATH", "")
+    # Root's other records (root_records: systemctl, journalctl) and CrowdSec's database.
+    monkeypatch.setattr("boxmunge.root_records.PATH", "")
+    monkeypatch.setattr("boxmunge.firewall_drops.detail_sources.DB", Path("/nonexistent/crowdsec.db"))
 
 
 @pytest.fixture(autouse=True)
@@ -583,3 +586,12 @@ def _project_builds_without_daemon(request, monkeypatch):
     monkeypatch.setattr(project_builder, "remove_all_workers", lambda: [])
     monkeypatch.setattr(build_local_images, "compose_contexts", compose)
     monkeypatch.setattr(build_local_images, "contexts", contexts)
+
+
+@pytest.fixture(autouse=True)
+def _alert_records_trust_this_uid(monkeypatch):
+    """Alert channel records trust root's alone (alert_channels.status);
+    tests run unprivileged, so they stand in for root, as test_root_health
+    does for root's health record."""
+    from boxmunge.alert_channels import status
+    monkeypatch.setattr(status, "TRUSTED_UID", os.geteuid())

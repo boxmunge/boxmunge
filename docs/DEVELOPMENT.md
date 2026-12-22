@@ -313,13 +313,14 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `discovery_freshness.py` | `_read` | `update-discovery.json` | `state/` |
 | `prerelease_notice.py` | `_alerted` | `prerelease-alert.json` | `state/` |
 | `notify.py` | `_unconfigured_logged_recently` | `alerts-unconfigured.json` | `state/` |
+| `alert_channels/status.py` | `_load` | `alert-channels/<name>.json` (root's) and `<name>.deploy.json`, each alert channel's last attempt | `state/` |
 | `project_alerts.py` | `_already_alerted` | a project's alert throttle | `state/` |
 | `start_alerts.py` | `alerted_recently`, `record`, `forget` | `start-refused/<p>.json` | `state/` |
 | `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |
 | `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check, beneath the same descriptor | `state/` |
-| `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) and `upgrade-root/adopt-pending.json` (the snapshots an upgrade could not adopt yet, retried by root's `check-all`: `backup_adopt`); `upgrade-root/plugin-swap.json` and `upgrade-root/plugin-prune.json` hold the root plugin swap and its repeatable image cleanup; `upgrade-root/plugin-ready.json` holds a prepared image waiting for the upgrade lock; `upgrade-root/plugin-images.json` records built image IDs and exact content tags, and `upgrade-root/plugin-removed-<plugin>.json` permits removal to finish after ownership retirement | `upgrade-root/` |
+| `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) and `upgrade-root/adopt-pending.json` (the snapshots an upgrade could not adopt yet, retried by root's `check-all`: `backup_adopt`); `upgrade-root/plugin-swap.json` and `upgrade-root/plugin-prune.json` hold the root plugin swap and its repeatable image cleanup; `upgrade-root/plugin-ready.json` holds a prepared image waiting for the upgrade lock; `upgrade-root/plugin-images.json` records built image IDs and exact content tags, and `upgrade-root/plugin-removed-<plugin>.json` permits removal to finish after ownership retirement; `upgrade-root/aide-rebaseline.json` records what the one-off AIDE database rebuild did (`aide_rebaseline`, started by install.sh; the AIDE health row warns only when it failed; a refusal keeps the row OK with the count and examples in its detail, and AIDE's daily report stays the signal); `upgrade-root/worker-heal.json` counts root's failed restarts of the dashboard worker (`worker_heal`, three tries per release, run by root's `check-all`); `state/plugin-runtime-bases.json` (root-owned, read with `root_health.read_trusted`) names the base each source plugin image's last Dockerfile stage runs on, so only that base gates an install and build-only bases alert (`plugin_runtime_base`) | `upgrade-root/` |
 | `root_health_scrub.py` | `_read` | `config/secrets.env`, `config/rclone/rclone.conf` and `boxmunge.yml` (root's tick, for the values it scrubs from its record; a link, FIFO or parse error raises ScrubSourceError naming only the file, error type and line, so no record is written). Tested in test_root_health_scrub.py |
-| `root_health.py` | `read_trusted` | `state/root-health.json` (deploy's `health` and `doctor`; 256 KiB cap) and `state/firewall-drops.json` (root's tick and the API worker's shield, through `firewall_drops/record.py`'s `load`; 1 MiB cap, refused when dated in the future): single-link regular file only, trusted only when owned by root and not group- or other-writable. Tested in test_root_health.py and test_firewall_drops.py |
+| `root_health.py` | `read_trusted` | `state/root-health.json` (deploy's `health` and `doctor`; 256 KiB cap) and `state/firewall-drops.json` (root's tick and the API worker's shield, through `firewall_drops/record.py`'s `load`; 1 MiB cap, refused when dated in the future), and `state/firewall-detail.json` and `state/scheduled-jobs.json` (root's tick and the API worker's shield and `schedule.get`, through `root_records.py`'s `load`; 256 KiB cap, refused when dated in the future): single-link regular file only, trusted only when owned by root and not group- or other-writable. Tested in test_root_health.py, test_firewall_drops.py, test_firewall_detail.py and test_scheduled_jobs.py |
 | `host_metrics/usage_store.py` | `read` | `state/usage-history.json`, the API worker's per-project CPU and traffic history (the worker's own load, and `usage.get` in any other process; 16 MiB cap): single-link regular file only, trusted only when owned by root or the reader and not group- or other-writable. A refusal is an error to readers; only the recording worker moves the file aside, with `fs_tree.rename_nofollow`. Tested in test_usage_history.py | `state/` |
 | `host_patching.py` | `reboot_time` | `/etc/apt/apt.conf.d/20auto-upgrades`, the OS reboot time a patch window must not hold | `/etc/` |
 | `host_patching_carry.py` | `carry_over_no_auto_updates` | `boxmunge.yml`, before the upgrade writes the held `host_patching` block of a box without automatic updates | `config/` |
@@ -340,6 +341,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `supply_chain/inflight.py` | `read_inflight` | `supply-chain/inflight/<target>.json`, the previous approvals of a container update in progress (left by one that was interrupted) | `state/` |
 | `cve/quarantine.py` | `read_quarantine_state` | `deploy/<p>.quarantined.json` | `state/` |
 | `cve/scan_state.py` | `scan_problem` | `scans/<p>.json` | `state/` |
+| `cve/scan_state.py` | `never_scanned` | `scans/<p>.json` | `state/` |
 | `cve/scan_cache.py` | `get` | `scans/cache/<image ID>.json`, the deploy guard's Trivy results by image | `state/` |
 | `bind_sources.py` | `_load_record` | a project's bind-source record | `state/` |
 | `run_as.py` | `read_users` | a project's users record | `state/` |
@@ -674,8 +676,8 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    fixed by the pins that moved (`pip-audit --require-hashes --disable-pip -r FILE` on the old and
    new locks): they belong in the release notes, and may make it a `security` release.
 2. A maintainer bumps `version` in `pyproject.toml`, records the release, its class and whether it
-   is breaking in `services/version-check/releases.json` (`"class": "feature"`, `"breakfix"` or
-   `"security"`; `"breaking": true` or `false`), and tags `vX.Y.Z`. A unit test fails if the
+   is breaking in `services/version-check/releases.json` (`"class": "breakfix"` or `"security"`;
+   `"breaking": true` or `false`; see "Release classes" below), and tags `vX.Y.Z`. A unit test fails if the
    `pyproject.toml` version is not listed. The version-check service refuses to start if any entry
    lacks either field, and the release workflow refuses a breaking release whose version is not
    `X.Y.0`, or one without upgrade notes (see "Upgrade notes" below). To smoke a
@@ -723,16 +725,26 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    swaps, and watches a probation window. A release that fails probation is rolled back and
    blocklisted.
 
-Security releases apply automatically. Break-fix releases (important fixes that prevent issues;
-you shouldn't fall behind on them) apply automatically unless the box sets
-`auto_update.breakfix: false` in `boxmunge.yml`. Feature releases wait for the operator to run
-`upgrade`. The `breakfix` class is about prevention, not urgency: use it for a non-security fix that
-keeps boxes from running into trouble later and that every box should take. A fix for a
-vulnerability is always `security`.
+### Release classes
+
+Owners see one question answered: will this release mess up my sites unless I step in? So a
+release is one of three kinds:
+
+| Owners see | Installs | Wire (`releases.json`, GitHub markers) |
+|---|---|---|
+| non-breaking | automatically, unless the box sets `auto_update.breakfix: false` | `"class": "breakfix", "breaking": false`; `[breakfix]` |
+| breaking | never automatically; the owner runs `upgrade` | `"breaking": true` on a `breakfix` (or `security`) release; `[breaking]` |
+| security | promptly (unless it is also breaking) | `"class": "security"`; `[security]` |
+
+A non-breaking release may add features or fix things: what matters is that it needs nothing
+from the owner. A fix for a vulnerability is always `security`. The wire values never change:
+the upgrade shims of older boxes refuse a class name they do not know. `"class": "feature"` is
+historical (releases up to 0.13.4, never applied automatically) and still parses, but
+`release-lint.py` refuses it for a new release, and for any `releases.json` entry after 0.13.4.
 
 Set `"breaking": true` on any release that changes an operator workflow, or could make an existing
 project, manifest, compose file, command line or upload method fail. A breaking release bumps the
-minor version (`X.Y.0`). Automatic security and break-fix updates cross minor lines, but never a
+minor version (`X.Y.0`). Automatic security and non-breaking updates cross minor lines, but never a
 breaking release and never a major version: a box behind a breaking release is told to upgrade by
 hand instead. So mark honestly. A breaking release marked `false` would be installed on boxes
 unattended, and a fix marked `breaking` stops reaching older lines automatically.
@@ -764,7 +776,7 @@ release.
 1. Prepare as for the release (step 1 above, and `upgrade-notes/X.Y.Z/`), but do not list
    `X.Y.Z` in `releases.json`: that is what boxes are offered, and `X.Y.Z` enters it only with
    the release itself. Name it instead in `pending-release.json` at the repository root,
-   `{"version": "X.Y.Z", "class": "feature|breakfix|security", "breaking": true|false}`. The
+   `{"version": "X.Y.Z", "class": "breakfix|security", "breaking": true|false}`. The
    version-check image never ships that file (it is outside the service's build context), so no
    redeploy can offer a release that only has candidates. Set `pyproject.toml`'s `version` to
    the PEP 440 form of the candidate, `X.Y.ZrcN` (`0.12.0rc1` for `v0.12.0-rc.1`):
@@ -987,8 +999,8 @@ and 4. Nothing on the web resets the passkey.
 ## Holding a broken release
 
 The version-check circuit breaker withholds a broken release from every box that can reach
-the service: a security or break-fix release is withdrawn from automatic updates, and any
-release, a feature release included, is refused by a manual `upgrade` (which installs the
+the service: a security or non-breaking release is withdrawn from automatic updates, and any
+release, a breaking release included, is refused by a manual `upgrade` (which installs the
 newest unheld release instead, or names `upgrade --target X.Y.Z` to install the held one
 deliberately). Trip it, then mark the hold on GitHub, so that boxes which
 cannot reach the service (and fall back to the GitHub releases list) hold it too:

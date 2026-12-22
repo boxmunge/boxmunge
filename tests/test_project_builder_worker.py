@@ -25,6 +25,7 @@ def _use(monkeypatch, run):
 
 @pytest.fixture(autouse=True)
 def build_account(monkeypatch):
+    monkeypatch.setattr(builders, '_mem_total_kib', lambda: FAKE_MEM_KIB)
     monkeypatch.setattr(builders, 'worker_ids', lambda: IDS)
     monkeypatch.setattr(builders, 'step_ids_problem', lambda steps: None)
 
@@ -114,7 +115,10 @@ class FakeDocker:
 
 
 REGISTERED = ('remote', f'docker-container://{WORKER}')
-CURRENT = builders._spec(True, IDS)
+FAKE_MEM_KIB = 4 * 1024 * 1024
+with pytest.MonkeyPatch.context() as _mp:
+    _mp.setattr(builders, '_mem_total_kib', lambda: FAKE_MEM_KIB)
+    CURRENT = builders._spec(True, IDS)
 
 
 @pytest.fixture
@@ -615,3 +619,79 @@ def test_worker_inspection_failure_leaves_all_resources_unchanged(monkeypatch, o
     assert fake.volumes == {CACHE: OWNER} and fake.running == set()
     assert fake.verbs() == (['info', 'container inspect'] if operation == 'ensure'
                             else ['container inspect'])
+
+
+@pytest.mark.parametrize('kib, limit', [(4 * 1024 * 1024, '2048m'), (3_900_000, '1856m'), (1024 * 1024, '512m'), (512 * 1024, '512m')])
+def test_the_worker_is_capped_at_half_the_ram_swap_included_with_a_floor(monkeypatch, kib, limit):
+    monkeypatch.setattr(builders, '_mem_total_kib', lambda: kib)
+    fake = FakeDocker()
+    _use(monkeypatch, fake)
+    builders.ensure('shop')
+    create = next(c for c in fake.calls if c[1:2] == ['create'] and c[2:3] == ['--name'])
+    assert create[create.index('--memory') + 1] == limit
+    assert create[create.index('--memory-swap') + 1] == limit
+
+
+def test_a_worker_made_without_the_cap_is_recreated(monkeypatch):
+    fake = FakeDocker(spec='0123456789abcdef', builder=REGISTERED)
+    _use(monkeypatch, fake)
+    builders.ensure('shop')
+    assert fake.workers == {WORKER: CURRENT}
+
+
+def test_meminfo_is_read_or_refused(monkeypatch, tmp_path):
+    monkeypatch.undo()
+    good = tmp_path / 'meminfo'
+    good.write_text('MemFree: 1 kB\nMemTotal:        2097152 kB\n')
+    monkeypatch.setattr(builders, '_MEMINFO', str(good))
+    assert builders._mem_total_kib() == 2097152 and builders._memory_limit() == '1024m'
+    good.write_text('MemFree: 1 kB\n')
+    with pytest.raises(DockerError, match='MemTotal'):
+        builders._mem_total_kib()
+
+
+@pytest.mark.parametrize('state, named', [('true 137', True), ('false 137', True), ('false 1', False), ('', False)])
+def test_a_failed_build_that_hit_the_memory_cap_says_so(monkeypatch, state, named):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+
+    def run(cmd, **kw):
+        if cmd[1:3] == ['container', 'inspect'] and '--format' in cmd:
+            return done(state)
+        return fake(cmd, **kw)
+    _use(monkeypatch, run)
+    with pytest.raises(DockerError) as caught:
+        with builders.session('shop'):
+            raise DockerError('exit code 137')
+    text = str(caught.value)
+    assert ('used more than its 2048 MB memory cap' in text and 'off-box or on a larger box' in text) is named
+    assert 'exit code 137' in text
+
+
+@pytest.mark.parametrize('state, certain', [('true 137', True), ('false 137', False)])
+def test_only_oomkilled_makes_the_cap_certain(monkeypatch, state, certain):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+
+    def run(cmd, **kw):
+        if cmd[1:3] == ['container', 'inspect'] and '--format' in cmd:
+            return done(state)
+        return fake(cmd, **kw)
+    _use(monkeypatch, run)
+    with pytest.raises(DockerError) as caught:
+        with builders.session('shop'):
+            raise DockerError('exit code: 137')
+    assert str(caught.value).startswith('The build used more' if certain else 'The build most likely used more')
+
+
+@pytest.mark.parametrize('error', ['process "/bin/sh -c make" did not complete successfully: exit code: 137',
+                                   'step failed: signal: killed'])
+def test_a_build_step_killed_in_a_running_worker_names_the_cap(monkeypatch, error):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+
+    def run(cmd, **kw):
+        if cmd[1:3] == ['container', 'inspect'] and '--format' in cmd:
+            return done('false 0')   # the worker itself is fine
+        return fake(cmd, **kw)
+    _use(monkeypatch, run)
+    with pytest.raises(DockerError, match='used more than its 2048 MB memory cap'):
+        with builders.session('shop'):
+            raise DockerError(error)

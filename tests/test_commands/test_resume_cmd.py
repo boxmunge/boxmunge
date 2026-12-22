@@ -254,7 +254,7 @@ class TestSkipSecurityChecks:
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
-    @patch("boxmunge.notify.send_notification", return_value=False)
+    @patch("boxmunge.alert_channels.pushover.send_notification", return_value=False)
     def test_undelivered_smoke_alert_is_logged(
         self, mock_send, mock_smoke, _reload, _up, _pull,
         _caddy, _override, tmp_path,

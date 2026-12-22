@@ -270,7 +270,7 @@ jobs:
         run: |
           # Boxes that fall back to the GitHub API classify by the markers
           # in the title and notes: a wrong title or preamble would make a
-          # feature release auto-applied (or a fix stop crossing a breaking
+          # breaking release auto-applied (or a fix stop crossing a breaking
           # line). The draft must read exactly as releases.json says, and be
           # a GitHub pre-release exactly when it is a release candidate.
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \

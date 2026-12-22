@@ -5,12 +5,14 @@ const context = {URLSearchParams, console, BM: {node: () => ({})}};
 context.window = context; vm.createContext(context);
 for (const file of ['editor-strings.js', 'editor-form.js']) vm.runInContext(fs.readFileSync('plugins/dashboard-starter/' + file, 'utf8'), context);
 const form = context.BM.editorForm, ok = {data: [{name: 'stats'}], actions: []};
-const harness = (reply = async () => ok) => { const calls = []; let clock = 0; const api = path => { calls.push(path); return reply(path); }; return {calls, api, tick: ms => { clock += ms; }, sources: form.createSources(api, () => clock, 60000)}; };
+const waits = [];
+const harness = (reply = async () => ok) => { const calls = []; let clock = 0; const api = path => { calls.push(path); return reply(path); }; return {calls, api, tick: ms => { clock += ms; }, sources: form.createSources(api, () => clock, 60000, 150, ms => { waits.push(ms); return Promise.resolve(); })}; };
 (async () => {
   let h = harness();
   assert.deepEqual(h.sources.view(['shop']).map(v => v.state), ['loading'], 'unknown project reads as loading');
   const first = h.sources.ensure(['shop', 'blog']);
-  assert.equal(h.calls.length, 2, 'all catalogues start together');
+  assert.equal(h.calls.length, 1, 'the first catalogue starts at once; the next waits its turn');
+  assert.deepEqual(waits, [150], 'refreshes start 150 ms apart');
   await h.sources.ensure(['shop']);
   assert.equal(h.calls.length, 2, 'in-flight read is shared');
   await first;
@@ -44,5 +46,10 @@ const harness = (reply = async () => ok) => { const calls = []; let clock = 0; c
   const calls = []; const api = async path => { calls.push(path); return ok; };
   await form.prefetch(api, [{project: 'shop'}], true); await form.prefetch(api, [{project: 'shop'}]);
   assert.equal(calls.length, 1);
+  // Three projects stagger 0, 150 and 300 ms; a project already in flight is not delayed or started twice.
+  waits.length = 0; const many = harness(); const burst = many.sources.ensure(['a', 'b', 'c']); await many.sources.ensure(['b']); await burst;
+  assert.deepEqual(waits, [150, 300]); assert.equal(many.calls.length, 3);
+  // Sign-out drops every cached catalogue: the next prefetch asks again.
+  form.drop(); await form.prefetch(api, [{project: 'shop'}]); assert.equal(calls.length, 2, 'catalogues read under the old session are gone');
   console.log('Editor source cache: sharing, ttl, force, failure and prefetch passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

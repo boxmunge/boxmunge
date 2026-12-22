@@ -275,7 +275,7 @@ for (const c of [{name: 'alerts', status: 'warn', detail: 'no alert can be sent 
 // The checks chip agrees with "All fine": setup gaps count as passing, and the tip names them.
 const chip = H.checks(onlySetup.health);
 assert.equal(chip.text, '3 of 3'); assert.equal(chip.tone, 'ok');
-assert.equal(chip.tip, 'Every box check passes. To set up: Alerts, Platform updates.');
+assert.equal(chip.tip, 'Every box check passes. To set up: Alerts, Automatic updates.');
 const chipMixed = H.checks(mixed.health);
 assert.equal(chipMixed.text, '1 of 2'); assert.equal(chipMixed.tone, 'danger'); assert.match(chipMixed.tip, /^Disk space: .* To set up: Alerts\.$/);
 const chipWrong = H.checks({checks: [{name: 'alerts', status: 'warn', detail: 'no alert can be sent until this is corrected: x'}]});
@@ -318,3 +318,11 @@ assert.equal(none.state, 'off'); assert.equal(none.text, 'Firewall drops: \u2013
 assert.equal(H.firewall({}), null);
 
 console.log('Starter home: verdict, checks, traffic, shield and activity summaries hold, including unavailable answers');
+// A young box's first backup and scan are pending: set-up items with owner sentences, not needs.
+{
+  const snap = snapWith([{name: 'backup-freshness', status: 'warn', detail: 'waiting for the first backup tonight: shop'},
+    {name: 'cve-scan', status: 'warn', detail: 'waiting for the first scan tonight: shop'}]);
+  assert.deepEqual(W.setup(snap).map(g => [g.title, g.why]), [['Backup freshness', 'Waiting for the first backup tonight.'], ['CVE scan', 'Waiting for the first CVE scan tonight.']]);
+  assert.equal(W.needs(snap).length, 0);
+  assert.match(W.checkDetail('cve-scan', 'unprotected by CVE quarantine until scanned -- shop: never scanned (the nightly scan records it)'), /^A project has not been scanned yet/);
+}

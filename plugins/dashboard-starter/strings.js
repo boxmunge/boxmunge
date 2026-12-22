@@ -54,7 +54,8 @@
     "age-key": "Backup key", "project-containers": "Project containers", lifecycle: "Projects", "config-drift": "Config matches",
     "recent-errors": "Recent errors", ufw: "Firewall", crowdsec: "Shield", "auto-updates": "Security updates",
     timers: "Scheduled tasks", "dashboard-claim": "Dashboard", "dashboard-version": "Dashboard version", alerts: "Alerts",
-    backups: "Backups", "offsite-backup": "Off-site backup", disk: "Disk space", memory: "Memory", certs: "Certificates",
+    backups: "Backups", "offsite-backup": "Off-site backups", "platform-updates": "Automatic updates", "backup-freshness": "Backup freshness",
+    "cve-scan": "CVE scan", disk: "Disk space", memory: "Memory", certs: "Certificates",
   };
   const check = name => CHECKS[name] || humanise(name);
   // Labels that name many things take a plural verb: "Backups need attention", "Projects are failing".
@@ -178,6 +179,15 @@
   const many = (n, one, more) => n === 1 ? one : more.replace("N", n);
   const SSH_SETTINGS = "The box's SSH security settings";
   const OWNER_CHECKS = {
+    "backup-freshness": [[/^waiting for the first backup/, () => "Waiting for the first backup tonight."],
+      [/no backup yet/, () => "A project has no backup yet. Back it up from its page, or tonight's run will."],
+      [/no good backup for \d+ h/, () => "A project has not been backed up for over a day."],
+      [/scheduled backup failing/, () => "A scheduled backup is failing."],
+      [/off-site (?:sync|copy)|successful off-site/, () => "Off-site copies are behind or failing."]],
+    "cve-scan": [[/^waiting for the first scan/, () => "Waiting for the first CVE scan tonight."],
+      [/never scanned/, () => "A project has not been scanned yet, so CVE quarantine does not cover it. Tonight's scan will, or run one from its page."],
+      [/last scanned/, () => "A project's last scan is out of date, so CVE quarantine may miss new flaws."],
+      [/./, () => "Some projects have no current scan, so CVE quarantine does not fully cover them."]],
     alerts: [[/^Pushover is not configured/, () => "Alerts aren't set up yet: set them up in Settings."],
       [/^no alert can be sent until this is corrected/, () => "Alerts can't be sent because a setting is wrong: check them in Settings."],
       [/^Pushover configured/, () => "Alerts are set up."]],
@@ -279,16 +289,19 @@
      ("to set up") and never count as a need. Only a warning in the setup wording qualifies: a failure, a
      wrong setting or any other warning from the same check stays a need. wall_views.SETUP_CHECKS matches. */
   const SETUP = {
-    alerts: {re: /^Pushover is not configured/, section: "alerts", title: "Alerts"},
-    "offsite-backup": {re: /^No off-site backup is set up/, section: "backups", title: "Off-site backups", why: "Off-site backups aren't set up yet: set them up in Settings."},
-    "platform-updates": {re: /^this box runs the pre-release /, title: "Automatic updates"},
+    alerts: {re: /^Pushover is not configured/, section: "alerts", },
+    "offsite-backup": {re: /^No off-site backup is set up/, section: "backups", why: "Off-site backups aren't set up yet: set them up in Settings."},
+    "platform-updates": {re: /^this box runs the pre-release /},
+    // A young box has had no night yet: its first backup and scan are pending, not a fault.
+    "backup-freshness": {re: /^waiting for the first backup/},
+    "cve-scan": {re: /^waiting for the first scan/},
   };
   const isSetup = c => c?.status === "warn" && !!SETUP[c.name]?.re.test(String(c.detail ?? ""));
   /** The box's setup gaps from the snapshot: [{check, title, why, section}]; section is the Settings row, when one covers it. */
   function setup(snap) {
     return (snap.health?.checks || []).filter(isSetup).map(c => {
       const s = SETUP[c.name];
-      return {check: c.name, title: s.title, why: s.why || checkDetail(c.name, c.detail) || NEEDS_LOOK, section: s.section || null};
+      return {check: c.name, title: check(c.name), why: s.why || checkDetail(c.name, c.detail) || NEEDS_LOOK, section: s.section || null};
     });
   }
 

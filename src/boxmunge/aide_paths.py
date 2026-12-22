@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The host paths boxmunge's installer writes, for the AIDE rebaseline.
+
+The rebaseline (aide_rebaseline) rebuilds AIDE's database only when every
+difference AIDE reports is one boxmunge's own install or upgrade could have
+made. A change anywhere else (passwd, shadow, sshd_config, sudoers itself,
+anything outside this list) refuses the rebuild, since rebuilding would bless it.
+
+INSTALLER_WRITES is derived from install.sh and bootstrap/*.sh; `*` matches
+within one path segment (in NOT_REWRITTEN, anything). tests/test_aide_paths.py reads those scripts and fails
+when one names an /etc or /usr/local/bin path that is neither covered here nor in
+NOT_REWRITTEN, so the list cannot drift. No broad /etc prefixes: a directory is
+allowed only as the parent of an allowed file (its mtime changes with it).
+"""
+from __future__ import annotations
+
+import posixpath
+import re
+
+INSTALLER_WRITES: tuple[str, ...] = (
+    # systemd: units, drop-ins (*.d) and enable links (*.wants), all boxmunge-named
+    "/etc/systemd/system/boxmunge-*",
+    "/etc/systemd/system/*.d/boxmunge-*",
+    "/etc/systemd/system/*.wants/boxmunge-*",
+    "/etc/systemd/journald.conf.d/50-boxmunge-*",
+    "/etc/tmpfiles.d/boxmunge-*",
+    "/etc/sudoers.d/boxmunge*",
+    "/etc/sysctl.d/*boxmunge*",
+    "/etc/modprobe.d/boxmunge-*",
+    "/etc/audit/rules.d/boxmunge*",
+    "/etc/apparmor.d/boxmunge-*",
+    "/etc/profile.d/boxmunge.sh",
+    "/etc/cron.daily/boxmunge-*",
+    "/etc/ssh/sshd_config.d/*boxmunge*",
+    "/etc/fail2ban/jail.local",
+    "/etc/fail2ban/jail.d/boxmunge-*",
+    "/etc/aide/aide.conf.d/90_boxmunge*",
+    # CrowdSec: boxmunge's own files, the hub items it installs or removes, and what it edits
+    "/etc/crowdsec/acquis.yaml",
+    "/etc/crowdsec/acquis.d/boxmunge-*",
+    "/etc/crowdsec/profiles.yaml",
+    "/etc/crowdsec/online_api_credentials.yaml",
+    "/etc/crowdsec/scenarios/http-generic-bf.yaml",
+    "/etc/crowdsec/parsers/*/boxmunge-*",
+    "/etc/crowdsec/parsers/s01-boxmunge/*",
+    "/etc/crowdsec/parsers/*/caddy-logs.yaml",
+    "/etc/crowdsec/parsers/*/apache2-logs.yaml",
+    "/etc/crowdsec/parsers/*/nginx-logs.yaml",
+    "/etc/crowdsec/collections/caddy.yaml",
+    "/etc/crowdsec/collections/apache2.yaml",
+    "/etc/crowdsec/collections/nginx.yaml",
+    "/etc/crowdsec/bouncers/boxmunge-*",
+    "/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml",
+    # Docker and apt, as the engine, Trivy and CrowdSec steps write them
+    "/etc/docker/daemon.json",
+    "/etc/apt/sources.list.d/docker.list",
+    "/etc/apt/sources.list.d/trivy.list",
+    "/etc/apt/sources.list.d/crowdsec_crowdsec.list",
+    "/etc/apt/keyrings/docker.gpg",
+    "/etc/apt/keyrings/crowdsec_crowdsec-archive-keyring.gpg",
+    "/etc/apt/apt.conf.d/20auto-upgrades",
+    "/etc/apt/apt.conf.d/50unattended-upgrades",
+    "/etc/fstab",     # swap.sh adds the swap file's line
+    # the wrappers and cosign
+    "/usr/local/bin/boxmunge*",
+    "/usr/local/bin/cosign",
+)
+
+# Paths the scripts name that an upgrade must not be excused for: read only, edited
+# only by the one-time bootstrap (init-host), or inside a container. A difference
+# here refuses the rebuild. Each has a reason; the guard test checks that none of
+# them matches INSTALLER_WRITES.
+NOT_REWRITTEN: dict[str, str] = {
+    "/etc/passwd": "read; accounts change by hand, not by an upgrade",
+    "/etc/shadow": "watched, never written by name",
+    "/etc/group": "read; accounts change by hand",
+    "/etc/sudoers": "watched; boxmunge writes only /etc/sudoers.d/boxmunge*",
+    "/etc/subuid": "watched and read, never written by name",
+    "/etc/subgid": "watched and read, never written by name",
+    "/etc/os-release": "read",
+    "/etc/ssh/sshd_config": "bootstrap only (init-host); an upgrade writes only sshd_config.d/*boxmunge*",
+    "/etc/sysctl.conf": "named in a message only",
+    "/etc/shells": "bootstrap only (init-host)",
+    "/etc/motd": "bootstrap only (harden.sh)",
+    "/etc/issue": "bootstrap only (harden.sh)",
+    "/etc/issue.net": "bootstrap only (harden.sh)",
+    "/etc/systemd/journald.conf": "read to see whether the operator set caps",
+    "/etc/caddy/*": "paths inside the Caddy container (any depth)",
+    "/etc/ssh": "AIDE watches it; an upgrade writes only sshd_config.d/*boxmunge*",
+    "/etc/ssh/sshd_config.d/*.conf": "the Include glob and a read; an upgrade writes only *boxmunge*",
+}
+
+_GLOBS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in pattern) + r"\Z")
+          for pattern in INSTALLER_WRITES]
+_PARENTS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in posixpath.dirname(pattern)) + r"\Z")
+            for pattern in INSTALLER_WRITES]
+
+
+def installer_writes(path: str) -> bool:
+    """Whether the installer could have changed `path`: one of its files, or the
+    directory directly holding one."""
+    path = path.rstrip("/")
+    return any(rx.match(path) for rx in _GLOBS) or any(rx.match(path) for rx in _PARENTS)

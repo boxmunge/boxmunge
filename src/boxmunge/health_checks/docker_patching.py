@@ -52,8 +52,8 @@ def summary(paths: BoxPaths) -> tuple[str, str]:
               if found.new_majors else "")
     if setting.manual:
         if pending:
-            return "warn", f"{RISK} Pending: {pending}. Install them: sudo boxmunge-server " \
-                           f"docker-patch --now{majors}"
+            return "warn", f"{RISK} Pending: {pending}. Install them: docker-patch --now " \
+                           f"(deploy shell; every container restarts){majors}"
         return "ok", f"manual (host_patching.docker); nothing pending{majors}"
     problem = reboot_problem(setting.window)
     if problem is not None:

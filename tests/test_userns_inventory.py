@@ -152,7 +152,8 @@ def test_inventory_from_docker(paths, tmp_path, monkeypatch) -> None:
     assert inv.images[0].tags == ["postgres:16"]  # the containerd store's name@digest is no tag
     assert not inv.images[1].carried
     assert inv.network == {"driver": "bridge", "ipam": {"Config": [{"Subnet": "172.30.0.0/16"}]},
-                           "options": {}, "labels": {}}
+                           "options": {}, "labels": {}, "ipv6": False}
+    assert inv.edge_network == {}  # this daemon has none
     # docker0 is every daemon's; a host or macvlan network has no bridge interface.
     assert inv.bridges == ["br-0123456789ab", "br-shop"]
     assert Inventory.from_json(json.loads(json.dumps(inv.to_json()))) == inv
@@ -175,10 +176,10 @@ def test_no_proxy_network_and_no_network_at_all(monkeypatch) -> None:
     monkeypatch.setattr(inv_mod, "_run", lambda cmd, **kw: R())
     monkeypatch.setattr(inv_mod, "_json", lambda cmd: [{"Name": "host", "Id": "a" * 64,
                                                         "Driver": "host"}])
-    assert inv_mod._networks() == ({}, [])
+    assert inv_mod._networks() == ({}, {}, [])
     R.stdout = ""
     monkeypatch.setattr(inv_mod, "_json", lambda cmd: pytest.fail("nothing to inspect"))
-    assert inv_mod._networks() == ({}, [])
+    assert inv_mod._networks() == ({}, {}, [])
 
 
 def test_recorded_data_no_container_mounts_is_carried(paths, tmp_path, monkeypatch) -> None:
@@ -241,3 +242,27 @@ def test_build_workers_and_their_caches_are_not_carried(paths, tmp_path, monkeyp
     assert not names & {"boxmunge-build-shop", "boxmunge-build-blog.cache", "boxmunge-build-old"}
     assert "boxmunge-build-x.cache" in names
     assert [c.name for c in inv_mod.take_containers(paths)] == ["shop-db-1", "shop-web-1"]
+
+
+def test_the_edge_network_is_recorded_with_its_ipv6(monkeypatch) -> None:
+    """The migration recreates Caddy's edge network from this (engine)."""
+    class R:
+        stdout = "p\ne\n"
+    ipam = {"Config": [{"Subnet": "172.20.0.0/16"}, {"Subnet": "fd62:6d65:6467::/64"}]}
+    monkeypatch.setattr(inv_mod, "_run", lambda cmd, **kw: R())
+    monkeypatch.setattr(inv_mod, "_json", lambda cmd: [
+        {"Name": "boxmunge-proxy", "Id": "p" * 64, "Driver": "bridge", "EnableIPv6": False,
+         "IPAM": {"Config": [{"Subnet": "172.18.0.0/16"}]}},
+        {"Name": "boxmunge-edge", "Id": "e" * 64, "Driver": "bridge", "EnableIPv6": True,
+         "IPAM": ipam, "Labels": {"com.boxmunge.network": "edge"}}])
+    proxy, edge, bridges = inv_mod._networks()
+    assert proxy["ipv6"] is False
+    assert edge == {"driver": "bridge", "ipam": ipam, "options": {},
+                    "labels": {"com.boxmunge.network": "edge"}, "ipv6": True}
+    assert bridges == ["br-eeeeeeeeeeee", "br-pppppppppppp"]
+
+
+def test_a_journal_from_before_the_edge_network_still_loads() -> None:
+    doc = Inventory("overlay2", "", "/var/lib/docker", "29.9.0").to_json()
+    del doc["edge_network"]
+    assert Inventory.from_json(doc).edge_network == {}

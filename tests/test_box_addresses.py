@@ -40,6 +40,18 @@ def test_only_globally_routable_interface_addresses_count() -> None:
     assert interface_addresses(_ip()) == ["2606:4700:4700::1001", "8.8.4.4"]
 
 
+def test_the_dns_preflights_own_test_is_used() -> None:
+    """Site-local fec0::/10 (QEMU's user network hands it out), multicast and
+    the 6to4 relay pass Python's is_global on some versions; the DNS
+    preflight (dns_view.queryable) never counts them, so neither does this."""
+    odd = json.dumps([{"ifname": "ens3", "addr_info": [
+        {"family": "inet6", "local": "fec0::5054:ff:fe12:3456", "scope": "site"},
+        {"family": "inet", "local": "192.88.99.1", "scope": "global"},
+        {"family": "inet6", "local": "2001:db8:1::5", "scope": "global"},
+        {"family": "inet6", "local": "2a01:4f8::1", "scope": "global"}]}])
+    assert interface_addresses(_ip(odd)) == ["2a01:4f8::1"]
+
+
 def test_the_configured_addresses_win(paths) -> None:
     _config(paths, 'public_addresses: ["203.0.113.10", "2001:db8::10"]\n')
     found, source = box_addresses(paths, run=_ip())

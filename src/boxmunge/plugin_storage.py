@@ -49,6 +49,10 @@ def name(project):
     return f"boxmunge-plugin-{project}-data"
 
 
+class VolumeIdentityError(ValueError):
+    """The named data volume exists but is not this plugin's (publisher, driver, labels)."""
+
+
 def identity(release):
     """Bind data to a registry publisher or a stable source location."""
     validate_release(release)
@@ -82,8 +86,10 @@ def inspect(project, publisher, *, create=False):
     if (not isinstance(docs, list) or len(docs) != 1 or not isinstance(docs[0], dict)
             or docs[0].get("Name") != target or docs[0].get("Driver") != "local" or docs[0].get("Options")
             or any((docs[0].get("Labels") or {}).get(key) != value for key, value in _labels(project, publisher).items())):
-        raise ValueError(f"Plugin {project} data volume does not match its publisher or source identity and local storage. Inspect it over SSH; retained data was left untouched. "
-                         f"After inspection, remove retained data explicitly with docker volume rm {target} before installing another source.")
+        raise VolumeIdentityError(
+            f"Plugin {project} data volume {target} does not match its publisher or source identity and local storage. "
+            f"Inspect it over SSH; retained data was left untouched. To delete that data deliberately and start over, "
+            f"run sudo boxmunge-server plugin remove {project} --purge.")
     return target
 
 
@@ -301,8 +307,18 @@ def require_room(project, entry, *, fresh=False, paths=None):
     return used
 
 
-def purge(project, entry):
-    target = inspect(project, identity(entry["release"]))
+def purge(project, entry, *, discard_mismatched=False):
+    """Delete the data volume. `discard_mismatched`: the operator asked for the
+    data to go (plugin remove --purge), so a volume failing the identity check
+    is removed too, after saying whose it is."""
+    try:
+        target = inspect(project, identity(entry["release"]))
+    except VolumeIdentityError:
+        if not discard_mismatched:
+            raise
+        target = name(project)
+        print(f"Plugin {project}: data volume {target} did not match this plugin's publisher or source identity; "
+              f"removing it anyway because --purge was given.")
     _docker("volume", "rm", target)
     invalidate(project)
 

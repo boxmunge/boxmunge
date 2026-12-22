@@ -4,7 +4,8 @@
 `public_addresses` in boxmunge.yml, when set, is the whole answer: it is
 for a box behind NAT or with a floating IP, whose public address is on no
 interface. Otherwise the answer is every globally routable address on the
-box's interfaces (`ip -j addr`); private, loopback, link-local and Docker
+box's interfaces (`ip -j addr`) that the DNS preflight counts as public
+(dns_view.queryable); private, loopback, link-local, site-local and Docker
 bridge addresses are not. No IP echo service is asked: that would tell a
 third party about this box on every deploy.
 
@@ -20,6 +21,7 @@ from typing import Any
 
 from boxmunge.config import ConfigError, load_config
 from boxmunge.config_values import public_addresses_problem
+from boxmunge.dns_view import queryable
 from boxmunge.paths import BoxPaths
 
 SETTING = "public_addresses"
@@ -69,7 +71,9 @@ def interface_addresses(run: Any = subprocess.run) -> list[str]:
                 address = ipaddress.ip_address(local) if isinstance(local, str) else None
             except ValueError:
                 continue
-            if address is not None and address.is_global:
+            # The DNS preflight's own test: is_global alone keeps site-local
+            # fec0::/10, which no record can usefully point at.
+            if address is not None and queryable(str(address)):
                 found.add(str(address))
     return sorted(found)
 

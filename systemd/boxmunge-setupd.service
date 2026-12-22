@@ -22,7 +22,10 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
-# Docker's socket for the off-site probe; HTTPS to Pushover.
+# Docker's socket for the off-site probe; HTTP(S) for the test alert a new
+# alert channel must deliver before it is saved. That test send runs here,
+# in the root helper, and may reach a private address when the channel sets
+# allow_private (alert_channels/urls.py; loopback and link-local never).
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 # boxmunge.yml is replaced by a rename in config/ (so config/, which holds

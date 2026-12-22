@@ -82,7 +82,7 @@ def test_stopped_worker_behind_active_socket_is_reset_and_started(paths, monkeyp
     calls = []
     def systemctl(*args):
         calls.append(args)
-        return SimpleNamespace(returncode=1 if args in (WORKER_UP,) or args[0] == "is-enabled" else 0, stdout="")
+        return SimpleNamespace(returncode=1 if args in (WORKER_UP,) or args == ("is-enabled", "--quiet", "boxmunge-gate.service") or args[0] == "is-failed" else 0, stdout="")
     monkeypatch.setattr(platform_services, "_systemctl", systemctl)
     restart_services(paths)
     assert calls.index(("reset-failed", "boxmunge-apid-worker.service")) < calls.index(
@@ -94,7 +94,7 @@ def test_stopped_worker_behind_inactive_socket_stays_stopped(paths, monkeypatch)
     calls = []
     def systemctl(*args):
         calls.append(args)
-        return SimpleNamespace(returncode=1 if args[0] in ("is-active", "is-enabled") else 0, stdout="")
+        return SimpleNamespace(returncode=1 if args[0] in ("is-active", "is-enabled", "is-failed") else 0, stdout="")
     monkeypatch.setattr(platform_services, "_systemctl", systemctl)
     restart_services(paths)
     assert not any(c[0] in ("start", "reset-failed") for c in calls)
@@ -104,7 +104,7 @@ def test_stopped_worker_that_cannot_start_warns_and_the_apply_carries_on(paths, 
     calls, warnings = [], []
     def systemctl(*args):
         calls.append(args)
-        failed = args == WORKER_UP or args[0] in ("is-enabled", "start")
+        failed = args == WORKER_UP or args == ("is-enabled", "--quiet", "boxmunge-gate.service") or args[0] == "start"
         return SimpleNamespace(returncode=1 if failed else 0, stdout="")
     monkeypatch.setattr(platform_services, "_systemctl", systemctl)
     monkeypatch.setattr(platform_services, "log_warning", lambda *a, **k: warnings.append(a[1]))

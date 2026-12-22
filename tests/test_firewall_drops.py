@@ -17,7 +17,7 @@ from boxmunge.api.actions.traffic import FIREWALL
 from boxmunge.api.schema import validate
 from boxmunge.commands import check_all
 from boxmunge.firewall_drops import (
-    FUTURE, NO_BOUNCER_TABLES, NO_UFW, NOT_RECORDED, STALE, UNTRUSTED, nft, policy, record,
+    FUTURE, NO_BOUNCER_TABLES, NO_UFW, NOT_RECORDED, STALE, UNTRUSTED, detail, nft, policy, record,
 )
 from boxmunge.traffic_shield import NO_PREVIOUS, UNEXPECTED, UNREADABLE
 
@@ -86,7 +86,7 @@ def reading(doc: dict):
 
 def view(paths, now, warned=None):
     out = record.view(paths, now, lambda key, detail: (warned if warned is not None else []).append(detail))
-    assert validate(FIREWALL, out) == []
+    assert validate(FIREWALL, {**out, "detail": detail.empty()}) == []   # the watcher adds detail
     return out
 
 

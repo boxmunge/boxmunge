@@ -327,6 +327,15 @@ def _ssh_port(paths: BoxPaths) -> int:
         return 922
 
 
+def _http3(paths: BoxPaths) -> bool:
+    """Whether Caddy publishes 443/udp (http3.enabled); UFW then needs the rule."""
+    from boxmunge.config import ConfigError, load_config
+    try:
+        return load_config(paths)["http3"]["enabled"]
+    except ConfigError:
+        return True
+
+
 # String-based on purpose, not a direct CHECKS tuple: probation reads the whole report, so one
 # unimportable module fails only its row (test_an_unimportable_module_fails_its_check_with_exit_2).
 def _in(module: str, func: str, *args, **kwargs) -> Callable[[], HealthCheck]:
@@ -336,6 +345,19 @@ def _in(module: str, func: str, *args, **kwargs) -> Callable[[], HealthCheck]:
         mod = importlib.import_module(f"boxmunge.health_checks.{module}")
         return getattr(mod, func)(*args, **kwargs)
     return check
+
+
+def _alert_channel_checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
+    """One `alert-channel-<name>` row per alert channel. Enumerating them
+    reads the config here, not in a row, so a module that cannot be
+    imported costs only these rows: the `alerts` row, which imports the
+    same module, fails with the reason (and an unreadable config is
+    reported there too)."""
+    try:
+        mod = importlib.import_module("boxmunge.health_checks.alerts")
+    except Exception:  # noqa: BLE001 -- reported by the `alerts` row
+        return []
+    return mod.channel_checks(paths)
 
 
 def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
@@ -364,6 +386,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("dashboard-version", _in("dashboard_version", "check_dashboard_version", paths)),
         ("dashboard-claim", _in("dashboard_claim", "check_dashboard_claim", paths)),
         ("alerts", _in("alerts", "check_alerts", paths)),
+        *_alert_channel_checks(paths),
         ("appearance", _in("appearance", "check_appearance", paths)),
         ("host-config", _in("host_config", "check_host_config", paths)),
         ("backup-freshness", _in("backup_freshness", "check_backup_freshness", paths)),
@@ -392,7 +415,9 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("reserved-hosts", _in("reserved_hosts", "check_reserved_hosts", paths)),
         ("ui-sites", _in("ui_sites", "check_ui_sites", paths)),
         ("cdn-trust", _in("cdn_trust", "check_cdn_trust", paths)),
-        ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths))()),
+        ("caddy-ingress", _in("caddy_ingress", "check_caddy_ingress", paths)),
+        ("ipv6-edge", _in("ipv6_edge", "check_ipv6_edge", paths)),
+        ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths), http3=_http3(paths))()),
         ("crowdsec", _in("hardening", "check_crowdsec")),
         ("crowdsec-bouncer", _in("host_defences", "check_crowdsec_bouncer")),
         ("crowdsec-firewall", _in("host_defences", "check_crowdsec_firewall")),
@@ -402,7 +427,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("swap", _in("host_defences", "check_swap", paths)),
         ("build-userns", _in("build_worker", "check_build_userns")),
         ("build-account", _in("build_worker", "check_build_account", paths)),
-        ("aide", _in("hardening", "check_aide_status")),
+        ("aide", _in("hardening", "check_aide_status", paths)),
         ("auditd", _in("hardening", "check_auditd")),
         ("auto-updates", _in("os_updates", "check_os_updates")),
         ("docker-patching", _in("docker_patching", "check_docker_patching", paths)),

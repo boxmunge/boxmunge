@@ -4,6 +4,7 @@ import os
 import subprocess
 
 from boxmunge.commands.health_cmd import HealthCheck
+from boxmunge.paths import BoxPaths
 
 # System hardening tools (ufw, sysctl) live in sbin, which is absent from
 # some callers' PATH — notably the deploy restricted shell, whose PATH is
@@ -51,7 +52,7 @@ def _run(args: list[str], timeout: int) -> subprocess.CompletedProcess:
     )
 
 
-def check_ufw(ssh_port: int = 922) -> HealthCheck:
+def check_ufw(ssh_port: int = 922, http3: bool = True) -> HealthCheck:
     """Check if UFW firewall is active with expected rules.
 
     ``ufw status`` requires root. When health runs as a non-root user — e.g.
@@ -89,6 +90,8 @@ def check_ufw(ssh_port: int = 922) -> HealthCheck:
                 missing.append("HTTP (80/tcp)")
             if "443/tcp" not in result.stdout:
                 missing.append("HTTPS (443/tcp)")
+            if http3 and "443/udp" not in result.stdout:
+                missing.append("HTTP/3 (443/udp)")
             if missing:
                 return HealthCheck(
                     "ufw", "warn", f"Missing rules: {', '.join(missing)}",
@@ -134,7 +137,21 @@ def check_crowdsec() -> HealthCheck:
     return HealthCheck("crowdsec", "ok", "CrowdSec active")
 
 
-def check_aide_status() -> HealthCheck:
+def _aide_with_database(paths: BoxPaths | None) -> HealthCheck:
+    """The database is there; root's rebaseline record says if the one-off
+    rebuild under boxmunge's rules did not happen."""
+    if paths is not None:
+        from boxmunge import aide_rebaseline, root_record
+        try:
+            row = aide_rebaseline.health_row(paths)
+        except (root_record.RecordError, PermissionError) as e:
+            return HealthCheck("aide", "warn", f"the AIDE rebaseline record cannot be read: {e}")
+        if row:
+            return HealthCheck("aide", *row)
+    return HealthCheck("aide", "ok", "AIDE installed with database")
+
+
+def check_aide_status(paths: BoxPaths | None = None) -> HealthCheck:
     """Check if AIDE is installed and the database exists.
 
     The AIDE database lives under /var/lib/aide, which is root-only (0700).
@@ -156,9 +173,7 @@ def check_aide_status() -> HealthCheck:
                 Path("/var/lib/aide/aide.db.new"),
             ]:
                 if db_path.exists():
-                    return HealthCheck(
-                        "aide", "ok", "AIDE installed with database",
-                    )
+                    return _aide_with_database(paths)
         except PermissionError:
             return HealthCheck(
                 "aide", "skip",

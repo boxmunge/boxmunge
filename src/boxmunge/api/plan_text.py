@@ -64,6 +64,8 @@ def _settings(action: str, params: dict, plan: dict) -> str:
     if action == 'settings.clear_offsite':
         what = f" ({now['remote']})" if now.get("remote") else ""
         return f"Stop copying backups off-site{what}. Snapshots already there stay." + _STALE
+    if action in ('settings.set_alert_channel', 'settings.clear_alert_channel'):
+        return _channel(action, params, now)
     if action == 'settings.set_alerts':
         replacing = (f" This REPLACES the keys now set (user key {now['alerts']})."
                      if now.get("alerts") else "")
@@ -72,3 +74,32 @@ def _settings(action: str, params: dict, plan: dict) -> str:
                 f"first; nothing is saved if Pushover refuses it." + _STALE)
     what = f" (user key {now['alerts']})" if now.get("alerts") else ""
     return f"Turn Pushover alerts off{what}." + _STALE
+
+
+def _channel(action: str, params: dict, now: dict) -> str:
+    """An alert channel in words: its type, name and non-secret target, and
+    each secret by its shown form (host and last four at most) or "not shown"."""
+    from boxmunge.alert_channels import DEFAULT_NTFY
+    from boxmunge.alert_channels.urls import host_label
+    name, existing = params['name'], (now.get("channels") or {}).get(params['name'])
+    if action == 'settings.clear_alert_channel':
+        what = f" ({existing})" if existing else ""
+        return f"Remove the alert channel {name!r}{what}; alerts stop going there." + _STALE
+    kind = params['type']
+    if kind == 'ntfy':
+        where = (f"ntfy server {host_label(params.get('server', DEFAULT_NTFY))}, topic "
+                 f"{_shown(params.get('topic'))}")
+        if 'token' in params:
+            where += ", with an access token (not shown)"
+    elif kind == 'telegram':
+        where = f"Telegram chat {params['chat_id']}, with bot token {_shown(params['bot_token'])}"
+    else:
+        where = f"{kind} webhook {_shown(params.get('webhook_url'))}"
+        if 'hmac_secret' in params:
+            where += ", signed with a new HMAC secret (not shown)"
+    private = (" Private network addresses are allowed for it."
+               if params.get('allow_private') is True else "")
+    replacing = (f" This REPLACES the {existing} channel {name!r} now set." if existing else "")
+    return (f"Send this box's alerts to a {kind} channel named {name!r}: {where}.{private}"
+            f"{replacing} A test alert goes first; nothing is saved if it is not delivered."
+            + _STALE)

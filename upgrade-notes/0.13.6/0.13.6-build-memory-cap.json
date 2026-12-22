@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-build-memory-cap",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Builds are capped at half the RAM",
+ "change": "Each project's BuildKit worker now has a memory cap of half the box's RAM (rounded down to 64 MB, at least 512 MB), with swap capped equally. A build that needs more than that is now stopped instead of slowing down on swap, and the build error says it used more than its memory cap and to build off-box or on a larger box. Existing workers are recreated once on the next build, with their cache kept.",
+ "verify": "docker inspect boxmunge-build-<project> --format '{{.HostConfig.Memory}}' shows about half of MemTotal. A build that hits the cap fails with 'The build used more than its N MB memory cap'. If your builds need more, build the image elsewhere or use a larger box.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

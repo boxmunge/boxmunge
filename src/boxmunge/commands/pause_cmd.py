@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sys
 
+from boxmunge.cmd_hint import cmd_hint
+
 from boxmunge.commands import pause_snapshot
 from boxmunge.commands.confirm import confirm
 from boxmunge.commands.unstage_cmd import take_down_with_project
@@ -76,7 +78,7 @@ def _refuse_if_already_paused(project_name: str, paths: BoxPaths) -> bool:
         block = is_blocked(project_name, paths)
         way = (paused_refusal(project_name, block)
                if block is not None and block.reason is not BlockReason.PAUSED else
-               f"Run `boxmunge resume {project_name}` to bring it back.")
+               f"Run `{cmd_hint(f'resume {project_name}')}` to bring it back.")
         print(f"ERROR: Project '{project_name}' is already paused. {way}", file=sys.stderr)
         return True
     return False

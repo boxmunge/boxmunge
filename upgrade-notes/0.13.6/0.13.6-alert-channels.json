@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-alert-channels",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Alerts can go to ntfy, Telegram, Discord, Slack and a signed webhook as well as Pushover",
+ "change": "boxmunge.yml takes an optional alerts.channels list: entries of type ntfy, telegram, discord, slack or webhook, each with an optional name and its fields. Every alert goes to every channel at once, within 10 seconds; it counts as delivered when one channel took it, each failure is logged, and health shows an alert-channel-<name> row per channel. The pushover: block is unchanged (the channel named pushover). Pushover does not back off when it answers 429 and reports a failure only as \"Pushover request failed\"; the other channels pause for the time a 429 asks (at most an hour) and say why. Channel URLs must be https; http or private addresses need allow_private: true, loopback and link-local are never used, redirects are not followed. A webhook can sign its POST (64-hex hmac_secret), as event webhooks do. test-alert tests every channel. The dashboard's Settings → Alerts lists, adds, changes, removes and tests them (a passkey per change); secrets show only their last four characters.",
+ "verify": "health lists an alert-channel-<name> row for each configured channel, and test-alert prints one line per channel. A wrong alerts.channels entry is named by the host config check and by health, and the other channels still send. Downgrade: an older release ignores alerts.channels, so only Pushover alerts are sent. Its config check does not know the alerts key and does not refuse it; the entries stay in boxmunge.yml and apply again after the next upgrade.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

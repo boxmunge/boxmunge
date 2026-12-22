@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from boxmunge.fileutil import exclusive_lock, project_lock, durable_unlink
 from boxmunge.root_record import read_json, write_json
 from boxmunge.ulid import generate_ulid
+from boxmunge.plugin_manifest import image_ref, revision_of
 from boxmunge.plugin_runner_lock import upgrade_section
 from boxmunge.redeploy_hint import plugin_install_command
 from boxmunge.commands.security_scan_plugins import PluginScanIncomplete
@@ -17,7 +18,7 @@ class Swap:
         write_json(self.paths, self.intent_path, doc, 'plugin swap intent')
 
     def _start(self, name, entry, entries, *, restoring=False):
-        image = entry['release']['image_id']
+        image = self.image_id(entry['release'])
         notice = None
         scan = None
         try:
@@ -45,7 +46,7 @@ class Swap:
         previous = {**old['release'], 'previous': None}
         new = {**copy.deepcopy(old), 'revision': generate_ulid(),
                'release': {**target, 'previous': previous}}
-        doc = {'plugin': name, 'from_image': previous['image_id'], 'to_image': target['image_id'],
+        doc = {'plugin': name, 'from_image': self.image_id(previous), 'to_image': self.image_id(target),
                'started': datetime.now(timezone.utc).isoformat(), 'old': old, 'new': new,
                'request': request, 'requester_uid': uid, 'direction': 'forward'}
         self._journal(doc)
@@ -91,15 +92,15 @@ class Swap:
 
     def _commit(self, doc, entry, status, reason):
         request, uid = doc['request'], doc['requester_uid']
-        revision = doc['new']['release']['commit_or_sha256']
+        revision = revision_of(doc['new']['release'])
         self.event(request, uid, 'swapped' if status == 'deployed' else status, reason, revision)
         images = set()
         for state in (doc['old'], doc['new'], doc.get('restore'), doc.get('held')):
             if state:
                 release = state['release']
-                images.add(release['image_id'])
-                if release['previous']:
-                    images.add(release['previous']['image_id'])
+                images.add(image_ref(release))
+                if release.get('previous'):  # registry records from before updates have none
+                    images.add(image_ref(release['previous']))
         cleanup = {'images': sorted(images), 'plugin': doc['plugin'], 'entry': entry, 'request': request, 'requester_uid': uid,
                    'status': status, 'reason': reason, 'commit_or_sha256': revision, 'marker': secrets.token_hex(16)}
         write_json(self.paths, self.cleanup_path, cleanup, 'plugin image cleanup')
@@ -108,8 +109,7 @@ class Swap:
 
     def _complete_cleanup(self, doc, entry):
         try:
-            release = entry['release'] if entry and entry['release'].get('kind') == 'source' else None
-            self.prune(doc['plugin'], release)
+            self.prune(doc['plugin'], entry['release'] if entry else None, doc['images'])
         except Exception as exc:
             reason = doc['reason'] + f'\npruning old images failed; will retry: {exc}'
             # The committed outcome is final even when Docker cleanup is deferred.

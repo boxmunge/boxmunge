@@ -80,3 +80,41 @@ def test_upgrade_heal_defers_gate_build_until_platform_service_refresh(paths, mo
     restart_services(paths)
     builds = [call for call in calls if "--build" in call]
     assert len(builds) == 1 and "--force-recreate" in builds[0]
+
+
+def _bundle_compose(paths, monkeypatch):
+    """caddy/compose.yml as install.sh copies it from the bundle: no ingress networks."""
+    paths.caddy.mkdir(parents=True, exist_ok=True)
+    path = paths.caddy / "compose.yml"
+    path.write_text(yaml.safe_dump({"services": {"caddy": {"networks": ["boxmunge-proxy"]}},
+                                    "networks": {"boxmunge-proxy": {"external": True}}}))
+    path.chmod(0o640)
+    reader = plugin_host._read_caddy
+    monkeypatch.setattr(plugin_host, "_read_caddy", lambda p: reader(p, owner=os.getuid()))
+    return path
+
+
+def test_restore_puts_the_gate_and_plugin_networks_back_after_install_replaces_the_file(paths, monkeypatch):
+    from boxmunge import plugin_store
+    path = _bundle_compose(paths, monkeypatch)
+    (paths.config).mkdir(parents=True, exist_ok=True)
+    (paths.config / "ui.json").write_text("{}")
+
+    class Grant:
+        def __init__(self, phase):
+            self.phase = phase
+    monkeypatch.setattr(plugin_store, "installed",
+                        lambda p: {"dash": Grant("active"), "gone": Grant("failed")})
+    plugin_host.restore_ingress_networks(paths)
+    doc = yaml.safe_load(path.read_text())
+    assert set(doc["services"]["caddy"]["networks"]) == {
+        "boxmunge-proxy", "boxmunge-gate-ingress", "boxmunge-plugin-dash-ingress"}
+    assert doc["networks"]["boxmunge-gate-ingress"] == {"external": True, "name": "boxmunge-gate-ingress"}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_restore_leaves_a_box_without_the_ui_alone(paths, monkeypatch):
+    path = _bundle_compose(paths, monkeypatch)
+    before = path.read_text()
+    plugin_host.restore_ingress_networks(paths)
+    assert path.read_text() == before

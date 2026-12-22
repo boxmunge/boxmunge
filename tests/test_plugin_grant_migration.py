@@ -267,7 +267,7 @@ def test_real_publish_skips_only_undeployed_project_and_continues(paths, migrati
         (project / 'manifest.yml').write_text('plugins: {allow: {dashboard: manage}}')
     monkeypatch.setattr(migration, 'publish', publish)
     lines = migration.migrate_grants(paths)
-    assert 'WARNING: blog: consent snapshot skipped: FileNotFoundError:' in '\n'.join(lines)
+    assert 'WARNING: blog: consent snapshot skipped: not deployed yet;' in '\n'.join(lines)
     assert not (paths.config / 'plugin-consent/blog.json').exists()
     assert read_snapshot(paths, 'shop')[1].allow == {'dashboard': 'observe'}
     assert (paths.state / 'plugin-access-migrated').exists()
@@ -283,7 +283,7 @@ def test_real_publish_skips_project_when_deploy_directory_is_absent(paths, migra
     paths.deploy_state.rmdir()
     assert not paths.deploy_state.exists()
     lines = migration.migrate_grants(paths)
-    assert sum('consent snapshot skipped: FileNotFoundError:' in line for line in lines) == 2
+    assert sum('consent snapshot skipped: not deployed yet;' in line for line in lines) == 2
 
 
 def test_real_publish_skips_legacy_name_and_continues(paths, migration, monkeypatch):

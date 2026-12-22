@@ -30,6 +30,8 @@ That's the real promise — not just "easy hosting," but one less tool you have 
 
 ### 1. Set up your server
 
+**Minimum box size.** 2 GB of RAM is the realistic minimum: it runs the platform with two to four small projects, with swap on and builds one at a time. 1 GB is not viable (the platform alone takes about 0.85 to 0.95 GB, and a single build goes beyond that). 4 GB is comfortable for the dashboard and about a dozen small containers.
+
 You need a fresh Debian 13 VPS (x86_64 or arm64) with a public IP. Download the latest self-extracting installer, copy it to the server, and run it as root with your hostname and SSH public key:
 
 ```bash

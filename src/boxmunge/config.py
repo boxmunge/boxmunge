@@ -31,8 +31,8 @@ DEFAULTS: dict[str, Any] = {
         "enabled": True,
         "strategy": "leave_broken",
     },
-    # Platform auto-update. Security releases always apply; break-fix
-    # releases (important fixes that prevent issues) apply unless disabled here.
+    # Platform auto-update. Security releases always apply; non-breaking
+    # releases (wire class breakfix) apply unless disabled here.
     "auto_update": {"breakfix": True},
     # The opt-out from everything the box sends the version-check service:
     # with enabled: false the box neither checks for releases (nor asks
@@ -41,6 +41,9 @@ DEFAULTS: dict[str, Any] = {
     # The installer makes /swapfile on a box without swap (bootstrap/swap.sh)
     # unless managed is false (a fresh install's `install.sh --no-swap` writes it).
     "swap": {"managed": True},
+    # HTTP/3 on 443/udp (caddy_digest.render leaves the port out when false,
+    # for a box where something else holds UDP 443).
+    "http3": {"enabled": True},
     # First-seen cooldown for unattended image changes, in hours (0 = off, max 72).
     "security": {"cooldown_hours": 24},
     # Docker Engine, containerd/runc and the CLI plugins: patched in the
@@ -53,6 +56,7 @@ BOOLEAN_BLOCKS = {
     "auto_update": ("breakfix", "auto_update: {breakfix: true}"),
     "version_check": ("enabled", "version_check: {enabled: true}"),
     "swap": ("managed", "swap: {managed: true}"),
+    "http3": ("enabled", "http3: {enabled: true}"),
 }
 
 REQUIRED_FIELDS = ["hostname"]
@@ -172,7 +176,8 @@ def _validate_boolean_block(config: dict[str, Any], name: str, key: str, example
 
 
 def auto_update_breakfix_enabled(config: dict[str, Any]) -> bool:
-    """True if this box auto-applies break-fix releases (validated by load_config)."""
+    """True if this box auto-applies non-breaking releases (wire class
+    ``breakfix``; validated by load_config)."""
     return config["auto_update"]["breakfix"]
 
 

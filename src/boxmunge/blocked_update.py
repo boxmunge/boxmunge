@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Blocked platform updates: alert the operator, remember what was said.
 
-Discovery reports ``blocked`` when a security or break-fix release exists
+Discovery reports ``blocked`` when a security or non-breaking release exists
 that auto-update may not install, because a breaking release lies between
 the box and it or it is in a new major version (boxmunge.release_selection).
 Without a word, the box would sit behind a fix indefinitely, so auto-update
@@ -32,7 +32,8 @@ from boxmunge.fs_nofollow import read_text_nofollow_or_none
 COMPONENT = "auto-update"
 REMIND_AFTER = timedelta(hours=24)
 _STATE_KEYS = {"checked_at", "current_version", "blocked", "alerted"}
-CLASS_WORD = {"security": "Security", "breakfix": "Break-fix"}
+# What owners call each auto-installable wire class (release_selection).
+CLASS_WORD = {"security": "Security", "breakfix": "Non-breaking"}
 
 
 class BlockedStateError(ValueError):
@@ -80,12 +81,25 @@ def describe_reason(blocked: dict[str, Any], current: str) -> str:
     return f"{breaking} between this box ({current}) and it is a breaking release"
 
 
+def release_word(blocked: dict[str, Any]) -> str:
+    """What owners call a blocked release: a breakfix release that is itself
+    the breaking release is "Breaking"; one blocked by a new major version
+    may be breaking too, so it is just a "Release"."""
+    reason = blocked["reason"]
+    if blocked["class"] == "breakfix":
+        if reason.get("breaking_release") == blocked["version"]:
+            return "Breaking release"
+        if "major" in reason:
+            return "Release"
+    return f"{CLASS_WORD[blocked['class']]} release"
+
+
 def alert_text(blocked: dict[str, Any], current: str) -> tuple[str, str]:
     """(title, body) of the blocked-update alert."""
-    word = CLASS_WORD[blocked["class"]]
+    word = release_word(blocked)
     version = blocked["version"]
-    title = f"{word} release {version} needs a manual upgrade"
-    body = (f"{word} release {version} cannot be installed automatically: "
+    title = f"{word} {version} needs a manual upgrade"
+    body = (f"{word} {version} cannot be installed automatically: "
             f"{describe_reason(blocked, current)}. Read the release notes, then run "
             f"`upgrade`. Ask your agent to run `upgrade-howto`, then "
             f"`upgrade-check --version {version}`, for what each project needs."

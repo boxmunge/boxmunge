@@ -110,7 +110,7 @@ def stale(paths: BoxPaths):
                               "db": ServiceUser(None, "image", "postgres")})
     with patch("boxmunge.compose_guard.compose_up") as up, \
             patch("boxmunge.compose_guard.start_containers") as start, \
-            patch("boxmunge.notify.send_notification", lambda *a, **k: True):
+            patch("boxmunge.alert_channels.pushover.send_notification", lambda *a, **k: True):
         yield paths, up, start
 
 

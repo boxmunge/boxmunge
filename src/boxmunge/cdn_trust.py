@@ -79,17 +79,25 @@ def cdn_trust(config: dict[str, Any]) -> CdnTrust | None:
     return CdnTrust(ranges, block["client_ip_header"])
 
 
-def trust_region(trust: CdnTrust | None) -> list[str]:
-    """The managed lines: the header timeout always, the CDN's trust when set.
-    One `servers` block holds both: Caddy applies only the first block that
-    names no listener address."""
+def http3_enabled(config: dict[str, Any]) -> bool:
+    """boxmunge.yml's http3.enabled (on unless set false)."""
+    return config["http3"]["enabled"] is not False
+
+
+def trust_region(trust: CdnTrust | None, http3: bool = True) -> list[str]:
+    """The managed lines: the header timeout always, the CDN's trust when set,
+    and, with HTTP/3 off (no 443/udp), the protocols without h3 so Caddy does
+    not advertise it with alt-svc. One `servers` block holds all: Caddy applies
+    only the first block that names no listener address."""
+    protocols = [] if http3 else ["        protocols h1 h2"]
     cdn = [] if trust is None else [
         f"        trusted_proxies static {' '.join(trust.ranges)}",
         "        trusted_proxies_strict",
         f"        client_ip_headers {trust.header}"]
-    return [BEGIN, "    # the header timeout always; the cdn lines only when 'cdn' is set",
+    return [BEGIN, "    # the header timeout always; the cdn lines only when 'cdn' is set; "
+                   "protocols only with http3 off",
             "    servers {", "        timeouts {", f"            read_header {READ_HEADER}",
-            "        }", *cdn, "    }", END]
+            "        }", *protocols, *cdn, "    }", END]
 
 
 def global_block(lines: list[str]) -> tuple[int, int]:
@@ -115,7 +123,7 @@ def _region(lines: list[str]) -> tuple[int, int] | None:
     return first, lines.index(END, first)
 
 
-def with_trust(text: str, trust: CdnTrust | None) -> str:
+def with_trust(text: str, trust: CdnTrust | None, http3: bool = True) -> str:
     """The Caddyfile text with the managed region as `trust` says: replaced
     where it is when that is inside the global block (other managed regions
     keep their places, so applying each in turn changes nothing), else
@@ -124,12 +132,12 @@ def with_trust(text: str, trust: CdnTrust | None) -> str:
     existing = _region(lines)
     _, close = global_block(lines)
     if existing is not None and existing[1] < close:
-        lines[existing[0]:existing[1] + 1] = trust_region(trust)
+        lines[existing[0]:existing[1] + 1] = trust_region(trust, http3)
         return "\n".join(lines)
     if existing is not None:
         del lines[existing[0]:existing[1] + 1]
         _, close = global_block(lines)
-    lines[close:close] = trust_region(trust)
+    lines[close:close] = trust_region(trust, http3)
     return "\n".join(lines)
 
 
@@ -157,13 +165,13 @@ def write_in_place(path: Path, text: str) -> None:
         f.truncate()
 
 
-def _apply_caddyfile(paths: BoxPaths, trust: CdnTrust | None) -> bool:
+def _apply_caddyfile(paths: BoxPaths, trust: CdnTrust | None, http3: bool) -> bool:
     """Put the managed region in the Caddyfile; True when it changed. Caddy
     refusing the result puts the old file back."""
     # One lock over the read, the edit and the reload: no site write can slip between.
     with caddy_config_lock(paths.state):
         old = paths.caddyfile.read_text(encoding="utf-8")
-        new = with_trust(old, trust)
+        new = with_trust(old, trust, http3)
         if new == old:
             return False
         write_in_place(paths.caddyfile, new)
@@ -192,16 +200,17 @@ def apply(paths: BoxPaths, *, allowlist: Path = ALLOWLIST) -> list[str]:
     """Make Caddy and CrowdSec follow boxmunge.yml's `cdn` block. Returns
     what changed. Raises CdnTrustError (CaddyfileShape: left as it is)."""
     try:
-        trust = cdn_trust(load_config(paths, reads=("cdn",)))
+        config = load_config(paths, reads=("cdn", "http3"))
+        trust, http3 = cdn_trust(config), http3_enabled(config)
     except ConfigError as e:
         raise CdnTrustError(str(e)) from e
     changed = []
     try:
-        if _apply_caddyfile(paths, trust):
+        if _apply_caddyfile(paths, trust, http3):
             changed.append("the Caddyfile's global options")
     except CaddyfileShape as e:
         hint = (f" Add these lines to its global options by hand: "
-                f"{' / '.join(line.strip() for line in trust_region(trust)[2:-1])}")
+                f"{' / '.join(line.strip() for line in trust_region(trust, http3)[2:-1])}")
         raise CaddyfileShape(f"{paths.caddyfile} was not changed: {e}.{hint}") from e
     except OSError as e:
         raise CdnTrustError(f"cannot write {paths.caddyfile}: {e}") from e

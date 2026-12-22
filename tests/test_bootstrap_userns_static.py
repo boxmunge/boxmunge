@@ -48,7 +48,7 @@ def test_caddyfile_is_readable_by_caddys_remapped_root() -> None:
 
 
 def test_aide_watches_the_remap_files() -> None:
-    text = (BOOT / "aide.sh").read_text()
+    text = (BOOT / "aide-dropin.sh").read_text()
     for path in ("/etc/docker/daemon.json Full", "/etc/subuid Full", "/etc/subgid Full"):
         assert path in text
 

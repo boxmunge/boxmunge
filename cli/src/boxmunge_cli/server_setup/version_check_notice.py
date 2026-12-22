@@ -29,7 +29,7 @@ keep upgrade paths clean and tested, and can hold a release if failures are
 observed.
 
 If you decline: with version_check.enabled: false the box discovers no
-releases, so security and break-fix releases are not installed automatically.
+releases, so security and non-breaking releases are not installed automatically.
 `health` and `doctor` warn. You then watch https://github.com/boxmunge/boxmunge/releases
 and run `upgrade --target X.Y.Z` yourself.
 

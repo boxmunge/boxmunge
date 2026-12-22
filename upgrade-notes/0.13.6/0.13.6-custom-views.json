@@ -1,0 +1,12 @@
+{
+ "id": "0.13.6-custom-views",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Custom views for status screens; a rollback to 0.13.5 keeps them, with some panels broken",
+ "change": "The dashboard's Customise mode now makes views: your own arrangements of panels, saved as ordinary layout files, which status screens can follow. Existing layouts and status screens keep working. A status screen you made from a project template before this release keeps running, marked legacy, until it ends or you end it; make a view and a new screen to replace it. If you roll back to 0.13.5, 0.13.5 still lists and shows your views, and a screen on a view keeps working. A panel that reads the new box readings, or is a donut, shows as a broken panel there until you return to 0.13.6.",
+ "verify": "After the upgrade, open the dashboard's Customise mode and check your views are listed, and that each status screen still shows what it did. After a rollback to 0.13.5, views still open; panels that need 0.13.6 show as broken and come back when you upgrade again. Remove or replace such panels only if you intend to stay on 0.13.5.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

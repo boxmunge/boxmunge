@@ -103,7 +103,8 @@ def test_list_preserves_loader_fields_and_hashes_exact_effective_bytes(storage):
     item = record(storage)
     assert item == {'id': 'shop', 'override': False, 'document': document(), 'error': None,
                     'status': 'repo', 'differs': False,
-                    'revision': revision(storage.download('shop'))}
+                    'kind': 'template', 'screen': {'orders': {'shown': True}},
+                        'revision': revision(storage.download('shop'))}
     storage.overrides.mkdir()
     raw = storage.download('shop')
     (storage.overrides / 'shop.json').write_bytes(raw)

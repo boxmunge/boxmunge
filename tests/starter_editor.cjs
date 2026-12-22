@@ -107,7 +107,7 @@ const tick = () => new Promise(setImmediate);
   assert.equal(record.document.panels[0].at.x, 0); assert.equal(record.document.panels[0].at.y, 0);
   await button(host, 'custom').emit('click'); await tick();
   const form = host.querySelector('form'); assert.ok(form); assert.deepEqual(catalogs, ['/api/app-catalog?project=shop']);
-  const source = field(form, 'binding'); assert.ok(source.textContent.includes('Selected project')); assert.equal(source.textContent.includes('outside'), false);
+  const source = field(form, 'binding'); assert.equal(source.textContent.includes('Selected project'), false, 'views name their project; there is no selected project'); assert.equal(source.textContent.includes('outside'), false);
   field(form, 'title').value = 'Orders'; source.value = source.querySelectorAll('option').find(n => n.textContent.includes('summary')).value; await source.emit('change'); field(form, 'show').value = 'orders'; field(form, 'format').value = 'number'; field(form, 'kind').value = 'bar'; field(form, 'enabled').checked = true; field(form, 'count').value = '3';
   await form.emit('submit'); await tick(); const added = editor.draft.panels.at(-1);
   assert.equal(added.title, 'Orders'); assert.equal(added.kind, 'bar'); assert.equal(added.enabled, true); assert.equal(added.count, 3); assert.equal(added.source.app, 'shop'); assert.equal(added.source.data, 'summary');
@@ -195,7 +195,7 @@ async function polishContracts() {
   const render = async () => { control.beforeRender(); await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
   control = BM.createEditor({host, grid, container, context: () => ctx, render, reload: async () => {}, api});
   control.viewRecord(item); await render();
-  assert.equal(button(host, S.revert).disabled, true); assert.match(host.textContent, /nothing to revert|already.*shipped/i);
+  assert.equal(button(host, S.revert).disabled, true); assert.match(host.textContent, /nothing to reset|original/i);
   await button(host, S.edit).click(); await tick(); assert.match(host.textContent, /arrow keys/i);
   assert.equal(host.all().filter(n => ['alert', 'status'].includes(n.attributes.role)).length, 1);
   assert.equal(grid.children[0].querySelector('.bm-panel__body').inert, true);
@@ -310,14 +310,15 @@ async function polishFormStates() {
 }
 
 // Customise mode (customise.js) mounts this editor full screen on the owner dashboard: lazy loads,
-// starts editing, Done saves and closes, leaving keeps a draft, narrow windows are refused.
+// starts editing, Done saves and goes to the view, leaving keeps a draft, narrow windows are refused.
+// It edits views (and an unscoped original); a scoped template is read-only and not offered.
 async function customiseIntegration() {
   const body = new Element('body'), html = new Element('html'), toasts = [], routes = [], loaded = [], mutations = [];
-  let resize, closed = 0, width = 1200;
+  let resize, width = 1200, arg = null;
   html.classList = {add(name) { html.className = name; }, remove() { html.className = ''; }};
   document = {createElement: tag => new Element(tag), body, documentElement: html, getElementById: () => null, addEventListener() {}, activeElement: null};
-  let records = ['overview', 'project-ops'].map(id => ({id, revision: 'one', differs: false, document: {format: 'boxmunge.layout/1', id, title: id === 'overview' ? 'Overview' : 'Project operations', scope: id === 'overview' ? 'box' : 'project', grid: {columns: 12, density: 'regular'}, panels: [{id: 'stat', type: 'stat', title: 'Value', at: {x: 0, y: 0, w: 3, h: 1}, source: {box: 'health.get'}, show: 'value'}]}}));
-  records.push({id: 'damaged', revision: 'bad', document: null, error: 'Damaged'});
+  let records = ['overview', 'project-ops'].map(id => ({id, kind: id === 'overview' ? 'view' : 'template', revision: 'one', differs: false, document: {format: 'boxmunge.layout/1', id, title: id === 'overview' ? 'Overview' : 'Project operations', scope: id === 'overview' ? 'box' : 'project', grid: {columns: 12, density: 'regular'}, panels: [{id: 'stat', type: 'stat', title: 'Value', at: {x: 0, y: 0, w: 3, h: 1}, source: {box: 'health.get'}, show: 'value'}]}}));
+  records.push({id: 'damaged', kind: 'view', revision: 'bad', document: null, error: 'Damaged'});
   const c = {document, console, URLSearchParams, Intl, Date, setTimeout, clearTimeout, getComputedStyle: context.getComputedStyle,
     get innerWidth() { return width; }, ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} }, addEventListener() {},
     fetch: async (path, init = {}) => {
@@ -329,36 +330,52 @@ async function customiseIntegration() {
   const ui = {ic: () => '', toast: text => toasts.push(text), loadScripts: async paths => {
     for (const path of paths) { loaded.push(path); if (path.endsWith('.js')) vm.runInContext(fs.readFileSync('plugins/dashboard-starter' + path, 'utf8'), c, {filename: path}); }
   }};
-  c.BM = {ui, words: {say: text => text}, on() {}, emit() {},
+  const created = [], dropped = [];
+  c.BM = {ui, words: {say: text => text}, on: (name, fn) => { if (name === 'session-expired') dropped.push(fn); }, emit() {},
+    panelFiles: ['/style.css', '/layout.js', '/panels/stat.js', '/panels/feed.js', '/panels/donut.js'],
     store: {snap: {status: {projects: [{project: 'shop'}]}, health: {value: 42}}, catalog: {actions: [{name: 'project.get', project_tiers: {shop: 'observe'}}]},
       projects: () => [{project: 'shop'}], can: () => true, loadCatalog: async () => {}},
-    router: {route: {project: null, overlay: 'customise'}, go: (...args) => routes.push(args), closeOverlay: () => closed++}};
+    http: {post: async path => { assert.equal(path, '/api/status-screens'); return {walls: [{layout: 'overview'}, {layout: 'other'}]}; }},
+    views: {reload: async () => clone(records), create: async () => { created.push(1); }},
+    router: {route: {project: null, overlay: 'customise', arg: null, get arg() { return arg; }}, go: (...args) => routes.push(args)}};
   vm.runInContext(fs.readFileSync('plugins/dashboard-starter/customise.js', 'utf8'), c, {filename: 'customise.js'});
   const BMc = c.BM;
   await BMc.customise.enter(); await tick();
-  for (const path of ['/style.css', '/editor.css', '/layout.js', '/panels/stat.js', '/panels/feed.js', '/editor.js']) assert.ok(loaded.includes(path), path);
+  for (const path of ['/style.css', '/editor.css', '/layout.js', '/panels/stat.js', '/panels/donut.js', '/editor.js']) assert.ok(loaded.includes(path), path);
   assert.equal(BMc.ui, ui, 'layout.js merges into the foundation BM instead of replacing it');
   assert.equal(typeof BMc.renderLayout, 'function');
+  assert.equal(dropped.length, 1, 'the catalogue cache is dropped when the session ends'); dropped[0](); 
   const root = body.children[0], grid = root.querySelector('.bm-grid'), side = root.all().find(n => n.id === 'layout-editor');
   assert.equal(root.id, 'customise'); assert.equal(root.hidden, false); assert.equal(html.className, 'cz-open');
   assert.match(grid.textContent, /42/); assert.equal(grid.dataset.editing, 'true', 'customise starts editing at once');
-  const [layoutSelect, projectSelect] = root.querySelectorAll('select');
-  assert.match(layoutSelect.textContent, /Overview.*Project operations.*damaged \(unreadable\)/);
-  assert.equal(projectSelect.parentElement.hidden, true, 'the project picker shows only for project layouts');
+  const [layoutSelect] = root.querySelectorAll('select');
+  assert.match(layoutSelect.textContent, /Overview.*damaged \(unreadable\)/);
+  assert.doesNotMatch(layoutSelect.textContent, /Project operations/, 'a scoped template is read-only: it is not offered');
+  assert.equal(root.querySelectorAll('select').length, 1, 'no project picker: panels choose their own project');
   const top = text => root.querySelector('.cz-bar').all().find(n => n.tagName === 'BUTTON' && n.textContent === text);
-  assert.ok(top('Done') && top('Revert'), 'the top bar carries Done and Revert');
+  assert.ok(top('Done') && top('Reset') && top('New view'), 'the top bar carries Done, Reset and New view');
+  assert.equal(root.querySelector('.cz-note').textContent, 'On 1 screen', 'the editor says how many screens show this view');
+  await top('New view').emit('click'); await tick(); assert.equal(created.length, 1, 'New view asks for a template');
+  const titleInput = root.querySelector('.cz-bar').all().find(n => n.tagName === 'INPUT');
+  assert.equal(titleInput.value, 'Overview');
+  titleInput.value = 'Office <b>board</b>'; await titleInput.emit('change'); assert.match(toasts.at(-1), /plain text/); assert.equal(titleInput.value, 'Overview', 'a bad title is refused and put back');
+  titleInput.value = 'Office board'; await titleInput.emit('change');
   await grid.children[0].emit('keydown', {key: 'ArrowRight'}); await tick();
   assert.equal(grid.children[0].style.gridColumn, '2 / span 3');
-  BMc.customise.exit(); assert.equal(root.hidden, true); assert.match(toasts.at(-1), /Unsaved layout changes kept/);
+  BMc.customise.exit(); assert.equal(root.hidden, true); assert.match(toasts.at(-1), /Unsaved changes kept/);
   await BMc.customise.enter(); await tick();
   assert.equal(root.hidden, false); assert.equal(grid.children[0].style.gridColumn, '2 / span 3', 'the draft survives leaving and coming back');
   await top('Done').emit('click'); await tick(); await tick();
-  assert.equal(mutations.length, 1, 'Done saves'); assert.equal(mutations[0].method, 'PUT'); assert.equal(closed, 1, 'Done closes customise');
+  assert.equal(mutations.length, 1, 'Done saves'); assert.equal(mutations[0].method, 'PUT');
+  assert.equal(JSON.parse(mutations[0].body).layout.title, 'Office board', 'the new title is saved');
+  assert.deepEqual(routes.at(-1), [null, null, null, 'overview'], 'Done opens the view');
   BMc.customise.exit(); await tick();
-  layoutSelect.value = 'project-ops'; await BMc.customise.enter(); await tick();
-  layoutSelect.value = 'project-ops'; await layoutSelect.emit('change'); await tick(); await tick();
-  assert.equal(layoutSelect.value, 'project-ops'); assert.equal(projectSelect.parentElement.hidden, false); assert.equal(projectSelect.value, 'shop');
-  BMc.customise.exit();
+  // Another view by address, an unknown one, and the one a scoped template names.
+  arg = 'damaged'; await BMc.customise.enter(); await tick(); assert.equal(layoutSelect.value, 'damaged');
+  assert.equal(titleInput.disabled, true, 'an unreadable view has no title to edit');
+  BMc.customise.exit(); arg = 'nope'; await BMc.customise.enter(); await tick(); assert.match(toasts.at(-1), /does not exist/);
+  BMc.customise.exit(); arg = 'project-ops'; await BMc.customise.enter(); await tick(); assert.match(toasts.at(-1), /Templates are read-only/);
+  BMc.customise.exit(); arg = null;
   width = 800; const before = toasts.length; await BMc.customise.enter();
   assert.match(toasts[before], /wider window/); assert.deepEqual(routes.at(-1), [null, 'settings']); assert.equal(root.hidden, true);
   assert.ok(side.querySelector('.bm-editbar'), 'the editor bar keeps status and errors in the side panel');
@@ -382,12 +399,12 @@ async function chartEditorRoundTrip() {
 async function deletionControls() {
   for (const status of ['local-only', 'override']) {
     for (const dirty of [false, true]) {
-      const local = status === 'local-only', label = local ? 'Delete' : 'Revert';
+      const local = status === 'local-only', label = local ? 'Delete' : 'Reset';
       const host = new Element(), grid = new Element('section'), container = new Element();
       const item = clone(record); item.status = status; item.revision = 'r1';
       let control;
       const render = async () => { await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
-      control = BM.createEditor({host, grid, container, context: () => ctx, render, reload: async () => { control.viewRecord({...item, revision: 'r3', status: 'repo'}); }});
+      control = BM.createEditor({host, grid, container, context: () => ({...ctx, screensOn: async () => 2}), render, reload: async () => { control.viewRecord({...item, revision: 'r3', status: 'repo'}); }});
       control.viewRecord(item); await render();
       const action = button(host, label); assert.ok(action, status + ' action label');
       if (dirty) { await button(host, S.edit).emit('click'); await tick(); await grid.children[0].emit('keydown', {key: 'ArrowLeft', shiftKey: true}); assert.equal(control.dirty, true); }
@@ -395,15 +412,16 @@ async function deletionControls() {
       const dialog = host.querySelector('dialog'); assert.equal(dialog.open, true);
       if (local) {
         assert.match(dialog.querySelector('h2').textContent, /delete.*permanently/i);
-        assert.match(dialog.textContent, /layout will be deleted permanently/i);
+        assert.match(dialog.textContent, /view will be deleted permanently/i);
+        assert.match(dialog.textContent, /on 2 status screens.*“removed”/i, 'deleting says which screens will show removed');
         assert.match(dialog.textContent, /download.*first/i);
-      } else { assert.match(dialog.querySelector('h2').textContent, /Shop/); assert.match(dialog.textContent, /saved changes.*shipped layout/); }
+      } else { assert.match(dialog.querySelector('h2').textContent, /Shop/); assert.match(dialog.textContent, /deletes your changes.*brings back the original/); assert.match(dialog.textContent, /on 2 status screens.*original/i); }
       await button(dialog, S.cancel).emit('click'); assert.equal(dialog.open, false);
       const before = calls.length;
       await action.emit('click'); await button(dialog, label).emit('click'); await tick();
       assert.equal(calls.length, before + 1); assert.equal(calls.at(-1).method, 'DELETE');
       assert.deepEqual(JSON.parse(calls.at(-1).body), {base_revision: 'r1'});
-      assert.equal(host.all().find(n => n.attributes.role === 'status').textContent, local ? 'Layout deleted' : 'Layout reverted');
+      assert.equal(host.all().find(n => n.attributes.role === 'status').textContent, local ? 'View deleted' : 'View reset');
     }
   }
 }
@@ -411,13 +429,14 @@ async function deletionControls() {
 async function fixStates() {
   const failures = [];
   async function check(name, fn) { try { await fn(); } catch (error) { failures.push(name + ': ' + error.message.split('\n')[0]); } }
-  await check('parallel catalogues and loading', async () => {
+  await check('staggered catalogues and loading', async () => {
     const parent = new Element(), pending = [];
     const result = BM.editorForm.panel(parent, BM.types.get('chart'), null, {...ctx, projects: [{project: 'shop'}, {project: 'blog'}]},
       path => new Promise(resolve => pending.push({path, resolve})), () => {}, () => {}, () => {});
     assert.match(parent.textContent, /Loading app data/);
     assert.ok(parent.querySelector('select'), 'menu renders before catalogues land');
-    assert.equal(pending.length, 2, 'catalogues start together');
+    assert.equal(pending.length, 1, 'the first catalogue starts at once; the next follows 150 ms later');
+    await new Promise(resolve => setTimeout(resolve, 250)); assert.equal(pending.length, 2, 'catalogues are staggered, not dropped');
     assert.equal(document.activeElement, parent.querySelector('input'), 'focus moves into the form');
     pending.forEach(item => item.resolve({data: [], actions: []})); await result;
     assert.doesNotMatch(parent.textContent, /Loading app data/);
@@ -496,7 +515,8 @@ async function roundThree() {
     const source = field(parent, 'binding');
     assert.doesNotMatch(source.textContent, /Backups|App catalogue|Recent jobs|Project status/);
     assert.match(source.textContent, /Host checks|Project details/);
-    assert.ok(source.querySelectorAll('option').length < 12);
+    assert.ok(source.querySelectorAll('option').length < 16);
+    assert.match(source.textContent, /CPU use/, 'ready-made box readings are offered');
   });
   await check('out of permission source names the project and remedy', async () => {
     const parent = new Element(), existing = {...spec('secret', 0, 0), source: {app: 'secretproj', data: 'stats'}};
@@ -511,11 +531,43 @@ async function roundThree() {
       const host = new Element(), grid = new Element(), item = {id: 'broken', document: null, error: 'The saved layout file is damaged. Delete or Revert.', revision: 'r1', override: true, status: local ? 'local-only' : 'override'};
       const control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render() {}, reload() {}});
       control.viewRecord(item); await BM.renderLayout(item, grid, ctx); control.rendered();
-      assert.match(grid.textContent, local ? /Delete/ : /Revert/);
-      assert.doesNotMatch(grid.textContent, local ? /Revert/ : /Delete/);
+      assert.match(grid.textContent, local ? /Delete/ : /Reset/);
+      assert.doesNotMatch(grid.textContent, local ? /Reset/ : /Delete/);
       assert.equal((host.textContent + grid.textContent).match(/layout file is damaged/g)?.length, 1);
       assert.doesNotMatch(host.querySelector('.bm-editbar').textContent, /Download it/);
     }
+  });
+  await check('each panel shows what a status screen does with it', async () => {
+    const host = new Element(), grid = new Element('section'), item = clone(record), why = 'This source is not shown on a status screen; sensitive reads need a passkey each time.';
+    item.screen = {first: {shown: true}, second: {shown: false, reason: why}, act: {shown: true}};
+    let control;
+    const render = async () => { control.beforeRender(); await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
+    control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render, reload: async () => {}});
+    control.viewRecord(item); await button(host, S.edit).click(); await tick(); await render();
+    const notes = id => grid.children.find(n => n.dataset.panelId === id).all().filter(n => (n.className || '').includes('bm-editor-screen'));
+    assert.equal(notes('first')[0].textContent, S.screenShown); assert.equal(notes('first')[0].dataset.screen, 'shown');
+    assert.equal(notes('second')[0].textContent, S.screenHidden(why)); assert.equal(notes('second')[0].dataset.screen, 'hidden');
+    assert.equal(notes('act')[0].textContent, S.screenLabel, 'an action shows its label only');
+    // A change the box has not judged yet says so, until the view is saved.
+    control.draft.panels[0].title = 'Changed'; await render();
+    assert.equal(notes('first')[0].textContent, S.screenUnchecked); assert.equal(notes('first')[0].dataset.screen, 'unchecked');
+    assert.equal(notes('second')[0].dataset.screen, 'hidden');
+  });
+  await check('after Save the badges show the box verdicts on what was saved', async () => {
+    const host = new Element(), grid = new Element('section'); let item = clone(record), control;
+    item.screen = {first: {shown: true}, second: {shown: true}, act: {shown: true}};
+    const render = async () => { control.beforeRender(); await BM.renderLayout(control.viewRecord(item), grid, {...ctx, editing: control.editing}); control.rendered(); };
+    // The box judges the saved view; the list read after the save carries the new revision and verdicts.
+    const reload = async () => { const stored = clone(control.draft); stored.panels = stored.panels.map(panel => Object.fromEntries(Object.entries(panel).reverse())); /* the box writes its own key order */ item = {...item, document: stored, revision: 'r2', screen: {first: {shown: false, reason: 'Not on screens.'}, second: {shown: true}, act: {shown: true}}}; await render(); };
+    control = BM.createEditor({host, grid, container: new Element(), context: () => ctx, render, reload});
+    control.viewRecord(item); await button(host, S.edit).click(); await tick(); await render();
+    const note = id => grid.children.find(n => n.dataset.panelId === id).all().find(n => (n.className || '').includes('bm-editor-screen'));
+    control.draft.panels[0].title = 'Changed'; await render();
+    assert.equal(note('first').textContent, S.screenUnchecked);
+    await button(host, S.save).click(); await tick();
+    assert.equal(control.dirty, false);
+    assert.equal(note('first').textContent, S.screenHidden('Not on screens.'), 'the saved panel shows the box verdict, not "checked when you save"');
+    assert.equal(note('first').dataset.screen, 'hidden'); assert.equal(note('second').textContent, S.screenShown);
   });
   await check('Save focus survives later panel replacement', async () => {
     const host = new Element(), grid = new Element(), item = clone(record); let control;

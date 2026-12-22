@@ -16,6 +16,8 @@ import hmac
 import secrets
 from typing import Any
 
+from boxmunge.alert_channels import URL_FIELDS
+from boxmunge.alert_channels.urls import host_label
 from boxmunge.api import root_state
 from boxmunge.api.admission import canonical
 from boxmunge.offsite_remote import mask
@@ -28,7 +30,9 @@ SECRET_FIELDS = frozenset(name for op in OPERATIONS.values()
                           if schema.get("secret") is True)
 # Identifiers the owner recognises by their last four characters (mask()):
 # bound into the approval so its text can show them. Other secrets show as "new".
-SHOWN_FIELDS = frozenset({"key_id", "user_key"})
+# A URL secret shows as scheme://host and its last four, so the approval names
+# where alerts go.
+SHOWN_FIELDS = frozenset({"key_id", "user_key", "topic", "bot_token", "webhook_url"})
 KEY_FILE = "settings-binding.key"
 LOCK_FILE = "settings-binding.lock"
 
@@ -52,14 +56,19 @@ def _key(paths: BoxPaths, *, create: bool) -> bytes:
     return bytes.fromhex(text.strip())
 
 
+def shown(name: str, value: str) -> str:
+    """How the approval shows a SHOWN_FIELDS secret: never more than its last four."""
+    return f"{host_label(value)} {mask(value)}" if name in URL_FIELDS else mask(value)
+
+
 def bound(paths: BoxPaths, params: dict[str, Any], *, create: bool = False) -> dict[str, Any]:
     """params with each secret replaced by {"hmac": ...}, plus
-    {"shown": mask(value)} for SHOWN_FIELDS."""
+    {"shown": shown(name, value)} for SHOWN_FIELDS."""
     key = _key(paths, create=create) if SECRET_FIELDS & set(params) else b""
 
     def sealed(name: str, value: str) -> dict[str, str]:
         out = {"hmac": hmac.new(key, value.encode(), hashlib.sha256).hexdigest()}
-        return {**out, "shown": mask(value)} if name in SHOWN_FIELDS else out
+        return {**out, "shown": shown(name, value)} if name in SHOWN_FIELDS else out
     return {name: sealed(name, value) if name in SECRET_FIELDS else value
             for name, value in params.items()}
 

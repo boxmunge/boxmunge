@@ -27,11 +27,33 @@ class TestCheckUFW:
             returncode=0,
             stdout=(
                 "Status: active\n922/tcp ALLOW\n"
-                "80/tcp ALLOW\n443/tcp ALLOW\n"
+                "80/tcp ALLOW\n443/tcp ALLOW\n443/udp ALLOW\n"
             ),
         )
         check = check_ufw(ssh_port=922)
         assert check.status == "ok"
+
+    @patch("boxmunge.health_checks.hardening.os.geteuid", return_value=0)
+    @patch("boxmunge.health_checks.hardening.subprocess.run")
+    def test_http3_rule_missing_warns(self, mock_run: MagicMock, _euid) -> None:
+        """bootstrap/caddy-edge.sh adds 443/udp; HTTP/3 over IPv6 through
+        docker-proxy needs it."""
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout="Status: active\n922/tcp ALLOW\n80/tcp ALLOW\n443/tcp ALLOW\n",
+        )
+        check = check_ufw(ssh_port=922)
+        assert check.status == "warn"
+        assert check.detail == "Missing rules: HTTP/3 (443/udp)"
+
+    @patch("boxmunge.health_checks.hardening.os.geteuid", return_value=0)
+    @patch("boxmunge.health_checks.hardening.subprocess.run")
+    def test_http3_off_needs_no_udp_rule(self, mock_run: MagicMock, _euid) -> None:
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout="Status: active\n922/tcp ALLOW\n80/tcp ALLOW\n443/tcp ALLOW\n",
+        )
+        assert check_ufw(ssh_port=922, http3=False).status == "ok"
 
     @patch("boxmunge.health_checks.hardening.os.geteuid", return_value=0)
     @patch("boxmunge.health_checks.hardening.subprocess.run")
@@ -64,7 +86,7 @@ class TestCheckUFW:
         )
         mock_run.return_value = MagicMock(
             returncode=0,
-            stdout="Status: active\n922/tcp\n80/tcp\n443/tcp\n",
+            stdout="Status: active\n922/tcp\n80/tcp\n443/tcp\n443/udp\n",
         )
         check = check_ufw(ssh_port=922)
 
@@ -347,3 +369,21 @@ def test_unscheduled_timer_state_query_fails_closed(monkeypatch, failure, reason
     check = check_systemd_timers()
     assert check.status == "error"
     assert "boxmunge-health.timer" in check.detail and reason in check.detail
+
+
+def test_aide_row_stays_ok_when_the_rebaseline_was_refused_and_warns_when_it_failed(paths, monkeypatch) -> None:
+    """A refused rebuild leaves AIDE as it was (no warning); a failed one warns, with no sudo."""
+    from boxmunge import aide_rebaseline, root_record
+    from boxmunge.health_checks import hardening
+    monkeypatch.setattr(hardening, "_run", lambda *a, **k: MagicMock(returncode=0, stdout="/usr/bin/aide\n"))
+    monkeypatch.setattr("pathlib.Path.exists", lambda self: True)
+    paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
+    assert hardening.check_aide_status(paths).status == "ok"
+    root_record.write_json(paths, paths.aide_rebaseline, {"status": "refused", "message": aide_rebaseline.REFUSED,
+                                                          "count": 7, "examples": ["/etc/passwd"]}, "x")
+    check = hardening.check_aide_status(paths)
+    assert check.status == "ok" and "database not rebuilt" in check.detail and "7 change(s)" in check.detail
+    assert "/etc/passwd" in check.detail
+    root_record.write_json(paths, paths.aide_rebaseline, {"status": "failed", "message": "aide --init failed (exit 1); the old database was kept"}, "x")
+    check = hardening.check_aide_status(paths)
+    assert check.status == "warn" and check.detail.startswith("aide --init failed") and "sudo" not in check.detail
