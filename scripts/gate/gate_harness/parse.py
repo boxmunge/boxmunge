@@ -149,6 +149,7 @@ class Transcript:
     rollback: list[str]
     incomplete: list[str]
     tracebacks: int
+    applied_incomplete: str | None = None   # the WARN an upgrade prints, instead of the completion line, when install steps did not complete
 
 
 def parse_transcript(text: str, version: str, profile: str) -> Transcript:
@@ -164,11 +165,13 @@ def parse_transcript(text: str, version: str, profile: str) -> Transcript:
     dash_fail = next((ln.strip() for ln in lines if re.search(r"Dashboard update from \S+ to \S+ failed", ln)), None)
     rollback = [ln.strip() for ln in lines if re.search(r"\bROLLBACK\b|Rollback (complete|PARTIAL)", ln)]
     incomplete = []
+    warn = re.compile(rf"Upgrade to {re.escape(version)} is applied and on probation, but these install steps did not complete")
+    applied_incomplete = next((ln.strip() for ln in lines if warn.search(ln)), None)
     for i, ln in enumerate(lines):
         if "Install not marked complete" in ln:
             incomplete.append(ln.strip())
-        elif "fix each step below" in ln:
-            # install.sh lists each incomplete step as "  - <step>" below it.
+        elif "fix each step below" in ln or warn.search(ln):
+            # install.sh and the upgrade shim list each incomplete step as "  - <step>" below it.
             steps = []
             for nxt in lines[i + 1:]:
                 if not re.match(r"^\s+- ", nxt):
@@ -176,7 +179,7 @@ def parse_transcript(text: str, version: str, profile: str) -> Transcript:
                 steps.append(nxt.strip())
             incomplete.extend(steps)
     return Transcript(COSIGN_LINE in text, complete, dashboard, dash_fail, rollback, incomplete,
-                      text.count("Traceback (most recent call last)"))
+                      text.count("Traceback (most recent call last)"), applied_incomplete)
 
 
 # --- docker, network and firewall ------------------------------------------

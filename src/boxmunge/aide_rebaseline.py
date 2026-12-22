@@ -35,9 +35,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from boxmunge import root_record
+from boxmunge.aide_audit import blessed as audit_blessed
 from boxmunge.aide_packages import unmodified
 from boxmunge.aide_paths import installer_writes
 from boxmunge.paths import BoxPaths
+from boxmunge.printable_text import one_line
 
 AIDE = os.environ.get("BOXMUNGE_AIDE", "aide")
 CONFIG = Path(os.environ.get("BOXMUNGE_AIDE_CONFIG", "/etc/aide/aide.conf"))
@@ -93,7 +95,7 @@ def outside(paths_found: list[str], root: Path) -> list[str]:
     left = [p for p in paths_found
             if not any(rx.match(p) for rx in exclusions) and p != str(root) and not p.startswith(f"{root}/")
             and not installer_writes(p)]
-    vouched = unmodified(left) if left else set()
+    vouched = (unmodified(left) | audit_blessed(left)) if left else set()
     return [p for p in left if p not in vouched]
 
 
@@ -253,9 +255,12 @@ def health_row(paths: BoxPaths) -> tuple[str, str] | None:
     current, or never ran (PermissionError from root_record is for the caller to
     treat as 'cannot see')."""
     doc = root_record.read_json(paths, paths.aide_rebaseline, "the AIDE rebaseline record")
-    examples = ", ".join(map(str, (doc.get("examples") or [])[:3]))
+    examples = ", ".join(one_line(str(e), 200) for e in (doc.get("examples") or [])[:3])
     if doc.get("status") == "failed":
-        return "warn", f"{doc.get('message')}{f' (for example {examples})' if examples else ''}"
+        message = doc.get("message")
+        if not isinstance(message, str) or not message.strip():
+            return "warn", "the AIDE rebuild failed, and its record does not say why"
+        return "warn", f"{one_line(message, 500)}{f' (for example {examples})' if examples else ''}"
     if doc.get("status") == "refused":
         return "ok", (f"AIDE installed with database; database not rebuilt under boxmunge's rules: "
                       f"{doc.get('count', 0)} change(s) outside boxmunge's paths, e.g. {examples}. "

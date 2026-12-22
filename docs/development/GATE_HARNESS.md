@@ -78,12 +78,12 @@ It needs `gh`, `git`, `cosign`, `docker buildx` and `curl`. Assets and evidence 
 | ID | Profiles | Passes when |
 |---|---|---|
 | `VERSION` | both | `config/version` is `--expect-version`. |
-| `INSTALL-MARKED` | both | `upgrade-root/installer.sha256` exists: install.sh marked itself complete (it forgets the mark when a step is noted incomplete). |
+| `INSTALL-MARKED` | both | `upgrade-root/installer.sha256` exists: install.sh marked itself complete (it forgets the mark when a step is noted incomplete). With a `--transcript` that shows the upgrade's "applied and on probation, but these install steps did not complete" warning, an absent mark SKIPs as `expected-incomplete`; `TX-INCOMPLETE` still fails and names the steps. |
 | `UPG-APPLY` | upgrade | `logs/boxmunge.log` has `Apply X -> <version>`, and `probation entered` for it after that. |
 | `UPG-NO-ROLLBACK` | upgrade | No `rollback initiated`, `rolling back ...` or `interrupted upgrade rolled back` entry for the version since the apply, and `blocklist.json` does not list it. |
 | `UPG-PROBATION` | upgrade | `probation.json` names the version (still running), or it is gone and the log records `Probation ended early` or `probation passed`. |
 | `TX-EXIT` | both | `--exit-code` is 0. |
-| `TX-COMPLETE` | both | The transcript has `Upgrade to <v> complete, probation started` (upgrade) or `boxmunge <v> installed successfully` (fresh). |
+| `TX-COMPLETE` | both | The transcript has `Upgrade to <v> complete, probation started` (upgrade) or `boxmunge <v> installed successfully` (fresh). An upgrade whose install steps did not complete prints a warning instead of the first line: the row SKIPs as `expected-incomplete`. |
 | `TX-COSIGN` | upgrade | The transcript has the shim's cosign line for SHA256SUMS. |
 | `TX-DASHBOARD` | upgrade | `Dashboard updated from X to <v>.`. A `Dashboard update ... failed` line fails. With no dashboard line at all, the row SKIPs. |
 | `TX-NO-ROLLBACK` | both | No `ROLLBACK`, `Rollback complete` or `Rollback PARTIAL` line, and no traceback, in the transcript. |
@@ -101,8 +101,11 @@ It needs `gh`, `git`, `cosign`, `docker buildx` and `curl`. Assets and evidence 
 | `THP` | both | THP is not `[always]`. |
 | `AIDE-DROPIN` | both | `aide.conf.d/90_boxmunge` exists with the Docker exclusions, `90_boxmunge.conf` is gone, and the name matches aide.conf's `@@x_include` regex. |
 | `AIDE-PRIORITY` | both | The `dailyaidecheck.service` drop-in sets `Nice=19` and `IOSchedulingClass=idle`. |
-| `AIDE-DB` | both | `aide.db` has no `/var/lib/docker` or `/var/lib/containerd` entries. The row SKIPs while `boxmunge-aide-rebaseline` runs. |
-| `AIDE-REBASELINE` | upgrade | `upgrade-root/aide-rebaseline.json` says `rebuilt` or `current`. With no record, the row SKIPs. |
+| `AIDE-DB` | both | `aide.db` has no `/var/lib/docker` or `/var/lib/containerd` entries. Debian's own `aide.db.new` is normal and not reported. The row SKIPs while `boxmunge-aide-rebaseline` runs. |
+| `AIDE-REBASELINE` | upgrade | `upgrade-root/aide-rebaseline.json` says `rebuilt`, `current`, or `refused` with examples (a refusal leaves AIDE as it was). With no record, the row SKIPs. |
+| `AIDE-DB-KEPT` | upgrade | When the rebaseline refused, `aide.db` is older than the upgrade's apply (or `--since`). SKIPs otherwise. |
+| `AIDE-LEFTOVER` | both | No `aide.db.boxmunge-new` and no `.boxmunge-aide-*.conf` in `/var/lib/aide`. SKIPs while the rebaseline runs. |
+| `AIDE-HEALTH-ROW` | both | Root's `aide` health row has no `None` or line break; after a refusal it is OK, says the database was not rebuilt and names the first example. |
 | `CROWDSEC` | both | `crowdsec` and `crowdsec-firewall-bouncer` are active and `crowdsecurity/caddy` is enabled. The line shows the apache2 and nginx states. |
 | `BUILD-WORKER-MEM` | both | Every capped `boxmunge-build-*` worker has half of MemTotal (64 MB steps, 512 MB floor) as Memory and MemorySwap. Uncapped workers (Memory=0, from before the release) are counted, not failed. |
 | `CLIENT-IP` | both, `--probe-client-ip` | Caddy's access log shows the stand-in client's own IPv4 and IPv6 address as `client_ip`, not a Docker gateway. Without a global or site IPv6 address on the box, only IPv4 is probed, and the line says so. |

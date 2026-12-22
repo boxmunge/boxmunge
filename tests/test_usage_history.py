@@ -224,6 +224,24 @@ def test_a_busy_open_is_not_unreadable_and_nothing_is_set_aside(tmp_path, monkey
     assert path.exists() and not list(tmp_path.glob("*.corrupt-*"))
 
 
+def test_a_busy_open_is_retried_once(tmp_path, monkeypatch) -> None:
+    import errno
+    from boxmunge.host_metrics import usage_store
+    path = tmp_path / "usage-history.json"
+    path.write_text(json.dumps(GOOD))
+    path.chmod(0o600)
+    real, calls = usage_store.open_regular_nofollow, []
+
+    def once_busy(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError(errno.EAGAIN, "was replaced")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(usage_store, "open_regular_nofollow", once_busy)
+    assert UsageStore(path, report=lambda text: None).load(lambda doc: doc) == GOOD
+    assert len(calls) == 2
+
+
 def test_a_file_others_can_write_is_not_trusted(tmp_path) -> None:
     path, reports = tmp_path / "usage-history.json", []
     path.write_text(json.dumps(GOOD))

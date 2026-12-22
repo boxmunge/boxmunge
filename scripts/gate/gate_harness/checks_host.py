@@ -5,8 +5,9 @@ from __future__ import annotations
 import gzip
 import json
 import re
+from datetime import datetime
 
-from gate_harness import parse
+from gate_harness import checks_health, checks_upgrade, parse
 from gate_harness.core import BOX, Ctx, HarnessError, Result, failed, passed, skipped
 
 CADDY = "boxmunge-caddy"
@@ -19,6 +20,8 @@ AIDE_CONF = "/etc/aide/aide.conf"
 AIDE_DIR = "/etc/aide/aide.conf.d"
 AIDE_RULES = f"{AIDE_DIR}/90_boxmunge"
 AIDE_DB = "/var/lib/aide/aide.db"
+AIDE_STATE = "/var/lib/aide"
+AIDE_DB_PRIVATE = "aide.db.boxmunge-new"
 AIDE_PRIORITY = "/etc/systemd/system/dailyaidecheck.service.d/boxmunge-priority.conf"
 AIDE_REBASELINE = "/opt/boxmunge/upgrade-root/aide-rebaseline.json"
 REBASELINE_UNIT = "boxmunge-aide-rebaseline.service"
@@ -134,15 +137,19 @@ def check_aide_db(ctx: Ctx) -> Result:
         return failed(f"{AIDE_DB} absent")
     db = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
     counts = parse.aide_docker_entries(db)
-    # Debian's aideinit leaves aide.db.new on a fresh box; only reported.
-    leftover = "; aide.db.new present" if ctx.exists(AIDE_DB + ".new") else ""
-    line = f"docker {counts['docker']}, containerd {counts['containerd']} entries{leftover}"
+    # aide.db.new is Debian's own (aideinit and the daily check write it): normal, not looked at.
+    line = f"docker {counts['docker']}, containerd {counts['containerd']} entries"
     return failed(line) if any(counts.values()) else passed(line)
+
+
+def _rebaseline_record(ctx: Ctx) -> dict | None:
+    text = ctx.read(AIDE_REBASELINE)
+    return None if text is None else json.loads(text)
 
 
 @BOX.check("AIDE-REBASELINE", profiles=("upgrade",))
 def check_aide_rebaseline(ctx: Ctx) -> Result:
-    """The upgrade's AIDE rebaseline record says rebuilt or current."""
+    """The upgrade's AIDE rebaseline record says rebuilt or current, or refused with examples."""
     text = ctx.read(AIDE_REBASELINE)
     if text is None:
         return skipped("no rebaseline record (the rules were already in place before this upgrade)")
@@ -150,7 +157,63 @@ def check_aide_rebaseline(ctx: Ctx) -> Result:
     doc = json.loads(text)
     status = doc.get("status")
     line = f"{status}: {doc.get('message', '')[:100]}"
+    if status == "refused" and doc.get("examples"):
+        # A refusal leaves AIDE as it was; the examples say what it would not bless.
+        return passed(f"{line} ({doc.get('count', 0)} change(s), e.g. {', '.join(doc['examples'][:3])})")
     return passed(line) if status in ("rebuilt", "current") else failed(line)
+
+
+@BOX.check("AIDE-DB-KEPT", profiles=("upgrade",))
+def check_aide_db_kept(ctx: Ctx) -> Result:
+    """When the rebaseline refused, aide.db is older than the upgrade (it was not replaced)."""
+    doc = _rebaseline_record(ctx)
+    if doc is None or doc.get("status") != "refused":
+        return skipped("the rebaseline did not refuse")
+    start = checks_upgrade.since(ctx)
+    if start is None:
+        return skipped("no upgrade start time (see UPG-APPLY)")
+    if not ctx.exists(AIDE_DB):
+        return failed(f"{AIDE_DB} absent")
+    changed = ctx.path(AIDE_DB).stat().st_mtime
+    began = datetime.fromisoformat(start.replace("Z", "+00:00")).timestamp()
+    line = f"aide.db modified {datetime.fromtimestamp(changed).isoformat(timespec='seconds')}, upgrade began {start[:19]}"
+    return failed(f"refused, but aide.db changed after the upgrade began: {line}") if changed >= began else passed(line)
+
+
+@BOX.check("AIDE-LEFTOVER")
+def check_aide_leftover(ctx: Ctx) -> Result:
+    """The rebaseline left no private database or aide.conf copy behind."""
+    if not ctx.exists(AIDE_DIR):
+        return skipped("AIDE not installed")
+    if ctx.run(["systemctl", "is-active", REBASELINE_UNIT]).out.strip() in ("active", "activating"):
+        return skipped(f"{REBASELINE_UNIT} still running; run this check again when it ends")
+    left = [*ctx.glob(f"{AIDE_STATE}/{AIDE_DB_PRIVATE}"), *ctx.glob(f"{AIDE_STATE}/.boxmunge-aide-*.conf")]
+    return failed(f"left behind: {', '.join(left)}") if left else passed(f"no aide.db.boxmunge-new or private aide.conf in {AIDE_STATE}")
+
+
+@BOX.check("AIDE-HEALTH-ROW")
+def check_aide_health_row(ctx: Ctx) -> Result:
+    """The aide health row says what the rebaseline record says (a refusal is OK and names examples)."""
+    if not ctx.exists(AIDE_DIR):
+        return skipped("AIDE not installed")
+    row = checks_health.health(ctx, None).rows.get("aide")
+    if row is None:
+        return failed("no aide row in health")
+    status, detail = row
+    doc = _rebaseline_record(ctx) or {}
+    problems = []
+    if "None" in detail or "\n" in detail:
+        problems.append("the detail has 'None' or a line break")
+    if doc.get("status") == "refused":
+        if status != "ok":
+            problems.append(f"status {status} for a refused rebaseline (should be ok)")
+        if "database not rebuilt" not in detail:
+            problems.append("the detail does not say the database was not rebuilt")
+        if doc.get("examples") and doc["examples"][0] not in detail:
+            problems.append(f"the detail does not name {doc['examples'][0]}")
+    elif status == "error":
+        problems.append(f"status error: {detail[:100]}")
+    return failed("; ".join(problems)) if problems else passed(f"{status}: {detail[:120]}")
 
 
 @BOX.check("CROWDSEC")

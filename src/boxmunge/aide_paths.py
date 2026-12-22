@@ -28,6 +28,7 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/etc/sysctl.d/*boxmunge*",
     "/etc/modprobe.d/boxmunge-*",
     "/etc/audit/rules.d/boxmunge*",
+    "/etc/audit/audit.rules.prev",  # augenrules --load keeps the last rules here (audit.rules itself: aide_audit)
     "/etc/apparmor.d/boxmunge-*",
     "/etc/profile.d/boxmunge.sh",
     "/etc/cron.daily/boxmunge-*",
@@ -76,6 +77,7 @@ NOT_REWRITTEN: dict[str, str] = {
     "/etc/group": "read; accounts change by hand",
     "/etc/sudoers": "watched; boxmunge writes only /etc/sudoers.d/boxmunge*",
     "/etc/subuid": "watched and read, never written by name",
+    "/etc/audit/audit.rules": "augenrules --load writes it; blessed by aide_audit only when augenrules --check agrees",
     "/etc/subgid": "watched and read, never written by name",
     "/etc/os-release": "read",
     "/etc/ssh/sshd_config": "bootstrap only (init-host); an upgrade writes only sshd_config.d/*boxmunge*",

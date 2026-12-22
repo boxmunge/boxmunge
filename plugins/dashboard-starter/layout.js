@@ -139,7 +139,7 @@ window.BM = Object.assign(window.BM || {}, (() => {
       const [key, ...rest] = keys;
       if (Array.isArray(value)) {
         if (/^-?\d+$/.test(key)) return walk(value.at(Number(key)), rest);
-        return value.map((item, index) => ({t: item?.at ?? index, v: walk(item, keys)}));
+        return value.map((item, index) => ({t: item !== null && typeof item === "object" && Object.hasOwn(item, "at") ? item.at : index, v: walk(item, keys)}));
       }
       const own = value !== null && typeof value === "object" && Object.hasOwn(value, key);
       return walk(own ? value[key] : undefined, rest);

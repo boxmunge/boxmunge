@@ -86,9 +86,14 @@ class UsageStore:
 
     def load(self, parse: Callable[[Any], Any]) -> Any | None:
         """read(), for the recorder alone: an unusable file is moved aside and
-        logged, and None returned so the history starts afresh."""
+        logged, and None returned so the history starts afresh. A file being
+        replaced as it opened (a restart overlap) is read once more; still busy,
+        UsageBusy is raised and nothing is set aside."""
         try:
-            return self.read(parse)
+            try:
+                return self.read(parse)
+            except UsageBusy:
+                return self.read(parse)
         except UsageUnreadable as e:
             self._set_aside(str(e))
             return None

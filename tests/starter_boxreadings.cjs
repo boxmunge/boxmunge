@@ -29,6 +29,7 @@ const BM = context.BM, plain = v => JSON.parse(JSON.stringify(v));
   assert.equal(BM.select(metrics, 'samples.0.box.cpu_pct'), 10);
   assert.deepEqual(plain(BM.select(metrics, 'samples.box.cpu_pct')), [{t: 100, v: 10}, {t: 160, v: 30}]);
   assert.deepEqual(plain(BM.select(metrics, 'samples.-1.projects')), [{project: 'b'}]);
+  assert.deepEqual(plain(BM.select({xs: ['a', 'b']}, 'xs.length')).map(p => p.t), [0, 1]); // a string's inherited `at` is not a time
   assert.equal(BM.select(metrics, 'samples.nothing.here').every(p => p.v === undefined), true);
   assert.equal(BM.select(metrics, ''), metrics);
   assert.equal(BM.select({a: {b: 1}}, 'a.b'), 1); assert.equal(BM.select({a: null}, 'a.b'), undefined);

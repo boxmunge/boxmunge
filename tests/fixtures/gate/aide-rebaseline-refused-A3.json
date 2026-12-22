@@ -1,0 +1,13 @@
+{
+ "at": "2026-12-22T04:44:55.605934+00:00",
+ "count": 2414,
+ "examples": [
+  "/etc/audit/audit.rules",
+  "/etc/audit/audit.rules.prev",
+  "/etc/rc0.d/K01auditd",
+  "/etc/rc1.d/K01auditd",
+  "/etc/rc2.d/S01auditd"
+ ],
+ "message": "AIDE found changes outside boxmunge's paths; its database was not rebuilt. Review the AIDE report",
+ "status": "refused"
+}

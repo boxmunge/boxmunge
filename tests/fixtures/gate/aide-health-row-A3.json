@@ -1,0 +1,5 @@
+{
+      "name": "aide",
+      "status": "ok",
+      "detail": "AIDE installed with database; database not rebuilt under boxmunge's rules: 2414 change(s) outside boxmunge's paths, e.g. /etc/audit/audit.rules, /etc/audit/audit.rules.prev, /etc/rc0.d/K01auditd. AIDE's daily report lists them"
+    }

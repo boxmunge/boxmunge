@@ -83,6 +83,8 @@ def check_client_ip(ctx: Ctx) -> Result:
     if dev is None:
         raise HarnessError("no default route")
     g4 = _first(ctx.run(["ip", "-4", "-o", "addr", "show", "dev", dev]).out, r"inet (\S+)/")
+    if g4 is None:
+        raise HarnessError(f"no IPv4 address on {dev}; the probe cannot reach Caddy over IPv4")
     out6 = ctx.run(["ip", "-6", "-o", "addr", "show", "dev", dev]).out
     g6 = _first(out6, r"inet6 (\S+)/\d+ scope (?:global|site)")
     host = _site_host(ctx)

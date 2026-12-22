@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Report failed app admin directory restoration, worker socket activation,
-and a worker that is not running (it records the usage history from boot)."""
+a failed gate API socket, and a worker that is not running (it records the usage history from boot)."""
 import os
 import subprocess
 
@@ -10,6 +10,7 @@ from boxmunge.health_checks.jobs_runner import ShowFailed, parse_show
 UNIT = 'boxmunge-app-admin.service'
 SOCKET = 'boxmunge-apid-worker.socket'
 WORKER = 'boxmunge-apid-worker.service'
+GATE_SOCKET = 'boxmunge-apid-gate.socket'
 
 
 class KeysUnreadable(Exception):
@@ -28,7 +29,7 @@ def has_app_keys(paths):
 
 def unit_state():
     try:
-        done = subprocess.run(['systemctl', 'show', UNIT, SOCKET, WORKER, '-p', 'Id', '-p', 'ActiveState', '-p', 'Result'],
+        done = subprocess.run(['systemctl', 'show', UNIT, SOCKET, WORKER, GATE_SOCKET, '-p', 'Id', '-p', 'ActiveState', '-p', 'Result'],
                               capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ShowFailed(str(exc)) from exc
@@ -87,6 +88,14 @@ def check_app_admin(paths, *, show=unit_state):
     if socket.get('ActiveState') == 'failed':
         note, gave_up = _healing_note(
             paths, f'{SOCKET} failed ({socket.get("Result", "unknown")}); app job workers cannot use the signing socket.', SOCKET)
+        failures.append(note)
+        pending = not gave_up
+    gate_socket = states.get(GATE_SOCKET, {})
+    if gate_socket.get('ActiveState') == 'failed':
+        from boxmunge import gate_socket_heal
+        note, gave_up = _healing_note(
+            paths, f'{GATE_SOCKET} failed ({gate_socket.get("Result", "unknown")}); the passkey gate cannot start '
+            f'until it is running.', GATE_SOCKET, gate_socket_heal)
         failures.append(note)
         pending = not gave_up
     if failures:

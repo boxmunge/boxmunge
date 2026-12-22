@@ -65,6 +65,13 @@ def test_a_from_flag_with_a_variable_is_reported_not_tracked() -> None:
                "expand there")]
 
 
+def test_an_unreadable_mount_is_named_by_its_spec_not_the_run_line() -> None:
+    from boxmunge.supply_chain.build_bases import dockerfile_bases
+    for spec in ("x" * 200_000,):   # a field over the csv limit is the one spec csv refuses
+        line = dockerfile_bases(f"FROM alpine:3.20\nRUN --mount={spec} echo TOKEN=hunter2\n", {}, {}).pop()
+        assert line.raw == (spec if len(spec) <= 80 else spec[:80] + "...") and "hunter2" not in line.raw and "cannot be read" in line.why
+
+
 def test_mount_specs_are_csv_and_a_mount_from_has_no_index() -> None:
     text = ('FROM alpine:3.20\nRUN --mount=type=bind,"from=tools:1",target=/t true\n'
             "RUN --mount=type=bind,from=0,target=/z true\n")

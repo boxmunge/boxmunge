@@ -157,7 +157,7 @@ def test_registries_hold_the_documented_ids():
         "TX-COMPLETE", "TX-COSIGN", "TX-DASHBOARD", "TX-NO-ROLLBACK", "TX-INCOMPLETE", "TRACEBACK",
         "HEALTH-ROOT", "HEALTH-DEPLOY", "HEALTH-KEY-ROWS", "WORKER", "STARTER-PLATFORM",
         "EDGE-NET", "CADDY-PORTS", "UFW-RULES", "JOURNALD", "THP", "AIDE-DROPIN", "AIDE-PRIORITY",
-        "AIDE-DB", "AIDE-REBASELINE", "CROWDSEC", "BUILD-WORKER-MEM", "CLIENT-IP"}
+        "AIDE-DB", "AIDE-REBASELINE", "AIDE-DB-KEPT", "AIDE-LEFTOVER", "AIDE-HEALTH-ROW", "CROWDSEC", "BUILD-WORKER-MEM", "CLIENT-IP"}
     assert list(HOST.checks) == ["REL-VIEW", "TAG-COMMIT", "SHA256SUMS", "COSIGN-SUMS", "COSIGN-INSTALLER",
                                  "STARTER-PLATFORMS", "STARTER-SIG", "VERSION-CHECK"]
     doc = (Path(__file__).resolve().parent.parent / "docs" / "development" / "GATE_HARNESS.md").read_text()
@@ -171,3 +171,13 @@ def test_gate_check_refuses_a_non_root_run(monkeypatch, capsys):
     assert "as root" in capsys.readouterr().err
     assert gate_check.main(["--list"]) == 0
     assert "CLIENT-IP" in capsys.readouterr().out
+
+
+def test_client_ip_probe_names_a_device_with_no_ipv4(tmp_path):
+    from gate_harness import checks_probe
+    box = FakeBox(tmp_path)
+    box.answer("ip", "-o", "route", "show", "default", out="default via 10.0.0.1 dev eth0 proto dhcp\n")
+    box.answer("ip", "-4", "-o", "addr", "show", "dev", "eth0", out="")
+    with pytest.raises(checks_probe.HarnessError, match="no IPv4 address on eth0"):
+        checks_probe.check_client_ip(box.ctx(probe_client_ip=True))
+    assert not any(c[:3] == ["ip", "netns", "add"] for c in box.calls)
