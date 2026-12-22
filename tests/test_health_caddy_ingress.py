@@ -87,7 +87,16 @@ def _heal_env(paths, monkeypatch, *, attached, written=True):
     _ui(monkeypatch, ["boxmunge-gate-ingress", "boxmunge-plugin-d-ingress"])
     monkeypatch.setattr(ipv6_edge, "caddy_networks", lambda: dict.fromkeys(attached, {}))
     calls = []
-    monkeypatch.setattr(plugin_host, "restore_ingress_networks", lambda p: calls.append("compose"))
+    monkeypatch.setattr(plugin_host, "_persist_ingress_networks", lambda p, wanted: calls.append("compose"))
+    import contextlib
+    from boxmunge import docker
+
+    @contextlib.contextmanager
+    def lock(_dir):
+        calls.append("lock")
+        yield
+        calls.append("unlock")
+    monkeypatch.setattr(docker, "caddy_config_lock", lock)
     monkeypatch.setattr(plugin_host, "docker", lambda *a: calls.append(a))
     return caddy_ingress_heal, calls
 
@@ -95,7 +104,7 @@ def _heal_env(paths, monkeypatch, *, attached, written=True):
 def test_heal_reattaches_missing_networks_and_persists_them(paths, monkeypatch):
     heal, calls = _heal_env(paths, monkeypatch, attached=["boxmunge-gate-ingress"])
     heal.heal(paths)
-    assert calls == ["compose", ("network", "connect", "boxmunge-plugin-d-ingress", "boxmunge-caddy")]
+    assert calls == ["lock", "compose", ("network", "connect", "boxmunge-plugin-d-ingress", "boxmunge-caddy"), "unlock"]
     assert heal.failures(paths) == 0
 
 
@@ -104,7 +113,7 @@ def test_heal_does_nothing_without_written_ui_sites_or_when_attached(paths, monk
     heal.heal(paths)
     heal, calls2 = _heal_env(paths, monkeypatch, attached=["boxmunge-gate-ingress", "boxmunge-plugin-d-ingress"])
     heal.heal(paths)
-    assert calls == [] and calls2 == []
+    assert not any(isinstance(c, tuple) for c in calls + calls2)
 
 
 def test_heal_gives_up_after_three_failed_tries(paths, monkeypatch):
@@ -117,4 +126,4 @@ def test_heal_gives_up_after_three_failed_tries(paths, monkeypatch):
         assert heal.failures(paths) == expected
     calls.clear()
     heal.heal(paths)
-    assert calls == [] and heal.gave_up(paths)
+    assert calls == [] and heal.gave_up(paths)   # given up: not even the lock

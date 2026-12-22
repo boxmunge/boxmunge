@@ -104,10 +104,9 @@ def check_app_admin(paths, *, show=unit_state):
         except KeysUnreadable:
             return HealthCheck('app-admin', 'skip', "inactive; app keys can only be inspected as root; root's health timer checks it")
         if keyed:
-            from boxmunge import app_admin_heal
             note, gave_up = _healing_note(
                 paths, f'{SOCKET} is inactive but app keys are provisioned; app job workers cannot use the signing socket.',
-                SOCKET, app_admin_heal)
+                SOCKET)
             return HealthCheck('app-admin', 'error' if gave_up else 'warn', note)
     return HealthCheck('app-admin', 'ok', f'{UNIT} is {state.get("ActiveState", "not installed")}; '
                        f'{SOCKET} is {socket.get("ActiveState", "not installed")}')

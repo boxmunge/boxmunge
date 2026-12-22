@@ -44,7 +44,7 @@ upgrade.""",
 Usage: boxmunge init-host
 
 Not a server command. Host provisioning is done once, as root, by
-bootstrap/init-host.sh (or `boxmunge server-setup` from the client).""",
+bootstrap/init-host.sh (or the client's server-setup command).""",
     "version": """\
 Usage: boxmunge version
 

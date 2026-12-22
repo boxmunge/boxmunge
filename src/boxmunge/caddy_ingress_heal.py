@@ -20,27 +20,29 @@ def heal(paths) -> None:
     import yaml
 
     from boxmunge import plugin_host, ui_sites
+    from boxmunge.docker import caddy_config_lock
     from boxmunge.health_checks.ipv6_edge import _Unknown, caddy_networks
     from boxmunge.state import StateError
     if not ui_sites.written(paths):
         return
-    wanted = plugin_host.desired_networks(paths)
-    try:
-        attached = caddy_networks()
-    except _Unknown:
-        return  # Caddy is not running: the caddy-ingress row reports it
-    missing = [n for n in wanted if n not in attached]
     count = failures(paths)
-    if not missing:
-        if count:
-            TRIES.record(paths, 0)
-        return
     if count >= MAX_TRIES:
         return
     try:
-        plugin_host.restore_ingress_networks(paths)  # compose.yml, so a recreate keeps them
-        for network in missing:
-            plugin_host.docker("network", "connect", network, "boxmunge-caddy")
+        with caddy_config_lock(paths.state):
+            wanted = plugin_host.desired_networks(paths)
+            try:
+                attached = caddy_networks()
+            except _Unknown:
+                return  # Caddy is not running: the caddy-ingress row reports it
+            missing = [n for n in wanted if n not in attached]
+            if not missing:
+                if count:
+                    TRIES.record(paths, 0)
+                return
+            plugin_host._persist_ingress_networks(paths, wanted)  # a recreate keeps them
+            for network in missing:
+                plugin_host.docker("network", "connect", network, "boxmunge-caddy")
     except (OSError, ValueError, StateError, yaml.YAMLError) as exc:
         TRIES.record(paths, count + 1)
         log_warning("caddy-ingress-heal", f"Reattaching Caddy {count + 1} of {MAX_TRIES} failed: {exc}", paths)
