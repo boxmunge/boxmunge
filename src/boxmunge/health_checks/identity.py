@@ -20,6 +20,7 @@ from boxmunge.health_checks import identity_box, identity_journal
 from boxmunge.health_checks.identity_findings import Findings as _Findings, utc as _utc
 from boxmunge.identity import gate_probe, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal
+from boxmunge.identity.image_check import ImageRefused
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.identity.service import ServiceError
 from boxmunge.state import StateError
@@ -31,7 +32,7 @@ NAME = "identity"
 PROBE_STALE_AFTER = timedelta(hours=36)   # the probe runs daily
 INTENT_STALE_AFTER = timedelta(minutes=15)   # a deploy holds an intent for seconds
 _FROM_SIGNER = ("signer_throttled",)   # reported once, from `signer`
-_RESTART = f"run sudo systemctl restart {identity_box.UNIT}"
+_RESTART = identity_box.RESTART
 PENDING_TEXT = "journal entries not yet written"   # a realm's line in a tick; the next tick looks for it
 
 
@@ -277,6 +278,8 @@ def check_identity(paths: BoxPaths, *, client: AdminClient | None = None,
             lines = _admin_findings(paths, client or _default_client(), live, retired, now, found, state)
     except IdentityRefusal as e:
         found.add("error", f"The identity service did not answer: {e.message}", e.fix)
+    except ImageRefused as e:
+        identity_box.refused_finding(e, found)
     except ServiceError as e:
         found.add("error", f"The identity service's containers could not be inspected: {e}", "check Docker")
     except RootDirError as e:

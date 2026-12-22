@@ -17,7 +17,7 @@ from boxmunge.health_checks.identity_findings import utc
 from boxmunge.identity import host_paths
 from boxmunge.caddy_site_guard import Unchecked
 from tests.identity.health_fakes import DIGEST, install, service, ship
-from tests.identity.test_identity_root_check import NOW, corrupt_health, make_box, run
+from tests.identity.test_identity_root_check import NOW, corrupt_health, make_box, run, top
 
 FRESH = "2026-12-20T09:58:00Z"
 
@@ -53,7 +53,7 @@ def test_service_state_faults(box, probes, state, words):
 def test_a_stopped_service_is_reported_once_without_asking_it(box, probes):
     probes(service=service(active=False))
     got = run(*box)
-    assert got.detail.count("Fix:") == 1 and "systemctl start boxmunge-idp.service" in got.detail
+    assert got.detail.count("Fix:") == 1 and "systemctl start boxmunge-idp.service` (it needs root)" in got.detail
 
 
 def test_a_version_other_than_the_pin_is_an_error(box, probes):
@@ -238,3 +238,23 @@ def test_doctor_as_deploy_shows_roots_identity_answer(tmp_path, monkeypatch, cap
     monkeypatch.setattr("boxmunge.commands.doctor.os.geteuid", lambda: 1000)
     line = _doctor(paths, capsys)["Identity sign-in service"]
     assert line["status"] == "FAIL" and "Realm community is paused" in line["detail"]
+
+
+def test_a_refused_pin_record_is_an_error_row_not_a_traceback(box, monkeypatch):
+    from boxmunge.identity.image_check import ImageRefused
+
+    def refuse(paths):
+        raise ImageRefused("service.json is not the record this release writes.")
+    monkeypatch.setattr(check, "_service_state", refuse)
+    got = run(*box)
+    assert got.status == "error" and "image cannot be checked" in got.detail
+    assert "service.json is not the record" in got.detail and "needs root" in got.detail
+
+
+def test_restart_hints_say_root_is_needed_and_the_rollback_is_the_owner_command_first(box):
+    paths, fake = box
+    fake.set_state("community", "store_not_migrated")
+    detail = run(paths, fake).detail
+    assert detail.index("`upgrade --target <previous version>`") < detail.index("force-target")
+    top(fake, signer="throttled")
+    assert "(it needs root)" in run(paths, fake).detail
