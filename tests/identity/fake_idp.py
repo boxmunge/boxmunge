@@ -53,6 +53,7 @@ class FakeIdp:
         self.clock = clock or datetime(2026, 12, 20, 10, 0, 0, tzinfo=timezone.utc)
         self.realms: dict[str, Realm] = {}
         self.tombstones: dict[str, str] = {}
+        self.retired: dict[str, Realm] = {}       # a tombstoned realm keeps its journal (contract §6.9)
         self.instance_journal: list[dict] = []
         self.exports: dict[str, dict] = {}       # export file name -> payload
         self.snapshots: dict[str, Realm] = {}    # snapshot file -> realm copy
@@ -279,7 +280,7 @@ class FakeIdp:
         if args["confirm"] != r.slug:
             raise Refuse("invalid_value", "/args/confirm", "confirm doesn't equal the realm.", "Type the realm name.")
         self.tombstones[r.slug] = r.realm_id
-        del self.realms[r.slug]
+        self.retired[r.slug] = self.realms.pop(r.slug)
         self.instance_journal.append({"event": "realm.tombstoned", "realm": r.slug, "realm_id": r.realm_id,
                                       "at": self.epoch()})
         return {"realm_id": r.realm_id, "tombstoned_at": self.now()}
@@ -378,7 +379,7 @@ class FakeIdp:
         stamp = self.clock.strftime("%Y%m%dT%H%M%SZ")
         files = [{"file": f"journal-instance-{stamp}.jsonl", "journal": "instance",
                   "last_seq": len(self.instance_journal), "last_hash": "0" * 64}]
-        for r in sorted(self.realms.values(), key=lambda r: r.slug):
+        for r in sorted([*self.realms.values(), *self.retired.values()], key=lambda r: r.slug):
             last = r.journal[-1] if r.journal else {"seq": 0, "hash": "0" * 64}
             files.append({"file": f"journal-{r.realm_id}-{stamp}.jsonl", "journal": r.realm_id,
                           "last_seq": last["seq"], "last_hash": last["hash"]})

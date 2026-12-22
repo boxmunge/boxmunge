@@ -13,6 +13,7 @@ can't be copied yet is listed in the state record and retried next run.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -20,7 +21,8 @@ from datetime import datetime, timedelta, timezone
 
 from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient
-from boxmunge.identity.backup_store import INSTANCE, Store
+from boxmunge.identity.backup_store import INSTANCE, REALM_ID, Store
+from boxmunge.identity.manifest import realm_name_problem
 from boxmunge.identity.journal_copies import (
     JournalCopyError, Verdict, broken_message, judge, parse, prunable_pre_anchor)
 from boxmunge.identity.offbox import Offbox, OffboxError
@@ -43,7 +45,7 @@ LOCK_WAIT = 15 * 60         # a shipping tick that is copying off-box finishes w
 def empty_state() -> dict:
     return {"schema_version": 1, "realms": {}, "last_export_at": None, "unshipped": [], "errors": [],
             "failures": [], "sync_error": None, "sync_warnings": [], "offbox": False, "offbox_latest": {},
-            "offbox_head": {}, "offbox_extra": {}, "uploaded": []}
+            "offbox_head": {}, "offbox_extra": {}, "uploaded": [], "unnamed": None}
 
 
 def rfc3339(moment: datetime) -> str:
@@ -83,6 +85,40 @@ def _read_all(fd: int, what: str) -> bytes:
 
 class CollectError(Exception):
     """An exported file isn't what the identity service said it wrote."""
+
+
+class UnnamedJournals(CollectError):
+    """journal.export held realm journals that can't be named; every other one was stored
+    (`exported`, as export_journals returns it). `conflicts` maps each id the sources
+    disagree on to {name: [the sources that gave it]}; the other ids no source names."""
+
+    def __init__(self, paths, realm_ids: list[str], exported: dict[str, dict],
+                 conflicts: dict[str, dict[str, list[str]]] | None = None):
+        self.realm_ids, self.exported, self.conflicts = realm_ids, exported, dict(conflicts or {})
+        disputed = [rid for rid in realm_ids if rid in self.conflicts]
+        gaps = [rid for rid in realm_ids if rid not in self.conflicts]
+        parts = []
+        if disputed:
+            claims = "; ".join(f"{rid} is named " + ", ".join(
+                f"{name} by {' and '.join(sources)}" for name, sources in sorted(self.conflicts[rid].items()))
+                for rid in disputed)
+            parts.append(f"The identity service exported the journal of realm {', '.join(disputed)}, a realm it no "
+                         f"longer lists, and this box's sources disagree on its name ({claims}). A name one live "
+                         f"realm holds, or two names for one realm, or one name for two realms, is never used: "
+                         f"two realms' journals in one directory would break each other's copies. Find which "
+                         f"record is wrong (realms.json is rebuilt by identity reconcile; a stray directory under "
+                         f"identity/backups is not one boxmunge writes).")
+        if gaps:
+            parts.append(f"The identity service exported the journal of realm {', '.join(gaps)}, a realm it no "
+                         f"longer lists and that neither this box's records (realms.json, the identity backups) "
+                         f"nor the identity service's own instance journal name. Its instance journal names "
+                         f"every realm it created, so a gap there means that journal was replaced or damaged: "
+                         f"check boxmunge health's identity row for a journal error.")
+        where = ", ".join(str(host_paths.journal_dir(paths) / f"{rid}.jsonl") for rid in realm_ids)
+        super().__init__(" ".join(parts) + f" Every other journal was stored and copied; this one is not copied "
+                         f"off the box, and it repeats at every run. The identity service still keeps it at "
+                         f"{where}, and nothing in it is lost while the box is. Fix: copy that file off the box "
+                         f"now (as root), so a lost box doesn't lose it.")
 
 
 @dataclass
@@ -141,18 +177,101 @@ class Backups(Shipping):
     # ---- journals ---------------------------------------------------------------
     def export_journals(self, names_by_id: dict[str, str]) -> dict[str, dict]:
         """journal.export, then each copy kept by the retention rule; the export dir is
-        emptied. Returns each journal owner's exported {seq, hash}, verified or not."""
+        emptied. Returns each journal owner's exported {seq, hash}, verified or not.
+        `names_by_id` is the identity service's realm_id -> realm (realm.list or health).
+        A retired realm keeps its journal and the service keeps exporting it (contract
+        §6.9), but neither lists it: its name comes from the box's records and the
+        instance journal (known_names). Every journal that can be named is stored; one
+        that can't raises UnnamedJournals afterwards, with what was stored."""
         result = self.idp.call("journal.export", {})
-        exported = {}
+        exported: dict[str, dict] = {}
         try:
-            for f in result["files"]:
-                owner = INSTANCE if f["journal"] == "instance" else names_by_id.get(f["journal"], f["journal"])
+            names, conflicts = dict(names_by_id), {}
+            if any(f["journal"] != "instance" and f["journal"] not in names for f in result["files"]):
+                names, conflicts = self.known_names(result["files"], names)
+            unnamed = []
+            # The instance journal first: it holds every tombstone, whatever else can't be stored.
+            for f in sorted(result["files"], key=lambda f: f["journal"] != "instance"):
+                owner = INSTANCE if f["journal"] == "instance" else names.get(f["journal"])
+                if owner is None:
+                    unnamed.append(f["journal"])
+                    continue
                 self._collect_journal(owner, f)
                 exported[owner] = {"seq": f["last_seq"], "hash": f["last_hash"]}
         finally:
             for f in result["files"]:
                 self.export.remove_name(f["file"], missing_ok=True)
+        if unnamed:
+            raise UnnamedJournals(self.paths, unnamed, exported,
+                                  {rid: conflicts[rid] for rid in unnamed if rid in conflicts})
         return exported
+
+    def known_names(self, files: list[dict], listed: dict[str, str]) -> tuple[dict[str, str], dict]:
+        """(realm_id -> realm, the conflicts) from every source: `listed` (the identity
+        service's own list), realms.json (which keeps a retired realm's entry), the journal
+        copies and snapshots already kept, and the instance journal in `files`
+        (journal.export's), whose realm.created and realm.tombstoned lines name every realm
+        the service ever had. A name that isn't a realm name, or an id that isn't a realm
+        id, is dropped. A listed realm always keeps its listed name. Any other id that
+        claims a listed realm's name, has two names, or shares its name with another id is
+        left unnamed and returned in the conflicts (id -> {name: [sources]}): two realms'
+        journals in one directory would break each other's copies."""
+        from boxmunge.identity import realms
+        try:
+            data = realms.load(self.paths) or realms.empty()
+        except realms.RealmsFileError as exc:
+            raise CollectError(f"A retired realm's journal can't be named: {exc}") from exc
+        records: dict[str, set[str]] = {}
+        for realm in self.store.realms():
+            if realm_name_problem(realm) is not None:
+                continue        # not a directory boxmunge writes; prune says so
+            for rid in [r["journal"] for r in self.store.journal_records(realm)] + [
+                    r["realm_id"] for r in self.store.snapshot_records(realm)]:
+                records.setdefault(rid, set()).add(realm)
+        sources = {"the identity service's realm list": {k: {v} for k, v in listed.items()},
+                   "realms.json": {e["id"]: {realm} for realm, e in data["realms"].items()},
+                   "the identity backups": records, "the instance journal": self._instance_names(files)}
+        found: dict[str, dict[str, list[str]]] = {}
+        for label, source in sources.items():
+            for realm_id, given in source.items():
+                for realm in given:
+                    if REALM_ID.fullmatch(realm_id) and realm_name_problem(realm) is None:
+                        found.setdefault(realm_id, {}).setdefault(realm, []).append(label)
+        names = dict(listed)            # the service's own list is the truth for its realms
+        live = set(names.values())
+        others = {rid: given for rid, given in found.items() if rid not in names}
+        holders: dict[str, set[str]] = {}
+        for rid, given in others.items():
+            for realm in given:
+                holders.setdefault(realm, set()).add(rid)
+        conflicts = {}
+        for rid, given in others.items():
+            if len(given) > 1 or live & set(given) or len(holders[next(iter(given))]) > 1:
+                conflicts[rid] = given
+            else:
+                names[rid] = next(iter(given))
+        return names, conflicts
+
+    def _instance_names(self, files: list[dict]) -> dict[str, set[str]]:
+        """realm_id -> every slug the exported instance journal's realm.created and
+        realm.tombstoned lines give it, unchecked (known_names checks every name it uses)."""
+        names: dict[str, set[str]] = {}
+        for f in files:
+            if f["journal"] != "instance":
+                continue
+            fd = self._checked_fd(f["file"], f["sha256"], f["bytes"])
+            try:
+                data = _read_all(fd, f["file"])
+            finally:
+                os.close(fd)
+            parse(data, f["file"])          # a chained journal, or JournalCopyError
+            for raw in data.splitlines():
+                line = json.loads(raw)
+                subject = line.get("subject")
+                if line.get("event") in ("realm.created", "realm.tombstoned") and isinstance(subject, dict) \
+                        and isinstance(subject.get("realm_id"), str) and isinstance(subject.get("slug"), str):
+                    names.setdefault(subject["realm_id"], set()).add(subject["slug"])
+        return names
 
     def _collect_journal(self, owner: str, f: dict) -> None:
         # Export names have one-second stamps: the content hash keeps two copies in one
@@ -319,10 +438,6 @@ def pins_covered(switches: list[dict], record: dict) -> set[str]:
     taken for, and each switch it was reused on."""
     return {record["for_pin"]} | {s["to"] for s in switches
                                   if s.get("reused", {}).get(record["realm"]) == record["file"]}
-
-
-def names_by_id(idp: AdminClient) -> dict[str, str]:
-    return {r["realm_id"]: r["realm"] for r in idp.call("realm.list", {})["realms"]}
 
 
 def _stand_in(store: Store, realm: str, realm_id: str) -> tuple[dict | None, dict | None]:

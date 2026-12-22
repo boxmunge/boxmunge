@@ -36,6 +36,7 @@ class PlaceError(IdpRuntimeError):
 class Runtime(Protocol):
     def stop(self) -> None: ...
     def start(self) -> None: ...
+    def resume_unit(self) -> str | None: ...
     def has_journal(self, name: str) -> bool: ...
     def journal_head(self, name: str) -> tuple[int, str]: ...
     def place_snapshot(self, realm_id: str, plain_fd: int) -> None: ...
@@ -67,11 +68,27 @@ class HostRuntime:
             raise IdpRuntimeError(str(exc)) from exc
 
     def start(self) -> None:
-        from boxmunge.identity.service import ServiceError, start_idp_in_order
+        """The host paths first, then signer, admin, front. A boot whose unit start was refused
+        (a restore left the service stopped) never made /run/boxmunge-idp's directories, and
+        the restore that finishes that one starts the containers itself."""
+        from boxmunge.identity import service
         try:
-            start_idp_in_order()
-        except ServiceError as exc:
+            service._prepare_host(self.paths)
+            service.start_idp_in_order()
+        except service.start_errors() as exc:
             raise IdpRuntimeError(str(exc)) from exc
+
+    def resume_unit(self) -> str | None:
+        """After a restore finished one that had left the service stopped: a boot meanwhile
+        left boxmunge-idp.service failed (its start refused), so it is started again (queued;
+        its start finds the containers running and changes nothing). None when it is active."""
+        from boxmunge.identity import service
+        if service.systemctl("is-active", "--quiet", host_paths.UNIT) == 0:
+            return None
+        if service.systemctl("start", "--no-block", host_paths.UNIT) != 0:
+            raise IdpRuntimeError(f"The identity service runs again, but {host_paths.UNIT} could not be "
+                                  f"started to show it. Run: sudo systemctl restart {host_paths.UNIT}")
+        return f"Queued a start of {host_paths.UNIT}: a boot had left it failed while the service was stopped."
 
     def _stores(self) -> RootDir:
         return RootDir(host_paths.realm_stores_dir(self.paths), private=False)

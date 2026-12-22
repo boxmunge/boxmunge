@@ -57,7 +57,8 @@ class ExportingIdp(FakeIdp):
     def op_journal_export(self, args):
         stamp = self.clock.strftime("%Y%m%dT%H%M%SZ")
         journals = [("instance", self._instance_lines())] + [
-            (r.realm_id, self.tamper.get(r.slug, r.journal)) for r in sorted(self.realms.values(), key=lambda r: r.slug)]
+            (r.realm_id, self.tamper.get(r.slug, r.journal))
+            for r in sorted([*self.realms.values(), *self.retired.values()], key=lambda r: r.slug)]
         files = []
         for name, lines in journals:
             body = self._render(lines)
@@ -154,6 +155,10 @@ class FakeRuntime:
         lines = self.placed_journals.get(f"{snap.realm_id}.jsonl")
         if lines is not None:
             self.fake.realms[snap.slug].journal = lines
+
+    def resume_unit(self) -> str | None:
+        self.calls.append("resume_unit")
+        return None
 
     def has_journal(self, name: str) -> bool:
         return name in self.journals

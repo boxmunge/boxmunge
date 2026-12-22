@@ -101,3 +101,33 @@ def test_a_render_with_an_incomplete_vendored_set_fails_as_a_start_error(paths, 
     monkeypatch.setattr(seccomp.platform, "machine", lambda: "x86_64")
     with pytest.raises(service.start_errors()):
         service.render_compose(paths, IMAGE)
+
+
+# ---- the commit compared is the deployed image's (the box's effective pin) ----------------------
+
+def _pin(monkeypatch, commit: str, *, local_build: bool):
+    from boxmunge.identity import image_check
+    from boxmunge.identity.image_pin import IdpPin, ImageSource, load_source
+    source = load_source() if commit == "release" else ImageSource("jdlondon/tungstenn-ng", "rehearsal-m4", commit)
+    monkeypatch.setattr(image_check, "box_pin", lambda: IdpPin("sha256:" + "4" * 64, source, local_build))
+    return source.commit
+
+
+def test_a_rehearsal_pin_of_another_commit_uses_profiles_measured_on_its_own_commit(tmp_path, monkeypatch):
+    commit = _pin(monkeypatch, "1" * 40, local_build=True)
+    directory = _vendor(tmp_path / "seccomp", commit=commit)
+    opts = security_opts(directory=directory, machine="x86_64")
+    assert opts["front"][1] == f"seccomp={(directory / 'front.json').resolve()}"
+    with pytest.raises(SeccompError, match="image deployed here is built from 111111111111"):
+        security_opts(directory=_vendor(tmp_path / "other", commit=COMMIT), machine="x86_64")
+
+
+def test_a_release_pin_is_compared_with_image_source(tmp_path, monkeypatch):
+    commit = _pin(monkeypatch, "release", local_build=False)
+    assert security_opts(directory=_vendor(tmp_path / "seccomp", commit=commit), machine="x86_64")
+
+
+def test_a_release_pin_whose_source_is_not_image_source_is_refused(tmp_path, monkeypatch):
+    _pin(monkeypatch, "1" * 40, local_build=False)
+    with pytest.raises(SeccompError, match="pin names tungstenn-ng 111111111111, but this release builds it"):
+        security_opts(directory=_vendor(tmp_path / "seccomp", commit="1" * 40), machine="x86_64")

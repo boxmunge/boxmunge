@@ -136,6 +136,30 @@ def test_a_marker_that_cannot_be_read_is_refused_not_ignored(root, body):
     assert ctl.calls == []
 
 
+def test_a_marker_others_could_have_written_is_refused(root, monkeypatch):
+    import os
+
+    from boxmunge.state import StateError
+    host_paths.identity_root(root).mkdir(parents=True)
+    maintenance.mark_left_stopped(root, "switch", "The old image did not start.", "Restart the unit.")
+    assert maintenance.left_stopped(root)["by"] == "switch"
+    os.chmod(maintenance.marker_path(root), 0o620)
+    with pytest.raises(StateError, match="not writable by group or others"):
+        maintenance.left_stopped(root)
+    os.chmod(maintenance.marker_path(root), 0o600)
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)     # not the reader's (root's) own file
+    with pytest.raises(StateError, match="must be root's"):
+        maintenance.left_stopped(root)
+
+
+@pytest.mark.parametrize("schema", [True, -1, "2", 2.0, None])
+def test_a_restore_marker_needs_a_whole_store_schema(root, schema):
+    host_paths.identity_root(root).mkdir(parents=True)
+    with pytest.raises(ValueError):
+        maintenance.mark_left_stopped(root, "restore", "why", "fix", realm="shop", store_schema=schema)
+    assert maintenance.left_stopped(root) is None
+
+
 def test_the_row_says_a_restore_or_switch_is_at_work():
     text = " ".join(t for _s, t in _row(_state(states={FRONT: "exited"}, maintenance_held=True)).items)
     assert "restore or an image switch has the identity service stopped" in text and "sudo" not in text
@@ -189,6 +213,9 @@ def test_once_the_heal_gave_up_the_row_says_so_and_names_the_restart():
     text = " ".join(t for _s, t in found.items)
     assert f"Automatic restarts stopped after {MAX_TRIES} tries" in text
     assert identity_box.RESTART in text and ADMIN in text
+    assert (f"To see why, read journalctl -u {identity_box.UNIT} and the docker logs of {ADMIN} (both may need "
+            f"root). Once the cause is fixed, run sudo systemctl restart") in text
+    assert "says why" not in text and "Read journalctl" not in text
 
 
 def test_a_disabled_service_is_not_promised_a_heal():

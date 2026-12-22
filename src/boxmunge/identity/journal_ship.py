@@ -5,7 +5,8 @@ Each tick reads `health` and:
 - takes a daily snapshot of each realm whose last one is 24 h old (always
   followed by `journal.export`, A1);
 - runs `journal.export` when any realm's `journal_last_seq` has moved past
-  the last exported value, or 24 h have passed since the last export, so a
+  the last exported value, a realm was retired since (its tombstone is in the
+  instance journal), or 24 h have passed since the last export, so a
   revocation is off the box within the 15-minute bound;
 - applies the local retention rules, then copies everything new off-box.
 
@@ -23,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from boxmunge.backup import BackupError
 from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup import (
-    NOT_READY, STATE, Backups, CollectError, empty_state, parse_time, rfc3339)
+    NOT_READY, STATE, Backups, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
 from boxmunge.identity.backup_store import BackupsBusy
 from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.root_dir import RootDirError
@@ -64,7 +65,7 @@ def tick(backups: Backups) -> tuple[dict | None, list[str]]:
 
 def _tick(backups: Backups) -> tuple[dict, list[str]]:
     now = backups.now()
-    state = backups.store.read_json(STATE, empty_state())
+    state = {**empty_state(), **backups.store.read_json(STATE, empty_state())}   # `unnamed` is new in 0.14
     backups.load(state)
     lines: list[str] = []
     failures: list[dict] = []
@@ -104,21 +105,35 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
         lines.append(f"Snapshot of realm {row['realm']}: {record['file']}.")
     advanced = [r["realm"] for r in health["realms"]
                 if known[r["realm"]]["exported_seq"] is None or r["journal_last_seq"] > known[r["realm"]]["exported_seq"]]
-    if not (snapped or advanced or _due(state["last_export_at"], now, EXPORT_EVERY)):
+    # A realm health no longer lists was retired: its tombstone is a new line in the
+    # instance journal, which health doesn't report, so the export is due now.
+    retired = sorted(set(known) - {r["realm"] for r in health["realms"]})
+    if not (snapped or advanced or retired or _due(state["last_export_at"], now, EXPORT_EVERY)):
+        if state["unnamed"]:        # still unnamed: said at every run until an export names them
+            failures.append({"realm": None, "message": state["unnamed"]["message"]})
         return
     backups.errors = []
     try:
         exported = backups.export_journals(by_id)
+    except UnnamedJournals as exc:      # the others were stored: recorded as far as it got
+        state["unnamed"] = {"realm_ids": exc.realm_ids, "message": str(exc)}
+        failures.append({"realm": None, "message": str(exc)})
+        exported = exc.exported
     except TICK_ERRORS as exc:
         failures.append({"realm": None, "message": f"journal.export failed: {exc}"})
         return
+    else:
+        state["unnamed"] = None
     state["last_export_at"] = rfc3339(now)
     state["errors"] = backups.errors
     for realm, entry in known.items():
         if realm in exported:
             entry.update(exported_seq=exported[realm]["seq"], exported_hash=exported[realm]["hash"],
                          exported_at=rfc3339(now))
-    lines.append(f"Exported the identity journals ({', '.join(advanced) or 'daily copy'}).")
+    for realm in retired:
+        del known[realm]        # its tombstone is in the instance copy just exported
+    why = advanced + [f"{realm} retired" for realm in retired]
+    lines.append(f"Exported the identity journals ({', '.join(why) or 'daily copy'}).")
 
 
 def record_failure(store, message: str) -> None:

@@ -94,8 +94,8 @@ def _heal_fix(state: dict, names: str) -> str:
         done = f"it has tried {tries} of {MAX_TRIES} times" if tries else "it tries up to " + str(MAX_TRIES) + " times"
         return (f"Nothing to run yet: root's health check restarts the identity service on its own ({done}). "
                 f"Check boxmunge health again in a few minutes")
-    return (f"Automatic restarts stopped after {MAX_TRIES} tries. Read {logs(UNIT)} and docker logs of "
-            f"{names}, fix what they name, then {RESTART}")
+    return (f"Automatic restarts stopped after {MAX_TRIES} tries. To see why, read journalctl -u {UNIT} and "
+            f"the docker logs of {names} (both may need root). Once the cause is fixed, {RESTART}")
 
 
 def service_findings(state: dict, found: Findings) -> bool:

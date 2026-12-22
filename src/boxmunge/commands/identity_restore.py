@@ -115,6 +115,7 @@ class Restore:
     out: Callable[[str], None] = print
     # The store schema the identity service reads (`health`, or a failed restore's marker).
     readable: int | None = field(default=None, init=False)
+    unit_left_failed: bool = field(default=False, init=False)   # this finished a restore left stopped
 
     def _check_realm(self, realm: str, stopped: dict | None) -> dict | None:
         entry = (realms.load(self.paths) or realms.empty())["realms"].get(realm)
@@ -290,10 +291,11 @@ class Restore:
         realm's old store is intact; otherwise they stay stopped, marked so (maintenance),
         and the owner is told."""
         with maintenance.held(self.paths):
-            self._swap_held(args, realm_id, plain, journals, snapshot)
+            self.unit_left_failed = self._swap_held(args, realm_id, plain, journals, snapshot)
 
     def _swap_held(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]],
-                   snapshot: str) -> None:
+                   snapshot: str) -> bool:
+        """True when this finished a restore that had left the service stopped."""
         intact = True
         try:
             self.runtime.stop()
@@ -312,13 +314,15 @@ class Restore:
             why = (f"Placing the snapshot of realm {args.realm} failed after its store was replaced ({exc}). The "
                    f"identity service is left stopped, so every realm on this box stays paused rather than "
                    f"serving a half-placed store.")
-            fix = (f"Fix what it names, then run the restore again (it works with the service stopped and places "
-                   f"everything again): sudo boxmunge-server identity restore {args.realm} {snapshot}")
+            fix = (f"Clear the cause named above, then run the restore again (it works with the service stopped "
+                   f"and places everything again): sudo boxmunge-server identity restore {args.realm} {snapshot}")
             maintenance.mark_left_stopped(self.paths, "restore", why, fix, realm=args.realm,
                                           store_schema=self.readable)
             raise Refused(why, fix) from exc
         self.runtime.start()
+        finished = maintenance.left_stopped(self.paths) is not None
         maintenance.clear_left_stopped(self.paths, "restore")
+        return finished
 
     def _accept_keys(self, args: Args, view: View) -> None:
         """Records signed by keys this box doesn't trust: each key's fingerprint is shown and
@@ -369,6 +373,28 @@ class Restore:
 
     def _restore(self, args: Args, view: View, record: dict, members, head: dict | None,
                  behind: dict | None) -> int:
+        """The restore, then, once its realm lock is let go, the unit a boot left failed while
+        the restore was unfinished (its start may recreate containers: never mid-finalise)."""
+        try:
+            code = self._restore_locked(args, view, record, members, head, behind)
+        except BaseException:
+            if self.unit_left_failed:
+                try:
+                    self._resume_unit()
+                except IdpRuntimeError as exc:
+                    self.out(f"ERROR: {exc}")
+            raise
+        if self.unit_left_failed:
+            self._resume_unit()
+        return code
+
+    def _resume_unit(self) -> None:
+        line = self.runtime.resume_unit()
+        if line:
+            self.out(line)
+
+    def _restore_locked(self, args: Args, view: View, record: dict, members, head: dict | None,
+                        behind: dict | None) -> int:
         with realm_lock(self.paths, args.realm, "identity restore"):
             journal_placed = self._place(args, record)
             status = wait_for_realm(self.idp, args.realm)

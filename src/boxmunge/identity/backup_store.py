@@ -115,16 +115,25 @@ class Store:
         self.root = RootDir(host_paths.identity_root(paths), "backups")
 
     # ---- places -------------------------------------------------------------
+    def _owner(self, owner: str, *more: str) -> RootDir:
+        """`owner`'s directory: a realm name or INSTANCE, checked before any path is built,
+        so no caller can name a directory outside the store (`..`, `a/b`)."""
+        if not _owner_ok(owner):
+            raise RootDirError(f"{owner!r} is not a realm name, so nothing is stored under it in "
+                               f"{self.root.path}. If such a directory is there, it is not one boxmunge writes: "
+                               f"remove it as root.")
+        return self.root.child(owner, *more)
+
     def snapshots(self, realm: str) -> RootDir:
-        return self.root.child(realm, "snapshots")
+        return self._owner(realm, "snapshots")
 
     def journals(self, owner: str) -> RootDir:
         """`owner` is a realm slug, or INSTANCE for the instance journal."""
-        return self.root.child(owner, "journal")
+        return self._owner(owner, "journal")
 
     def fetched(self, owner: str) -> RootDir:
         """A newer off-box journal copy a restore fetched beside the box's own (restore_source)."""
-        return self.root.child(owner, "fetched")
+        return self._owner(owner, "fetched")
 
     # ---- encrypted payloads ---------------------------------------------------
     def put(self, where: RootDir, name: str, plain_fd: int) -> None:
@@ -157,6 +166,8 @@ class Store:
         """(name, mtime) of each `.age` payload whose record is missing (a crash between the two writes)."""
         names = set(where.names())
         out = []
+        if not any(n.endswith(".age") for n in names):
+            return out          # nothing there, or no such directory (a realm with journals only)
         with where.fd() as fd:
             for name in sorted(n for n in names if n.endswith(".age") and n.removesuffix(".age") + ".json" not in names):
                 out.append((name.removesuffix(".age"), os.stat(name, dir_fd=fd, follow_symlinks=False).st_mtime))
@@ -222,7 +233,7 @@ class Store:
 
     # ---- heads, state and the switch record ------------------------------------
     def head(self, realm: str) -> dict | None:
-        where = self.root.child(realm)
+        where = self._owner(realm)
         if not where.has("head.json"):
             return None
         return _check(self._read(where, "head.json"), _HEAD_KEYS, str(where.path / "head.json"))
