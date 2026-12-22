@@ -414,6 +414,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `commands/quarantine_gate.py` | `lift_after_deploy` | `<p>.conf`, the site a lift republishes (capped at the size of a site file) | `caddy/sites/` |
 | `identity/gate_probe.py` | `last_result` | the gate probe's record, refused when malformed (256 KiB; root's, not deploy-writable; read the same way all the same) | `config/` |
 | `identity/gate_probe.py` | `running_image` | the approved Caddy digest from the Caddy compose override (root's, not deploy-writable; read the same way all the same) | `caddy/` |
+| `supply_chain/caddy_revert.py` | `read_history` | the digests Caddy ran before each switch, for `supply-chain caddy-revert`, refused when malformed (64 KiB; root's, not deploy-writable; read the same way all the same) | `config/` |
 | `identity/gate_probe_sandbox.py` | `_cdn_lines` | the Caddyfile's trusted-CDN lines, copied into the throwaway probe only (root's, not deploy-writable; read the same way all the same) | `caddy/` |
 | `identity/env_files.py` | `read` | a project's `identity.env` or `identity-staging.env`, read by root's identity helper to decide whether to mint again (4 KiB; a link, FIFO or malformed file is refused and the file minted and written again) | `projects/<p>/` |
 | `identity/membership.py` | `_image_sha256` | a release's brand images, hashed at deploy (64 KiB each; an empty one refused) | `projects/<p>/`, the staged slot |

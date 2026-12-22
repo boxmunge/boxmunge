@@ -1,9 +1,10 @@
 [Unit]
 Description=boxmunge identity journal shipping and realm snapshots
 After=docker.service network-online.target
-# Only a box with identity in use has realms.json: elsewhere the timer fires
-# and this unit is skipped, so nothing runs.
-ConditionPathExists=/opt/boxmunge/config/identity/realms.json
+# Runs only while the identity service is enabled (its first deploy enables
+# it; retiring the last realm disables it): elsewhere the timer fires and this
+# unit is skipped, so nothing runs.
+ConditionPathExists=/etc/systemd/system/multi-user.target.wants/boxmunge-idp.service
 
 [Service]
 Type=oneshot

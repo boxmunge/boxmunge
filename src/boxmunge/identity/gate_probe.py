@@ -209,8 +209,10 @@ def deploy_blocked(paths: BoxPaths) -> str | None:
     if last["ok"]:
         return None
     first = last["problems"][0] if last["problems"] else "(no detail recorded)"
+    from boxmunge.supply_chain.caddy_revert import COMMAND as revert
     return (f"Identity deploys are stopped: the gate probe failed on the Caddy that runs ({running}) "
-            f"at {last['at']}, check {last['failed_check']}: {first} Fix what it names, then run "
+            f"at {last['at']}, check {last['failed_check']}: {first} If Caddy moved to this digest "
+            f"recently, put the previous one back: {revert}. Otherwise fix what it names, then run "
             f"{command}; deploys go ahead once it passes.")
 
 

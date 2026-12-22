@@ -145,7 +145,10 @@ done
 # Every service is copied, and none is enabled itself: the timers start most;
 # the scans start boxmunge-autofix.service when they queue a patch; and
 # boxmunge-jobs.path starts boxmunge-jobs.service, at boot and whenever a job
-# is queued.
+# is queued. boxmunge-idp.service (the identity service) is copied only: the
+# first identity deploy enables it. The identity timers run everywhere, and
+# their services skip themselves unless it is enabled (ConditionPathExists),
+# so a box without identity runs nothing of it.
 STARTED_UNITS=(
     boxmunge-audit-rotate.timer
     boxmunge-auto-update.timer
@@ -153,6 +156,8 @@ STARTED_UNITS=(
     boxmunge-backup.timer
     boxmunge-docker-patch.timer
     boxmunge-health.timer
+    boxmunge-identity-journal.timer
+    boxmunge-identity-probe.timer
     boxmunge-jobs.path
     boxmunge-kev-watch.timer
     boxmunge-log-retention.timer

@@ -10,7 +10,6 @@ takes the owner and group of the directory it lands in.
 from __future__ import annotations
 
 import os
-import subprocess
 import time
 from dataclasses import dataclass
 from typing import Protocol
@@ -19,7 +18,6 @@ from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.root_dir import RootDir, RootDirError
 
-STOP_TIMEOUT = 90
 READY_WAIT_SECONDS = 60
 
 
@@ -59,25 +57,21 @@ def _copy(src: int, dst: int) -> int:
 class HostRuntime:
     paths: object
 
-    def _docker(self, *args: str) -> None:
-        from boxmunge.docker_run import docker_env
-        try:
-            subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=STOP_TIMEOUT,
-                           env=docker_env())
-        except subprocess.TimeoutExpired as exc:
-            raise IdpRuntimeError(f"docker {' '.join(args)} did not finish in {STOP_TIMEOUT} s. Check the identity "
-                                f"service with boxmunge health.") from exc
-        except subprocess.CalledProcessError as exc:
-            raise IdpRuntimeError(f"docker {' '.join(args)} failed: {(exc.stderr or '').strip()}. Check the "
-                                f"identity service with boxmunge health.") from exc
-
     def stop(self) -> None:
-        for name in reversed(host_paths.CONTAINERS):
-            self._docker("stop", name)
+        """Front, then admin, then signer (identity.service): nothing is staged after
+        admin's final journal flush, so the snapshot placed next is not undercut."""
+        from boxmunge.identity.service import ServiceError, stop_containers
+        try:
+            stop_containers()
+        except ServiceError as exc:
+            raise IdpRuntimeError(str(exc)) from exc
 
     def start(self) -> None:
-        for name in host_paths.CONTAINERS:
-            self._docker("start", name)
+        from boxmunge.identity.service import ServiceError, start_containers
+        try:
+            start_containers()
+        except ServiceError as exc:
+            raise IdpRuntimeError(str(exc)) from exc
 
     def _stores(self) -> RootDir:
         return RootDir(host_paths.realm_stores_dir(self.paths), private=False)

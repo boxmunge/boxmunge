@@ -1,0 +1,89 @@
+# The identity service (tungstenn-ng), contract v2 §2.2-2.3: three containers
+# from one image digest. Rendered by boxmunge.identity.service into
+# identity/compose.yml (root's): the image is always named by digest, never a tag.
+# Do not edit the rendered file; every start writes it again.
+name: boxmunge-idp
+
+x-hardening: &hardening
+  image: ${IMAGE}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-health: &health
+  interval: 10s
+  timeout: 6s
+  retries: 3
+  start_period: 40s
+  start_interval: 1s
+
+services:
+  signer:
+    <<: *hardening
+    container_name: boxmunge-idp-signer
+    command: ["signer"]
+    user: "64102:64102"
+    group_add: ["64100"]
+    network_mode: none
+    mem_limit: 32m
+    pids_limit: 16
+    volumes:
+      - {type: bind, source: "${IDENTITY}/keys", target: /var/lib/tungstenn/keys, bind: {create_host_path: false}}
+      - {type: bind, source: "${RUN}/signer", target: /run/tungstenn/signer, bind: {create_host_path: false}}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/tungstenn", "healthcheck", "signer"]
+
+  admin:
+    <<: *hardening
+    container_name: boxmunge-idp-admin
+    command: ["admin"]
+    user: "64103:64100"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 32
+    depends_on:
+      signer: {condition: service_healthy}
+    volumes:
+      - {type: bind, source: "${IDENTITY}/data", target: /var/lib/tungstenn/data, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/config", target: /var/lib/tungstenn/config, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/journal", target: /var/lib/tungstenn/journal, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/witness", target: /var/lib/tungstenn/witness, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/export", target: /var/lib/tungstenn/export, bind: {create_host_path: false}}
+      - {type: bind, source: "${RUN}/signer", target: /run/tungstenn/signer, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${RUN}/admin", target: /run/tungstenn/admin, bind: {create_host_path: false}}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/tungstenn", "healthcheck", "admin"]
+
+  front:
+    <<: *hardening
+    container_name: boxmunge-idp-front
+    command: ["front"]
+    user: "64101:64100"
+    networks: [ingress]
+    mem_limit: 96m
+    pids_limit: 64
+    depends_on:
+      signer: {condition: service_healthy}
+      admin: {condition: service_healthy}
+    volumes:
+      - {type: bind, source: "${IDENTITY}/data", target: /var/lib/tungstenn/data, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/config", target: /var/lib/tungstenn/config, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${IDENTITY}/witness", target: /var/lib/tungstenn/witness, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${RUN}/signer", target: /run/tungstenn/signer, read_only: true, bind: {create_host_path: false}}
+      # caddy/idp/: the proxy token, the same directory Caddy mounts read-only.
+      - {type: bind, source: "${TOKEN_DIR}", target: /etc/tungstenn, read_only: true, bind: {create_host_path: false}}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/tungstenn", "healthcheck", "front"]
+
+networks:
+  # Caddy's compose creates it (internal, no egress); only Caddy and front join it.
+  ingress:
+    name: boxmunge-idp-ingress
+    external: true

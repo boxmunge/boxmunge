@@ -216,6 +216,11 @@ install -d -m 700 -o deploy -g deploy "${BOXMUNGE_ROOT}/caddy/.site-journal"
 # install -d also puts back an existing one's owner and mode. Idempotent.
 install -d -m 755 -o root -g root "${BOXMUNGE_ROOT}/caddy/ui-sites"
 
+# identity (0.14): caddy/idp/, Caddy's mount of the identity service's proxy
+# token, on every box (empty until the first identity deploy). Before
+# refresh_caddy recreates Caddy with that mount.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/identity-token-dir.sh"
+
 # The maintenance dir pause/resume's static 503 page is served from (mounted into Caddy). Idempotent.
 mkdir -p "${BOXMUNGE_ROOT}/caddy/maintenance"
 chown root:deploy "${BOXMUNGE_ROOT}/caddy/maintenance"
@@ -439,6 +444,30 @@ ensure_caddy_edge
 grandfather_digests
 refresh_caddy
 
+# identity (0.14), only on a box running the identity service (its first
+# deploy enabled boxmunge-idp.service; elsewhere nothing here runs or pulls).
+# This release's pinned image is pulled by digest and checked (its contract
+# label, and its release signature) before the swap: an image the box can't
+# have or trust stops the install here, and the service keeps the image it
+# runs. Then the gate probe runs on the Caddy just started; identity deploys
+# wait until it passes (boxmunge.identity.gate_probe).
+identity_install() {
+    local venv
+    systemctl is-enabled --quiet boxmunge-idp.service 2>/dev/null || return 0
+    venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")"
+    if ! "${venv}/bin/python" -I -m boxmunge.identity.service prepare; then
+        echo "ERROR: this release's identity service image could not be pulled or checked (see above);" \
+             "the identity service keeps running its current image" >&2
+        exit 1
+    fi
+    if ! env -u SUDO_USER -u SUDO_UID "${venv}/bin/python" -I -m boxmunge.commands.identity_ensure probe; then
+        note_incomplete "the identity gate probe did not pass on the Caddy that runs (see above), so identity" \
+            "deploys stay stopped until it does. Fix what it names, then run:" \
+            "sudo ${BOXMUNGE_ROOT}/bin/boxmunge-identity probe"
+    fi
+}
+identity_install
+
 # Let's Encrypt as Caddy's only certificate issuer (no ZeroSSL fallback): see
 # the script. A Caddyfile it cannot rewrite is noted with the line to add.
 # After refresh_caddy on purpose: a recreate starts Caddy on the Caddyfile as
@@ -617,6 +646,8 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/consent-snapshot.
     || note_incomplete "the consent snapshot helper is not ready (see above); plugin consent needs publication after install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/app-keys.sh" \
     || note_incomplete "the app key helper is not ready (see above); admin deploys fail until install.sh runs again"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/identity-ensure.sh" \
+    || note_incomplete "the identity helper is not ready (see above); identity deploys fail until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/ui-enable.sh" \
     || note_incomplete "the ui enable helper is not ready (see above); deploy's ui enable fails until install.sh runs again"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/docker-patch.sh" \

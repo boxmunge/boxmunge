@@ -16,6 +16,11 @@
 # and final names, which the signer itself validates (backup_sign_entry).
 # The consent snapshot entry accepts only publish|remove and one validated
 # project name. It reads deployed consent itself; no caller paths or content.
+# The identity entry (bootstrap/identity-ensure.sh) takes any words: its
+# wrapper accepts only the identity helper's verbs and refuses the owner's
+# (retire, reconcile, prune, offbox-adopt, probe) for deploy; restore and
+# keys-rotate are not helper verbs at all, and the helper validates every
+# argument again.
 # The ui entries accept only `enable` and one auth host, `theme install` and
 # one absolute package path, or `theme remove` and one theme id, which the
 # wrapper (bootstrap/ui-enable.sh) checks before root's ui validates them
@@ -33,7 +38,7 @@
 sudoers_rule() {
     cat <<EOF
 # Managed by boxmunge-upgrade install-sudoers; rewritten on every install and upgrade.
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *, $BIN_DIR/boxmunge-upgrade clear-blocklist *, $BIN_DIR/boxmunge-backup-sign check, $BIN_DIR/boxmunge-backup-sign sign *, $BIN_DIR/boxmunge-consent-snapshot publish *, $BIN_DIR/boxmunge-consent-snapshot remove *, $BIN_DIR/boxmunge-app-keys ensure *, $BIN_DIR/boxmunge-ui enable *, $BIN_DIR/boxmunge-ui theme install *, $BIN_DIR/boxmunge-ui theme remove *, $BIN_DIR/boxmunge-docker-patch now
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *, $BIN_DIR/boxmunge-upgrade clear-blocklist *, $BIN_DIR/boxmunge-backup-sign check, $BIN_DIR/boxmunge-backup-sign sign *, $BIN_DIR/boxmunge-consent-snapshot publish *, $BIN_DIR/boxmunge-consent-snapshot remove *, $BIN_DIR/boxmunge-app-keys ensure *, $BIN_DIR/boxmunge-identity *, $BIN_DIR/boxmunge-ui enable *, $BIN_DIR/boxmunge-ui theme install *, $BIN_DIR/boxmunge-ui theme remove *, $BIN_DIR/boxmunge-docker-patch now
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 EOF
@@ -260,6 +265,14 @@ system_upgrade() {
                 restore_previous_shim "$previous_shim"
                 preflight_fail "$version" "$from_version" "app_keys_helper_failed" \
                     "ERROR: app key helper refresh failed; aborting upgrade before slot swap" system_upgrade
+            fi
+        fi
+        if [[ -f "$bundle/bootstrap/identity-ensure.sh" ]]; then
+            if ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/identity-ensure.sh" \
+                || ! BOXMUNGE_ROOT="$BOXMUNGE_ROOT" bash "$bundle/bootstrap/identity-token-dir.sh"; then
+                restore_previous_shim "$previous_shim"
+                preflight_fail "$version" "$from_version" "identity_helper_failed" \
+                    "ERROR: identity helper refresh failed; aborting upgrade before slot swap" system_upgrade
             fi
         fi
         if [[ -f "$bundle/bootstrap/ui-enable.sh" ]]; then

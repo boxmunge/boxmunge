@@ -63,7 +63,17 @@ def run_retire(paths, idp: AdminClient, realm: str, actor: str,
                      f"routes answer 503.")
     notices = [f"Realm {realm} was retired by the owner"
                + (f" (member projects: {', '.join(projects)})." if projects else ".")]
+    lines += stop_service(paths)
     return lines, notices
+
+
+def stop_service(paths) -> list[str]:
+    """The identity service stops with the last realm (identity.service.stop_after_last_retire)."""
+    from boxmunge.identity.service import ServiceError, stop_after_last_retire
+    try:
+        return stop_after_last_retire(paths)
+    except ServiceError as exc:
+        raise HelperError(EXIT_REFUSED, f"Realm retired, but {exc}", "Run the command it names.") from exc
 
 
 def run_prune(paths, idp: AdminClient, realm: str, actor: str) -> tuple[list[str], list[str]]:

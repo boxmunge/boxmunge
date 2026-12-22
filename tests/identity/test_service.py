@@ -1,0 +1,384 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The identity service's lifecycle: compose, start and stop order, the start
+hook, the stop with the last realm, the units, and nothing on a box without identity."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from boxmunge import platform_services
+from boxmunge.commands import identity_admin_cmd
+from boxmunge.commands import identity_ensure as helper
+from boxmunge.identity import host_paths, realms, service
+from boxmunge.identity.image_check import Verified
+from tests.identity.conftest import REAL_START_SERVICE, REAL_STOP_SERVICE
+from tests.identity.test_reconcile import Box, manifest
+
+REPO = Path(__file__).resolve().parents[2]
+UNITS = REPO / "systemd"
+OLD = "sha256:" + "1" * 64
+NEW = "sha256:" + "2" * 64
+SIGNER, ADMIN, FRONT = host_paths.CONTAINERS
+
+
+class FakeDocker(service.Docker):
+    """Records calls; containers report healthy at once."""
+
+    def __init__(self, image=None, *, network=True, health="healthy"):
+        self.calls: list[tuple] = []
+        self.image, self.network, self.status = image, network, health
+
+    def container_image(self, name):
+        return self.image
+
+    def health(self, name):
+        self.calls.append(("health", name))
+        return self.status
+
+    def stop(self, name):
+        self.calls.append(("stop", name))
+
+    def start(self, name):
+        self.calls.append(("start", name))
+
+    def network_exists(self, name):
+        return self.network
+
+    def compose_up(self, compose_file):
+        self.calls.append(("up", Path(compose_file).read_text()))
+
+
+class Systemctl:
+    def __init__(self, active=False, enabled=False, failing=(), failed=False, slow=False):
+        self.calls: list[tuple] = []
+        self.active, self.enabled, self.failing, self.failed, self.slow = active, enabled, failing, failed, slow
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if args[0] == "is-active":
+            return 0 if self.active else 3
+        if args[0] == "is-enabled":
+            return 0 if self.enabled else 1
+        if args[0] in self.failing:
+            return 1
+        if args[0] == "is-failed":
+            return 0 if self.failed else 1
+        if args[:2] == ("enable", "--now"):
+            self.enabled = True
+            self.active = not self.failed and not self.slow
+        if args[:2] == ("disable", "--now"):
+            self.active = self.enabled = False
+        return 0
+
+
+@pytest.fixture
+def ctl(monkeypatch):
+    fake = Systemctl()
+    monkeypatch.setattr(service, "systemctl", fake)
+    return fake
+
+
+def _verified(digest=NEW, local=False):
+    return Verified(digest, "0.1.0", local)
+
+
+# ---- compose -------------------------------------------------------------------------------------
+
+def _rendered(paths, verified=None) -> dict:
+    return yaml.safe_load(service.render_compose(paths, verified or _verified()))
+
+
+def test_compose_runs_three_roles_from_one_digest_with_the_contract_limits(paths):
+    doc = _rendered(paths)
+    assert doc["name"] == host_paths.COMPOSE_PROJECT
+    services = doc["services"]
+    assert set(services) == {"signer", "admin", "front"}
+    assert {s["image"] for s in services.values()} == {"ghcr.io/boxmunge/tungstenn-ng@" + NEW}
+    expect = {"signer": ("64102:64102", "32m", 16, SIGNER), "admin": ("64103:64100", "64m", 32, ADMIN),
+              "front": ("64101:64100", "96m", 64, FRONT)}
+    for role, (user, mem, pids, name) in expect.items():
+        s = services[role]
+        assert (s["user"], s["mem_limit"], s["pids_limit"], s["container_name"]) == (user, mem, pids, name)
+        assert s["read_only"] is True and s["cap_drop"] == ["ALL"] and "cap_add" not in s
+        assert s["security_opt"] == ["no-new-privileges:true"] and "tmpfs" not in s
+        assert s["command"] == [role] and s["healthcheck"]["test"] == ["CMD", "/tungstenn", "healthcheck", role]
+    assert services["signer"]["group_add"] == ["64100"]
+    assert services["signer"]["network_mode"] == services["admin"]["network_mode"] == "none"
+    assert services["front"]["networks"] == ["ingress"]
+    assert doc["networks"]["ingress"] == {"name": "boxmunge-idp-ingress", "external": True}
+    assert services["admin"]["depends_on"] == {"signer": {"condition": "service_healthy"}}
+    assert set(services["front"]["depends_on"]) == {"signer", "admin"}
+
+
+def test_compose_mounts_follow_the_contract(paths):
+    services = _rendered(paths)["services"]
+    root = host_paths.identity_root(paths)
+
+    def mounts(role):
+        return {v["target"]: (v["source"], v.get("read_only", False)) for v in services[role]["volumes"]}
+    assert mounts("signer") == {"/var/lib/tungstenn/keys": (f"{root}/keys", False),
+                                "/run/tungstenn/signer": ("/run/boxmunge-idp/signer", False)}
+    admin = mounts("admin")
+    assert admin["/run/tungstenn/admin"] == ("/run/boxmunge-idp/admin", False)
+    assert admin["/run/tungstenn/signer"][1] is True
+    assert all(not ro for t, (_s, ro) in admin.items() if t.startswith("/var/lib"))
+    front = mounts("front")
+    assert "/var/lib/tungstenn/journal" not in front and "/var/lib/tungstenn/keys" not in front
+    assert front["/var/lib/tungstenn/config"][1] and front["/var/lib/tungstenn/witness"][1]
+    assert front["/etc/tungstenn"] == (str(host_paths.token_dir(paths)), True)    # caddy/idp, read-only
+    assert all(v["bind"] == {"create_host_path": False} for s in services.values() for v in s["volumes"])
+
+
+def test_compose_names_images_by_digest_only(paths):
+    """No tag reference reaches the IdP's compose, from the template or a render."""
+    template = (REPO / "src/boxmunge/identity/compose.yml").read_text()
+    assert re.findall(r"^\s*image:(.*)$", template, re.M) == [" ${IMAGE}"]
+    for verified in (_verified(), _verified(local=True)):
+        images = {s["image"] for s in _rendered(paths, verified)["services"].values()}
+        assert all(re.fullmatch(r"(ghcr\.io/boxmunge/tungstenn-ng@)?sha256:[0-9a-f]{64}", i) for i in images)
+
+
+# ---- stop and start order ------------------------------------------------------------------------
+
+def test_stop_is_front_then_admin_then_signer():
+    docker = FakeDocker()
+    service.stop_containers(docker)
+    assert docker.calls == [("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER)]
+
+
+def test_start_is_signer_admin_front_each_healthy_first():
+    docker = FakeDocker()
+    service.start_containers(docker)
+    assert docker.calls == [("start", SIGNER), ("health", SIGNER), ("start", ADMIN), ("health", ADMIN),
+                            ("start", FRONT), ("health", FRONT)]
+
+
+def test_an_unhealthy_container_stops_the_start_naming_it():
+    docker = FakeDocker(health="unhealthy")
+    with pytest.raises(service.ServiceError, match=f"{SIGNER} did not become healthy.*docker logs"):
+        service.start_containers(docker)
+    assert ("start", ADMIN) not in docker.calls
+
+
+def test_the_restore_runtime_stops_and_starts_in_the_same_order(monkeypatch, paths):
+    from boxmunge.identity.idp_runtime import HostRuntime
+    docker = FakeDocker()
+    monkeypatch.setattr(service, "Docker", lambda: docker)
+    HostRuntime(paths).stop()
+    HostRuntime(paths).start()
+    assert [c for c in docker.calls if c[0] != "health"] == [
+        ("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER), ("start", SIGNER), ("start", ADMIN), ("start", FRONT)]
+
+
+def test_the_unit_stops_front_first_without_python():
+    unit = (UNITS / "boxmunge-idp.service").read_text()
+    stops = re.findall(r"^ExecStop=(.*)$", unit, re.M)
+    assert stops == [f"/usr/bin/docker stop --time 30 {n}" for n in (FRONT, ADMIN, SIGNER)]
+    assert "ExecStart=/opt/boxmunge/env-active/bin/python -I -m boxmunge.identity.service start" in unit
+    assert "Type=oneshot" in unit and "RemainAfterExit=yes" in unit and "WantedBy=multi-user.target" in unit
+
+
+# ---- start ---------------------------------------------------------------------------------------
+
+@pytest.fixture
+def started(paths, monkeypatch):
+    host_paths.identity_root(paths).mkdir(parents=True)
+    monkeypatch.setattr(service, "ensure_image", lambda paths, pin, release: _verified())
+    monkeypatch.setattr(service, "box_pin", lambda: None)
+    monkeypatch.setattr(service, "_release", lambda: "0.14.0")
+    return paths
+
+
+def test_a_first_start_brings_compose_up_and_writes_nothing_else(started):
+    docker = FakeDocker(image=None)
+    assert service.start(started, docker=docker, prepare_host=lambda p: None) == []
+    assert [c[0] for c in docker.calls] == ["up"]
+    assert host_paths.compose_file(started).stat().st_mode & 0o777 == 0o600
+
+
+def test_the_same_digest_and_definition_is_not_stopped(started):
+    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + NEW)
+    service.start(started, docker=docker, prepare_host=lambda p: None)   # no definition yet: stopped first
+    docker.calls.clear()
+    service.start(started, docker=docker, prepare_host=lambda p: None)
+    service.start(started, docker=docker, prepare_host=lambda p: None)
+    assert [c[0] for c in docker.calls] == ["up", "up"]
+
+
+def test_a_changed_definition_stops_in_order_before_compose_recreates(started):
+    host_paths.compose_file(started).write_text("an older definition\n")
+    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + NEW)
+    service.start(started, docker=docker, prepare_host=lambda p: None)
+    assert docker.calls[:3] == [("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER)]
+    assert docker.calls[3][0] == "up"
+
+
+def test_without_the_ingress_network_nothing_starts(started):
+    docker = FakeDocker(network=False)
+    with pytest.raises(service.ServiceError, match="boxmunge-idp-ingress network does not exist"):
+        service.start(started, docker=docker, prepare_host=lambda p: pytest.fail("prepared"))
+    assert docker.calls == []
+
+
+class SwitchBackups:
+    def __init__(self, health):
+        self.health, self.idp, self.store = health, self, object()
+
+    def call(self, op, args):
+        assert op == "health"
+        return self.health
+
+
+def test_another_digest_is_a_switch_snapshots_before_the_stop(started, monkeypatch):
+    from boxmunge.identity import image_switch
+    events = []
+    docker = FakeDocker(image="ghcr.io/boxmunge/tungstenn-ng@" + OLD)
+    monkeypatch.setattr(image_switch, "pre_upgrade",
+                        lambda backups, pin, progress: events.append(("snapshots", pin, len(docker.calls))) or [])
+    monkeypatch.setattr(image_switch, "record_switch",
+                        lambda store, a, b, at, reused: events.append(("record", a, b, reused)))
+    monkeypatch.setattr(image_switch, "alert", lambda paths, alerts: events.append(("alert", alerts)))
+    health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "ready"}]}
+    lines = service.start(started, docker=docker, prepare_host=lambda p: None,
+                          backups_factory=lambda p: SwitchBackups(health), progress=lambda t: None)
+    assert events[0] == ("snapshots", NEW, 6)        # after the old image was brought up, before any stop
+    assert events[1] == ("record", OLD, NEW, {})
+    names = [c for c in docker.calls if c[0] in ("stop", "up")]
+    assert [c[:2] for c in names[:3]] == [("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER)]
+    assert names[3][0] == "up" and NEW in names[3][1]
+    assert lines == ["Realm shop: serving on identity service 0.1.0."] and events[2] == ("alert", [])
+
+
+# ---- the start hook and the stop -----------------------------------------------------------------
+
+def test_ensure_running_starts_a_stopped_service_once_and_kicks_the_probe(paths, ctl):
+    lines = service.ensure_running(paths, probe_blocked=lambda p: "no probe yet")
+    assert lines[0] == service.STARTED_FIRST and "gate probe" in lines[1]
+    assert ("enable", "--now", "--no-block", host_paths.UNIT) in ctl.calls
+    assert ("start", "--no-block", service.PROBE_UNIT) in ctl.calls
+    assert service.ensure_running(paths, probe_blocked=lambda p: pytest.fail("probed")) == []
+
+
+def test_ensure_running_says_when_it_was_only_stopped(paths, ctl):
+    ctl.enabled = True
+    assert service.ensure_running(paths, probe_blocked=lambda p: None) == [
+        "Started the identity service again (it was stopped)."]
+
+
+def test_a_failed_start_names_the_journal(paths, ctl):
+    ctl.failed = True
+    with pytest.raises(service.ServiceError, match="did not start. Read journalctl -u boxmunge-idp.service"):
+        service.ensure_running(paths, probe_blocked=lambda p: None, sleep=lambda s: None)
+
+
+def test_a_slow_first_start_tells_the_deploy_to_run_again_inside_the_helper_budget(paths, ctl):
+    ctl.slow = True
+    ticks = iter(range(100))
+    with pytest.raises(service.ServiceError, match="still starting.*Deploy again in a minute"):
+        service.ensure_running(paths, probe_blocked=lambda p: None, sleep=lambda s: None,
+                               clock=lambda: next(ticks))
+    assert service.START_WAIT < helper.RUNTIME_LIMIT_SECONDS
+
+
+def test_first_ensure_on_a_fresh_box_starts_the_service_exactly_once(tmp_path, monkeypatch, ctl):
+    box = Box(tmp_path, monkeypatch)
+    monkeypatch.setattr(helper, "start_service", REAL_START_SERVICE)
+    monkeypatch.setattr("boxmunge.identity.gate_probe.deploy_blocked", lambda paths: None)
+    box.deploy("shop", manifest("shop"))
+    box.deploy("blog", manifest("blog", realm="shop"))
+    box.write("shop", manifest("shop"))
+    assert box.run("ensure", "shop") == 0
+    assert [c for c in ctl.calls if c[0] == "enable"] == [("enable", "--now", "--no-block", host_paths.UNIT)]
+
+
+def test_ensure_without_identity_never_touches_the_service(tmp_path, monkeypatch, ctl):
+    box = Box(tmp_path, monkeypatch)
+    monkeypatch.setattr(helper, "start_service", REAL_START_SERVICE)
+    box.install("shop", "r1")
+    assert box.run("ensure", "shop") == 0
+    assert ctl.calls == []
+
+
+def _realms(paths, states):
+    data = realms.empty()
+    for i, (name, state) in enumerate(states.items()):
+        entry = realms.new_entry(f"01hz{i:022d}", f"auth{i}.example.com", 1)
+        entry["state"] = state
+        data["realms"][name] = entry
+    realms.save(paths, data)
+
+
+def test_the_last_retire_ships_the_journals_then_stops_the_service(paths, ctl):
+    _realms(paths, {"shop": "retired", "blog": "retired"})
+    lines = service.stop_after_last_retire(paths)
+    assert ctl.calls == [("start", service.JOURNAL_UNIT), ("disable", "--now", host_paths.UNIT)]
+    assert lines[-1].startswith("Stopped the identity service: no realm is left")
+
+
+def test_a_retire_with_realms_left_keeps_the_service(paths, ctl):
+    _realms(paths, {"shop": "retired", "blog": "ready"})
+    assert service.stop_after_last_retire(paths) == [] and ctl.calls == []
+
+
+def test_retire_wires_the_stop(monkeypatch):
+    monkeypatch.setattr(identity_admin_cmd, "stop_service", REAL_STOP_SERVICE)
+    called = []
+    monkeypatch.setattr(service, "stop_after_last_retire", lambda paths: called.append(paths) or ["stopped"])
+    assert identity_admin_cmd.stop_service("p") == ["stopped"] and called == ["p"]
+
+
+# ---- nothing on a box without identity -----------------------------------------------------------
+
+def test_platform_services_leaves_a_box_without_identity_alone(paths, monkeypatch):
+    seen = []
+    monkeypatch.setattr(platform_services, "_systemctl",
+                        lambda *a: seen.append(a) or subprocess.CompletedProcess(a, 1, "", ""))
+    monkeypatch.setattr(service, "start", lambda *a, **k: pytest.fail("started"))
+    platform_services._apply_identity_pin(paths)
+    assert seen == [("is-enabled", "--quiet", host_paths.UNIT)]
+
+
+def test_platform_services_moves_an_enabled_service_to_the_pin(paths, monkeypatch, capsys):
+    monkeypatch.setattr(platform_services, "_systemctl", lambda *a: subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(service, "start", lambda paths, progress: ["Realm shop: serving."])
+    platform_services._apply_identity_pin(paths)
+    assert "Realm shop: serving." in capsys.readouterr().out
+
+
+def test_a_failed_switch_is_reported_and_does_not_fail_the_apply(paths, monkeypatch, capsys):
+    monkeypatch.setattr(platform_services, "_systemctl", lambda *a: subprocess.CompletedProcess(a, 0, "", ""))
+
+    def refuse(paths, progress):
+        raise service.ServiceError("off-box copy failed")
+    monkeypatch.setattr(service, "start", refuse)
+    platform_services._apply_identity_pin(paths)
+    assert "was not moved to this release's image: off-box copy failed" in capsys.readouterr().err
+
+
+def test_the_installer_never_enables_or_starts_the_identity_service():
+    script = (REPO / "bootstrap/systemd-units.sh").read_text()
+    started = script[script.index("STARTED_UNITS=(\n"):].split("\n)\n")[0]
+    assert "boxmunge-idp.service" not in started
+    assert "boxmunge-idp" not in (REPO / "scripts/boxmunge-upgrade.d/units.sh").read_text()
+
+
+@pytest.mark.parametrize("unit", ["boxmunge-identity-journal.service", "boxmunge-identity-probe.service"])
+def test_identity_timers_run_nothing_unless_the_service_is_enabled(unit):
+    text = (UNITS / unit).read_text()
+    assert ("ConditionPathExists=/etc/systemd/system/multi-user.target.wants/boxmunge-idp.service"
+            in text.splitlines())
+
+
+@pytest.mark.parametrize("unit", ["boxmunge-apid-worker.service", "boxmunge-apid@.service",
+                                  "boxmunge-apid-gate.service"])
+def test_no_plugin_api_unit_can_reach_the_admin_socket_or_identity_data(unit):
+    lines = (UNITS / unit).read_text().splitlines()
+    assert "InaccessiblePaths=-/run/boxmunge-idp/admin -/opt/boxmunge/identity" in lines
+    from boxmunge.identity.admin_client import ADMIN_SOCKET
+    assert ADMIN_SOCKET.startswith("/run/boxmunge-idp/admin/")
+    assert json.dumps(str(host_paths.RUN_ROOT)) == '"/run/boxmunge-idp"'

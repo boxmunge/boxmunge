@@ -3,7 +3,8 @@
 # Root's identity entry, refreshed with the other helpers on install and upgrade.
 # The wrapper checks the verb and the shape of its first argument; the Python
 # helper validates every argument again. Root-only verbs (and the gate probe)
-# are refused for the deploy user. Only retire and offbox-adopt (the typed realm
+# are refused for the deploy user; restore, brand-clear and keys-rotate are the
+# owner's too (the helper itself checks their arguments). Only retire and offbox-adopt (the typed realm
 # name) and invite (an optional name hint, kept off argv) keep stdin; every
 # other verb runs with stdin closed.
 set -euo pipefail
@@ -22,12 +23,17 @@ case "$1" in
         [ "${SUDO_USER:-}" != deploy ] \
             || die "probe is the owner's step; as the supervisor run: sudo $0 probe" ;;
     ensure|commit|revert|leave|membership|status|rotate|invite|members|disable|enable|reinvite) ;;
-    reconcile|retire|prune|offbox-adopt)
+    reconcile|retire|prune|offbox-adopt|restore|brand-clear)
         [ "${SUDO_USER:-}" != deploy ] \
             || die "$1 is the owner's step; as the supervisor run: sudo boxmunge-server identity $1 <realm>" ;;
-    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune offbox-adopt" ;;
+    keys-rotate)
+        [ "${SUDO_USER:-}" != deploy ] \
+            || die "keys-rotate is the owner's step; as the supervisor run: sudo boxmunge-server identity keys-rotate"
+        [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --retire-previous-now ]; } \
+            || die 'keys-rotate takes only --retire-previous-now' ;;
+    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune offbox-adopt restore brand-clear keys-rotate" ;;
 esac
-if [ "$1" != realms ] && [ "$1" != probe ]; then
+if [ "$1" != realms ] && [ "$1" != probe ] && [ "$1" != keys-rotate ]; then
     [ "$#" -ge 2 ] || die "$1 needs a project or realm name"
     case "$2" in ''|-*|*[!a-z0-9-]*)
         die 'project and realm names must be lowercase letters, digits and hyphens' ;;

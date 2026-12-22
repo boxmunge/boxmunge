@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Switching the identity service to another image, and what each realm does after.
+
+A switch is the same in both directions: an upgrade to a newer pin, or a
+rollback (probation or a slot switch) to an older one. Contract §9.4:
+
+1. backup.pre_upgrade: `export.snapshot` of every realm, then `journal.export`,
+   then the heads off-box, one progress line per realm. A realm whose start-up
+   migration failed (`store_not_migrated`) is unchanged since the snapshot
+   taken before the switch that failed, so that snapshot is reused.
+2. backup.record_switch, which starts the retention clock of the previous
+   pin's pre-upgrade snapshots and keeps the reused ones with the new pin.
+3. Stop front, then admin, then signer (nothing is staged after admin's final
+   journal flush), and start the new image: signer, admin, front.
+
+After the switch each realm is judged on its own, from `health.realms[]`
+(migrations are atomic per store, not per upgrade). A realm at the old schema,
+including one whose migration failed or never ran, simply serves. A realm
+whose store a newer image migrated is `store_too_new`: it fails closed, and
+the owner gets one alert naming the exact restore command. Nothing here ever
+restores a realm: a restore ends sessions and rotates every app secret, so
+only the owner starts one.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timezone
+
+from boxmunge.identity.backup import Backups, pre_upgrade, record_switch
+
+TITLE = "Identity realm paused after an identity service switch"
+
+
+def restore_command(realm: str) -> str:
+    return f"sudo boxmunge-server identity restore {realm} --pre-upgrade"
+
+
+def realm_lines(health: dict) -> tuple[list[str], list[str]]:
+    """(lines for every realm, alerts for each realm that is not served), from `health`."""
+    lines: list[str] = []
+    alerts: list[str] = []
+    version = health["version"]
+    for row in health["realms"]:
+        realm, state = row["realm"], row["state"]
+        if state in ("ready", "awaiting_finalise"):
+            lines.append(f"Realm {realm}: serving on identity service {version}.")
+            continue
+        if state == "store_too_new":
+            text = (f"Sign-in for realm {realm} is paused: its data was upgraded by a newer identity service "
+                    f"and this box now runs {version}. To roll the realm back to its pre-upgrade snapshot "
+                    f"(ends sessions since the upgrade, rotates every app secret, restarts its apps): "
+                    f"{restore_command(realm)}. Or upgrade again.")
+        elif state == "store_not_migrated":
+            text = (f"Sign-in for realm {realm} is paused: its data upgrade failed at start-up "
+                    f"(migration_failed); identity service {version} tries again at every start. Roll the "
+                    f"box back to the previous release, or upgrade again once a fixed release is out.")
+        else:   # journal_too_new
+            text = (f"Sign-in for realm {realm} is paused: its journal was written by a newer identity "
+                    f"service than {version}. Upgrade again.")
+        lines.append(text)
+        alerts.append(text)
+    return lines, alerts
+
+
+def switch(backups: Backups, from_digest: str, to_digest: str, *, stop: Callable[[], None],
+           start: Callable[[], None], progress: Callable[[str], None] = print,
+           now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
+    """Steps 1-3. Any failure before the stop raises with the old image still serving."""
+    records = pre_upgrade(backups, to_digest, progress)
+    reused = {r["realm"]: r["file"] for r in records if r["for_pin"] != to_digest}
+    record_switch(backups.store, from_digest, to_digest, now(), reused=reused)
+    progress(f"Switching the identity service to {to_digest[:19]}…; every realm pauses for a few seconds.")
+    stop()
+    start()
+
+
+def alert(paths, alerts: list[str]) -> None:
+    """One priority-1 alert per paused realm, and the operational log."""
+    from boxmunge.log import log_error
+    from boxmunge.notify import notify
+    for text in alerts:
+        log_error("identity", text, paths)
+        notify(paths, TITLE, text, component="identity", priority=1)

@@ -1,0 +1,29 @@
+[Unit]
+Description=boxmunge identity service (tungstenn-ng: signer, admin, front)
+Requires=docker.service
+After=docker.service
+# Enabled by the first identity deploy (boxmunge.identity.service.ensure_running)
+# and disabled when the last realm is retired; the installer only copies it.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+Environment=LC_ALL=C PYTHONSAFEPATH=1
+WorkingDirectory=/
+# Checks the pinned image, makes the host paths and the proxy token, starts
+# signer, admin and front in that order (an image switch when they run
+# another digest).
+ExecStart=/opt/boxmunge/env-active/bin/python -I -m boxmunge.identity.service start
+# Front first, then admin, then signer: nothing is staged after admin's final
+# journal flush on SIGTERM. Plain docker, so any release (or none) can stop it.
+ExecStop=/usr/bin/docker stop --time 30 boxmunge-idp-front
+ExecStop=/usr/bin/docker stop --time 30 boxmunge-idp-admin
+ExecStop=/usr/bin/docker stop --time 30 boxmunge-idp-signer
+TimeoutStartSec=15min
+TimeoutStopSec=150
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

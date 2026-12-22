@@ -143,6 +143,15 @@ def _recover_earlier(paths, prov: Provisioner, project: str, release: str, out: 
             return
 
 
+def start_service(paths) -> list[str]:
+    """The identity service's start hook (identity.service.ensure_running): tests replace it."""
+    from boxmunge.identity.service import ServiceError, ensure_running
+    try:
+        return ensure_running(paths)
+    except ServiceError as exc:
+        raise HelperError(EXIT_TRANSPORT, *_split(str(exc))) from exc
+
+
 def ensure(paths, idp_factory, req: Request) -> Outcome:
     release = load_release(paths, req.project, req.staging)
     block = identity_block(paths, release)
@@ -151,6 +160,8 @@ def ensure(paths, idp_factory, req: Request) -> Outcome:
         return out
     if req.staging and block is not None and identity_absent(paths):
         raise ProvisionRefused(staging_before_production(req.project, block["realm"]))
+    if block is not None:
+        out.lines += start_service(paths)     # the first identity deploy starts the identity service
     idp = idp_factory()
     prov = _provisioner(paths, idp, release.read_image)
     if not req.staging:

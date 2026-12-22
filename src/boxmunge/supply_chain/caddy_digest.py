@@ -132,6 +132,7 @@ def render(paths: BoxPaths, *, probe_first: bool = True) -> Path:
                          f"Caddy, so {path} cannot be written")
     if not paths.caddy.is_dir() or paths.caddy.is_symlink():
         raise StateError(f"{paths.caddy} is not a directory; Caddy is not installed there")
+    rendered = _previous_for_record(path)
     if probe_first:
         _probe_before_switch(paths, path, approved)
     body = yaml.safe_dump({"services": {SERVICE: {"image": approved}}}, sort_keys=False)
@@ -143,6 +144,10 @@ def render(paths: BoxPaths, *, probe_first: bool = True) -> Path:
         raise StateError(f"{e}: remove it, then run the install again") from e
     except OSError as e:
         raise StateError(f"cannot write {path}: {e}") from e
+    if running_as_root():
+        # The digest Caddy leaves is what `supply-chain caddy-revert` puts back.
+        from boxmunge.supply_chain.caddy_revert import note_switch
+        note_switch(paths, rendered, approved)
     return path
 
 
@@ -162,6 +167,18 @@ def _probe_before_switch(paths: BoxPaths, path: Path, approved: str) -> None:
                          f"current digest: {'; '.join(failures)}. The gate would not "
                          f"protect gated routes on this Caddy; leave Caddy on its current "
                          f"digest and report the Caddy version")
+
+
+def _previous_for_record(path: Path) -> str | None:
+    """The image the override names before this render, for caddy_revert's record
+    (root only). An unreadable override is what this render replaces: it names no
+    earlier digest to record, and the render goes on as before."""
+    if not running_as_root():
+        return None
+    try:
+        return _rendered_image(path)
+    except StateError:
+        return None
 
 
 def _rendered_image(path: Path) -> str | None:

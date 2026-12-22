@@ -56,7 +56,7 @@ def test_wrapper_installed_atomically(wrapper):
     assert [p.name for p in wrapper.parent.iterdir()] == ["boxmunge-identity"]
 
 
-@pytest.mark.parametrize("args", [[], ["nope"], ["restore", "shop"], ["realms", "x"], ["ensure"],
+@pytest.mark.parametrize("args", [[], ["nope"], ["keys-rotate", "shop"], ["realms", "x"], ["ensure"],
                                   ["ensure", "-shop"], ["ensure", "../shop"], ["ensure", "Shop"],
                                   ["invite", "a/b"], ["status", ""]])
 def test_wrapper_refuses_verbs_and_shapes(wrapper, args):
@@ -431,3 +431,19 @@ def test_every_run_recreates_the_auth_host_list(box, monkeypatch):
     monkeypatch.setattr(gate_probe_cmd, "run", lambda paths: [])
     assert box.run("probe") == 0
     assert auth_host_list.read(box.paths) == expected
+
+
+@pytest.mark.parametrize("args", [["reconcile", "shop"], ["retire", "shop"], ["prune", "shop"],
+                                  ["offbox-adopt", "shop"], ["restore", "shop"], ["brand-clear", "shop"],
+                                  ["keys-rotate"], ["keys-rotate", "--retire-previous-now"]])
+def test_every_root_only_verb_is_refused_for_deploy(wrapper, args):
+    result = _run(wrapper, args)
+    assert result.returncode == 64 and result.stdout == "" and "owner's step" in result.stderr
+
+
+@pytest.mark.parametrize("args", [["keys-rotate"], ["keys-rotate", "--retire-previous-now"], ["restore", "shop"],
+                                  ["brand-clear", "shop"]])
+def test_root_only_verbs_reach_the_helper_for_the_supervisor(stubbed, args):
+    result = _run(stubbed, args, sudo_user=None)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[0] == "args=-I -m boxmunge.commands.identity_ensure " + " ".join(args)
