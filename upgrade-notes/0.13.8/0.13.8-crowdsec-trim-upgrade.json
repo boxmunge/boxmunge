@@ -1,0 +1,12 @@
+{
+ "id": "0.13.8-crowdsec-trim-upgrade",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "CrowdSec rule cleanup now runs during upgrades from older releases",
+ "change": "The step that removes CrowdSec's unused apache2 and nginx rules ran with the previous release's Python during an upgrade, which on boxes upgrading from 0.13.5 or older lacks the code it needs, so it was skipped with a message that named the CrowdSec hub. It now runs with the Python of the release being installed, so the cleanup happens in the upgrade itself. A failure of that Python is now reported as such, separately from a CrowdSec hub or cscli failure. Running install.sh --upgrade-shim by hand now stops with a message saying it is the upgrade shim's own call.",
+ "verify": "After the upgrade, the install output shows either 'CrowdSec: removed CrowdSec's apache2 rules' / 'kept' lines for apache2 and nginx, or a message naming the actual cause; it no longer reports a hub problem for a Python error.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

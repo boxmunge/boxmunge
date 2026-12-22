@@ -4323,8 +4323,10 @@ and warned of by `health`: move it. The `boxmunge-docker-patch.timer` ticks ever
 run acts only in the window, once a night, and waits for the next tick while a backup, the
 nightly maintenance, an auto-update, autofix, the KEV watch, the job runner or apt's own upgrade
 is running, while an upgrade holds `upgrade.lock` or is in its probation (the daemon restart
-would fail the probation's health checks), or while any project's lock is held. `docker-patch
---now` does not wait for a probation.
+would fail the probation's health checks), or while any project's lock is held. A run deferred
+by a probation goes ahead on a later tick only if the probation ends while the window is still
+open; otherwise that night's run is skipped and the patch runs in the next night's window.
+`docker-patch --now` does not wait for a probation.
 
 A run refreshes apt's lists and moves each package to the newest release of its installed major
 version. A newer major of any of them (the Engine 28 to 29, containerd.io 1.7 to 2.x, a Compose
