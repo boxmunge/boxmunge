@@ -49,7 +49,9 @@ from boxmunge.supply_chain.image_ids import log_refresh
 from boxmunge.supply_chain.ledger import Ledger, read_ledger
 from boxmunge.supply_chain.refs import is_frontend, parse_image_ref, recorded_digests
 from boxmunge.supply_chain.registry_probe import probe_digest
-from boxmunge.supply_chain.release_digests import Probe, ReleaseDigests, resolve_release_digests
+from boxmunge.supply_chain.release_digests import (
+    Probe, ReleaseDigests, resolve_release_digests, runtime_bases,
+)
 from boxmunge.user_entries import service_entry
 from boxmunge.userns.offset import RemapError, remap_offset
 
@@ -189,7 +191,7 @@ def _run_recorded(target: ReleaseTarget, services: dict[str, dict], recorded: Re
         if paths is not None:
             log_refresh(paths, target.project, service, digest,
                         rd.image_ids[service], local.image_id)
-    rd = replace(rd, image_ids=ids)
+    rd = replace(rd, image_ids=ids, runtime=runtime_bases(target, services))
     return {s: f"{r}@{d}" for s, (r, d) in rd.images.items()}, rd
 
 

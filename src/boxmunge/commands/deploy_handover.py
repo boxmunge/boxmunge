@@ -34,6 +34,7 @@ from boxmunge.pause import (
 )
 from boxmunge.paths import BoxPaths
 from boxmunge.release_policies import ReleasePolicyError, give_release_policies
+from boxmunge.cmd_hint import cmd_hint
 
 
 def pending(paths: BoxPaths, project: str) -> bool:
@@ -56,14 +57,14 @@ def failed_start(paths: BoxPaths, project: str, component: str) -> None:
         mark_pause_incomplete(project, paths)
         message = (f"{project} stays paused, but stopping what the failed start started, "
                    f"or holding its restart policies, failed: {e}. It may be running behind "
-                   f"its maintenance page; run `boxmunge pause {project}` to finish the "
+                   f"its maintenance page; run `{cmd_hint(f'pause {project}')}` to finish the "
                    f"pause, then deploy again.")
         print(f"ERROR: {message}", file=sys.stderr)
         log_error(component, message, paths, project=project)
         return
     print(f"  {project} stays paused, awaiting a deploy: what the failed start started was "
           f"stopped again, and its maintenance page stays up. Deploy again once the cause "
-          f"is fixed, or `boxmunge rollback {project}` to the release it replaced (with the "
+          f"is fixed, or `{cmd_hint(f'rollback {project}')}` to the release it replaced (with the "
           f"data snapshot paired with it); either ends the pause once it starts.",
           file=sys.stderr)
 

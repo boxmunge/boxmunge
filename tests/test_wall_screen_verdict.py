@@ -35,6 +35,18 @@ def test_every_safe_source_has_declared_params_and_a_projection_or_verdict():
     assert 'donut' in wall_views.SAFE_PANEL_TYPES
 
 
+def test_editor_routes_and_screen_sources_differ_only_deliberately():
+    """The editor's readRoutes and the screens' SAFE_SOURCES are two lists; any difference is named here, so a
+    new source is added to both or the difference is argued for."""
+    routes = set(re.findall(r'"([a-z]+\.[a-z]+)"\s*:', re.search(
+        r'const readRoutes = \{([^}]*)\}', (STARTER / 'layout.js').read_text()).group(1)))
+    assert routes
+    # The editor reads the app catalogue to offer app panels; screens read app data through app.data instead.
+    assert routes - wall_views.SAFE_SOURCES == {'app.catalog'}
+    # Screens may read these, but the editor offers none of them as a box source (job.get needs a job id).
+    assert wall_views.SAFE_SOURCES - routes == {'job.get', 'app.data', 'appearance.get', 'themes.list'}
+
+
 @pytest.mark.parametrize('value,expected', [
     (panel({'box': 'health.get'}), None),
     (panel({'box': 'status.get', 'project': 'shop'}), None),

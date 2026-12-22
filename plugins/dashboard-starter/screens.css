@@ -9,6 +9,7 @@
 .scr-sub{display:flex;flex-wrap:wrap;gap:2px var(--bm-s3);font-size:var(--bm-size-2);color:var(--bm-text-2)}
 .scr-acts{display:flex;gap:2px;flex:none}
 .scr-end:hover{color:var(--bm-danger)}
+.scr-only{display:inline-flex;align-items:center;gap:var(--bm-s1);overflow-wrap:anywhere}
 .scr-legacy{font-size:var(--bm-size-2)}
 .scr .empty{padding:var(--bm-s2) 0}
 .scr-err{display:flex;align-items:flex-start;gap:var(--bm-s2);font-size:var(--bm-size-2)}

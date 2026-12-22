@@ -321,3 +321,24 @@ def test_explain_takes_requires_every_named_item(tmp_path, out, rc) -> None:
     result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, timeout=30,
                             check=False)
     assert result.returncode == rc, result.stdout
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_explain_takes_leaves_no_dump_files(tmp_path, rc) -> None:
+    """Gate A8: cscli explain left bucket-dump.yaml, bucketpour-dump.yaml and
+    parser-dump.yaml in /tmp. It runs in a private directory, removed after."""
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    (tmp_path / "out").write_text("|  └ 🟢 x\n├-------- parser success 🟢\n")
+    fake = (f'cscli() {{ echo "$TMPDIR" > {tmp_path}/seen; '
+            'for f in bucket-dump.yaml bucketpour-dump.yaml parser-dump.yaml; do '
+            ': > "$TMPDIR/$f"; : > "./$f"; done; '
+            f'cat {tmp_path}/out; return {rc}; }}\n')
+    body = fake + _function(ACQUIS, "explain_takes") + "explain_takes syslog line x"
+    result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, timeout=30, check=False,
+                            env={"PATH": "/usr/bin:/bin", "TMPDIR": str(tmp)}, cwd=tmp_path)
+    assert result.returncode == rc, result.stdout + result.stderr
+    seen = (tmp_path / "seen").read_text().strip()
+    assert seen.startswith(f"{tmp}/boxmunge-cscli-explain.")
+    assert list(tmp.iterdir()) == [], "the private directory and its dumps are gone"
+    assert not list(tmp_path.glob("*-dump.yaml")), "nothing written to the caller's directory"

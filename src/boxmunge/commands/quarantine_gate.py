@@ -67,6 +67,7 @@ from boxmunge.docker_run import DockerError
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.pause import is_paused
+from boxmunge.cmd_hint import cmd_hint
 from boxmunge.state import StateError
 from boxmunge.paths import BoxPaths
 from boxmunge.printable_text import one_line
@@ -512,7 +513,7 @@ def lift_after_deploy(paths: BoxPaths, project: str, ref: str, clearance: Cleara
     except (QuarantineError, DockerError, ComposeResolveError, OSError, UnicodeDecodeError) as e:
         print(f"ERROR: {ref} is deployed, but lifting the quarantine ({clearance.cve_id}) "
               f"failed: {e}. The quarantine stays in place and the next scan re-asserts it; "
-              f"run `boxmunge security resume {project}` once the cause is fixed.",
+              f"run `{cmd_hint(f'security resume {project}')}` once the cause is fixed.",
               file=sys.stderr)
         log_error(component, f"Lifting the quarantine after deploying {ref} failed: {e}",
                   paths, project=project)

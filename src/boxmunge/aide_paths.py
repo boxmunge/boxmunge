@@ -22,12 +22,17 @@ INSTALLER_WRITES: tuple[str, ...] = (
     "/etc/systemd/system/boxmunge-*",
     "/etc/systemd/system/*.d/boxmunge-*",
     "/etc/systemd/system/*.wants/boxmunge-*",
+    # bootstrap/auditd.sh's `systemctl enable auditd` and harden.sh's `systemctl mask`
+    "/etc/systemd/system/multi-user.target.wants/auditd.service",
+    "/etc/systemd/system/multi-user.target.wants/audit-rules.service",
+    "/etc/systemd/system/ctrl-alt-del.target",
     "/etc/systemd/journald.conf.d/50-boxmunge-*",
     "/etc/tmpfiles.d/boxmunge-*",
     "/etc/sudoers.d/boxmunge*",
     "/etc/sysctl.d/*boxmunge*",
     "/etc/modprobe.d/boxmunge-*",
     "/etc/audit/rules.d/boxmunge*",
+    "/etc/audit/audit.rules.prev",  # augenrules --load keeps the last rules here (audit.rules itself: aide_audit)
     "/etc/apparmor.d/boxmunge-*",
     "/etc/profile.d/boxmunge.sh",
     "/etc/cron.daily/boxmunge-*",
@@ -76,6 +81,7 @@ NOT_REWRITTEN: dict[str, str] = {
     "/etc/group": "read; accounts change by hand",
     "/etc/sudoers": "watched; boxmunge writes only /etc/sudoers.d/boxmunge*",
     "/etc/subuid": "watched and read, never written by name",
+    "/etc/audit/audit.rules": "augenrules --load writes it; blessed by aide_audit only when augenrules --check agrees",
     "/etc/subgid": "watched and read, never written by name",
     "/etc/os-release": "read",
     "/etc/ssh/sshd_config": "bootstrap only (init-host); an upgrade writes only sshd_config.d/*boxmunge*",
@@ -90,14 +96,34 @@ NOT_REWRITTEN: dict[str, str] = {
     "/etc/ssh/sshd_config.d/*.conf": "the Include glob and a read; an upgrade writes only *boxmunge*",
 }
 
+# Caches AIDE no longer watches (bootstrap/aide-dropin.sh excludes each, with its
+# subtree; tests/test_aide_paths.py keeps the two lists equal). They churn with
+# every build and scan. Deploy's are deploy-writable anyway (single owner); root's
+# hold only build export staging, Trivy's DB and buildx state, while root's
+# docker config.json stays watched. The directory holding each counts as the
+# installer's (its mtime changes with it), as for INSTALLER_WRITES.
+CACHES: tuple[str, ...] = (
+    "/home/deploy/.cache/boxmunge-build",
+    "/home/deploy/.cache/trivy",
+    "/root/.cache/boxmunge-build",
+    "/root/.cache/trivy",
+    "/home/deploy/.docker/buildx",
+    "/home/deploy/.docker/.token_seed",
+    "/home/deploy/.docker/.token_seed.lock",
+    "/root/.docker/buildx",
+    "/root/.docker/.token_seed",
+    "/root/.docker/.token_seed.lock",
+    "/dev/disk/by-diskseq",
+)
+
 _GLOBS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in pattern) + r"\Z")
           for pattern in INSTALLER_WRITES]
 _PARENTS = [re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in posixpath.dirname(pattern)) + r"\Z")
-            for pattern in INSTALLER_WRITES]
+            for pattern in INSTALLER_WRITES] + [re.compile(re.escape(posixpath.dirname(c)) + r"\Z") for c in CACHES]
 
 
 def installer_writes(path: str) -> bool:
     """Whether the installer could have changed `path`: one of its files, or the
-    directory directly holding one."""
+    directory directly holding one (or holding one of the CACHES)."""
     path = path.rstrip("/")
     return any(rx.match(path) for rx in _GLOBS) or any(rx.match(path) for rx in _PARENTS)

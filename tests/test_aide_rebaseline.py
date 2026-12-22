@@ -236,6 +236,8 @@ def test_the_command_writes_its_marker_only_when_it_reached_a_verdict(box, paths
     except SystemExit:
         pass
     assert paths.aide_rules_written.exists() is marked
+    if marked:   # the generation aide-dropin.sh compares against (tests/test_aide_rearm.py)
+        assert paths.aide_rules_written.read_text() == f"{mod.GENERATION}\n"
 
 
 def test_a_stale_new_database_is_never_taken_for_this_inits_output(box, monkeypatch) -> None:
@@ -322,3 +324,55 @@ def test_package_files_dpkg_vouches_for_do_not_stop_the_rebuild(box) -> None:
     box.db.write_text("old")
     status, _ = box(report(added=pkg), rc=1)
     assert status == "refused" and box.record()["examples"] == ["/etc/apparmor/logprof.conf"]
+
+
+def test_health_text_is_one_printable_line_and_never_none(paths) -> None:
+    from boxmunge import root_record
+    def row(doc):
+        root_record.write_json(paths, paths.aide_rebaseline, doc, "the AIDE rebaseline record")
+        return mod.health_row(paths)
+    status, detail = row({"status": "failed", "message": "aide --init failed\nstderr: \x1b[31mboom\x1b[0m", "examples": ["/a\n/b\x1b[2J"]})
+    assert status == "warn" and "\n" not in detail and "\x1b" not in detail and "boom" in detail
+    status, detail = row({"status": "refused", "count": 1, "examples": ["/etc/x\nforged line\x07"]})
+    assert "\n" not in detail and "\x07" not in detail
+    status, detail = row({"status": "failed"})
+    assert status == "warn" and "None" not in detail
+
+
+def _audit_fake(tmp_path, monkeypatch, *, rc=0, out="/usr/sbin/augenrules: No change\n", sleep=False):
+    from boxmunge import aide_audit
+    fake = tmp_path / "fake-augenrules"
+    fake.write_text(f"#!/bin/sh\n{'sleep 4' if sleep else ''}\nprintf %s '{out}'\nexit {rc}\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(aide_audit, "AUGENRULES", str(fake))
+    monkeypatch.setattr(aide_audit, "TIMEOUT", 1 if sleep else 20)
+    return aide_audit
+
+
+@pytest.mark.parametrize("kw,blessed", [
+    ({}, True),
+    ({"rc": 1, "out": "Rules have changed and should be updated by running augenrules --load\\n"}, False),
+    ({"rc": 0, "out": "something else\\n"}, False),
+    ({"rc": 2, "out": ""}, False),
+    ({"sleep": True}, False),
+])
+def test_audit_rules_are_blessed_only_when_augenrules_says_up_to_date(tmp_path, monkeypatch, kw, blessed):
+    audit = _audit_fake(tmp_path, monkeypatch, **kw)
+    assert (audit.AUDIT_RULES in audit.blessed([audit.AUDIT_RULES])) is blessed
+
+
+def test_a_missing_augenrules_blesses_nothing(tmp_path, monkeypatch):
+    from boxmunge import aide_audit
+    monkeypatch.setattr(aide_audit, "AUGENRULES", str(tmp_path / "absent"))
+    assert aide_audit.blessed([aide_audit.AUDIT_RULES]) == set()
+
+
+def test_rc_links_are_blessed_only_when_they_point_at_the_init_script(tmp_path, monkeypatch):
+    import os
+    from boxmunge import aide_audit
+    real = os.readlink
+    targets = {"/etc/rc2.d/S01auditd": "../init.d/auditd", "/etc/rc0.d/K01auditd": "/tmp/evil",
+               "/etc/rc3.d/S01auditd": "../init.d/other"}
+    monkeypatch.setattr(os, "readlink", lambda p: targets[p] if p in targets else real(p))
+    found = [*targets, "/etc/rc2.d", "/etc/rc0.d", "/etc/rc4.d/S01auditd", "/etc/rc2.d/S02auditd"]
+    assert aide_audit.blessed(found) == {"/etc/rc2.d/S01auditd", "/etc/rc2.d"}

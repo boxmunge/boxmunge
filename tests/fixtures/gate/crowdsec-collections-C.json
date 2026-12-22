@@ -1,0 +1,8 @@
+{"collections": [
+  {"name": "crowdsecurity/apache2", "status": "enabled", "local_version": "0.1", "local_path": "/etc/crowdsec/collections/apache2.yaml"},
+  {"name": "crowdsecurity/base-http-scenarios", "status": "enabled,tainted", "local_version": "0.6", "local_path": "/etc/crowdsec/collections/base-http-scenarios.yaml"},
+  {"name": "crowdsecurity/caddy", "status": "enabled", "local_version": "0.2", "local_path": "/etc/crowdsec/collections/caddy.yaml"},
+  {"name": "crowdsecurity/linux", "status": "enabled", "local_version": "0.2", "local_path": "/etc/crowdsec/collections/linux.yaml"},
+  {"name": "crowdsecurity/nginx", "status": "enabled", "local_version": "0.2", "local_path": "/etc/crowdsec/collections/nginx.yaml"},
+  {"name": "crowdsecurity/sshd", "status": "enabled", "local_version": "0.6", "local_path": "/etc/crowdsec/collections/sshd.yaml"}
+]}

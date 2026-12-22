@@ -52,3 +52,13 @@ def test_a_child_process_of_the_shell_sees_the_mark(monkeypatch):
     code = "from boxmunge.cmd_hint import cmd_hint; print(cmd_hint('pause shop'))"
     out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(SRC)}, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "pause shop"
+
+
+def test_surface_text_drops_the_prefix_only_in_the_deploy_shell(monkeypatch):
+    from boxmunge.cmd_hint import DEPLOY_SHELL_ENV, surface_text
+    text = "Usage: boxmunge resume <project>\n       boxmunge resume <project> --no-start\n\nSee `boxmunge recover` (boxmunge starts it)."
+    monkeypatch.delenv(DEPLOY_SHELL_ENV, raising=False)
+    assert surface_text(text) == text
+    monkeypatch.setenv(DEPLOY_SHELL_ENV, "1")
+    assert surface_text(text) == ("Usage: resume <project>\n       resume <project> --no-start\n\n"
+                                  "See `recover` (boxmunge starts it).")

@@ -11,7 +11,12 @@ JOB = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
 PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan",
             "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"}
 SCREEN_ACTIONS = {"/api/status-screens/" + operation: "walls." + operation
-                  for operation in ("create", "extend", "end")}
+                  for operation in ("create", "extend", "allow", "link", "end")}
+# The shape of a screen's allowed networks; apid checks each range strictly.
+SCREEN_NETWORK = re.compile(r"[0-9A-Fa-f.:]{2,39}(?:/[0-9]{1,3})?")
+SCREEN_FIELDS = {"walls.create": ({"layout", "label"}, {"project", "days", "allow"}),
+                 "walls.extend": ({"id"}, {"days"}), "walls.allow": ({"id", "allow"}, set()),
+                 "walls.link": ({"id"}, set()), "walls.end": ({"id"}, set())}
 WALLS_LIST_TARGET = "/v1/actions/walls.list"
 # Box settings: session-proof reads (empty body, or one channel name) and passkey-approved writes.
 SETTINGS_READS = {"/api/settings": "settings.get", "/api/settings/test-alerts": "settings.test_alerts"}
@@ -62,8 +67,7 @@ def settings_params(action, params):
 
 def screen_params(action, params):
     """Only public status screen fields can enter an approval or execution."""
-    required, optional = ({"layout", "label"}, {"project", "days"}) if action == "walls.create" else (
-        ({"id"}, {"days"}) if action == "walls.extend" else ({"id"}, set()))
+    required, optional = SCREEN_FIELDS[action]
     if not isinstance(params, dict) or not required <= params.keys() or params.keys() - required - optional:
         raise ValueError("Send this status screen action's required fields only.")
     if action == "walls.create":
@@ -80,8 +84,12 @@ def screen_params(action, params):
         if not isinstance(identifier, str) or not (re.fullmatch(r"[0-9a-f]{64}", identifier)
                 or action == "walls.end" and identifier == "all"):
             raise ValueError("Choose a status screen id; only End accepts all.")
-    if "days" in params and (type(params["days"]) is not int or params["days"] not in (7, 30, 90)):
-        raise ValueError("Choose 7, 30 or 90 days for this status screen.")
+    if "days" in params and (type(params["days"]) is not int or params["days"] not in (7, 30, 90, 365)):
+        raise ValueError("Choose 7, 30, 90 or 365 days for this status screen.")
+    if "allow" in params and (not isinstance(params["allow"], list) or len(params["allow"]) > 16
+                              or any(not isinstance(item, str) or not SCREEN_NETWORK.fullmatch(item)
+                                     for item in params["allow"])):
+        raise ValueError("List up to 16 IPv4 or IPv6 ranges such as 81.187.83.0/24.")
 
 
 def query(target, fields, *, optional=()):

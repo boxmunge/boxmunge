@@ -1,0 +1,44 @@
+{
+ "assets": [
+  {
+   "name": "boxmunge-0.13.6-rc.1.tar.gz",
+   "size": 2753062
+  },
+  {
+   "name": "boxmunge-install.cert",
+   "size": 3280
+  },
+  {
+   "name": "boxmunge-install.sh",
+   "size": 3719806
+  },
+  {
+   "name": "boxmunge-install.sig",
+   "size": 96
+  },
+  {
+   "name": "sbom.json",
+   "size": 56324
+  },
+  {
+   "name": "SHA256SUMS",
+   "size": 341
+  },
+  {
+   "name": "SHA256SUMS.cert",
+   "size": 3288
+  },
+  {
+   "name": "SHA256SUMS.sig",
+   "size": 96
+  },
+  {
+   "name": "upgrade-notes.json",
+   "size": 189664
+  }
+ ],
+ "isDraft": false,
+ "isPrerelease": true,
+ "tagName": "v0.13.6-rc.1",
+ "targetCommitish": "main"
+}

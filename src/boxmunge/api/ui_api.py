@@ -42,7 +42,7 @@ class UiService:
     def call(self, name: str, params: dict) -> dict:
         fields = {
             "appearance.get": set(),
-            "wall.exchange": {"host", "code"}, "wall.check": {"host", "session"},
+            "wall.exchange": {"host", "code", "address"}, "wall.check": {"host", "session", "address"},
             "login.start": {"host", "nonce_hash", "address"}, "login.complete": {"host", "id", "response", "address", "nonce_hash"},
             "session.exchange": {"host", "code", "nonce_hash"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
@@ -98,8 +98,8 @@ class UiService:
             from boxmunge.api.wall_sessions import WallSessions
             walls = WallSessions.live(self.auth.paths, actor="gate")
             if name == 'wall.exchange':
-                return {'session': walls.exchange(p['code'], p['host'])}
-            record = walls.check(p['session'], p['host'])
+                return {'session': walls.exchange(p['code'], p['host'], p['address'])}
+            record = walls.check(p['session'], p['host'], p['address'])
             return {'layout': record['layout'], 'project': record['project'], 'plugin': record['plugin'],
                     'expires': format_utc(datetime.fromtimestamp(record['expires'], timezone.utc))}
         c = self.ceremonies
@@ -170,10 +170,18 @@ class UiService:
 
 
 class GateApiApp(ApiApp):
-    def __init__(self, invoker, service):
+    """The gate invokes no actions, so it has no invoker: no action set, host
+    sampler or live-state collector is loaded into its process."""
+    _invoker = None
+
+    def __init__(self, paths, service):
         from boxmunge.api.principal import Principal
-        super().__init__(invoker, Principal.gate(), mode="gate")
+        self._paths, self._principal, self._mode = paths, Principal.gate(), "gate"
         self.service = service
+
+    @property
+    def paths(self):
+        return self._paths
 
     def _route(self, method, path, body):
         from boxmunge.api.themes import route

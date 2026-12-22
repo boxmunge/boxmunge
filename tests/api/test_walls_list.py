@@ -13,7 +13,7 @@ from tests.api.test_walls import approval, create, store
 system = shared.system
 screens = walls_tests.screens
 screen_keys = walls_tests.screen_keys
-ROW_KEYS = {'id', 'label', 'layout', 'project', 'created', 'expires', 'last_seen'}
+ROW_KEYS = {'id', 'label', 'layout', 'project', 'created', 'expires', 'last_seen', 'allow', 'displays'}
 
 
 def listing(system, proof=None):

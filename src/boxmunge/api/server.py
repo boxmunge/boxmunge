@@ -24,16 +24,18 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from boxmunge.api import API_VERSION, sse
 from boxmunge.api.http_refusal import drain_request
-from boxmunge.api.invoke import Invoker
 from boxmunge.api.peer_stopping import PeerStopping as PeerStopping
-from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.log import log_error
+
+if TYPE_CHECKING:  # the plugin frontend serves no actions: keep the action set unloaded
+    from boxmunge.api.invoke import Invoker
+    from boxmunge.api.principal import Principal
 
 MAX_BODY_BYTES = 64 * 1024
 # Seconds a connection may sit without sending: a client that stalls
@@ -87,6 +89,10 @@ class ApiApp:
         self._principal = principal
         self._mode = mode
 
+    @property
+    def paths(self):
+        return self._invoker.paths
+
     def handle(self, method: str, target: str,
                body: bytes | None) -> tuple[int, Any]:
         """Return an HTTP status and a JSON envelope or indexed asset response."""
@@ -98,7 +104,7 @@ class ApiApp:
             return e.http_status, error_body(e)
         except Exception as e:
             log_error("apid", f"internal error serving {method} {path}: {e}",
-                      self._invoker.paths, detail={"traceback": traceback.format_exc()})
+                      self.paths, detail={"traceback": traceback.format_exc()})
             error = ActionError(ErrorCode.FAILED,
                                 "The request could not be completed. Inspect the operational log over SSH.")
             return error.http_status, error_body(error)
@@ -406,8 +412,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 or self.headers.get("Content-Length") not in (None, "0"))
 
     def _stream_error(self, message):
-        if hasattr(self.server.app, "_invoker"):
-            log_error("apid", message, self.server.app._invoker.paths)
+        paths = getattr(self.server.app, "paths", None)
+        if paths is not None:
+            log_error("apid", message, paths)
         else:
             import logging
             logging.getLogger("boxmunge.apid").error(message)
@@ -516,6 +523,14 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
                 self.socket.close()
                 raise ServerError("Systemd must pass exactly one listening Unix stream socket.")
             self.server_address = self.socket.getsockname()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A client that hung up before its response was written is not a server
+        fault: one line, no traceback. Anything else keeps socketserver's full report."""
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            sys.stderr.write("apid: the client hung up before its response was sent\n")
+            return
+        super().handle_error(request, client_address)
 
     def process_request(self, request: Any, client_address: Any) -> None:
         busy = None

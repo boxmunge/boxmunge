@@ -197,7 +197,7 @@ def test_unreadable_appearance_errors_but_gate_pages_keep_working(system, paths,
     from tests.api.unix_http import call, serving
     from tests.test_gate import KEY, TOKEN, headers
     invoker, auth, _ = observe_only(system, paths)
-    with serving(GateApiApp(invoker, UiService(auth)), sock_path):
+    with serving(GateApiApp(invoker.paths, UiService(auth)), sock_path):
         status, result = call(sock_path, 'POST', '/v1/gate/appearance.get', {})
         assert status == 500 and not result['ok']
         assert result['error']['details'] == {'reason': 'appearance_unreadable'}

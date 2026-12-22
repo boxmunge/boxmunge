@@ -68,6 +68,10 @@ Screen routes (`/__boxmunge/wall*`, `/wall/`, `/api/wall/`) are decided by the s
 cookie alone and ignore an owner session in the same browser; all other routes use
 the owner session, so one browser can hold both without either borrowing the other.
 Without a valid screen cookie, the page asks the owner for a new pairing link.
+Screen checks and pairing pass apid the client address Caddy resolved (X-Real-IP from
+{client_ip}; X-Forwarded-For is never read). A screen limited to other networks gets a
+403 page saying so, with the address the box sees; its cookie is kept, a pairing link
+stays unused, and a successful check is reused only for the same address.
 
 
 For local browser automation, use the separate [loopback dev gate and signed local apps](../docs/plugins/DEV_TESTING.md). It is excluded from the production gate image and always displays TEST MODE.

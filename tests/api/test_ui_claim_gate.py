@@ -38,22 +38,22 @@ def test_a_status_screen_session_is_not_a_claim(screens, paths):
     result = walls.create(screens)
     code = parse_qs(urlsplit(result["url"]).query)["code"][0]
     service = UiService(screens[1])
-    secret = service.call("wall.exchange", {"host": "ui.example.com", "code": code})["session"]
-    service.call("wall.check", {"host": "ui.example.com", "session": secret})
+    secret = service.call("wall.exchange", {"host": "ui.example.com", "code": code, 'address': '203.0.113.9'})["session"]
+    service.call("wall.check", {"host": "ui.example.com", "session": secret, 'address': '203.0.113.9'})
     assert ui_claim.read(paths)["state"] == ui_claim.OPEN
     # Once off, the screen is refused too.
     ui_claim.expire(paths, now=datetime.now(timezone.utc) + ui_claim.WINDOW)
     with pytest.raises(ActionError, match="switched off") as refused:
-        service.call("wall.check", {"host": "ui.example.com", "session": secret})
+        service.call("wall.check", {"host": "ui.example.com", "session": secret, 'address': '203.0.113.9'})
     assert refused.value.code == ErrorCode.UNAVAILABLE
     assert "turned off by the owner" not in str(refused.value)
     assert str(refused.value) == "The dashboard is switched off. The owner can switch it on again with `ui enable`."
     assert "ui.example.com" not in str(refused.value) and "--host" not in str(refused.value)
     with pytest.raises(ActionError):
-        service.call("wall.exchange", {"host": "ui.example.com", "code": code})
+        service.call("wall.exchange", {"host": "ui.example.com", "code": code, 'address': '203.0.113.9'})
     # The pairing survives: after a re-enable the same session is admitted again.
     ui_claim.open_window(paths)
-    service.call("wall.check", {"host": "ui.example.com", "session": secret})
+    service.call("wall.check", {"host": "ui.example.com", "session": secret, 'address': '203.0.113.9'})
 
 
 def test_off_refuses_sign_in_and_reads_the_record_after_a_restart(system, paths):
@@ -116,7 +116,7 @@ def test_an_unreadable_record_is_refused_in_plain_words(system, paths):
     invoker, auth, _, _, _ = system
     ui_claim.open_window(paths)
     (paths.config / "ui-state" / "ui-claim.json").write_text("{}")
-    status, body = GateApiApp(invoker, UiService(auth)).handle(
+    status, body = GateApiApp(invoker.paths, UiService(auth)).handle(
         "POST", "/v1/gate/login.start", json.dumps(LOGIN).encode())
     assert status == 403 and body["error"]["message"] == STATE_REFUSAL
 

@@ -1,0 +1,11 @@
+  /opt/boxmunge/state/jobs/gate.lock: present, deploy:deploy 0660
+
+========================================================
+  Installing systemd units
+========================================================
+Created symlink '/etc/systemd/system/sockets.target.wants/boxmunge-setupd.socket' -> '/etc/systemd/system/boxmunge-setupd.socket'.
+  Install not marked complete: the next upgrade will run install.sh again to retry the steps listed above
+
+========================================================
+  boxmunge 0.13.6-rc.1 is installed and running; fix each step below, then run: boxmunge doctor
+  - CrowdSec's unused apache2 and nginx rules were not removed (see above)

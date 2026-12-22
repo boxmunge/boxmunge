@@ -28,6 +28,7 @@ from boxmunge.staged_release import (
     SlotError, StagedRelease, clear_production_stopped, load_slot, update_meta,
 )
 from boxmunge.state import read_state, write_state
+from boxmunge.cmd_hint import cmd_hint
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -58,7 +59,7 @@ def _all_present(project: str, names: list[str]) -> bool:
 
 
 def _remedy(project: str, names: list[str], error: DockerError, docker_start: bool) -> str:
-    recover = f"`boxmunge recover {project}`"
+    recover = f"`{cmd_hint(f'recover {project}')}`"
     if isinstance(error, ComposeRefused):
         # Never advise bypassing the check: the refusal's alert says what failed.
         return f"Its start was refused: fix what the refusal names, then run {recover}."
@@ -109,7 +110,7 @@ def unreadable_slot_discarded(paths: BoxPaths, project: str, component: str,
     alert, which name the way to start production again."""
     message = (f"{project}'s staged slot record is unreadable ({error}); {doing}. If a "
                f"data copy had stopped production, start it with "
-               f"`boxmunge recover {project}`.")
+               f"`{cmd_hint(f'recover {project}')}`.")
     print(f"  WARN: {message}")
     log_warning(component, message, paths, project=project)
     notify(paths, f"{project}: staged slot record unreadable", message,
@@ -136,7 +137,7 @@ def start_again(paths: BoxPaths, project: str, *, component: str, alert: bool) -
         raise production_down(paths, project, component, (
             f"{project}'s staged slot cannot be read ({e}), so the production containers "
             f"staging's data copy stopped cannot be named or started again. Run "
-            f"`boxmunge recover {project}` to start production, then `unstage "
+            f"`{cmd_hint(f'recover {project}')}` to start production, then `unstage "
             f"{project}`.")) from e
     return start_again_from(paths, project, meta, component=component, alert=alert)
 

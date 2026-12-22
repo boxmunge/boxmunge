@@ -13,7 +13,7 @@ from boxmunge.api import root_state
 from boxmunge.api.webauthn import VerificationError
 from boxmunge.plugin_policy import SECURITY_OPERATIONS, SENSITIVE_READS
 
-WALL_OPERATIONS = frozenset({'walls.create', 'walls.extend', 'walls.end'})
+WALL_OPERATIONS = frozenset({'walls.create', 'walls.extend', 'walls.allow', 'walls.link', 'walls.end'})
 # Box settings writes (api/settings_operations): a single-use passkey each, run by
 # the setup helper. Their approvals bind HMACs of the secrets, never the secrets.
 SETTINGS_OPERATIONS = frozenset({'settings.set_offsite', 'settings.clear_offsite',

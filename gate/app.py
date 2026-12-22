@@ -197,10 +197,12 @@ class Gate:
         finally:
             slots.release()
 
-    def check(self, operation, host, secret):
+    def check(self, operation, host, secret, address=""):
         """An owner (session.check) or screen (wall.check) check, shared by
-        every concurrent request carrying the same cookie for the same host."""
-        key = (operation, host, hashlib.sha256(secret.encode()).digest())
+        every concurrent request carrying the same cookie for the same host.
+        A screen check also carries the client address: a screen limited to
+        some networks is answered, and reused, per address."""
+        key = (operation, host, hashlib.sha256(secret.encode()).digest(), address)
         if operation != "wall.check":
             return self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret}))
         # A screen loads many static files at once, each needing this check. A
@@ -212,7 +214,8 @@ class Gate:
             hit = self._screen_ok.get(key)
             if hit is not None and now < hit[0] and _not_expired(hit[1].get("expires")):
                 return dict(hit[1])
-        result = self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret}))
+        result = self._checks.run(key, lambda: self._apid(operation, {"host": host, "session": secret,
+                                                                     "address": address}))
         if isinstance(result, dict):
             with self._screen_ok_lock:
                 self._screen_ok = {k: v for k, v in self._screen_ok.items() if v[0] > now}

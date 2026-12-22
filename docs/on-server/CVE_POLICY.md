@@ -2000,6 +2000,33 @@ is running. An image `up` would start that is not in the local store makes
 the scan incomplete. `security <project>` (`scan_basis` in `--json`) shows which
 of the two the last scan checked.
 
+### Build-only bases (alert only)
+
+A built service's running image is scanned as above, so every base whose
+files reach it is covered: the image the last stage is built `FROM`, and every
+image or stage it copies from (`COPY --from`, `ADD --from`) or mounts in a
+`RUN` (`RUN --mount=...,from=`, since the command can copy the mounted files
+in), followed through earlier stages. Those gate as always: a quarantine-level
+finding there quarantines the project or refuses the deploy.
+
+A base only an earlier build stage uses (a full `golang` or `node` builder
+whose output alone is copied, the `# syntax=` frontend) is not in the
+running image. Since 0.13.7 the nightly scan also scans each such base the
+supply-chain ledger approves, at its approved digest, and a quarantine-level
+finding there only alerts: "findings in build-only bases (alert only)",
+naming the base, the service, the package, its installed version and the
+fixed version. It never quarantines, blocks a deploy, counts as "still
+running at risk" or makes the scan incomplete; a base that cannot be
+scanned is a warning in `security scan`. The alert fires when such a
+finding is new, not every night. To clear it, move the build stage to a
+newer or leaner base (an alpine or slim variant, say) and redeploy.
+
+Each deploy, rollback and promote records which bases reach each built
+service's running image. A project last deployed before 0.13.7 has no
+record: none of its bases is scanned apart from its running image (as
+before) until it is next deployed. So is a service whose Dockerfile is not
+on the box or whose bases cannot be worked out (a build ARG with no value).
+
 ## Scan cadence
 
 - **Nightly** at 02:30 system time via systemd timer `boxmunge-maintenance.timer`,

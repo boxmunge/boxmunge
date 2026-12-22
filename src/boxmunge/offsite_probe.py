@@ -40,6 +40,7 @@ STEP_TIMEOUT = 90
 _CONFIG_PREFIX = "/tmp/boxmunge-remote-probe-"
 _SHOWN_LINES, _SHOWN_LENGTH = 3, 300
 _STAMP = re.compile(r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\s+")
+_ECHO = "Command failed in system container:"
 _HINTS = (
     (("401", "403", "bad_auth", "unauthorized", "invalidaccesskeyid", "signaturedoesnotmatch",
       "accessdenied", "access denied", "forbidden"),
@@ -75,11 +76,14 @@ def summarise(error: str, spec: RemoteSpec) -> str:
     text = error
     for secret in spec.secrets:
         text = text.replace(secret, "****")
-    lines = [_STAMP.sub("", ln).strip() for ln in text.splitlines()]
+    # The command line echoed before rclone's output is not rclone's: it is
+    # neither shown nor read (its random config name can hold "403", and it
+    # always says "failed").
+    lines = [ln for ln in (_STAMP.sub("", raw).strip() for raw in text.splitlines()) if not ln.startswith(_ECHO)]
     picked = [ln for ln in lines if re.search(r"ERROR|CRITICAL|Failed|failed", ln)]
     picked = list(dict.fromkeys(picked or [ln for ln in lines if ln]))[-_SHOWN_LINES:]
     shown = "\n  ".join(ln[:_SHOWN_LENGTH] for ln in picked) or "(rclone said nothing)"
-    lower = text.lower()
+    lower = "\n".join(lines).lower()
     hint = next((h for needles, h in _HINTS if any(n in lower for n in needles)), None)
     return (f"{hint}. rclone said:\n  {shown}" if hint else f"rclone said:\n  {shown}")
 
