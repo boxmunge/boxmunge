@@ -7,7 +7,9 @@ project names, `<p>-staging` is p's staging client) plus each project's
 deployed manifest. A labelled client whose project isn't deployed with this
 realm is kept as `adopted`, never dropped: its roles keep counting through
 its IdP client record. Reconcile changes nothing in the identity service, and
-leaves every other realm's entry as it was.
+leaves every other realm's entry as it was. A realm the identity service has
+tombstoned is not rebuilt: the reconcile verb finishes its retire instead
+(identity.retire), since the tombstone is the identity service's record.
 """
 from __future__ import annotations
 
@@ -90,6 +92,10 @@ def reconcile(paths, idp: AdminClient, realm: str, *,
                 lines.append(f"realms.json could not be read ({exc}); it is rebuilt with realm {realm} only. "
                              f"Reconcile each other realm too (boxmunge identity realms lists them).")
                 data = realms.empty()
+            if data["realms"].get(realm, {}).get("state") == "retired":
+                lines.append(f"realms.json recorded realm {realm} as retired, but the identity service still has "
+                             f"it (not retired there), so it is rebuilt as a live realm. To retire it, run: sudo "
+                             f"boxmunge-server identity retire {realm}")
             for project in entry["members"]:
                 other = next((name for name, e in data["realms"].items()
                               if name != realm and project in e["members"]), None)

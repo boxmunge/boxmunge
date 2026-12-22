@@ -318,7 +318,10 @@ class Restore:
             for text in listing(records) or ["  none"]:
                 self.out(text)
             raise Refused("Name the snapshot to restore, or --pre-upgrade.", USAGE)
-        record = pick_snapshot(records, args.realm, args.snapshot)
+        readable = self.idp.call("health", {})["store_schema"]
+        record, passed = pick_snapshot(records, args.realm, args.snapshot, readable)
+        for text in passed:
+            self.out(text)
         members = members_of(self.paths, args.realm, entry)
         head, behind = self._head(args, view)
         self._confirm(args, record, members)
