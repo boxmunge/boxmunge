@@ -98,6 +98,25 @@ ${BOXMUNGE_ROOT}/config Full
 !/var/lib/docker
 !/var/lib/containerd
 EOF
+# Caches boxmunge's own builds and scans rewrite all the time (aide_paths.CACHES
+# names the same paths; a test keeps the two equal). Exact directories and files,
+# never a home as a whole: root's docker config.json, for one, stays watched.
+# Quoted heredoc: these are AIDE regexes, written as is.
+cat >> "${DIR}/90_boxmunge.new" <<'EOF'
+
+# boxmunge's build export staging and Trivy's vulnerability DB, per account
+!/home/deploy/\.cache/boxmunge-build(/|$)
+!/home/deploy/\.cache/trivy(/|$)
+!/root/\.cache/boxmunge-build(/|$)
+!/root/\.cache/trivy(/|$)
+# buildx state and Docker's token seed (builds, the plugin runner)
+!/home/deploy/\.docker/buildx(/|$)
+!/home/deploy/\.docker/\.token_seed(\.lock)?$
+!/root/\.docker/buildx(/|$)
+!/root/\.docker/\.token_seed(\.lock)?$
+# per-boot disk sequence links (udev)
+!/dev/disk/by-diskseq(/|$)
+EOF
 mv -f "${DIR}/90_boxmunge.new" "${DIR}/90_boxmunge"
 echo "  AIDE: boxmunge rules in ${DIR}/90_boxmunge"
 if (( bad_marker )); then

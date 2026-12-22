@@ -25,7 +25,12 @@ AIDE_DB_PRIVATE = "aide.db.boxmunge-new"
 AIDE_PRIORITY = "/etc/systemd/system/dailyaidecheck.service.d/boxmunge-priority.conf"
 AIDE_REBASELINE = "/opt/boxmunge/upgrade-root/aide-rebaseline.json"
 REBASELINE_UNIT = "boxmunge-aide-rebaseline.service"
-NO_ENTRIES = "-- No entries --"   # journalctl's line for an empty result (-q should suppress it)
+# The unit's own start or end, as systemd 257 (Debian 13) logs them with -o cat
+# (gate A8). Anything else for the unit, notably the "Failed to open
+# /run/systemd/transient/..." lines systemd logs after the transient unit is
+# collected, is not a run.
+_RUN_LINE = re.compile(rf"^(?:(?:Started|Finished) {re.escape(REBASELINE_UNIT)}\b"
+                       rf"|{re.escape(REBASELINE_UNIT)}: (?:Deactivated successfully|Failed with result|Main process exited))")
 NO_RECORD_EXPECTED = "expected a rebaseline this upgrade (--expect-rebaseline), but there is no record"
 
 
@@ -160,13 +165,14 @@ def _rebaseline_pending(ctx: Ctx) -> bool:
 
 
 def _ran_this_apply(ctx: Ctx, start: str) -> bool:
-    """The rebaseline unit logged anything since the apply began (it ran in this upgrade)."""
+    """The rebaseline unit started or ended since the apply began (it ran in this
+    upgrade: install.sh may start it just before the apply entry, so its end counts too)."""
     stamp = start.replace("T", " ")[:19] + " UTC"
     cmd = ctx.run(["journalctl", "--no-pager", "-q", "-u", REBASELINE_UNIT, "--since", stamp, "-o", "cat"],
                   timeout=120)
     if not cmd.ok:
         raise HarnessError(f"journalctl -u {REBASELINE_UNIT} failed (rc {cmd.rc}): {cmd.err.strip()[:120]}")
-    return any(ln.strip() and ln.strip() != NO_ENTRIES for ln in cmd.out.splitlines())
+    return any(_RUN_LINE.match(ln.strip()) for ln in cmd.out.splitlines())
 
 
 def _not_this_upgrades(ctx: Ctx, doc: dict, start: str) -> Result | None:
