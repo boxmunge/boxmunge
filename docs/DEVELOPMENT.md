@@ -414,6 +414,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `commands/quarantine_gate.py` | `lift_after_deploy` | `<p>.conf`, the site a lift republishes (capped at the size of a site file) | `caddy/sites/` |
 | `identity/gate_probe.py` | `last_result` | the gate probe's record, refused when malformed (256 KiB; root's, not deploy-writable; read the same way all the same) | `config/` |
 | `identity/gate_probe.py` | `running_image` | the approved Caddy digest from the Caddy compose override (root's, not deploy-writable; read the same way all the same) | `caddy/` |
+| `supply_chain/caddy_revert.py` | `read_history` | the digests Caddy ran before each switch, for `supply-chain caddy-revert`, refused when malformed (64 KiB; root's, not deploy-writable; read the same way all the same) | `config/` |
 | `identity/gate_probe_sandbox.py` | `_cdn_lines` | the Caddyfile's trusted-CDN lines, copied into the throwaway probe only (root's, not deploy-writable; read the same way all the same) | `caddy/` |
 | `identity/env_files.py` | `read` | a project's `identity.env` or `identity-staging.env`, read by root's identity helper to decide whether to mint again (4 KiB; a link, FIFO or malformed file is refused and the file minted and written again) | `projects/<p>/` |
 | `identity/membership.py` | `_image_sha256` | a release's brand images, hashed at deploy (64 KiB each; an empty one refused) | `projects/<p>/`, the staged slot |
@@ -651,6 +652,14 @@ repo-wide guard test, then the unit tests of the modules you changed against `or
 - CI's unit job runs the same guard set as its first test step, so a guard failure shows early.
 
 Agent briefs: tell the agent to run `make check` before pushing, not a list of test names.
+
+**Identity service rehearsals.** A rehearsal VM that runs a locally built identity service image
+(an uncommitted `src/boxmunge/identity/image_pin.json` with `"local_build": true`, from
+`scripts/build-idp-image.sh` or a `docker build` of tungstenn-ng on the VM) must be provisioned with
+the rehearsal marker: `install -m 0644 -o root -g root /dev/null /etc/boxmunge-rehearsal-vm`. Every
+other box refuses a `local_build` pin (`boxmunge.identity.image_check`). The pin's digest is the
+image's ID on the VM. `tests/integration/test_identity_token_access.py` (root and Docker) runs at the
+VM gate; set `BOXMUNGE_TEST_USERNS_OFFSET` on a remapped daemon.
 
 ## Dependencies are hash-pinned
 

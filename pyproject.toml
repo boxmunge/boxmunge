@@ -28,7 +28,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-boxmunge = ["tui/*.tcss", "sshd/*.conf", "supply_chain/*.yml", "theme_tokens.json", "theme_limits.json", "theme_spdx.json", "identity/contract_v2/*.md", "identity/contract_v2/schemas/*.json", "identity/contract_v2/vectors/*.json"]
+boxmunge = ["tui/*.tcss", "sshd/*.conf", "supply_chain/*.yml", "theme_tokens.json", "theme_limits.json", "theme_spdx.json", "identity/contract_v2/*.md", "identity/contract_v2/schemas/*.json", "identity/contract_v2/vectors/*.json", "identity/image_source.json", "identity/image_pin.json", "identity/compose.yml"]
 
 [tool.pytest.ini_options]
 markers = [

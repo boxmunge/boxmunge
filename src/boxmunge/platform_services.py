@@ -50,6 +50,25 @@ def _start_stopped_worker(paths):
         _fail(paths, problem)
 
 
+def _apply_identity_pin(paths):
+    """The identity service on this release's pinned image, where it is enabled
+    (a box without identity has nothing to do here). A different pin is an
+    image switch, snapshots first (identity.service.start); Caddy is never
+    restarted for it. A failure leaves the service on the image it runs, is
+    logged and printed, and health reports the digest it should run; it does
+    not fail the apply."""
+    from boxmunge.identity.host_paths import UNIT
+    if _systemctl("is-enabled", "--quiet", UNIT).returncode:
+        return
+    from boxmunge.identity.service import start_errors, start
+    from boxmunge.state import StateError
+    try:
+        for line in start(paths, progress=lambda text: print(f"  {text}")):
+            print(f"  {line}")
+    except start_errors() + (StateError,) as exc:
+        _fail(paths, f"The identity service was not moved to this release's image: {exc}")
+
+
 def restart(paths, *, tolerate_ui_failure=False):
     result = _systemctl("list-units", "--all", "--plain", "--no-legend", "boxmunge-apid@*.service")
     if result.returncode:
@@ -65,6 +84,7 @@ def restart(paths, *, tolerate_ui_failure=False):
     if _systemctl("is-enabled", "--quiet", "boxmunge-gate.service").returncode == 0:
         docker("compose", "-p", "boxmunge-gate", "-f", str(paths.root / "gate" / "compose.yml"),
                "up", "-d", "--build", "--force-recreate")
+    _apply_identity_pin(paths)
     if tolerate_ui_failure:
         from boxmunge.plugin_report import republish_after_upgrade
         republish_after_upgrade(paths)

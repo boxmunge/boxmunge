@@ -12,6 +12,19 @@ name: Release
 #   drafts the release, verifies the draft's class markers, builds and signs
 #   the dashboard-starter image, verifies its release identity, checks it
 #   pulls and verifies anonymously, and publishes.
+# - idp-image and idp-sbom (0.14.0 and later; build decides): the only jobs
+#   holding the release environment's TUNGSTENN_NG_DEPLOY_KEY. Each clones
+#   the identity service (tungstenn-ng, a private repository) at the tag and
+#   commit src/boxmunge/identity/image_source.json pins, refusing a moved
+#   tag, and the source never leaves the job (boxmunge's run artifacts are
+#   public). idp-image (packages: write, no OIDC) builds tungstenn-ng's
+#   Dockerfile, which pulls third-party crates and base images, for amd64
+#   and arm64, pushes it to ghcr.io/boxmunge/tungstenn-ng by digest only and
+#   checks its labels; only the digest leaves. idp-sbom (read-only) makes the
+#   SBOMs with tungstenn-ng's sbom.sh. publish signs that digest keyless as
+#   this release (the starter's identity), checks it pulls anonymously, and
+#   writes it into the bundle and installer (image_pin.json) before
+#   SHA256SUMS is signed. Releases before 0.14.0 run neither job.
 #
 # Any failure fails the workflow. There is no unsigned fallback: the upgrade
 # shim refuses an unsigned release, so publishing one would only put an
@@ -51,6 +64,7 @@ jobs:
       breaking: ${{ steps.release_class.outputs.breaking }}
       prerelease: ${{ steps.release_class.outputs.prerelease }}
       title: ${{ steps.release_class.outputs.title }}
+      idp: ${{ steps.idp.outputs.idp }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,6 +92,21 @@ jobs:
           --tag "$GITHUB_REF_NAME"
           --github-output "$GITHUB_OUTPUT"
           --notes-out "$RUNNER_TEMP/release-preamble.md"
+
+      - name: Identity service pin gate
+        id: idp
+        # A rehearsal pin (local_build) never reaches a tagged tree, and from
+        # 0.14.0 the tree pins the tungstenn-ng tag and commit to build. The
+        # output decides whether idp-image and idp-sbom run at all, so the
+        # deploy key reaches no run of an earlier release.
+        run: |
+          set -euo pipefail
+          python3 scripts/idp-release.py tree --tag "$GITHUB_REF_NAME"
+          gate="$(python3 scripts/idp-release.py gate --tag "$GITHUB_REF_NAME")"
+          case "$gate" in
+            true|false) echo "idp=$gate" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::the identity service gate answered '$gate', not true or false"; exit 1 ;;
+          esac
 
       - name: Install pinned dependencies
         run: |
@@ -118,8 +147,111 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  publish:
+  idp-image:
+    # The deploy key reaches the fetch step alone and its file is deleted
+    # once the clone is done. No OIDC token: publish signs the digest.
     needs: build
+    if: needs.build.outputs.idp == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Fetch the pinned identity service source
+        env:
+          DEPLOY_KEY: ${{ secrets.TUNGSTENN_NG_DEPLOY_KEY }}
+        run: bash scripts/fetch-idp-source.sh "$RUNNER_TEMP/tungstenn-ng"
+
+      - name: Build and push the identity service image
+        id: image
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image=ghcr.io/boxmunge/tungstenn-ng
+          export DOCKER_CONFIG="$RUNNER_TEMP/idp-docker"
+          trap 'docker logout ghcr.io > /dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # The starter's builder: the standard BuildKit pinned by digest in
+          # buildkit-release/Dockerfile. The Dockerfile cross-compiles on the
+          # build platform, so arm64 needs no emulation.
+          docker buildx create --name idp-publish --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c --use
+          # Pushed by digest only: no tag a box could follow. A re-run builds
+          # a new digest, and the bundle pins whichever this run built.
+          # build-idp-image.sh checks the checkout again before building.
+          bash scripts/build-idp-image.sh "$RUNNER_TEMP/tungstenn-ng" push "$image" "$RUNNER_TEMP/idp-build.json"
+          digest="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' \
+            "$RUNNER_TEMP/idp-build.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::build did not return a sha256 digest"; exit 1; }
+          # Contract 2, a release build of the pinned commit, on both platforms;
+          # otherwise no digest leaves this job and nothing is signed.
+          docker buildx imagetools inspect --format '{{json .Image}}' "$image@$digest" > "$RUNNER_TEMP/idp-config.json"
+          python3 scripts/idp-release.py labels --inspect "$RUNNER_TEMP/idp-config.json" \
+            --cargo "$RUNNER_TEMP/tungstenn-ng/Cargo.toml"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  idp-sbom:
+    # Read-only. The SBOM tools are installed after the key file is gone.
+    needs: build
+    if: needs.build.outputs.idp == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Fetch the pinned identity service source
+        env:
+          DEPLOY_KEY: ${{ secrets.TUNGSTENN_NG_DEPLOY_KEY }}
+        run: bash scripts/fetch-idp-source.sh "$RUNNER_TEMP/tungstenn-ng"
+
+      - name: Install cargo-cyclonedx
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          fallback: none
+          tool: cargo-cyclonedx@0.5.10
+
+      - name: Generate the identity service SBOMs
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/tungstenn-ng"
+          # The toolchain rust-toolchain.toml pins; sbom.sh checks its own tools.
+          rustup toolchain install --profile minimal
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            sh scripts/sbom.sh "$target" "$RUNNER_TEMP/idp-sbom"
+          done
+
+      - name: Upload the identity service SBOMs
+        # The SBOMs only, never the source: this repository's run artifacts
+        # are public.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: idp-sbom
+          path: ${{ runner.temp }}/idp-sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    # idp-image and idp-sbom are skipped before 0.14.0 and must succeed from
+    # it; any other result of any job stops the release.
+    needs: [build, idp-image, idp-sbom]
+    if: >-
+      !cancelled() && needs.build.result == 'success' && (
+      (needs.build.outputs.idp == 'false' && needs.idp-image.result == 'skipped' && needs.idp-sbom.result == 'skipped') ||
+      (needs.build.outputs.idp == 'true' && needs.idp-image.result == 'success' && needs.idp-sbom.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -168,6 +300,94 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
 
+      - name: Download the identity service SBOMs
+        if: needs.build.outputs.idp == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: idp-sbom
+          path: ${{ runner.temp }}/idp-sbom/
+
+      - name: Sign the identity service image
+        env:
+          IDP: ${{ needs.build.outputs.idp }}
+          IDP_DIGEST: ${{ needs.idp-image.outputs.digest }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$IDP" in
+            true) ;;
+            false) [[ -z "$IDP_DIGEST" ]] || { echo "::error::an identity service digest for a release before 0.14.0"; exit 1; }
+                   echo "Releases before 0.14.0 publish no identity service image."; exit 0 ;;
+            *) echo "::error::the identity service gate output is '$IDP', not true or false"; exit 1 ;;
+          esac
+          [[ "$IDP_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::idp-image named no sha256 digest"; exit 1; }
+          version="${GITHUB_REF_NAME#v}"
+          image=ghcr.io/boxmunge/tungstenn-ng
+          export DOCKER_CONFIG="$RUNNER_TEMP/idp-docker"
+          trap 'docker logout ghcr.io > /dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          cosign sign --yes "$image@$IDP_DIGEST"
+          cosign verify --output json \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v$version" \
+            --certificate-github-workflow-repository boxmunge/boxmunge \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            "$image@$IDP_DIGEST" > /dev/null
+
+      - name: Check the identity service image pulls anonymously
+        env:
+          IDP: ${{ needs.build.outputs.idp }}
+          IDP_DIGEST: ${{ needs.idp-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          case "$IDP" in
+            true) ;;
+            false) echo "Releases before 0.14.0 publish no identity service image."; exit 0 ;;
+            *) echo "::error::the identity service gate output is '$IDP', not true or false"; exit 1 ;;
+          esac
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$IDP_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::idp-image named no sha256 digest"; exit 1; }
+          ref="ghcr.io/boxmunge/tungstenn-ng@$IDP_DIGEST"
+          # Boxes pull and verify without credentials: an empty Docker config
+          # makes every registry request anonymous.
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          cosign verify --output json \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v$version" \
+            --certificate-github-workflow-repository boxmunge/boxmunge \
+            "$ref" > /dev/null \
+            || { echo "::error::$ref does not pull and verify anonymously. Make the ghcr.io/boxmunge/tungstenn-ng" \
+                   "package public in its GitHub package settings, then re-run the workflow."; exit 1; }
+          docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/idp-index.json" \
+            || { echo "::error::could not read the index of $ref anonymously."; exit 1; }
+          python3 scripts/idp-release.py index --raw "$RUNNER_TEMP/idp-index.json" --ref "$ref"
+
+      - name: Pin the identity service image in the bundle
+        env:
+          IDP: ${{ needs.build.outputs.idp }}
+          IDP_DIGEST: ${{ needs.idp-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Before SHA256SUMS: the signed release is what makes a box trust
+          # the digest. dist/idp-assets.txt lists the SBOMs SHA256SUMS covers.
+          bundles=(dist/boxmunge-*.tar.gz)
+          (( ${#bundles[@]} == 1 )) || { echo "::error::expected one bundle, found ${bundles[*]}"; exit 1; }
+          case "$IDP" in
+            true) ;;
+            false) python3 scripts/idp-release.py check --bundle "${bundles[0]}" --installer dist/boxmunge-install.sh --none
+                   : > dist/idp-assets.txt
+                   exit 0 ;;
+            *) echo "::error::the identity service gate output is '$IDP', not true or false"; exit 1 ;;
+          esac
+          python3 scripts/idp-release.py pin --bundle "${bundles[0]}" --installer dist/boxmunge-install.sh \
+            --digest "$IDP_DIGEST"
+          : > dist/idp-assets.txt
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            cp "$RUNNER_TEMP/idp-sbom/tungstenn-$target.cdx.json" "dist/tungstenn-ng-$target.cdx.json"
+            echo "tungstenn-ng-$target.cdx.json" >> dist/idp-assets.txt
+          done
+
       - name: Build upgrade notes
         # What each release asks of projects and boxes, compiled from
         # upgrade-notes/ at this tag (X.Y.Z.json files, and X.Y.Z/ directories
@@ -184,7 +404,11 @@ jobs:
           # directory (--ignore-missing: the release's other files are listed
           # only when downloaded).
           # SHA256SUMS is computed FIRST so the signature covers it.
-          (cd dist && sha256sum boxmunge-install.sh boxmunge-*.tar.gz upgrade-notes.json sbom.json > SHA256SUMS)
+          # dist/idp-assets.txt (one name per line, empty before 0.14.0)
+          # lists the identity service SBOMs.
+          idp_assets=()
+          while IFS= read -r name; do idp_assets+=("$name"); done < dist/idp-assets.txt
+          (cd dist && sha256sum boxmunge-install.sh boxmunge-*.tar.gz upgrade-notes.json sbom.json "${idp_assets[@]}" > SHA256SUMS)
           # Keyless sign SHA256SUMS — this is the signature the upgrade shim
           # verifies. Output BOTH .sig and .cert; keyless verify-blob needs
           # the certificate to chain to Fulcio + Rekor.
@@ -260,6 +484,16 @@ jobs:
           [[ "$count" == 1 ]] || {
             echo "::error::$count releases have the tag $GITHUB_REF_NAME; delete the extra drafts by hand, then re-run."
             exit 1; }
+
+      - name: Attach the identity service SBOMs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! -s dist/idp-assets.txt ]]; then echo "No identity service SBOMs in this release."; exit 0; fi
+          idp_assets=()
+          while IFS= read -r name; do idp_assets+=("dist/$name"); done < dist/idp-assets.txt
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${idp_assets[@]}"
 
       - name: Verify the draft classifies as releases.json says
         env:

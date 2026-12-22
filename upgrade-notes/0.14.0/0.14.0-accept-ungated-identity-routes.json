@@ -1,0 +1,12 @@
+{
+  "id": "0.14.0-accept-ungated-identity-routes",
+  "scope": "box",
+  "when": "after",
+  "kind": "fact",
+  "title": "A supervisor can force a rollback below 0.13.4 despite identity",
+  "change": "`sudo /opt/boxmunge/bin/boxmunge-upgrade force-target VERSION --accept-ungated-identity-routes` lets the root supervisor go below 0.13.4 on a box where a project uses identity, accepting that the gated routes become public the first time that release regenerates the project's site. The flag is refused without force-target, refused for deploy, refused when no project uses identity, and refused when the target is not a downgrade below 0.13.4. Every use is written to the audit log and sent as an alert that names the projects.",
+  "verify": "On a box that uses identity, `force-target 0.13.3` refuses; with the flag it proceeds, logs a warning naming the projects and sends an alert. On a box without identity the flag is refused.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}
