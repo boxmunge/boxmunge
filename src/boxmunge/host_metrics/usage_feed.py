@@ -88,6 +88,10 @@ class UsageUnavailable(Exception):
     (with host paths) is for the operational log only."""
 
 
+class UsageNotSavedYet(UsageUnavailable):
+    """Nothing is wrong: the recorder has not flushed its first history yet."""
+
+
 class UsageRecorder:
     def __init__(self, store: UsageStore, *, wall: Callable[[], float] = time.time,
                  flush_every: float = FLUSH_EVERY, log: Callable[[str], None] | None = None) -> None:
@@ -133,7 +137,7 @@ class UsageRecorder:
                 raise UsageUnavailable(str(e)) from e
             if history is None:
                 self._read = None
-                raise UsageUnavailable(f"no usage history saved at {self._store.path} yet")
+                raise UsageNotSavedYet(f"no usage history saved at {self._store.path} yet")
             self._read = (version, history)
             return history
 

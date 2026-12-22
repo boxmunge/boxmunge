@@ -11,7 +11,7 @@ from boxmunge.api.schema import validate
 from boxmunge.host_metrics import UNREADABLE, Missing
 from boxmunge.host_metrics.sampler import Sampler
 from boxmunge.host_metrics.usage_feed import (
-    UsageRecorder, UsageUnavailable, cpu_step, keep_recording, traffic_step,
+    UsageNotSavedYet, UsageRecorder, UsageUnavailable, cpu_step, keep_recording, traffic_step,
 )
 from boxmunge.host_metrics.usage_history import UsageHistory
 from boxmunge.host_metrics.usage_store import MAX_BYTES, UsageStore
@@ -246,7 +246,7 @@ def test_a_reader_sees_each_later_write_by_the_recorder(tmp_path) -> None:
     wall = Wall()
     writer = recorder_at(tmp_path, [], wall)
     reader = UsageRecorder(store(tmp_path, []), wall=wall)
-    with pytest.raises(UsageUnavailable, match="no usage history saved"):
+    with pytest.raises(UsageNotSavedYet, match="no usage history saved"):
         reader.report("24h")
     writer.history.record_cpu(2.0, 2_000_000, {("shop", PRODUCTION): 1_000_000}, 2)
     writer.flush()
