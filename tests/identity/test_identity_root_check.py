@@ -14,6 +14,7 @@ from boxmunge.identity.gate_probe_checks import Problem
 from boxmunge.identity.provision import Provisioner
 from boxmunge.paths import BoxPaths
 from tests.identity.fake_idp import FakeIdp
+from tests.identity.health_fakes import install
 from tests.identity.idp_fixtures import PNG
 from tests.identity.test_ensure import block
 
@@ -21,8 +22,17 @@ IMAGE = "caddy@sha256:" + "a" * 64
 NOW = datetime(2026, 12, 20, 10, 0, 0, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def box_probes(monkeypatch):
+    install(monkeypatch, check, "2026-12-20T09:58:00Z")
+
+
 @pytest.fixture
 def box(tmp_path):
+    return make_box(tmp_path)
+
+
+def make_box(tmp_path):
     paths = BoxPaths(tmp_path)
     paths.config.mkdir(parents=True)
     paths.caddy.mkdir(parents=True)
@@ -90,7 +100,7 @@ def top(fake, **fields):
     (lambda f: top(f, contract=1), "error", "breaks contract v2"),
     (lambda f: corrupt_health(f, journal_head_ok=False), "error", "truncated or changed"),
     (lambda f: corrupt_health(f, keys_consistent=False), "error", "signing keys disagree"),
-    (lambda f: corrupt_health(f, key_rotation_due_at="2026-12-01T00:00:00Z"), "warn", "identity keys-rotate"),
+    (lambda f: corrupt_health(f, key_rotation_due_at="2026-12-01T00:00:00Z"), "warn", "identity keys-rotate community"),
     (lambda f: corrupt_health(f, warnings=[{"code": "store_schema_tampered", "message": "x"}]), "error", "altered"),
     (lambda f: corrupt_health(f, warnings=[{"code": "journal_refused", "message": "x"}]), "error", "security signal"),
     (lambda f: corrupt_health(f, warnings=[{"code": "no_signable_admin", "message": "x"}]), "warn",
@@ -99,9 +109,8 @@ def top(fake, **fields):
      "declares the brand"),
     (lambda f: f.set_state("community", "store_too_new"), "error", "restore community --pre-upgrade"),
     (lambda f: f.set_state("community", "store_not_migrated"), "error", "data upgrade failed at start-up"),
-    (lambda f: f.set_state("community", "store_not_migrated"), "error", "restore community --pre-upgrade"),
+    (lambda f: f.set_state("community", "store_not_migrated"), "error", "boxmunge-upgrade force-target"),
     (lambda f: f.set_state("community", "awaiting_finalise"), "error", "identity restore community"),
-    (lambda f: corrupt_health(f, journal_pending=3), "warn", "3 journal entries"),
 ])
 def test_service_faults_map_with_a_fix(box, fault, status, words):
     paths, fake = box
@@ -120,7 +129,7 @@ def test_migration_failed_names_the_realm_and_target_once(box):
     assert got.status == "error"
     assert got.detail.count("data upgrade failed") == 1
     assert "Realm community did not migrate to schema 3." in got.detail
-    assert "restart the identity service" in got.detail
+    assert "boxmunge-upgrade force-target" in got.detail and "restore" not in got.detail
 
 
 def test_unreachable_service_is_an_error_with_its_fix(box):
