@@ -253,13 +253,19 @@ def _guarded(found: _Findings, what: str, step) -> None:
                   "the next check tries again; if this repeats, report it with this text")
 
 
-def _gate_sites(paths: BoxPaths, live: dict) -> list[identity_box.GateSite]:
+def _gate_sites(paths: BoxPaths, live: dict, found: _Findings) -> list[identity_box.GateSite]:
+    from boxmunge.manifest import ManifestError
     sites = []
     for name, entry in sorted(live.items()):
         for project, member in sorted(entry["members"].items()):
             if member["deployed"] is not None:
                 sites.append(identity_box.production_site(paths, project, name, member["deployed"]))
-            staged = identity_box.staging_site(paths, project)
+            try:
+                staged = identity_box.staging_site(paths, project)
+            except ManifestError as e:
+                found.add("error", f"{project}'s staged release cannot be read, so its staging gates are not "
+                                   f"confirmed: {e}", f"stage {project} again, or tear its staging down")
+                continue
             if staged is not None:
                 sites.append(staged)
     return sites
@@ -267,7 +273,7 @@ def _gate_sites(paths: BoxPaths, live: dict) -> list[identity_box.GateSite]:
 
 def _box_findings(paths: BoxPaths, live: dict, found: _Findings) -> None:
     """What the box shows without asking the service: gates in Caddy's config, auth hosts."""
-    _guarded(found, "Caddy's gates", lambda: identity_box.gate_findings(paths, _gate_sites(paths, live), found, _adapt))
+    _guarded(found, "Caddy's gates", lambda: identity_box.gate_findings(paths, _gate_sites(paths, live, found), found, _adapt))
     for name, entry in sorted(live.items()):
         projects = sorted(entry["members"])
         _guarded(found, f"sign-in host {entry['auth_host']}", lambda: identity_box.auth_host_findings(

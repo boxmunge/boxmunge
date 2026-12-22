@@ -313,3 +313,13 @@ def test_root_remedy_constants_say_root_once():
     for text in (identity_box.START, identity_box.RESTART, identity_box.ROLLBACK):
         assert text.count("needs root") == 1, text
     assert "may need root" in identity_journal._LOGS
+
+
+def test_an_unreadable_staged_release_keeps_the_production_gate_check(box, probes):
+    paths, fake = box
+    paths.caddy_sites.mkdir(parents=True, exist_ok=True)
+    paths.project_staging_caddy_site("shop").write_text("staging.shop.example.com { }\n")   # no slot
+    probes(adapt=lambda p, names: adapted((["shop.example.com"], [gate_route_id("web", "/admin*")])))
+    got = run(paths, fake)
+    assert "shop's staged release cannot be read" in got.detail
+    assert "forum's route /admin* should be behind the sign-in gate" in got.detail
