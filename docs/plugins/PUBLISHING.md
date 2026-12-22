@@ -60,12 +60,16 @@ previous build stages are not registry bases. A scratch image must supply a
 working executable itself. Build dependencies must be available inside this tree.
 
 **Plugin installs scan every recorded build base, build stages included, not just
-the final image** (project deploys do not scan build bases today). A
-quarantine-level finding in any of them, such as a known-exploited CVE in the
-`ssh` or `git` packages of a full `golang:<v>-bookworm` builder, refuses the
-install and names the base (`ref@digest`) it sits in. Prefer a lean builder such
-as `golang:<v>-alpine`, which has no ssh client or git. Check a base before you
-build on it:
+the final image.** A base whose files reach the final image gates: the final
+stage's `FROM` chain, and every image or stage it copies from (`COPY --from`,
+`ADD --from`) or mounts in a `RUN` (`RUN --mount=...,from=`). A quarantine-level
+finding there, such as a known-exploited CVE in the `ssh` or `git` packages of a
+full `golang:<v>-bookworm` image, refuses the install and names the base
+(`ref@digest`) it sits in. A base only other build stages use is not in the
+running image: its findings alert, naming the base and package, and do not block.
+Project deploys work the same way from 0.13.7: their build-only bases are scanned
+and alert. Prefer a lean builder such as `golang:<v>-alpine`, which has no ssh
+client or git. Check a base before you build on it:
 
 ```sh
 trivy image golang:1.27-alpine@sha256:<digest>
