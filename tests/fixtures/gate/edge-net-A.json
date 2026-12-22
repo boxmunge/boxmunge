@@ -1,0 +1,14 @@
+[
+  {
+    "Name": "boxmunge-edge",
+    "Driver": "bridge",
+    "EnableIPv6": true,
+    "IPAM": {"Driver": "default", "Config": [
+      {"Subnet": "fd62:6d65:6467::/64", "Gateway": "fd62:6d65:6467::1"},
+      {"Subnet": "172.26.0.0/16", "Gateway": "172.26.0.1"}
+    ]},
+    "Containers": {
+      "3f1c0e": {"Name": "boxmunge-caddy", "IPv4Address": "172.26.0.2/16", "IPv6Address": "fd62:6d65:6467::2/64"}
+    }
+  }
+]

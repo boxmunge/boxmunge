@@ -1,0 +1,5 @@
+2026-12-21T22:00:16Z boxmunge-upgrade: Wrote deploy sudo rule to /etc/sudoers.d/boxmunge-deploy
+
+========================================================
+  boxmunge 0.13.6-rc.1 installed successfully
+========================================================
