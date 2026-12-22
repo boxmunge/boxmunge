@@ -195,9 +195,21 @@ def _members(name: str, entry: dict, found: _Findings, now: datetime) -> None:
                       f"deploy the release of {project} again, or {_reconcile(name)}")
 
 
-def _line(name: str, entry: dict, row: dict | None) -> str:
+def _tombstoned(idp: AdminClient, realm: str) -> bool:
+    """A realm realm.list doesn't show: retired in the identity service (True), or just missing."""
+    from boxmunge.identity.retire import live_status
+    try:
+        return live_status(idp, realm) is None
+    except IdentityRefusal as exc:
+        if exc.code == "realm_not_found":
+            return False
+        raise
+
+
+def _line(name: str, entry: dict, row: dict | None, tombstoned: bool = False) -> str:
     users = "no data" if row is None or row["users_active"] is None else f"{row['users_active']} users"
-    state = "ok" if row is not None and row["state"] == "ready" else (row["state"] if row else "not found")
+    missing = "retired in the identity service" if tombstoned else "not found"
+    state = "ok" if row is not None and row["state"] == "ready" else (row["state"] if row else missing)
     projects = ", ".join(sorted(entry["members"])) or "no projects"
     return f"{name} ({entry['auth_host']}): {projects}, {users}, {state}"
 
@@ -293,8 +305,13 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
     _service(health, found)
     before = _earlier_pending(paths, now)
     for name, entry in sorted(live.items()):
-        lines.append(_line(name, entry, listed.get(name)))
-        if name not in listed:
+        tombstoned = name not in listed and _tombstoned(idp, name)
+        lines.append(_line(name, entry, listed.get(name), tombstoned))
+        if tombstoned:
+            found.add("error", f"Realm {name} was retired in the identity service, but the retire did not finish "
+                               f"on this box (its records and its member projects' identity files are left).",
+                      as_root(f"boxmunge-server identity retire {name}"))
+        elif name not in listed:
             found.add("error", f"Realm {name} is in boxmunge's records but the identity service does not have it.",
                       _reconcile(name))
         if name in rows:
