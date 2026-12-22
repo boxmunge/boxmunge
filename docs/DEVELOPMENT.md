@@ -852,21 +852,22 @@ cannot map the version).
 
 ### The upgrade floor
 
-A release installs only over 0.11.12 or later: `UPGRADE_FLOOR` in `src/boxmunge/upgrade_floor.py`,
+A release installs only over 0.13.2 or later: `UPGRADE_FLOOR` in `src/boxmunge/upgrade_floor.py`,
 and the same value in `bootstrap/upgrade-floor.sh` for an `install.sh` run by hand (a test keeps
-the two equal). The floor is 0.11.12 for two reasons. A failed upgrade is rolled back by the shim that
-started it, and 0.11.11's is the first that puts the previous release's systemd units back
-(`scripts/boxmunge-upgrade.d/units.sh`), which 0.12 needs: it adds units and retires others.
-And 0.11.11's readiness check is broken (its `upgrade-check` venv build and the gate's private
-/tmp), so an upgrade that starts from it fails confusingly; 0.11.12 fixes both.
-Below the floor the release refuses in the old shim's pre-flight, before that shim changes
-anything, and names the bridge release (`BRIDGE_RELEASE`, 0.11.12), the one release to
-install first. The bridge has a floor of its own (0.11.0, bridge 0.11.6), so a box below 0.11.0
-is refused by it in turn and pointed at 0.11.6: every box reaches the floor in at most three
-steps. `tests/integration/test_shim_hop.py` runs released shims against the tree. Below the
-floor it proves the refusal leaves the box on its release and still able to install the bridge
-release; at the floor, that the hop completes, and that a hop rolled back after the swap puts
-the previous release's units back.
+the two equal). A box on 0.13.2 or later has already migrated Docker user namespaces and run the
+0.13 slot switch, so this release carries no code for older sources. Below the floor the release
+refuses in the old shim's pre-flight (`upgrade --dry-run`), before that shim changes anything, and
+names the bridge release (`BRIDGE_RELEASE`, 0.13.2), the one release to install first. A 0.12.x box
+therefore goes through 0.13.x first, and the bridge has a floor of its own that points older boxes
+at the release before it. `tests/integration/test_shim_hop.py` runs released shims against the
+tree. Below the floor it proves the refusal leaves the box on its release and still able to install
+the bridge release; at the floor, that the hop completes, and that a hop rolled back after the
+swap puts the previous release's units back.
+
+The rollback-safety floor (`ROLLBACK_SAFETY_FLOOR`, 0.13.4) is a different line: the oldest release
+that fails closed over a manifest it doesn't understand (`identity:` or a route `gate:`).
+`identity/downgrade.py` refuses a platform rollback below it when a project uses identity; the
+owner's override is `force-target <version> --accept-ungated-identity-routes`.
 
 The running shim is the previous release's, so whatever an upgrade must do differently lives in
 the bundle: `install.sh` and the new release's `upgrade --apply`. One such rule: under the shim
@@ -882,6 +883,17 @@ says, where it lives, which floor retires it. Today there is none.
 To raise the floor, announce it in the release notes of the release that becomes the bridge,
 then in the next release change the constants in both files, move the hop test's shims across,
 and delete what the new floor retires.
+
+### Application identity (what a maintainer must keep true)
+
+User docs are `docs/on-server/IDENTITY.md`; this is what the code and tests hold in place.
+
+- **Contract.** The wire contract with the identity service is vendored in `src/boxmunge/identity/contract_v2/` (`CONTRACT.md`, `schemas/`, `vectors/`), byte-identical to a tagged tungstenn-ng release. `PROVENANCE.md` records the tag, commit and `CONTRACT.md` sha256, and `tests/identity/test_contract_vendored.py` pins every file's sha256. Never edit these files: a contract change is a new tag, vendored the same way (the image label `tungstenn.contract` and `health.contract` move with it). The fake service in tests is validated against the vendored schemas in both directions.
+- **Image.** `identity/image_source.json` (committed) names the tungstenn-ng tag and commit a release builds. For tags v0.14.0 and later the release workflow builds that commit, pushes it by digest, signs the index digest keyless as the release workflow's identity, and writes `identity/image_pin.json` into the release bundle before `SHA256SUMS` is signed (`scripts/idp-release.py`). The pin is never committed. The box checks the pinned digest, the `tungstenn.contract` label and the signature (`image_check.py`, `image_pin.verify_signature`). A `local_build: true` pin (`scripts/build-idp-image.sh`) is for rehearsal VMs only: the box skips the signature check only when `/etc/boxmunge-rehearsal-vm` exists and refuses the pin otherwise, and release lint fails if `local_build` appears in a tagged tree.
+- **Runtime.** Compose project `boxmunge-idp`, three containers from one digest. Start order signer, admin, front; stop order front, admin, signer. Host paths come only from `identity/host_paths.py`, mapped uids only from the remap helper (never hard-coded), and the proxy token is minted under a root-owned `caddy/idp/` that is never deploy-writable.
+- **Root boundary.** Only the root helper reaches the admin socket, and it reads the deployed release's manifest, never deploy-supplied arguments. State root reads is in the reader inventory below (`identity/` rows).
+- **Plugin manifests** refuse `identity` and `gate`, and the plugin manifest schema (`CURRENT_PLUGIN_SCHEMA_VERSION`) must not reach 5 without revisiting the identity schema, since project schema 5 is what makes older servers refuse `identity:`.
+- **Docs and help.** Every `identity` command is in `help` and in IDENTITY.md "Commands"; the topic is `agent-help identity`. `tests/test_agent_docs_budget.py` keeps the orientation short.
 
 ### Upgrade notes
 
