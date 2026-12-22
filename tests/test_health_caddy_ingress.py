@@ -126,4 +126,13 @@ def test_heal_gives_up_after_three_failed_tries(paths, monkeypatch):
         assert heal.failures(paths) == expected
     calls.clear()
     heal.heal(paths)
-    assert calls == [] and heal.gave_up(paths)   # given up: not even the lock
+    assert not any(isinstance(c, tuple) for c in calls) and heal.gave_up(paths)   # given up: no connect
+
+
+def test_a_fix_by_hand_after_giving_up_resets_the_tries(paths, monkeypatch):
+    """Once the networks are back (say by plugin heal), a later fault in the same
+    release gets fresh tries, not a stale give-up."""
+    heal, calls = _heal_env(paths, monkeypatch, attached=["boxmunge-gate-ingress", "boxmunge-plugin-d-ingress"])
+    heal.TRIES.record(paths, 3)
+    heal.heal(paths)
+    assert heal.failures(paths) == 0 and not heal.gave_up(paths)

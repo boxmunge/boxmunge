@@ -26,8 +26,6 @@ def heal(paths) -> None:
     if not ui_sites.written(paths):
         return
     count = failures(paths)
-    if count >= MAX_TRIES:
-        return
     try:
         with caddy_config_lock(paths.state):
             wanted = plugin_host.desired_networks(paths)
@@ -38,8 +36,10 @@ def heal(paths) -> None:
             missing = [n for n in wanted if n not in attached]
             if not missing:
                 if count:
-                    TRIES.record(paths, 0)
+                    TRIES.record(paths, 0)  # fixed (here or by hand): the next fault gets fresh tries
                 return
+            if count >= MAX_TRIES:
+                return  # gave up this release; the caddy-ingress row says so
             plugin_host._persist_ingress_networks(paths, wanted)  # a recreate keeps them
             for network in missing:
                 plugin_host.docker("network", "connect", network, "boxmunge-caddy")
