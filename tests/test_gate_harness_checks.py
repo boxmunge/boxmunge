@@ -294,7 +294,7 @@ def _a3_box(box, mtime):
 
 
 def test_aide_db_is_kept_on_a_refusal(box):
-    from datetime import datetime, timezone
+    from datetime import datetime
     begin = "2026-12-22T04:35:47Z"
     began = datetime.fromisoformat(begin.replace("Z", "+00:00")).timestamp()
     _a3_box(box, began - 4 * 86400)   # A3: aide.db dated 12-18
