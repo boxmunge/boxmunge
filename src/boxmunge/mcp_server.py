@@ -20,6 +20,8 @@ from boxmunge.mcp_tools import (
     _tool_check,
     _tool_domain,
     _tool_domains,
+    _tool_identity_realms,
+    _tool_identity_status,
     _tool_prod_deploy,
     _tool_handshake,
     _tool_health,
@@ -361,6 +363,22 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "required": ["project"],
         },
         "handler": _tool_certs_retry,
+    },
+    {
+        "name": "identity_realms",
+        "description": "Each application-identity realm on this box: state, auth host, "
+                       "user count and member projects.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "handler": _tool_identity_realms,
+    },
+    {
+        "name": "identity_status",
+        "description": "One project's identity: realm, realm state, roles, OIDC clients "
+                       "(never their secrets) and brand, with any contrast advice.",
+        "inputSchema": {"type": "object", "properties": {
+            "project": {"type": "string", "format": "project", "description": "Project name"}},
+            "required": ["project"]},
+        "handler": _tool_identity_status,
     },
     {
         "name": "supply_chain",

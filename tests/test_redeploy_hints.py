@@ -31,6 +31,7 @@ BARE = re.compile(r"prod-deploy (\{[^{}]+\}|<project>|<p>)(?!\s*--)")
 ACCEPTED = {
     "commands/help.py": "the command listing",
     "commands/usage.py": "the usage text",
+    "commands/usage_project.py": "the usage text",
     "shell.py": "the deploy shell's menu",
     "commands/bundle_cmd.py": "the upload walk-through: after the scp",
     "commands/add_git_project_cmd.py": "a git project: no inbox",

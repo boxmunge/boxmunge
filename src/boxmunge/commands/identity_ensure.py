@@ -275,7 +275,8 @@ def run(paths, req: Request, *, idp_factory=None, ask=_ask_tty) -> int:
         from boxmunge.commands.identity_admin_cmd import ROOT
         idp = idp_factory()
         args = (paths, idp, req.realm, who) + ((ask,) if req.verb in TYPED_VERBS else ())
-        lines, notices = ROOT[req.verb](*args)
+        options = {"retire_previous_now": req.retire_previous_now} if req.verb == "keys-rotate" else {}
+        lines, notices = ROOT[req.verb](*args, **options)
         for text in lines:
             print(text)
         deliver(paths, who, None, notices)

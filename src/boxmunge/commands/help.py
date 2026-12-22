@@ -29,7 +29,8 @@ Project lifecycle:
   prod-deploy <project>   Deploy directly to production (skip staging)
   prod-deploy <p> --abandon  Put back the files of an install left open
   prod-deploy <p> --redeploy Deploy the installed release again (no new upload)
-  rollback <project>      Restore previous deployment
+  rollback <project>      Restore previous deployment (--leave-realm: and leave its
+                          identity realm, when the older release has none)
   pause <project>         Take offline with a styled maintenance page
   resume <project>        Bring back online (on its approved digests)
   recover <project>       Un-stop a health-monitor-stopped prod (same build)
@@ -113,6 +114,21 @@ Supply chain (image digests, the cooldown and decisions):
                           --attestation; agent-help rules first)
   supply-chain untrust <p> <id>  Take a publisher trust back
 
+Application identity (shared sign-in; agent-help identity):
+  identity realms         Each realm: state, auth host, users and member projects
+  identity status <p>     A project's realm, state, roles, clients and brand
+  identity invite <realm> One-time enrolment link (--role R, --realm-admin, --ttl)
+  identity members <realm>  Users (by id) and pending invites
+  identity disable <realm> <user-id>
+                          End a user's sessions and stop their sign-in
+  identity enable <realm> <user-id>
+                          Let a disabled user sign in again
+  identity reinvite <realm> <user-id>
+                          Remove their passkeys; print a new enrolment link
+  identity rotate-secret <p>
+                          New OIDC client secret into identity.env (--staging,
+                          --revoke-previous, --revoke-sessions)
+
 Platform updates:
   upgrade                 Upgrade boxmunge platform from latest release
   upgrade --target VER    Upgrade to a specific version, never older (e.g. 0.3.5;
@@ -162,6 +178,22 @@ Operator only (as root, not in the deploy shell):
   hold start|list|renew|end
                           Preservation holds: keep chosen logs from age
                           pruning (as root; OPERATIONS.md)
+  identity reconcile <realm>
+                          Rebuild a realm's record from the identity service
+  identity retire <realm>
+                          End a realm for good (type its name to confirm)
+  identity prune <realm>  Purge a realm's disabled roles and their assignments
+  identity restore <realm> <snapshot>
+                          Restore a realm (--pre-upgrade: from before the last
+                          upgrade; --incident-cut N, --yes)
+  identity offbox-adopt <realm>
+                          Make the realm's off-box records this box's own
+                          (type its name to confirm)
+  identity keys-rotate <realm>
+                          New signing key (--retire-previous-now: drop the old
+                          key at once, for a suspected leak)
+  identity brand clear <realm>
+                          Return the realm to the built-in look
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   stash list | restore --latest
@@ -204,7 +236,7 @@ boxmunge agent orientation
 
 You are operating a boxmunge-managed VPS through a restricted deploy shell.
 Only boxmunge commands exist here. 'help <command>' shows usage and never
-runs it. Read all of it.
+runs it.
 
 Rules that prevent outages (building or changing a project):
   1. Base image: the smallest official image for your stack (-slim or
@@ -239,7 +271,7 @@ Operating safely:
     strict only for an exploited (CISA KEV) CVE; paranoid unexploited too.
     strict alerts from Medium, 7 days to apply a fix. -> agent-help cve
 
-Deploying a bundle-based project (the recommended path):
+Deploying a bundle-based project:
   1. Build locally:  boxmunge bundle ./myproject
   2. Upload:         scp -O -P 922 <bundle>.tar.gz deploy@<host>:
   3. Verify:         stage <project>    (check https://staging.<project host>)
@@ -270,6 +302,7 @@ Topics (agent-help <topic>):
   cve-incident  Playbook for a CVE alert
   upgrade       Platform upgrades (never force)
   architecture  How the box is built
+  identity      Sign-in for your apps (realms)
 """
 
 # Map topic names to on-server doc filenames
@@ -284,6 +317,7 @@ AGENT_HELP_TOPICS: dict[str, str] = {
     "cve-incident": "CVE_INCIDENT_PLAYBOOK.md",
     "upgrade": "AGENT_UPGRADE.md",
     "supply-chain": "SUPPLY_CHAIN.md",
+    "identity": "IDENTITY.md",
     "archetypes": "PROJECT_ARCHETYPES.md",
     # writable: shares the conventions doc — schema + worked examples live there
     "writable": "PROJECT_CONVENTIONS.md",

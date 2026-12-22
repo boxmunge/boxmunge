@@ -22,7 +22,7 @@ EXIT_BUSY = 75
 
 PROJECT_VERBS = ("ensure", "commit", "revert", "leave", "membership", "status", "rotate")
 REALM_VERBS = ("invite", "members", "disable", "enable", "reinvite")
-ROOT_VERBS = ("reconcile", "retire", "prune", "offbox-adopt")
+ROOT_VERBS = ("reconcile", "retire", "prune", "offbox-adopt", "keys-rotate", "brand-clear")
 # Root verbs that ask the owner to type the realm name (they keep stdin).
 TYPED_VERBS = ("retire", "offbox-adopt")
 # The owner's gate probe of the running Caddy (writes the record identity deploys need).
@@ -44,6 +44,7 @@ _FLAGS = {
     "rotate": {"--staging", "--revoke-previous", "--revoke-sessions"},
     # The name hint is personal data: it comes on stdin, never on argv (ps, sudo logs).
     "invite": {"--realm-admin", "--name-hint-stdin"},
+    "keys-rotate": {"--retire-previous-now"},
 }
 _VALUED = {"invite": {"--role", "--ttl"}, "reinvite": {"--ttl"}}
 _USAGE = {
@@ -56,6 +57,7 @@ _USAGE = {
     "enable": "enable <realm> <user_id>", "reinvite": "reinvite <realm> <user_id> [--ttl SECONDS]",
     "reconcile": "reconcile <realm>", "retire": "retire <realm>", "prune": "prune <realm>",
     "offbox-adopt": "offbox-adopt <realm>",
+    "keys-rotate": "keys-rotate <realm> [--retire-previous-now]", "brand-clear": "brand-clear <realm>",
 }
 
 
@@ -84,6 +86,7 @@ class Request:
     staging: bool = False
     revoke_previous: bool = False
     revoke_sessions: bool = False
+    retire_previous_now: bool = False
     realm_admin: bool = False
     roles: tuple[str, ...] = ()
     ttl: int | None = None

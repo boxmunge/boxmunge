@@ -29,6 +29,7 @@ import sys
 from typing import Any
 
 from boxmunge import identity_client
+from boxmunge.cmd_hint import cmd_hint
 from boxmunge.identity.uses import gated_routes, uses_identity  # noqa: F401  (re-exported)
 from boxmunge.log import log_error
 from boxmunge.release_target import DeployRefused
@@ -127,7 +128,7 @@ def require_env_file(paths, project: str, manifest: dict[str, Any], *, staging: 
     if not os.path.lexists(path):
         raise DeployRefused([f"The identity helper reported success but {path} doesn't exist, so "
                              f"{project}'s OIDC service would start without its sign-in settings. Deploy "
-                             f"again; if it repeats, run boxmunge identity status {project} and report it."])
+                             f"again; if it repeats, run `{cmd_hint(f'identity status {project}')}` and report it."])
 
 
 def revert_after(paths, project: str, failure: BaseException) -> None:
