@@ -126,3 +126,13 @@ def test_the_probe_failure_hint_names_the_revert(box, monkeypatch):
     gate_probe.record(box, f"{REPO}@{D2}", [gate_probe.Problem("cookie", "cookie check failed.")])
     monkeypatch.setattr(gate_probe, "running_image", lambda paths: f"{REPO}@{D2}")
     assert caddy_revert.COMMAND in gate_probe.deploy_blocked(box)
+
+
+def test_a_recreate_that_fails_after_the_ledger_moved_is_audited_as_failed(box):
+    def broken(paths):
+        raise StateError("Caddy was not recreated on the reverted digest (pull failed)")
+    with pytest.raises(StateError, match="not recreated"):
+        caddy_revert.revert(box, recreate=broken, probe=lambda p: pytest.fail("probed"))
+    (audit,) = [json.loads(line) for line in box.audit_log.read_text().splitlines()]
+    assert audit["outcome"] == "failed" and "did not finish" in audit["message"]
+    assert _entry(box).approved.digest == D1          # the ledger names the reverted digest, as the line says

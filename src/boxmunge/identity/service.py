@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from importlib import resources
 
 from boxmunge.identity import host_paths
-from boxmunge.identity.image_check import ImageRefused, Verified, box_pin, ensure_image, read_verified
+from boxmunge.identity.image_check import ImageRefused, Verified, box_pin, ensure_image, verified_for
 
 INGRESS = "boxmunge-idp-ingress"
 PROBE_UNIT = "boxmunge-identity-probe.service"
@@ -59,7 +59,8 @@ def start_errors() -> tuple[type[BaseException], ...]:
     from boxmunge.identity.offbox import OffboxError
     from boxmunge.identity.root_dir import RootDirError
     from boxmunge.userns.offset import RemapError
-    return (ServiceError, ImageRefused, HostSetupError, RemapError, CollectError, OffboxError, BackupsBusy,
+    from boxmunge.identity.image_switch import SwitchFailed
+    return (ServiceError, SwitchFailed, ImageRefused, HostSetupError, RemapError, CollectError, OffboxError, BackupsBusy,
             IdentityRefusal, RootDirError, ConfigError, OSError, ValueError)
 
 
@@ -141,17 +142,18 @@ def _digest_of(reference: str) -> str:
     return reference.rpartition("@")[2] if "@" in reference else reference
 
 
-def render_compose(paths, verified: Verified) -> str:
+def render_compose(paths, image: str) -> str:
+    """The compose file for `image`, a digest reference (Verified.reference)."""
     template = resources.files("boxmunge.identity").joinpath("compose.yml").read_text(encoding="utf-8")
     return string.Template(template).substitute(
-        IMAGE=verified.reference, IDENTITY=str(host_paths.identity_root(paths)),
+        IMAGE=image, IDENTITY=str(host_paths.identity_root(paths)),
         RUN=str(host_paths.RUN_ROOT), TOKEN_DIR=str(host_paths.token_dir(paths)))
 
 
-def _write_compose(paths, verified: Verified) -> bool:
+def _write_compose(paths, image: str) -> bool:
     """Write compose.yml; True when it changed (or is new)."""
     from boxmunge.fileutil import atomic_write_bytes
-    path, text = host_paths.compose_file(paths), render_compose(paths, verified).encode()
+    path, text = host_paths.compose_file(paths), render_compose(paths, image).encode()
     try:
         if path.read_bytes() == text:   # root's 0600 file in root's 0711 identity/
             return False
@@ -161,11 +163,11 @@ def _write_compose(paths, verified: Verified) -> bool:
     return True
 
 
-def _up(paths, verified: Verified, docker: Docker, *, exists: bool) -> None:
-    """compose up on `verified`. A changed definition would let Compose recreate
+def _up(paths, image: str, docker: Docker, *, exists: bool) -> None:
+    """compose up on `image`. A changed definition would let Compose recreate
     signer and admin while front still runs, so the old containers are stopped
     first, in order."""
-    if _write_compose(paths, verified) and exists:
+    if _write_compose(paths, image) and exists:
         stop_containers(docker)
     docker.compose_up(host_paths.compose_file(paths))
 
@@ -206,15 +208,36 @@ def start(paths, *, docker: Docker | None = None, progress: Callable[[str], None
     prepare_host(paths)
     running = docker.container_image(host_paths.CONTAINERS[1])
     if running is None or _digest_of(running) == verified.digest:
-        _up(paths, verified, docker, exists=running is not None)
+        _up(paths, verified.reference, docker, exists=running is not None)
         return []
-    start_containers(docker)        # the old image serves the snapshots
+    from_digest = _digest_of(running)
     backups = backups_factory(paths)
-    image_switch.switch(backups, _digest_of(running), verified.digest, stop=lambda: stop_containers(docker),
-                        start=lambda: _up(paths, verified, docker, exists=False), progress=progress)
+    try:
+        start_containers(docker)        # the old image serves the snapshots
+        snapshots = None
+    except ServiceError as exc:
+        progress(f"The running identity service isn't healthy ({exc}); switching away from it without "
+                 f"snapshots through it.")
+        snapshots = lambda: offline_snapshots(backups, from_digest, _realm_ids(paths), progress)  # noqa: E731
+    image_switch.switch(backups, from_digest, verified.digest, stop=lambda: stop_containers(docker),
+                        start=lambda: _up(paths, verified.reference, docker, exists=False),
+                        fallback=lambda: _up(paths, running, docker, exists=False),
+                        snapshots=snapshots, progress=progress)
     lines, alerts = image_switch.realm_lines(backups.idp.call("health", {}))
     image_switch.alert(paths, alerts)
     return lines
+
+
+def offline_snapshots(backups, running_pin, realm_ids, progress):
+    from boxmunge.identity.backup import pre_upgrade_offline
+    return pre_upgrade_offline(backups, running_pin, realm_ids, progress)
+
+
+def _realm_ids(paths) -> dict[str, str]:
+    """realms.json's ready realms -> realm_id (the box's own record, no service needed)."""
+    from boxmunge.identity import realms
+    data = realms.load(paths) or realms.empty()
+    return {name: entry["id"] for name, entry in data["realms"].items() if entry["state"] == "ready"}
 
 
 def prepare(paths) -> str | None:
@@ -283,14 +306,15 @@ def stop_after_last_retire(paths) -> list[str]:
 
 
 def pinned(paths) -> Verified | None:
-    """The image the service was last checked to run (digest and version): what P6's health compares against."""
-    return read_verified(paths)
+    """This release's pinned image as checked on this box (digest and version), or None
+    before it was checked: what P6's health compares the running service against."""
+    return verified_for(paths, box_pin().digest)
 
 
 def service_state(paths, docker: Docker | None = None) -> dict:
     """For `identity status`: enabled, active, and the digest each container runs."""
     docker = docker or Docker()
-    pin = read_verified(paths)
+    pin = pinned(paths)
     return {"enabled": systemctl("is-enabled", "--quiet", host_paths.UNIT) == 0,
             "active": systemctl("is-active", "--quiet", host_paths.UNIT) == 0,
             "pinned": None if pin is None else {"digest": pin.digest, "version": pin.version},

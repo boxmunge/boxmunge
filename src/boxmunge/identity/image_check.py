@@ -12,9 +12,10 @@ release workflow) names the image by digest. Before the image runs:
   workflow (image_pin.verify_signature, the starter's identity).
 
 Each failure refuses, naming the fix. What passed is recorded in root's
-identity/service.json (digest, version, when), so a later start of the same
-digest (a reboot, say) needs no network. That record is also the pinned
-version P6's health compares the service's `health.version` against.
+identity/service.json (the last VERIFIED_KEEP digests, each with its version
+and when), so a later start of the same digest, or a rollback to a recent
+one, needs no network. P6's health compares against the current release's
+pin through service.pinned.
 
 A `local_build: true` pin is accepted only on a rehearsal VM: a box whose
 REHEARSAL_MARKER is a root-owned plain file nobody else can write. Its
@@ -37,6 +38,7 @@ from boxmunge.identity.image_pin import (
 REHEARSAL_MARKER = Path("/etc/boxmunge-rehearsal-vm")
 CONTRACT_LABEL, VERSION_LABEL = "tungstenn.contract", "org.opencontainers.image.version"
 PULL_TIMEOUT = 300
+VERIFIED_KEEP = 4     # a rollback to a recent pin needs no network
 _STATE_KEYS = {"digest", "version", "local_build", "verified_at"}
 
 
@@ -142,28 +144,40 @@ def _signature(pin: IdpPin, release: str) -> None:
                            f"from its signed release, or report it.") from exc
 
 
-def read_verified(paths) -> Verified | None:
-    """The last image that passed every check here, or None."""
+def read_verified(paths) -> list[Verified]:
+    """The last VERIFIED_KEEP images that passed every check here, oldest first."""
     path = host_paths.service_state_file(paths)
     try:
         raw = path.read_bytes()   # root's 0600 file in root's 0711 identity/
     except FileNotFoundError:
-        return None
+        return []
     try:
         doc = json.loads(raw)
-        if set(doc) != _STATE_KEYS:
+        if set(doc) != {"verified"} or not isinstance(doc["verified"], list):
             raise ValueError(f"keys {sorted(doc)}")
-        return Verified(doc["digest"], doc["version"], doc["local_build"])
-    except (ValueError, TypeError) as exc:
+        out = []
+        for row in doc["verified"]:
+            if set(row) != _STATE_KEYS:
+                raise ValueError(f"record keys {sorted(row)}")
+            out.append(Verified(row["digest"], row["version"], row["local_build"]))
+        return out
+    except (ValueError, TypeError, AttributeError) as exc:
         raise ImageRefused(f"{path} is not the record this release writes ({exc}). Remove it as root; the next "
                            f"start checks the image again.") from exc
 
 
+def verified_for(paths, digest: str) -> Verified | None:
+    """The record of `digest`, when it passed here among the last VERIFIED_KEEP."""
+    return next((v for v in reversed(read_verified(paths)) if v.digest == digest), None)
+
+
 def _record(paths, verified: Verified) -> None:
     from boxmunge.fileutil import atomic_write_bytes
-    doc = {"digest": verified.digest, "version": verified.version, "local_build": verified.local_build,
-           "verified_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-    atomic_write_bytes(host_paths.service_state_file(paths), (json.dumps(doc, indent=1) + "\n").encode(),
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    kept = [v for v in read_verified(paths) if v.digest != verified.digest] + [verified]
+    rows = [{"digest": v.digest, "version": v.version, "local_build": v.local_build, "verified_at": now}
+            for v in kept[-VERIFIED_KEEP:]]
+    atomic_write_bytes(host_paths.service_state_file(paths), (json.dumps({"verified": rows}, indent=1) + "\n").encode(),
                        0o600, (os.geteuid(), os.getegid()), refuse_link=True)
 
 
@@ -173,7 +187,7 @@ def ensure_image(paths, pin: IdpPin, release: str) -> Verified:
     doc = _fetch(pin)
     version = _labels(doc, pin)
     verified = Verified(pin.digest, version, pin.local_build)
-    if read_verified(paths) == verified:
+    if verified_for(paths, pin.digest) == verified:
         return verified
     if not pin.local_build:
         _signature(pin, release)

@@ -653,6 +653,14 @@ repo-wide guard test, then the unit tests of the modules you changed against `or
 
 Agent briefs: tell the agent to run `make check` before pushing, not a list of test names.
 
+**Identity service rehearsals.** A rehearsal VM that runs a locally built identity service image
+(an uncommitted `src/boxmunge/identity/image_pin.json` with `"local_build": true`, from
+`scripts/build-idp-image.sh` or a `docker build` of tungstenn-ng on the VM) must be provisioned with
+the rehearsal marker: `install -m 0644 -o root -g root /dev/null /etc/boxmunge-rehearsal-vm`. Every
+other box refuses a `local_build` pin (`boxmunge.identity.image_check`). The pin's digest is the
+image's ID on the VM. `tests/integration/test_identity_token_access.py` (root and Docker) runs at the
+VM gate; set `BOXMUNGE_TEST_USERNS_OFFSET` on a remapped daemon.
+
 ## Dependencies are hash-pinned
 
 Every install in CI uses `pip install --require-hashes` against checked-in requirements files, and

@@ -149,3 +149,18 @@ def test_a_missing_rehearsal_image_is_never_pulled(box, monkeypatch):
     with pytest.raises(ImageRefused, match="not in this box's image store"):
         ensure_image(box[0], LOCAL_PIN, "0.14.0")
     assert not any(c[0] == "pull" for c in docker.calls)
+
+
+def test_the_last_four_checked_digests_are_kept_so_a_rollback_needs_no_network(box, monkeypatch):
+    paths, signed = box
+    digests = ["sha256:" + c * 64 for c in "123456"]
+    for d in digests:
+        docker = Docker(repo_digests=[f"{IDP_IMAGE_REPOSITORY}@{d}"])
+        monkeypatch.setattr(image_check, "_docker", docker)
+        ensure_image(paths, IdpPin(d, SOURCE), "0.14.0")
+    assert [v.digest for v in image_check.read_verified(paths)] == digests[-image_check.VERIFIED_KEEP:]
+    signed.clear()
+    monkeypatch.setattr(image_check, "_docker", Docker(repo_digests=[f"{IDP_IMAGE_REPOSITORY}@{digests[-2]}"]))
+    ensure_image(paths, IdpPin(digests[-2], SOURCE), "0.14.0")      # back to the previous pin
+    assert signed == []
+    assert image_check.verified_for(paths, digests[0]) is None

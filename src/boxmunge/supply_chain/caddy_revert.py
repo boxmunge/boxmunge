@@ -155,8 +155,13 @@ def revert(paths: BoxPaths, *, recreate=None, probe=None) -> list[str]:
         doc = read_history(paths)
         doc["reverted"] = (doc["reverted"] + [current])[-KEEP:]
         _write(paths, doc)
-        (recreate or _recreate)(paths)
-        problems = (probe or run_live)(paths)
+        try:
+            (recreate or _recreate)(paths)
+            problems = (probe or run_live)(paths)
+        except (StateError, OSError) as e:
+            # The ledger and the override already name the previous digest: say so in the audit.
+            _audit(paths, current, previous, False, failed=str(e))
+            raise
     finally:
         os.close(lock)
     lines = [f"Caddy runs {previous} again (reverted from {current}, which is not offered again)."]
@@ -181,11 +186,18 @@ def _recreate(paths: BoxPaths) -> None:
                          f"name it already. Start it with: {restore_command(paths, target)}") from e
 
 
-def _audit(paths: BoxPaths, from_image: str, to_image: str, probe_passed: bool) -> None:
+def _audit(paths: BoxPaths, from_image: str, to_image: str, probe_passed: bool, *,
+           failed: str | None = None) -> None:
     from boxmunge.api.audit import AuditLog, audit_record
-    from boxmunge.log import log_operation
-    message = f"Caddy reverted from {from_image} to {to_image}; gate probe {'passed' if probe_passed else 'failed'}"
-    log_operation("supply-chain", message, paths)
+    from boxmunge.log import log_error, log_operation
+    if failed is None:
+        message = (f"Caddy reverted from {from_image} to {to_image}; gate probe "
+                   f"{'passed' if probe_passed else 'failed'}")
+        log_operation("supply-chain", message, paths)
+    else:
+        message = (f"Caddy's approval and override were reverted from {from_image} to {to_image}, but the "
+                   f"revert did not finish: {failed}")
+        log_error("supply-chain", message, paths)
     AuditLog(paths.audit_log, create=False).append(
-        audit_record("operator:supervisor", ACTION, "succeeded",
+        audit_record("operator:supervisor", ACTION, "failed" if failed else "succeeded",
                      params={"from": from_image, "to": to_image, "probe_passed": probe_passed}, message=message))
