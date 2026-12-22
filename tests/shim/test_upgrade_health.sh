@@ -34,6 +34,8 @@ stub "$FIXTURE/venv/bin/pip" 'exit 0'
 stub "$FIXTURE/venv/bin/boxmunge-server" 'case "$1" in
     --version) echo "boxmunge 1.5.0" ;;
     health) eval "$NEW_HEALTH"; exit ;;
+    upgrade) [[ ! -e "$BOXMUNGE_APID_HOLD" ]] || echo "apply: held" >> "$BOXMUNGE_ROOT/calls"
+        [[ -z "${APPLY_FAILS:-}" ]] || exit 1 ;;
 esac
 exit 0'
 stub "$FIXTURE/venv/bin/python" 'if [[ "$1" == "-" ]]; then cat >/dev/null; exit 0; fi
@@ -92,6 +94,29 @@ expect 1 "Rollback complete" "a new error after the swap rolls back"
     && pass "the rollback names the new error and 1.4.0 is live" || fail "live $(live): $OUT"
 grep -q "report stage=health_immediate detail=new_health_errors: caddy" "$BOXMUNGE_ROOT/calls" \
     && pass "the failure report names the new error" || fail "calls: $(cat "$BOXMUNGE_ROOT/calls")"
+drop_root
+
+# With the UI on, the API services whose sockets listen are started on the
+# release being replaced and held (no idle exit) until the apply has run;
+# the hold ends after the apply, and also when the upgrade rolls back.
+export SHIM_API_SOCKETS=$'boxmunge-apid-gate.socket loaded active listening gate\nboxmunge-apid@1114096.socket loaded active listening plugin\n'
+upgrade "health-report 1" "health-report 1"
+expect 0 "probation started" "an upgrade with the UI on enters probation"
+calls="$(cat "$BOXMUNGE_ROOT/calls")"
+[[ "$calls" == *"systemctl start boxmunge-apid-gate.service"*"systemctl start boxmunge-apid@1114096.service"*"apply: held"* ]] \
+    && pass "the API services are started before the swap and held through the apply" || fail "calls: $calls"
+[[ ! -e "$BOXMUNGE_APID_HOLD" ]] && pass "the hold ends after the apply" || fail "the hold is still there"
+drop_root
+APPLY_FAILS=1 upgrade "health-report 1" "health-report 1"
+expect 1 "Rollback complete" "a held upgrade whose apply fails rolls back"
+[[ "$(cat "$BOXMUNGE_ROOT/calls")" == *"apply: held"* && ! -e "$BOXMUNGE_APID_HOLD" ]] \
+    && pass "a rolled-back apply ends the hold" || fail "the hold survived the rollback, or never held"
+drop_root
+unset SHIM_API_SOCKETS
+upgrade "health-report 1" "health-report 1"
+calls="$(cat "$BOXMUNGE_ROOT/calls")"
+[[ "$calls" != *"systemctl start"* && "$calls" != *"apply: held"* ]] \
+    && pass "without the UI nothing is started or held" || fail "calls: $calls"
 drop_root
 
 # Health that gives no report before the upgrade leaves no baseline: every

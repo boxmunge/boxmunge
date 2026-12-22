@@ -485,3 +485,39 @@ restore_slot_units() {
         bm_log error upgrade "systemd units restore incomplete" "{\"slot\": \"$1\"}"
     fi
 }
+
+# The gate's and the plugins' API services (boxmunge-apid-gate, boxmunge-apid@N)
+# exit when idle (0.13.7) and their sockets start them on the next request. A
+# start after the swap and before the apply would run the new release on state
+# the apply has not migrated yet (plugin grants, plugin repair). So across that
+# window they are kept running on the release being replaced: the hold file
+# stops an idle exit, every service whose socket listens is started now, and
+# the apply's platform-service refresh restarts them on the new code. Without
+# the UI no socket listens and nothing is held. release_apid_hold runs after
+# the apply and from the EXIT trap (cleanup_scratch); a hold a killed upgrade
+# leaves only keeps the services running until boot empties /run.
+APID_HOLD_FILE="${BOXMUNGE_APID_HOLD:-/run/boxmunge/apid-upgrade-hold}"
+APID_HELD=""
+hold_apid_services() {
+    local sockets unit
+    if ! sockets="$(systemctl list-units --plain --no-legend --state=listening \
+            'boxmunge-apid-gate.socket' 'boxmunge-apid@*.socket')"; then
+        log "WARN: cannot list the API sockets; a sign-in during the upgrade may start the new release before its apply"
+        return 0
+    fi
+    [[ -n "$sockets" ]] || return 0
+    mkdir -p "${APID_HOLD_FILE%/*}"
+    : > "$APID_HOLD_FILE"
+    APID_HELD=1
+    while read -r unit _; do
+        [[ "$unit" =~ ^boxmunge-apid(-gate|@[0-9]+)\.socket$ ]] || continue
+        systemctl start "${unit%.socket}.service" \
+            || log "WARN: could not start ${unit%.socket}.service before the swap; a sign-in during the upgrade starts it on the new release"
+    done <<< "$sockets"
+}
+
+release_apid_hold() {
+    [[ -n "$APID_HELD" ]] || return 0
+    rm -f "$APID_HOLD_FILE"
+    APID_HELD=""
+}

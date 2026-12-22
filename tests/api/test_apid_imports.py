@@ -2,8 +2,8 @@
 """Pin what the gate and the per-plugin frontends load at start. Each is a
 resident (if idle-exiting) Python process per box or per plugin, so modules
 they never use are memory every box pays for. Before 0.13.7 both loaded the
-whole action set: about 700 modules and ~48 MB peak RSS, against ~200 / ~22 MB
-(frontend) and ~290 / ~28 MB (gate) now."""
+whole action set: about 700 modules (440 of them boxmunge's) and ~48 MB peak
+RSS, against ~200 / ~22 MB (frontend) and ~290 / ~28 MB (gate) now."""
 import json
 import subprocess
 import sys
@@ -19,31 +19,50 @@ NEVER = ("boxmunge.api.actions", "boxmunge.api.invoke", "boxmunge.api.host",
          "boxmunge.notify", "boxmunge.alert_channels", "boxmunge.commands",
          "boxmunge.api.dev", "boxmunge.cve", "boxmunge.snapshot_trust")
 
-ENTRIES = {
-    # --installed-uid: apid's entry and the frontend it serves.
-    "frontend": ("boxmunge.api.apid", "boxmunge.api.frontend", "boxmunge.api.idle_exit"),
-    # --gate: apid's entry and what ui_runtime.build loads for the gate.
-    "gate": ("boxmunge.api.apid", "boxmunge.api.ui_runtime", "boxmunge.api.ui_api",
-             "boxmunge.api.idle_exit"),
+# What each process has loaded once it is ready to serve: apid's entry, then
+# the app its mode builds. The gate is built for real (ui_runtime.build) on
+# a scratch box; only root's ownership checks and key files are stood in for.
+STARTS = {
+    "frontend": """
+import boxmunge.api.apid, boxmunge.api.idle_exit
+from boxmunge.api.frontend import Frontend
+Frontend()
+""",
+    "gate": """
+import os
+from pathlib import Path
+import boxmunge.api.apid, boxmunge.api.idle_exit
+from boxmunge.api import root_state, ui_runtime
+from boxmunge.paths import BoxPaths
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+root_state.OWNER, root_state.GROUP = os.getuid(), os.getgid()
+paths = BoxPaths(Path(os.environ["BM_ROOT"]))
+paths.config.mkdir(mode=0o755)
+ui_runtime.read = lambda paths: {"version": 1, "auth_host": "auth.example.com"}
+ui_runtime.key_bytes = lambda path, **kw: b"k" * 32
+ui_runtime.private_key = lambda paths: Ed25519PrivateKey.generate()
+assert type(ui_runtime.build(paths)).__name__ == "GateApiApp"
+""",
 }
-CEILING = {"frontend": 230, "gate": 330}
+# boxmunge modules only, so a Python release that reshuffles the stdlib
+# cannot trip it. Before 0.13.7 both loaded about 440.
+CEILING = {"frontend": 40, "gate": 75}
 
 
-def _loaded(modules):
-    code = (f"import sys\nfor m in {list(modules)!r}: __import__(m)\n"
-            "import json; print(json.dumps(sorted(sys.modules)))")
+def _loaded(start, root):
+    code = start + "\nimport json, sys; print(json.dumps(sorted(sys.modules)))"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
-                         env={"PYTHONPATH": str(SRC), "PATH": "/usr/bin:/bin"})
-    return json.loads(out.stdout)
+                         env={"PYTHONPATH": str(SRC), "PATH": "/usr/bin:/bin", "BM_ROOT": str(root)})
+    return json.loads(out.stdout.splitlines()[-1])
 
 
-@pytest.mark.parametrize("mode", sorted(ENTRIES))
-def test_startup_imports_stay_small(mode):
-    loaded = _loaded(ENTRIES[mode])
+@pytest.mark.parametrize("mode", sorted(STARTS))
+def test_startup_imports_stay_small(mode, tmp_path):
+    loaded = [m for m in _loaded(STARTS[mode], tmp_path) if m == "boxmunge" or m.startswith("boxmunge.")]
     heavy = [m for m in loaded if any(m == n or m.startswith(n + ".") for n in NEVER)]
     assert heavy == [], f"{mode} loads {heavy}; import them where they are used"
     assert len(loaded) <= CEILING[mode], (
-        f"{mode} loads {len(loaded)} modules (ceiling {CEILING[mode]}); "
+        f"{mode} loads {len(loaded)} boxmunge modules (ceiling {CEILING[mode]}); "
         "check what grew before raising the ceiling")
 
 

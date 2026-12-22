@@ -4270,7 +4270,13 @@ so a dashboard nobody is looking at holds no memory for them. The first request 
 spell takes about a second longer. An open dashboard tab or a status screen keeps them running.
 While stopped, `systemctl status` shows them as inactive with `TriggeredBy:` their socket; that
 is normal, and the socket shows `active (listening)`. The app worker (`boxmunge-apid-worker`)
-always runs, since it records the usage history.
+always runs, since it records the usage history. During an upgrade both stay running on the
+release being replaced until the new release has applied, then restart on it.
+If one fails to start ten times in a minute, systemd stops starting it and its socket stops
+listening, so the dashboard answers that the gate cannot reach apid. Fix the cause the journal
+names (`journalctl -u boxmunge-apid-gate`), then, as root, run
+`systemctl reset-failed boxmunge-apid-gate.service boxmunge-apid-gate.socket` and
+`systemctl start boxmunge-apid-gate.socket` (the same for `boxmunge-apid@<uid>`).
 
 ### OS security updates
 

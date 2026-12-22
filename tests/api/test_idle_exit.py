@@ -174,3 +174,25 @@ def test_idle_exit_units_restart_only_on_failure_and_start_from_their_socket(uni
     # Nothing starts these services but a connection.
     assert "Wants=" not in sock and "WantedBy=sockets.target" in sock
     assert "Accept=yes" not in sock
+    # Many starts a day: a short failure retries and does not exhaust the limit.
+    unit_section, _, service_section = service.partition("[Service]")
+    assert "StartLimitIntervalSec=60" in unit_section and "StartLimitBurst=10" in unit_section
+    assert "RestartSec=2" in service_section
+
+
+@linux_only
+def test_an_upgrade_hold_keeps_a_quiet_server_up(listener, tmp_path, monkeypatch):
+    from boxmunge.api import idle_exit
+    hold = tmp_path / "hold"
+    hold.touch()
+    monkeypatch.setattr(idle_exit, "HOLD", hold)
+    sock, _ = listener
+    server = _server(sock, _App(), 0.1)
+    thread = _run(server)
+    time.sleep(0.6)
+    assert thread.is_alive() and not server.idled
+    hold.unlink()
+    thread.join(5)
+    assert server.idled
+    server.server_close()
+    server.drain()
