@@ -114,6 +114,7 @@ def test_an_unnamed_journal_is_refused_after_every_other_one_is_stored(ibox):
     text = str(raised.value)
     assert blog_id in text and str(host_paths.journal_dir(ibox.paths) / f"{blog_id}.jsonl") in text
     assert "Fix: copy that file off the box now" in text and "Report it" not in text
+    assert "neither this box's records" in text and "disagree" not in text and raised.value.conflicts == {}
     assert any(r["role"] == "latest" for r in ibox.store.journal_records("shop"))
     assert any(r["role"] == "latest" for r in ibox.store.journal_records(INSTANCE))
     assert blog_id not in ibox.store.realms() and "blog" not in ibox.store.realms()
@@ -257,15 +258,49 @@ def test_a_good_instance_journal_name_names_it_and_a_bad_realm_id_is_ignored(ibo
     assert set(exported) == {"shop", "blog", INSTANCE} and "escape" not in ibox.store.realms()
 
 
-def test_two_ids_with_one_name_leave_both_unnamed(ibox):
+def test_a_live_realms_name_claimed_by_a_retired_id_stays_the_live_realms(ibox):
     blog_id = _unnamed(ibox)
     shop_id = ibox.fake.realms["shop"].realm_id
     _instance_line(ibox, blog_id, "shop")
     with pytest.raises(UnnamedJournals) as raised:
         ibox.backups().export_journals({shop_id: "shop"})
-    assert sorted(raised.value.realm_ids) == sorted([shop_id, blog_id])
-    assert set(raised.value.exported) == {INSTANCE} and "shop" not in ibox.store.realms()
-    assert "two realm ids with one name" in str(raised.value)
+    assert raised.value.realm_ids == [blog_id] and set(raised.value.exported) == {"shop", INSTANCE}
+    assert raised.value.conflicts == {blog_id: {"shop": ["the instance journal"]}}
+    text = str(raised.value)
+    assert f"{blog_id} is named shop by the instance journal" in text and "sources disagree" in text
+    assert "Fix: copy that file off the box now (as root)" in text and "neither this box's records" not in text
+    assert [r["journal"] for r in ibox.store.journal_records("shop") if r["role"] == "latest"] == [shop_id]
+
+
+def test_the_live_realm_keeps_shipping_while_a_retired_id_claims_its_name(ibox):
+    blog_id = _unnamed(ibox)
+    _instance_line(ibox, blog_id, "shop")
+    state, _ = tick(ibox.backups())
+    first = state["realms"]["shop"]["exported_seq"]
+    assert state["unnamed"]["realm_ids"] == [blog_id]
+    ibox.fake.journal(ibox.fake.realms["shop"], "signout.everywhere", {"user_id": "u1"})   # a new line
+    ibox.later(minutes=5)
+    state, lines = tick(ibox.backups())
+    assert state["realms"]["shop"]["exported_seq"] == ibox.fake.realms["shop"].journal[-1]["seq"] > first
+    ibox.later(minutes=5)
+    _state, lines = tick(ibox.backups())                                 # nothing new: no export each tick
+    assert not any(line.startswith("Exported") for line in lines)
+
+
+def test_two_retired_ids_sharing_a_name_are_both_left_unnamed(ibox):
+    from boxmunge.identity import realms
+    blog_id = _unnamed(ibox)
+    ibox.deploy("forum", manifest("forum"))
+    forum = ibox.fake.realms.pop("forum")
+    ibox.fake.retired["forum"] = forum
+    realms.save_realm(ibox.paths, "forum", None)
+    _instance_line(ibox, blog_id, "old")
+    _instance_line(ibox, forum.realm_id, "old")
+    with pytest.raises(UnnamedJournals) as raised:
+        ibox.backups().export_journals({ibox.fake.realms["shop"].realm_id: "shop"})
+    assert sorted(raised.value.realm_ids) == sorted([blog_id, forum.realm_id])
+    assert set(raised.value.conflicts) == {blog_id, forum.realm_id} and "old" not in ibox.store.realms()
+    assert f"{forum.realm_id} is named old by the instance journal" in str(raised.value)
 
 
 def test_one_id_named_two_ways_is_left_unnamed(ibox):
@@ -275,6 +310,7 @@ def test_one_id_named_two_ways_is_left_unnamed(ibox):
     with pytest.raises(UnnamedJournals) as raised:
         ibox.backups().export_journals({ibox.fake.realms["shop"].realm_id: "shop"})
     assert raised.value.realm_ids == [blog_id] and "blog" not in ibox.store.realms()
+    assert f"{blog_id} is named blog by the instance journal, blogx by the instance journal" in str(raised.value)
 
 
 def test_a_store_owner_that_is_not_a_realm_name_is_refused_before_any_path(ibox):
