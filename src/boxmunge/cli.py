@@ -22,6 +22,7 @@ from boxmunge.commands.deploy import cmd_deploy
 from boxmunge.commands.doctor import cmd_doctor
 from boxmunge.commands.domains_cmd import cmd_domain, cmd_domains
 from boxmunge.commands.help import cmd_help, cmd_agent_help, cmd_init_host
+from boxmunge.commands.identity_cmd import cmd_identity
 from boxmunge.commands.log_cmd import cmd_log
 from boxmunge.commands.logs import cmd_logs
 from boxmunge.commands.promote_cmd import cmd_promote
@@ -91,6 +92,7 @@ from boxmunge.commands.app_keys_ensure import cmd_app_keys
 # Command registry: name -> handler function
 COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "ui": cmd_ui,
+    "identity": cmd_identity,
     "plugin": cmd_plugin,
     "plugin-consent": cmd_plugin_consent,
     "app-keys": cmd_app_keys,

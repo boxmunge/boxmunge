@@ -80,6 +80,10 @@ ALLOWED_COMMANDS: set[str] = {
     # Supply chain: the views, approve, pin and unpin. skip-cooldown,
     # accept-drift and --host are refused by operator_only_reason below.
     "supply-chain",
+    # Application identity: the deploy-side verbs; the owner's steps (reconcile,
+    # retire, prune, restore, offbox-adopt, keys-rotate, brand clear) are
+    # refused by operator_only_reason below.
+    "identity",
     # Self-test
     "self-test",
     # Upgrade (auto-update is root's: its timer runs it, and it locks
@@ -139,6 +143,15 @@ def _supply_chain_operator_only(args: list[str]) -> str | None:
     return None
 
 
+def _identity_operator_only(args: list[str]) -> str | None:
+    """An owner's identity step: it runs as root, never through the deploy shell."""
+    from boxmunge.commands.identity_cmd import ROOT_SUBCOMMANDS
+    if args[:1] and args[0] in ROOT_SUBCOMMANDS:
+        return (f"identity {args[0]} is the owner's step: run it as the supervisor account: "
+                f"sudo boxmunge-server identity {' '.join(shlex.quote(a) for a in args)}")
+    return None
+
+
 def operator_only_reason(command: str, args: list[str]) -> str | None:
     """Why this form of an allowed command is refused here, or None.
 
@@ -164,6 +177,8 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
         )
     if command == "supply-chain":
         return _supply_chain_operator_only(args)
+    if command == "identity":
+        return _identity_operator_only(args)
     # An allow-list: only the read-only forms (`show`, help, and a bare
     # `backup-key` for its usage error); everything else is root's.
     if command == "backup-key" and args and args[0] not in ("show", "-h", "--help"):

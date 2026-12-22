@@ -33,12 +33,12 @@ from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
 from boxmunge.api.schema import BOOLEAN, INTEGER, NULLABLE_STRING, STRING, arr, nullable, obj
+from boxmunge.cmd_hint import cmd_hint
 
 REALM_PATTERN = "[a-z0-9][a-z0-9-]{0,62}"
 ROLE_PATTERN = "[a-z][a-z0-9_-]{0,31}"
 USER_PATTERN = "[0-7][0-9a-hjkmnp-tv-z]{25}"
 TTL_MIN, TTL_MAX = 600, 1_209_600
-SSH_ONLY = "Identity commands run over SSH: boxmunge identity ..."
 _SSH_KINDS = frozenset({PrincipalKind.OPERATOR, PrincipalKind.AGENT})
 
 PROJECT_SCOPED = frozenset({"identity.status", "identity.rotate_secret"})
@@ -85,7 +85,7 @@ def helper_call(paths: Any, verb: str, args: dict[str, Any]) -> dict[str, Any]:
 
 def _call(ctx: ActionContext, verb: str, args: dict[str, Any]) -> dict[str, Any]:
     if ctx.principal.kind not in _SSH_KINDS:
-        raise ActionError(ErrorCode.UNAVAILABLE, SSH_ONLY)
+        raise ActionError(ErrorCode.UNAVAILABLE, f"Identity commands run over SSH: {cmd_hint('identity ...')}")
     return helper_call(ctx.paths, verb, args)
 
 
@@ -192,8 +192,7 @@ def _action(name: str, summary: str, params: dict[str, Any], result: dict[str, A
             ) -> Action:
     return Action(
         name=name, tier=Tier.GOVERN, summary=summary, params=obj(params, optional=optional),
-        result=result, handler=handler, locks=("project",) if project else (), cli=None,
-        # P7b sets cli="identity" when it adds the command.
+        result=result, handler=handler, locks=("project",) if project else (), cli="identity",
         mcp=agent, agent_allowed=agent, risk=Risk.HIGH,
         kinds=_SSH_KINDS if agent else frozenset({PrincipalKind.OPERATOR}))
 

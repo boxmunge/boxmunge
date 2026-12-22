@@ -28,7 +28,7 @@ Usage: boxmunge agent-help [topic]
 
 AI agent orientation. Topics: architecture, operations, conventions, rules,
 security, supply-chain, archetypes, cve, cve-incident, writable, images,
-upgrade.""",
+upgrade, identity.""",
     "init-host": """\
 Usage: boxmunge init-host
 
@@ -157,9 +157,12 @@ the upgrade shim before a platform rollback swaps back (an older release
 does not know the staged slot); a failure is alerted with that project's
 manual commands and never blocks the rollback. Operator-only: run as root.""",
     "rollback": """\
-Usage: boxmunge rollback <project> [--yes] [--allow-security-regression --reason TEXT]
+Usage: boxmunge rollback <project> [--yes] [--leave-realm] [--allow-security-regression --reason TEXT]
 
 Restore the previous deployment. Does not support --dry-run.
+A rollback never changes a project's realm: one that would is refused.
+--leave-realm lets a rollback to a release without identity: leave its realm
+once the rollback is live (the last member of a realm cannot leave this way).
 Every image the release would start is scanned first; a release carrying a
 known-exploited CVE (CISA or EU KEV; under paranoid, VulnCheck's too) is
 refused: fix it in the repo. --allow-security-regression --reason "<why>"

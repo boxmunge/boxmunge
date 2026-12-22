@@ -281,6 +281,40 @@ Images are uploaded by the deploy that carries the brand, and unreferenced image
 
 ---
 
+## Commands
+
+Day to day, the realm admin page handles invites. These commands cover the rest; `help identity` has the exact forms. The first group runs in the deploy shell (and over SSH); `identity realms` and `identity status` are also MCP tools. `invite` and `members` are terminal-only: an invite link is an enrolment credential, and the user list is personal data.
+
+| Command | What it does |
+|---|---|
+| `identity realms` | Each realm: state, auth host, user count, member projects. |
+| `identity status <project>` | The project's realm, state, roles, OIDC clients and brand, with contrast advice for the brand's colours. |
+| `identity invite <realm> [--role R]... [--realm-admin] [--ttl SECONDS]` | A one-time enrolment link, printed once with its `#` fragment, its expiry and roles. It is not stored. |
+| `identity members <realm>` | Users (by opaque id) and pending invites. |
+| `identity disable <realm> <user-id>` / `enable` | Stop or allow a user's sign-in; disabling ends their sessions and refresh tokens. `<user-id>` is the id `members` shows, never an email. |
+| `identity reinvite <realm> <user-id> [--ttl SECONDS]` | A lost authenticator: removes the user's passkeys and sessions and prints a new enrolment link. |
+| `identity rotate-secret <project> [--staging] [--revoke-previous] [--revoke-sessions]` | A new client secret, written to `identity.env` (`identity-staging.env` with `--staging`) and never shown. |
+
+**Leaks.** `rotate-secret --revoke-previous` for a leaked client secret (the old one stops working at once); `--revoke-sessions` also ends every sign-in family of that client, so everyone signs in again; root `keys-rotate --retire-previous-now` for a suspected signing-key leak.
+
+**A realm that is not ready.** `identity realms` and `identity status` show the realm's state and, for any state but `ready`, say what to do. `store_not_migrated` means a data upgrade failed at start-up: the identity service retries at every start, and if it persists you can roll the realm back with `sudo boxmunge-server identity restore <realm> --pre-upgrade` or upgrade again.
+
+The owner's steps run as root (`sudo boxmunge-server identity ...`); the deploy shell refuses them and prints the command:
+
+| Command | What it does |
+|---|---|
+| `identity reconcile <realm>` | Rebuild the realm's record on the box from the identity service. |
+| `identity retire <realm>` | End a realm for good. You type the realm name; the name can never be used again. |
+| `identity prune <realm>` | Purge the realm's disabled roles and their assignments. |
+| `identity restore <realm> (<snapshot> \| --pre-upgrade) [--incident-cut N] [--yes]` | Put a realm back from a snapshot, or from just before the last upgrade, and finish it. Every realm pauses while the identity service restarts. |
+| `identity offbox-adopt <realm>` | Make the realm's off-box records this box's own after a rebuild or a rollback. You type the realm name. |
+| `identity keys-rotate <realm> [--retire-previous-now]` | A new signing key at once. The old key stays valid for 24 hours unless `--retire-previous-now`. |
+| `identity brand clear <realm>` | Return the realm to the built-in look. A member project whose manifest still declares `brand` puts it back at its next deploy; remove `brand` there to keep it cleared. |
+
+`rollback <project> --leave-realm` lets a rollback to a release without `identity:` take the project out of its realm; a rollback never changes a project's realm otherwise.
+
+---
+
 ## Membership state
 
 **`config/identity/realms.json` is derived state.** boxmunge rebuilds it with `sudo boxmunge-server identity reconcile <realm>`. It is not in any backup or upgrade stash, and **restoring it from a backup is wrong**. If it is lost or stale, deploys stop with a message naming `identity reconcile <realm>`, and nothing is removed. Only `sudo boxmunge-server identity retire <realm>` (which asks you to type the realm name) ends a realm for good.

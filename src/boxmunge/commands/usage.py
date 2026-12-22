@@ -8,6 +8,7 @@ anything else. A test keeps the keys in step with `cli.COMMANDS`.
 """
 
 from boxmunge.commands.usage_hold import HOLD_USAGE
+from boxmunge.commands.usage_identity import IDENTITY_USAGE
 from boxmunge.commands.usage_plugins import PLUGIN_USAGE
 from boxmunge.commands.usage_project import PROJECT_USAGE
 from boxmunge.commands.usage_retention import RETENTION_APPLY_USAGE
@@ -16,6 +17,7 @@ from boxmunge.commands.usage_supply_chain import SUPPLY_CHAIN_USAGE
 USAGE: dict[str, str] = {
     **PLUGIN_USAGE,
     **PROJECT_USAGE,
+    **IDENTITY_USAGE,
     "security": """\
 Usage: boxmunge security [--json]
        boxmunge security <project> [--json]
