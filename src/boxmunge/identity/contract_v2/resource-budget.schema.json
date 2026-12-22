@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niobiumm.example/contract/v2/resource-budget.schema.json",
+  "title": "per-role resource budget (contract/v2/resource-budget.json)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "const": "https://niobiumm.example/contract/v2/resource-budget.schema.json"
+    },
+    "contract": {
+      "const": 2
+    },
+    "note": {
+      "type": "string"
+    },
+    "healthcheck": {
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "worker_threads": {
+          "$ref": "#/$defs/count"
+        },
+        "max_blocking_threads": {
+          "$ref": "#/$defs/positive"
+        },
+        "threads": {
+          "$ref": "#/$defs/positive"
+        }
+      },
+      "required": [
+        "runtime",
+        "worker_threads",
+        "max_blocking_threads",
+        "threads"
+      ],
+      "additionalProperties": false
+    },
+    "roles": {
+      "type": "object",
+      "properties": {
+        "signer": {
+          "$ref": "#/$defs/role"
+        },
+        "admin": {
+          "$ref": "#/$defs/role"
+        },
+        "front": {
+          "$ref": "#/$defs/role"
+        }
+      },
+      "required": [
+        "signer",
+        "admin",
+        "front"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "contract",
+    "note",
+    "healthcheck",
+    "roles"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "positive": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "runtime": {
+      "enum": [
+        "current_thread",
+        "multi_thread"
+      ]
+    },
+    "role": {
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "worker_threads": {
+          "$ref": "#/$defs/count"
+        },
+        "max_blocking_threads": {
+          "$ref": "#/$defs/positive"
+        },
+        "other_threads": {
+          "type": "object",
+          "properties": {
+            "main": {
+              "const": 1
+            },
+            "healthcheck": {
+              "$ref": "#/$defs/positive"
+            }
+          },
+          "required": [
+            "main",
+            "healthcheck"
+          ],
+          "additionalProperties": false
+        },
+        "blocking_pool_users": {
+          "type": "string"
+        },
+        "min_pids_limit": {
+          "$ref": "#/$defs/positive"
+        },
+        "recommended_pids_limit": {
+          "$ref": "#/$defs/positive"
+        },
+        "recommended_mem_limit_mib": {
+          "$ref": "#/$defs/positive"
+        }
+      },
+      "required": [
+        "runtime",
+        "worker_threads",
+        "max_blocking_threads",
+        "other_threads",
+        "blocking_pool_users",
+        "min_pids_limit",
+        "recommended_pids_limit",
+        "recommended_mem_limit_mib"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

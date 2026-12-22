@@ -1,8 +1,10 @@
 {
- "tag": "contract-v2.1",
- "commit": "d6395348de644ca44fadd86b5b8034c93272b00e",
+ "tag": "contract-v2.2",
+ "commit": "e80f84b1113d609f095a9fc64de4449886dbcd21",
  "sha256": {
-  "CONTRACT.md": "02efc767c08959d5dfcaa312b6838c49c82890744fca4fa8e66bd0d03e961613",
+  "CONTRACT.md": "3d840c7745f7f1860be0c50e6e4768023861adf379e7e8264d98e56b1d317cad",
+  "resource-budget.json": "3f75a722fa24c48f6826eb1701b93732ed0c5f29191b11eee3062729552726f5",
+  "resource-budget.schema.json": "a839da57494dcb272dc9fae6598afbd0afcc5886fedf1c8e27701fa987cd5e68",
   "schemas/asset.put.args.json": "9adadb5036506f021dc3e89bc8f5d52206900c86f4304a3021680a96de1de7dc",
   "schemas/asset.put.result.json": "6d8039611a94e255fe21f0e06cc48f5578c9630a14a9859f58c76c9de7cd50c7",
   "schemas/audit.export.args.json": "638742ce92c7a98ea602cdff4cf17c48124dce3b7f400a4dfd95dbf5bc3b1cf2",
@@ -49,6 +51,5 @@
   "schemas/restore.finalise.args.json": "47cfa65c88968317cb362fd364821832124e9688aabd52acf9151fa885753eca",
   "schemas/restore.finalise.result.json": "4134b63e357a702d03ea233e1bdd97f7e13857448730dd3151272438ab785741",
   "vectors/cookie-strip.json": "090e53497e0cc249cc9dc30f3c2930890e199de7f5a6aa62081a47e073f1b430"
- },
- "renamed_in_place": "niobiumm rename map applied to the contract-v2.1 copy; replace with the rename-only tag's tree"
+ }
 }

@@ -1,8 +1,10 @@
 # niobiumm contract v2
 
-Status: Contract 2. Additive to contract 1. Once approved it is frozen and tagged `contract-v2`. `contract/v1/` stays frozen and unchanged.
+Status: Contract 2.2. Every file in this directory is frozen: `contract/FROZEN.sha256` holds each file's SHA-256, and a test fails on any difference. Any change is a new contract version.
 
-Contract 2.1: an additive erratum to contract 2 (see "Changes in 2.1"). It changes no schema; the image label and `health.contract` stay `2`. The `contract-v2.1` tag is set by the maintainer.
+Contract 2.1: an additive erratum to contract 2 (see "Changes in 2.1"). It changes no schema; the image label and `health.contract` stay `2`.
+
+Contract 2.2: a rename plus the resource budget, with no semantic change (see "Changes in 2.2"). The image label and `health.contract` stay `2`.
 
 ## Changes from contract 1
 
@@ -35,6 +37,13 @@ Contract 2.1 amends this document in place. It is additive: no schema changes, t
 - §5.3: a transaction that is valid but whose `state` is missing or wrong is refused with the transaction cookie kept, because nothing was spent; every other `400` failure clears it, and the `503` answers keep it.
 - §5.4: the sign-out text is made exact: what `GET` shows without a live gate session, and what `POST` does with a stale one.
 - §7.1: the vectors are also published as `vectors/cookie-strip.json`.
+
+## Changes in 2.2
+
+Contract 2.2 is two things and nothing else: a rename, and the resource budget. It makes no semantic change. Every shape, value, length, permission, limit and behaviour is as in 2.1, and the `niobiumm.contract` image label and `health.contract` stay `2`.
+
+- The rename: the project is now niobiumm, and every name derived from the old project name uses `niobiumm` (long form) or `nbm` (short form). That covers the image label prefix `niobiumm.` and the entrypoint `/niobiumm` (§2.1); the mount and socket directories `/var/lib/niobiumm/…`, `/run/niobiumm/…` and `/etc/niobiumm/` (§2.3; file and socket names are unchanged); the token prefixes `nbmcs_`, `nbmrt_`, `nbmac_`, `nbmiv_` and `nbmen_` (§1), which keep their length; the cookie prefix `__Host-nbm-` (§7); the discovery member `nbm_enrolment_endpoint` (§4.2); and the schema `$id` base `https://niobiumm.example/contract/v2/`. A schema's `$id` is the only change to any file in `schemas/`. A control plane renames and changes nothing else.
+- §2.5 (new): the per-role resource budget (fixed thread counts, minimum and recommended `pids_limit`, recommended `mem_limit`), published as `resource-budget.json`, with its schema `resource-budget.schema.json` beside it (outside `schemas/`).
 
 This document is the interface between niobiumm (the identity provider) and the control plane that runs it. Today that control plane is boxmunge. The JSON Schemas in `schemas/` are normative for the admin socket. Where this prose and a schema disagree, that is a bug: report it, and don't pick one.
 
@@ -106,6 +115,7 @@ The image runs as **three containers**. All of them use the same image digest.
 | Memory limit (suggested) | 96 MiB | 32 MiB | 64 MiB |
 | PIDs limit | 64 | 16 | 32 |
 
+- The memory and PIDs limits are the recommended values of §2.5, which also gives each role's minimum `pids_limit`.
 - `front` and `admin` share group `64100` for the data directory. `admin` is the **only** writer of the config, journal, witness and export directories. `front` reads config and witness, and never mounts the journal. `signer` shares nothing with the others except the signer socket directory.
 - Every container runs with:
   - `read_only: true`;
@@ -148,6 +158,24 @@ Those come only from the admin-written config, journal and witness directories.
   - For `front` it requests `/healthz`.
   - For `signer` it connects to the signer socket and sends the signer's internal `ping`.
   - For `admin` it sends a full envelope, `{"v":1,"id":"healthcheck","op":"ping","actor":"healthcheck","args":{}}`, and expects `{"pong":true}`.
+
+### 2.5 Resource budget
+
+Each role's thread counts are fixed in the binary. They never depend on the host's CPU count, so a role's process count is the same on a 2-CPU and a 64-CPU box. Every thread counts against the container's `pids_limit`, and so does a running `healthcheck` process (2 threads: its main thread and one blocking thread). The machine-readable copy is `resource-budget.json`, valid against `resource-budget.schema.json`; the two must agree.
+
+| | `signer` | `admin` | `front` |
+|---|---|---|---|
+| Runtime | current-thread | current-thread | multi-thread |
+| Worker threads | 0 | 0 | 2 |
+| Blocking threads, at most | 2 | 8 | 16 |
+| Other threads | main 1, health check 2 | main 1, health check 2 | main 1, health check 2 |
+| Minimum `pids_limit` | 5 | 11 | 21 |
+| Recommended `pids_limit` | 16 | 32 | 64 |
+| Recommended `mem_limit` | 32 MiB | 64 MiB | 96 MiB |
+
+- The minimum is main + workers + blocking + one health check. Below it a role can fail to start or to run a health check. The recommended values leave room for a `docker exec` and an overlapping health check, and are what §2.2 lists.
+- The blocking threads run SQLite (at most 4 jobs at once per process; up to twice that many threads while jobs hand over) and, in `front`, brand image reads. Above the limit, jobs queue.
+- No CPU limit is needed. A control plane may add one; it does not change the thread counts.
 
 ## 3. Network surface of `front`
 
