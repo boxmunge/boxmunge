@@ -351,7 +351,8 @@ def _dropin(tmp_path, **env):
     run.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/runs\n')
     run.chmod(0o755)
     systemctl = tmp_path / "systemctl"
-    systemctl.write_text("#!/bin/sh\nexit 3\n")    # is-active: not running
+    systemctl.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/systemctl-calls\n'
+                         f'cat {tmp_path}/load-state 2>/dev/null || echo not-found\n')
     systemctl.chmod(0o755)
     env.setdefault("BOXMUNGE_SERVER", "/opt/bm/env-b/bin/boxmunge-server")
     result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(conf), BOXMUNGE_ROOT="/opt/bm", BOXMUNGE_SYSTEMCTL=str(systemctl),
@@ -374,7 +375,7 @@ def test_the_first_time_the_rules_take_effect_a_background_rebaseline_starts_onc
     result, conf, runs = _dropin(tmp_path)
     assert result.returncode == 0, result.stderr
     assert runs.strip() == ("--unit=boxmunge-aide-rebaseline --collect --property=Nice=19 --property=IOSchedulingClass=idle "
-                            "--no-block /opt/bm/env-b/bin/boxmunge-server _aide-rebaseline")
+                            "--property=After=dailyaidecheck.service --no-block /opt/bm/env-b/bin/boxmunge-server _aide-rebaseline")
     assert not (tmp_path / "up" / "marker").exists(), "the rebuild writes the marker when it has a verdict"
     (tmp_path / "runs").unlink()
     result, conf, runs = _dropin(tmp_path)
@@ -384,6 +385,14 @@ def test_the_first_time_the_rules_take_effect_a_background_rebaseline_starts_onc
     (tmp_path / "runs").unlink()
     result, conf, runs = _dropin(tmp_path)
     assert result.returncode == 0 and runs == "", "a later upgrade does not start it once it has finished"
+
+
+def test_a_rebuild_running_or_waiting_for_the_daily_check_is_not_started_twice(tmp_path) -> None:
+    (tmp_path / "load-state").write_text("loaded\n")
+    result, _, runs = _dropin(tmp_path)
+    assert result.returncode == 0 and runs == "" and "already running or waiting" in result.stdout
+    assert "show --property=LoadState --value boxmunge-aide-rebaseline.service" in (tmp_path / "systemctl-calls").read_text()
+    assert not (tmp_path / "up" / "marker").exists()
 
 
 def test_a_fresh_bootstrap_builds_its_database_under_the_rules_and_starts_no_rebaseline(tmp_path) -> None:

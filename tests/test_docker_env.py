@@ -39,6 +39,7 @@ _SPAWN_MODULES = set(_SPAWNERS) | {"asyncio.subprocess"}
 # the other. "?" is a program the scan cannot read from the source.
 NOT_DOCKER = {
     ("aide_rebaseline.py", "_run", "?"): "AIDE itself (/usr/bin/aide with root's fixed aide.conf), never Docker",
+    ("aide_packages.py", "_dpkg", "?"): "dpkg -S and dpkg --verify for the AIDE rebaseline, with PATH and LC_ALL only; never Docker",
     ("health_checks/ipv6_edge.py", "has_default_route6", "ip"): "iproute2's IPv6 route table, not Docker",
     ("app_keys_client.py", "ensure", "?"): "fixed app-key wrapper, directly or via sudo -n with a scrubbed environment; its remap checks construct their own Docker environment",
     ("ui_enable.py", "run_helper", "sudo"): "deploy's ui enable and ui theme install/remove: sudo -n of root's fixed boxmunge-ui wrapper with a fixed environment; root's enable builds its own Docker environment",

@@ -371,8 +371,8 @@ def test_unscheduled_timer_state_query_fails_closed(monkeypatch, failure, reason
     assert "boxmunge-health.timer" in check.detail and reason in check.detail
 
 
-def test_aide_row_warns_when_the_rebaseline_was_refused(paths, monkeypatch) -> None:
-    """Root's record of the one-off AIDE rebuild shows on the aide row, with no sudo in it."""
+def test_aide_row_stays_ok_when_the_rebaseline_was_refused_and_warns_when_it_failed(paths, monkeypatch) -> None:
+    """A refused rebuild leaves AIDE as it was (no warning); a failed one warns, with no sudo."""
     from boxmunge import aide_rebaseline, root_record
     from boxmunge.health_checks import hardening
     monkeypatch.setattr(hardening, "_run", lambda *a, **k: MagicMock(returncode=0, stdout="/usr/bin/aide\n"))
@@ -380,6 +380,10 @@ def test_aide_row_warns_when_the_rebaseline_was_refused(paths, monkeypatch) -> N
     paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
     assert hardening.check_aide_status(paths).status == "ok"
     root_record.write_json(paths, paths.aide_rebaseline, {"status": "refused", "message": aide_rebaseline.REFUSED,
-                                                          "examples": ["/etc/passwd"]}, "x")
+                                                          "count": 7, "examples": ["/etc/passwd"]}, "x")
     check = hardening.check_aide_status(paths)
-    assert check.status == "warn" and check.detail.startswith(aide_rebaseline.REFUSED) and "sudo" not in check.detail
+    assert check.status == "ok" and "database not rebuilt" in check.detail and "7 change(s)" in check.detail
+    assert "/etc/passwd" in check.detail
+    root_record.write_json(paths, paths.aide_rebaseline, {"status": "failed", "message": "aide --init failed (exit 1); the old database was kept"}, "x")
+    check = hardening.check_aide_status(paths)
+    assert check.status == "warn" and check.detail.startswith("aide --init failed") and "sudo" not in check.detail

@@ -143,11 +143,11 @@ def _aide_with_database(paths: BoxPaths | None) -> HealthCheck:
     if paths is not None:
         from boxmunge import aide_rebaseline, root_record
         try:
-            found = aide_rebaseline.problem(paths)
+            row = aide_rebaseline.health_row(paths)
         except (root_record.RecordError, PermissionError) as e:
             return HealthCheck("aide", "warn", f"the AIDE rebaseline record cannot be read: {e}")
-        if found:
-            return HealthCheck("aide", "warn", found)
+        if row:
+            return HealthCheck("aide", *row)
     return HealthCheck("aide", "ok", "AIDE installed with database")
 
 
