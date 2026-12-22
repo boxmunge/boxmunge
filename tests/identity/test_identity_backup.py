@@ -383,7 +383,7 @@ def test_reuse_is_refused_when_the_journal_head_is_not_intact(ibox, monkeypatch)
             row["journal_head_ok"] = False
         return doc
     monkeypatch.setattr(ibox.fake, "op_health", health)
-    with pytest.raises(CollectError, match="journal_head_ok false.*nothing was switched"):
+    with pytest.raises(CollectError, match="journal_head_ok False, not true.*nothing was switched"):
         pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
 
 
@@ -401,3 +401,58 @@ def test_a_reused_snapshot_is_kept_while_the_pin_it_stands_in_for_is_live(ibox):
     ibox.later(days=15)
     ibox.backups().prune()
     assert taken["file"] not in {r["file"] for r in ibox.store.snapshot_records("shop")}
+
+
+def _failed_b_switch(ibox):
+    """A -> B: shop snapshotted for B, then its migration failed under B."""
+    ibox.deploy("shop", manifest("shop"))
+    [taken] = pre_upgrade(ibox.backups(), PIN_B, progress=lambda _t: None)
+    record_switch(ibox.store, PIN_A, PIN_B, ibox.fake.clock)
+    ibox.fake.set_state("shop", "store_not_migrated")
+    return taken
+
+
+def _head_ok(ibox, monkeypatch, value):
+    real = ibox.fake.op_health
+
+    def health(args):
+        doc = real(args)
+        for row in doc["realms"]:
+            row["journal_head_ok"] = value
+        return doc
+    monkeypatch.setattr(ibox.fake, "op_health", health)
+
+
+def test_reuse_is_refused_when_health_cannot_vouch_for_the_journal_head(ibox, monkeypatch):
+    _failed_b_switch(ibox)
+    _head_ok(ibox, monkeypatch, None)
+    with pytest.raises(CollectError, match="journal_head_ok None, not true"):
+        pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+
+
+def test_reuse_is_refused_when_the_exported_journal_does_not_hold_the_snapshot_head(ibox):
+    taken = _failed_b_switch(ibox)
+    ibox.store.write_snapshot_record({**taken, "journal_head": {"seq": taken["journal_head"]["seq"],
+                                                                "hash": "f" * 64}})
+    with pytest.raises(CollectError, match="does not hold the snapshot's head.*nothing was switched"):
+        pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+
+
+def test_reuse_goes_ahead_when_the_exported_journal_extends_the_snapshot_head(ibox):
+    taken = _failed_b_switch(ibox)
+    ibox.fake.journal(ibox.fake.realms["shop"], "session.ended")
+    assert pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None) == [taken]
+
+
+@pytest.mark.parametrize("state, reuses", [("pending", True), ("failed", True), ("done", False)])
+def test_an_offline_switch_reuses_only_a_switch_that_never_served(ibox, state, reuses):
+    from boxmunge.identity.backup import pre_upgrade_offline
+    ibox.deploy("shop", manifest("shop"))
+    [taken] = pre_upgrade(ibox.backups(), PIN_B, progress=lambda _t: None)
+    record_switch(ibox.store, PIN_A, PIN_B, ibox.fake.clock, state=state)
+    ids = {"shop": taken["realm_id"]}
+    if reuses:
+        assert pre_upgrade_offline(ibox.backups(), PIN_B, ids, lambda _t: None) == [taken]
+    else:
+        with pytest.raises(CollectError, match="served realm shop after its switch finished.*daily snapshot"):
+            pre_upgrade_offline(ibox.backups(), PIN_B, ids, lambda _t: None)

@@ -219,10 +219,19 @@ def start(paths, *, docker: Docker | None = None, progress: Callable[[str], None
         progress(f"The running identity service isn't healthy ({exc}); switching away from it without "
                  f"snapshots through it.")
         snapshots = lambda: offline_snapshots(backups, from_digest, _realm_ids(paths), progress)  # noqa: E731
-    image_switch.switch(backups, from_digest, verified.digest, stop=lambda: stop_containers(docker),
-                        start=lambda: _up(paths, verified.reference, docker, exists=False),
-                        fallback=lambda: _up(paths, running, docker, exists=False),
-                        snapshots=snapshots, progress=progress)
+    try:
+        image_switch.switch(backups, from_digest, verified.digest, stop=lambda: stop_containers(docker),
+                            start=lambda: _up(paths, verified.reference, docker, exists=False),
+                            fallback=lambda: _up(paths, running, docker, exists=False),
+                            snapshots=snapshots, progress=progress)
+    except image_switch.SwitchFailed as failed:
+        if failed.old_runs:
+            # A realm the new image migrated before it failed is store_too_new on the old one: alert it.
+            lines, alerts = image_switch.realm_lines(backups.idp.call("health", {}))
+            image_switch.alert(paths, alerts)
+            for line in lines:
+                progress(line)
+        raise
     lines, alerts = image_switch.realm_lines(backups.idp.call("health", {}))
     image_switch.alert(paths, alerts)
     return lines
@@ -234,10 +243,11 @@ def offline_snapshots(backups, running_pin, realm_ids, progress):
 
 
 def _realm_ids(paths) -> dict[str, str]:
-    """realms.json's ready realms -> realm_id (the box's own record, no service needed)."""
+    """realms.json's realms that aren't retired -> realm_id (the box's own record, no
+    service needed). Every one must have a stand-in snapshot, or the switch refuses."""
     from boxmunge.identity import realms
     data = realms.load(paths) or realms.empty()
-    return {name: entry["id"] for name, entry in data["realms"].items() if entry["state"] == "ready"}
+    return {name: entry["id"] for name, entry in data["realms"].items() if entry["state"] != "retired"}
 
 
 def prepare(paths) -> str | None:
@@ -307,7 +317,9 @@ def stop_after_last_retire(paths) -> list[str]:
 
 def pinned(paths) -> Verified | None:
     """This release's pinned image as checked on this box (digest and version), or None
-    before it was checked: what P6's health compares the running service against."""
+    before it was checked: what P6's health compares the running service against.
+    Raises ImageRefused when the release's pin or the box's record can't be read
+    (a caller reports that as an error naming the fix, never as "no pin")."""
     return verified_for(paths, box_pin().digest)
 
 
