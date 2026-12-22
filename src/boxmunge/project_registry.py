@@ -23,6 +23,7 @@ from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.paths import SELF_TEST_PROJECT, InvalidProjectName, validate_project_name, validate_storage_project_name
 from boxmunge.project_inventory import known_deployed, project_dirs
 from boxmunge.state import StateError
+from boxmunge.cmd_hint import cmd_hint
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -245,7 +246,7 @@ def unfinished_removals(names: frozenset[str] | set[str], paths: BoxPaths) -> li
 
 def forget_advice(name: str) -> str:
     return (f"{name} was deployed and its project directory is gone (an unfinished "
-            f"removal): finish it by running `boxmunge project-delete {name}` again, or "
+            f"removal): finish it by running `{cmd_hint(f'project-delete {name}')}` again, or "
             f"drop the entry as the supervisor with "
             f"`sudo boxmunge-server project-forget {name}`")
 

@@ -116,7 +116,7 @@ def test_an_unreadable_record_is_refused_in_plain_words(system, paths):
     invoker, auth, _, _, _ = system
     ui_claim.open_window(paths)
     (paths.config / "ui-state" / "ui-claim.json").write_text("{}")
-    status, body = GateApiApp(invoker, UiService(auth)).handle(
+    status, body = GateApiApp(invoker.paths, UiService(auth)).handle(
         "POST", "/v1/gate/login.start", json.dumps(LOGIN).encode())
     assert status == 403 and body["error"]["message"] == STATE_REFUSAL
 

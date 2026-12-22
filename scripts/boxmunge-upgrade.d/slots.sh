@@ -383,6 +383,9 @@ complete_rollback() {
             'from boxmunge.paths import BoxPaths; from boxmunge.ui_rollback import retire; retire(BoxPaths())' 2>&1)" \
             || die_logged "UI cleanup before rollback failed; the rollback marker and departing slot are retained for retry: $ui_output"
     fi
+    # The API services stay on the departing release until the re-apply
+    # restarts them on this one (units.sh); the EXIT trap ends the hold.
+    hold_apid_services
     [[ "$ACTIVE_SLOT" == "$prev_slot" ]] || swap_to "$prev_slot"
     if [[ -n "$detail" ]]; then
         log "ROLLBACK reason: $detail"

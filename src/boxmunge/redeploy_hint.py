@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from boxmunge.state import StateError, read_state
+from boxmunge.cmd_hint import cmd_hint
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -57,7 +58,7 @@ def deploy_ways(paths: BoxPaths, project: str) -> str:
 def deploy_from_pause(paths: BoxPaths, project: str) -> str:
     """The redeploy of a paused project, quoted: a deploy is refused while
     it is paused until `resume --no-start` hands the pause to it."""
-    return (f"`boxmunge resume {project} --no-start`, then "
+    return (f"`{cmd_hint(f'resume {project} --no-start')}`, then "
             f"`boxmunge {redeploy_command(paths, project)}`")
 
 

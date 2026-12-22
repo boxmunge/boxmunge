@@ -1,0 +1,39 @@
+  WARN: No smoke tests configured. Strongly recommended to set 'smoke' on at least one service.
+  No migrations needed.
+  Regenerated: 3 project(s)
+[2/6] Reloading Caddy...
+2026-12-21T23:12:03Z boxmunge-upgrade: ROLLBACK: 0.13.6-rc.1 failed at stage=apply, reverting to slot b
+2026-12-21T23:12:05Z boxmunge-upgrade: Swapped active to slot b
+2026-12-21T23:12:05Z boxmunge-upgrade: 2026-12-21T23:12:05Z INFO stash Stash restored from: boxmunge-stash-2026-12-21T231011.tar.gz
+Restored from: boxmunge-stash-2026-12-21T231011.tar.gz
+2026-12-21T23:12:10Z boxmunge-upgrade: ERROR: re-apply of the previous release failed during rollback (exit 1)
+2026-12-21T23:12:10Z boxmunge-upgrade: ERROR: re-apply of the previous release output: ERROR: upgrade failed: Caddy reload failed: Caddy is not running, so the new site config could not be validated or loaded. Start Caddy and run `doctor`.
+2026-12-21T23:12:10Z ERROR upgrade Upgrade failed: Caddy reload failed: Caddy is not running, so the new site config could not be validated or loaded. Start Caddy and run `doctor`.
+boxmunge upgrade
+================
+
+  Current: 0.13.5
+  New:     0.13.5
+
+boxmunge upgrade --apply
+========================
+
+  Current: 0.13.5
+  New:     0.13.5
+
+[1/6] Migrating manifests and regenerating configs, project by project...
+  WARN: Service 'web' has no resource limits. Consider setting memory/cpu limits to prevent resource starvation.
+  WARN: Service 'admin' has no resource limits. Consider setting memory/cpu limits to prevent resource starvation.
+  WARN: No smoke tests configured. Strongly recommended to set 'smoke' on at least one service.
+  WARN: Service 'web' has no resource limits. Consider setting memory/cpu limits to prevent resource starvation.
+  WARN: No smoke tests configured. Strongly recommended to set 'smoke' on at least one service.
+  WARN: Service 'web' has no resource limits. Consider setting memory/cpu limits to prevent resource starvation.
+  WARN: No smoke tests configured. Strongly recommended to set 'smoke' on at least one service.
+  No migrations needed.
+  Regenerated: 3 project(s)
+[2/6] Reloading Caddy...
+2026-12-21T23:12:10Z boxmunge-upgrade: Not reporting the failure of the pre-release 0.13.6-rc.1 to the fleet service (it takes releases only)
+2026-12-21T23:12:10Z boxmunge-upgrade: Rollback PARTIAL: venv reverted to slot b but re-apply of the previous release failed
+
+[tty.exp: prompted=0 answer='YES' exit status 2]
+exit=2 at 23:12:10

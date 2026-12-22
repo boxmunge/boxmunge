@@ -44,7 +44,7 @@ def wired(screens, sock_path, monkeypatch):
     secret = service.call('wall.exchange', {'host': HOST, 'code': code, 'address': '203.0.113.9'})['session']
     cookie = wall_cookie(GATE_KEY, HOST, secret).split(';', 1)[0]
     gate = Gate({'auth_host': 'auth.example.com', 'hosts': {HOST: 'dashboard'}}, Apid(str(sock_path)), GATE_KEY, TOKEN)
-    with serving(GateApiApp(screens[0], service), sock_path):
+    with serving(GateApiApp(screens[0].paths, service), sock_path):
         yield lambda: gate.handle('GET', '/forward-auth', forward_headers(cookie), b''), secret
 
 

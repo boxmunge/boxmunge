@@ -44,7 +44,7 @@ upgrade.""",
 Usage: boxmunge init-host
 
 Not a server command. Host provisioning is done once, as root, by
-bootstrap/init-host.sh (or `boxmunge server-setup` from the client).""",
+bootstrap/init-host.sh (or the client's server-setup command).""",
     "version": """\
 Usage: boxmunge version
 
@@ -689,4 +689,5 @@ def usage_for(command: str) -> str:
     Raises KeyError for an unknown command: a handler asking for usage it
     does not have is a programming error, not something to paper over.
     """
-    return USAGE[command]
+    from boxmunge.cmd_hint import surface_text
+    return surface_text(USAGE[command])

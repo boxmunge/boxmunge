@@ -68,13 +68,20 @@ echo "  AIDE: boxmunge rules in ${DIR}/90_boxmunge"
 # background job (boxmunge-server _aide-rebaseline) rebuilds it when nothing
 # but Docker data and boxmunge's own files differ, and otherwise leaves it and
 # records why for health. Idle priority: the check walks the whole disk.
+# After=dailyaidecheck.service: when Debian's daily check is running, the job
+# waits for it instead of a second full-disk walk (and AIDE's memory) at once.
+# Not Conflicts=: that would let a daily check firing mid-rebuild kill the
+# rebuild. The two never share a file (the rebuild writes its own database).
+# A job waiting on that is loaded but not active, so loaded is what counts as
+# running (--collect unloads it once it ends, however it ends).
 if (( first )); then
     if [[ "${BOXMUNGE_AIDE_FRESH:-0}" == 1 ]]; then
         : # a fresh bootstrap's database is built under the rules; nothing to rebuild
-    elif "${SYSTEMCTL}" is-active --quiet boxmunge-aide-rebaseline.service; then
-        echo "  AIDE: the database rebuild is already running"
+    elif [[ "$("${SYSTEMCTL}" show --property=LoadState --value boxmunge-aide-rebaseline.service)" == loaded ]]; then
+        echo "  AIDE: the database rebuild is already running or waiting to start"
     elif "${SYSTEMD_RUN}" --unit=boxmunge-aide-rebaseline --collect --property=Nice=19 \
-            --property=IOSchedulingClass=idle --no-block "${SERVER}" _aide-rebaseline; then
+            --property=IOSchedulingClass=idle --property=After=dailyaidecheck.service \
+            --no-block "${SERVER}" _aide-rebaseline; then
         echo "  AIDE: rebuilding its database under boxmunge's rules in the background"
     else
         echo "  AIDE: could not start the database rebuild (will try again next upgrade)" >&2

@@ -1,0 +1,12 @@
+{
+ "id": "0.13.7-build-only-bases",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Project scans also check build-only base images, alert only",
+ "change": "Each deploy now records which base images reach each built service's running image: the last stage's FROM, and every image or stage it copies from or mounts in a RUN. The nightly scan also scans the other bases the build uses (a builder stage, the BuildKit frontend) at the digest the ledger approves. A quarantine-level finding there sends one alert, 'findings in build-only bases (alert only)', naming the base, service, package, installed and fixed version. It never quarantines a site, blocks a deploy or makes the scan incomplete. Runtime bases are judged as before, through the running image. A project gets the record at its next deploy; until then nothing changes for it.",
+ "verify": "After a redeploy of a project with a multi-stage Dockerfile, the project's deploy state (state/deploy/<project>.json under the boxmunge root) has runtime_bases, and 'boxmunge security scan <project>' completes. A builder base with a known-exploited finding alerts once; the project is not quarantined.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

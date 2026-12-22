@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""host-verify: check a published boxmunge release from the workstation.
+See docs/development/GATE_HARNESS.md."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from gate_harness.host_verify import main  # noqa: E402
+
+sys.exit(main())

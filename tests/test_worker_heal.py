@@ -110,3 +110,11 @@ def test_a_disabled_socket_mid_heal_is_dropped_not_retried(paths, units):
     units.calls.clear()
     heal(paths)
     assert not any(c[0] == "start" for c in units.calls)
+
+
+def test_an_enabled_inactive_socket_with_app_keys_is_started(paths, units):
+    (paths.config / "app-keys").mkdir(parents=True)
+    (paths.config / "app-keys" / "myapp.key").write_text("k")
+    units.state[SOCKET] = "inactive"
+    heal(paths)
+    assert units.state[SOCKET] == "active" and worker_heal.failures(paths) == 0

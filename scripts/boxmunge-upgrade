@@ -360,14 +360,17 @@ upgrade_to() {
     # crash; it is synced to disk before the new slot can go live.
     echo "$version" > "$(inflight_marker "$standby")"
     sync
+    hold_apid_services
     log "Swapping to standby venv (slot $standby)..."
     swap_to "$standby"
 
-    # 5. APPLY (using new active venv)
+    # 5. APPLY (using new active venv). It restarts the held API services on
+    # the new code; from then on they may exit when idle again.
     log "Applying upgrade..."
     "$(active_venv)/bin/boxmunge-server" upgrade --apply || {
         do_rollback "$version" "$from_version" "apply" "$prev_slot"
     }
+    release_apid_hold
 
     # 6. VERIFY. The post-swap quick check (60 s; probation does the long
     # validation). Only a health error the baseline lacks rolls back here.

@@ -1,0 +1,351 @@
+{
+  "healthy": false,
+  "exit_code": 1,
+  "checks": [
+    {
+      "name": "docker",
+      "status": "ok",
+      "detail": "Docker daemon running"
+    },
+    {
+      "name": "caddy",
+      "status": "ok",
+      "detail": "Caddy container healthy"
+    },
+    {
+      "name": "gate",
+      "status": "ok",
+      "detail": "boxmunge-gate running"
+    },
+    {
+      "name": "ui-walls",
+      "status": "warn",
+      "detail": "Gate screen base1, seen 227556 s ago; Gate screen base2, seen 227576 s ago; Gate screen base1: not seen for 24 h; check the screen's power and connection; Gate screen base2: not seen for 24 h; check the screen's power and connection"
+    },
+    {
+      "name": "system-container",
+      "status": "ok",
+      "detail": "boxmunge-system running"
+    },
+    {
+      "name": "permissions",
+      "status": "ok",
+      "detail": "Critical file permissions correct"
+    },
+    {
+      "name": "age-key",
+      "status": "ok",
+      "detail": "Backup key valid"
+    },
+    {
+      "name": "project-containers",
+      "status": "ok",
+      "detail": "All 5 project(s) have running containers"
+    },
+    {
+      "name": "certificates",
+      "status": "ok",
+      "detail": "not watched: this box issues every certificate from Caddy's local CA (local_certs)"
+    },
+    {
+      "name": "lifecycle",
+      "status": "ok",
+      "detail": "No projects in blocked states"
+    },
+    {
+      "name": "self-test",
+      "status": "ok",
+      "detail": "no marked self-test left over"
+    },
+    {
+      "name": "config-drift",
+      "status": "ok",
+      "detail": "All generated configs match"
+    },
+    {
+      "name": "overlay-regen",
+      "status": "ok",
+      "detail": "every project's overlay is this release's"
+    },
+    {
+      "name": "recent-errors",
+      "status": "ok",
+      "detail": "1 error(s) in last 24h (within threshold)"
+    },
+    {
+      "name": "operational-log",
+      "status": "ok",
+      "detail": "Operational log is well-formed"
+    },
+    {
+      "name": "audit-log",
+      "status": "ok",
+      "detail": "append-only"
+    },
+    {
+      "name": "jobs-runner",
+      "status": "ok",
+      "detail": "queue empty"
+    },
+    {
+      "name": "app-admin",
+      "status": "ok",
+      "detail": "boxmunge-app-admin.service is active; boxmunge-apid-worker.socket is active"
+    },
+    {
+      "name": "plugin-runner",
+      "status": "ok",
+      "detail": "0 queued, 0 claimed"
+    },
+    {
+      "name": "plugin-scan",
+      "status": "ok",
+      "detail": "tinyplug: last scan clear and fresh."
+    },
+    {
+      "name": "dashboard-version",
+      "status": "ok",
+      "detail": "Dashboard dashboard runs this release's version (0.13.6-rc.1)."
+    },
+    {
+      "name": "dashboard-claim",
+      "status": "ok",
+      "detail": "No dashboard claim window is open."
+    },
+    {
+      "name": "alerts",
+      "status": "warn",
+      "detail": "No alert channel is configured, so nothing on this box can alert you: health failures, CVE quarantines, failed container updates, blocked security releases and failing OS updates go unreported. Set user_key and app_token under `pushover:`, or add a channel under `alerts.channels`, in /opt/boxmunge/config/boxmunge.yml, then run `test-alert`"
+    },
+    {
+      "name": "appearance",
+      "status": "ok",
+      "detail": "Box appearance uses a supported theme and mode."
+    },
+    {
+      "name": "host-config",
+      "status": "ok",
+      "detail": "every setting in boxmunge.yml is valid"
+    },
+    {
+      "name": "backup-freshness",
+      "status": "ok",
+      "detail": "2 project(s) backed up within 26 h"
+    },
+    {
+      "name": "offsite-backup",
+      "status": "warn",
+      "detail": "No off-site backup is set up: backups stay on this box only, so losing the box loses them. Set one up in the dashboard under Settings, Off-site, or see \"Off-site copies\" in OPERATIONS.md for the command line."
+    },
+    {
+      "name": "offsite-retention",
+      "status": "ok",
+      "detail": "no off-site remote is set (offsite-backup reports it)"
+    },
+    {
+      "name": "retention-bounds",
+      "status": "ok",
+      "detail": "logging.max_age is not set: logs are bounded by size only"
+    },
+    {
+      "name": "retention-holds",
+      "status": "ok",
+      "detail": "no preservation hold is open"
+    },
+    {
+      "name": "container-updates",
+      "status": "ok",
+      "detail": "all targets recent"
+    },
+    {
+      "name": "platform-updates",
+      "status": "warn",
+      "detail": "this box runs the pre-release 0.13.6-rc.1, so it gets no automatic updates (security fixes included) until it moves to the final: `upgrade --target 0.13.6` once 0.13.6 is out (or a later candidate by name); to go back, `sudo /opt/boxmunge/bin/boxmunge-upgrade force-target <release>` as supervisor"
+    },
+    {
+      "name": "upgrade-probation",
+      "status": "ok",
+      "detail": "0.13.6-rc.1 on probation until 2026-12-22 04:56 UTC"
+    },
+    {
+      "name": "upgrade-slot",
+      "status": "ok",
+      "detail": "slot b is live"
+    },
+    {
+      "name": "platform-files",
+      "status": "ok",
+      "detail": "bin/, env-a, env-b and deploy's sudo rule are root's alone"
+    },
+    {
+      "name": "backup-signing",
+      "status": "ok",
+      "detail": "the backup signer works and the newest snapshots are signed"
+    },
+    {
+      "name": "docker-userns",
+      "status": "ok",
+      "detail": "remapped: container uid N is host uid 1048576+N (overlay2)"
+    },
+    {
+      "name": "sshd-hardening",
+      "status": "ok",
+      "detail": "/etc/ssh/sshd_config.d/00-boxmunge.conf as shipped"
+    },
+    {
+      "name": "sshd-deploy-env",
+      "status": "ok",
+      "detail": "deploy accepts only LANG, LC_*, COLORTERM, NO_COLOR; every deploy session runs the restricted shell"
+    },
+    {
+      "name": "security-profiles",
+      "status": "ok",
+      "detail": "all services on default profile"
+    },
+    {
+      "name": "cve-scan",
+      "status": "ok",
+      "detail": "all 5 deployed projects scanned within 36h"
+    },
+    {
+      "name": "kev-watch",
+      "status": "warn",
+      "detail": "the KEV watch last ran 5156 minutes ago (it runs every 30): new known-exploited CVEs wait for the nightly scan; check `systemctl status boxmunge-kev-watch.timer`"
+    },
+    {
+      "name": "cve-hardening",
+      "status": "ok",
+      "detail": "no finding is waiting on the 0.12 hardening rule"
+    },
+    {
+      "name": "autofix-queue",
+      "status": "ok",
+      "detail": "nothing queued"
+    },
+    {
+      "name": "service-users",
+      "status": "ok",
+      "detail": "every deployed project's users are decided"
+    },
+    {
+      "name": "registry",
+      "status": "ok",
+      "detail": "every registered project has a directory"
+    },
+    {
+      "name": "plugin-storage",
+      "status": "ok",
+      "detail": "Plugin data below 80%; local Docker storage uses admission limits, not a hard filesystem quota."
+    },
+    {
+      "name": "plugin-access",
+      "status": "ok",
+      "detail": "Sensitive reads: dashboard / hand134: project.logs, security.project; Sensitive reads: dashboard / plain134: project.logs, security.project; INFO: dashboard: grant on nonexistent project shop not migrated; add explicit consent after registering the project.; INFO: dashboard: legacy operate no longer enables project.abandon_install, project.certs_retry, project.promote, project.recover, project.rescan, project.stage, project.unstage; manage refuses these operations."
+    },
+    {
+      "name": "reserved-hosts",
+      "status": "ok",
+      "detail": "No project serves the UI sign-in host or a plugin's UI host."
+    },
+    {
+      "name": "ui-sites",
+      "status": "ok",
+      "detail": "The UI's Caddy sites are root's, and caddy/sites is sticky."
+    },
+    {
+      "name": "cdn-trust",
+      "status": "ok",
+      "detail": "no host is behind a CDN"
+    },
+    {
+      "name": "caddy-ingress",
+      "status": "ok",
+      "detail": "Caddy is attached to the dashboard's networks"
+    },
+    {
+      "name": "ipv6-edge",
+      "status": "ok",
+      "detail": "this box has no public IPv6 address"
+    },
+    {
+      "name": "ufw",
+      "status": "ok",
+      "detail": "UFW active with expected rules"
+    },
+    {
+      "name": "crowdsec",
+      "status": "ok",
+      "detail": "CrowdSec active"
+    },
+    {
+      "name": "crowdsec-bouncer",
+      "status": "ok",
+      "detail": "crowdsec-firewall-bouncer active and registered; last pull 2026-12-21T22:57:03.529143794Z"
+    },
+    {
+      "name": "crowdsec-firewall",
+      "status": "ok",
+      "detail": "CrowdSec's bans are dropped on the input and forward hooks"
+    },
+    {
+      "name": "crowdsec-sshd",
+      "status": "ok",
+      "detail": "sshd-session's failed logins reach CrowdSec's SSH scenarios"
+    },
+    {
+      "name": "crowdsec-online",
+      "status": "ok",
+      "detail": "nothing pending from CrowdSec's servers; crowdsec.service is not failed"
+    },
+    {
+      "name": "fail2ban",
+      "status": "ok",
+      "detail": "sshd jail running, 0 address(es) banned"
+    },
+    {
+      "name": "swap",
+      "status": "ok",
+      "detail": "swap on: /swapfile 1614 MiB"
+    },
+    {
+      "name": "build-userns",
+      "status": "ok",
+      "detail": "unprivileged user namespaces are allowed for build workers"
+    },
+    {
+      "name": "build-account",
+      "status": "ok",
+      "detail": "build workers run as the boxmunge-build account"
+    },
+    {
+      "name": "aide",
+      "status": "ok",
+      "detail": "AIDE installed with database"
+    },
+    {
+      "name": "auditd",
+      "status": "ok",
+      "detail": "Auditd active"
+    },
+    {
+      "name": "auto-updates",
+      "status": "warn",
+      "detail": "OS updates may not be installing: never recorded that package lists refreshed (/var/lib/apt/periodic/update-stamp is missing), so OS security updates are not being fetched \u2014 as root, `apt-get update` shows the failing source; never recorded that unattended-upgrade succeeded (/var/lib/apt/periodic/upgrade-stamp is missing), so OS security updates are not being installed \u2014 /var/log/unattended-upgrades/unattended-upgrades.log shows why"
+    },
+    {
+      "name": "docker-patching",
+      "status": "ok",
+      "detail": "patched nightly in 05:00-06:00; no run yet; pending: none"
+    },
+    {
+      "name": "sysctl",
+      "status": "ok",
+      "detail": "Kernel parameters hardened"
+    },
+    {
+      "name": "timers",
+      "status": "ok",
+      "detail": "All boxmunge timers active"
+    }
+  ]
+}

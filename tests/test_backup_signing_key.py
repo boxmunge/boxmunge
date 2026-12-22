@@ -120,6 +120,19 @@ def test_a_symlinked_key_is_refused_and_never_followed(box, tmp_path) -> None:
         bk.load_private_key(box)
 
 
+def test_a_key_replaced_while_opened_says_try_again_not_remove_it(box, monkeypatch) -> None:
+    import errno
+    bk.ensure(box)
+
+    def churning(*args, **kwargs):
+        raise OSError(errno.EAGAIN, "was replaced")
+    monkeypatch.setattr(bk, "open_regular_nofollow", churning)
+    for read in (bk.load_private_key, bk.read_record):
+        with pytest.raises(bk.SigningKeyProblem, match="try again") as e:
+            read(box)
+        assert "remove" not in str(e.value)
+
+
 def test_a_hardlinked_key_is_refused(box, tmp_path) -> None:
     bk.ensure(box)
     os.link(box.backup_signing_key, tmp_path / "second-name")

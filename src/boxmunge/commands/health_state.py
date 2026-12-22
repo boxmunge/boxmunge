@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from boxmunge.cmd_hint import cmd_hint
 from boxmunge import docker_containers, pending_snapshot
 from boxmunge.config import DEFAULTS, ConfigError, load_config
 from boxmunge.health_record import read_health_record
@@ -159,7 +160,7 @@ def record_still_stopped(project_name: str, paths: BoxPaths) -> None:
     log_operation(
         "health",
         f"Still stopped by the health monitor ({reason}); "
-        f"run 'boxmunge recover {project_name}' or redeploy",
+        f"run '{cmd_hint(f'recover {project_name}')}' or redeploy",
         paths, project=project_name,
     )
 

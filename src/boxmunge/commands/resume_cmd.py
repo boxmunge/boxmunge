@@ -403,7 +403,7 @@ def hand_to_deploy_locked(project_name: str, paths: BoxPaths) -> int:
                "quarantine)" if is_quarantined(project_name, paths) else "")
     then = (f"Finish its open install{scanned}: {install}" if install is not None else
             f"Deploy it: `boxmunge {redeploy_command(paths, project_name)}`, "
-            f"`boxmunge prod-deploy {project_name}` of an upload, or `promote "
+            f"`{cmd_hint('prod-deploy ' + project_name)}` of an upload, or `promote "
             f"{project_name}`{scanned}")
     print(f"'{project_name}' was not started. It stays down behind its maintenance page, "
           f"with its containers stopped, until the next deploy (or rollback) starts it, "

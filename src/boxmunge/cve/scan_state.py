@@ -94,6 +94,8 @@ def _serialize_decision(decision: ProjectDecision) -> dict[str, Any]:
 # would start when it comes back.
 BASIS_CONTAINERS = "containers"
 BASIS_STARTUP_IMAGES = "startup_images"
+# The build-only base findings a scan alerted (commands.security_scan_build_only).
+BUILD_ONLY_ALERTED = "build_only_alerted"
 
 
 def write_scan_state(
@@ -105,6 +107,7 @@ def write_scan_state(
     basis: str = BASIS_CONTAINERS,
     stopped_reason: str | None = None,
     judged_on: date | None = None,
+    build_only_alerted: tuple[str, ...] = (),
 ) -> None:
     """Persist the result of a project scan.
 
@@ -115,7 +118,8 @@ def write_scan_state(
     records what was scanned (`stopped_reason` says why a project scanned
     by BASIS_STARTUP_IMAGES is stopped). `judged_on` is the UTC date the
     scan judged by (its run's clock, see ``prior_judged_on``); `scanned_at`
-    stays the write time, for the freshness check.
+    stays the write time, for the freshness check. `build_only_alerted`
+    holds the build-only base findings alerted (alert-only; never decisions).
     """
     when = scanned_at or datetime.now(timezone.utc)
     data: dict[str, Any] = {
@@ -127,6 +131,8 @@ def write_scan_state(
     }
     if judged_on is not None:
         data["judged_on"] = judged_on.isoformat()
+    if build_only_alerted:
+        data[BUILD_ONLY_ALERTED] = list(build_only_alerted)
     try:
         atomic_write_text(path, json.dumps(data, indent=2) + "\n")
     except OSError as e:

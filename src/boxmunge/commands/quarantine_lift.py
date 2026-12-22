@@ -31,6 +31,7 @@ from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.pause import is_paused
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
+from boxmunge.cmd_hint import cmd_hint
 
 
 @dataclass(frozen=True)
@@ -49,9 +50,9 @@ def start_hold(paths: BoxPaths, project: str) -> str | None:
     it back, or None when the lift may start it. The one rule for every
     lift: the scan's and `security resume`."""
     if is_paused(project, paths):
-        return f"it is paused; `boxmunge resume {project}` brings it back"
+        return f"it is paused; `{cmd_hint(f'resume {project}')}` brings it back"
     if is_monitor_stopped(project, paths):
-        return (f"the health monitor stopped it; `boxmunge recover {project}` brings "
+        return (f"the health monitor stopped it; `{cmd_hint(f'recover {project}')}` brings "
                 f"it back")
     return None
 

@@ -62,7 +62,7 @@ def route(app, method, target, *, gate=False):
         if (name == 'themes.asset' and params['asset'] not in {'tokens.css', 'fonts.css'}
                 and not re.fullmatch(r'fonts/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.woff2', params['asset'])):
             raise ActionError(ErrorCode.NOT_FOUND, 'The gate may read only compiled tokens and fonts.')
-        data = listing(app._invoker.paths) if name == 'themes.list' else asset(app._invoker.paths, params)
+        data = listing(app.paths) if name == 'themes.list' else asset(app.paths, params)
     else:
         data = app._invoker.invoke(name, params, app._principal).data
     return 200, response(data, target) if name == 'themes.asset' else ok_body(data, action=name)
