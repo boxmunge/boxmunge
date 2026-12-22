@@ -65,7 +65,7 @@ from boxmunge.compose_images import is_platform_image, read_dockerfile
 from boxmunge import docker_containers
 from boxmunge.docker_run import DockerError
 from boxmunge.release_target import DeployRefused
-from boxmunge.supply_chain.build_bases import dockerfile_bases
+from boxmunge.supply_chain.build_bases import dockerfile_bases, runtime_base_refs
 from boxmunge.supply_chain.ledger import (
     Approval, Entry, How, Ledger, Untracked, approve, update_ledger,
 )
@@ -140,6 +140,10 @@ class ReleaseDigests:
     # How each digest was chosen, for the release's output: not what it
     # runs, so a record (release_record) neither keeps nor compares it.
     notes: tuple[Note, ...] = field(default=(), compare=False)
+    # Per build service, the `bases` keys whose files reach its running
+    # image (runtime_bases); None when not worked out (a parsed record). A
+    # service missing from it has no known runtime base.
+    runtime: Mapping[str, frozenset[str]] | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if set(self.refs) != set(self.images) or set(self.image_ids) != set(self.images):
@@ -256,7 +260,45 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
     return ReleaseDigests(images, bases, refs, ids, frozenset(found.written),
                           {s: tuple(items) for s, items in found.untracked.items()},
                           frozenset(found.unpinned), frozenset(found.local),
-                          tuple(notes))
+                          tuple(notes), runtime_bases(target, services))
+
+
+# The deploy state's key for ReleaseDigests.runtime (commands.deploy_steps).
+RUNTIME_BASES = "runtime_bases"
+
+
+def runtime_bases(target: ReleaseTarget, services: dict[str, dict]) -> dict[str, frozenset[str]]:
+    """{build service: the base refs whose files reach its running image}
+    (build_bases.runtime_base_refs), by the keys the ledger records bases
+    under. Every other recorded base is build-only: the CVE scan scans it
+    and alerts, never gates. A service whose Dockerfile is not on this box,
+    or whose runtime bases cannot be worked out (an ARG with no value, a
+    variable in a --from), is left out: none of its bases is build-only."""
+    release = target.compose.project_directory or target.compose.cwd
+    out: dict[str, frozenset[str]] = {}
+    for service, svc in sorted(services.items()):
+        build = svc.get("build")
+        if build is None:
+            continue
+        try:
+            text, _ = dockerfile_text(service, build, release)
+            if text is None:
+                continue
+            spec = build if isinstance(build, dict) else {}
+            args, contexts = _build_inputs(spec)
+            out[service] = frozenset(runtime_base_refs(text, args, contexts))
+        except (DeployRefused, ValueError):
+            continue
+    return out
+
+
+def _build_inputs(spec: dict) -> tuple[dict, dict]:
+    """compose's build.args and build.additional_contexts, as mappings."""
+    args, contexts = spec.get("args"), spec.get("additional_contexts")
+    if isinstance(contexts, list):
+        contexts = dict(str(e).split("=", 1) for e in contexts if "=" in str(e))
+    return (args if isinstance(args, dict) else {},
+            contexts if isinstance(contexts, dict) else {})
 
 
 def _parsed(service: str, what: str, ref: str) -> ImageName:
@@ -378,13 +420,9 @@ def _bases(service: str, build: Any, release: Path, *, pulling: bool,
         found.unattended(service, "(all)", why)
         found.not_tracked(service, "(all)", why)
         return {}
-    spec = build if isinstance(build, dict) else {}
-    args, contexts = spec.get("args"), spec.get("additional_contexts")
-    if isinstance(contexts, list):
-        contexts = dict(str(e).split("=", 1) for e in contexts if "=" in str(e))
+    args, contexts = _build_inputs(build if isinstance(build, dict) else {})
     try:
-        lines = dockerfile_bases(text, args if isinstance(args, dict) else {},
-                                 contexts if isinstance(contexts, dict) else {})
+        lines = dockerfile_bases(text, args, contexts)
     except ValueError as e:
         raise DeployRefused([f"service {service}: its Dockerfile: {e}"]) from e
     recorded: dict[str, tuple[str, str]] = {}
