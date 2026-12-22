@@ -206,11 +206,12 @@ def _frontend(text: str, args: Mapping[str, str | None]) -> FromLine | None:
 
 def _mount_from(spec: str) -> str | None:
     """The `from` of one `--mount=` spec (comma-separated key=value
-    fields, CSV-quoted as BuildKit reads them), or None."""
+    fields, CSV-quoted as BuildKit reads them), or None when it names
+    none. Raises ValueError for a spec that cannot be read."""
     try:
         (fields,) = csv.reader([spec])
-    except (csv.Error, ValueError):
-        return None
+    except (csv.Error, ValueError) as e:
+        raise ValueError(f"RUN --mount={spec} cannot be read: {e}") from e
     for item in fields:
         key, _, value = item.partition("=")
         if key.strip().lower() == "from" and value.strip():
@@ -316,31 +317,39 @@ def dockerfile_bases(text: str, args: Mapping[str, str | None],
             seen_from = True
             reader.from_line(rest)
         elif seen_from and word in ("COPY", "ADD", "RUN"):
-            for via, value in _from_flags(word, rest):
+            try:
+                flags = _from_flags(word, rest)
+            except ValueError as e:   # an unreadable mount: reported, never ignored
+                reader.add(FromLine(rest, None, str(e), via="RUN --mount from"))
+                continue
+            for via, value in flags:
                 reader.flag(via, value)
     return reader.bases
 
 
 def runtime_base_refs(text: str, args: Mapping[str, str | None],
-                      contexts: Mapping[str, str]) -> set[str]:
-    """The registry images whose files reach the Dockerfile's last stage, so
-    its running image: the image it is built FROM (followed through any
+                      contexts: Mapping[str, str], target: str | None = None) -> set[str]:
+    """The registry images whose files reach the stage the build ends at
+    (compose's `build.target`, else the last stage), so its running image: the image it is built FROM (followed through any
     earlier stage it names), and every image or stage it COPYs or ADDs
-    `--from`, each followed the same way. A stage the last stage never takes
-    from, and the BuildKit frontend, are build-only. `scratch` and this
-    box's own images add nothing. Raises ValueError when there is no FROM,
-    or a ref on the way cannot be expanded."""
+    `--from`, or mounts in a RUN (`--mount=...,from=`: the command can copy
+    the mounted files in), each followed the same way. A stage the last
+    stage never takes from, and the BuildKit frontend, are build-only.
+    `scratch` and this box's own images add nothing. Raises ValueError when
+    there is no FROM, `target` names no stage, a mount cannot be read, or a
+    ref on the way cannot be expanded."""
     reader = _Reader(args, _context_names(contexts), set())
     stages: list[set[str]] = []            # per stage, in order: the registry refs reaching it
     names: dict[str, int] = {}
     seen_from = False
 
-    def source(value: str) -> set[str]:
-        """What a name stands for: a stage (by name or index), else a registry image."""
+    def source(value: str, *, by_index: bool = True) -> set[str]:
+        """What a name stands for: a stage (by name, or by index where the
+        instruction allows one), else a registry image."""
         low = value.lower()
         if low in names:
             return set(stages[names[low]])
-        if value.isdigit() and int(value) < len(stages):
+        if by_index and value.isdigit() and int(value) < len(stages):
             return set(stages[int(value)])
         if low == "scratch" or is_platform_image(value):
             return set()
@@ -361,11 +370,15 @@ def runtime_base_refs(text: str, args: Mapping[str, str | None],
             stages.append(source(ref))
             if stage:
                 names[stage.lower()] = len(stages) - 1
-        elif seen_from and word in ("COPY", "ADD"):
+        elif seen_from and word in ("COPY", "ADD", "RUN"):
             for via, value in _from_flags(word, rest):
                 if "$" in value:
                     raise ValueError(f"{via} {value} uses a variable, which BuildKit does not expand there")
-                stages[-1] |= source(value)
+                stages[-1] |= source(value, by_index=word != "RUN")
     if not seen_from:
         raise ValueError("the Dockerfile has no FROM")
-    return stages[-1]
+    if target is None:
+        return stages[-1]
+    if target.lower() not in names:
+        raise ValueError(f"build.target {target} names no stage of the Dockerfile")
+    return stages[names[target.lower()]]
