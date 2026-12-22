@@ -329,6 +329,11 @@ source "${SCRIPT_DIR}/bootstrap/release-venv.sh"
 # pre-release handed to deploy is given back to root while nobody holds it,
 # with a line in the operational log (boxmunge.root_lock_heal).
 LOCK_VENV="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")"
+# The shim builds the standby venv before it calls this; without one, this was run by hand.
+if [[ "${FROM_UPGRADE_SHIM}" -eq 1 && ! -x "${LOCK_VENV}/bin/python" ]]; then
+    echo "ERROR: --upgrade-shim is the upgrade shim's own call; run sudo bash install.sh instead" >&2
+    exit 1
+fi
 "${LOCK_VENV}/bin/python" -P -m boxmunge.root_lock_heal "${BOXMUNGE_ROOT}"
 CADDY_PREVIOUS="${BOXMUNGE_ROOT}/caddy/compose.yml.previous"
 CADDY_UP="docker compose -f ${BOXMUNGE_ROOT}/caddy/compose.yml -f ${BOXMUNGE_ROOT}/caddy/compose.override.yml up -d"
@@ -555,7 +560,7 @@ if command -v cscli >/dev/null 2>&1; then
         note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \
             "nobody (see above); fix the cause and run install.sh again"
     fi
-    bash "${SCRIPT_DIR}/bootstrap/crowdsec-trim.sh" \
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-trim.sh" \
         || note_incomplete "CrowdSec's unused apache2 and nginx rules were not removed (see above)"
     if bash "${SCRIPT_DIR}/bootstrap/crowdsec-bouncer.sh"; then
         bash "${SCRIPT_DIR}/bootstrap/crowdsec-firewall.sh" \

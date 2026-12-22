@@ -34,6 +34,7 @@ slot_gone() {
     chmod +x "$BOXMUNGE_ROOT/env-a/bin/python"
     rm -r "$BOXMUNGE_ROOT/env-b"
     write_probation "1.4.0" "b" "$1"
+    failed_once
 }
 
 calls() { cat "$BOXMUNGE_ROOT/calls" 2>/dev/null || true; }

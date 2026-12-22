@@ -3355,7 +3355,10 @@ counts. Warnings keep the release. The output must be a valid report: a `health`
 before it (a module that cannot be imported, say), prints something else, or exits with a code
 its checks do not mean gives no verdict, and two probation runs in a row without one roll back.
 One that runs past its budget is retried on the next fire; six in a row (half an hour) roll back,
-unless `health` also ran past its budget before the upgrade.
+unless `health` also ran past its budget before the upgrade. On probation a new error rolls back
+only when the same check reports it on two runs in a row: one run can catch a check mid-change (a
+timer whose job is just finishing). The first time is logged with what the check said; a run
+without a new error clears it.
 
 | Check | Warns (or errors) when | What to do |
 |---|---|---|
@@ -4319,7 +4322,11 @@ daylight-saving change skips or repeats. A window that holds the OS reboot time
 and warned of by `health`: move it. The `boxmunge-docker-patch.timer` ticks every 15 minutes; the
 run acts only in the window, once a night, and waits for the next tick while a backup, the
 nightly maintenance, an auto-update, autofix, the KEV watch, the job runner or apt's own upgrade
-is running, while an upgrade holds `upgrade.lock`, or while any project's lock is held.
+is running, while an upgrade holds `upgrade.lock` or is in its probation (the daemon restart
+would fail the probation's health checks), or while any project's lock is held. A run deferred
+by a probation goes ahead on a later tick only if the probation ends while the window is still
+open; otherwise that night's run is skipped and the patch runs in the next night's window.
+`docker-patch --now` does not wait for a probation.
 
 A run refreshes apt's lists and moves each package to the newest release of its installed major
 version. A newer major of any of them (the Engine 28 to 29, containerd.io 1.7 to 2.x, a Compose
@@ -4742,7 +4749,7 @@ How an upgrade is applied and undone:
    the previous release's code, nor holds a project the apply needs. A timer that fails to
    start fails the upgrade and triggers a rollback.
 4. A health check runs, then a 6-hour probation. A health error during probation that was not
-   there before the upgrade rolls back (see [Verifying Platform Health](#verifying-platform-health)
+   there before the upgrade, seen on two health-timer runs in a row, rolls back (see [Verifying Platform Health](#verifying-platform-health)
    for what counts). So does a live environment whose `boxmunge-server` no longer starts, once two
    health-timer runs in a row (5 minutes apart) find it so, expired or not; a crash counts like
    any other failure, and one that only times out needs four runs in a row. A health check that

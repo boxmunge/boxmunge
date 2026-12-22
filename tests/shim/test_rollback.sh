@@ -21,6 +21,7 @@ exit 0"
     printf '#!/usr/bin/env bash\n[[ -z "${BM_STASH:-}" ]] || { echo "stash restore ${BM_STASH##*/}" >> "$BOXMUNGE_ROOT/calls"; exit %s; }\nexit 0\n' \
         "$1" > "$BOXMUNGE_ROOT/env-b/bin/python"
     write_probation "1.2.3" "b" "$SOON"
+    failed_once
     run_shim check-probation
 }
 
@@ -64,6 +65,7 @@ probation_failure_setup() {
     printf '#!/usr/bin/env bash\n[[ -z "${BM_STASH:-}" ]] || echo "stash restore ${BM_STASH##*/}" >> "$BOXMUNGE_ROOT/calls"\n[[ "$*" != *add_to_blocklist* ]] || exit 1\nexit 0\n' > "$BOXMUNGE_ROOT/env-b/bin/python"
     chmod +x "$BOXMUNGE_ROOT/env-b/bin/python"
     write_probation "1.2.3" "b" "$SOON"
+    failed_once
 }
 probation_failure_setup
 run_shim check-probation

@@ -246,7 +246,8 @@ recover_interrupted_upgrade() {
 # them.
 clear_probation_markers() {
     rm -f "$UPGRADE_ROOT_DIR/rollback-impossible" "$UPGRADE_ROOT_DIR/rollback-impossible.logged" \
-        "$UPGRADE_ROOT_DIR/live-slot-failed" "$HEALTH_BASELINE_FILE" "$HEALTH_UNJUDGED_FILE"
+        "$UPGRADE_ROOT_DIR/live-slot-failed" "$HEALTH_BASELINE_FILE" "$HEALTH_UNJUDGED_FILE" \
+        "$HEALTH_FAILED_FILE"
     [[ "$(cat "$PROBATION_EXPIRY_FILE" 2>/dev/null)" == none ]] || write_root_file "$PROBATION_EXPIRY_FILE" none
 }
 
@@ -411,7 +412,8 @@ cmd_check_probation() {
     fi
 
     # The health check (health.sh), 180 s. A health error the baseline from
-    # before the upgrade lacks rolls back. One that could not run at all
+    # before the upgrade lacks rolls back once the same check errors on two
+    # runs in a row (health_failed). One that could not run at all
     # (126/127) has the live slot checked again, as above, and rolled back if
     # it still does not run on the next fire. One that gave no verdict (it did
     # not finish, or gave no valid report) is counted (health_unjudged).
@@ -419,16 +421,13 @@ cmd_check_probation() {
     baseline="$(probation_baseline)"
     health_run 180 "$baseline"
     case "${HEALTH_VERDICT%% *}" in
-        failed)
-            log "New health errors since the upgrade: ${HEALTH_VERDICT#failed }"
-            probation_failed "$version" "$prev_slot" "failed its probation health check" \
-                "new_health_errors: ${HEALTH_VERDICT#failed }" ;;
+        failed) health_failed "$version" "$prev_slot" ;;
         not_run)
             log "WARN: the probation health check of $version could not run (exit ${HEALTH_VERDICT#not_run }); checking the live slot"
             check_live_slot "$version" "$prev_slot"
             log "WARN: the live slot runs; the next health-timer run checks $version again" ;;
         ok)
-            rm -f "$HEALTH_UNJUDGED_FILE"
+            rm -f "$HEALTH_UNJUDGED_FILE" "$HEALTH_FAILED_FILE"
             [[ "$HEALTH_VERDICT" == ok ]] \
                 || log "WARN: health errors that were there before the upgrade, not counted against $version: ${HEALTH_VERDICT#ok }" ;;
         *) health_unjudged "$version" "$prev_slot" "$baseline" ;;
