@@ -234,10 +234,11 @@ def offline_snapshots(backups, running_pin, realm_ids, progress):
 
 
 def _realm_ids(paths) -> dict[str, str]:
-    """realms.json's ready realms -> realm_id (the box's own record, no service needed)."""
+    """realms.json's realms that aren't retired -> realm_id (the box's own record, no
+    service needed). Every one must have a stand-in snapshot, or the switch refuses."""
     from boxmunge.identity import realms
     data = realms.load(paths) or realms.empty()
-    return {name: entry["id"] for name, entry in data["realms"].items() if entry["state"] == "ready"}
+    return {name: entry["id"] for name, entry in data["realms"].items() if entry["state"] != "retired"}
 
 
 def prepare(paths) -> str | None:

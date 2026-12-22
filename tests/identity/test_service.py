@@ -438,3 +438,11 @@ def test_no_plugin_api_unit_can_reach_the_admin_socket_or_identity_data(unit):
     from boxmunge.identity.admin_client import ADMIN_SOCKET
     assert ADMIN_SOCKET.startswith("/run/boxmunge-idp/admin/")
     assert json.dumps(str(host_paths.RUN_ROOT)) == '"/run/boxmunge-idp"'
+
+
+def test_an_offline_switch_covers_every_realm_that_is_not_retired(paths, monkeypatch):
+    _realms(paths, {"shop": "ready", "old": "retired"})
+    data = realms.load(paths)
+    data["realms"]["shop"]["state"] = "not-ready-yet"          # any state but retired must be covered
+    monkeypatch.setattr(realms, "load", lambda p: data)
+    assert service._realm_ids(paths) == {"shop": data["realms"]["shop"]["id"]}
