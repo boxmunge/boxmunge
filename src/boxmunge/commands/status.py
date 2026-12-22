@@ -32,6 +32,7 @@ from boxmunge.supply_chain.views import (
     tier_counts,
 )
 from boxmunge.supply_chain.views_text import status_cell
+from boxmunge.cmd_hint import cmd_hint
 
 
 def _short_ts(raw: str) -> str:
@@ -213,13 +214,13 @@ def staged_next_step(name: str, slot_state: str) -> str:
     *slot_state* (staged_release.STATES)."""
     if slot_state == "starting":
         return (f"nothing is live yet, and the stage did not finish. Upload the bundle "
-                f"and stage again, or remove it with `boxmunge unstage {name}`")
+                f"and stage again, or remove it with `{cmd_hint(f'unstage {name}')}`")
     if slot_state == "retired":
         return (f"a promote of the staged release did not finish. Run "
-                f"`boxmunge promote {name}` again to finish it")
+                f"`{cmd_hint(f'promote {name}')}` again to finish it")
     return (f"nothing is live yet. Put the staged release live with "
-            f"`boxmunge promote {name}`, or upload a new bundle and run "
-            f"`boxmunge prod-deploy {name}`")
+            f"`{cmd_hint(f'promote {name}')}`, or upload a new bundle and run "
+            f"`{cmd_hint('prod-deploy ' + name)}`")
 
 
 def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

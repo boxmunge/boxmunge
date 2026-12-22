@@ -17,6 +17,10 @@ class ChallengeExpired(ValueError):
     """The login challenge ran out before the passkey answered; the page may start another."""
 
 
+class ScreenNetworkRefused(ValueError):
+    """A status screen limited to other networks: keep the display's pairing and say why."""
+
+
 class AppearanceUnreadable(OSError):
     """Apid explicitly reports unreadable cosmetic state, not an RPC failure."""
 
@@ -72,6 +76,8 @@ class Apid:
                     raise AppearanceUnreadable(message)
                 if error.get("details") == {"reason": "challenge_expired"}:
                     raise ChallengeExpired(message)
+                if error.get("code") == "forbidden" and error.get("details") == {"reason": "screen_network"}:
+                    raise ScreenNetworkRefused(message)
                 if error.get("code") in ("approval_invalid", "forbidden", "invalid_params"):
                     raise ValueError(message)
                 if error.get("code") == "unavailable":

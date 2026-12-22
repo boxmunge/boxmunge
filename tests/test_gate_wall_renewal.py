@@ -38,7 +38,7 @@ def test_renewal_passes_only_bearer_to_apid(monkeypatch):
     h = screen_headers(monkeypatch, 1)
     gate, _ = setup_gate()
     def apid(operation, params):
-        assert params == {'host': 'ui.example.com', 'session': SECRET}
+        assert params == {'host': 'ui.example.com', 'session': SECRET, 'address': ''}
         return {'layout': 'office', 'project': None, 'plugin': 'dashboard', 'expires': EXPIRES}
     gate._apid = apid
     assert gate.handle('GET', '/forward-auth', h, b'')[0] == 200

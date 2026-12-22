@@ -132,7 +132,9 @@ class _CheckedTarInfo(tarfile.TarInfo):
     sparse member is refused before its map is read: tarfile holds the map
     in memory (old-GNU extension blocks, or a PAX 1.0 map in the member's
     body) before any limit sees the member, and `boxmunge bundle` never
-    writes one. The _proc_* hooks have these signatures on 3.11 to 3.13."""
+    writes one. The _proc_* hooks have these signatures on 3.11 to 3.13, except
+    _proc_gnusparse_00, which takes (next, raw_headers) on some patch releases and
+    (next, pax_headers, buf) on others (3.12.4): it takes *rest and refuses either way."""
 
     def _proc_member(self, tarfile):  # noqa: ANN001 — tarfile's own signature
         if self.type == _GNU_SPARSE:
@@ -144,7 +146,7 @@ class _CheckedTarInfo(tarfile.TarInfo):
     def _proc_sparse(self, tarfile):  # noqa: ANN001
         raise _sparse(self.name)
 
-    def _proc_gnusparse_00(self, next, raw_headers):  # noqa: ANN001, A002
+    def _proc_gnusparse_00(self, next, *rest):  # noqa: ANN001, ANN002, A002
         raise _sparse(next.name)
 
     def _proc_gnusparse_01(self, next, pax_headers):  # noqa: ANN001, A002

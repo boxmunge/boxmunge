@@ -18,8 +18,8 @@ def _days(parsed):
         days = int(value)
     except ValueError:
         days = None
-    if days not in (7, 30, 90):
-        print('ERROR: --days must be 7, 30 or 90.', file=sys.stderr)
+    if days not in (7, 30, 90, 365):
+        print('ERROR: --days must be 7, 30, 90 or 365 (365 only for a screen limited to your networks).', file=sys.stderr)
         raise SystemExit(2)
     return days
 
@@ -37,6 +37,7 @@ def run(args, paths):
         records = operator.walls('list')['walls']
         print(json.dumps(records, indent=2) if parsed.has('--json') else '\n'.join(
             f"{r['id']}  {r['host']}  {r['label']}  layout={r['layout']}  seen={r['seen']}  expires={r['expires']}"
+            f"  displays={len(r['devices'])}" + (f"  only-from={','.join(r['allow'])}" if r.get('allow') else '')
             for r in records) or 'No status screens.')
     elif args[0] == 'revoke':
         parsed = parse_args('ui', args[1:], max_positional=1, flags={'--all'})

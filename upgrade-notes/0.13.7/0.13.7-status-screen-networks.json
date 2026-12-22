@@ -1,0 +1,12 @@
+{
+ "id": "0.13.7-status-screen-networks",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Status screens: network limits, 365 days, and New link for more displays",
+ "change": "Each status screen in Settings has two new buttons, both asking for your passkey. Networks limits a screen to your own IPv4 or IPv6 ranges, for example 81.187.83.0/24: from any other network the display says so and keeps its pairing. Only a limited screen can run for 365 days; removing the limit brings a later end date to 90 days from now. New link gives a fresh one-time pairing link for an existing screen, so you can pair another display or re-pair one that lost it, up to 10 displays per screen, without ending it. End still unpairs every display. Existing screens keep working unchanged. Behind a CDN, set cdn.trusted_proxies before adding a limit, or every display appears as the CDN and is refused. If you go back to 0.13.6 after using Networks or New link, 0.13.6 cannot read the status screen store and every screen stops until root removes config/ui-state/ui-walls.json, which ends all screens.",
+ "verify": "After the upgrade, open Settings, Status screens: each existing screen is listed and still shows on its display. Set Networks on one screen to your own network: the display keeps showing; opening its New link from another network (for example a phone on mobile data) shows the network message and leaves the link usable.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

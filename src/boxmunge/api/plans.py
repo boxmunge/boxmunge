@@ -16,15 +16,13 @@ from typing import Any
 from boxmunge import fs_nofollow
 from boxmunge.log import log_error
 from boxmunge.api.admission import canonical
-from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.paths import BoxPaths
 from boxmunge.project_yaml import read_project_bytes
-from boxmunge.snapshot_trust import TrustOptions, preview
 
 # Only actions with a resolver and a core that consumes its selected targets.
 PLUGIN_READY = frozenset({
-    "appearance.set", "sessions.end", "walls.create", "walls.extend", "walls.end",
+    "appearance.set", "sessions.end", "walls.create", "walls.extend", "walls.allow", "walls.link", "walls.end",
     "settings.set_offsite", "settings.clear_offsite", "settings.set_alerts", "settings.clear_alerts",
     "settings.set_alert_channel", "settings.clear_alert_channel",
     "project.pause", "project.backup", "project.unstage", "project.restore", "project.resume",
@@ -73,6 +71,7 @@ def state_token(params: dict[str, Any], paths: BoxPaths) -> str:
                 state[key] = None
         else:
             state[key] = file_hash(path)
+    from boxmunge.commands.health_state import is_monitor_stopped
     state["monitor_stopped"] = is_monitor_stopped(project, paths)
     return hashlib.sha256(canonical(state).encode()).hexdigest()
 
@@ -96,6 +95,7 @@ def _resolve(name: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, An
         inventory = identify(paths, params["project"], load_project_meta(paths, params["project"]))
         targets = {"environment": "production", "inventory": asdict(inventory)}
     elif name == "project.restore":
+        from boxmunge.snapshot_trust import TrustOptions, preview
         claim = preview(paths, params["project"], params.get("snapshot"), TrustOptions())
         if claim.statement is None:
             raise ActionError(ErrorCode.FORBIDDEN,

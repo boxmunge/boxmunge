@@ -95,4 +95,4 @@ def test_cli_lifetime_errors_are_one_line(paths, monkeypatch, capsys, operation,
     assert exc.value.code == 2
     output = capsys.readouterr()
     assert output.out == ''
-    assert output.err == 'ERROR: --days must be 7, 30 or 90.\n'
+    assert output.err == 'ERROR: --days must be 7, 30, 90 or 365 (365 only for a screen limited to your networks).\n'

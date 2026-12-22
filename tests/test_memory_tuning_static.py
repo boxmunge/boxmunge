@@ -356,7 +356,8 @@ def _dropin(tmp_path, **env):
     systemctl.chmod(0o755)
     env.setdefault("BOXMUNGE_SERVER", "/opt/bm/env-b/bin/boxmunge-server")
     result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(conf), BOXMUNGE_ROOT="/opt/bm", BOXMUNGE_SYSTEMCTL=str(systemctl),
-                  BOXMUNGE_AIDE_MARKER=str(tmp_path / "up" / "marker"), BOXMUNGE_SYSTEMD_RUN=str(run), **env)
+                  BOXMUNGE_AIDE_MARKER=str(tmp_path / "up" / "marker"), BOXMUNGE_SYSTEMD_RUN=str(run),
+                  BOXMUNGE_AIDE_RECORD=str(tmp_path / "up" / "aide-rebaseline.json"), **env)
     runs = (tmp_path / "runs").read_text() if (tmp_path / "runs").exists() else ""
     return result, conf, runs
 

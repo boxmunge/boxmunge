@@ -4,6 +4,7 @@
 // a bounded axis ease, and off-screen charts wait until they scroll back in.
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 
+const dprChange = [];
 const handlers = new Map(), docHandlers = new Map(), frames = [];
 let observers = [], clock = 0;
 class Observer { constructor(cb) { this.cb = cb; observers.push(this); } observe() {} unobserve() {} }
@@ -16,7 +17,7 @@ const N = 450, series = () => new Array(N).fill(5);
 const context = {
   console, Math, Number, Map, Set, WeakMap, String, parseInt,
   document: doc, devicePixelRatio: 1, performance: {now: () => clock},
-  matchMedia: () => ({matches: false, addEventListener() {}}),
+  matchMedia: query => ({matches: false, addEventListener: (type, fn) => { if (query.includes('resolution')) dprChange.push(fn); }}),
   getComputedStyle: () => ({getPropertyValue: () => '#336699'}),
   ResizeObserver: class extends Observer {}, IntersectionObserver: class extends Observer {},
   requestAnimationFrame: cb => { frames.push(cb); return frames.length; },
@@ -98,6 +99,19 @@ b.offsetParent = null; emit('metrics'); run();
 assert.equal(b.ctx.draws, 1);
 b.offsetParent = {}; observers.find(o => o instanceof context.ResizeObserver).cb([{target: b}]);
 run(); assert.equal(b.ctx.draws, 2, 'showing the screen redraws it');
+
+// A change of display density resizes the backing store without any layout change.
+context.devicePixelRatio = 2; dprChange.shift()(); run();
+assert.equal(a.width, 240, 'a new pixel density resizes the backing store'); assert.equal(dprChange.length, 1, 'and keeps watching');
+
+// The pointer leaving the window from a chart drops the hover line.
+const grp = canvas(); grp.dataset.group = 'g'; grp._def = null;
+charts.mount(grp, {kind: 'strip', group: 'g', series: [series()], color: ['series-1']}); run();
+for (const fn of docHandlers.get('pointermove')) fn({target: {closest: () => grp}, clientX: 10});
+const grpDraws = grp.ctx.draws;
+for (const fn of docHandlers.get('mouseout')) fn({relatedTarget: null}); run();
+assert.equal(grp.ctx.draws, grpDraws + 1, 'leaving the window redraws without the hover line');
+grp.isConnected = false;
 
 // Removed canvases are forgotten.
 a.isConnected = false; b.isConnected = false; emit('metrics'); run();

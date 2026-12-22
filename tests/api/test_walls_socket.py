@@ -18,7 +18,7 @@ def test_status_screen_secret_cannot_authorize_owner_api(screens, paths, sock_pa
     invoker, auth, _, _, _ = screens
     created = shared.create(screens)
     code = parse_qs(urlsplit(created['url']).query)['code'][0]
-    secret = shared.store(paths).exchange(code, 'ui.example.com')
+    secret = shared.store(paths).exchange(code, 'ui.example.com', '203.0.113.9')
     proof = make_proof(auth_tests.KEY, secret, 'dashboard')
     app = ApiApp(invoker, auth_tests.PLUGIN, mode='installed')
     with serving(app, sock_path):

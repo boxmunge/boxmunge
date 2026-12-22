@@ -43,6 +43,7 @@ from boxmunge.staging_copy_plan import (
 )
 from boxmunge.staging_placeholders import copy_label, make_placeholder
 from boxmunge.userns.offset import RemapError, remap_offset
+from boxmunge.cmd_hint import cmd_hint
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -286,7 +287,7 @@ def _start_production_again(paths: BoxPaths, project: str, stopped: list[str]) -
         f"{project}'s containers were stopped for staging's data copy, and the slot's "
         f"production_stopped marker was gone when the copy ended, so they were not "
         f"started again. Start them with `docker start {' '.join(stopped)}` or run "
-        f"`boxmunge recover {project}`."))
+        f"`{cmd_hint(f'recover {project}')}`."))
 
 
 def copy_production_data(paths: BoxPaths, project: str, plan: CopyPlan) -> None:

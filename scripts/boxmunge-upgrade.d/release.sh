@@ -228,10 +228,12 @@ require_free_space() {
 
 # The shim's scratch, removed when it exits, by one EXIT trap (cleanup_scratch):
 # TMP_DOWNLOAD (start_download) and, for a readiness check that took
-# check.lock, OWNED_CHECK_DIR (check.sh).
+# check.lock, OWNED_CHECK_DIR (check.sh). It also ends an API service hold an
+# upgrade that failed or rolled back still has (units.sh hold_apid_services).
 TMP_DOWNLOAD=""
 OWNED_CHECK_DIR=""
 cleanup_scratch() {
+    [[ -z "${APID_HELD:-}" ]] || release_apid_hold
     [[ -z "$TMP_DOWNLOAD" ]] || rm -rf "$TMP_DOWNLOAD"
     [[ -z "$OWNED_CHECK_DIR" ]] || rm -rf "$OWNED_CHECK_DIR"
 }

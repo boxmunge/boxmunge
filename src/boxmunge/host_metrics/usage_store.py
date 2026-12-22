@@ -15,6 +15,7 @@ error and starts afresh, its `since` saying so. Any other process only reads
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -33,6 +34,10 @@ FLUSH_EVERY = 300.0
 MAX_BYTES = 16 << 20
 
 Version = tuple[int, int, int]   # inode, mtime ns, size
+
+
+class UsageBusy(Exception):
+    """The file was being replaced as it was opened; nothing is wrong with it. Read again."""
 
 
 class UsageUnreadable(Exception):
@@ -56,12 +61,15 @@ class UsageStore:
 
     def read(self, parse: Callable[[Any], Any]) -> Any | None:
         """parse(the file's JSON), or None when there is no file. Raises
-        UsageUnreadable for a file that cannot be used. Changes nothing."""
+        UsageUnreadable for a file that cannot be used, UsageBusy when it was
+        being replaced as it opened (not its fault: never set aside). Changes nothing."""
         try:
             fd = open_regular_nofollow(self.path, os.O_RDONLY)
         except FileNotFoundError:
             return None
         except OSError as e:
+            if e.errno == errno.EAGAIN:
+                raise UsageBusy(f"{self.path} was being replaced as it was opened") from e
             raise UsageUnreadable(f"{self.path} cannot be opened ({e})") from e
         with os.fdopen(fd, "rb") as handle:
             st = os.fstat(handle.fileno())
@@ -78,9 +86,14 @@ class UsageStore:
 
     def load(self, parse: Callable[[Any], Any]) -> Any | None:
         """read(), for the recorder alone: an unusable file is moved aside and
-        logged, and None returned so the history starts afresh."""
+        logged, and None returned so the history starts afresh. A file being
+        replaced as it opened (a restart overlap) is read once more; still busy,
+        UsageBusy is raised and nothing is set aside."""
         try:
-            return self.read(parse)
+            try:
+                return self.read(parse)
+            except UsageBusy:
+                return self.read(parse)
         except UsageUnreadable as e:
             self._set_aside(str(e))
             return None

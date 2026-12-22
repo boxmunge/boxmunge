@@ -34,6 +34,9 @@ def definition(paths, project, *, absent_is_empty=False):
     from boxmunge.api.actions._common import existing_project
     from boxmunge.app_offline import refusal, undeployed
     existing_project(paths, project)
+    from boxmunge.state import read_state
+    if not os.path.lexists(paths.project_manifest(project)) and read_state(paths.project_deploy_state(project)).get("current_ref"):
+        raise AppError(ErrorCode.APP_NOT_DECLARED, project, "catalog", f"{project} is deployed but its manifest.yml is missing, so its app admin declaration cannot be read. Run validate {project} over SSH, or deploy it again.")
     state = undeployed(paths, project)
     if state is not None:   # a known state, not a broken declaration
         raise refusal(project, "catalog", state)
@@ -176,6 +179,7 @@ class AppRelay:
             if len(path) > 8192:
                 raise ActionError(ErrorCode.INVALID_PARAMS, "Encoded data parameters exceed the 8192-byte signed target limit. Send fewer parameters.")
             item = {**item, "path": path}
+        self._refuse_if_stopped(params)
         try:
             binding = self.keys.binding(params["project"])
             target = {**item, **binding, "project_id": binding["project"], "method": "GET", "body": ""}
@@ -189,10 +193,18 @@ class AppRelay:
                 raise
             raise refusal(params["project"], params["name"], state) from exc
 
+    def _refuse_if_stopped(self, params):
+        """Production is meant to be down: say so before any request, audit record or listener lookup."""
+        from boxmunge.app_offline import refusal, stopped
+        state = stopped(self.paths, params["project"])
+        if state is not None:
+            raise refusal(params["project"], params["name"], state)
+
     @relay_errors
     def action(self, params, principal, plan, job_id, *, session=None):
         # Caller has re-resolved under the worker's project lock.
         _, item = endpoint(self.paths, params, "actions")
+        self._refuse_if_stopped(params)
         return self._request(params, principal.id, plan["targets"], item.get("response_schema"), job_id, session=session)
 
     def _request(self, params, principal, target, response_schema, job_id=None, *, session=None):

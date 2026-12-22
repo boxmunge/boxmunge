@@ -1,0 +1,12 @@
+Status: active
+
+To                         Action      From
+--                         ------      ----
+922/tcp                    ALLOW       Anywhere                   # SSH
+80/tcp                     ALLOW       Anywhere                   # HTTP
+443/tcp                    ALLOW       Anywhere                   # HTTPS
+443/udp                    ALLOW       Anywhere                   # HTTP/3
+922/tcp (v6)               ALLOW       Anywhere (v6)              # SSH
+80/tcp (v6)                ALLOW       Anywhere (v6)              # HTTP
+443/tcp (v6)               ALLOW       Anywhere (v6)              # HTTPS
+443/udp (v6)               ALLOW       Anywhere (v6)              # HTTP/3

@@ -20,7 +20,7 @@ from boxmunge.pending_snapshot import KEY as PENDING_SNAPSHOT, age, pending_for_
 from boxmunge.first_deployed import first_deployed_value
 from boxmunge.state import StateError, read_state, write_state
 from boxmunge.supply_chain.ledger import read_ledger
-from boxmunge.supply_chain.release_digests import ReleaseDigests, record_release
+from boxmunge.supply_chain.release_digests import RUNTIME_BASES, ReleaseDigests, record_release
 from boxmunge.supply_chain.release_record import digests_doc, parse_digests, was_running
 
 
@@ -126,6 +126,13 @@ def record_deploy_state(
     # This deploy paired (or chose not to pair) its rollback target with a
     # snapshot; one data chown took for it is spent either way.
     new_state.pop(PENDING_SNAPSHOT, None)
+    # Which recorded bases reach each built service's running image; the CVE
+    # scan scans the others and alerts (security_scan_build_only). None (not
+    # worked out for this release): no record, so no base counts build-only.
+    if digests.runtime is None:
+        new_state.pop(RUNTIME_BASES, None)
+    else:
+        new_state[RUNTIME_BASES] = {s: sorted(refs) for s, refs in sorted(digests.runtime.items())}
 
     write_state(state_path, new_state)
     clear_release_overrides(paths, project_name)

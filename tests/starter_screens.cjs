@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 'use strict';
 // Status screens in Settings (screens.js) against a fake foundation: list on mount and after each
-// change only, New / Extend / End through BM.actions with a passkey, the one-time pairing link.
+// change only, New / Extend / Networks / New link / End through BM.actions with a passkey, the one-time pairing link.
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 // Values built inside the vm context compare by shape, not prototype.
 const same = (actual, expected, message) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, message);
@@ -60,7 +60,7 @@ function setup({support = 'on', walls = [wall]} = {}) {
   assert.doesNotMatch(s.host.html, /legacy/, 'a screen of a view is not legacy');
   const visible = s.host.html.replace(/<[^>]*>/g, ' ');
   assert.doesNotMatch(visible, /[{}]|walls\.|\boffice\b|aaaaaaaa/, 'no JSON, action names, layout ids or screen ids in the text');
-  for (const act of ['extend', 'end']) assert.match(s.host.html, new RegExp(`class="btn ghost ibtn sm pk[^"]*" data-act="${act}" aria-label="[^"]+"[^>]*data-tip="[^"]*passkey`));
+  for (const act of ['extend', 'networks', 'link', 'end']) assert.match(s.host.html, new RegExp(`class="btn ghost ibtn sm pk[^"]*" data-act="${act}" aria-label="[^"]+"[^>]*data-tip="[^"]*passkey`));
   assert.equal(s.timers, 0, 'nothing is scheduled: the list never refreshes on a timer');
 
   // New: the action sheet collects name, layout and days; the run is a passkey inline action.
@@ -68,11 +68,11 @@ function setup({support = 'on', walls = [wall]} = {}) {
   s.outcomes.push({ok: true, data: {id, url}, job: null});
   const newButton = s.click('new'); await tick();
   const ask = s.asks[0];
-  same(ask.fields.map(f => [f.name, f.type]), [['label', 'string'], ['layout', 'enum'], ['days', 'enum']], 'no project field: panels name their own project');
+  same(ask.fields.map(f => [f.name, f.type]), [['label', 'string'], ['layout', 'enum'], ['days', 'enum'], ['allow', 'string']], 'no project field: panels name their own project');
   same(ask.fields[1].options.map(o => o.value), ['office', 'overview'], 'views and an original; no scoped template, no unreadable view');
   assert.equal(ask.fields[1].options[0].label, 'Office board: 1 of 3 panels show on a screen; 1 action shows its label only');
   assert.equal(ask.fields[1].options[1].label, 'Overview: no panels yet');
-  same(ask.fields[2].options.map(o => o.value), [7, 30, 90]); assert.equal(ask.passkey, true);
+  same(ask.fields[2].options.map(o => o.value), [7, 30, 90, 365]); assert.equal(ask.passkey, true);
   same(s.runs[0].spec, {action: 'walls.create', params: {label: 'Office TV', layout: 'office', days: 30}, label: 'New status screen', passkey: true, inline: '/api/status-screens/create'});
   assert.equal(s.runs[0].button, newButton);
   assert.equal(s.posts.length, 2, 'the list is read again after the change');
@@ -109,10 +109,20 @@ function setup({support = 'on', walls = [wall]} = {}) {
   s.answers.push({label: 'Shop TV', layout: 'project-ops', days: 7});
   s.click('new'); await tick();
   assert.equal(s.runs.length, 1); assert.match(s.toasts.at(-1), /Choose a view/);
-  for (const bad of [{label: '', layout: 'office', days: 30}, {label: 'x'.repeat(41), layout: 'office', days: 30}, {label: 'a‮b', layout: 'office', days: 30}, {label: 'TV', layout: 'broken', days: 30}, {label: 'TV', layout: 'office', days: 45}]) {
+  for (const bad of [{label: '', layout: 'office', days: 30}, {label: 'x'.repeat(41), layout: 'office', days: 30}, {label: 'a‮b', layout: 'office', days: 30}, {label: 'TV', layout: 'broken', days: 30}, {label: 'TV', layout: 'office', days: 45},
+    {label: 'TV', layout: 'office', days: 365}, {label: 'TV', layout: 'office', days: 30, allow: '10.0.0.0/8; drop'},
+    {label: 'TV', layout: 'office', days: 30, allow: Array(17).fill('10.0.0.0/8').join(',')}]) {
     s.answers.push(bad); s.click('new'); await tick();
   }
   assert.equal(s.runs.length, 1, 'invalid answers never run');
+  assert.match(s.toasts.at(-1), /at most 16 networks/); assert.match(s.toasts.at(-2), /10\.0\.0\.0\/8; is not an IPv4 or IPv6 range|drop is not/);
+  assert.ok(s.toasts.some(t => /Only a screen limited to your networks can run for 365 days/.test(t)), '365 days needs a network limit');
+  // 365 days with networks: ranges split on commas and spaces are sent as a list.
+  s.answers.push({label: 'Hall TV', layout: 'office', days: 365, allow: ' 81.187.83.0/24,81.187.88.0/24  2001:db8::/48 '});
+  s.outcomes.push({ok: true, data: {id, url}, job: null});
+  s.click('new'); await tick();
+  same(s.runs.at(-1).spec.params, {label: 'Hall TV', layout: 'office', days: 365, allow: ['81.187.83.0/24', '81.187.88.0/24', '2001:db8::/48']});
+  s.click('dismiss'); s.runs.splice(1);
   s.click('new'); await tick(); assert.equal(s.runs.length, 1, 'a cancelled sheet does nothing');
 
   // A pairing result for another origin or path is refused, not shown.
@@ -123,7 +133,26 @@ function setup({support = 'on', walls = [wall]} = {}) {
   // Extend asks for days; End runs inside the click, before any await.
   s.answers.push(90); s.click('extend', id); await tick();
   same(s.runs.at(-1).spec, {action: 'walls.extend', params: {id, days: 90}, label: 'Extend Office <TV>', passkey: true, inline: '/api/status-screens/extend'});
-  same(s.asks.at(-1).choices.map(c => c.value), [7, 30, 90]);
+  same(s.asks.at(-1).choices.map(c => c.value), [7, 30, 90], 'an unlimited screen is not offered 365 days');
+  assert.match(s.asks.at(-1).help, /365 days/);
+
+  // Networks: prefilled with the current limit; empty clears it; bad text never runs.
+  s.answers.push({allow: '81.187.83.0/24, 2001:db8::/48'}); s.click('networks', id); await tick();
+  same(s.runs.at(-1).spec, {action: 'walls.allow', params: {id, allow: ['81.187.83.0/24', '2001:db8::/48']}, label: 'Networks for Office <TV>', passkey: true, inline: '/api/status-screens/allow'});
+  assert.equal(s.asks.at(-1).fields[0].value, '', 'no limit yet');
+  s.answers.push({}); s.click('networks', id); await tick();
+  same(s.runs.at(-1).spec.params, {id, allow: []}, 'an empty field clears the limit');
+  const before = s.runs.length; s.answers.push({allow: 'office lan'}); s.click('networks', id); await tick();
+  assert.equal(s.runs.length, before, 'a malformed range never runs'); assert.match(s.toasts.at(-1), /office is not an IPv4 or IPv6 range/);
+
+  // New link: a passkey run started inside the click; its one-time link shows in the row with its own note.
+  s.outcomes.push({ok: true, data: {id, url}, job: null});
+  const linkRuns = s.runs.length; s.click('link', id);
+  assert.equal(s.runs.length, linkRuns + 1, 'New link starts its passkey run synchronously in the click');
+  same(s.runs.at(-1).spec, {action: 'walls.link', params: {id}, label: 'New link for Office <TV>', passkey: true, inline: '/api/status-screens/link'});
+  await tick();
+  assert.match(s.host.html, /New link for Office &lt;TV&gt;/); assert.match(s.host.html, /Displays already paired stay paired/);
+  s.click('dismiss');
   const runs = s.runs.length, posts = s.posts.length;
   s.outcomes.push({ok: false, reason: 'cancelled', message: 'Cancelled.'});
   s.click('end', id);
@@ -134,6 +163,16 @@ function setup({support = 'on', walls = [wall]} = {}) {
   // Session end forgets the list and any pairing link.
   s.handlers.get('session-expired')();
   assert.doesNotMatch(s.host.html, /Office/); assert.match(s.host.html, /Loading screens/);
+
+  // A limited screen shows its networks and display count, prefills Networks and is offered 365 days.
+  const limited = {...wall, allow: ['81.187.83.0/24', '2001:db8::/48'], displays: 3};
+  s = setup({walls: [limited]}); s.c.BM.screens.mount(s.host); await tick();
+  assert.match(s.host.html, /Only from: 81\.187\.83\.0\/24, 2001:db8::\/48/); assert.match(s.host.html, /3 displays/);
+  s.answers.push(null); s.click('networks', id); await tick();
+  assert.equal(s.asks.at(-1).fields[0].value, '81.187.83.0/24, 2001:db8::/48');
+  s.answers.push(365); s.click('extend', id); await tick();
+  same(s.asks.at(-1).choices.map(c => c.value), [7, 30, 90, 365]);
+  same(s.runs.at(-1).spec.params, {id, days: 365});
 
   // Legacy screens (made from a project template) say so; an original is "(template)"; a deleted view is "(removed)".
   s = setup({walls: [wall, {...wall, id: 'b'.repeat(64), label: 'Shop TV', layout: 'project-ops', project: 'shop'},
@@ -151,5 +190,5 @@ function setup({support = 'on', walls = [wall]} = {}) {
   s = setup(); s.listError = 'The box refused this (HTTP 503).'; s.c.BM.screens.mount(s.host); await tick();
   assert.match(s.host.html, /HTTP 503/); assert.match(s.host.html, /data-act="new"[^>]* disabled/);
   s = setup(); s.walls = {}; s.c.BM.screens.mount(s.host); await tick(); assert.match(s.host.html, /unreadable screen list/);
-  console.log('Status screens: list on mount, New/Extend/End passkey runs, one-time pairing link and refusals passed');
+  console.log('Status screens: list on mount, New/Extend/Networks/New link/End passkey runs, one-time pairing link and refusals passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

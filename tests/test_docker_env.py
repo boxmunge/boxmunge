@@ -41,6 +41,7 @@ NOT_DOCKER = {
     ("identity_client.py", "_run", "?"): "fixed identity helper wrapper, directly or via sudo -n with a fixed environment; never invokes Docker",
     ("identity_client.py", "slot_version", "?"): "runs a slot's boxmunge-server --version with a fixed environment; never invokes Docker",
     ("aide_rebaseline.py", "_run", "?"): "AIDE itself (/usr/bin/aide with root's fixed aide.conf), never Docker",
+    ("aide_audit.py", "_rules_up_to_date", "?"): "augenrules --check, PATH and LC_ALL only; never Docker",
     ("aide_packages.py", "_dpkg", "?"): "dpkg -S and dpkg --verify for the AIDE rebaseline, with PATH and LC_ALL only; never Docker",
     ("health_checks/ipv6_edge.py", "has_default_route6", "ip"): "iproute2's IPv6 route table, not Docker",
     ("app_keys_client.py", "ensure", "?"): "fixed app-key wrapper, directly or via sudo -n with a scrubbed environment; its remap checks construct their own Docker environment",

@@ -54,8 +54,74 @@ def test_known_cases() -> None:
     for path in ("/etc/systemd/system/boxmunge-apid.service", "/etc/systemd/system/timers.target.wants/boxmunge-x.timer",
                  "/etc/systemd/system/crowdsec.service.d/boxmunge-limits.conf", "/etc/sudoers.d/boxmunge-deploy",
                  "/etc/sysctl.d/90-boxmunge.conf", "/etc/systemd/system", "/etc/sudoers.d", "/usr/local/bin/boxmunge-server",
-                 "/etc/aide/aide.conf.d/90_boxmunge", "/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml"):
+                 "/etc/aide/aide.conf.d/90_boxmunge", "/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml",
+                 "/etc/audit/audit.rules.prev"):
         assert installer_writes(path), path
     for path in ("/etc/passwd", "/etc/shadow", "/etc/ssh/sshd_config", "/etc/sudoers", "/etc/ssh",
-                 "/etc/systemd/system/sshd.service", "/etc/sudoers.d/other", "/usr/local/bin/evil", "/etc/crontab"):
+                 "/etc/systemd/system/sshd.service", "/etc/sudoers.d/other", "/etc/audit/audit.rules", "/etc/rc2.d/S01auditd", "/usr/local/bin/evil", "/etc/crontab"):
+        assert not installer_writes(path), path
+
+
+def test_systemctl_enable_and_mask_links_boxmunge_makes_are_forgiven_exactly() -> None:
+    """auditd.sh's `systemctl enable auditd` and harden.sh's `systemctl mask ctrl-alt-del.target`."""
+    for path in ("/etc/systemd/system/multi-user.target.wants/auditd.service",
+                 "/etc/systemd/system/multi-user.target.wants/audit-rules.service",
+                 "/etc/systemd/system/ctrl-alt-del.target",
+                 "/etc/systemd/system/multi-user.target.wants"):
+        assert installer_writes(path), path
+    for path in ("/etc/systemd/system/multi-user.target.wants/ssh.service",
+                 "/etc/systemd/system/multi-user.target.wants/auditd.service.bak",
+                 "/etc/systemd/system/getty.target.wants/auditd.service",
+                 "/etc/systemd/system/reboot.target", "/etc/systemd/system/ctrl-alt-del.target.d/x.conf"):
+        assert not installer_writes(path), path
+
+
+# The caches AIDE stops watching, frozen here: widening the list is a deliberate edit.
+CACHES_FROZEN = (
+    "/home/deploy/.cache/boxmunge-build", "/home/deploy/.cache/trivy",
+    "/root/.cache/boxmunge-build", "/root/.cache/trivy",
+    "/home/deploy/.docker/buildx", "/home/deploy/.docker/.token_seed", "/home/deploy/.docker/.token_seed.lock",
+    "/root/.docker/buildx", "/root/.docker/.token_seed", "/root/.docker/.token_seed.lock",
+    "/dev/disk/by-diskseq",
+)
+
+
+def _rules_exclusions(tmp_path) -> list[str]:
+    from tests.test_memory_tuning_static import _dropin
+    result, conf, _ = _dropin(tmp_path, BOXMUNGE_AIDE_FRESH="1")
+    assert result.returncode == 0, result.stderr
+    return [line[1:] for line in (conf / "90_boxmunge").read_text().splitlines() if line.startswith("!")]
+
+
+def test_the_rules_exclude_exactly_docker_and_the_listed_caches(tmp_path) -> None:
+    from boxmunge.aide_paths import CACHES
+    assert CACHES == CACHES_FROZEN
+    rules = _rules_exclusions(tmp_path)
+    assert rules[:2] == ["/var/lib/docker", "/var/lib/containerd"]
+    regexes = [re.compile(r) for r in rules[2:]]
+    for path in CACHES:   # each cache, and (for a directory) what is under it, is excluded
+        under = [] if ".token_seed" in path else [f"{path}/db/trivy.db"]
+        for p in (path, *under):
+            assert any(rx.match(p) for rx in regexes), p
+    covered = {path for path in CACHES for rx in regexes if rx.match(path)}
+    assert covered == set(CACHES)
+    for rx in regexes:   # and no exclusion matches anything but a listed cache or its subtree
+        assert any(rx.match(c) for c in CACHES), rx.pattern
+
+
+def test_the_cache_exclusions_are_not_broad(tmp_path) -> None:
+    regexes = [re.compile(r) for r in _rules_exclusions(tmp_path)]
+    for path in ("/root", "/root/.docker", "/root/.docker/config.json", "/root/.cache", "/root/.cache/pip",
+                 "/root/.bashrc", "/root/.ssh/authorized_keys", "/home/deploy", "/home/deploy/.cache",
+                 "/home/deploy/.cache/trivy-other", "/home/deploy/.cache/boxmunge-builder",
+                 "/home/deploy/.docker/config.json", "/home/deploy/.docker/.token_seed.bak",
+                 "/home/deploy/.ssh/authorized_keys", "/home/other/.cache/trivy",
+                 "/dev/disk", "/dev/disk/by-uuid/x", "/dev/disk/by-diskseq-other"):
+        assert not any(rx.match(path) for rx in regexes), path
+
+
+def test_the_directory_holding_a_cache_is_forgiven_but_nothing_beside_it() -> None:
+    for path in ("/home/deploy/.cache", "/root/.cache", "/root/.docker", "/home/deploy/.docker", "/dev/disk"):
+        assert installer_writes(path), path
+    for path in ("/root/.docker/config.json", "/root", "/home/deploy", "/home/deploy/.cache/pip", "/dev"):
         assert not installer_writes(path), path

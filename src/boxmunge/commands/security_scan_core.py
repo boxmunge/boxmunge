@@ -15,6 +15,9 @@ from typing import NamedTuple
 from datetime import date, datetime, timezone
 
 from boxmunge.commands.autofix_urgent_scan import NOTHING_URGENT, prepare_urgent
+from boxmunge.commands.security_scan_build_only import (
+    build_only_alert, build_only_targets, prior_alerted,
+)
 from boxmunge.commands.security_scan_evaluate import evaluate, foresee
 from boxmunge.commands.security_scan_relevance import check_declared_runtimes
 from boxmunge.commands.security_scan_inputs import (
@@ -51,6 +54,7 @@ from boxmunge.cve.scanner import (
     scan_image,
 )
 from boxmunge.fileutil import project_lock
+from boxmunge.state import StateError
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
 
@@ -104,8 +108,9 @@ class ProjectScan:
     # What the QUARANTINED alert the fleet run sends adds about autofix
     # (autofix_urgent_scan.UrgentPlan.quarantine_note).
     autofix_note: str | None = None
-    # Plugins: scanned images only a build stage uses; their findings alert
-    # and never block (security_scan_inputs.ImageInventory.build_only).
+    # Scanned images only a build stage uses; their findings alert and never
+    # block (plugins: security_scan_inputs.ImageInventory.build_only;
+    # projects: security_scan_build_only, never in ``decisions``).
     build_only_images: tuple[str, ...] = ()
 
     @property
@@ -233,9 +238,10 @@ def scan_one_project(
 
 def _scan_targets(
     paths: BoxPaths, project: str, targets: list[ScanTarget],
-    scanned: dict[str, ScanResult] | None = None,
+    scanned: dict[str, ScanResult] | None = None, *, started: float | None = None,
 ) -> tuple[list[ScanResult], list[str], list[str], list[str]]:
-    """Scan each target within the project budget.
+    """Scan each target within the project budget, counted from ``started``
+    (a time.monotonic() reading; default now).
 
     A ref already in ``scanned`` (this fleet run's results) is not scanned
     again; each new result is added. Only results are shared: an image that
@@ -248,7 +254,7 @@ def _scan_targets(
     failed: list[str] = []
     skipped: list[str] = []
     warnings: list[str] = []
-    project_start = time.monotonic()
+    project_start = time.monotonic() if started is None else started
     for target in targets:
         ref = target.image_ref
         if scanned is not None and ref in scanned:
@@ -364,9 +370,11 @@ def scan_one_project_locked(
         gone: tuple[Suppression, ...] = ()
         if not audit_only:
             outcome = _enforce(paths, project, meta, None, {}, defer_new=defer_new)
+            # Nothing scanned now; the build-only findings alerted stay alerted.
             record_error = _record(
                 scan_state_path, decisions=(), judged_on=today,
                 unscanned=tuple(_unscanned(unidentified=unidentified)), **basis,
+                build_only_alerted=tuple(sorted(prior_alerted(paths, project))),
             )
             gone = expired_between(supps, prior_date, today)
             _raise_recorded(outcome.error, record_error, Expiry(
@@ -378,6 +386,7 @@ def scan_one_project_locked(
             expired=gone, **basis,
         )
 
+    started = time.monotonic()
     results, failed, skipped, scan_warnings = _scan_targets(
         paths, project, targets, scanned)
     warnings.extend(scan_warnings)
@@ -414,6 +423,21 @@ def scan_one_project_locked(
             f"All images failed to scan for project {project!r}{detail}"
         )
 
+    # Build-only bases alert and never gate: judged apart, after everything
+    # above, in what is left of the budget (security_scan_build_only).
+    build_only = _BuildOnly()
+    if not audit_only:
+        try:
+            build_only = _judge_build_only(paths, project, meta, profile, supps, exploited,
+                                           today, now, scanned, started, alerts)
+        except (StateError, ScannerError) as e:
+            # Alert-only: a problem here never stops the scan being recorded.
+            log_warning("cve-scan", f"build-only bases of {project} not judged: {e}",
+                        paths, project=project, detail={"error": str(e)})
+            build_only = _BuildOnly(alerted=tuple(sorted(prior_alerted(paths, project))),
+                                    warnings=(f"build-only bases not judged: {e}",))
+        warnings.extend(build_only.warnings)
+
     # A write failure must not discard the scan: enforcement has run, and the
     # alerts below still have to fire; the failure is reported with the result.
     record_error = None
@@ -421,6 +445,7 @@ def scan_one_project_locked(
         record_error = _record(
             scan_state_path, decisions=tuple(decisions), judged_on=today,
             unscanned=tuple(_unscanned(failed, skipped, unidentified)), **basis,
+            build_only_alerted=build_only.alerted,
         )
 
     # Transition alerts are best-effort; audit-only callers (resume) must not
@@ -454,7 +479,40 @@ def scan_one_project_locked(
         lifted=outcome.lifted,
         kept=outcome.kept,
         autofix_note=urgent.quarantine_note,
+        build_only_images=build_only.images,
     )
+
+
+@dataclass(frozen=True)
+class _BuildOnly:
+    images: tuple[str, ...] = ()
+    alerted: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+def _judge_build_only(
+    paths: BoxPaths, project: str, meta: ProjectMeta, profile: ProjectHardening,
+    supps: tuple[Suppression, ...], exploited, today: date, now: datetime,
+    scanned: dict[str, ScanResult] | None, started: float, alerts: list[Alert],
+) -> _BuildOnly:
+    """Scan the project's build-only bases and alert a new quarantine-level
+    finding there. Nothing here reaches the scan's decisions, completeness,
+    enforcement or headline: a base it cannot scan is a warning."""
+    targets, warnings = build_only_targets(paths, project)
+    if not targets:
+        return _BuildOnly(warnings=tuple(warnings))
+    prior = prior_alerted(paths, project)
+    results, failed, skipped, scan_warnings = _scan_targets(
+        paths, project, targets, scanned, started=started)
+    warnings += [f"build-only base {w}" for w in scan_warnings]
+    warnings += [f"build-only base {image_phrase(ref)}: skipped (scan budget exhausted)"
+                 for ref in skipped]
+    decisions = evaluate(paths, project, meta, profile, supps, results, exploited, today,
+                         now=now, complete=True, alerts=None)
+    alert, alerted = build_only_alert(project, targets, decisions, prior, [*failed, *skipped])
+    if alert is not None:
+        alerts.append(alert)
+    return _BuildOnly(tuple(t.image_ref for t in targets), alerted, tuple(warnings))
 
 
 def _record(path, **kwargs) -> str | None:

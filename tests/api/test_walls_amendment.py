@@ -104,7 +104,7 @@ def paired(screens):
 @pytest.mark.parametrize('operation', ['wall.check', 'wall.exchange'])
 def test_orphaned_screen_is_inert(screens, paths, change, operation):
     service, _, code = paired(screens)
-    params = {'host': 'ui.example.com'}
+    params = {'host': 'ui.example.com', 'address': '203.0.113.9'}
     if operation == 'wall.check':
         params['session'] = service.call('wall.exchange', {**params, 'code': code})['session']
     else:
@@ -133,9 +133,9 @@ def test_orphaned_screen_is_inert(screens, paths, change, operation):
     walls = feature.store(paths)
     with pytest.raises(VerificationError):
         if operation == 'wall.check':
-            walls.check(params['session'], params['host'])
+            walls.check(params['session'], params['host'], '203.0.113.9')
         else:
-            walls.exchange(params['code'], params['host'])
+            walls.exchange(params['code'], params['host'], '203.0.113.9')
 
 
 @pytest.mark.parametrize('transition', ['remove', 'host'])
@@ -199,7 +199,7 @@ def test_lifecycle_races_screen_mutation(screens, paths, monkeypatch, transition
     def mutate():
         if operation == 'create':
             return screens[0].invoke('walls.create', feature.PARAMS, shared.PLUGIN, approval=approved)
-        return service.call('wall.exchange', {'host': 'ui.example.com', 'code': code})
+        return service.call('wall.exchange', {'host': 'ui.example.com', 'code': code, 'address': '203.0.113.9'})
     with ThreadPoolExecutor(2) as pool:
         mutation = pool.submit(mutate)
         assert entered.wait(3)
