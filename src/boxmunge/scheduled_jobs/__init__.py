@@ -39,6 +39,8 @@ JOBS = (
     _ours("log-retention", "Log clean-up"),
     _ours("audit-rotate", "Audit log rotation"),
     _ours("userns-commit", "Container isolation switch-over"),
+    _ours("identity-journal", "Sign-in service journal and realm backups"),
+    _ours("identity-probe", "Sign-in gate check"),
     Job("dailyaidecheck.timer", "dailyaidecheck.service", "File integrity check (AIDE)", "os"),
     Job("apt-daily.timer", "apt-daily.service", "OS package list refresh", "os"),
     Job("apt-daily-upgrade.timer", "apt-daily-upgrade.service", "OS updates", "os"),
