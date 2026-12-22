@@ -43,6 +43,7 @@
 # later one. Every later shim must honour them before it deletes any slot.
 
 set -euo pipefail
+ACCEPT_UNGATED_IDENTITY=  # only force-target's flag sets it, never the caller's environment
 # The caller's locale reaches root through sudo, and in a collating locale a
 # bracket range such as [0-9] in a `=~` test matches more than ASCII digits.
 # Every version and state check here is byte-wise ASCII.

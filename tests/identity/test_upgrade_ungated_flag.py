@@ -15,7 +15,7 @@ IDENTITY = "schema_version: 5\nname: shop\nidentity:\n  realm: shop\n"
 PLAIN = "schema_version: 3\nname: plain\n"
 
 
-def _run_guard(tmp_path: Path, manifest: str | None, target: str, flag: bool, installed: str = "0.14.0"):
+def _run_guard(tmp_path: Path, manifest: str | None, target: str, flag: bool, installed: str = "0.14.0", notify_rc: int = 0):
     root = tmp_path / "bm"
     if manifest:
         (root / "projects/shop").mkdir(parents=True)
@@ -36,7 +36,7 @@ semver_lt() {{ [[ "$(printf '%s\\n%s\\n' "${{1%%+*}}" "${{2%%+*}}" | sort -V | h
 printable() {{ printf '%s' "$1"; }}
 log() {{ :; }}
 bm_log() {{ echo "audit: $*" >> "{log}"; }}
-send_notification() {{ echo "alert: $*" >> "{log}"; }}
+notify_via() {{ shift; echo "alert: $*" >> "{log}"; return {notify_rc}; }}
 die() {{ printf '%s\\n' "$*" >&2; exit 1; }}
 {"ACCEPT_UNGATED_IDENTITY=1" if flag else ""}
 identity_guard_target {target}
@@ -85,3 +85,22 @@ def test_target_refuses_the_flag(args: list[str], tmp_path: Path) -> None:
     res = subprocess.run(["bash", str(SHIM), *args], text=True, capture_output=True, timeout=30,
                          env={**os.environ, "BOXMUNGE_ROOT": str(tmp_path)})
     assert res.returncode != 0 and "works only with force-target" in res.stderr
+
+
+@pytest.mark.parametrize("rc", [3, 1])
+def test_an_undelivered_alert_leaves_an_audit_line(tmp_path: Path, rc: int) -> None:
+    res, log = _run_guard(tmp_path, IDENTITY, "0.13.3", flag=True, notify_rc=rc)
+    assert res.returncode == 0 and res.stdout == "allowed\n"
+    assert f"alert not delivered (exit {rc}: no channel or send failed)" in log
+
+
+def test_a_delivered_alert_adds_no_undelivered_line(tmp_path: Path) -> None:
+    _, log = _run_guard(tmp_path, IDENTITY, "0.13.3", flag=True)
+    assert "not delivered" not in log and "Starting a downgrade to 0.13.3" in log
+
+
+def test_the_callers_environment_cannot_set_the_flag() -> None:
+    text = SHIM.read_text()
+    head = text[:text.index("set -euo pipefail")]
+    assert "ACCEPT_UNGATED_IDENTITY" not in head
+    assert text[text.index("set -euo pipefail"):].splitlines()[1].startswith("ACCEPT_UNGATED_IDENTITY=")
