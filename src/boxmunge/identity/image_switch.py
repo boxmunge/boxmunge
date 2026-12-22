@@ -49,7 +49,7 @@ def realm_lines(health: dict) -> tuple[list[str], list[str]]:
             text = (f"Sign-in for realm {realm} is paused: its data was upgraded by a newer identity service "
                     f"and this box now runs {version}. To roll the realm back to its pre-upgrade snapshot "
                     f"(ends sessions since the upgrade, rotates every app secret, restarts its apps): "
-                    f"{restore_command(realm)}. Or upgrade again.")
+                    f"{restore_command(realm)}. Restore it before any further identity image switch.")
         elif state == "store_not_migrated":
             text = (f"Sign-in for realm {realm} is paused: its data upgrade failed at start-up "
                     f"(migration_failed); identity service {version} tries again at every start. Roll the "

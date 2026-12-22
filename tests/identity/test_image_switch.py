@@ -54,6 +54,7 @@ def test_a_rollback_lets_an_unmigrated_realm_serve_and_pauses_only_the_migrated_
     assert alerts == [lines[1]]
     assert "Sign-in for realm shop is paused" in alerts[0]
     assert "sudo boxmunge-server identity restore shop --pre-upgrade" in alerts[0]
+    assert "upgrade again" not in alerts[0].lower()      # restore first: store_too_new blocks any switch
     assert not any(op == "restore.finalise" for op, _ in ibox.fake.calls[calls:])
     reused = ibox.store.read_json(SWITCHES, {"switches": []})["switches"][-1]["reused"]
     assert list(reused) == ["forum"]

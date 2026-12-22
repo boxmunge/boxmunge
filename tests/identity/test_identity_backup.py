@@ -359,13 +359,31 @@ def test_reuse_is_refused_without_a_snapshot_from_the_last_switch(ibox):
         pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
 
 
-def test_reuse_is_refused_when_the_journal_moved_since_the_snapshot(ibox):
+def test_a_sign_out_journaled_after_the_snapshot_still_reuses_it(ibox):
+    """Lines between the snapshot and the stop are what finalise replays: no refusal."""
+    ibox.deploy("shop", manifest("shop"))
+    [taken] = pre_upgrade(ibox.backups(), PIN_B, progress=lambda _t: None)
+    record_switch(ibox.store, PIN_A, PIN_B, ibox.fake.clock)
+    ibox.fake.journal(ibox.fake.realms["shop"], "session.ended")                # signed out before the stop
+    ibox.fake.set_state("shop", "store_not_migrated")
+    [reused] = pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+    assert reused == taken
+
+
+def test_reuse_is_refused_when_the_journal_head_is_not_intact(ibox, monkeypatch):
     ibox.deploy("shop", manifest("shop"))
     pre_upgrade(ibox.backups(), PIN_B, progress=lambda _t: None)
     record_switch(ibox.store, PIN_A, PIN_B, ibox.fake.clock)
-    ibox.fake.journal(ibox.fake.realms["shop"], "session.ended")                # served after the snapshot
     ibox.fake.set_state("shop", "store_not_migrated")
-    with pytest.raises(CollectError, match="journal seq .* so its data moved since.*nothing was switched"):
+    real = ibox.fake.op_health
+
+    def health(args):
+        doc = real(args)
+        for row in doc["realms"]:
+            row["journal_head_ok"] = False
+        return doc
+    monkeypatch.setattr(ibox.fake, "op_health", health)
+    with pytest.raises(CollectError, match="journal_head_ok false.*nothing was switched"):
         pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
 
 
