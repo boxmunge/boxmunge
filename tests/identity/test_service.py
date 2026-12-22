@@ -290,8 +290,15 @@ class FailingNew(FakeDocker):
             raise service.ServiceError("boxmunge-idp-admin is unhealthy")
 
 
+def _recorded(paths, digest):
+    """The old image was started by a release that recorded its (default) seccomp profiles."""
+    from boxmunge.identity import seccomp_record
+    seccomp_record.remember(host_paths.identity_root(paths), digest, {})
+
+
 def test_a_new_image_that_goes_unhealthy_is_stopped_and_the_old_one_serves_again(started, switching):
     from boxmunge.identity.image_switch import SwitchFailed
+    _recorded(started, OLD)
     docker = FailingNew(image="ghcr.io/boxmunge/niobiumm@" + OLD)
     with pytest.raises(SwitchFailed, match="did not start .*unhealthy.*the old one .* runs again"):
         service.start(started, docker=docker, prepare_host=lambda p: None,
@@ -486,6 +493,7 @@ def test_an_offline_switch_covers_every_realm_that_is_not_retired(paths, monkeyp
 def test_after_a_failed_switch_the_old_images_paused_realms_are_alerted(started, switching):
     """The new image migrated shop before it failed: on the old image shop is store_too_new."""
     from boxmunge.identity.image_switch import SwitchFailed
+    _recorded(started, OLD)
     docker = FailingNew(image="ghcr.io/boxmunge/niobiumm@" + OLD)
     health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "store_too_new"}]}
     seen = []

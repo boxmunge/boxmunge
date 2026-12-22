@@ -23,6 +23,9 @@ effective pin: a release pin's source is image_source.json, a rehearsal
 - profiles.json on another architecture: the profiles are measured on amd64
   only, so Docker's default, as with none vendored.
 
+These are the profiles of the image being deployed. An image put back after a failed
+switch (or a release rollback) gets the set it ran with: seccomp_record keeps it by digest.
+
 The compose file names a copy in the box's identity/ directory, not the
 installed package: that path is in the active slot (env-a or env-b), so every
 upgrade and rollback would change the compose file and restart the service.
