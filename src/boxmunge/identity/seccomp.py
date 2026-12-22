@@ -10,8 +10,9 @@ measured on and one file per role:
     {"commit": "<40 hex>", "profiles": {"front": "front.json", "signer": "signer.json",
                                         "admin": "admin.json"}}
 
-The commit must be the one image_source.json builds, so the profiles always
-belong to the pinned image. `security_opts` gives each role's compose
+The commit must be the one the deployed image was built from (the box's
+effective pin: a release pin's source is image_source.json, a rehearsal
+`local_build` pin names its own), so the profiles always belong to that image. `security_opts` gives each role's compose
 `security_opt`, and every state is explicit:
 
 - no profiles.json: none are vendored for this pin, so every role runs with
@@ -40,8 +41,17 @@ class SeccompError(ValueError):
 
 
 def _source_commit() -> str:
+    """The tungstenn-ng commit of the image this box deploys: its effective pin's source.
+    A release pin's source is image_source.json (the release writes it so), so a release
+    pin naming another commit is refused; only a rehearsal `local_build` pin may differ."""
+    from boxmunge.identity.image_check import box_pin
     from boxmunge.identity.image_pin import load_source
-    return load_source().commit
+    pin, release = box_pin(), load_source()
+    if not pin.local_build and pin.source != release:
+        raise SeccompError(f"The identity service image pin names tungstenn-ng {pin.source.commit[:12]}, but "
+                           f"this release builds it from {release.commit[:12]} (image_source.json). Install a "
+                           f"published release; its pin and source agree.")
+    return pin.source.commit
 
 
 def _manifest(directory: Path) -> dict | None:
@@ -73,7 +83,7 @@ def security_opts(*, directory: Path | None = None, machine: str | None = None,
     pinned = (source_commit or _source_commit)()
     if doc["commit"] != pinned:
         raise SeccompError(f"The vendored seccomp profiles were measured on tungstenn-ng {doc['commit'][:12]}, "
-                           f"but this release builds the identity service from {pinned[:12]}. Re-vendor the "
+                           f"but the identity service image deployed here is built from {pinned[:12]}. Re-vendor the "
                            f"profiles from {pinned[:12]}.")
     out = {}
     for role in ROLES:

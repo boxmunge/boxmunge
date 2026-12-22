@@ -5,7 +5,8 @@ Each tick reads `health` and:
 - takes a daily snapshot of each realm whose last one is 24 h old (always
   followed by `journal.export`, A1);
 - runs `journal.export` when any realm's `journal_last_seq` has moved past
-  the last exported value, or 24 h have passed since the last export, so a
+  the last exported value, a realm was retired since (its tombstone is in the
+  instance journal), or 24 h have passed since the last export, so a
   revocation is off the box within the 15-minute bound;
 - applies the local retention rules, then copies everything new off-box.
 
@@ -104,7 +105,10 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
         lines.append(f"Snapshot of realm {row['realm']}: {record['file']}.")
     advanced = [r["realm"] for r in health["realms"]
                 if known[r["realm"]]["exported_seq"] is None or r["journal_last_seq"] > known[r["realm"]]["exported_seq"]]
-    if not (snapped or advanced or _due(state["last_export_at"], now, EXPORT_EVERY)):
+    # A realm health no longer lists was retired: its tombstone is a new line in the
+    # instance journal, which health doesn't report, so the export is due now.
+    retired = sorted(set(known) - {r["realm"] for r in health["realms"]})
+    if not (snapped or advanced or retired or _due(state["last_export_at"], now, EXPORT_EVERY)):
         return
     backups.errors = []
     try:
@@ -118,7 +122,10 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
         if realm in exported:
             entry.update(exported_seq=exported[realm]["seq"], exported_hash=exported[realm]["hash"],
                          exported_at=rfc3339(now))
-    lines.append(f"Exported the identity journals ({', '.join(advanced) or 'daily copy'}).")
+    for realm in retired:
+        del known[realm]        # its tombstone is in the instance copy just exported
+    why = advanced + [f"{realm} retired" for realm in retired]
+    lines.append(f"Exported the identity journals ({', '.join(why) or 'daily copy'}).")
 
 
 def record_failure(store, message: str) -> None:

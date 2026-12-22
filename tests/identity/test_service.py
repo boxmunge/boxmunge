@@ -172,8 +172,11 @@ def test_the_restore_runtime_stops_and_starts_in_the_same_order(monkeypatch, pat
     from boxmunge.identity.idp_runtime import HostRuntime
     docker = FakeDocker()
     monkeypatch.setattr(service, "Docker", lambda: docker)
+    prepared = []
+    monkeypatch.setattr(service, "_prepare_host", lambda p: prepared.append(docker.calls[:]))
     HostRuntime(paths).stop()
     HostRuntime(paths).start()
+    assert prepared == [[("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER)]]   # the host first, then the starts
     assert [c for c in docker.calls if c[0] != "health"] == [
         ("stop", FRONT), ("stop", ADMIN), ("stop", SIGNER), ("start", SIGNER), ("start", ADMIN), ("start", FRONT)]
 

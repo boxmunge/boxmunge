@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from boxmunge.fileutil import atomic_write_bytes, durable_unlink
-from boxmunge.fs_nofollow import read_bytes_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.identity import host_paths
 from boxmunge.lock_file import open_root_lock, root_lock
 from boxmunge.state import StateError
@@ -36,6 +36,7 @@ from boxmunge.state import StateError
 LOCK_NAME = "idp-maintenance.lock"
 MARKER_NAME = "left-stopped.json"
 BY = ("restore", "switch")
+MARKER_LIMIT = 64 * 1024
 
 
 def lock_path(paths):
@@ -80,7 +81,7 @@ def mark_left_stopped(paths, by: str, why: str, fix: str, *, realm: str | None =
     """A restore's marker also records its realm and the store schema the stopped
     containers read (`health` said so before the stop): the restore that finishes it
     runs with the service down, so it can't ask again."""
-    if by not in BY or (by == "restore") != (realm is not None and isinstance(store_schema, int)):
+    if by not in BY or (by == "restore") != (realm is not None and type(store_schema) is int and store_schema >= 0):
         raise ValueError(f"a {by!r} left-stopped marker with realm {realm!r}, store schema {store_schema!r}")
     doc = {"by": by, "why": why, "fix": fix, "realm": realm, "store_schema": store_schema,
            "at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
@@ -92,7 +93,15 @@ def left_stopped(paths) -> dict | None:
     """The marker, or None. Raises StateError for one that can't be read or isn't this shape."""
     path = marker_path(paths)
     try:
-        doc = json.loads(read_bytes_nofollow(path, limit=64 * 1024))
+        fd = open_regular_nofollow(path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stream:
+            st = os.fstat(stream.fileno())
+            if st.st_uid != os.geteuid() or st.st_mode & 0o022:
+                raise ValueError("it must be root's and not writable by group or others")
+            data = stream.read(MARKER_LIMIT + 1)
+        if len(data) > MARKER_LIMIT:
+            raise ValueError(f"it is larger than {MARKER_LIMIT} bytes")
+        doc = json.loads(data)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:

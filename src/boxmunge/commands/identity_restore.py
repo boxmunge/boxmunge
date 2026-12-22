@@ -290,10 +290,15 @@ class Restore:
         realm's old store is intact; otherwise they stay stopped, marked so (maintenance),
         and the owner is told."""
         with maintenance.held(self.paths):
-            self._swap_held(args, realm_id, plain, journals, snapshot)
+            finished = self._swap_held(args, realm_id, plain, journals, snapshot)
+        if finished:    # the unit's own start takes the lock, so only once it is let go
+            line = self.runtime.resume_unit()
+            if line:
+                self.out(line)
 
     def _swap_held(self, args: Args, realm_id: str, plain: int, journals: list[tuple[str, int, bool]],
-                   snapshot: str) -> None:
+                   snapshot: str) -> bool:
+        """True when this finished a restore that had left the service stopped."""
         intact = True
         try:
             self.runtime.stop()
@@ -312,13 +317,15 @@ class Restore:
             why = (f"Placing the snapshot of realm {args.realm} failed after its store was replaced ({exc}). The "
                    f"identity service is left stopped, so every realm on this box stays paused rather than "
                    f"serving a half-placed store.")
-            fix = (f"Fix what it names, then run the restore again (it works with the service stopped and places "
-                   f"everything again): sudo boxmunge-server identity restore {args.realm} {snapshot}")
+            fix = (f"Clear the cause named above, then run the restore again (it works with the service stopped "
+                   f"and places everything again): sudo boxmunge-server identity restore {args.realm} {snapshot}")
             maintenance.mark_left_stopped(self.paths, "restore", why, fix, realm=args.realm,
                                           store_schema=self.readable)
             raise Refused(why, fix) from exc
         self.runtime.start()
+        finished = maintenance.left_stopped(self.paths) is not None
         maintenance.clear_left_stopped(self.paths, "restore")
+        return finished
 
     def _accept_keys(self, args: Args, view: View) -> None:
         """Records signed by keys this box doesn't trust: each key's fingerprint is shown and
