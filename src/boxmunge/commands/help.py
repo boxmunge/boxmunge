@@ -236,7 +236,7 @@ boxmunge agent orientation
 
 You are operating a boxmunge-managed VPS through a restricted deploy shell.
 Only boxmunge commands exist here. 'help <command>' shows usage and never
-runs it. Read all of it.
+runs it.
 
 Rules that prevent outages (building or changing a project):
   1. Base image: the smallest official image for your stack (-slim or
@@ -271,7 +271,7 @@ Operating safely:
     strict only for an exploited (CISA KEV) CVE; paranoid unexploited too.
     strict alerts from Medium, 7 days to apply a fix. -> agent-help cve
 
-Deploying a bundle-based project (the recommended path):
+Deploying a bundle-based project:
   1. Build locally:  boxmunge bundle ./myproject
   2. Upload:         scp -O -P 922 <bundle>.tar.gz deploy@<host>:
   3. Verify:         stage <project>    (check https://staging.<project host>)
@@ -302,7 +302,7 @@ Topics (agent-help <topic>):
   cve-incident  Playbook for a CVE alert
   upgrade       Platform upgrades (never force)
   architecture  How the box is built
-  identity      Application identity: realms, sign-in, invites
+  identity      Sign-in for your apps (realms)
 """
 
 # Map topic names to on-server doc filenames
