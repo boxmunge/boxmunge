@@ -302,10 +302,15 @@ BM.createEditor = ({host, grid, container, context, render, reload, api = BM.api
     if (grid.getAttribute("aria-busy") !== "true") { focused = null; focusPanel = null; }
     showReasons();
   }
+  /** JSON with sorted keys: the box stores a saved panel in its own key order, which is not a change. */
+  function canonical(value) {
+    return JSON.stringify(value, (key, item) => item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
+  }
   /** What a status screen does with this panel, from the box's own verdict on the saved view; an unsaved change has none yet. */
   function screenNote(spec) {
     const saved = record?.document?.panels?.find(panel => panel.id === spec.id), verdict = record?.screen?.[spec.id];
-    const same = saved && JSON.stringify({...saved, at: 0}) === JSON.stringify({...spec, at: 0});
+    const same = saved && canonical({...saved, at: 0}) === canonical({...spec, at: 0});
     if (!verdict || !same) return [S.screenUnchecked, "unchecked"];
     if (!verdict.shown) return [S.screenHidden(verdict.reason), "hidden"];
     return spec.type === "action" ? [S.screenLabel, "label"] : [S.screenShown, "shown"];

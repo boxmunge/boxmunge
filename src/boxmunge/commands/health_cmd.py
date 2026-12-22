@@ -427,7 +427,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("swap", _in("host_defences", "check_swap", paths)),
         ("build-userns", _in("build_worker", "check_build_userns")),
         ("build-account", _in("build_worker", "check_build_account", paths)),
-        ("aide", _in("hardening", "check_aide_status")),
+        ("aide", _in("hardening", "check_aide_status", paths)),
         ("auditd", _in("hardening", "check_auditd")),
         ("auto-updates", _in("os_updates", "check_os_updates")),
         ("docker-patching", _in("docker_patching", "check_docker_patching", paths)),

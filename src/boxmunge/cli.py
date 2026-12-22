@@ -60,6 +60,7 @@ from boxmunge.commands.caddy_metrics_cmd import cmd_caddy_metrics_apply
 from boxmunge.commands.caddy_sites_check_cmd import cmd_caddy_sites_check
 from boxmunge.commands.caddy_ingress_restore_cmd import cmd_caddy_ingress_restore
 from boxmunge.commands.crowdsec_apply_cmd import cmd_crowdsec_apply
+from boxmunge.commands.aide_rebaseline_cmd import cmd_aide_rebaseline
 from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
 from boxmunge.commands.hold_cmd import cmd_hold
 from boxmunge.commands.retention_apply_cmd import cmd_retention_apply
@@ -155,6 +156,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_crowdsec-apply": cmd_crowdsec_apply,
     "_backup-key-ensure": cmd_backup_key_ensure,
     "_kev-prime": cmd_kev_prime,
+    "_aide-rebaseline": cmd_aide_rebaseline,
     "retention-apply": cmd_retention_apply,
     "hold": cmd_hold,
     "unban": cmd_unban,

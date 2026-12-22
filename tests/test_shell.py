@@ -203,6 +203,7 @@ class TestAllowedCommands:
             "_crowdsec-apply",  # root install step
             "_backup-key-ensure",  # root install step: writes the root-only signing key
             "_kev-prime",  # root install step
+            "_aide-rebaseline",  # root install step: replaces AIDE's root-only database
             "retention-apply",  # Operator-only (root): writes journald/CrowdSec/auditd config.
             "hold",  # Operator-only (root): preservation holds; deploy must not see them.
             "unban",             # Operator-only (root): cscli needs root.

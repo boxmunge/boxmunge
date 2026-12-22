@@ -105,7 +105,7 @@ NOT_OPERATOR_COMMANDS: frozenset[str] = frozenset({
     "_discover-update", "_audit-rotate", "_run-job", "_job-runner",
     "_plugin-runner", "_supply-chain-caddy-seed", "_supply-chain-grandfather",
     "_caddy-trust-apply", "_caddy-metrics-apply", "_caddy-sites-check", "_caddy-ingress-restore", "_crowdsec-apply",
-    "_kev-prime", "_backup-key-ensure", "_audit-seal",
+    "_kev-prime", "_backup-key-ensure", "_audit-seal", "_aide-rebaseline",
 })
 
 # Commands the deploy shell refuses outright: documented, but run as root.

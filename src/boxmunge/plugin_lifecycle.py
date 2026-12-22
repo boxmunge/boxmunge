@@ -183,6 +183,9 @@ class PluginManager:
                         from boxmunge.commands.quarantine_gate import scan_plugin_image
                         scan_plugin_image(self.paths, name, entry['release']['image_id'])
                     self.backend.activate(name, entry, entries)
+                    if previous is None:   # a reinstall or heal says nothing about the plugin's age
+                        from boxmunge.first_deployed import stamp_first_deployed
+                        stamp_first_deployed(self.paths, name)
                     if source_kind:
                         from boxmunge.plugin_admission import admit
                         admit(self.paths, name, entry['release']['image_id'])

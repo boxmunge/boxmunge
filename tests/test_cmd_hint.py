@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Command text matches the surface: bare in the deploy shell, `boxmunge X` elsewhere."""
+import os
+from pathlib import Path
+
 import pytest
 
 from boxmunge import cmd_hint as mod
 
+SRC = Path(__file__).resolve().parent.parent / "src"
+
 
 @pytest.fixture(autouse=True)
 def reset(monkeypatch):
-    monkeypatch.setattr(mod, "_in_deploy_shell", False)
+    monkeypatch.setenv(mod.DEPLOY_SHELL_ENV, "0")  # undo removes it after the test
 
 
 def test_outside_the_shell_the_command_is_prefixed():
@@ -38,3 +43,12 @@ def test_pause_family_messages_follow_the_surface(monkeypatch):
     mod.mark_deploy_shell()
     inside = _deploy_hint("shop", BoxPaths())
     assert "`resume shop --no-start`" in inside and "boxmunge" not in inside
+
+
+def test_a_child_process_of_the_shell_sees_the_mark(monkeypatch):
+    import subprocess
+    import sys
+    mod.mark_deploy_shell()
+    code = "from boxmunge.cmd_hint import cmd_hint; print(cmd_hint('pause shop'))"
+    out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(SRC)}, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "pause shop"

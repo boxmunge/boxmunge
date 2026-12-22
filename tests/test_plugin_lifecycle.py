@@ -157,6 +157,32 @@ def test_install_remove_and_heal(manager):
         "provision", "activate", "remove"]
 
 
+def test_fresh_install_stamps_first_deployed_once_and_an_update_leaves_it(manager, paths):
+    from boxmunge.commands.health_state import first_deployed
+    install(manager)
+    stamped = first_deployed("dashboard", paths)
+    assert stamped is not None
+    install(manager, confirm_operate=False)
+    assert first_deployed("dashboard", paths) == stamped
+
+
+def test_plugin_heal_does_not_make_an_old_plugin_young(manager, paths):
+    from boxmunge.commands.health_state import first_deployed
+    install(manager)
+    paths.project_deploy_state("dashboard").unlink()
+    manager.heal()
+    assert first_deployed("dashboard", paths) is None
+
+
+def test_stamp_never_moves_a_project_that_has_deployed(paths):
+    from boxmunge.first_deployed import stamp_first_deployed
+    from boxmunge.state import read_state, write_state
+    path = paths.project_deploy_state("old")
+    write_state(path, {"current_ref": "abc"})
+    stamp_first_deployed(paths, "old")
+    assert "first_deployed_at" not in read_state(path)
+
+
 def test_update_keeps_legacy_bytes_for_downgrade_without_grant_prompt(manager):
     install(manager)
     entries = manager.store.entries()
