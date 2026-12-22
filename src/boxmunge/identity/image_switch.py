@@ -8,10 +8,19 @@ rollback (probation or a slot switch) to an older one. Contract §9.4:
    then the heads off-box, one progress line per realm. A realm whose start-up
    migration failed (`store_not_migrated`) is unchanged since the snapshot
    taken before the switch that failed, so that snapshot is reused.
-2. backup.record_switch, which starts the retention clock of the previous
-   pin's pre-upgrade snapshots and keeps the reused ones with the new pin.
+2. backup.record_switch, `pending` until the new image runs. Once it is
+   `done` the previous pin's pre-upgrade snapshots start their retention
+   clock; reused ones are kept with the new pin.
 3. Stop front, then admin, then signer (nothing is staged after admin's final
-   journal flush), and start the new image: signer, admin, front.
+   journal flush), and start the new image: signer, admin, front. A new image
+   that doesn't start is stopped and the old one brought back (the switch is
+   `failed`); an old image that reports a realm store_too_new is the defined
+   fail-closed result.
+
+When the running image isn't healthy (a switch killed part-way, or a release
+rollback away from a new image that never came up), nothing can be snapshotted
+through it, so every realm reuses its snapshot from the switch to that image
+(backup.pre_upgrade_offline, the store_not_migrated rule).
 
 After the switch each realm is judged on its own, from `health.realms[]`
 (migrations are atomic per store, not per upgrade). A realm at the old schema,
@@ -26,7 +35,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from boxmunge.identity.backup import Backups, pre_upgrade, record_switch
+from boxmunge.identity.backup import Backups, finish_switch, pre_upgrade, record_switch
 
 TITLE = "Identity realm paused after an identity service switch"
 
@@ -62,16 +71,40 @@ def realm_lines(health: dict) -> tuple[list[str], list[str]]:
     return lines, alerts
 
 
+class SwitchFailed(Exception):
+    """The new image did not start; the message says what runs now."""
+
+
 def switch(backups: Backups, from_digest: str, to_digest: str, *, stop: Callable[[], None],
-           start: Callable[[], None], progress: Callable[[str], None] = print,
+           start: Callable[[], None], fallback: Callable[[], None],
+           snapshots: Callable[[], list[dict]] | None = None, progress: Callable[[str], None] = print,
            now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
-    """Steps 1-3. Any failure before the stop raises with the old image still serving."""
-    records = pre_upgrade(backups, to_digest, progress)
+    """Steps 1-3. Anything before the stop raises with the old image still serving.
+    The switch is recorded `pending` before the stop and finished after: a new
+    image that doesn't start is stopped and the old one brought back (`fallback`),
+    the record is `failed`, and SwitchFailed says so. `snapshots` defaults to
+    pre_upgrade through the running service."""
+    records = snapshots() if snapshots else pre_upgrade(backups, to_digest, progress)
     reused = {r["realm"]: r["file"] for r in records if r["for_pin"] != to_digest}
-    record_switch(backups.store, from_digest, to_digest, now(), reused=reused)
+    record_switch(backups.store, from_digest, to_digest, now(), reused=reused, state="pending")
     progress(f"Switching the identity service to {to_digest[:19]}…; every realm pauses for a few seconds.")
     stop()
-    start()
+    try:
+        start()
+    except Exception as exc:  # noqa: BLE001 -- any failure here: put the old image back, then raise it
+        try:
+            stop()
+            fallback()
+        except Exception as again:  # noqa: BLE001
+            finish_switch(backups.store, "failed", now())
+            raise SwitchFailed(f"The new identity service image {to_digest[:19]}… did not start ({exc}), and the "
+                               f"old one did not start again either ({again}). Every realm is paused. Read docker "
+                               f"logs boxmunge-idp-admin, then run: sudo systemctl restart boxmunge-idp.service"
+                               ) from again
+        finish_switch(backups.store, "failed", now())
+        raise SwitchFailed(f"The new identity service image {to_digest[:19]}… did not start ({exc}); the old one "
+                           f"({from_digest[:19]}…) runs again. Report it; the next upgrade tries again.") from exc
+    finish_switch(backups.store, "done", now())
 
 
 def alert(paths, alerts: list[str]) -> None:

@@ -276,22 +276,38 @@ class Backups(Shipping):
 
 def superseded_pins(store: Store) -> dict[str, datetime]:
     """Identity image pin -> when the box last moved off it, for every pin it
-    doesn't run now. A pin a rollback went back to is live again, so its
-    pre-upgrade snapshots are not superseded until the box moves off it again."""
+    doesn't run now. Only switches that finished count (a pending or failed one
+    left the old pin running). A pin a rollback went back to is live again, so
+    its pre-upgrade snapshots are not superseded until the box moves off it again."""
     out: dict[str, datetime] = {}
     for switch in store.read_json(SWITCHES, {"switches": []})["switches"]:
+        if switch.get("state", "done") != "done":
+            continue
         out[switch["from"]] = parse_time(switch["at"])
         out.pop(switch["to"], None)
     return out
 
 
 def record_switch(store: Store, from_pin: str, to_pin: str, at: datetime,
-                  reused: dict[str, str] | None = None) -> None:
-    """P3's image switch records each switch before it stops the old image (pre-upgrade
-    retention). `reused` maps a realm to the earlier pre-upgrade snapshot file that stands
-    in for it on this switch (pre_upgrade's store_not_migrated rule): kept while `to_pin` is."""
+                  reused: dict[str, str] | None = None, state: str = "done") -> None:
+    """P3's image switch records each switch as `pending` before it stops the old
+    image and finishes it (finish_switch) once the new one runs or the old one is
+    back. `reused` maps a realm to the earlier pre-upgrade snapshot file that stands
+    in for it on this switch (pre_upgrade's store_not_migrated rule): kept while
+    `to_pin` is."""
     data = store.read_json(SWITCHES, {"switches": []})
-    data["switches"].append({"from": from_pin, "to": to_pin, "at": rfc3339(at), "reused": dict(reused or {})})
+    data["switches"].append({"from": from_pin, "to": to_pin, "at": rfc3339(at), "reused": dict(reused or {}),
+                             "state": state})
+    store.write_json(SWITCHES, data)
+
+
+def finish_switch(store: Store, state: str, at: datetime) -> None:
+    """The latest switch is `done` (the new image runs) or `failed` (the old one runs again)."""
+    data = store.read_json(SWITCHES, {"switches": []})
+    if not data["switches"] or data["switches"][-1].get("state") != "pending":
+        raise CollectError("The identity image switch record has no pending switch to finish. Check "
+                           "identity/backups/image-switches.json as root.")
+    data["switches"][-1].update(state=state, at=rfc3339(at))
     store.write_json(SWITCHES, data)
 
 
@@ -306,6 +322,16 @@ def names_by_id(idp: AdminClient) -> dict[str, str]:
     return {r["realm_id"]: r["realm"] for r in idp.call("realm.list", {})["realms"]}
 
 
+def _stand_in(store: Store, realm: str, realm_id: str) -> tuple[dict | None, dict | None]:
+    """(the latest switch record, the newest pre-upgrade snapshot of `realm_id` it covers)."""
+    switches = store.read_json(SWITCHES, {"switches": []})["switches"]
+    latest = switches[-1] if switches else None
+    found = [r for r in store.snapshot_records(realm)
+             if latest is not None and r["kind"] == "pre-upgrade" and r["realm_id"] == realm_id
+             and latest["to"] in pins_covered([latest], r)]
+    return latest, (found[-1] if found else None)
+
+
 def _reusable(backups: Backups, row: dict, head_ok: bool | None) -> dict:
     """The pre-upgrade snapshot that stands in for a `store_not_migrated` realm.
 
@@ -317,12 +343,8 @@ def _reusable(backups: Backups, row: dict, head_ok: bool | None) -> dict:
     realm_id, or when health says the realm's journal head is not intact
     (`journal_head_ok` false)."""
     realm = row["realm"]
-    switches = backups.store.read_json(SWITCHES, {"switches": []})["switches"]
-    latest = switches[-1] if switches else None
-    found = [r for r in backups.store.snapshot_records(realm)
-             if latest is not None and r["kind"] == "pre-upgrade" and r["realm_id"] == row["realm_id"]
-             and latest["to"] in pins_covered([latest], r)]
-    if not found:
+    _latest, record = _stand_in(backups.store, realm, row["realm_id"])
+    if record is None:
         raise CollectError(f"Realm {realm} (store_not_migrated) has no pre-upgrade snapshot from the last identity "
                            f"image switch to stand in for it, so the image switch stops here; nothing was "
                            f"switched. Restore the realm first: sudo boxmunge-server identity restore {realm} "
@@ -331,8 +353,28 @@ def _reusable(backups: Backups, row: dict, head_ok: bool | None) -> dict:
         raise CollectError(f"Realm {realm} (store_not_migrated) reports journal_head_ok false: its journal was "
                            f"truncated or changed on this box, so the image switch stops here; nothing was "
                            f"switched. Treat it as a security signal; see boxmunge health for the fix.")
-    record = found[-1]
     return record
+
+
+def pre_upgrade_offline(backups: Backups, running_pin: str, realm_ids: dict[str, str],
+                        progress: Callable[[str], None] = print) -> list[dict]:
+    """The switch away from an identity service image that doesn't come up healthy
+    (a switch killed part-way, or a new image a release rollback leaves): nothing can
+    be snapshotted through it, and nothing was served by it, so every realm reuses
+    its snapshot from the switch to it, by the store_not_migrated rule. `realm_ids`
+    is realms.json's realm -> realm_id. Raises CollectError when a realm has none."""
+    records = []
+    for realm, realm_id in sorted(realm_ids.items()):
+        latest, record = _stand_in(backups.store, realm, realm_id)
+        if latest is None or latest["to"] != running_pin or record is None:
+            raise CollectError(f"The identity service ({running_pin[:19]}…) isn't healthy, so realm {realm} can't "
+                               f"be snapshotted, and no snapshot from the switch to that image stands in for it. "
+                               f"Nothing was switched. Read docker logs boxmunge-idp-admin, then restore the realm "
+                               f"(sudo boxmunge-server identity restore {realm} <snapshot>) or fix the service.")
+        progress(f"Realm {realm}: the identity service isn't healthy; reusing the pre-upgrade snapshot of "
+                 f"{record['taken_at']}")
+        records.append(record)
+    return records
 
 
 def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] = print) -> list[dict]:

@@ -117,18 +117,23 @@ def ensure_token_dir(paths) -> None:
         os.close(caddy)
 
 
-def caddy_writable_by_deploy(st: os.stat_result, deploy: tuple[int, int] | None) -> bool:
-    """Could deploy create, rename or remove names in caddy/ (and so swap idp/)?"""
+def caddy_writable_by_deploy(st: os.stat_result, deploy: tuple[int, frozenset[int]] | None) -> bool:
+    """Could deploy (uid, every group it is in) create, rename or remove names in caddy/?"""
     if st.st_mode & stat.S_IWOTH:
         return True
     if deploy is None:
         return False
-    return st.st_uid == deploy[0] or (st.st_gid == deploy[1] and bool(st.st_mode & stat.S_IWGRP))
+    uid, groups = deploy
+    return st.st_uid == uid or (st.st_gid in groups and bool(st.st_mode & stat.S_IWGRP))
 
 
-def _deploy_ids() -> tuple[int, int] | None:
+def _deploy_ids() -> tuple[int, frozenset[int]] | None:
+    """deploy's uid and its primary and supplementary groups, or None with no deploy user."""
     from boxmunge.fs_walk import deploy_ids
-    return deploy_ids()
+    ids = deploy_ids()
+    if ids is None:
+        return None
+    return ids[0], frozenset(os.getgrouplist("deploy", ids[1]))
 
 
 def ensure_token(paths, mapped: Mapped, *, chown: Chown = _fchown, deploy=_deploy_ids) -> bool:

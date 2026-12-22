@@ -216,10 +216,12 @@ install -d -m 700 -o deploy -g deploy "${BOXMUNGE_ROOT}/caddy/.site-journal"
 # install -d also puts back an existing one's owner and mode. Idempotent.
 install -d -m 755 -o root -g root "${BOXMUNGE_ROOT}/caddy/ui-sites"
 
-# identity (0.14): caddy/idp/, Caddy's mount of the identity service's proxy
-# token, on every box (empty until the first identity deploy). Before
-# refresh_caddy recreates Caddy with that mount.
-BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/identity-token-dir.sh"
+# identity (0.14), on every box: caddy/idp/ (Caddy's mount of the identity
+# service's proxy token, empty until the first identity deploy), identity/ and
+# the admin socket directory the plugin API units mask (with its tmpfiles.d
+# entry). Before refresh_caddy recreates Caddy with that mount, and before
+# systemd-units.sh starts the plugin API units.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/identity-dirs.sh"
 
 # The maintenance dir pause/resume's static 503 page is served from (mounted into Caddy). Idempotent.
 mkdir -p "${BOXMUNGE_ROOT}/caddy/maintenance"
