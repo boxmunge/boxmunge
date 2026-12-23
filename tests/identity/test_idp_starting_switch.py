@@ -172,6 +172,16 @@ def test_health_notes_the_start_up_work_and_warns_when_it_takes_long(tmp_path, m
     assert ("It says: The start-up work isn't finished." in got.detail) == (status == "warn")   # its own reason
 
 
+def test_the_services_reason_is_one_clean_short_line():
+    found = identity_box.Findings()
+    message = "store \x1b[31mbad\x1b[0m\nsecond line " + "x" * 5000
+    identity_box.starting_findings(root_check.NOW - timedelta(minutes=11), root_check.NOW,
+                                   [{"code": "admin_starting", "message": message}], found)
+    text = str(vars(found))
+    assert "It says: store bad second line xxx" in text and "\\x1b" not in text and "\\n" not in text
+    assert "x" * 300 not in text
+
+
 def test_a_container_start_is_read_with_dockers_nanoseconds():
     docker = SimpleNamespace(run=lambda *a, timeout: SimpleNamespace(
         returncode=0, stdout="2026-12-20T09:58:00.123456789Z\n", stderr=""))

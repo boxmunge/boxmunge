@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from boxmunge import safe_text
 from boxmunge.health_checks.identity_findings import Findings, as_root, logs
 from boxmunge.identity import host_paths
 from boxmunge.identity.idp_starting import ADMIN_STARTING
@@ -80,7 +81,7 @@ def starting_findings(started_at: datetime, now: datetime, warnings: list[dict],
     if now - started_at < START_UP_SLOW_AFTER:
         found.notes.append("The identity service is finishing its start-up work; sign-in resumes when it is done.")
         return
-    said = "".join(f" It says: {w['message']}" for w in warnings if w["code"] == ADMIN_STARTING)
+    said = "".join(f" It says: {safe_text.line(w['message'])}" for w in warnings if w["code"] == ADMIN_STARTING)
     found.add("warn", f"The identity service has been at its start-up work for "
                       f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds; sign-in is paused "
                       f"until it is done.{said}",

@@ -37,7 +37,8 @@ services:
     group_add: ["64100"]
     network_mode: none
     mem_limit: 32m
-    # No swap: the signer holds the realms' private keys in memory.
+    # No swap: the signer holds the realms' private keys in memory. A host whose
+    # kernel has no swap accounting ignores this line (Docker only warns).
     memswap_limit: 32m
     pids_limit: 16
     # A fixed open-file limit, whatever dockerd's own default is.
