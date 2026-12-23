@@ -11,12 +11,11 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 import yaml
 
-from boxmunge.access import schema
-from boxmunge.access.ids import parse_public_key
+from boxmunge.access import ids, schema, tombstones
+from boxmunge.access.ids import AccessFileError, parse_public_key
 from boxmunge.access.presets import ACTION_SCOPES, CLASSES, PRESETS, UPLOAD
-from boxmunge.access.schema import (
-    GENESIS, AccessFileError, AccessView, next_tombstone, parse_access, read_ledger, render_access,
-)
+from boxmunge.access.schema import AccessView, parse_access, render_access
+from boxmunge.access.tombstones import GENESIS, next_tombstone, read_ledger
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=timezone.utc)
 T = "2026-01-31T09:00:00Z"
@@ -66,7 +65,7 @@ def _document():
              "origin": "owner", "approvals": "confirm"}],
         "flags": {PLUGIN: {"security_view": True}},
         "pairings": [{"id": PAIRING, "consumer": {"project": SHOP, "principal": WORKLOAD},
-                      "provider": {"project": BLOG}, "data": ["orders-summary"], "events": False,
+                      "provider": {"project": BLOG}, "data": ["orders_summary"], "events": False,
                       "approved_by": OWNER, "receipt": _i("ap", 2), "created_at": T, "expires_at": None}],
         "tombstones": {"file": "access-tombstones", "head": GENESIS}}
 
@@ -214,6 +213,7 @@ def test_two_grants_for_one_principal_and_project_are_refused():
     (["provider", "project"], _i("pj", 9), "not enrolled"),
     (["data"], [], "must share data or events"), (["data"], "*", "data must be a list"),
     (["data"], ["*"], r"data\[0\] must name one"), (["data"], ["a", "a"], "must not repeat"),
+    (["data"], ["orders-summary"], r"data\[0\] must name one data endpoint: .*underscores"),
     (["events"], "yes", "events must be true or false"), (["receipt"], None, "receipt must be a receipt id"),
     (["approved_by"], "svc:gate", "approved_by must be a principal id"), (["id"], "x", "id must be a pairing id"),
 ])
@@ -340,7 +340,7 @@ def _view(data, head, document=None, **options):
 def _assert_closed(view, *named):
     """Project keys, plugins and pairings are refused; the owner is not."""
     reason = view.credential_refusal(AGENT_KEY, NOW)
-    assert "Project keys are refused" in reason and schema.REPAIR_COMMAND in reason
+    assert "Project keys are refused" in reason and tombstones.REPAIR_COMMAND in reason
     assert all(name in reason for name in named)
     assert view.credential_refusal(OWNER_KEY, NOW) is None and view.grants_for(OWNER, NOW) == ()
     assert view.pairing_refusal(view.access.pairings[0], NOW) == view.ledger.fault
@@ -393,24 +393,24 @@ def test_file_ahead_of_the_head_is_accepted_and_every_entry_applies(known):
 def test_unreadable_file_fails_closed(head_known):
     data, entries = _chain(*THREE)
     head = entries[-1].hash if head_known else GENESIS
-    _assert_closed(_view(None, head, unreadable="Permission denied"), schema.TOMBSTONES_FILE, "Permission denied")
+    _assert_closed(_view(None, head, unreadable="Permission denied"), tombstones.TOMBSTONES_FILE, "Permission denied")
 
 
 def test_missing_file_with_a_later_head_fails_closed():
     _data, entries = _chain(*THREE)
-    _assert_closed(_view(None, entries[-1].hash), schema.TOMBSTONES_FILE, "is missing")
+    _assert_closed(_view(None, entries[-1].hash), tombstones.TOMBSTONES_FILE, "is missing")
 
 
 @pytest.mark.parametrize("cut", [0, 1, 2])
 def test_a_chain_shorter_than_the_head_fails_closed(cut):
     data, entries = _chain({"kind": "grant", "id": PLUGIN_GRANT}, *THREE[2:], {"kind": "grant", "id": BOX_GRANT})
     short = b"".join(data.splitlines(keepends=True)[:cut])
-    _assert_closed(_view(short, entries[-1].hash), schema.ACCESS_FILE, schema.TOMBSTONES_FILE, "do not match")
+    _assert_closed(_view(short, entries[-1].hash), ids.ACCESS_FILE, tombstones.TOMBSTONES_FILE, "do not match")
 
 
 def test_a_head_from_another_chain_fails_closed():
     data, _entries = _chain({"kind": "grant", "id": PLUGIN_GRANT})
-    _assert_closed(_view(data, "sha256:" + "a" * 64), schema.ACCESS_FILE, schema.TOMBSTONES_FILE)
+    _assert_closed(_view(data, "sha256:" + "a" * 64), ids.ACCESS_FILE, tombstones.TOMBSTONES_FILE)
 
 
 def _edited(line, **fields):
@@ -429,12 +429,12 @@ def test_corrupt_file_fails_closed_and_keeps_what_verified(damage, recorded):
     data, entries = _chain({"kind": "project", "id": BLOG}, *THREE[1:2], {"kind": "grant", "id": BOX_GRANT})
     lines = data.splitlines(keepends=True)
     view = _view(damage(*lines), [GENESIS, *(entry.hash for entry in entries)][recorded])
-    _assert_closed(view, schema.TOMBSTONES_FILE, "corrupt at line")
+    _assert_closed(view, tombstones.TOMBSTONES_FILE, "corrupt at line")
     assert view.project_name(BLOG) is None        # line 1 verified, so it applies
 
 
 def test_an_oversized_file_fails_closed():
-    _assert_closed(_view(b"\n" * (schema.TOMBSTONES_MAX_BYTES + 1), GENESIS), schema.TOMBSTONES_FILE, "is over")
+    _assert_closed(_view(b"\n" * (tombstones.TOMBSTONES_MAX_BYTES + 1), GENESIS), tombstones.TOMBSTONES_FILE, "is over")
 
 
 @pytest.mark.parametrize("options, message", [

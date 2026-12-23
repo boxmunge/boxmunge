@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The ids and other single values in the access files, each defined once.
+"""What the access files share: ids, other single values and the error, each defined once.
 
 A registered thing is `<prefix>_<ULID>`, the ULID in lowercase. An id is
 opaque: it never carries a name, a key or a type of principal. The platform's
@@ -22,6 +22,13 @@ from typing import Mapping
 
 from boxmunge.paths import validate_project_name
 from boxmunge.ulid import generate_ulid
+
+ACCESS_FILE = "config/access.yml"
+
+
+class AccessFileError(ValueError):
+    """An access file cannot be used, or a change to it cannot be written."""
+
 
 # Crockford base 32, lowercase. A 48-bit time makes the first character 0-7.
 ULID_PATTERN = "[0-7][0-9a-hjkmnp-tv-z]{25}"
@@ -90,7 +97,6 @@ def is_service_id(value: object) -> bool:
 _HASH_RE = re.compile(r"sha256:[0-9a-f]{64}")
 FINGERPRINT_RE = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 _NONCE_RE = re.compile(r"[0-9a-f]{32}")
-_DATA_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
 _TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 _TEXT_MAX = 500
@@ -182,8 +188,11 @@ def unique_list(check):
 
 
 def data_name(value, path):
-    if not isinstance(value, str) or not _DATA_NAME_RE.fullmatch(value):
-        raise ValueError(f"{path} must name one data endpoint.")
+    # Imported here: admin_manifest loads the action API, which may itself use these ids.
+    from boxmunge.admin_manifest import NAME
+
+    if not isinstance(value, str) or not NAME.fullmatch(value):
+        raise ValueError(f"{path} must name one data endpoint: lowercase letters, digits and underscores.")
     return value
 
 
