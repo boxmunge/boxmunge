@@ -24,7 +24,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from boxmunge.docker_run import run
+from boxmunge.docker_run import DockerError, run
 from boxmunge.root_record import RecordError, read_json, write_json
 
 if TYPE_CHECKING:
@@ -47,10 +47,25 @@ def _first_night(record: dict, path) -> datetime:
     return first
 
 
-def _freed(output: str) -> str:
+def _total(output: str) -> str | None:
     totals = [line.split(":", 1)[1].strip() for line in output.splitlines()
               if line.startswith("Total:")]
-    return totals[-1] if totals else "an amount Docker did not report"
+    return totals[-1] if totals else None
+
+
+def _freed(output: str) -> str:
+    return _total(output) or "an amount Docker did not report"
+
+
+def _left(paths: BoxPaths) -> str:
+    """What the builder's cache still holds, for the last night's message.
+    The clean-up is done either way: a failure to read it is said, not raised."""
+    try:
+        total = _total(run(["docker", "buildx", "du", "--builder", "default"],
+                           capture=True, timeout=_TIMEOUT).stdout)
+    except (DockerError, OSError) as e:
+        return f"; the amount left could not be read ({e})"
+    return f"; {total} is left" if total else "; the amount left could not be read"
 
 
 def prune_old_build_cache(paths: BoxPaths, *, now: datetime | None = None) -> str | None:
@@ -71,4 +86,5 @@ def prune_old_build_cache(paths: BoxPaths, *, now: datetime | None = None) -> st
     if last:
         write_json(paths, path, {**record, "done": True}, _WHAT)
     return (f"Old build cache: freed {_freed(result.stdout)} not used for {UNUSED_FOR.days} days "
-            f"in Docker's own builder" + ("; done, this does not run again" if last else ""))
+            f"in Docker's own builder"
+            + (f"; done, this does not run again{_left(paths)}" if last else ""))

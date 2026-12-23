@@ -19,10 +19,15 @@ DAY = timedelta(days=1)
 
 @pytest.fixture
 def prunes(monkeypatch):
-    calls = SimpleNamespace(argv=[], error=None, out="ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t12.5GB\n")
+    calls = SimpleNamespace(argv=[], error=None, du_error=None,
+                            du="ID\tRECLAIMABLE\nReclaimable:\t1GB\nTotal:\t3.2GB\n", out="ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t12.5GB\n")
 
     def run(cmd, **_kw):
         calls.argv.append(cmd)
+        if cmd[2] == "du":
+            if calls.du_error:
+                raise calls.du_error
+            return SimpleNamespace(stdout=calls.du)
         if calls.error:
             raise calls.error
         return SimpleNamespace(stdout=calls.out)
@@ -39,8 +44,20 @@ def test_only_the_daemon_builder_s_week_old_records_go(paths, prunes):
 
 def test_it_runs_nightly_for_a_week_then_never_again(paths, prunes):
     said = [prune_old_build_cache(paths, now=NOW + n * DAY) for n in range(12)]
-    assert len(prunes.argv) == 8
-    assert "done" in said[7] and "done" not in said[6] and said[8:] == [None] * 4
+    assert len(prunes.argv) == 9   # eight prunes and the last night's look at what is left
+    assert "done" in said[7] and "3.2GB is left" in said[7] and "done" not in said[6] and said[8:] == [None] * 4
+
+
+@pytest.mark.parametrize("fail, text", [("error", "daemon is down"), ("empty", "")])
+def test_the_last_night_is_done_though_what_is_left_cannot_be_read(paths, prunes, fail, text):
+    prune_old_build_cache(paths, now=NOW)
+    if fail == "error":
+        prunes.du_error = DockerError(text)
+    else:
+        prunes.du = ""
+    said = prune_old_build_cache(paths, now=NOW + 7 * DAY)
+    assert "done" in said and "the amount left could not be read" in said
+    assert prune_old_build_cache(paths, now=NOW + 8 * DAY) is None
 
 
 def test_a_failed_prune_is_not_done(paths, prunes):
@@ -79,3 +96,19 @@ def test_the_nightly_run_tidies_and_survives_a_failure(paths, monkeypatch, capsy
     assert container_update_cmd.run_container_update(paths, **kwargs) == 0
     assert len(calls) == tidies
     assert ("daemon is down" in capsys.readouterr().err) == bool(tidies)
+
+
+def test_the_tidy_runs_after_the_updates_and_after_a_failed_one(paths, monkeypatch):
+    order = []
+
+    def update(*_a, **_k):
+        order.append("update")
+        raise RuntimeError("update failed")
+    monkeypatch.setattr(container_update_cmd, "prune_old_build_cache",
+                        lambda _p: order.append("tidy"))
+    monkeypatch.setattr(container_update_cmd, "remove_unused", lambda _p: None)
+    monkeypatch.setattr(container_update_cmd, "_update_all", update)
+    monkeypatch.setattr(container_update_cmd, "_send_trust_notices", lambda paths: None)
+    with pytest.raises(RuntimeError, match="update failed"):
+        container_update_cmd.run_container_update(paths)
+    assert order == ["update", "tidy"]

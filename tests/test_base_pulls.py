@@ -116,7 +116,7 @@ def pulled(paths, docker):
 def test_an_unused_recorded_base_goes_by_its_digest(paths, pulled):
     assert base_pulls.remove_unused(paths) is None   # used today
     said = base_pulls.remove_unused(paths, now=LATER)
-    assert pulled.removed == [EXACT] and f"{EXACT} (1.2 GB)" in said
+    assert pulled.removed == [EXACT] and f"{EXACT} (image size 1.2 GB; layers other images share stay)" in said
     assert not _record(paths).exists()
 
 
@@ -181,6 +181,53 @@ def test_a_base_a_build_takes_meanwhile_stays(paths, pulled, monkeypatch):
     monkeypatch.setattr(base_pulls, "_tags_and_size", and_a_build_starts)
     assert base_pulls.remove_unused(paths, now=LATER) is None
     assert pulled.removed == []
+
+
+def test_a_base_a_release_names_meanwhile_stays(paths, pulled, monkeypatch):
+    real = base_pulls._tags_and_size
+
+    def and_a_source_names_it(ref):
+        pin = paths.deploy_state / "shop.json"
+        pin.parent.mkdir(parents=True, exist_ok=True)
+        pin.write_text(json.dumps({"digest": DIGEST}))
+        return real(ref)
+    monkeypatch.setattr(base_pulls, "_tags_and_size", and_a_source_names_it)
+    assert base_pulls.remove_unused(paths, now=LATER) is None
+    assert pulled.removed == [] and _record(paths).exists()
+
+
+def test_a_source_unreadable_at_the_last_check_stops_that_removal(paths, pulled, monkeypatch):
+    real = base_pulls._tags_and_size
+
+    def and_a_source_breaks(ref):
+        pin = paths.deploy_state / "shop.json"
+        pin.parent.mkdir(parents=True, exist_ok=True)
+        pin.write_text("{")
+        return real(ref)
+    monkeypatch.setattr(base_pulls, "_tags_and_size", and_a_source_breaks)
+    with pytest.raises(DockerError, match="not JSON"):
+        base_pulls.remove_unused(paths, now=LATER)
+    assert pulled.removed == [] and _record(paths).exists()
+
+
+@pytest.mark.parametrize("where, stays", [
+    ("projects/shop/app/Dockerfile", True), ("projects/shop/a/b/svc/Dockerfile.prod", True),
+    ("projects/shop/node_modules/x/Dockerfile", False), ("projects/shop/a/b/c/d/e/Dockerfile", False)])
+def test_a_dockerfile_below_the_project_root_is_read_within_bounds(paths, pulled, where, stays):
+    path = paths.root / where
+    path.parent.mkdir(parents=True)
+    path.write_text(f"FROM node@{DIGEST}\n")
+    said = base_pulls.remove_unused(paths, now=LATER)
+    assert (said is None) == stays and (pulled.removed == []) == stays
+
+
+def test_the_walk_never_follows_a_link_out_of_a_project(paths, pulled, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Dockerfile").write_text(f"FROM node@{DIGEST}\n")
+    (paths.root / "projects/shop").mkdir(parents=True)
+    (paths.root / "projects/shop/app").symlink_to(outside)
+    assert base_pulls.remove_unused(paths, now=LATER) is not None   # not seen, so removed
 
 
 def test_docker_refusing_is_reported_and_kept_for_the_next_night(paths, pulled):

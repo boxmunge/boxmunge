@@ -21,6 +21,8 @@ NOW = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
 @pytest.fixture
 def disks(paths, monkeypatch):
     """Set the free space of boxmunge's disk and Docker's (None: the same disk)."""
+    monkeypatch.setattr(disk_space, "CONTAINERD_ROOT", str(paths.root / "no-containerd"))
+
     def set_free(root, docker=None):
         def usage(path):
             value = root if path == str(paths.root) or docker is None else docker
@@ -52,6 +54,20 @@ def test_docker_s_own_disk_is_checked_too(paths, disks):
     assert row.status == "error"
     assert f"0.5 GB free on {DOCKER} (Docker's data)" in row.detail
     assert "50.0" not in row.detail
+
+
+@pytest.mark.parametrize("device, named", [(3, True), (1, False), (2, False)])
+def test_a_containerd_filesystem_of_its_own_is_checked_too(paths, disks, monkeypatch, device, named):
+    containerd = paths.root / "containerd"
+    containerd.mkdir()
+    disks(50, 50)
+    first = disk_space._usage
+    monkeypatch.setattr(disk_space, "CONTAINERD_ROOT", str(containerd))
+    monkeypatch.setattr(disk_space, "_usage", lambda path: (
+        (device, 1 * GB // 2) if path == str(containerd) else first(path)))
+    detail = check_disk_space(paths).detail
+    assert (f"0.5 GB free on {containerd} (containerd's data)" in detail) == named
+    assert "containerd's data and" not in detail and "and containerd" not in detail
 
 
 @pytest.mark.parametrize("free, status", [(50, "warn"), (0.5, "error")])

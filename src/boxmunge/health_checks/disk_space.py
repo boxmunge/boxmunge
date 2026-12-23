@@ -69,6 +69,9 @@ class Reading:
     needs_root: list[str] = field(default_factory=list)  # the same, for want of root
 
 
+CONTAINERD_ROOT = "/var/lib/containerd"
+
+
 def docker_root() -> str:
     """dockerd's data root (with userns-remap, its remapped one)."""
     try:
@@ -106,6 +109,18 @@ def read_disks(paths: BoxPaths) -> Reading:
             first = found.get(device)
             found[device] = (Filesystem(first.path, f"{first.holds} and {holds}", first.free)
                              if first else Filesystem(path, holds, free))
+    # Docker 29's containerd image store keeps images here: checked only when
+    # it is a filesystem of its own, not already named above.
+    if os.path.exists(CONTAINERD_ROOT):
+        try:
+            device, free = _usage(CONTAINERD_ROOT)
+        except PermissionError as e:
+            reading.needs_root.append(f"the free space for containerd's data needs root ({e})")
+        except OSError as e:
+            reading.unread.append(f"cannot read the free space for containerd's data: {e}")
+        else:
+            if device not in found:
+                found[device] = Filesystem(CONTAINERD_ROOT, "containerd's data", free)
     reading.filesystems = list(found.values())
     return reading
 

@@ -314,3 +314,28 @@ def test_a_similar_name_is_not_reserved(setup_model, tmp_path):
     services['web'] = {'build': {'dockerfile_inline': 'FROM alpine AS boxmunge-exports2\nRUN true'}}
     with local.compose_contexts(_target(tmp_path), paths=None, pull=False, builder='boxmunge-shop'):
         pass
+
+
+@pytest.mark.parametrize('present_locally', [False, True])
+def test_a_build_records_its_use_and_only_a_pull_of_its_own(setup_model, tmp_path, monkeypatch, paths, present_locally):
+    """note_use runs before the lookup and the pull; note_pull only when the
+    base was absent and boxmunge pulled it."""
+    services, present, calls, _ = setup_model
+    services['web'] = {'build': {'dockerfile_inline': 'FROM base',
+                                'additional_contexts': {'base': 'docker-image://' + DIGEST}}}
+    if present_locally:
+        present.add(DIGEST)
+    events = []
+    monkeypatch.setattr(local, 'note_use', lambda p, ref: events.append(('use', p, ref)))
+    monkeypatch.setattr(local, 'note_pull', lambda p, ref: events.append(('pull', p, ref)))
+    run = local.run
+
+    def spying(cmd, **kwargs):
+        if cmd[1] == 'pull':
+            events.append(('docker pull',))
+        return run(cmd, **kwargs)
+    monkeypatch.setattr(local, 'run', spying)
+    with local.compose_contexts(_target(tmp_path), paths=paths, pull=False, builder='boxmunge-shop'):
+        pass
+    assert events == ([('use', paths, DIGEST)] if present_locally else
+                      [('use', paths, DIGEST), ('docker pull',), ('pull', paths, DIGEST)])

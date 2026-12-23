@@ -356,21 +356,25 @@ def run_container_update(
 
         if not dry_run:
             _send_trust_notices(paths)
-            if only is None:
-                _tidy(paths)
         run = _Run()
         try:
-            rc = _update_all(paths, run, only=only, dry_run=dry_run,
-                             nightly_until=nightly_until)
-        except BaseException as e:
-            # The patches already made are still reported; nothing more is
-            # started. The failure stays the failure.
+            try:
+                rc = _update_all(paths, run, only=only, dry_run=dry_run,
+                                 nightly_until=nightly_until)
+            except BaseException as e:
+                # The patches already made are still reported; nothing more is
+                # started. The failure stays the failure.
+                if nightly_until is not None and not run.digested:
+                    send_digest_after_error(paths, run.results, e)
+                raise
             if nightly_until is not None and not run.digested:
-                send_digest_after_error(paths, run.results, e)
-            raise
-        if nightly_until is not None and not run.digested:
-            nightly_digest(paths, run.results, run.done, only=only, until=nightly_until)
-        return rc
+                nightly_digest(paths, run.results, run.done, only=only, until=nightly_until)
+            return rc
+        finally:
+            # After the updates and the digest, so a long first-night prune
+            # never eats their window; also when an update failed.
+            if not dry_run and only is None:
+                _tidy(paths)
 
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)

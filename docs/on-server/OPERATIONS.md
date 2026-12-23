@@ -3414,7 +3414,7 @@ without a new error clears it.
 | `crowdsec-online` | the installer's hub step has steps pending because CrowdSec's servers refused or could not be reached (the detail names them, the last error and when the next attempt is allowed; needs root), or the box is not yet registered with CrowdSec's central API and no attempt is recorded (needs root), or `crowdsec.service` is failed or waiting to be restarted after a crash (warning; skipped on a box without CrowdSec) | for pending steps nothing: the next `install.sh` run after the time shown retries (an upgrade, or the supervisor user re-running the installer); see [CrowdSec and its servers](#crowdsec-and-its-servers). For the unit, `sudo journalctl -u crowdsec`, then `sudo systemctl restart crowdsec` |
 | `crowdsec-sshd` | `/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml` is missing, so CrowdSec's SSH scenarios see no failed login (OpenSSH logs them as `sshd-session`) (warning) | the supervisor user re-runs the installer, which writes it and checks a failed login reaches `crowdsecurity/ssh-bf` |
 | `fail2ban` | fail2ban's sshd jail is not running, so nothing bans repeated SSH login failures (warning; needs root). A jail you turned off in `jail.local` stays off: the installer says so, and this warns | the supervisor user runs `sudo journalctl -u fail2ban`, then re-runs the installer, which puts the jail on the systemd journal and checks it runs |
-| `disk-space` | the filesystem holding `/opt/boxmunge` or the one holding Docker's data has under 5 GB free (warning) or under 1 GB (error), or its free space could not be read (warning). Under 1 GB is a warning while an upgrade is on probation, because going back to the previous release frees nothing | see [Disk space](#disk-space) |
+| `disk-space` | the filesystem holding `/opt/boxmunge`, the one holding Docker's data or (when it exists on a filesystem of its own) the one holding `/var/lib/containerd` has under 5 GB free (warning) or under 1 GB (error), or its free space could not be read (warning). Under 1 GB is a warning while an upgrade is on probation, because going back to the previous release frees nothing | see [Disk space](#disk-space) |
 | `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `build-userns` | the kernel refuses unprivileged user namespaces, which each project's rootless build worker needs, so every build would fail (warning; Debian 13 allows them by default) | set the named value back in `/etc/sysctl.d/` and run `sudo sysctl --system` |
 | `build-account` | the system account `boxmunge-build`, which every project's build worker runs as, is missing or unusable, so every build would fail; or, on a box that does not remap, another account's subordinate ids or id fall in the account's reserved block of build-step ids (warning) | do what the detail says; for a missing account, run the release's `install.sh` again (every upgrade does) |
@@ -4246,8 +4246,8 @@ the file as the supervisor user; nothing needs restarting.
 
 ### Disk space
 
-`health` (`disk-space`) and `doctor` look at the filesystem holding `/opt/boxmunge` and the one
-holding Docker's data, named once when they are the same. Under 5 GB free is a warning, under
+`health` (`disk-space`) and `doctor` look at the filesystem holding `/opt/boxmunge`, the one
+holding Docker's data and, when `/var/lib/containerd` is a filesystem of its own, that one, each named once when they are the same. Under 5 GB free is a warning, under
 1 GB an error. The five-minute health run also sends an alert: one when a disk gets low, and one a
 day while it has under 1 GB. Docker's directory is closed to `deploy`, so its row there is
 root's, up to five minutes old.

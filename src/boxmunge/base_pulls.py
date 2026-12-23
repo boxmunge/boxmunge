@@ -51,7 +51,6 @@ _SOURCES = (
     "projects/*/.releases/*/*.json",
     "projects/*/.releases/*/*.y*ml",
     "projects/*/*.y*ml",
-    "projects/*/Dockerfile*",
     "state/deploy/*",
     "state/autofix/**/*",
     "state/image_pins/*",
@@ -63,6 +62,28 @@ _SOURCES = (
     "caddy/*.y*ml",
     "upgrade-root/*.json",
 )
+
+# Dockerfiles under a project, wherever its compose `build:` points: a
+# no-follow walk, so a link never leads out of the project, bounded so a
+# project with a huge tree cannot slow the nightly. It stops _DEPTH levels
+# down (a build context deeper than that is not looked for) and never enters
+# the directories that hold dependencies, VCS data or caches, which cannot
+# hold a build context of their own.
+_DEPTH = 4
+_SKIP_DIRS = frozenset({"node_modules", ".git", ".venv", "venv", "__pycache__", ".cache",
+                        ".tox", "data"})
+
+
+def _dockerfiles(root: Path) -> list[Path]:
+    found: list[Path] = []
+    for project in sorted((root / "projects").glob("*")):
+        if project.is_symlink() or not project.is_dir():
+            continue
+        for top, dirs, files in os.walk(project, followlinks=False):
+            depth = len(Path(top).relative_to(project).parts)
+            dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS) if depth < _DEPTH else []
+            found += [Path(top) / f for f in sorted(files) if f.startswith("Dockerfile")]
+    return found
 
 
 def _record(paths: BoxPaths, digest: str) -> Path:
@@ -128,8 +149,10 @@ def _needed(paths: BoxPaths, digests: set[str]) -> set[str]:
     for a source that cannot be read, or a .json that is not JSON."""
     wanted = {d.removeprefix("sha256:") for d in digests}
     found: set[str] = set()
-    for pattern in _SOURCES:
-        for path in sorted(paths.root.glob(pattern)):
+    listed = [sorted(paths.root.glob(p)) for p in _SOURCES]
+    listed.insert(3, _dockerfiles(paths.root))   # after the projects' own files
+    for group in listed:
+        for path in group:
             if path.is_dir() and not path.is_symlink():
                 continue
             text = read_text_nofollow_or_none(path)
@@ -187,9 +210,16 @@ def _remove(paths: BoxPaths, path: Path, cutoff: datetime) -> str | None:
         return None
     if _load(path)[2] > cutoff:   # a build took it meanwhile
         return None
+    # A source may have named it since the scan, and a source that cannot be
+    # read now stops this removal (reported). A build can still lose its base
+    # in the seconds between its image lookup and its export, after this
+    # check; that build fails loudly before go-live and the next deploy
+    # pulls the base again, so that window is accepted.
+    if _needed(paths, {digest}):
+        return None
     run(["docker", "image", "rm", exact], capture=True)
     unlink_nofollow(path, missing_ok=True)
-    return f"{exact} ({size / 1e9:.1f} GB)"
+    return f"{exact} (image size {size / 1e9:.1f} GB; layers other images share stay)"
 
 
 def remove_unused(paths: BoxPaths, *, now: datetime | None = None) -> str | None:
