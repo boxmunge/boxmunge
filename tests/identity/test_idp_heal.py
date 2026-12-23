@@ -188,7 +188,7 @@ def _state(tries=0, enabled=True, active=True, states: dict[str, str] | None = N
            maintenance_held=False, left=None):
     image = "ghcr.io/boxmunge/niobiumm@sha256:" + "c" * 64
     states = states or {}
-    return {"active": active, "starting": False, "enabled": enabled, "digest": "sha256:" + "c" * 64, "version": "0.1.0",
+    return {"active": active, "starting": False, "stopping": False, "enabled": enabled, "digest": "sha256:" + "c" * 64, "version": "0.1.0",
             "containers": {n: image for n in host_paths.CONTAINERS},
             "states": {n: states.get(n, "running") for n in host_paths.CONTAINERS}, "heal_tries": tries,
             "maintenance": maintenance_held, "left_stopped": left}

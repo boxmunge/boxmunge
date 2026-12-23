@@ -61,7 +61,7 @@ def container_status(docker, name: str) -> str | None:
 
 
 def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=None) -> dict:
-    """active, starting and enabled, this release's pinned digest, its version once checked on this box
+    """active, starting, stopping and enabled, this release's pinned digest, its version once checked on this box
     (else None), each container's image and state, the heal's tries in a row (idp_heal), and
     whether a restore or switch holds the service or left it stopped (maintenance).
     Raises ImageRefused for an unreadable pin or record."""
@@ -70,7 +70,8 @@ def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=N
     from boxmunge.identity.service import pinned
     record = pinned(paths)
     unit = unit_state()
-    return {"active": unit == "active", "starting": unit == "activating", "enabled": unit_enabled(), "digest": box_pin().digest,
+    return {"active": unit == "active", "starting": unit == "activating", "stopping": unit == "deactivating",
+            "enabled": unit_enabled(), "digest": box_pin().digest,
             "version": None if record is None else record.version,
             "containers": {n: container_image(docker, n) for n in host_paths.CONTAINERS},
             "states": {n: container_status(docker, n) for n in host_paths.CONTAINERS},
@@ -103,27 +104,35 @@ def _all_running(state: dict) -> bool:
     return all(state["states"][n] == "running" for n in host_paths.CONTAINERS)
 
 
-def _unit_down_but_serving(state: dict, found: Findings) -> bool:
+def _unit_down_containers_up(state: dict, found: Findings) -> bool:
     """The unit is not active, yet all three containers run (an image switch that stopped before
-    the swap leaves the unit failed with the old containers serving). Says so, never that sign-in
-    is down, and promises no restart: root's heal restarts only when a container is down.
+    the swap leaves the unit failed with the old containers running). Says only that they run:
+    whether people can sign in is for the later checks, which ask the service. Promises no
+    restart: root's heal restarts only when a container is down.
     True when the later checks can go on."""
-    serving = "The identity service's containers are running, so people can sign in"
+    running = "The identity service's containers are running"
     stopped = state["left_stopped"]
     if stopped is not None:
-        found.add("error", f"{serving}, but it was marked as left stopped on purpose.",
+        found.add("error", f"{running}, but it was marked as left stopped on purpose.",
                   f"{stopped['why']} {stopped['fix']}")
         return False
     if state["maintenance"]:
-        found.add("error", f"{serving}, but a restore or an image switch holds the service while it works.",
+        found.add("error", f"{running}, but a restore or an image switch holds the service while it works.",
                   "Nothing to run: it finishes by itself. Check boxmunge health again in a few minutes")
         return False
+    if state["stopping"] and state["heal_tries"] == 0:
+        # A stop or a restart in progress; the unit's own timeout ends it. A restart by the heal
+        # follows a failure, so it stays an error.
+        found.add("warn", "The identity service is stopping or restarting.",
+                  f"Nothing to run yet: check boxmunge health again in a few minutes. If it is still stopping "
+                  f"then, {logs(UNIT)}")
+        return False
     if not state["enabled"]:
-        found.add("error", f"{serving}, but its unit is not enabled, so it will not start when the box boots.",
+        found.add("error", f"{running}, but its unit is not enabled, so it will not start when the box boots.",
                   f"{ENABLE}; if it fails, {logs(UNIT)}")
         return True
-    found.add("error", f"The identity service is running and people can sign in, but its last start did not "
-                       f"finish, so a step such as an image switch may not have happened.",
+    found.add("error", f"{running}, but its last start did not finish, so a step such as an image switch "
+                       f"may not have happened.",
               f"{logs(UNIT)}; fix what it names, then {RESTART}")
     return True
 
@@ -137,14 +146,12 @@ def service_findings(state: dict, found: Findings) -> bool:
                   f"Nothing to run yet: check boxmunge health again in a few minutes. If it is still starting "
                   f"then, {logs(UNIT)}")
         return False
-    failed = False
     if not state["active"]:
         if state["starting"] or not _all_running(state):
             found.add("error", "The identity service is not running, so nobody can sign in through it.",
                       _heal_fix(state, "its containers"))
             return False
-        failed = True
-        if not _unit_down_but_serving(state, found):
+        if not _unit_down_containers_up(state, found):
             return False
     down = [n for n in host_paths.CONTAINERS
             if state["containers"][n] is not None and state["states"][n] != "running"]
@@ -152,7 +159,7 @@ def service_findings(state: dict, found: Findings) -> bool:
         what = ", ".join(f"{n} ({state['states'][n]})" for n in down)
         found.add("error", f"The identity service's {what} is not running, so sign-in is down until it is.",
                   _heal_fix(state, ", ".join(down)))
-    if state["version"] is None and not failed:   # a failed start says so already
+    if state["version"] is None and (state["active"] or not state["enabled"]):   # a failed start's row covers it
         found.add("warn", "This release's identity service image has not been checked on this box yet.",
                   f"{RESTART}; it checks the image before it starts")
     pin = state["digest"]
