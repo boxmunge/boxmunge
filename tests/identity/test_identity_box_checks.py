@@ -145,16 +145,17 @@ def test_shipping_late_warns_and_nothing_for_a_day_is_an_error(box, probes):
 
 
 def test_journal_copy_errors_failures_and_sync_problems(box, probes):
-    probes(ship=ship(FRESH, errors=[{"realm": "community", "seq": 12, "message": "it was truncated."}],
+    probes(ship=ship(FRESH, errors=[{"realm": "community", "seq": 12, "message": "it was truncated."},
+                                    {"realm": "shop", "seq": None, "message": "Realm shop: no copy. Fix: Restore it."}],
                      failures=[{"realm": None, "message": "journal.export failed: no."}],
                      sync_error="remote said no", sync_warnings=["The pruned backup x could not be deleted off-box."],
                      offbox_extra={"community/journal": ["a"]}))
     got = run(*box)
     assert got.status == "error"
     for words in ("community at entry 12: it was truncated.", "journal.export failed: no.",
-                  "remote said no", "could not be deleted off-box", "Extra off-box copies of community"):
+                  "Realm shop: no copy.", "Restore it.", "remote said no", "could not be deleted off-box", "Extra off-box copies of community"):
         assert words in got.detail
-    assert "Fix:" in got.detail
+    assert "Fix:" in got.detail and "entry None" not in got.detail
 
 
 def test_an_off_box_head_beyond_the_local_journal_is_an_error(box, probes):

@@ -121,6 +121,9 @@ class UnnamedJournals(CollectError):
                          f"now (as root), so a lost box doesn't lose it.")
 
 
+BROKEN_COPY = "broken_copy"      # an error's kind: the journal doesn't extend the last copy kept
+
+
 @dataclass
 class Backups(Shipping):
     paths: object
@@ -184,7 +187,7 @@ class Backups(Shipping):
         instance journal (known_names). Every journal that can be named is stored; one
         that can't raises UnnamedJournals afterwards, with what was stored. A realm whose
         journal the service couldn't copy or flush (contract 2.3 reports each) is added to
-        `errors`; one it couldn't copy is not in the result."""
+        `errors` (seq None: about no one copy); one it couldn't copy is not in the result."""
         result = self.idp.call("journal.export", {})
         exported: dict[str, dict] = {}
         try:
@@ -201,9 +204,10 @@ class Backups(Shipping):
                 self._collect_journal(owner, f)
                 exported[owner] = {"seq": f["last_seq"], "hash": f["last_hash"]}
                 if f.get("flush") == "failed":      # not_ready is the realm's state, which health reports
-                    self.errors.append({"realm": owner, "seq": f["last_seq"], "message": (
-                        f"Realm {owner}: the identity service couldn't write its waiting journal entries, so "
-                        f"this copy may lack them: {f.get('flush_message', 'no reason given')}")})
+                    self.errors.append({"realm": owner, "seq": None, "message": (
+                        f"Realm {owner}: the identity service couldn't write its waiting journal entries, so its "
+                        f"journal copy may lack them: {f.get('flush_message', 'no reason given')} "
+                        f"Fix: check free disk space, then docker logs boxmunge-idp-admin.")})
             for row in result.get("not_copied", []):
                 owner = names.get(row["journal"], row["journal"])
                 self.errors.append({"realm": owner, "seq": None, "message": (
@@ -329,7 +333,7 @@ class Backups(Shipping):
         elif verdict is Verdict.BROKEN:
             # Kept beside the latest copy, off-box too: the tamper signal survives there.
             self.unshipped += [f"copy {owner}/journal/{name}.age", f"copy {owner}/journal/{name}.json"]
-            self.errors.append({"realm": owner, "seq": previous["last_seq"],
+            self.errors.append({"realm": owner, "seq": previous["last_seq"], "kind": BROKEN_COPY,
                                 "message": broken_message(owner, previous)})
             return
         self.unshipped.append(f"latest {owner} {name}")
@@ -492,7 +496,7 @@ def _check_extends(backups: Backups, record: dict) -> None:
     realm, head = record["realm"], record["journal_head"]
     latest = [r for r in backups.store.journal_records(realm) if r["role"] == "latest"]
     problem = None
-    if any(e["realm"] == realm for e in backups.errors):
+    if any(e["realm"] == realm and e.get("kind") == BROKEN_COPY for e in backups.errors):
         problem = "the journal it just exported does not extend the last copy kept (truncated or changed)"
     elif len(latest) != 1:
         problem = f"there are {len(latest)} latest journal copies, not one"
@@ -568,8 +572,11 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
             progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
             records.append(backups.snapshot(row["realm"], "pre-upgrade", for_pin))
         exported = backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
-        if any(r["realm"] not in exported for r in listed):
-            raise CollectError(" ".join(e["message"] for e in backups.errors)
+        missing = [r["realm"] for r in listed if r["realm"] not in exported]
+        if missing:
+            why = {realm: f"Realm {realm}'s journal was not in the export." for realm in missing}
+            why.update({e["realm"]: e["message"] for e in backups.errors if e["realm"] in why})
+            raise CollectError(" ".join(why.values())
                                + " The identity image switch stops here; nothing was switched.")
         problem = backups.ship()
         backups.dump(state)
