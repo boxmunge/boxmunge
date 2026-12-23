@@ -92,11 +92,18 @@ def test_missing_with_ui(paths, docker, signal):
         record.symlink_to(paths.config / "missing-ui.json")
     else:
         record.mkdir()
-    docker(inspect_code=1, inspect_stderr="Error: No such object: boxmunge-gate")
+    calls = docker(inspect_code=1, inspect_stderr="Error: No such object: boxmunge-gate")
     check = gate_check(paths)
     assert check.status == "error"
-    assert "No such object" in check.detail
-    assert "Permission denied" in check.detail
+    # A container that does not exist has no logs: the row names the fix instead.
+    assert [cmd[1] for cmd, _ in calls] == ["inspect"]
+    assert "does not exist" in check.detail
+    assert "sudo systemctl restart boxmunge-gate.service" in check.detail
+    assert "sudo boxmunge-server ui setup" in check.detail
+
+
+def test_the_unit_the_missing_row_names_is_shipped():
+    assert (Path("systemd") / gate_health.UNIT).is_file()
 
 
 @pytest.mark.parametrize("signal", [None, "gate/compose.yml", "gate/runtime"])
