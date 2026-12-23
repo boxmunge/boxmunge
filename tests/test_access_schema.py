@@ -197,7 +197,10 @@ folded: >
     written = dict(again.extra)
     assert written.pop("many") == kept.pop("many")
     assert repr(written) == repr(kept)            # repr shows order, type, NaN and time zone
-    assert render_access(again) == render_access(first)
+    # A set has no order, so only what else is there is written the same way twice.
+    ordered = [schema.replace(access, extra={name: value for name, value in access.extra.items() if name != "many"})
+               for access in (first, again)]
+    assert render_access(ordered[0]) == render_access(ordered[1])
 
 
 def test_a_value_that_would_change_is_not_written():
