@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from pathlib import Path
 
 import pytest
 
@@ -272,3 +273,12 @@ def test_no_order_warning_without_overlap():
     m["services"]["web"]["routes"].append({"path": "/administrators-guide-longer"})
     m["services"]["web"]["routes"][1]["path"] = "/admin/*"
     assert caddy_gate.route_order_warnings(m) == []
+
+
+def test_front_receives_every_cookie_the_contract_names():
+    """A vendored contract that adds a cookie outside the prefixes must fail
+    here: Caddy would drop it before front reads it."""
+    contract = Path(caddy_gate.__file__).with_name("contract_v2") / "CONTRACT.md"
+    names = re.findall(r"^\| `(__Host-[^`]+)` \| (?:auth|protected) host \|", contract.read_text(), re.M)
+    assert set(caddy_gate.GATE_COOKIES) < set(names)
+    assert [n for n in names if not n.startswith(caddy_gate.FRONT_COOKIE_PREFIXES)] == []
