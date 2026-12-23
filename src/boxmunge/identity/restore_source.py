@@ -131,7 +131,7 @@ def pick_snapshot(records: list[dict], realm: str, name: str | None, readable: i
     as `identity restore <realm>` lists it), or the newest pre-upgrade snapshot the running
     identity service can read when `name` is None. `readable` is that service's store schema:
     a snapshot with a newer one would come back store_too_new, so it is never picked. A
-    switch back to an older image snapshots the realm first, so the newest pre-upgrade
+    switch back to an older image normally snapshots the realm first, so the newest pre-upgrade
     snapshot can hold data the older image can't read; the one before it is the restore point."""
     if name is None:
         pre = [r for r in records if r["kind"] == "pre-upgrade"]
