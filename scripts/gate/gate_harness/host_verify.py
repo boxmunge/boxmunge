@@ -22,12 +22,19 @@ ISSUER = "https://token.actions.githubusercontent.com"
 STARTER = "ghcr.io/boxmunge/dashboard-starter"
 VERSION_CHECK = "https://boxmunge.dev/v1/check"
 SUMMED = ("boxmunge-install.sh", "boxmunge-{v}.tar.gz", "upgrade-notes.json", "sbom.json")
+IDP_SBOMS = ("niobiumm-x86_64-unknown-linux-musl.cdx.json", "niobiumm-aarch64-unknown-linux-musl.cdx.json")
+
+
+def idp_sboms(version: str) -> tuple[str, ...]:
+    """The identity service's SBOMs, released from 0.14 on."""
+    major, minor = version.split(".")[:2]
+    return IDP_SBOMS if (int(major), int(minor)) >= (0, 14) else ()
 
 
 def required_assets(version: str) -> list[str]:
     return [f"boxmunge-{version}.tar.gz", "boxmunge-install.sh", "boxmunge-install.sig",
             "boxmunge-install.cert", "sbom.json", "SHA256SUMS", "SHA256SUMS.sig",
-            "SHA256SUMS.cert", "upgrade-notes.json"]
+            "SHA256SUMS.cert", "upgrade-notes.json", *idp_sboms(version)]
 
 
 def release_view_problems(view_json: str, version: str) -> tuple[list[str], str]:
@@ -56,7 +63,7 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 def sha256sums_problems(sums: dict[str, str], actual: dict[str, str | None], version: str) -> list[str]:
     """`actual` maps each summed file to its sha256 (None when not downloaded)."""
     problems = []
-    for name in (n.format(v=version) for n in SUMMED):
+    for name in (*(n.format(v=version) for n in SUMMED), *idp_sboms(version)):
         if name not in sums:
             problems.append(f"{name} not listed")
     for name, want in sums.items():
