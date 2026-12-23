@@ -11,7 +11,7 @@ checks them without the store lock (a bad snapshot record is skipped with a
 warning; a bad head or journal copy refuses), the restore asks the owner its
 questions, and only then, under the lock, `apply` downloads the payloads
 (each checked against the signed hash). Nothing on the box is overwritten: missing
-snapshots, head and journals land in the store, and a journal copy newer
+snapshots, heads and journals land in the store, and a journal copy newer
 than the box's own lands beside it in `<owner>/fetched/`.
 """
 from __future__ import annotations
@@ -36,11 +36,12 @@ class View:
     """The checked off-box records for one realm's restore."""
     snapshots: list[Opened] = field(default_factory=list)   # only those the box lacks
     head: Opened | None = None
+    instance_head: Opened | None = None     # the instance journal's
     journals: dict[str, Opened] = field(default_factory=dict)   # owner -> latest.jsonl's record
     warnings: list[str] = field(default_factory=list)          # snapshot records skipped
 
     def untrusted(self) -> set[tuple[str, str]]:
-        every = self.snapshots + list(self.journals.values()) + ([self.head] if self.head else [])
+        every = self.snapshots + list(self.journals.values()) + [h for h in (self.head, self.instance_head) if h]
         return {(o.signer, o.box) for o in every if not o.trusted}
 
 
@@ -48,7 +49,7 @@ def _open(offbox: Offbox, sealer: Sealer, rel: str, kind: str, owner: str) -> Op
     opened = sealer.unseal(download_bytes(offbox, rel, ENVELOPE_LIMIT), rel)
     record = check_record(kind, opened.record, f"The off-box record {rel}")
     name = rel.rpartition("/")[2].removesuffix(".json")
-    if record["realm"] != owner or (kind != "head" and (record["file"] != name or opened.payload is None)):
+    if record["realm"] != owner or (not kind.endswith("head") and (record["file"] != name or opened.payload is None)):
         raise SealRefused(f"The off-box record {rel} names {record['realm']}/{record.get('file', 'head')}, not "
                           f"itself, so it is not used. Find out what changed it.")
     return opened
@@ -71,6 +72,8 @@ def survey(store: Store, offbox: Offbox, sealer: Sealer, realm: str, *, snapshot
                     view.warnings.append(f"Skipped the off-box snapshot record {name}: {exc}")
     if "head.json" in offbox.names(realm):
         view.head = _open(offbox, sealer, f"{realm}/head.json", "head", realm)
+    if "head.json" in offbox.names(INSTANCE):
+        view.instance_head = _open(offbox, sealer, f"{INSTANCE}/head.json", "instance-head", INSTANCE)
     for owner in (realm, INSTANCE):
         rel = f"{owner}/journal/{LATEST}"
         if LATEST + ".json" not in offbox.names(f"{owner}/journal"):
@@ -104,6 +107,10 @@ def apply(store: Store, offbox: Offbox, view: View, realm: str) -> list[str]:
     if view.head is not None and store.head(realm) is None:
         store.set_head(view.head.record)
         fetched.append(f"{realm}/head.json")
+    if view.instance_head is not None:
+        off = view.instance_head.record
+        if store.raise_instance_head(off["seq"], off["hash"], off["at"]):
+            fetched.append(f"{INSTANCE}/head.json")
     for owner, opened in view.journals.items():
         local = latest_journal(store, owner)
         rel = f"{owner}/journal/{LATEST}"

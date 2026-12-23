@@ -18,7 +18,7 @@ owner's explicit step and never runs unattended:
    start; the realm is then `awaiting_finalise` and serves nothing. A place
    that fails starts the containers again only if the old store is intact;
 4. `restore.finalise` with the newer of the box's and the off-box journal
-   head. A journal gap, or a box whose journal is older than the off-box
+   head, and of the instance journal's (which holds every retired realm). A journal gap, or a box whose journal is older than the off-box
    head (rolled back), is accepted only when the owner types the realm name
    at a prompt quoting the identity service's message; never with --yes,
    never from a script. `replay_until_seq` only with --incident-cut;
@@ -170,6 +170,17 @@ class Restore:
             raise Refused("The realm name wasn't typed, so nothing was restored.",
                           f"Run the restore again in an interactive SSH session and type {args.realm}.")
 
+    def _check_instance_head(self, view: View) -> None:
+        """The box's and the off-box instance-journal head never contradict each other; the
+        newer one is kept (restore_source.apply), and finalise is checked against it."""
+        local = self.store.head(INSTANCE)
+        off = view.instance_head.record if view.instance_head is not None else None
+        if local and off and local["seq"] == off["seq"] and local["hash"] != off["hash"]:
+            raise Refused(f"The instance journal head on this box and off-box are both at entry {local['seq']} but "
+                          f"differ, so neither can be trusted to check the restore.",
+                          "Find out which was changed (compare the box's backups with the off-box store) "
+                          "before restoring.")
+
     def _head(self, args: Args, view: View) -> tuple[dict | None, dict | None]:
         """(the head finalise is checked against: the newer of the box's and the off-box one;
         the box's own head when it is older than the off-box one, else None)."""
@@ -248,6 +259,9 @@ class Restore:
         else:
             self.out(f"No off-box journal head is recorded for realm {args.realm}; finalise checks the journal "
                      f"against the snapshot only.")
+        instance = self.store.head(INSTANCE)
+        if instance is not None:
+            call["expected_instance_head"] = {"seq": instance["seq"], "hash": instance["hash"]}
         if args.incident_cut is not None:
             call["replay_until_seq"] = args.incident_cut
         try:
@@ -287,10 +301,16 @@ class Restore:
             pairs = ((args.realm, f"{realm_id}.jsonl"), (INSTANCE, "instance.jsonl"))
             if not self.runtime.has_journal(f"{realm_id}.jsonl"):
                 for owner, name in pairs:
-                    copy = newest_journal(self.store, owner)
-                    if copy is None or self.runtime.has_journal(name):
+                    if self.runtime.has_journal(name):
+                        # A new service starts its own instance journal: the newest copy
+                        # replaces it when it extends it, so no tombstone is left out.
+                        newer = self._newer_journal(owner, name)
+                        if newer is not None:
+                            journals.append((name, newer, True))
                         continue
-                    journals.append((name, checked_plain(self.store, *copy), False))
+                    copy = newest_journal(self.store, owner)
+                    if copy is not None:
+                        journals.append((name, checked_plain(self.store, *copy), False))
                 self.out(f"This box has no journal for realm {args.realm}: placing the newest copies "
                          f"({', '.join(n for n, _, _ in journals) or 'none found'}).")
                 placed = any(n == f"{realm_id}.jsonl" for n, _, _ in journals)
@@ -410,6 +430,7 @@ class Restore:
             self.out(text)
         members = members_of(self.paths, args.realm, entry)
         head, behind = self._head(args, view)
+        self._check_instance_head(view)
         self._confirm(args, record, members)
         with self.store.lock(LOCK_WAIT, "identity restore"):
             for rel in apply(self.store, self.offbox, view, args.realm):

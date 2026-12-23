@@ -36,7 +36,10 @@ class JournalCollecting:
                 if owner is None:
                     unnamed.append(f["journal"])
                     continue
+                broken = len(self.errors)
                 self._collect_journal(owner, f)
+                if owner == INSTANCE and len(self.errors) == broken:
+                    self._keep_instance_head(f)
                 exported[owner] = {"seq": f["last_seq"], "hash": f["last_hash"]}
                 if f.get("flush") == "failed":      # not_ready is the realm's state, which health reports
                     self.errors.append({"realm": owner, "seq": None, "message": (
@@ -122,6 +125,27 @@ class JournalCollecting:
                         and isinstance(subject.get("realm_id"), str) and isinstance(subject.get("slug"), str):
                     names.setdefault(subject["realm_id"], set()).add(subject["slug"])
         return names
+
+    def _keep_instance_head(self, f: dict) -> None:
+        """Keep the exported instance journal's head when it holds the kept one; otherwise
+        entries were lost since, so the kept head stays and the loss is an error."""
+        kept = self.store.head(INSTANCE)
+        if kept is not None:
+            fd = self._checked_fd(f["file"], f["sha256"], f["bytes"])
+            try:
+                held = parse(read_all(fd, f["file"]), f["file"]).hashes.get(kept["seq"]) == kept["hash"]
+            finally:
+                os.close(fd)
+            if not held:
+                self.errors.append({"realm": INSTANCE, "seq": None, "message": (
+                    f"The identity service's instance journal no longer holds entry {kept['seq']}, which this box "
+                    f"saw earlier, so the retirement of a realm may be missing from it. Fix: check boxmunge "
+                    f"identity realms for a realm that you retired, and retire it again.")})
+                return
+        self.store.raise_instance_head(f["last_seq"], f["last_hash"], stamp_time(f["file"]))
+        head = self.store.head(INSTANCE)        # a retire may have kept it already (retire_ship)
+        if head is not None and self.offbox_head.get(INSTANCE) != {"seq": head["seq"], "hash": head["hash"]}:
+            self.unshipped.append(f"head {INSTANCE}")
 
     def _collect_journal(self, owner: str, f: dict) -> None:
         # Export names have one-second stamps: the content hash keeps two copies in one

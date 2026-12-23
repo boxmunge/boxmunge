@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from boxmunge.identity import host_paths, realms, retire
+from boxmunge.identity import host_paths, realms, retire, retire_ship
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.helper_args import EXIT_REFUSED, EXIT_TRANSPORT, HelperError
 from boxmunge.identity.provision import realm_lock
@@ -44,7 +44,7 @@ def _finish_retire(paths, realm: str) -> tuple[list[str], list[str]]:
         lines, finished = retire.unfinished(paths, realm)
         serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
     notices = [f"The retire of realm {realm} was finished on this box by the owner."] if finished else []
-    return lines + stop_service(paths), notices
+    return lines + ship_retirement(paths) + stop_service(paths), notices
 
 
 def _tombstone_failed(idp: AdminClient, realm: str, exc: IdentityRefusal) -> HelperError | None:
@@ -98,12 +98,19 @@ def run_retire(paths, idp: AdminClient, realm: str, actor: str,
             entry = realms.new_entry(result["realm_id"], status["auth_host"], status["revision"] or 0)
         lines, projects = retire.finish(paths, realm, entry, projects)
         serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
+    if "instance_journal_head" in result:
+        lines += retire_ship.keep_head(paths, result["instance_journal_head"], result["tombstoned_at"])
     lines.append(f"Realm {realm} was retired at {result['tombstoned_at']}.")
     lines += retire.member_lines(projects)
     notices = [f"Realm {realm} was retired by the owner"
                + (f" (member projects: {', '.join(projects)})." if projects else ".")]
-    lines += stop_service(paths)
+    lines += ship_retirement(paths) + stop_service(paths)
     return lines, notices
+
+
+def ship_retirement(paths) -> list[str]:
+    """Copy the tombstone off the box at once (retire_ship.ship_now, which tests replace)."""
+    return retire_ship.ship_now(paths)
 
 
 def stop_service(paths) -> list[str]:

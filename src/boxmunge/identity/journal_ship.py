@@ -6,7 +6,7 @@ Each tick reads `health` and:
   followed by `journal.export`, A1);
 - runs `journal.export` when any realm's `journal_last_seq` has moved past
   the last exported value, a realm was retired since (its tombstone is in the
-  instance journal), or 24 h have passed since the last export, so a
+  instance journal, whose head the retire kept), or 24 h have passed since the last export, so a
   revocation is off the box within the 15-minute bound;
 - applies the local retention rules, then copies everything new off-box.
 
@@ -26,8 +26,9 @@ from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_state import (
     NOT_READY, STATE, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
-from boxmunge.identity.backup_store import BackupsBusy
+from boxmunge.identity.backup_store import INSTANCE, BackupsBusy
 from boxmunge.identity.journal_copies import JournalCopyError
+from boxmunge.identity.restore_source import latest_journal
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.system_container import SystemContainerError
 
@@ -87,6 +88,14 @@ def _tick(backups: Backups) -> tuple[dict, list[str]]:
     return state, lines
 
 
+def _instance_behind(backups: Backups, state: dict) -> bool:
+    """A retire kept an instance-journal head no kept copy reaches yet. Once an export found
+    the journal without it (an error in `state`), the daily export checks again."""
+    head, copy = backups.store.head(INSTANCE), latest_journal(backups.store, INSTANCE)
+    return head is not None and head["seq"] > (copy["last_seq"] if copy else 0) \
+        and not any(e["realm"] == INSTANCE for e in state["errors"])
+
+
 def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], failures: list[dict]) -> None:
     health = backups.idp.call("health", {})
     by_id = {r["realm_id"]: r["realm"] for r in health["realms"]}
@@ -109,7 +118,8 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
     # A realm health no longer lists was retired: its tombstone is a new line in the
     # instance journal, which health doesn't report, so the export is due now.
     retired = sorted(set(known) - {r["realm"] for r in health["realms"]})
-    if not (snapped or advanced or retired or _due(state["last_export_at"], now, EXPORT_EVERY)):
+    if not (snapped or advanced or retired or _instance_behind(backups, state)
+            or _due(state["last_export_at"], now, EXPORT_EVERY)):
         if state["unnamed"]:        # still unnamed: said at every run until an export names them
             failures.append({"realm": None, "message": state["unnamed"]["message"]})
         return

@@ -7,6 +7,7 @@ Layout under `<root>/identity/backups/` (root 0700, host_paths.backups_dir):
     <realm>/journal/journal-<realm_id>-<stamp>.jsonl.age      with  ....jsonl.json
     <realm>/head.json            the realm's latest exported (seq, hash)
     _instance/journal/...        the instance journal's copies
+    _instance/head.json          the newest instance-journal (seq, hash) seen; never moves back
     state.json                   what the shipping timer last did (health reads it)
     image-switches.json          identity image switches (pre-upgrade retention)
 
@@ -42,6 +43,8 @@ _TAKEN_SEQ = "taken_seq"
 _JOURNAL_KEYS = {"file", "journal", "realm", "last_seq", "last_hash", "sha256", "bytes", "taken_at", "first",
                  "role", "anchor_at"}
 _HEAD_KEYS = {"realm", "realm_id", "seq", "hash", "at"}
+_INSTANCE_HEAD_KEYS = {"realm", "seq", "hash", "at"}     # its realm is INSTANCE
+_HASH = re.compile(r"[0-9a-f]{64}")
 # Stored names: the contract's export names (schemas export.snapshot.result and
 # journal.export.result) with boxmunge's content-hash and kind suffixes, or the
 # off-box `latest.jsonl` a restore fetched.
@@ -93,6 +96,11 @@ def _check(record: object, keys: set[str], where: str) -> dict:
     if keys == _HEAD_KEYS:
         names = {"realm": _owner_ok(record["realm"]) and record["realm"] != INSTANCE,
                  "realm_id": isinstance(record["realm_id"], str) and bool(REALM_ID.fullmatch(record["realm_id"]))}
+    elif keys == _INSTANCE_HEAD_KEYS:
+        names = {"realm": record["realm"] == INSTANCE}
+        if not (isinstance(record["hash"], str) and _HASH.fullmatch(record["hash"])
+                and type(record["seq"]) is int and record["seq"] >= 1):
+            raise _refuse(where, "its seq and hash are not a journal entry's")
     else:
         pattern = SNAPSHOT_FILE if keys == _SNAPSHOT_KEYS else JOURNAL_FILE
         names = {"file": isinstance(record["file"], str) and bool(pattern.fullmatch(record["file"])),
@@ -112,8 +120,10 @@ def _check(record: object, keys: set[str], where: str) -> dict:
 
 
 def check_record(kind: str, record: object, where: str) -> dict:
-    """A record from elsewhere (the off-box store): `kind` is snapshot, journal or head."""
-    return _check(record, {"snapshot": _SNAPSHOT_KEYS, "journal": _JOURNAL_KEYS, "head": _HEAD_KEYS}[kind], where)
+    """A record from elsewhere (the off-box store): `kind` is snapshot, journal,
+    head or instance-head."""
+    return _check(record, {"snapshot": _SNAPSHOT_KEYS, "journal": _JOURNAL_KEYS, "head": _HEAD_KEYS,
+                           "instance-head": _INSTANCE_HEAD_KEYS}[kind], where)
 
 
 class Store:
@@ -239,15 +249,28 @@ class Store:
             return []
 
     # ---- heads, state and the switch record ------------------------------------
-    def head(self, realm: str) -> dict | None:
-        where = self._owner(realm)
+    def head(self, owner: str) -> dict | None:
+        """`owner` is a realm slug, or INSTANCE for the instance journal's head."""
+        where = self._owner(owner)
         if not where.has("head.json"):
             return None
-        return _check(self._read(where, "head.json"), _HEAD_KEYS, str(where.path / "head.json"))
+        keys = _INSTANCE_HEAD_KEYS if owner == INSTANCE else _HEAD_KEYS
+        return _check(self._read(where, "head.json"), keys, str(where.path / "head.json"))
 
     def set_head(self, head: dict) -> None:
         _check(head, _HEAD_KEYS, "journal head")
         self._write(self.root.child(head["realm"]), "head.json", head)
+
+    def raise_instance_head(self, seq: int, digest: str, at: str) -> bool:
+        """Keep this instance-journal head when it is newer than the kept one; whether it was.
+        A kept head never moves back: it is what shows that a later tombstone went missing."""
+        kept = self.head(INSTANCE)
+        if seq <= (kept["seq"] if kept else 0):
+            return False
+        head = _check({"realm": INSTANCE, "seq": seq, "hash": digest, "at": at}, _INSTANCE_HEAD_KEYS,
+                      "instance journal head")
+        self._write(self.root.child(INSTANCE), "head.json", head)
+        return True
 
     def read_json(self, name: str, default: dict) -> dict:
         if not self.root.has(name):

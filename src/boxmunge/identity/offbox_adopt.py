@@ -34,6 +34,11 @@ def baseline(store: Store, view: View, realm: str) -> list[str]:
         state["offbox_head"][realm] = {"seq": view.head.record["seq"], "hash": view.head.record["hash"]}
         lines.append(f"Adopted the off-box journal head of realm {realm} (entry {view.head.record['seq']}) as "
                      f"this box's own.")
+    if view.instance_head is not None:
+        off = view.instance_head.record
+        store.raise_instance_head(off["seq"], off["hash"], off["at"])
+        state["offbox_head"][INSTANCE] = {"seq": off["seq"], "hash": off["hash"]}
+        lines.append(f"Adopted the off-box instance journal head (entry {off['seq']}) as this box's own.")
     store.write_json(STATE, state)
     return lines
 
@@ -45,10 +50,12 @@ def _describe(state: dict, view: View, realm: str) -> list[str]:
         out.append(f"  {'instance' if owner == INSTANCE else owner} journal: off-box to entry "
                    f"{opened.record['last_seq']}; this box last wrote "
                    f"{'entry ' + str(mine['last_seq']) if mine else 'none'}.")
-    if view.head is not None:
-        mine = state["offbox_head"].get(realm)
-        out.append(f"  journal head: off-box entry {view.head.record['seq']}; this box last wrote "
-                   f"{'entry ' + str(mine['seq']) if mine else 'none'}.")
+    for owner, label, head in ((realm, "journal head", view.head), (INSTANCE, "instance journal head",
+                                                                    view.instance_head)):
+        if head is not None:
+            mine = state["offbox_head"].get(owner)
+            out.append(f"  {label}: off-box entry {head.record['seq']}; this box last wrote "
+                       f"{'entry ' + str(mine['seq']) if mine else 'none'}.")
     return out
 
 
@@ -63,7 +70,7 @@ def adopt(store: Store, offbox, sealer, realm: str, ask: Callable[[str], str],
         raise AdoptRefused("No off-box destination is configured (backup_remote), so there is nothing to adopt.",
                            "Set backup_remote in boxmunge.yml first.")
     view = survey(store, offbox, sealer, realm, snapshots=False)          # read-only: no lock while asking
-    if view.head is None and not view.journals:
+    if view.head is None and view.instance_head is None and not view.journals:
         raise AdoptRefused(f"The off-box store holds no journal head or journal copy for realm {realm}.",
                            "Nothing to adopt; the next shipping tick writes them.")
     out(f"Off-box identity records of realm {realm}, checked against their signatures:")
@@ -90,7 +97,8 @@ def adopt(store: Store, offbox, sealer, realm: str, ask: Callable[[str], str],
 
 
 def _shown(view: View) -> tuple:
-    return (view.head and view.head.record, sorted((o, j.record, j.payload) for o, j in view.journals.items()))
+    return (view.head and view.head.record, view.instance_head and view.instance_head.record,
+            sorted((o, j.record, j.payload) for o, j in view.journals.items()))
 
 
 class AdoptRefused(Exception):

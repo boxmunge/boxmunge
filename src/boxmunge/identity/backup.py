@@ -41,7 +41,7 @@ class Backups(JournalCollecting, Retention, Shipping):
     warnings: list[str] = field(default_factory=list)      # off-box deletes that failed this run
     unshipped: list[str] = field(default_factory=list)     # off-box steps not done yet (see ship)
     offbox_latest: dict = field(default_factory=dict)      # owner -> {last_seq, last_hash, sha256, bytes} last written
-    offbox_head: dict = field(default_factory=dict)        # realm -> {seq, hash} this box last wrote
+    offbox_head: dict = field(default_factory=dict)        # owner -> {seq, hash} this box last wrote
     offbox_extra: dict = field(default_factory=dict)       # owner/journal or realm/head -> extra copies kept
     # The upload ledger: off-box names this box wrote. Only these are ever deleted off-box,
     # so a rebuilt box (empty ledger) never deletes what the previous box left there.
