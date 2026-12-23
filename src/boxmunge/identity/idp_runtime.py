@@ -100,7 +100,7 @@ class HostRuntime:
         return self._journals().has(name)
 
     def place_snapshot(self, realm_id: str, plain_fd: int) -> None:
-        """data/realms/<realm_id>.sqlite becomes the snapshot; its -wal and -shm go (§9.2.2).
+        """data/realms/<realm_id>.sqlite becomes the snapshot; its -wal, -shm and -journal go (§9.2.2).
         The snapshot is renamed into place first: until then the old store and its
         side files are untouched (PlaceError intact=True); after it, the side files
         belong to no store and are removed (a failure there is intact=False)."""
@@ -111,10 +111,10 @@ class HostRuntime:
         except (OSError, RootDirError) as exc:
             raise PlaceError(f"the snapshot could not be written to {stores.path}: {exc}", intact=True) from exc
         try:
-            for side in ("-wal", "-shm"):
+            for side in ("-wal", "-shm", "-journal"):
                 stores.remove_name(f"{realm_id}.sqlite{side}", missing_ok=True)
         except (OSError, RootDirError) as exc:
-            raise PlaceError(f"the old store's -wal or -shm file in {stores.path} could not be removed: {exc}",
+            raise PlaceError(f"the old store's -wal, -shm or -journal file in {stores.path} could not be removed: {exc}",
                              intact=False) from exc
 
     def journal_head(self, name: str) -> tuple[int, str]:

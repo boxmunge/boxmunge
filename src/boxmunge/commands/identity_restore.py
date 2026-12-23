@@ -9,7 +9,10 @@ owner's explicit step and never runs unattended:
    always read and checked against their signatures (restore_source); a
    record signed by a key this box doesn't trust is used only once the owner
    types the first 8 characters of its fingerprint;
-3. under the realm lock: stop the three containers, place the snapshot, and
+3. the identity service writes every staged journal entry (restore_flush); entries
+   it can't write would be lost with the old store, so the owner types the realm
+   name to go on, never with --yes;
+   then, under the realm lock: stop the three containers, place the snapshot, and
    the newest journal copies: on a rebuilt box (no journal for the realm),
    and over a rolled-back journal when the newer copy extends it;
    start; the realm is then `awaiting_finalise` and serves nothing. A place
@@ -25,8 +28,8 @@ owner's explicit step and never runs unattended:
 6. names the step that recreates each member's OIDC service, which reads
    its new secret only when its container is created (a redeploy).
 
-Every question before the place is asked first; only then is the identity
-backup lock taken, for the work (the shipping tick skips meanwhile and
+Every question that doesn't depend on the work is asked first; only then is the
+identity backup lock taken, for the work (the shipping tick skips meanwhile and
 records since when).
 """
 from __future__ import annotations
@@ -47,6 +50,7 @@ from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefix, untrusted_notice
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
+from boxmunge.identity.restore_flush import flush
 from boxmunge.identity.restore_source import (
     SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot,
     survey)
@@ -193,6 +197,20 @@ class Restore:
         if typed is None or typed.strip() != args.realm:
             raise Refused(f"It wasn't accepted. {stays}", f"Run the restore again and type {args.realm} at the "
                                                           f"prompt, or put back what is missing first.")
+
+    def _flush(self, args: Args) -> None:
+        """Nothing staged is left in the store the restore replaces, or the owner accepts it."""
+        left, refused = flush(self.paths, self.idp, args.realm)
+        why = f" The identity service refused to write them: {refused}" if refused else ""
+        if left is None:
+            self.out(f"The identity service can't say whether journal entries of realm {args.realm} are still "
+                     f"unwritten.{why} Finalise checks the journal for a gap.")
+        elif left:
+            message = (f"{left} journal entries of realm {args.realm} are not written to its journal yet, and "
+                       f"replacing its store loses them.{why}")
+            self.out(f"{message} They can be revocations (disabled users, removed passkeys, ended sessions), "
+                     f"which then can't be re-applied. Check free disk space and boxmunge health first.")
+            self._accept(args, message, "to restore without them", "Nothing was restored.")
 
     def _finalise(self, args: Args, journal_placed: bool | None, head: dict | None,
                   behind: dict | None) -> dict:
@@ -369,6 +387,8 @@ class Restore:
         with self.store.lock(LOCK_WAIT, "identity restore"):
             for rel in apply(self.store, self.offbox, view, args.realm):
                 self.out(f"Fetched {rel} from the off-box copy.")
+            if stopped is None:
+                self._flush(args)
             return self._restore(args, view, record, members, head, behind)
 
     def _restore(self, args: Args, view: View, record: dict, members, head: dict | None,

@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The journal flush before a restore replaces a realm's store (contract v2 §9.2)."""
+from __future__ import annotations
+
+import pytest
+
+from boxmunge.commands.identity_restore import Refused
+from boxmunge.identity import restore_flush
+from boxmunge.identity.admin_client import AdminClient
+from tests.identity.backup_box import IdentityBox
+from tests.identity.test_identity_restore import Run, _snapshot
+from tests.identity.test_reconcile import manifest
+
+
+@pytest.fixture
+def shop(tmp_path, monkeypatch):
+    box = IdentityBox(tmp_path, monkeypatch)
+    box.deploy("shop", manifest("shop"))
+    monkeypatch.setattr(restore_flush, "SETTLE_SECONDS", 0)
+    return box
+
+
+def _pending(box, monkeypatch, *values):
+    """`health` reports these for realm shop, one per call after the first (which run() makes
+    for the store schema); the last one repeats."""
+    left, real, calls = list(values), box.fake.op_health, []
+
+    def op_health(args):
+        result = real(args)
+        calls.append(1)
+        if len(calls) > 1:
+            result["realms"][0]["journal_pending"] = left.pop(0) if len(left) > 1 else left[0]
+        return result
+    monkeypatch.setattr(box.fake, "op_health", op_health)
+
+
+def test_the_journal_is_flushed_and_checked_before_the_service_stops(shop):
+    snap, seen = _snapshot(shop), []
+    run = Run(shop)
+    stop = run.runtime.stop
+    run.runtime.stop = lambda: (seen.extend(op for op, _ in shop.fake.calls), stop())
+    shop.fake.calls.clear()
+    assert run("shop", snap, "--yes") == 0
+    assert seen[-2:] == ["journal.export", "health"]
+    assert shop.export_names() == []            # the flush leaves no copies behind
+
+
+def test_entries_that_stay_unwritten_stop_yes_before_anything_is_replaced(shop, monkeypatch):
+    snap = _snapshot(shop)
+    _pending(shop, monkeypatch, 2)
+    run = Run(shop)
+    with pytest.raises(Refused, match="2 journal entries of realm shop.*--yes stops here. Nothing was restored"):
+        run("shop", snap, "--yes")
+    assert run.runtime.calls == []
+
+
+def test_the_owner_can_restore_without_the_unwritten_entries(shop, monkeypatch):
+    snap = _snapshot(shop)
+    _pending(shop, monkeypatch, 2)
+    refused = Run(shop, answers=["shop", "no"])
+    with pytest.raises(Refused, match="Nothing was restored"):
+        refused("shop", snap)
+    assert refused.runtime.calls == []
+    run = Run(shop, answers=["shop", "shop"])
+    assert run("shop", snap) == 0
+    assert "to restore without them" in run.asked[1]
+
+
+def test_a_store_that_cannot_be_checked_does_not_block_its_own_restore(shop, monkeypatch):
+    snap = _snapshot(shop)
+    _pending(shop, monkeypatch, None)
+    run = Run(shop)
+    assert run("shop", snap, "--yes") == 0
+    assert "Finalise checks the journal for a gap." in run.text()
+
+
+def test_a_line_staged_meanwhile_is_waited_for(shop, monkeypatch):
+    monkeypatch.setattr(restore_flush, "SETTLE_SECONDS", 10)
+    _pending(shop, monkeypatch, 1, 1, 0)
+    shop.fake.op_health({})         # stands in for run()'s first call
+    slept = []
+    assert restore_flush.flush(shop.paths, AdminClient(shop.fake), "shop", sleep=slept.append,
+                               clock=lambda: 0.0) == (0, None)
+    assert slept == [1, 1]
+
+
+def test_a_realm_not_on_this_box_has_nothing_to_flush(shop):
+    assert restore_flush.flush(shop.paths, AdminClient(shop.fake), "blog") == (0, None)

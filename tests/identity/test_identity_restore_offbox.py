@@ -251,7 +251,8 @@ def test_a_failed_place_keeps_the_heal_off_until_a_restore_succeeds(ibox, monkey
 
 def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):
     stores = host_paths.realm_stores_dir(ibox.paths)
-    for name, body in (("rlm_x.sqlite", b"old"), ("rlm_x.sqlite-wal", b"w"), ("rlm_x.sqlite-shm", b"s")):
+    for name, body in (("rlm_x.sqlite", b"old"), ("rlm_x.sqlite-wal", b"w"), ("rlm_x.sqlite-shm", b"s"),
+                       ("rlm_x.sqlite-journal", b"j")):
         (stores / name).write_bytes(body)
     runtime = HostRuntime(ibox.paths)
     unreadable = os.open(stores / "rlm_x.sqlite-shm", os.O_WRONLY)
@@ -259,7 +260,7 @@ def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):
         runtime.place_snapshot("rlm_x", unreadable)
     os.close(unreadable)
     assert raised.value.intact and sorted(p.name for p in stores.iterdir()) == [
-        "rlm_x.sqlite", "rlm_x.sqlite-shm", "rlm_x.sqlite-wal"]
+        "rlm_x.sqlite", "rlm_x.sqlite-journal", "rlm_x.sqlite-shm", "rlm_x.sqlite-wal"]
     (stores / "new").write_bytes(b"snapshot")
     src = os.open(stores / "new", os.O_RDONLY)
     try:
@@ -267,7 +268,7 @@ def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):
     finally:
         os.close(src)
     assert (stores / "rlm_x.sqlite").read_bytes() == b"snapshot"
-    assert not (stores / "rlm_x.sqlite-wal").exists() and not (stores / "rlm_x.sqlite-shm").exists()
+    assert sorted(p.name for p in stores.iterdir()) == ["new", "rlm_x.sqlite"]
 
 
 # ---- names ------------------------------------------------------------------------------
