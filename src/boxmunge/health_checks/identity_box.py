@@ -101,8 +101,9 @@ def unsettled_findings(row: dict, before: str | None, found: Findings) -> None:
         found.notes.append(f"{text}; the identity service tries again by itself.")
         return
     said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == STORE_UNSETTLED)
-    found.add("warn", f"{text}, and could not at the last check either. Until it can, sign-ups, deploys and other "
-                      f"changes in this realm are refused, and it gets no new snapshot.{said}",
+    found.add("warn", f"{text}, and could not at the last check either. Until it can, deploys and admin changes "
+                      f"in this realm are refused and it gets no new snapshot. Sign-ins go on for now, but may stop "
+                      f"with a maintenance page.{said}",
               f"check the disk that holds the identity data ({as_root('dmesg')} shows disk errors) and "
               f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')}; if the data is damaged, "
               f"{as_root(f'boxmunge-server identity restore {name}')}")
