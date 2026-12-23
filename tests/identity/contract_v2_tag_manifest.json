@@ -1,8 +1,8 @@
 {
- "tag": "contract-v2.4 (provisional, not tagged yet)",
- "commit": "b0558ee6411387805c6fc9f732d4211ea61fae6f",
+ "tag": "contract-v2.4",
+ "commit": "a2ccc12d4601f4e8b701e6884603998868a2d538",
  "sha256": {
-  "CONTRACT.md": "e54b94d427b6f7115fe93f454f09eb65aa17f9e29a04f703b03c7b21859216c0",
+  "CONTRACT.md": "afdbac292d760a4d70447166c589bb9ec887ac280014d337948583d495acc2bc",
   "resource-budget.json": "3f75a722fa24c48f6826eb1701b93732ed0c5f29191b11eee3062729552726f5",
   "resource-budget.schema.json": "a839da57494dcb272dc9fae6598afbd0afcc5886fedf1c8e27701fa987cd5e68",
   "schemas/asset.put.args.json": "9adadb5036506f021dc3e89bc8f5d52206900c86f4304a3021680a96de1de7dc",
@@ -15,7 +15,7 @@
   "schemas/envelope.request.json": "87e5b33fec0d6fc1d062f2e3545736d8b2f8d4d2768a7c1fe4c45c72f5178a4e",
   "schemas/envelope.response.json": "dd0ef070c76b23324cbf947c29cb310a36c9691b5daf4e273765ef95ef35442f",
   "schemas/export.snapshot.args.json": "6311d5806fa4b114a86564c038184da477db3208fe77a9c5c5ef60894d13999f",
-  "schemas/export.snapshot.result.json": "ff141b94f854a24ed90b5a09719776a1d29ef80771cf0ebfd5902b31ae67c53d",
+  "schemas/export.snapshot.result.json": "ab887df60b737bed558d0b6899cadaf3fda42d65e2d4615387800eb8dff08b7a",
   "schemas/health.args.json": "9bc2e81e0627ac8733c94b5f0c93baacc014e13ec3b3a3dbf34fa5be814dc376",
   "schemas/health.result.json": "da950be1117811835162a607c8f35ac873e0afed8bcd4e5fbbe4a4e78fe595ac",
   "schemas/index.json": "46af91c84e41d639e5420fe24e5758b55a3b55ed882ae6da44a55358edb22095",

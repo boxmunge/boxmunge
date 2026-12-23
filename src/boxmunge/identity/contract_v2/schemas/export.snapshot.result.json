@@ -46,7 +46,7 @@
     },
     "taken_seq": {
       "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count",
-      "description": "Present when the copy attests a journal head: the seq of its `snapshot.taken` entry, which places the copy in the journal. `restore.finalise` compares it with `replay_until_seq` and earlier cuts. Absent for a copy of a realm awaiting finalise, which attests nothing (`journal_head` is seq 0 with a hash of 64 zeros)."
+      "description": "Present when the copy attests a journal head: the seq of its `snapshot.taken` entry, which places the copy in the journal. `restore.finalise` compares it with `replay_until_seq` and earlier cuts. Absent for a copy of a realm awaiting finalise whose store was put back, which attests nothing (`journal_head` is seq 0 with a hash of 64 zeros). A realm awaiting finalise whose store still carries the witness generation is refused with `realm_not_ready` instead, and no copy is made."
     }
   },
   "required": [

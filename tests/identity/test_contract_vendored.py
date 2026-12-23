@@ -33,9 +33,9 @@ def test_manifest_is_for_the_pinned_tag():
 
 def test_provenance_names_tag_and_both_shas():
     text = (CONTRACT_DIR / "PROVENANCE.md").read_text()
-    assert "contract-v2.3" in text
-    assert "d9fbed247836cabf54cb79deeb12920f31c5af30" in text
-    assert "f27fa935f7a0c2fd1a94fb56dd05461758ac15ee" in text
+    assert "contract-v2.4" in text
+    assert "02531a9a5c77f9bccb1f7d46b0ac1b5d52e31dbb" in text
+    assert "a2ccc12d4601f4e8b701e6884603998868a2d538" in text
     assert PINNED_SHA256["CONTRACT.md"] in text   # the sha256 the pin was cut from
 
 

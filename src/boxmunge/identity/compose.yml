@@ -37,7 +37,12 @@ services:
     group_add: ["64100"]
     network_mode: none
     mem_limit: 32m
+    # No swap: the signer holds the realms' private keys in memory.
+    memswap_limit: 32m
     pids_limit: 16
+    # A fixed open-file limit, whatever dockerd's own default is.
+    ulimits:
+      nofile: {soft: 1024, hard: 1024}
     volumes:
       - {type: bind, source: "${IDENTITY}/keys", target: /var/lib/niobiumm/keys, bind: {create_host_path: false}}
       - {type: bind, source: "${RUN}/signer", target: /run/niobiumm/signer, bind: {create_host_path: false}}
