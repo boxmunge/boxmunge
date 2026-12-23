@@ -93,17 +93,11 @@
       "cookie_lines": [
         "a=\"x;__Host-bm-gate=y\""
       ],
-      "app_pairs_one_of": [
-        [
-          "a=\"x",
-          "__Host-bm-gate=y\""
-        ],
-        [
-          "a=\"x"
-        ]
+      "app_pairs": [
+        "a=\"x"
       ],
       "never_parsable": "__Host-bm-gate",
-      "note": "A quoted value containing the name: either unchanged or with the gate pair stripped. The app must never receive a parsable gate cookie."
+      "note": "A quoted value containing the name: the stripper splits on every semicolon, so the gate pair is stripped."
     }
   ],
   "response": [

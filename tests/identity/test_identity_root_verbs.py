@@ -11,7 +11,6 @@ from boxmunge.identity.provision import Provisioner
 from boxmunge.paths import BoxPaths
 from tests.identity.fake_idp import FakeIdp
 from tests.identity.idp_fixtures import PNG
-from tests.identity.journal_quota_2_3 import allow
 from tests.identity.test_ensure import block, deploy
 
 
@@ -108,8 +107,7 @@ def test_journal_quota_accepts_the_ends_of_the_range(mib) -> None:
     assert parse_argv(["journal-quota", "shop", str(mib)]).journal_quota_mib == mib
 
 
-def test_journal_quota_changes_only_the_quota_and_a_later_deploy_keeps_it(box, monkeypatch) -> None:
-    allow(monkeypatch)
+def test_journal_quota_changes_only_the_quota_and_a_later_deploy_keeps_it(box) -> None:
     paths, fake, prov = box
     deploy(prov, "shop", block("shop", brand=True))
     fake.realms["shop"].display_name = "The Shop"
@@ -127,8 +125,7 @@ def test_journal_quota_changes_only_the_quota_and_a_later_deploy_keeps_it(box, m
     assert "it was 2048 MiB" in lines[0]
 
 
-def test_journal_quota_already_set_changes_nothing(box, monkeypatch) -> None:
-    allow(monkeypatch)
+def test_journal_quota_already_set_changes_nothing(box) -> None:
     paths, fake, prov = box
     deploy(prov, "shop", block("shop"))
     run_journal_quota(paths, AdminClient(fake), "shop", "operator:ssh", journal_quota_mib=2048)
@@ -146,7 +143,6 @@ def test_journal_quota_refuses_a_realm_that_is_not_ready(box) -> None:
 
 
 def test_journal_quota_through_the_helper(box, monkeypatch, capsys) -> None:
-    allow(monkeypatch)
     paths, fake, prov = box
     deploy(prov, "shop", block("shop"))
     monkeypatch.setattr("boxmunge.commands.identity_ensure._euid", lambda: 0)

@@ -16,7 +16,6 @@ from boxmunge.paths import BoxPaths
 from tests.identity.fake_idp import FakeIdp
 from tests.identity.health_fakes import install
 from tests.identity.idp_fixtures import PNG
-from tests.identity.journal_quota_2_3 import allow
 from tests.identity.test_ensure import block
 
 IMAGE = "caddy@sha256:" + "a" * 64
@@ -279,9 +278,8 @@ def test_a_probe_record_with_a_bad_time_is_an_error_not_a_crash(box):
     (lambda f: corrupt_health(f, warnings=[{"code": "journal_over_quota", "message": "x."}]),
      ("over its quota", "identity journal-quota community <MiB>")),
 ])
-def test_a_journal_limit_warns_and_never_errors(box, monkeypatch, fault, words):
+def test_a_journal_limit_warns_and_never_errors(box, fault, words):
     """A new error in probation rolls the upgrade back, which gives no journal more room."""
-    allow(monkeypatch)
     paths, fake = box
     fault(fake)
     got = run(paths, fake)
@@ -290,8 +288,7 @@ def test_a_journal_limit_warns_and_never_errors(box, monkeypatch, fault, words):
     assert "move aside" not in got.detail
 
 
-def test_a_signing_log_reduced_to_totals_warns_and_says_sign_in_works(box, monkeypatch):
-    allow(monkeypatch)
+def test_a_signing_log_reduced_to_totals_warns_and_says_sign_in_works(box):
     paths, fake = box
     top(fake, warnings=[{"code": "signer_audit_counts_only", "message": "x."}])
     got = run(paths, fake)

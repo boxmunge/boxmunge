@@ -60,10 +60,7 @@ def test_request_cookie_vectors(site, path, vector):
         sends.append(["; ".join(vector["cookie_lines"])])
     for sent in sends:
         out = c.apply(ops, "up", "Cookie", sent)
-        if "app_pairs_one_of" in vector:
-            assert c.app_pairs(out) in vector["app_pairs_one_of"]
-        else:
-            assert c.app_pairs(out) == vector["app_pairs"]
+        assert c.app_pairs(out) == vector["app_pairs"]
         if "never_parsable" in vector:
             assert all(name != vector["never_parsable"] for name, _ in c.request_cookies(out))
 

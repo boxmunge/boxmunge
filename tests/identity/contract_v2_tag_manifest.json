@@ -1,8 +1,8 @@
 {
- "tag": "contract-v2.2",
- "commit": "e80f84b1113d609f095a9fc64de4449886dbcd21",
+ "tag": "contract-v2.3",
+ "commit": "f27fa935f7a0c2fd1a94fb56dd05461758ac15ee",
  "sha256": {
-  "CONTRACT.md": "3d840c7745f7f1860be0c50e6e4768023861adf379e7e8264d98e56b1d317cad",
+  "CONTRACT.md": "89d73a86ee2a8c9ebed2bd2dfd8807362f078ef952f42a2d438238458382767e",
   "resource-budget.json": "3f75a722fa24c48f6826eb1701b93732ed0c5f29191b11eee3062729552726f5",
   "resource-budget.schema.json": "a839da57494dcb272dc9fae6598afbd0afcc5886fedf1c8e27701fa987cd5e68",
   "schemas/asset.put.args.json": "9adadb5036506f021dc3e89bc8f5d52206900c86f4304a3021680a96de1de7dc",
@@ -11,19 +11,19 @@
   "schemas/audit.export.result.json": "ebe6548acd9b0d9fe478fa9460e85dd22636c7a7f51ecfe45dc2bb0b8a377c59",
   "schemas/client.rotate.args.json": "be89e31a8a6f9e8f66b2b29853b2631a6c557c6c66217a663fe5e9c13afde82e",
   "schemas/client.rotate.result.json": "1af892d7093a94a5790b51d9e0217b50450a52e5b3c378001b6f6c7adf516f1d",
-  "schemas/common.json": "7cd205acef59994dfe3726365772d5788bde638fa8c58e960a9938a347eb97ab",
+  "schemas/common.json": "23c9dc25db5e7abf5521e5498b185e9ebb614ce68d65842d3c4508a3df8cd5c3",
   "schemas/envelope.request.json": "87e5b33fec0d6fc1d062f2e3545736d8b2f8d4d2768a7c1fe4c45c72f5178a4e",
   "schemas/envelope.response.json": "dd0ef070c76b23324cbf947c29cb310a36c9691b5daf4e273765ef95ef35442f",
   "schemas/export.snapshot.args.json": "6311d5806fa4b114a86564c038184da477db3208fe77a9c5c5ef60894d13999f",
   "schemas/export.snapshot.result.json": "b4a884b532f5b30699e5a242f8c4db2f11425b63db5c40e08fa1de1fb8cfbced",
   "schemas/health.args.json": "9bc2e81e0627ac8733c94b5f0c93baacc014e13ec3b3a3dbf34fa5be814dc376",
-  "schemas/health.result.json": "01b895949f46df822bb2beafdcff86c11f45743ce352419975102e898f5a55c0",
+  "schemas/health.result.json": "be5401feec5ac05768eada6a73e44c249ada96120b34ba96cdbdc1a61044a5b0",
   "schemas/index.json": "46af91c84e41d639e5420fe24e5758b55a3b55ed882ae6da44a55358edb22095",
   "schemas/invite.create.args.json": "c47f3e1d0c0bc5cf71b9458be3b12d6ba99eaa997b59adcca12c40278dc56a13",
   "schemas/invite.create.result.json": "c4af7d0cb46a08c79e9a12006975af1919305a3f013948b8bb0362ae7a9c8aea",
   "schemas/journal.defs.json": "75c3f71391018a449713fc6044e6d11c300b832b2040ca9f97f301e0ccf4729d",
   "schemas/journal.export.args.json": "8a90bbe5e18ba75fa67a8f6d1becd5afd0c824a2ecf46c94a9406add3429c882",
-  "schemas/journal.export.result.json": "f9ac31b6df482c00a8a18bceba9e6f5d23e258b48d4f596d0f2b2c69da074bdc",
+  "schemas/journal.export.result.json": "a8f729aa697cc41fd1ed06f17a607018ef602c8a788719d76d99fcf4ed81a426",
   "schemas/journal.instance_line.json": "24f18aec8fa0d484ad000d883b829d2150b259c548f5d6eb4ed39f82b275a99c",
   "schemas/journal.realm_line.json": "d746f8b6bb62ced3ba99d7cbe126c615556b13c48ffece79d43b53bda340a865",
   "schemas/keys.rotate.args.json": "fc0fbb59452a5f44c179ebe8ed7063a44baf60964bf715f66373c9a72efe93ed",
@@ -50,6 +50,6 @@
   "schemas/realm.tombstone.result.json": "d556f0984f9d19581577b31f2a55bd7c5c3e2625076daa06b015d16636dd0acf",
   "schemas/restore.finalise.args.json": "47cfa65c88968317cb362fd364821832124e9688aabd52acf9151fa885753eca",
   "schemas/restore.finalise.result.json": "4134b63e357a702d03ea233e1bdd97f7e13857448730dd3151272438ab785741",
-  "vectors/cookie-strip.json": "090e53497e0cc249cc9dc30f3c2930890e199de7f5a6aa62081a47e073f1b430"
+  "vectors/cookie-strip.json": "79645f803251e6248fcfb50977ad881c30f96bee5adc0ffca7bdf3d3c9b9ed08"
  }
 }

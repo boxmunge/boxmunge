@@ -9,7 +9,7 @@ from boxmunge.identity import restore_flush
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.restore_flush import Flushed
 from tests.identity.backup_box import IdentityBox
-from tests.identity.export_2_3 import report
+from tests.identity.export_faults import report
 from tests.identity.fake_idp_apply import Refuse
 from tests.identity.test_identity_restore import Run, _snapshot
 from tests.identity.test_reconcile import manifest

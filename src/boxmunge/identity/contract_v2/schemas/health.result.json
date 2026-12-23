@@ -31,7 +31,9 @@
         "properties": {
           "code": {
             "enum": [
-              "unknown_store"
+              "unknown_store",
+              "journal_space_low",
+              "signer_audit_counts_only"
             ]
           },
           "message": {
@@ -136,7 +138,9 @@
                     "intent_open",
                     "signer_throttled",
                     "no_signable_admin",
-                    "brand_asset_missing"
+                    "brand_asset_missing",
+                    "journal_near_quota",
+                    "journal_over_quota"
                   ]
                 },
                 "message": {

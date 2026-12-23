@@ -7,7 +7,7 @@ import pytest
 from boxmunge.identity.backup import CollectError, pre_upgrade, record_switch
 from boxmunge.identity.journal_ship import read_state, tick
 from tests.identity.backup_box import IdentityBox
-from tests.identity.export_2_3 import report
+from tests.identity.export_faults import report
 from tests.identity.test_reconcile import manifest
 
 PIN_A, PIN_B = (f"sha256:{c * 64}" for c in "ab")

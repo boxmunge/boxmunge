@@ -174,10 +174,7 @@ def test_cookie_vectors(stack, host, path):
     resps = _send(stack, [_req(host, path, form) for form in forms])
     for vector, resp in zip(vectors, resps):
         got = _header_values(_echo(resp), "Cookie")
-        if "app_pairs_one_of" in vector:
-            assert c.app_pairs(got) in vector["app_pairs_one_of"], (vector["id"], got)
-        else:
-            assert c.app_pairs(got) == vector["app_pairs"], (vector["id"], got)
+        assert c.app_pairs(got) == vector["app_pairs"], (vector["id"], got)
         if "never_parsable" in vector:
             assert all(n != vector["never_parsable"] for n, _ in c.request_cookies(got)), (vector["id"], got)
 

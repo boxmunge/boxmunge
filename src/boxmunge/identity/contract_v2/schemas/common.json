@@ -394,6 +394,11 @@
           "type": "integer",
           "minimum": 10,
           "maximum": 10000
+        },
+        "journal_quota_mib": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 65536
         }
       },
       "additionalProperties": false,

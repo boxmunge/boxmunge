@@ -12,7 +12,7 @@ Checks (names as recorded):
   `<issuer>/authorize` with `redirect_uri=https://<host>/__boxmunge/gate/callback`,
   anything else 401 with JSON `error` `sign_in_required`; never a 503 or 400;
 - issuer: the auth host's discovery document names the realm's issuer;
-- cookie-strip: the contract's cookie vectors 2, 4, 5, 7 and 8 sent to a
+- cookie-strip: the contract's cookie vectors 2, 4, 5, 7, 8 and 9 sent to a
   stub echo app through the gate: no gate cookie reaches it, the case
   variants and the app's own cookies do, and no parsable gate cookie the
   app sets reaches the browser, while the app's own does (stub only);
@@ -64,6 +64,7 @@ COOKIE_VECTORS: tuple[tuple[int, tuple[str, ...], tuple[tuple[str, str], ...]], 
     (5, ("__Host-bm-gate-txn=x; __Host-bm-gate=y",), ()),
     (7, ("__host-bm-gate=1; __HOST-BM-GATE=2",), (("__host-bm-gate", "1"), ("__HOST-BM-GATE", "2"))),
     (8, ("a=1; __Host-bm-gate=x", "__Host-bm-gate-txn=y; b=2"), (("a", "1"), ("b", "2"))),
+    (9, ('a="x;__Host-bm-gate=y"',), (("a", '"x'),)),
 )
 
 
@@ -358,7 +359,7 @@ def _strip_fault(where: str, detail: str, *, leak: bool = True) -> Problem:
 
 
 def cookie_steps(target: GateTarget) -> list[Step]:
-    """Contract §7.1 vectors 2, 4, 5, 7 and 8 sent through the gate (the
+    """Contract §7.1 vectors 2, 4, 5, 7, 8 and 9 sent through the gate (the
     stub front lets them pass) to the stub echo app."""
     steps: list[Step] = []
     for number, lines, expected in COOKIE_VECTORS:

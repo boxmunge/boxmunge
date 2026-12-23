@@ -1,10 +1,12 @@
 # niobiumm contract v2
 
-Status: Contract 2.2. Every file in this directory is frozen: `contract/FROZEN.sha256` holds each file's SHA-256, and a test fails on any difference. Any change is a new contract version.
+Status: Contract 2.3. Additive schema changes and store schema 4 (see "Changes in 2.3"). Every file in this directory is frozen: `contract/FROZEN.sha256` holds each file's SHA-256, and a test fails on any difference. Any change is a new contract version.
 
 Contract 2.1: an additive erratum to contract 2 (see "Changes in 2.1"). It changes no schema; the image label and `health.contract` stay `2`.
 
 Contract 2.2: a rename plus the resource budget, with no semantic change (see "Changes in 2.2"). The image label and `health.contract` stay `2`.
+
+Contract 2.3: a clarification of the cookie-strip vector 9 and the text rule, and changes to what revocation, rotation and enrolment leave behind, a journal quota and a journal free-space floor, restore refinements, and a per-client count for `/revoke` (see "Changes in 2.3"). Schema and store changes: additive schema changes (the health warning codes, the `journal_quota_mib` limit key and the `journal.export` result members); store schema 4, migrated forward automatically when `admin` starts, with an older binary refusing the newer store as `store_too_new` without changing it; the journal and witness formats are unchanged. The image label and `health.contract` stay `2`.
 
 ## Changes from contract 1
 
@@ -44,6 +46,31 @@ Contract 2.2 is two things and nothing else: a rename, and the resource budget. 
 
 - The rename: the project is now niobiumm, and every name derived from the old project name uses `niobiumm` (long form) or `nbm` (short form). That covers the image label prefix `niobiumm.` and the entrypoint `/niobiumm` (§2.1); the mount and socket directories `/var/lib/niobiumm/…`, `/run/niobiumm/…` and `/etc/niobiumm/` (§2.3; file and socket names are unchanged); the token prefixes `nbmcs_`, `nbmrt_`, `nbmac_`, `nbmiv_` and `nbmen_` (§1), which keep their length; the cookie prefix `__Host-nbm-` (§7); the discovery member `nbm_enrolment_endpoint` (§4.2); and the schema `$id` base `https://niobiumm.example/contract/v2/`. A schema's `$id` is the only change to any file in `schemas/`. A control plane renames and changes nothing else.
 - §2.5 (new): the per-role resource budget (fixed thread counts, minimum and recommended `pids_limit`, recommended `mem_limit`), published as `resource-budget.json`, with its schema `resource-budget.schema.json` beside it (outside `schemas/`).
+
+## Changes in 2.3
+
+Contract 2.3 adds to 2.2 and removes no field or shape. It carries additive schema changes (the health warning codes, the `journal_quota_mib` limit key and the `journal.export` result members); store schema 4, migrated forward automatically when `admin` starts, with an older binary refusing the newer store as `store_too_new` without changing it; the journal and witness formats are unchanged. The `niobiumm.contract` image label and `health.contract` stay `2`.
+
+- §7.1 vector 9 has one outcome. A stripper tokenises the `Cookie` header exactly as `front` does: it splits on every `;` whatever quoting surrounds it, trims, takes the name as the text before the first `=`, and removes every pair whose name is a gate cookie name. `a="x;__Host-bm-gate=y"` therefore reaches the app as `a="x`. Before 2.3 the row also allowed passing that line through unchanged, which would let a gate cookie hidden inside a quoted value reach the app. `front` for its part reads no gate cookie from a request whose `Cookie` headers, read as one line joined with `; `, hold a double-quoted region spanning a `;`; other cookies are read whatever quoting another pair holds.
+- The text rule (§6.5) applies to: the realm's `display_name`; a member's display name at invite or enrolment sign-up; passkey names; `name_hint` on `invite.create`, on the admin page's invite form and on `/enrol`; and the brand's `logo.alt` and text slots (§6.21). It also refuses bidirectional marks, embeddings, overrides and isolates (U+200E, U+200F, U+061C, U+202A to U+202E, U+2066 to U+2069), U+200B, U+2060 to U+2064, U+FEFF, U+2028, U+2029 and U+FFF9 to U+FFFB, in addition to control characters. Zero-width joiners and non-joiners are still allowed, but the text must contain at least one visible character: one that is not whitespace, not a Unicode Default_Ignorable_Code_Point, and not U+2800, U+3164, U+115F, U+1160 or U+FFA0.
+- §6.5: an auth host never carries gate routes. `realm.apply` refuses with `conflict` a gate route whose host is this realm's `auth_host` or any other realm's `auth_host` (`field` `/clients/<i>/gate_routes/<j>/host`), and an `auth_host` that already has gate routes in another realm (`field` `/auth_host`). The `error_description` names the host and, where there is one, the other realm. This is in addition to the existing one-realm-per-gate-host refusal, which keeps its code and `field`.
+- §4.3: an enrolment token is accepted by one `/authorize` request. That request detaches the token from the enrolment, and the sign-up continues through that browser's authorization transaction until it finishes or the transaction expires; its pages can be reloaded. The same token presented again is refused like a used link. To send the user back after **Cancel** or an expired transaction, the app creates a new enrolment. A link pre-fetcher that opens the URL uses up the token, so an app should send the user through a page of its own that starts `/authorize` on a click. Supersedes "`/authorize` does not consume the enrolment, so reloading the page doesn't burn it" and the last sentence of the **Cancel** option.
+- §4.10: one client holds at most its share of `live_enrolments_per_realm`: the cap divided evenly between the clients that have `enrolment`, rounded up. Over its share, `/enrol` answers `429` with `Retry-After` and `temporarily_unavailable`, as for the realm cap.
+- §6.5: an apply that leaves an existing client with no `redirect_uris` (gate-only) removes its secret and revokes its refresh families, journaled as a detection-only `client.secret_rotated` entry and one `family.revoked` entry per family. A client with no `redirect_uris` never authenticates at `/token`, `/revoke` or `/enrol`. An apply that removes a client, or removes a client's `enrolment`, voids that client's outstanding enrolments; giving it `enrolment` again revives none of them.
+- §6.10: `revoke_previous: true` also voids every outstanding enrolment the client created.
+- §6.15: `retire_previous_now: true` also retires any key still `retiring` from an earlier rotation, and deletes its private key, so only the two new keys remain in JWKS.
+- §2.3, §6.5, §6.16: a realm journal has a quota, the new `spec.limits` key `journal_quota_mib` (MiB; default 1,024, range 64-65,536). Raising it is how the owner resumes grants for a realm whose journal has reached it; the marker follows the new quota as soon as the apply commits. `witness/<realm_id>.journal-full` exists while the journal is over it, and the realm warnings `journal_near_quota` and `journal_over_quota` report it. While it is over, `front` refuses changes that grant access; it never refuses one that removes access, and no admin-socket op is refused for it.
+- §6.20, §9.3 check 3: `restore.finalise` refuses with `conflict` a snapshot whose attested head is after `replay_until_seq` (field `/args/replay_until_seq`), and a snapshot whose attested head is after the cut of an earlier `journal.rejected` but before that entry (field `/args/realm`). Such a snapshot already holds what was written after the cut. Restore an older snapshot, or one taken after that finalise.
+- §6.20, §9.3 check 3: changes staged in the replaced store that may not have reached the journal are a gap. Without `accept_journal_gap`, finalise refuses with `conflict` at `/args/accept_journal_gap`; with it, the result says `journal: "gap"` and the journal is not re-anchored.
+- §9.2 and §6.18: before stopping the containers, the control plane calls `journal.export` (which flushes) and checks that `health.realms[].journal_pending` is 0 for the realm, so nothing staged is left behind with the replaced store. The restore steps start with that call and check, and say when to go on only with the owner's consent. The `journal.export` result gains `flush` and `flush_message` on each realm entry and a `not_copied` list.
+- §6.17, §9.2: `export.snapshot` writes its copy in WAL mode, as one file with nothing beside it. A snapshot taken by an earlier version (rollback-journal mode) shows as `awaiting_finalise` once put back, and `restore.finalise` puts it in WAL mode automatically before its checks. A store not in WAL mode in a realm that is not awaiting finalise is refused.
+- §9.3 step 4: an interrupted operation other than a finalise, a tombstone or a realm creation, left open on a realm awaiting finalise, no longer blocks `restore.finalise`. Finalise appends the operation's recorded journal lines when they still chain onto the journal, so step 7 replays them, and keeps its record beside the intent as `<realm_id>.intent.superseded-<UTC stamp>`.
+- §9.3 steps 7 and 11: with `replay_until_seq`, finalise always appends `journal.rejected`, with an empty `rejected` list when nothing was rejected, and splits a long list over several `journal.rejected` entries with the same `after_seq`. A replay already reads every `journal.rejected`, so readers see no difference.
+- §9.2 step 3 also removes a `<realm_id>.sqlite-journal`. A store is always in WAL mode, so `admin` and `front` refuse to open a store with a rollback journal beside it (the realm is not ready) rather than play the journal back.
+- §2.3, §6.16: the journal and witness filesystems have a free-space floor (1 GiB). `witness/journal-space-low` exists while either has less free space than that, or while `admin` cannot measure it, and the instance warning `journal_space_low` reports it. While it exists, `front` refuses changes that grant access in every realm, as for a realm over its journal quota. Once free space is under 4 GiB, `admin` keeps a 64 MiB reserve file, `journal/space-reserve`, which it deletes when free space falls under 64 MiB so that changes that remove access still fit, and writes again once free space is back above the floor. The control plane never touches either file.
+- §6.16: new instance warning `signer_audit_counts_only`: the signer audit holds 7 days of records and counts signatures per realm, key and kind instead of recording each one. Signing continues. §4.7: revoking an access token that is no longer live answers `200` and writes nothing. While the realm's journal is held (free space low, over quota, or a full outbox), revoking a live access token revokes its whole refresh family instead, which RFC 7009 allows. `front` also drops a request body that, after a 2-second grace, arrives slower than 1 KiB/s on average.
+- §4.7: `/revoke` requests count towards the client's `/token` request volume (one count of 300 a minute for both routes). Over it, `/revoke` answers `429` with `Retry-After`, as `/token` does.
+- §6.1: `restore.finalise` may take up to 30 seconds, as `export.snapshot` may, and the client timeout for it is 45 seconds. `restore.finalise` holds the instance configuration lock for its whole run, so `realm.apply`, `realm.tombstone`, realm creation and the finalise of other realms queue behind it; reads and other realms' member ops do not.
 
 This document is the interface between niobiumm (the identity provider) and the control plane that runs it. Today that control plane is boxmunge. The JSON Schemas in `schemas/` are normative for the admin socket. Where this prose and a schema disagree, that is a bug: report it, and don't pick one.
 
@@ -133,8 +160,8 @@ Paths are inside the containers. The control plane chooses the host paths and se
 |---|---|---|---|---|---|
 | `/var/lib/niobiumm/data` | rw | | rw | `realms/<realm_id>.sqlite` (with `-wal` and `-shm`), one file per realm: members, passkeys, role assignments, invites, sessions, tokens, audit. Also `outbox-pending/<realm_id>`, the empty marker files `front` touches to ask `admin` to flush the journal. | **Only** through `export.snapshot`. A raw copy of a live file is not a backup. |
 | `/var/lib/niobiumm/config` | ro | | rw | `registry.json` (the derived slug and gate-host index) and `<realm_id>.json`: the realm's configuration. It holds the realm settings (the brand included), roles, clients, secret hashes, redirect URIs, gate routes and public keys. Also `assets/<realm_id>/<sha256>`, the brand image files stored by `asset.put` (§6.22). Only `admin` writes any of it. | **Never.** The configuration is derived: `restore.finalise` rebuilds it from the journal's `realm.applied` entries (§9.3). Brand images are not in the journal; the control plane keeps their source files and puts them again after a rebuild (§6.22). |
-| `/var/lib/niobiumm/journal` | | | rw | `instance.jsonl`, plus `<realm_id>.jsonl` per realm. `admin` is the only writer. | Its own off-box stream, through `journal.export`. Never restored together with realm data. |
-| `/var/lib/niobiumm/witness` | ro | | rw | `<realm_id>.gen` (the data generation), `<realm_id>.head` (the journal's last `seq` and `hash` as `admin` last wrote them), and `<realm_id>.intent` (`admin`'s record of an operation in progress, present only during one) | **Never.** |
+| `/var/lib/niobiumm/journal` | | | rw | `instance.jsonl`, plus `<realm_id>.jsonl` per realm. `admin` is the only writer. Also `space-reserve`, a file of zeros that holds room for changes that remove access (§6.16); it is not part of the journal. | Its own off-box stream, through `journal.export`. Never restored together with realm data. |
+| `/var/lib/niobiumm/witness` | ro | | rw | `<realm_id>.gen` (the data generation), `<realm_id>.head` (the journal's last `seq` and `hash` as `admin` last wrote them), and `<realm_id>.intent` (`admin`'s record of an operation in progress, present only during one), and `<realm_id>.journal-full` (empty, present while the realm journal is over its quota, §6.16). Also `journal-space-low` (empty, present while free space for the journal is under the floor, §6.16) | **Never.** |
 | `/var/lib/niobiumm/keys` | | rw | | Private signing keys | **Never.** A restore always replaces keys (§9). |
 | `/var/lib/niobiumm/export` | | | rw | Output of `export.snapshot`, `journal.export` and `audit.export` | The control plane collects files from here and deletes them. |
 | `/run/niobiumm/signer` | ro | rw | ro | `signer.sock` (mode 0660, group 64100; signer is a member through supplementary group 64100). `front` and `admin` mount it read-only, so they can connect but can't replace the socket. `admin` also checks, with `SO_PEERCRED`, that the socket it connected to belongs to uid 64102. | n/a |
@@ -289,11 +316,11 @@ The discovery document contains exactly these members, with exactly these values
 - It is checked **after** the client and redirect URI are validated, so every error here redirects with `state` and `iss`.
 - `prompt=none` together with `enrolment` → `invalid_request`.
 - An enrolment that is unknown, expired, already consumed, voided, or created by a different client → `access_denied` with `error_description` "The sign-up link has expired or was already used." The answer is one and the same for all of these cases.
-- `/authorize` does not consume the enrolment, so reloading the page doesn't burn it. It is consumed only when the enrolment (or the existing-member sign-in below) finishes.
+- `/authorize` accepts the enrolment token once and detaches it from the enrolment; the sign-up then continues through that browser's authorization transaction, whose pages can be reloaded. The token presented again is refused as above. The enrolment is consumed only when the enrolment (or the existing-member sign-in below) finishes.
 - Instead of the sign-in page, the user sees the **enrolment page**, branded like every realm page. It offers three options:
   1. **Create a passkey.** The invite ceremony, with the display name pre-filled from the enrolment's `name_hint`.
   2. **Sign in with an existing passkey.** The normal sign-in ceremony. On success the enrolment is consumed and its roles are added to the existing member (never removed). The app receives that member's existing `sub`.
-  3. **Cancel.** Redirects to `redirect_uri` with `error=access_denied`, `error_description` "The user cancelled the sign-up.", `state` and `iss`. The enrolment stays live until it expires, so the app can send the user back.
+  3. **Cancel.** Redirects to `redirect_uri` with `error=access_denied`, `error_description` "The user cancelled the sign-up.", `state` and `iss`. To send the user back, the app creates a new enrolment.
 - On success authorization continues exactly as after a sign-in, and the code is bound as above.
 - With a live realm session in the browser, the page offers to continue as that member (option 2 without a ceremony, unless `max_age` or `prompt=login` requires one) or to create a new passkey instead (option 1, which ends that session).
 
@@ -431,7 +458,7 @@ The value is returned once; only its hash is stored. It is single-use and **boun
 
 **Errors** are `{"error": <OAuth error code>, "error_description": <sentence>, "field": <RFC 6901 pointer or null>}`. Every problem with the body is `invalid_request` with `field` naming the member: an unknown or malformed member, a `roles` entry outside `enrolment.roles` or not active, a `name_hint` that is out of length or sent when `enrolment.name_hint` is `false`, and a `ttl_seconds` outside its range. The gate client is `invalid_client`.
 
-**Limits:** per-client and per-realm limits come from the realm's `limits` (§6.5): `enrolments_per_client_per_10min` and `live_enrolments_per_realm`. Over either, the answer is `429` with `Retry-After` and the `error` value `temporarily_unavailable`. A realm that isn't `ready` answers `503`.
+**Limits:** per-client and per-realm limits come from the realm's `limits` (§6.5): `enrolments_per_client_per_10min` and `live_enrolments_per_realm`, of which one client holds at most an even share (the cap divided by the number of clients with `enrolment`, rounded up). Over any of these, the answer is `429` with `Retry-After` and the `error` value `temporarily_unavailable`. A realm that isn't `ready` answers `503`.
 
 ## 5. Gate endpoints
 
@@ -517,8 +544,8 @@ The page is `400`, and it clears the transaction cookie, with one exception: whe
 - **Framing.** Each request and each response is one UTF-8 JSON object followed by `\n`. A connection carries requests one after another, each answered before the next is read.
   - Maximum line: 524,288 bytes. A longer line gets a `request_too_large` refusal, and then the connection is closed.
   - A connection with no complete request for 30 seconds is closed.
-- **Concurrency.** Mutating ops, `export.snapshot` and `journal.export` run one at a time per realm, in arrival order. The two exports change no realm data, but they flush and append to the journal, so they are serialised with writes. Reads (`*.status`, `*.list`, `health`, `audit.export`) do not wait for writes.
-- **Client timeout.** The control plane should time out after 10 seconds, and after 45 seconds for `export.snapshot`. Every op in this contract completes within 5 seconds for a realm within budget, except `export.snapshot`, which may take up to 30 seconds.
+- **Concurrency.** Mutating ops, `export.snapshot` and `journal.export` run one at a time per realm, in arrival order. The two exports change no realm data, but they flush and append to the journal, so they are serialised with writes. Reads (`*.status`, `*.list`, `health`, `audit.export`) do not wait for writes. `restore.finalise` also holds the instance configuration lock for its whole run, so `realm.apply` (including the one that creates a realm), `realm.tombstone` and `restore.finalise` of other realms queue behind it; reads and other realms' member ops do not.
+- **Client timeout.** The control plane should time out after 10 seconds, and after 45 seconds for `export.snapshot` and `restore.finalise`. Every op in this contract completes within 5 seconds for a realm within budget, except `export.snapshot` and `restore.finalise`, which may take up to 30 seconds.
 
 ### 6.2 Envelope
 
@@ -668,6 +695,7 @@ A refused op changes nothing. Every mutating op is atomic: it either applies com
 | `ceremonies_per_realm` | 20,000 | 1,000-200,000 |
 | `failures_per_ip_per_10min` | 300 | 10-10,000 |
 | `authorize_per_ip_per_min` | 600 | 10-10,000 |
+| `journal_quota_mib` | 1,024 | 64-65,536 |
 
 Fixed, and not settings: three open ceremonies per browser cookie, ten failures per browser, and every `/token`, userinfo and gate limit.
 
@@ -794,7 +822,7 @@ After this:
 ### 6.10 `client.rotate`
 
 `args: {"realm": "shop", "label": "shop", "revoke_previous": false, "revoke_families": false}`. Both flags are optional (default `false`).
-- `revoke_previous: true` makes the previous secret invalid at once, with no grace period. Use it when a secret has leaked.
+- `revoke_previous: true` makes the previous secret invalid at once, with no grace period, and voids every outstanding enrolment the client created (§4.10). Use it when a secret has leaked.
 - `revoke_families: true` also revokes every refresh family of this client, so every user of the app must sign in again (silently, while their realm session lives).
 
 Journaled as a detection-only `client.secret_rotated` entry.
@@ -863,7 +891,7 @@ In one transaction, this deletes every passkey the user has, ends every session,
 
 A new key becomes `active` at once, and a fresh `next` key is generated.
 - By default the previous active key becomes `retiring` for 24 hours, so tokens already issued keep validating.
-- With `retire_previous_now: true` it is retired at once: it is removed from JWKS and its private key is deleted. Use it when the key may be compromised. Every token it signed stops validating as soon as relying parties refetch JWKS.
+- With `retire_previous_now: true` it is retired at once: it is removed from JWKS and its private key is deleted. So is any key still `retiring` from an earlier rotation. Use it when the key must stop working at once. Every token it signed stops validating as soon as relying parties refetch JWKS.
 
 Journaled as a detection-only `keys.rotated` entry.
 
@@ -903,9 +931,14 @@ Journaled as a detection-only `keys.rotated` entry.
   - `signer_throttled`;
   - `no_signable_admin`: the realm has no active realm admin with a passkey (§6.6);
   - `brand_asset_missing`: the brand names an image that isn't stored. Pages render without it until the control plane puts it again (§6.22).
+  - `journal_near_quota`: the realm journal holds three quarters or more of its quota (`journal_quota_mib`, §6.5; 1 GiB by default);
+  - `journal_over_quota`: the realm journal is over its quota. Changes that grant access (sign-up, enabling a member, adding a passkey, assigning a role, granting realm admin) are refused with `503` until it is under; changes that remove access, and every admin-socket op, still work. A journal never shrinks, so the remedy is to raise `journal_quota_mib` with `realm.apply`, after checking what grew it (`journal.export`).
 
   The list may be empty. Unknown codes are a contract change.
-- The top-level `warnings` list carries instance-level conditions with the same shape. Today that is only `unknown_store`, which names the file but belongs to no realm. It may be empty.
+- The top-level `warnings` list carries instance-level conditions with the same shape. It may be empty. The codes are:
+  - `unknown_store`, which names the file but belongs to no realm;
+  - `journal_space_low`: the journal or witness filesystem has less than 1 GiB free, or its free space can't be measured. Changes that grant access are refused with `503` in every realm until it is back above that; changes that remove access, and every admin-socket op, still work. To clear it, free space on that filesystem or grow it.
+  - `signer_audit_counts_only`: the signer audit holds 7 days of records and counts signatures per realm, key and kind instead of recording each one. Signing continues; per-signature detail resumes once the oldest records age out.
 
 The IdP never refuses `health`.
 
@@ -930,6 +963,11 @@ May take up to 30 seconds. Allowed in `awaiting_finalise` (a snapshot of a resto
 Copies `instance.jsonl` and every `<realm_id>.jsonl` to the export directory as `journal-<name>-<UTC stamp>.jsonl`.
 
 `admin` first flushes every pending journal line. `result: {"files": [{"file", "journal", "last_seq", "last_hash", "sha256", "bytes"}]}`. `journal` is `"instance"` or a `realm_id`, and the `<name>` in the file name is the same value. `last_hash` is the hash of the last entry (64 zeros for an empty journal).
+
+Each realm is handled on its own:
+- Every `ready` realm is flushed, whatever state the other realms are in. Each realm entry has `flush`: `"done"`, `"not_ready"` (the realm is not `ready`, or has an unfinished operation, so nothing was flushed) or `"failed"` (the flush was tried and failed). When it isn't `"done"`, `flush_message` says why, and the journal is copied as it stands. The instance entry has no `flush`.
+- A realm journal that can't be read is left out of `files` and listed in `not_copied` as `{"journal", "message", "fix"}`, with its `flush` and `flush_message`. The other journals are still exported.
+- The call fails as a whole only when the export directory or the instance journal fails. No file from a failed call stays published.
 
 Each journal is hash-chained (see the spec). The copy is taken under the journal's append lock, so each file is a consistent prefix. **The control plane keeps the latest `(last_seq, last_hash)` for each realm off-box with the copy.** It is the `expected_journal_head` for a later restore (§6.20).
 
@@ -1109,7 +1147,7 @@ The control plane's proxy configuration must pass all of these. Cookie names are
 | 6 | `__Host-bm-gatex=1; __Host-bm-gate-other=2` | `__Host-bm-gatex=1; __Host-bm-gate-other=2` (only the two exact names are stripped) |
 | 7 | `__host-bm-gate=1; __HOST-BM-GATE=2` | both pass through unchanged. They are different cookie names, and `front` reads only the exact-case names `__Host-bm-gate` and `__Host-bm-gate-txn`, so they can never act as a gate session. |
 | 8 | Two `Cookie` header lines: `a=1; __Host-bm-gate=x` and `__Host-bm-gate-txn=y; b=2` (HTTP/2 splits cookies like this) | `a=1` and `b=2`, as separate lines or joined; no gate cookie in either |
-| 9 | `a="x;__Host-bm-gate=y"` (a quoted value containing the name) | Either unchanged or with the gate pair stripped. The app must never receive a parsable `__Host-bm-gate` cookie. |
+| 9 | `a="x;__Host-bm-gate=y"` (a quoted value containing the name) | `a="x` (the gate pair is stripped: a stripper splits on every `;`, whatever quoting surrounds it) |
 
 **App `Set-Cookie` → what reaches the browser:**
 
@@ -1166,11 +1204,18 @@ Wherever this contract lists realm states (`realm.status`, `realm.list`, `health
 
 ### 9.2 How the control plane restores a realm
 
-1. Stop all three containers.
-2. Remove `data/realms/<realm_id>.sqlite` and its `-wal` and `-shm` files if present, then place the snapshot file at that path with the data directory's ownership.
-3. **On a box whose journal directory is empty or missing that realm's journal** (a rebuilt box): place the newest off-box copies of `instance.jsonl` and `<realm_id>.jsonl`. On a box that still has its journals, leave them alone. They are always at least as new as any off-box copy, and finalise checks them against the witness head and against `expected_journal_head`.
-4. Start the containers. The realm is now `awaiting_finalise`, because the snapshot's `data_generation` never matches a witness.
-5. Call `restore.finalise`, passing the latest off-box `expected_journal_head`.
+1. Call `journal.export`, which flushes every ready realm, and ship its files off-box as usual. Then call `health` and check that `health.realms[].journal_pending` is 0 for the realm being restored. Nothing the old store staged is then left out of the journal.
+   Proceed only with the owner's explicit consent if any of these happens:
+   - `journal_pending` is `null` for that realm, because it is not ready, its store is damaged or it is `store_too_new`, or it is above 0;
+   - `journal.export` reports that realm with a `flush` other than `"done"`, or lists it in `not_copied`;
+   - `journal.export` is refused and `journal_pending` is not 0 for that realm. A refused export with `journal_pending` 0 needs no consent: nothing is waiting to be journaled.
+
+   Staged changes may then never reach the journal. `restore.finalise` reports the gap and needs `accept_journal_gap` (§6.20).
+2. Stop all three containers.
+3. Remove `data/realms/<realm_id>.sqlite` and its `<realm_id>.sqlite-wal`, `<realm_id>.sqlite-shm` and `<realm_id>.sqlite-journal` files if present, then place the snapshot file at that path with the data directory's ownership.
+4. **On a box whose journal directory is empty or missing that realm's journal** (a rebuilt box): place the newest off-box copies of `instance.jsonl` and `<realm_id>.jsonl`. On a box that still has its journals, leave them alone. They are always at least as new as any off-box copy, and finalise checks them against the witness head and against `expected_journal_head`.
+5. Start the containers. The realm is now `awaiting_finalise`, because the snapshot's `data_generation` never matches a witness.
+6. Call `restore.finalise`, passing the latest off-box `expected_journal_head`.
 
 ### 9.3 What `restore.finalise` does
 
