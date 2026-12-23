@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -139,6 +140,19 @@ def test_an_undelivered_alert_is_sent_again(paths, box, root, sent, unit, monkey
     assert len(sent) == 1 and "scheduled" not in rec.load(paths)
 
 
+def test_an_alert_no_channel_takes_is_given_up_after_a_day(paths, box, root, unit, monkeypatch):
+    tried = []
+    monkeypatch.setattr(self_test_alerts, "has_channel", lambda _paths: True)
+    monkeypatch.setattr(self_test_alerts, "notify", lambda *a, **_k: tried.append(a))
+    _stopped_run(paths, box, monkeypatch)
+    began = rec.when(rec.load(paths)["scheduled"]["at"])
+    for hours in (1, 23, 24, 25, 26):
+        monkeypatch.setattr(rec, "now_utc", lambda at=began + timedelta(hours=hours): at)
+        sched.alert_time_limit(paths)
+    assert len(tried) == 3 and "scheduled" not in rec.load(paths)
+    assert _log(paths).count("not delivered in 24 hours") == 1
+
+
 def test_with_no_channel_the_alert_is_tried_once(paths, box, root, unit, monkeypatch):
     """The real notify, on a box whose boxmunge.yml names no channel."""
     from boxmunge.notify import notify
@@ -191,7 +205,7 @@ def test_a_run_an_upgrade_stops_is_a_skip(paths, box, root, sent, unit, monkeypa
 
 
 def test_a_run_killed_during_that_stop_is_a_skip_too(paths, box, root, sent, unit):
-    """TimeoutStopSec ran out: Result=timeout, and the containers are left."""
+    """The upgrade killed what did not stop, and the containers are left."""
     rec.scheduled_began(paths, ONE)
     _killed(paths)
     _upgrade_stops(paths)
@@ -319,6 +333,49 @@ def test_what_the_self_test_did_not_make_is_never_touched(paths, box, tmp_path, 
     assert st.run_self_test(paths) == 1
     assert foreign.exists() and state.exists() and box.downs == []
     assert kind == "file" or (foreign / "compose.yml").exists()
+
+
+def _killed_writing_its_marker(paths, monkeypatch) -> Path:
+    """The directory as a kill right before the marker's rename leaves it."""
+    directory, names = paths.project_dir(st.CANARY_PROJECT), []
+
+    def rename(src, _dst, **_fds):
+        names.append(src)
+        raise Stopped
+    with monkeypatch.context() as m:
+        m.setattr("boxmunge.fileutil.os.rename", rename)
+        with pytest.raises(Stopped):
+            st._install_canary(st._canary_project_path(), directory)
+    (directory / names[0]).write_text("")   # a kill unlinks nothing
+    return directory / names[0]
+
+
+def test_a_run_killed_writing_its_marker_is_cleared(paths, box, monkeypatch):
+    temp = _killed_writing_its_marker(paths, monkeypatch)
+    rec.started(paths, rec.SCHEDULED)
+    sched.tick(paths)
+    assert not temp.parent.exists()
+    _killed_writing_its_marker(paths, monkeypatch)
+    assert st.run_self_test(paths) == 0
+
+
+@pytest.mark.parametrize("beside", ["file", "link", "directory", "near miss"])
+def test_a_marker_temp_is_not_enough_beside_anything_else(paths, box, monkeypatch, beside):
+    temp = _killed_writing_its_marker(paths, monkeypatch)
+    other = temp.with_name(st.CANARY_MARKER.join((".", "." + "0" * 12 + ".tmp")))
+    if beside == "file":
+        other = temp.with_name("notes.txt")
+        other.write_text("mine")
+    elif beside == "link":
+        other.symlink_to(temp)
+    elif beside == "directory":
+        other.mkdir()
+    else:
+        other = temp.with_name(temp.name + ".bak")
+        other.write_text("")
+    with pytest.raises(st.NotTheSelfTests):
+        st.clear_canary(paths)
+    assert temp.exists() and other.exists()
 
 
 def test_the_tick_reports_a_foreign_directory_once(paths, box):

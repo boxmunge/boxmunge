@@ -17,6 +17,7 @@ result is stored (self_test_record). self_test_schedule is the weekly run.
 
 import json
 import os
+import re
 import shutil
 import socket
 import stat
@@ -47,6 +48,8 @@ from boxmunge.state import StateError
 CANARY_PROJECT = SELF_TEST_PROJECT
 CANARY_PORT = 19876
 CANARY_MARKER = ".self-test-canary"
+# The marker while atomic_write_text writes it, before its rename.
+MARKER_TEMP = re.compile(re.escape(f".{CANARY_MARKER}.") + r"[0-9a-f]{12}\.tmp")
 DOCKER_DATA = Path("/var/lib/docker")
 MIN_FREE_BYTES = 10**9
 FULL_BYTES = 10**7    # a backup that fails with less free than this met a full disk
@@ -367,14 +370,20 @@ class NotTheSelfTests(OSError):
     """Something under the canary's name that the self-test did not make."""
 
 
+def _marker_unfinished(project_dir: Path) -> bool:
+    """Whether a run was killed before its marker was in place: the directory
+    is empty, or holds only the marker's temp files."""
+    return all(MARKER_TEMP.fullmatch(name) and stat.S_ISREG((project_dir / name).lstat().st_mode)
+               for name in os.listdir(project_dir))
+
+
 def _require_ours(project_dir: Path) -> None:
-    """Raise NotTheSelfTests unless the self-test made what is at its name. An
-    empty directory is a run's that was killed before it wrote its marker."""
+    """Raise NotTheSelfTests unless the self-test made what is at its name."""
     try:
         directory = stat.S_ISDIR(project_dir.lstat().st_mode)
     except FileNotFoundError:
         return
-    if directory and ((project_dir / CANARY_MARKER).exists() or not os.listdir(project_dir)):
+    if directory and ((project_dir / CANARY_MARKER).exists() or _marker_unfinished(project_dir)):
         return
     raise NotTheSelfTests(
         f"{project_dir} already exists and was not created by the self-test. The "

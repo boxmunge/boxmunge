@@ -4,8 +4,8 @@ tidy-up after a run that was killed.
 
 Each attempt holds upgrade.lock, so no upgrade starts under it: auto-update
 waits for it (longer than an attempt may take), and an upgrade or rollback
-the owner starts stops the run (self_test_stop), which is then a skip. The
-lock is let go between attempts. The run is skipped, and the reason recorded, while an
+the owner starts stops the run (self_test_stop), or kills it after 90
+seconds; either is then a skip. The lock is let go between attempts. The run is skipped, and the reason recorded, while an
 upgrade holds the lock or is in probation (a restore ends probation, which
 is not this run's to do), while a user-namespace migration is open, and
 when a shutdown is scheduled within the time a run can take.
@@ -45,6 +45,7 @@ from boxmunge.userns.marker import migration_in_progress
 COMPONENT = alerts.COMPONENT
 ATTEMPTS = 3
 RETRY_DELAY = 600            # seconds between attempts
+ALERT_RETRY = timedelta(hours=24)   # from the start of the run an alert is about
 REBOOT_MARGIN = timedelta(minutes=90)   # above the service's TimeoutStartSec
 # systemd-logind's record of a scheduled shutdown (`shutdown -r 04:00`, which
 # is how unattended-upgrades times its reboot too).
@@ -208,8 +209,8 @@ def alert_time_limit(paths: BoxPaths) -> None:
     """Root's health tick: alert, once, for a scheduled run the box itself
     ended (ENDED_BY_BOX). One the owner, an upgrade or a shutdown stopped is
     forgotten quietly; after a reboot systemd no longer knows the run's
-    invocation. An alert no channel took is sent again at the next tick,
-    unless there is no channel to take it."""
+    invocation. An alert no channel took is sent again at the next tick, for
+    ALERT_RETRY, unless there is no channel to take it."""
     stopped = rec.load(paths).get("scheduled")
     if stopped is None:
         return
@@ -225,8 +226,12 @@ def alert_time_limit(paths: BoxPaths) -> None:
         why = f"the run started at {stopped['at']} {ended}"
         if (not alerts.alert_failure(paths, rec.COULD_NOT_RUN, step, why)
                 and alerts.has_channel(paths)):
-            log_warning(COMPONENT, f"Alert not delivered ({why}); retrying on the next tick", paths)
-            return
+            if rec.now_utc() - rec.when(stopped["at"]) < ALERT_RETRY:
+                log_warning(COMPONENT, f"Alert not delivered ({why}); retrying on the next tick",
+                            paths)
+                return
+            log_error(COMPONENT, f"Alert not delivered in {ALERT_RETRY.days * 24} hours ({why}); "
+                                 f"it is not sent again", paths)
         log_error(COMPONENT, f"Weekly self-test not finished: {why}", paths)
     # Last: an alert that went out and a record that then cannot be written
     # is said again, and the failed write is reported by the tick.
