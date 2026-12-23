@@ -240,9 +240,8 @@ def latest_journal(store: Store, owner: str) -> dict | None:
     return latest[-1] if latest else None
 
 
-def extends(plain_fd: int, head: tuple[int, str]) -> int | None:
-    """The copy's last seq when the decrypted journal copy holds `head` (seq, hash) and goes
-    past it; else None. Read from the start, left at offset 0."""
+def _parsed(plain_fd: int):
+    """The decrypted journal copy, parsed from the start and left at offset 0; None when it isn't one."""
     from boxmunge.identity.backup_state import JOURNAL_LIMIT
     from boxmunge.identity.journal_copies import JournalCopyError, parse
     chunks, size = [], 0
@@ -253,13 +252,23 @@ def extends(plain_fd: int, head: tuple[int, str]) -> int | None:
             return None
     os.lseek(plain_fd, 0, os.SEEK_SET)
     try:
-        parsed = parse(b"".join(chunks), "journal copy")
+        return parse(b"".join(chunks), "journal copy")
     except JournalCopyError:
         return None
-    seq, digest = head
-    if parsed.last_seq > seq and (seq == 0 or parsed.hashes.get(seq) == digest):
-        return parsed.last_seq
-    return None
+
+
+def holds(plain_fd: int, head: tuple[int, str]) -> bool:
+    """The decrypted journal copy holds the entry `head` (seq, hash)."""
+    parsed = _parsed(plain_fd)
+    return parsed is not None and (head[0] == 0 or parsed.hashes.get(head[0]) == head[1])
+
+
+def extends(plain_fd: int, head: tuple[int, str]) -> int | None:
+    """The copy's last seq when it holds `head` (seq, hash) and goes past it; else None."""
+    parsed = _parsed(plain_fd)
+    if parsed is None or parsed.last_seq <= head[0]:
+        return None
+    return parsed.last_seq if head[0] == 0 or parsed.hashes.get(head[0]) == head[1] else None
 
 
 def newest_journal(store: Store, owner: str) -> tuple[RootDir, dict] | None:

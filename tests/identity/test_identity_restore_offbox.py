@@ -79,7 +79,7 @@ def test_a_rolled_back_box_finalises_once_the_owner_types_the_realm(ibox):
     run = Run(ibox, answers=["shop", "shop"])
     assert run("shop", snap) == 0
     retry = _finalise_args(ibox)[-1]
-    assert retry["accept_journal_gap"] is True
+    assert "accept_journal_gap" not in retry             # a gap is asked about on its own
     assert retry["expected_journal_head"] == {"seq": old_head["seq"], "hash": old_head["hash"]}
     assert "can't be re-applied" in run.text() and ibox.fake.realms["shop"].state == "ready"
 

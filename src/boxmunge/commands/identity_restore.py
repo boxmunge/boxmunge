@@ -18,10 +18,12 @@ owner's explicit step and never runs unattended:
    start; the realm is then `awaiting_finalise` and serves nothing. A place
    that fails starts the containers again only if the old store is intact;
 4. `restore.finalise` with the newer of the box's and the off-box journal
-   head, and of the instance journal's (which holds every retired realm). A journal gap, or a box whose journal is older than the off-box
-   head (rolled back), is accepted only when the owner types the realm name
-   at a prompt quoting the identity service's message; never with --yes,
-   never from a script. `replay_until_seq` only with --incident-cut;
+   head, and of the instance journal's (which holds every retired realm). Each
+   thing that may be lost (an instance journal, or a realm's, without the newest
+   entry recorded; a journal gap) is accepted on its own, only when the owner
+   types the realm name at a prompt that says what may be missing; never with
+   --yes, never from a script (restore_finalise). `replay_until_seq` only with
+   --incident-cut;
 5. spec, brand images and a new secret for every member client
    (restore_apply), with the realm lock held until the spec is whole; then
    the off-box records it checked become this box's own (offbox_adopt);
@@ -39,9 +41,10 @@ import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 
 from boxmunge.identity import maintenance, realms
-from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
@@ -51,9 +54,10 @@ from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefix, untrusted_notice
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
+from boxmunge.identity.restore_finalise import Refused, finalise, head_arg, instance_loss
 from boxmunge.identity.restore_flush import CopiesNotCleared, flush
 from boxmunge.identity.restore_source import (
-    SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot,
+    SourceRefused, View, apply, candidates, checked_plain, extends, holds, listing, newest_journal, pick_snapshot,
     survey)
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.lock_file import RootLockDirError
@@ -61,14 +65,7 @@ from boxmunge.state import StateError
 
 USAGE = ("sudo boxmunge-server identity restore <realm> (<snapshot> | --pre-upgrade) "
          "[--incident-cut <seq>] [--yes]")
-
-
-class Refused(Exception):
-    """The restore stops here: (message, fix)."""
-
-    def __init__(self, message: str, fix: str):
-        self.message, self.fix = message, fix
-        super().__init__(f"{message} Fix: {fix}")
+INSTANCE_JOURNAL = "instance.jsonl"
 
 
 @dataclass(frozen=True)
@@ -234,96 +231,83 @@ class Restore:
                  f"which then can't be re-applied. Check free disk space and boxmunge health first.")
         self._accept(args, message, "to restore without them", "Nothing was restored.")
 
-    def _call_finalise(self, args: Args, call: dict) -> dict:
-        """Finalise ends every member's OIDC secret, and the steps after it deliver new ones, so
-        without an answer the restore has to run again even when finalise itself completed."""
-        try:
-            return self.idp.call("restore.finalise", call)
-        except NoAnswer as exc:
-            raise Refused(f"{exc.message} It may still be finishing the restore, or have finished it, so realm "
-                          f"{args.realm} may be paused or already serving. Its member apps haven't been given "
-                          f"their new OIDC secrets yet, so sign-in to them fails.",
-                          "Wait a minute and check boxmunge health, then run the restore again, even if the realm "
-                          "is already serving.") from exc
-
-    def _finalise(self, args: Args, journal_placed: bool | None, head: dict | None,
+    def _finalise(self, args: Args, journal_placed: bool | None, instance: dict | None, head: dict | None,
                   behind: dict | None) -> dict:
-        """`journal_placed`: None when the box kept its journal; else whether a copy was placed."""
+        """`journal_placed` and `instance` are _place's."""
         call = {"realm": args.realm}
-        stays = f"Realm {args.realm} stays paused (awaiting finalise)."
         if head is not None and journal_placed is False:
             self.out(f"No journal copy of realm {args.realm} could be placed, so there is no journal to check "
                      f"against the recorded head (entry {head['seq']}).")
         elif head is not None:
-            call["expected_journal_head"] = {"seq": head["seq"], "hash": head["hash"]}
+            call["expected_journal_head"] = head_arg(head)
         else:
             self.out(f"No off-box journal head is recorded for realm {args.realm}; finalise checks the journal "
                      f"against the snapshot only.")
-        instance = self.store.head(INSTANCE)
         if instance is not None:
-            call["expected_instance_head"] = {"seq": instance["seq"], "hash": instance["hash"]}
+            call["expected_instance_head"] = head_arg(instance)
         if args.incident_cut is not None:
             call["replay_until_seq"] = args.incident_cut
-        try:
-            return self._call_finalise(args, call)
-        except IdentityRefusal as exc:
-            gap = exc.code == "conflict" and "accept_journal_gap" in exc.fix
-            rolled_back = behind is not None and exc.code == "conflict" and exc.field == "/args/expected_journal_head"
-            if not (gap or rolled_back):
-                raise Refused(f"{exc} {stays}", "Fix what the identity service names, then run the restore "
-                                                "again.") from exc
-            self.out(f"The identity service says: {exc.message}")
-            if rolled_back:
-                self.out(f"This box's journal ends before the off-box head (entry {head['seq']}). Finalising "
-                         f"against this box's own head (entry {behind['seq']}) accepts that revocations "
-                         f"journaled after it (disabled users, removed passkeys, ended sessions) can't be "
-                         f"re-applied.")
-                call["expected_journal_head"] = {"seq": behind["seq"], "hash": behind["hash"]}
-            else:
-                self.out("Finalising anyway accepts that revocations missing from the journal (disabled users, "
-                         "removed passkeys, ended sessions) can't be re-applied.")
-            self._accept(args, exc.message, "to accept the gap", stays)
-        try:
-            return self._call_finalise(args, {**call, "accept_journal_gap": True})
-        except IdentityRefusal as exc:
-            raise Refused(f"{exc} {stays}", "Fix what the identity service names, then run the restore "
-                                            "again.") from exc
+        return finalise(self.idp, call, behind, partial(self._accept, args), self.out)
 
-    def _place(self, args: Args, record: dict) -> bool | None:
+    def _place(self, args: Args, record: dict) -> tuple[bool | None, dict | None]:
         """Place the snapshot, and the newest journal copies where the box has none (a rebuilt
-        box) or where the box's journal is older and the copy extends it (a rolled-back box);
-        see _finalise for the result."""
+        box) or where the box's journal is older and the copy extends it (a rolled-back box).
+        (None when the box kept its journal, else whether a copy was placed; the instance
+        journal head finalise is to check, None when there is none or the owner went on without it)."""
         realm_id = record["realm_id"]
+        realm_journal = f"{realm_id}.jsonl"
         placed: bool | None = None
         plain = checked_plain(self.store, self.store.snapshots(args.realm), record)
         journals: list[tuple[str, int, bool]] = []
         try:
-            pairs = ((args.realm, f"{realm_id}.jsonl"), (INSTANCE, "instance.jsonl"))
-            if not self.runtime.has_journal(f"{realm_id}.jsonl"):
-                for owner, name in pairs:
-                    if self.runtime.has_journal(name):
-                        # A new service starts its own instance journal: the newest copy
-                        # replaces it when it extends it, so no tombstone is left out.
-                        newer = self._newer_journal(owner, name)
-                        if newer is not None:
-                            journals.append((name, newer, True))
-                        continue
-                    copy = newest_journal(self.store, owner)
-                    if copy is not None:
-                        journals.append((name, checked_plain(self.store, *copy), False))
-                self.out(f"This box has no journal for realm {args.realm}: placing the newest copies "
-                         f"({', '.join(n for n, _, _ in journals) or 'none found'}).")
-                placed = any(n == f"{realm_id}.jsonl" for n, _, _ in journals)
-            else:
-                for owner, name in pairs:
+            rebuilt = not self.runtime.has_journal(realm_journal)
+            for owner, name in ((args.realm, realm_journal), (INSTANCE, INSTANCE_JOURNAL)):
+                if self.runtime.has_journal(name):
+                    # On a rebuilt box too: a new service starts its own instance journal, and
+                    # the newest copy replaces it when it extends it, so no tombstone is left out.
                     newer = self._newer_journal(owner, name)
                     if newer is not None:
                         journals.append((name, newer, True))
+                else:
+                    copy = newest_journal(self.store, owner)
+                    if copy is not None:
+                        journals.append((name, checked_plain(self.store, *copy), False))
+            if rebuilt:
+                self.out(f"This box has no journal for realm {args.realm}: placing the newest copies "
+                         f"({', '.join(n for n, _, _ in journals) or 'none found'}).")
+                placed = any(n == realm_journal for n, _, _ in journals)
+            instance = self._instance_head(args, {n: fd for n, fd, _ in journals}.get(INSTANCE_JOURNAL))
             self._swap(args, realm_id, plain, journals, record["file"])
         finally:
             for fd in [plain] + [fd for _, fd, _ in journals]:
                 os.close(fd)
-        return placed
+        return placed, instance
+
+    def _instance_head(self, args: Args, copy: int | None) -> dict | None:
+        """The newest instance-journal head known, for finalise to check. When the journal the
+        box will have (`copy`, or its own) can't hold it, finalise would refuse with the
+        service already restarted, so the owner is asked now; None once they went on."""
+        head = self.store.head(INSTANCE)
+        if head is None or head["seq"] == 0:
+            return head
+        if copy is not None:
+            missing = not holds(copy, (head["seq"], head["hash"]))
+        elif self.runtime.has_journal(INSTANCE_JOURNAL):
+            try:
+                seq, digest = self.runtime.journal_head(INSTANCE_JOURNAL)
+            except JournalCopyError:
+                return head     # the identity service reads it itself, and says what is wrong with it
+            missing = seq < head["seq"] or (seq == head["seq"] and digest != head["hash"])
+        else:
+            missing = True
+        if not missing:
+            return head
+        message = (f"Neither this box nor its newest copy has an instance journal with entry {head['seq']}, the "
+                   f"newest one recorded.")
+        self.out(message)
+        self.out(instance_loss(head))
+        self._accept(args, message, "to go on without that record", "Nothing was restored.")
+        return None
 
     def _newer_journal(self, owner: str, name: str) -> int | None:
         """The decrypted newest copy of a journal the box still has, when it is newer than the
@@ -464,12 +448,12 @@ class Restore:
     def _restore_locked(self, args: Args, view: View, record: dict, members, head: dict | None,
                         behind: dict | None) -> int:
         with realm_lock(self.paths, args.realm, "identity restore"):
-            journal_placed = self._place(args, record)
+            journal_placed, instance = self._place(args, record)
             status = wait_for_realm(self.idp, args.realm)
             if status["state"] != "awaiting_finalise":
                 raise Refused(f"Realm {args.realm} is {status['state']} after the snapshot was placed, not "
                               f"awaiting finalise.", "Check boxmunge health; report it if the realm is ready.")
-            result = self._finalise(args, journal_placed, head, behind)
+            result = self._finalise(args, journal_placed, instance, head, behind)
             self.notice(f"Realm {args.realm} was restored from snapshot {record['file']} by the owner.")
             self.out(f"Finalised realm {args.realm}: journal {result['journal']}, {result['journal_entries_replayed']} "
                      f"entries replayed, {result['sessions_ended']} sessions ended, "
