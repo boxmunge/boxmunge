@@ -45,7 +45,7 @@ CHECK_LABELS = {label: tuple(names.split()) for label, names in {
     'Projects': 'lifecycle config-drift registry overlay-regen',
     'Vulnerability scanning': 'cve-scan kev-watch cve-hardening autofix-queue',
     'Updates': 'platform-updates upgrade-probation upgrade-slot auto-updates',
-    'Host settings': 'permissions host-config platform-files service-users build-account sysctl swap',
+    'Host settings': 'permissions host-config platform-files service-users build-account sysctl swap disk-space',
     'Background jobs': 'jobs-runner timers',
     'Alerts': 'alerts',
     'Self-test': 'self-test',
