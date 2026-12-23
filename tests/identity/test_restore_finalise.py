@@ -50,7 +50,7 @@ def run(service, *, behind=None, accept=True):
 def test_three_refusals_are_asked_about_one_by_one_and_every_acceptance_is_kept():
     service = Service(refusal(INSTANCE_HEAD), refusal(JOURNAL_HEAD), refusal(JOURNAL_GAP))
     go, asked, out = run(service, behind=OWN)
-    assert go() == {"done": True}
+    assert go() == ({"done": True}, {INSTANCE_HEAD, JOURNAL_HEAD, JOURNAL_GAP})
     assert service.calls == [
         CALL,
         {"realm": "shop", "expected_journal_head": HEAD},

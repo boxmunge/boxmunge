@@ -6,7 +6,7 @@ import json
 import os
 
 from boxmunge.identity.backup_state import (
-    BROKEN_COPY, CollectError, UnnamedJournals, read_all, stamp_time)
+    BROKEN_COPY, LOST_INSTANCE, CollectError, UnnamedJournals, read_all, stamp_time)
 from boxmunge.identity.backup_store import INSTANCE, REALM_ID
 from boxmunge.identity.journal_copies import JournalCopyError, Verdict, broken_message, judge, parse
 from boxmunge.identity.manifest import realm_name_problem
@@ -127,25 +127,27 @@ class JournalCollecting:
         return names
 
     def _keep_instance_head(self, f: dict) -> None:
-        """Keep the exported instance journal's head when it holds the kept one; otherwise
-        entries were lost since, so the kept head stays and the loss is an error."""
-        kept = self.store.head(INSTANCE)
-        if kept is not None:
-            fd = self._checked_fd(f["file"], f["sha256"], f["bytes"])
-            try:
-                held = parse(read_all(fd, f["file"]), f["file"]).hashes.get(kept["seq"]) == kept["hash"]
-            finally:
-                os.close(fd)
-            if not held:
-                self.errors.append({"realm": INSTANCE, "seq": None, "message": (
-                    f"The identity service's instance journal no longer holds entry {kept['seq']}, which this box "
-                    f"saw earlier, so the retirement of a realm may be missing from it. Fix: check boxmunge "
-                    f"identity realms for a realm that you retired, and retire it again.")})
-                return
-        self.store.raise_instance_head(f["last_seq"], f["last_hash"], stamp_time(f["file"]))
+        """Keep the exported instance journal's head when it holds the kept one, or the owner
+        accepted that it doesn't; otherwise the kept head stays and the loss is an error."""
+        fd = self._checked_fd(f["file"], f["sha256"], f["bytes"])
+        try:
+            hashes = parse(read_all(fd, f["file"]), f["file"]).hashes
+        finally:
+            os.close(fd)
+        if not self.store.follow_instance_journal(hashes, f["last_seq"], f["last_hash"], stamp_time(f["file"])):
+            self._lost_instance(self.store.head(INSTANCE)["seq"])
+            return
         head = self.store.head(INSTANCE)        # a retire may have kept it already (retire_ship)
         if head is not None and self.offbox_head.get(INSTANCE) != {"seq": head["seq"], "hash": head["hash"]}:
             self.unshipped.append(f"head {INSTANCE}")
+
+    def _lost_instance(self, seq: int) -> None:
+        self.errors.append({"realm": INSTANCE, "seq": None, "kind": LOST_INSTANCE, "message": (
+            f"The identity service's instance journal no longer holds entry {seq}, which this box saw earlier, so "
+            f"the record that a realm was retired may be missing from it. Every copy kept so far stays. Fix: check "
+            f"boxmunge identity realms for a retired realm that is back, and retire it again. If you know why the "
+            f"entry is gone (this box was put back from an older image, say), accept the loss for any realm of this "
+            f"box with: sudo boxmunge-server identity offbox-adopt <realm>")})
 
     def _collect_journal(self, owner: str, f: dict) -> None:
         # Export names have one-second stamps: the content hash keeps two copies in one
@@ -166,6 +168,9 @@ class JournalCollecting:
                 raise JournalCopyError(f"{where.path} holds {len(latest)} latest copies")
             previous = latest[0] if latest else None
             verdict = judge(previous, parsed)
+            if verdict is Verdict.BROKEN and owner == INSTANCE \
+                    and self.store.loss_accepted(previous["last_seq"], previous["last_hash"]):
+                verdict = Verdict.REANCHOR      # the owner accepted it: the old copy is kept beside the new one
             if verdict is Verdict.BROKEN:
                 # Evidence: the first copy that broke the rule and the newest; none in between,
                 # here or off-box.
@@ -192,8 +197,11 @@ class JournalCollecting:
         elif verdict is Verdict.BROKEN:
             # Kept beside the latest copy, off-box too: the tamper signal survives there.
             self.unshipped += [f"copy {owner}/journal/{name}.age", f"copy {owner}/journal/{name}.json"]
-            self.errors.append({"realm": owner, "seq": previous["last_seq"], "kind": BROKEN_COPY,
-                                "message": broken_message(owner, previous)})
+            if owner == INSTANCE:
+                self._lost_instance(previous["last_seq"])
+            else:
+                self.errors.append({"realm": owner, "seq": previous["last_seq"], "kind": BROKEN_COPY,
+                                    "message": broken_message(owner, previous)})
             return
         self.unshipped.append(f"latest {owner} {name}")
         if owner != INSTANCE:

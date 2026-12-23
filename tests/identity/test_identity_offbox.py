@@ -189,7 +189,7 @@ def test_a_rebuilt_box_errors_naming_offbox_adopt_then_adopting_clears_it(ibox):
     seen = []
     with pytest.raises(AdoptRefused, match="Nothing was adopted"):
         adopt(ibox.store, ibox.offbox, ibox.sealer, "shop", lambda p: "nope", seen.append)
-    lines = adopt(ibox.store, ibox.offbox, ibox.sealer, "shop", lambda p: "shop", seen.append)
+    lines, _ = adopt(ibox.store, ibox.offbox, ibox.sealer, "shop", lambda p: "shop", seen.append)
     assert any("Adopted the off-box shop journal copy" in t for t in lines)
     assert any("journal head: off-box entry" in t for t in seen)
     state = _advance(ibox)
@@ -321,7 +321,7 @@ def test_adopt_asks_before_it_takes_the_lock_and_refuses_a_change_meanwhile(ibox
         with ibox.store.lock(0, "a tick"):                                  # not held while asking
             pass
         return "shop"
-    assert adopt(ibox.store, ibox.offbox, ibox.sealer, "shop", ask, lambda t: None)
+    assert adopt(ibox.store, ibox.offbox, ibox.sealer, "shop", ask, lambda t: None)[0]
 
     def ask_and_change(prompt):
         ibox.offbox.files["shop/head.json"] = Sealer(ibox.paths).seal(

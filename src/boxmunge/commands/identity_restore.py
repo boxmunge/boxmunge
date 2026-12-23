@@ -54,7 +54,8 @@ from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefix, untrusted_notice
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
-from boxmunge.identity.restore_finalise import Refused, finalise, head_arg, instance_loss
+from boxmunge.identity.restore_finalise import (
+    INSTANCE_HEAD, Refused, finalise, head_arg, instance_loss, loss_notice)
 from boxmunge.identity.restore_flush import CopiesNotCleared, flush
 from boxmunge.identity.restore_source import (
     SourceRefused, View, apply, candidates, checked_plain, extends, holds, listing, newest_journal, pick_snapshot,
@@ -172,6 +173,8 @@ class Restore:
         newer one is kept (restore_source.apply), and finalise is checked against it."""
         local = self.store.head(INSTANCE)
         off = view.instance_head.record if view.instance_head is not None else None
+        if off and self.store.loss_accepted(off["seq"], off["hash"]):
+            return      # the box's head followed the journal since; the off-box one is next to
         if local and off and local["seq"] == off["seq"] and local["hash"] != off["hash"]:
             raise Refused(f"The instance journal head on this box and off-box are both at entry {local['seq']} but "
                           f"differ, so neither can be trusted to check the restore.",
@@ -232,8 +235,8 @@ class Restore:
         self._accept(args, message, "to restore without them", "Nothing was restored.")
 
     def _finalise(self, args: Args, journal_placed: bool | None, instance: dict | None, head: dict | None,
-                  behind: dict | None) -> dict:
-        """`journal_placed` and `instance` are _place's."""
+                  behind: dict | None) -> tuple[dict, set[str]]:
+        """finalise's result and the fields accepted. `journal_placed` and `instance` are _place's."""
         call = {"realm": args.realm}
         if head is not None and journal_placed is False:
             self.out(f"No journal copy of realm {args.realm} could be placed, so there is no journal to check "
@@ -289,7 +292,11 @@ class Restore:
         service already restarted, so the owner is asked now; None once they went on."""
         head = self.store.head(INSTANCE)
         if head is None or head["seq"] == 0:
-            return head
+            return None
+        if self.store.loss_accepted(head["seq"], head["hash"]) \
+                and (copy is None or not holds(copy, (head["seq"], head["hash"]))):
+            self.out(f"Instance journal entry {head['seq']} was already accepted as lost, so it isn't checked.")
+            return None
         if copy is not None:
             missing = not holds(copy, (head["seq"], head["hash"]))
         elif self.runtime.has_journal(INSTANCE_JOURNAL):
@@ -308,6 +315,15 @@ class Restore:
         self.out(instance_loss(head))
         self._accept(args, message, "to go on without that record", "Nothing was restored.")
         return None
+
+    def _settle_instance_loss(self, *, gone_on: bool) -> None:
+        """Finalise succeeded without the newest instance-journal entry recorded, as the owner
+        accepted: the kept head follows the journal from the next copy on."""
+        head = self.store.head(INSTANCE)
+        if not gone_on or head is None or head["seq"] == 0 or self.store.loss_accepted(head["seq"], head["hash"]):
+            return
+        self.store.accept_instance_loss([head])
+        self.notice(loss_notice(head))
 
     def _newer_journal(self, owner: str, name: str) -> int | None:
         """The decrypted newest copy of a journal the box still has, when it is newer than the
@@ -453,11 +469,12 @@ class Restore:
             if status["state"] != "awaiting_finalise":
                 raise Refused(f"Realm {args.realm} is {status['state']} after the snapshot was placed, not "
                               f"awaiting finalise.", "Check boxmunge health; report it if the realm is ready.")
-            result = self._finalise(args, journal_placed, instance, head, behind)
+            result, accepted = self._finalise(args, journal_placed, instance, head, behind)
             self.notice(f"Realm {args.realm} was restored from snapshot {record['file']} by the owner.")
             self.out(f"Finalised realm {args.realm}: journal {result['journal']}, {result['journal_entries_replayed']} "
                      f"entries replayed, {result['sessions_ended']} sessions ended, "
                      f"{result['secrets_invalidated']} secrets invalidated.")
+            self._settle_instance_loss(gone_on=instance is None or INSTANCE_HEAD in accepted)
             for text in baseline(self.store, view, args.realm):
                 self.out(text)
             after = AfterFinalise(self.paths, self.idp, args.realm, result["revision"], _read_image(self.paths))

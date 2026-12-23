@@ -90,7 +90,10 @@ def _tick(backups: Backups) -> tuple[dict, list[str]]:
 
 def _instance_behind(backups: Backups, state: dict) -> bool:
     """A retire kept an instance-journal head no kept copy reaches yet. Once an export found
-    the journal without it (an error in `state`), the daily export checks again."""
+    the journal without it (an error in `state`), the daily export checks again; a loss the
+    owner accepted since is followed at once."""
+    if backups.store.loss_unsettled():
+        return True
     head, copy = backups.store.head(INSTANCE), latest_journal(backups.store, INSTANCE)
     return head is not None and head["seq"] > (copy["last_seq"] if copy else 0) \
         and not any(e["realm"] == INSTANCE for e in state["errors"])

@@ -114,7 +114,7 @@ def test_offbox_adopt_takes_the_off_box_instance_head(two_realms):
     state["offbox_head"] = {}
     two_realms.store.write_json("state.json", state)
     shown = []
-    lines = adopt(two_realms.store, two_realms.offbox, two_realms.sealer, "shop", lambda _: "shop", shown.append)
+    lines, _ = adopt(two_realms.store, two_realms.offbox, two_realms.sealer, "shop", lambda _: "shop", shown.append)
     assert "  instance journal head: off-box entry 1; this box last wrote none." in shown
     assert "Adopted the off-box instance journal head (entry 1) as this box's own." in lines
     assert _state(two_realms)["offbox_head"][INSTANCE] == head

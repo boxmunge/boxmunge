@@ -141,7 +141,8 @@ def run_prune(paths, idp: AdminClient, realm: str, actor: str) -> tuple[list[str
 
 def run_offbox_adopt(paths, idp: AdminClient, realm: str, actor: str,
                      ask: Callable[[str], str]) -> tuple[list[str], list[str]]:
-    """Adopt the realm's checked off-box records once the owner has typed its name; (lines, notices)."""
+    """Adopt the realm's checked off-box records, and accept an instance-journal loss, once the
+    owner has typed its name; (lines, notices)."""
     from boxmunge.config import ConfigError
     from boxmunge.identity.backup_store import AgeCipher, BackupsBusy, Store
     from boxmunge.identity.offbox import OffboxError, from_config
@@ -149,13 +150,12 @@ def run_offbox_adopt(paths, idp: AdminClient, realm: str, actor: str,
     from boxmunge.identity.offbox_seal import Sealer, SealRefused
     from boxmunge.identity.root_dir import RootDirError
     try:
-        lines = adopt(Store(paths, AgeCipher(paths)), from_config(paths), Sealer(paths), realm, ask)
+        return adopt(Store(paths, AgeCipher(paths)), from_config(paths), Sealer(paths), realm, ask)
     except AdoptRefused as exc:
         raise HelperError(EXIT_REFUSED, exc.message, exc.fix) from exc
     except (SealRefused, OffboxError, BackupsBusy, RootDirError, ConfigError) as exc:
         raise HelperError(EXIT_REFUSED, f"{exc} Nothing was adopted.",
                           f"Fix what it names, then run: sudo boxmunge-server identity offbox-adopt {realm}") from exc
-    return lines, [f"The off-box identity records of realm {realm} were adopted as this box's own by the owner."]
 
 
 def run_keys_rotate(paths, idp: AdminClient, realm: str, actor: str, *,

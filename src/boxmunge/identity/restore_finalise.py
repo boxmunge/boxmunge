@@ -48,6 +48,12 @@ def instance_loss(head: dict) -> str:
             f"no retired realm is back: boxmunge identity realms")
 
 
+def loss_notice(head: dict) -> str:
+    """The audited line that keeps an accepted loss traceable."""
+    return (f"The owner accepted that the identity instance journal lacks entry {head['seq']} (hash {head['hash']}), "
+            f"recorded at {head['at']}.")
+
+
 def _head_loss(head: dict, behind: dict | None) -> str:
     accepts = ("accepts that revocations journaled after it (disabled users, removed passkeys, ended sessions) "
                "can't be re-applied")
@@ -64,16 +70,16 @@ GAP_LOSS = ("Finalising anyway accepts that revocations missing from the journal
 
 
 def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable[[str, str, str], None],
-             out: Callable[[str], None]) -> dict:
+             out: Callable[[str], None]) -> tuple[dict, set[str]]:
     """Finalise with `call`'s arguments; `behind` is the box's own journal head when it is older
     than the expected one. `accept(message, prompt, stays)` returns once the owner typed the
-    realm name, and raises Refused otherwise."""
+    realm name, and raises Refused otherwise. Returns the result and the fields accepted."""
     realm, call = call["realm"], dict(call)
     stays = f"Realm {realm} stays paused (awaiting finalise)."
     accepted: set[str] = set()
     while True:
         try:
-            return _call(idp, call)
+            return _call(idp, call), accepted
         except IdentityRefusal as exc:
             if exc.code != "conflict" or exc.field not in (INSTANCE_HEAD, JOURNAL_HEAD, JOURNAL_GAP) \
                     or exc.field in accepted:

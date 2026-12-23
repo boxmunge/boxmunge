@@ -57,8 +57,9 @@ never be used again. prune purges the realm's disabled roles and their
 assignments. restore puts a realm back from a snapshot (or from just
 before the last upgrade with --pre-upgrade) and finishes it; it pauses
 every realm while the identity service restarts. offbox-adopt makes the
-realm's off-box records this box's own after a rebuild or a rollback: type
-the realm name to confirm. keys-rotate starts a new signing key for a
+realm's off-box records this box's own after a rebuild or a rollback, and
+accepts the loss of instance-journal entries health reports: type the realm
+name to confirm. keys-rotate starts a new signing key for a
 realm; --retire-previous-now also drops the old one at once, for a
 suspected key leak. brand clear returns a realm to the built-in look; a
 project whose manifest still declares brand puts it back on its next

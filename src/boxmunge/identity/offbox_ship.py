@@ -231,10 +231,12 @@ class Shipping:
     def _ship_head(self, owner: str) -> None:
         """The one off-box `<owner>/head.json`: overwritten only while it is the head this
         box last wrote, and never with a lower seq (unless the local journal re-anchored
-        from exactly that head). Otherwise the head goes under its own name, with an error."""
+        from exactly that head, or the owner accepted that the instance journal lost it).
+        What was accepted stays on this box. Otherwise the head goes under its own name, with an error."""
         head = self.store.head(owner)
         if head is None:
             return
+        record = {k: v for k, v in head.items() if k != "accepted"}
         new = {"seq": head["seq"], "hash": head["hash"]}
         expected = self.offbox_head.get(owner)
         found = self._offbox_opened(f"{owner}/head.json")
@@ -247,16 +249,17 @@ class Shipping:
                 pass
             elif seen != expected:
                 why = "it isn't the head this box last wrote"
-            elif new["seq"] < seen["seq"] and not self._reanchored_from(owner, seen):
+            elif new["seq"] < seen["seq"] and not self._reanchored_from(owner, seen) \
+                    and not (owner == INSTANCE and self.store.loss_accepted(seen["seq"], seen["hash"])):
                 why = f"it is at entry {seen['seq']}, and this box's head is lower ({new['seq']})"
         elif expected is not None:
             why = "it is missing, though this box wrote one"
         if why is None:
-            self._upload_sealed(f"{owner}/head.json", head, None)
+            self._upload_sealed(f"{owner}/head.json", record, None)
             self.offbox_head[owner] = new
             return
         stem = f"{owner}/head-{head['seq']}-{head['hash'][:12]}"
-        self._upload_sealed(f"{stem}.json", head, None)
+        self._upload_sealed(f"{stem}.json", record, None)
         self._extra(f"{owner}/head", stem)
         whose = "the instance journal" if owner == INSTANCE else f"realm {owner}"
         self.errors.append({"realm": owner, "seq": head["seq"], "message": (
