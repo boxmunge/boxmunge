@@ -97,8 +97,9 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
                 soak_bad.append("backup adoption failed")
             from boxmunge.worker_heal import heal
             # Like the firewall drop record: a failure is logged, and does not fail the tick.
-            from boxmunge.self_test_schedule import tick as self_test_tick
+            from boxmunge.self_test_schedule import alert_time_limit, tick as self_test_tick
             _pre_pass(paths, "the self-test tidy-up", lambda: self_test_tick(paths))
+            _pre_pass(paths, "the self-test time limit alert", lambda: alert_time_limit(paths))
             _pre_pass(paths, "the dashboard worker heal", lambda: heal(paths))
             from boxmunge.app_admin_heal import heal as heal_app_admin
             from boxmunge.caddy_ingress_heal import heal as heal_ingress

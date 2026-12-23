@@ -438,3 +438,98 @@ def test_the_scheduled_run_is_roots(paths, box, monkeypatch, capsys):
     assert _scheduled(paths)[0] == 1
     assert "Run `boxmunge self-test` instead" in capsys.readouterr().err
     assert read_state(paths.self_test_state) == {}
+
+
+# -- a run stopped on the way ------------------------------------------------------
+
+@pytest.fixture
+def unit(monkeypatch):
+    """What systemd says of the service; the run's own invocation is "one"."""
+    monkeypatch.setenv("INVOCATION_ID", "one")
+    unit = {"ActiveState": "failed", "InvocationID": "one", "Result": "timeout"}
+
+    def show(cmd, **_kwargs):
+        assert cmd[:3] == ["systemctl", "show", "boxmunge-self-test.service"]
+        return SimpleNamespace(returncode=0, stderr="",
+                               stdout="".join(f"{k}={v}\n" for k, v in unit.items()))
+    monkeypatch.setattr(sched, "subprocess", SimpleNamespace(run=show))
+    return unit
+
+
+def _stopped_run(paths, box, monkeypatch, where="attempt") -> None:
+    def stop(*_a):
+        raise Stopped
+    box.healthy, box.rows = [True, True], [3, 0, 3]
+    with monkeypatch.context() as m:
+        if where == "attempt":
+            m.setattr(st, "_step_backup", stop)
+        else:
+            box.docker_fails = "pull"
+        with pytest.raises(Stopped):
+            sched.run_scheduled(paths, sleep=stop)
+
+
+@pytest.mark.parametrize("where", ["attempt", "between attempts"])
+def test_a_run_stopped_by_its_time_limit_alerts_once(paths, box, root, sent, unit, monkeypatch,
+                                                     where):
+    _stopped_run(paths, box, monkeypatch, where)
+    assert sent == []
+    for _ in range(2):
+        sched.alert_time_limit(paths)
+    (title, body, _), = sent
+    assert title == "Self-test could not run" and "Step time-limit" in body
+    assert rec.load(paths)["alerted"]["outcome"] == "could_not_run"
+
+
+def test_the_time_limit_again_says_still(paths, box, root, sent, unit, monkeypatch):
+    for _ in range(2):
+        _stopped_run(paths, box, monkeypatch)
+        sched.alert_time_limit(paths)
+    assert [title for title, *_ in sent] == ["Self-test could not run",
+                                             "Self-test still cannot run"]
+
+
+@pytest.mark.parametrize("state", [
+    pytest.param({"Result": "exit-code"}, id="owner's stop"),
+    pytest.param({"Result": "success", "ActiveState": "inactive"}, id="owner's stop, by signal"),
+    pytest.param({"Result": "success", "ActiveState": "inactive", "InvocationID": ""},
+                 id="shutdown"),
+    pytest.param({"InvocationID": "two"}, id="another start"),
+])
+def test_a_stop_by_the_owner_or_a_shutdown_is_quiet(paths, box, root, sent, unit, monkeypatch,
+                                                    state):
+    _stopped_run(paths, box, monkeypatch)
+    unit.update(state)
+    sched.alert_time_limit(paths)
+    assert sent == [] and "scheduled" not in rec.load(paths)
+
+
+def test_a_run_still_cleaning_up_is_judged_when_it_ends(paths, box, root, sent, unit, monkeypatch):
+    _stopped_run(paths, box, monkeypatch)
+    unit["ActiveState"] = "deactivating"
+    sched.alert_time_limit(paths)
+    assert sent == []
+    unit["ActiveState"] = "failed"
+    sched.alert_time_limit(paths)
+    assert len(sent) == 1
+
+
+def test_no_answer_from_systemd_is_an_error_and_asked_again(paths, box, root, sent, unit,
+                                                            monkeypatch):
+    _stopped_run(paths, box, monkeypatch)
+    del unit["Result"]
+    with pytest.raises(RuntimeError, match="did not report"):
+        sched.alert_time_limit(paths)
+    assert sent == [] and "scheduled" in rec.load(paths)
+
+
+@pytest.mark.parametrize("end", ["pass", "fail", "skip"])
+def test_a_run_that_reached_its_end_leaves_nothing_to_judge(paths, box, root, sent, unit, end):
+    box.restore = int(end == "fail")
+    if end == "skip":
+        _shutdown(paths, _in(60))
+    _scheduled(paths)
+    assert "scheduled" not in rec.load(paths)
+    alerts = len(sent)
+    sched.alert_time_limit(paths)
+    assert len(sent) == alerts == int(end == "fail")

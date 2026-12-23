@@ -10,6 +10,9 @@ One object, written with write_state under a short lock of its own:
 - `not_run_count`: could-not-run results in a row.
 - `skipped`: the last scheduled run that was skipped: at, reason.
 - `running`: the run in progress: at, trigger. A run that was killed leaves it.
+- `scheduled`: a scheduled run that has not reached its own end: at, and
+  invocation (systemd's id for that start of the service). One stopped on
+  the way, between attempts too, leaves it for the health tick to judge.
 - `alerted`: the failure the operator was told of: outcome, since.
 - `first_at`: when the box first kept this record, so that a box that never
   passes is noticed, and a new one is not.
@@ -42,7 +45,7 @@ SCHEDULED, MANUAL, UPGRADE = "scheduled", "manual", "upgrade"
 
 REASON_LIMIT = 800
 _TIMES = ("last_pass", "first_at")
-_DATED = ("result", "restore_failure", "skipped", "running")
+_DATED = ("result", "restore_failure", "skipped", "running", "scheduled")
 
 
 class AlreadyRunning(Exception):
@@ -90,6 +93,8 @@ def _check(data: dict[str, Any]) -> None:
     for key in _DATED:
         if key in data:
             when(data[key]["at"])
+    if "scheduled" in data:
+        data["scheduled"]["invocation"]
     if "result" in data and data["result"]["outcome"] not in OUTCOMES:
         raise ValueError(f"unknown outcome {data['result']['outcome']!r}")
     if "alerted" in data:
@@ -147,6 +152,19 @@ def skipped(paths: BoxPaths, reason: str) -> None:
     """A skip leaves the last result and the last pass as they were."""
     _update(paths, lambda data: data.update(
         skipped={"at": stamp(now_utc()), "reason": line(reason, REASON_LIMIT)}))
+
+
+def scheduled_began(paths: BoxPaths, invocation: str) -> None:
+    _update(paths, lambda data: data.update(
+        scheduled={"at": stamp(now_utc()), "invocation": invocation}))
+
+
+def scheduled_over(paths: BoxPaths, invocation: str) -> None:
+    """Forget that scheduled run; a later one's entry is left as it is."""
+    def change(data: dict[str, Any]) -> None:
+        if data.get("scheduled", {}).get("invocation") == invocation:
+            del data["scheduled"]
+    _update(paths, change)
 
 
 def alerted(paths: BoxPaths, outcome: str) -> None:

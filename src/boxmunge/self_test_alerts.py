@@ -8,6 +8,7 @@ delivered it."""
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 
 from boxmunge import self_test_record as rec
 from boxmunge.log import log_error
@@ -50,7 +51,7 @@ def alert_failure(paths: BoxPaths, outcome: str, step: str, reason: str) -> None
     body = (f"Step {step}: {line(reason, rec.REASON_LIMIT)}.{since} {_ABOUT} "
             f"Run `boxmunge self-test` to try again now.")
     if notify(paths, title, body, component=COMPONENT, priority=1):
-        _keep(paths, lambda: rec.alerted(paths, outcome))
+        keep(paths, lambda: rec.alerted(paths, outcome))
 
 
 def announce_recovery(paths: BoxPaths) -> None:
@@ -58,10 +59,11 @@ def announce_recovery(paths: BoxPaths) -> None:
     if known and notify(paths, "Self-test passes again",
                         f"The self-test passed. It had been failing since {known['since'][:10]}.",
                         component=COMPONENT):
-        _keep(paths, lambda: rec.clear_alerted(paths))
+        keep(paths, lambda: rec.clear_alerted(paths))
 
 
-def _keep(paths: BoxPaths, write) -> None:
+def keep(paths: BoxPaths, write: Callable[[], None]) -> None:
+    """Write to the record; one that cannot be written is reported."""
     try:
         write()
     except (StateError, OSError) as e:

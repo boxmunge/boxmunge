@@ -10,11 +10,16 @@ is not this run's to do), while a user-namespace migration is open, and
 when a shutdown is scheduled within the time a run can take.
 
 Only a run that could not get as far as judging the backup is tried again.
+
+A run the service's time limit stopped cannot tell that from `systemctl stop`
+or a shutdown: each is a SIGTERM. The health tick sends its alert, from
+systemd's result for that start of the service.
 """
 from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -41,6 +46,10 @@ REBOOT_MARGIN = timedelta(minutes=90)   # above the service's TimeoutStartSec
 # systemd-logind's record of a scheduled shutdown (`shutdown -r 04:00`, which
 # is how unattended-upgrades times its reboot too).
 SCHEDULED_SHUTDOWN = Path("/run/systemd/shutdown/scheduled")
+
+SERVICE = "boxmunge-self-test.service"
+SHOW = ["systemctl", "show", SERVICE, "-p", "ActiveState", "-p", "InvocationID", "-p", "Result"]
+SHOW_TIMEOUT = 10
 
 
 def _shutdown_due(now: datetime) -> str | None:
@@ -89,7 +98,16 @@ def run_scheduled(paths: BoxPaths, *, sleep: Callable[[float], None] = time.slee
     if not weekly_self_test_enabled(config):
         print("self-test: the weekly run is off (self_test: {weekly: false} in boxmunge.yml)")
         return 0
+    invocation = os.environ.get("INVOCATION_ID")   # systemd's; none when run by hand
+    if invocation:
+        alerts.keep(paths, lambda: rec.scheduled_began(paths, invocation))
+    code = _run_attempts(paths, sleep)
+    if invocation:
+        alerts.keep(paths, lambda: rec.scheduled_over(paths, invocation))
+    return code
 
+
+def _run_attempts(paths: BoxPaths, sleep: Callable[[float], None]) -> int:
     for attempt in range(1, ATTEMPTS + 1):
         if attempt > 1:
             print(f"self-test: could not run; attempt {attempt} of {ATTEMPTS} "
@@ -144,3 +162,34 @@ def _clear_dead_run(paths: BoxPaths) -> None:
         rec.finished(paths, rec.COULD_NOT_RUN, "interrupted",
                      f"the run started at {running['at']} was stopped before it finished",
                      running["trigger"])
+
+
+def _service_state() -> dict[str, str]:
+    """The service's ActiveState, InvocationID and Result."""
+    shown = subprocess.run(SHOW, capture_output=True, text=True, timeout=SHOW_TIMEOUT, check=False)
+    state = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+    if shown.returncode != 0 or not {"ActiveState", "InvocationID", "Result"} <= state.keys():
+        raise RuntimeError(f"`{' '.join(SHOW)}` did not report the service's state "
+                           f"(exit {shown.returncode}): {shown.stderr.strip()[:300]}")
+    return state
+
+
+def alert_time_limit(paths: BoxPaths) -> None:
+    """Root's health tick: alert, once, for a scheduled run its service's time
+    limit stopped. One the owner or a shutdown stopped is forgotten quietly;
+    after a reboot systemd no longer knows the run's invocation."""
+    stopped = rec.load(paths).get("scheduled")
+    if stopped is None:
+        return
+    state = _service_state()
+    same = state["InvocationID"] == stopped["invocation"]
+    if same and state["ActiveState"] not in ("inactive", "failed"):
+        return   # still running, or still cleaning up
+    # Forgotten first: a record that cannot be written must not repeat the
+    # alert at every tick.
+    rec.scheduled_over(paths, stopped["invocation"])
+    if same and state["Result"] == "timeout":
+        why = (f"the run started at {stopped['at']} was still going at the time limit of "
+               f"{SERVICE}, and was stopped")
+        log_error(COMPONENT, f"Weekly self-test not finished: {why}", paths)
+        alerts.alert_failure(paths, rec.COULD_NOT_RUN, "time-limit", why)

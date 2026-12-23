@@ -4528,7 +4528,9 @@ notice. `self-test --json` has the result as `outcome`; the last one is kept in
 The weekly run is skipped, with the reason kept for `health`, while an upgrade is running or in
 probation, while a user-namespace migration is open, while another self-test is running, or when
 a reboot is due within 90 minutes. A week missed because the box was off is not made up at boot.
-A run that was killed is cleared up by the next health tick, within about five minutes.
+A run that was killed is cleared up by the next health tick, within about five minutes. A weekly
+run still going after 80 minutes is stopped, and that tick alerts that the self-test could not
+run; one stopped with `systemctl stop` or by a shutdown sends no alert.
 
 To turn the weekly run off, the supervisor user adds this to `/opt/boxmunge/config/boxmunge.yml`:
 
