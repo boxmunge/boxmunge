@@ -262,13 +262,13 @@ def switching(monkeypatch):
     monkeypatch.setattr(image_switch, "pre_upgrade",
                         lambda backups, pin, progress: events.append(("snapshots", pin)) or [])
     monkeypatch.setattr(image_switch, "record_switch",
-                        lambda store, a, b, at, reused, state, kept: events.append(("record", a, b, reused, state)))
+                        lambda store, a, b, at, reused, state, kept, release, schemas: events.append(("record", a, b, reused, state)))
     monkeypatch.setattr(image_switch, "finish_switch", lambda store, state, at: events.append(("finish", state)))
     monkeypatch.setattr(image_switch, "alert", lambda paths, alerts: events.append(("alert", alerts)))
     return events
 
 
-HEALTH = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "ready"}]}
+HEALTH = {"version": "0.1.0", "realms": [{"realm": "shop", "realm_id": "rlm_shop", "state": "ready", "store_schema": 4}]}
 
 
 def test_another_digest_is_a_switch_snapshots_before_the_stop(started, switching):
@@ -508,7 +508,8 @@ def test_after_a_failed_switch_the_old_images_paused_realms_are_alerted(started,
     from boxmunge.identity.image_switch import SwitchFailed
     _recorded(started, OLD)
     docker = FailingNew(image="ghcr.io/boxmunge/niobiumm@" + OLD)
-    health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "store_too_new"}]}
+    health = {"version": "0.1.0", "realms": [{"realm": "shop", "realm_id": "rlm_shop", "state": "store_too_new",
+                                               "store_schema": None}]}
     seen = []
     with pytest.raises(SwitchFailed):
         service.start(started, docker=docker, prepare_host=lambda p: None,

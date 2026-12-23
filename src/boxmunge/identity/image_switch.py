@@ -18,10 +18,10 @@ rollback (probation or a slot switch) to an older one. Contract §9.4:
    `failed`); an old image that reports a realm store_too_new is the defined
    fail-closed result.
 
-Going back on the latest switch (switch_back: a release rollback, above all)
-goes ahead even when step 1 fails: the snapshots taken before the switch it
-undoes stand in, and the owner gets one line and one alert. Any other switch
-stops at step 1 with the old image serving.
+Going back to an image that served here before (switch_back: an older release
+returning to it) goes ahead even when step 1 fails: the snapshots taken when the
+box left that image stand in, and the owner gets one line and one alert. Any
+other switch stops at step 1 with the old image serving.
 
 When the running image isn't healthy (a switch killed part-way) and the box
 moves on to another image, nothing can be snapshotted through it, so every
@@ -85,7 +85,8 @@ class SwitchFailed(Exception):
         self.old_runs = old_runs
 
 
-def switch(backups: Backups, from_digest: str, to_digest: str, *, stop: Callable[[], None],
+def switch(backups: Backups, from_digest: str, to_digest: str, *, release: str,
+           schemas: dict[str, int | None] | None, stop: Callable[[], None],
            start: Callable[[], None], fallback: Callable[[], None],
            snapshots: Callable[[], list[dict]] | None = None, kept: dict[str, str] | None = None,
            progress: Callable[[str], None] = print,
@@ -94,10 +95,12 @@ def switch(backups: Backups, from_digest: str, to_digest: str, *, stop: Callable
     The switch is recorded `pending` before the stop and finished after: a new
     image that doesn't start is stopped and the old one brought back (`fallback`),
     the record is `failed`, and SwitchFailed says so. `snapshots` defaults to
-    pre_upgrade through the running service; `kept` is record_switch's."""
+    pre_upgrade through the running service; `kept`, `release` and
+    `schemas` are record_switch's."""
     records = snapshots() if snapshots else pre_upgrade(backups, to_digest, progress)
     reused = {r["realm"]: r["file"] for r in records if r["for_pin"] != to_digest}
-    record_switch(backups.store, from_digest, to_digest, now(), reused=reused, state="pending", kept=kept)
+    record_switch(backups.store, from_digest, to_digest, now(), reused=reused, state="pending", kept=kept,
+                  release=release, schemas=schemas)
     progress(f"Switching the identity service to {to_digest[:19]}…; every realm pauses for a few seconds.")
     stop()
     try:

@@ -27,7 +27,7 @@ def _switch(ibox, from_pin, to_pin, after: dict[str, str], events: list):
         events.append("start")
         for realm, state in after.items():
             ibox.fake.set_state(realm, state)
-    image_switch.switch(ibox.backups(), from_pin, to_pin, stop=lambda: events.append("stop"), start=start,
+    image_switch.switch(ibox.backups(), from_pin, to_pin, release="0.14.0", schemas=None, stop=lambda: events.append("stop"), start=start,
                         fallback=lambda: events.append("fallback"), progress=events.append,
                         now=lambda: ibox.fake.clock)
     return image_switch.realm_lines(ibox.fake.op_health({}))
@@ -90,7 +90,7 @@ def test_a_switch_that_fails_midway_leaves_the_old_pin_unsuperseded(ibox):
     def broken():
         raise RuntimeError("admin unhealthy")
     with pytest.raises(SwitchFailed, match="runs again"):
-        image_switch.switch(ibox.backups(), PIN_A, PIN_B, stop=lambda: events.append("stop"), start=broken,
+        image_switch.switch(ibox.backups(), PIN_A, PIN_B, release="0.14.0", schemas=None, stop=lambda: events.append("stop"), start=broken,
                             fallback=lambda: events.append("fallback"), progress=lambda t: None,
                             now=lambda: ibox.fake.clock)
     assert events == ["stop", "stop", "fallback"]

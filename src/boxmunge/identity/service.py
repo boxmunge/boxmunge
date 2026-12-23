@@ -268,7 +268,8 @@ def start(paths, *, docker: Docker | None = None, progress: Callable[[str], None
 
 def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> list[str]:
     from boxmunge.identity import image_switch, seccomp_record, switch_back
-    verified = ensure_image(paths, box_pin(), _release())
+    release = _release()
+    verified = ensure_image(paths, box_pin(), release)
     if not docker.network_exists(INGRESS):
         raise ServiceError(f"The {INGRESS} network does not exist, so front would have no way to Caddy. Start "
                            f"Caddy (it creates the network): sudo boxmunge-server upgrade --apply, then retry.")
@@ -279,13 +280,16 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
         return []
     from_digest = _digest_of(running)
     backups = backups_factory(paths)
-    back = switch_back.plan(backups, from_digest, verified.digest, lambda: _realm_ids(paths))
+    back = switch_back.plan(backups, from_digest, verified.digest, release, lambda: _realm_ids(paths),
+                            lambda: start_idp_in_order(docker))
     if back is None:
         snapshots = _forward_snapshots(paths, docker, backups, from_digest, progress)
+        schemas = switch_back.read_schemas(backups)
     else:
-        snapshots = lambda: back.snapshots(lambda: start_idp_in_order(docker), progress)  # noqa: E731
+        snapshots, schemas = lambda: back.snapshots(progress), back.schemas
     try:
-        image_switch.switch(backups, from_digest, verified.digest, stop=lambda: stop_containers(docker),
+        image_switch.switch(backups, from_digest, verified.digest, release=release, schemas=schemas,
+                            stop=lambda: stop_containers(docker),
                             start=lambda: _up(paths, verified.reference, docker, exists=False, protect=from_digest),
                             fallback=lambda: _up(paths, running, docker, exists=False,
                                                  profiles=seccomp_record.recall(paths, from_digest), protect=from_digest),

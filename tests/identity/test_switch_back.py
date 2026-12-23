@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Going back on the latest identity image switch: it completes on the older image even
-when the fresh snapshots can't be taken, and any other switch still stops there."""
+"""Going back to an earlier identity image: it completes even when the fresh snapshots
+can't be taken, and any other switch still stops there."""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -27,6 +27,7 @@ from tests.identity.test_service import FakeDocker
 
 A, B, C = (f"sha256:{c * 64}" for c in "abc")
 IMAGE = "ghcr.io/boxmunge/niobiumm@"
+RELEASES = {A: "0.13.9", B: "0.14.0", C: "0.14.1"}      # each release pins one image
 STOPPED = "The boxmunge-system container is exited, not running."
 
 
@@ -49,15 +50,26 @@ class SwitchBox(IdentityBox):
         super().__init__(tmp_path, monkeypatch)
         self.deploy("shop", manifest("shop"))
         self.docker, self.lines, self.alerts, self.logged = Containers(image=None), [], [], []
-        self.monkeypatch = monkeypatch
+        self.monkeypatch, self.schemas, self.warned = monkeypatch, {}, []
+        health = self.fake.op_health
+
+        def op_health(args):
+            """Each realm at the schema `schemas` gives it, or the fake's."""
+            answer = health(args)
+            for row in answer["realms"]:
+                row["store_schema"] = self.schemas.get(row["realm"], row["store_schema"])
+            return answer
+        monkeypatch.setattr(self.fake, "op_health", op_health)
+        monkeypatch.setattr("boxmunge.log.log_warning", lambda component, text, paths, **kw: self.warned.append(text))
         monkeypatch.setattr(service, "box_pin", lambda: None)
-        monkeypatch.setattr(service, "_release", lambda: "0.14.0")
         monkeypatch.setattr(image_switch, "switch", partial(image_switch.switch, now=lambda: self.fake.clock))
         monkeypatch.setattr("boxmunge.log.log_error", lambda component, text, paths: self.logged.append(text))
         monkeypatch.setattr("boxmunge.notify.notify", lambda paths, title, text, **kw: self.alerts.append((title, text)))
         self.to(A)
 
-    def to(self, digest: str) -> None:
+    def to(self, digest: str, release: str | None = None) -> None:
+        """Start the service on `release`, whose pin is `digest`."""
+        self.monkeypatch.setattr(service, "_release", lambda: release or RELEASES[digest])
         self.monkeypatch.setattr(service, "ensure_image", lambda paths, pin, release: Verified(digest, "0.1.0", False))
         self.later(minutes=5)
         self.lines.clear()
@@ -110,6 +122,16 @@ def _unhealthy(box, m):
 
 def _offbox_down(box, m):
     m.setattr(box.offbox, "fail", True)
+
+
+def _health_refused(box, m):
+    health, image = box.fake.op_health, box.runs
+
+    def refused(args):
+        if box.runs == image:
+            raise RuntimeError("no answer")
+        return health(args)
+    m.setattr(box.fake, "op_health", refused)
 
 
 FAULTS = {"container stopped": (_container_stopped, STOPPED, BackupError),
@@ -176,24 +198,74 @@ def test_a_switch_back_that_did_not_start_can_be_tried_again(upgraded, monkeypat
 # ---- which switches are one ----------------------------------------------------------------------
 
 def _switches(*rows):
-    return [{"from": f, "to": t, "at": "2026-01-01T00:00:00Z", "state": state} for f, t, state in rows]
+    return [{"from": f, "to": t, "at": "2026-01-01T00:00:00Z", "state": state, "release": release}
+            for f, t, state, release in rows]
 
 
-@pytest.mark.parametrize("rows, running, to, undone", [
-    ([], B, A, None),
-    ([(A, B, "done")], B, A, 0),
-    ([(A, B, "pending")], B, A, 0),                          # killed part-way
-    ([(A, B, "done")], B, C, None),
-    ([(A, B, "failed")], A, B, None),                        # the upgrade again
-    ([(A, B, "done"), (B, A, "failed")], B, A, 0),           # the switch-back again
-    ([(A, B, "done"), (B, A, "pending")], B, A, 0),
-    ([(A, B, "done"), (B, C, "done")], B, A, None),
-    ([(A, B, "done"), (B, A, "done")], A, B, None),          # the upgrade again, after going back
-    ([(A, B, "done"), (B, A, "done"), (A, B, "done")], B, A, 2),
+UP, UP2, DOWN = (A, B, "done", "0.14.0"), (B, C, "done", "0.14.1"), (B, A, "done", "0.13.9")
+
+
+@pytest.mark.parametrize("rows, running, to, release, away", [
+    ([], B, A, "0.13.9", None),
+    ([UP], B, A, "0.13.9", 0),                               # a rollback
+    ([(A, B, "pending", "0.14.0")], B, A, "0.13.9", 0),      # the upgrade was killed part-way
+    ([UP], B, C, "0.13.9", None),
+    ([(A, B, "failed", "0.14.0")], A, B, "0.14.0", None),    # the upgrade again
+    ([UP, (B, A, "failed", "0.13.9")], B, A, "0.13.9", 0),   # the rollback again
+    ([UP, (B, A, "pending", "0.13.9")], B, A, "0.13.9", 0),
+    ([UP, (B, C, "done", "0.14.1")], B, A, "0.13.9", None),  # B isn't what the latest switch started
+    ([UP, UP2], C, A, "0.13.9", 0),                          # a rollback over two releases
+    ([UP, UP2, (C, B, "done", "0.14.0")], B, A, "0.13.9", 0),       # or one release at a time
+    ([UP, UP2, (C, B, "failed", "0.14.0")], C, B, "0.14.0", 1),
+    ([UP, UP2, (C, A, "pending", "0.13.9")], C, A, "0.13.9", 0),
+    ([UP2], C, A, "0.13.9", None),                           # an image with no record of serving here
+    ([(A, C, "failed", "0.14.1"), UP2], C, A, "0.13.9", None),
+    ([UP, DOWN], A, B, "0.14.0", None),                      # the upgrade again, after a rollback
+    ([UP, DOWN, UP], B, A, "0.13.9", 2),                     # a second rollback
+    ([UP], B, A, "0.14.1", None),                            # a newer release returns to the earlier image
+    ([UP, (B, A, "done", "0.14.1")], A, B, "0.14.0", 1),     # and is itself rolled back
+    ([UP], B, A, "0.14.0", None),                            # the same release
+    ([DOWN], A, B, "0.14.0", None),                          # a history that lost its first record
+    ([UP, UP], B, A, "0.13.9", 1),
+    ([(A, B, "done", "0.14.0-rc.6")], B, A, "0.14.0-rc.5", 0),
+    ([(A, B, "done", "0.14.0-rc.10")], B, A, "0.14.0-rc.9", 0),
+    ([UP], B, A, "0.14.0-rc.6", 0),
+    ([(A, B, "done", "0.14.0-rc.5")], B, A, "0.14.0-rc.6", None),
+    ([(A, B, "done", "0.14.0-rc.6")], B, A, "0.14.0", None),
+    ([(A, B, "done", None)], B, A, "0.13.9", None),
+    ([(A, B, "done", "next")], B, A, "0.13.9", None),
+    ([(A, B, "done", 14)], B, A, "0.13.9", None),
+    ([UP], B, A, "unknown", None),
+    ([UP], B, A, "0.0.0", None),                             # a package without metadata
 ])
-def test_only_the_latest_switch_that_took_effect_is_undone(rows, running, to, undone):
+def test_only_an_older_release_goes_back_to_an_image_that_served_here(rows, running, to, release, away):
     switches = _switches(*rows)
-    assert switch_back.undone_switch(switches, running, to) == (None if undone is None else switches[undone])
+    found = switch_back.switch_away(switches, running, to, release)
+    assert found is (None if away is None else switches[away])
+
+
+def test_each_switch_records_the_release_that_made_it(upgraded):
+    upgraded.to(A)
+    assert [s["release"] for s in read_switches(upgraded.store)] == ["0.14.0", "0.13.9"]
+
+
+@pytest.mark.parametrize("release", ["0.14.0", "0.14.1"])
+def test_a_release_that_is_not_older_needs_fresh_snapshots_to_return_to_an_earlier_image(
+        upgraded, monkeypatch, release):
+    _offbox_down(upgraded, monkeypatch)
+    with pytest.raises(OffboxError, match="nothing was switched"):
+        upgraded.to(A, release)
+    assert upgraded.runs == B and upgraded.alerts == []
+
+
+def test_a_record_without_a_release_needs_fresh_snapshots(upgraded, monkeypatch):
+    rows = read_switches(upgraded.store)
+    del rows[0]["release"]
+    upgraded.store.write_json(SWITCHES, {"switches": rows})
+    _offbox_down(upgraded, monkeypatch)
+    with pytest.raises(OffboxError, match="nothing was switched"):
+        upgraded.to(A)
+    assert upgraded.runs == B
 
 
 def test_the_upgrade_again_after_going_back_is_as_strict_as_the_first(upgraded, monkeypatch):
@@ -212,6 +284,171 @@ def test_a_kept_snapshot_never_stands_in_on_a_later_switch(upgraded, monkeypatch
     upgraded.fake.set_state("shop", "store_not_migrated")
     with pytest.raises(CollectError, match="no pre-upgrade snapshot from the last identity image switch"):
         upgraded.to(C)
+
+
+# ---- a rollback over several releases ------------------------------------------------------------
+
+@pytest.mark.parametrize("steps", [(B, A), (A,)])
+def test_a_rollback_over_two_releases_uses_the_snapshots_from_when_the_box_left_that_image(
+        upgraded, monkeypatch, steps):
+    upgraded.to(C)
+    first, second = upgraded.snapshots()
+    assert (first["for_pin"], second["for_pin"]) == (B, C)
+    with monkeypatch.context() as m:
+        _offbox_down(upgraded, m)
+        for step in steps:
+            upgraded.to(step)
+    assert upgraded.runs == A and len(upgraded.alerts) == len(steps)
+    assert f"stand in: shop ({first['taken_at']})." in upgraded.alerts[-1][1]
+    assert read_switches(upgraded.store)[-1]["kept"] == {"shop": first["file"]}
+    upgraded.later(days=60)
+    upgraded.backups().prune()
+    assert first["file"] in [r["file"] for r in upgraded.snapshots()]
+
+
+@pytest.mark.parametrize("state", ["done", "pending"])
+def test_the_first_upgrades_snapshot_is_kept_while_the_image_it_was_for_runs_again(upgraded, state):
+    """`pending`: the rollback was killed once the older image ran, before its record was finished."""
+    upgraded.fake.clock += timedelta(minutes=5)
+    [first] = upgraded.snapshots()
+    upgraded.to(C)
+    upgraded.to(B)
+    rows = read_switches(upgraded.store)
+    rows[-1]["state"] = state
+    upgraded.store.write_json(SWITCHES, {"switches": rows})
+    upgraded.later(days=60)
+    upgraded.backups().prune()
+    assert B not in superseded_pins(upgraded.store)
+    assert first["file"] in [r["file"] for r in upgraded.snapshots()]
+
+
+def test_a_rollback_to_an_image_that_never_served_here_needs_fresh_snapshots(upgraded, monkeypatch):
+    _offbox_down(upgraded, monkeypatch)
+    with pytest.raises(OffboxError, match="nothing was switched"):
+        upgraded.to(C, "0.13.8")
+    assert upgraded.runs == B and upgraded.alerts == []
+
+
+def test_going_back_and_forth_only_the_ways_back_go_ahead_without_snapshots(upgraded, monkeypatch):
+    for _ in range(2):
+        with monkeypatch.context() as m:
+            _offbox_down(upgraded, m)
+            upgraded.to(A)
+            assert upgraded.runs == A
+            with pytest.raises(OffboxError, match="nothing was switched"):
+                upgraded.to(B)
+            assert upgraded.runs == A
+        upgraded.to(B)
+    assert upgraded.runs == B and len(upgraded.alerts) == 2
+
+
+# ---- the stores' schemas -------------------------------------------------------------------------
+
+def _id(box, realm):
+    return box.fake.realms[realm].realm_id
+
+
+def test_each_switch_records_every_realms_schema_before_it(upgraded):
+    upgraded.schemas["shop"] = 5
+    upgraded.to(A)
+    assert [s["schemas"] for s in read_switches(upgraded.store)] == [
+        {_id(upgraded, "shop"): 4}, {_id(upgraded, "shop"): 5}]
+
+
+@pytest.mark.parametrize("schema", [4, 5])
+def test_a_rollback_goes_ahead_whether_or_not_the_newer_image_migrated_the_store(upgraded, monkeypatch, schema):
+    upgraded.schemas["shop"] = schema
+    _offbox_down(upgraded, monkeypatch)
+    upgraded.to(A)
+    [(_title, text)] = upgraded.alerts
+    assert upgraded.runs == A and "couldn't check" not in text and upgraded.warned == []
+
+
+@pytest.fixture
+def repinned(upgraded):
+    """0.14.0's image migrated shop to schema 5; 0.14.1 went back to the earlier image, which makes stores at 4."""
+    upgraded.schemas["shop"] = 5
+    upgraded.to(A, "0.14.1")
+    assert upgraded.runs == A and upgraded.alerts == []
+    return upgraded
+
+
+@pytest.mark.parametrize("realm", ["blog", "shop"])
+def test_a_store_the_image_gone_back_to_would_migrate_needs_fresh_snapshots(repinned, monkeypatch, realm):
+    if realm == "blog":
+        repinned.deploy("blog", manifest("blog"))           # created since
+    else:
+        repinned.schemas["shop"] = 4                        # restored since
+    with monkeypatch.context() as m:
+        _offbox_down(repinned, m)
+        with pytest.raises(OffboxError, match="nothing was switched"):
+            repinned.to(B)
+        assert repinned.runs == A and repinned.alerts == []
+        assert [w for w in repinned.warned if f"migrate the stored data of {realm}." in w]
+    repinned.to(B)
+    assert repinned.runs == B
+
+
+def test_a_realm_that_was_already_behind_under_the_older_image_does_not_stop_the_way_back(box, monkeypatch):
+    box.deploy("blog", manifest("blog"))
+    box.schemas["shop"] = 3                                 # its own migration failed earlier
+    box.to(B)
+    _offbox_down(box, monkeypatch)
+    box.to(A)
+    assert box.runs == A and len(box.alerts) == 1 and box.warned == []
+
+
+UNCHECKED = "Boxmunge couldn't check whether the older image would change the stored data of shop."
+
+
+def _no_schemas_saved(box, m):
+    rows = read_switches(box.store)
+    del rows[0]["schemas"]
+    box.store.write_json(SWITCHES, {"switches": rows})
+
+
+def _schema_null(box, m):
+    box.fake.set_state("shop", "awaiting_finalise")
+
+
+@pytest.mark.parametrize("cause", [_no_schemas_saved, _schema_null, _health_refused])
+@pytest.mark.parametrize("fresh", [True, False])
+def test_a_schema_that_cannot_be_compared_is_said_and_does_not_stop_the_way_back(upgraded, monkeypatch, cause, fresh):
+    with monkeypatch.context() as m:
+        cause(upgraded, m)
+        if not fresh:
+            _offbox_down(upgraded, m)
+        upgraded.to(A)
+    assert upgraded.runs == A
+    if fresh:
+        assert upgraded.alerts == [] and upgraded.warned[-1] == UNCHECKED
+    else:
+        [(_title, text)] = upgraded.alerts
+        assert text.endswith(UNCHECKED) and upgraded.lines.count(text) == 1 and upgraded.logged == [text]
+
+
+def test_an_image_that_is_down_is_said_with_the_check_it_prevented(upgraded, monkeypatch):
+    with monkeypatch.context() as m:
+        _unhealthy(upgraded, m)
+        upgraded.to(A)
+    [(_title, text)] = upgraded.alerts
+    assert upgraded.runs == A and text.endswith(UNCHECKED)
+
+
+@pytest.mark.parametrize("now, saved, lower, unchecked", [
+    ({"s": 4, "b": 4}, {"s": 4, "b": 4}, [], []),
+    ({"s": 5, "b": 4}, {"s": 4, "b": 4}, [], []),
+    ({"s": 3, "b": 4}, {"s": 3, "b": 4}, [], []),
+    ({"s": 4, "b": 5}, {"s": 5, "b": 4}, ["shop"], []),
+    ({"s": 5, "b": 4}, {"s": 5}, ["blog"], []),              # created since: against the highest
+    ({"s": 5, "b": 4}, {"s": 5, "b": None}, [], ["blog"]),
+    ({"s": 5, "b": None}, {"s": 5, "b": 5}, [], ["blog"]),
+    ({"s": 5}, {"s": 5}, [], ["blog"]),
+    ({"s": 5, "b": 4}, {}, [], ["blog", "shop"]),
+    ({"s": 5, "b": 4}, None, [], ["blog", "shop"]),
+])
+def test_each_realm_is_compared_with_its_own_schema(now, saved, lower, unchecked):
+    assert switch_back.compare(now, saved, {"shop": "s", "blog": "b"}) == (lower, unchecked)
 
 
 # ---- what is kept --------------------------------------------------------------------------------
@@ -315,6 +552,7 @@ def test_records_from_before_kept_are_read(box):
 
 def _apply(box, m, digest):
     m.setattr(platform_services, "_systemctl", lambda *a: SimpleNamespace(returncode=0))
+    m.setattr(service, "_release", lambda: RELEASES[digest])
     start = service.start
     m.setattr(service, "start", lambda paths, progress, **kw: start(paths, progress=progress, **kw or {
         "docker": box.docker, "prepare_host": lambda p: None, "backups_factory": lambda p: box.backups()}))
