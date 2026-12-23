@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 
 import pytest
+import yaml
 
 from boxmunge.identity.brand_manifest import parse_brand
 from boxmunge.identity.helper_args import HelperError, read_name_hint
@@ -46,3 +47,8 @@ def test_the_name_hint_is_counted_after_nfc() -> None:
     assert read_name_hint(io.StringIO(decomposed * 64)) == composed * 64
     with pytest.raises(HelperError, match="1 to 64 characters"):
         read_name_hint(io.StringIO(decomposed * 65))
+
+
+def test_a_lone_surrogate_from_a_yaml_escape_is_refused() -> None:
+    brand, errs = parse_brand(yaml.safe_load(r'text: {en: {tab_title: "a\ud800b"}}'))
+    assert brand is None and len(errs) == 1 and "(U+D800)" in errs[0]

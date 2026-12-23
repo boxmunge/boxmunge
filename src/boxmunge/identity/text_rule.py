@@ -30,6 +30,8 @@ def refused_character(text: str) -> str | None:
         point = ord(char)
         if unicodedata.category(char) == "Cc":
             return f"a control character (U+{point:04X})"
+        if unicodedata.category(char) == "Cs":  # a YAML escape can make one; UTF-8 can't carry it
+            return f"half of a character pair (U+{point:04X})"
         if any(first <= point <= last for first, last in _INVISIBLE):
             return f"an invisible character (U+{point:04X})"
     return None
