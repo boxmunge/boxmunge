@@ -45,7 +45,7 @@ def test_only_the_daemon_builder_s_week_old_records_go(paths, prunes):
 def test_it_runs_nightly_for_a_week_then_never_again(paths, prunes):
     said = [prune_old_build_cache(paths, now=NOW + n * DAY) for n in range(12)]
     assert len(prunes.argv) == 9   # eight prunes and the last night's look at what is left
-    assert "done" in said[7] and "3.2GB is left" in said[7] and "done" not in said[6] and said[8:] == [None] * 4
+    assert "done" in said[7] and "still holds 3.2GB" in said[7] and "done" not in said[6] and said[8:] == [None] * 4
 
 
 @pytest.mark.parametrize("fail, text", [("error", "daemon is down"), ("empty", "")])
@@ -112,3 +112,19 @@ def test_the_tidy_runs_after_the_updates_and_after_a_failed_one(paths, monkeypat
     with pytest.raises(RuntimeError, match="update failed"):
         container_update_cmd.run_container_update(paths)
     assert order == ["update", "tidy"]
+
+
+@pytest.mark.parametrize("error, tidies", [(RuntimeError("boom"), 1), (KeyboardInterrupt(), 0),
+                                           (SystemExit(1), 0)])
+def test_an_abort_starts_no_tidy_but_a_failure_still_gets_one(paths, monkeypatch, error, tidies):
+    calls = []
+
+    def update(*_a, **_k):
+        raise error
+    monkeypatch.setattr(container_update_cmd, "prune_old_build_cache", lambda _p: calls.append(1))
+    monkeypatch.setattr(container_update_cmd, "remove_unused", lambda _p: None)
+    monkeypatch.setattr(container_update_cmd, "_update_all", update)
+    monkeypatch.setattr(container_update_cmd, "_send_trust_notices", lambda paths: None)
+    with pytest.raises(type(error)):
+        container_update_cmd.run_container_update(paths)
+    assert len(calls) == tidies

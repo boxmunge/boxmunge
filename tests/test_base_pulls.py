@@ -230,6 +230,26 @@ def test_the_walk_never_follows_a_link_out_of_a_project(paths, pulled, tmp_path)
     assert base_pulls.remove_unused(paths, now=LATER) is not None   # not seen, so removed
 
 
+def test_a_record_a_promote_moves_is_found_where_it_lands(paths, pulled, monkeypatch):
+    slot = paths.root / "projects/shop/.releases/s/image-digests.json"
+    early = paths.root / "projects/shop/.releases/a/other.json"
+    for f in (slot, early):
+        f.parent.mkdir(parents=True)
+    slot.write_text(json.dumps({"digest": DIGEST}))
+    early.write_text("{}")
+    real = base_pulls.read_text_nofollow_or_none
+
+    def promote_after_the_first_read(path):
+        text = real(path)
+        if path == early:   # the slot is listed, not yet read
+            (paths.deploy_state).mkdir(parents=True, exist_ok=True)
+            slot.rename(paths.deploy_state / "shop.json")
+        return text
+    monkeypatch.setattr(base_pulls, "read_text_nofollow_or_none", promote_after_the_first_read)
+    assert base_pulls.remove_unused(paths, now=LATER) is None
+    assert pulled.removed == [] and _record(paths).exists()
+
+
 def test_docker_refusing_is_reported_and_kept_for_the_next_night(paths, pulled):
     pulled.refuse = "conflict: container abc is using it"
     with pytest.raises(DockerError, match="conflict"):

@@ -148,6 +148,13 @@ def _tidy(paths: BoxPaths) -> None:
                 print(said)
 
 
+def _tidy_nightly(paths: BoxPaths, dry_run: bool, only: str | None) -> None:
+    """The tidy, after the updates and the digest so a long first-night prune
+    never eats their window; not for a dry run or a single project."""
+    if not dry_run and only is None:
+        _tidy(paths)
+
+
 def _update_one(paths: BoxPaths, target: UpdateTarget, dry_run: bool) -> dict[str, Any]:
     try:
         if dry_run:
@@ -358,23 +365,20 @@ def run_container_update(
             _send_trust_notices(paths)
         run = _Run()
         try:
-            try:
-                rc = _update_all(paths, run, only=only, dry_run=dry_run,
-                                 nightly_until=nightly_until)
-            except BaseException as e:
-                # The patches already made are still reported; nothing more is
-                # started. The failure stays the failure.
-                if nightly_until is not None and not run.digested:
-                    send_digest_after_error(paths, run.results, e)
-                raise
+            rc = _update_all(paths, run, only=only, dry_run=dry_run,
+                             nightly_until=nightly_until)
+        except BaseException as e:
+            # The patches already made are still reported; nothing more is
+            # started. The failure stays the failure.
             if nightly_until is not None and not run.digested:
-                nightly_digest(paths, run.results, run.done, only=only, until=nightly_until)
-            return rc
-        finally:
-            # After the updates and the digest, so a long first-night prune
-            # never eats their window; also when an update failed.
-            if not dry_run and only is None:
-                _tidy(paths)
+                send_digest_after_error(paths, run.results, e)
+            if isinstance(e, Exception):   # an owner's abort starts no prune
+                _tidy_nightly(paths, dry_run, only)
+            raise
+        if nightly_until is not None and not run.digested:
+            nightly_digest(paths, run.results, run.done, only=only, until=nightly_until)
+        _tidy_nightly(paths, dry_run, only)
+        return rc
 
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)

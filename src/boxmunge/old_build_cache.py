@@ -65,7 +65,7 @@ def _left(paths: BoxPaths) -> str:
                            capture=True, timeout=_TIMEOUT).stdout)
     except (DockerError, OSError) as e:
         return f"; the amount left could not be read ({e})"
-    return f"; {total} is left" if total else "; the amount left could not be read"
+    return f"; the cache still holds {total}" if total else "; the amount left could not be read"
 
 
 def prune_old_build_cache(paths: BoxPaths, *, now: datetime | None = None) -> str | None:

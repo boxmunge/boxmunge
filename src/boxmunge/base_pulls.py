@@ -149,10 +149,12 @@ def _needed(paths: BoxPaths, digests: set[str]) -> set[str]:
     for a source that cannot be read, or a .json that is not JSON."""
     wanted = {d.removeprefix("sha256:") for d in digests}
     found: set[str] = set()
-    listed = [sorted(paths.root.glob(p)) for p in _SOURCES]
-    listed.insert(3, _dockerfiles(paths.root))   # after the projects' own files
-    for group in listed:
-        for path in group:
+    # Each pattern is listed just before it is read, never ahead: the order
+    # (_SOURCES) is what makes a promote that moves a record safe.
+    groups = [lambda p=p: sorted(paths.root.glob(p)) for p in _SOURCES]
+    groups.insert(3, lambda: _dockerfiles(paths.root))   # after the projects' own files
+    for group in groups:
+        for path in group():
             if path.is_dir() and not path.is_symlink():
                 continue
             text = read_text_nofollow_or_none(path)
