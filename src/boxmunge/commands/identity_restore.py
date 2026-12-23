@@ -405,7 +405,7 @@ class Restore:
             raise Refused("Name the snapshot to restore, or --pre-upgrade.", USAGE)
         self.readable = (stopped["store_schema"] if stopped is not None
                          else self.idp.call("health", {})["store_schema"])
-        record, passed = pick_snapshot(records, args.realm, args.snapshot, self.readable)
+        record, passed = pick_snapshot(records, args.realm, args.snapshot, self.readable, args.incident_cut)
         for text in passed:
             self.out(text)
         members = members_of(self.paths, args.realm, entry)

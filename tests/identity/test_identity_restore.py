@@ -110,8 +110,9 @@ def test_a_rejected_finalise_leaves_the_realm_paused_and_serving_nothing(two):
 
 def test_incident_cut_is_passed_as_replay_until_seq(two):
     snap = _snapshot(two)
-    Run(two)("shop", snap, "--yes", "--incident-cut", "3")
-    assert _finalise_args(two)[0]["replay_until_seq"] == 3
+    cut = two.store.snapshot_records("shop")[-1]["taken_seq"]
+    Run(two)("shop", snap, "--yes", "--incident-cut", str(cut))
+    assert _finalise_args(two)[0]["replay_until_seq"] == cut
 
 
 def test_a_user_disabled_after_the_backup_stays_disabled(two):

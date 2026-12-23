@@ -126,46 +126,77 @@ def candidates(store: Store, view: View, realm: str) -> list[dict]:
                   key=lambda r: (r["taken_at"], r["file"]))
 
 
-def pick_snapshot(records: list[dict], realm: str, name: str | None, readable: int) -> tuple[dict, list[str]]:
+def _unfit(record: dict, readable: int, cut: int | None) -> str | None:
+    """Why this restore can't use the snapshot, as a clause after its name; None when it can."""
+    if record["store_schema"] > readable:
+        return f"holds store schema {record['store_schema']}, newer than this identity service reads ({readable})"
+    if cut is None:
+        return None
+    if "taken_seq" not in record:
+        return ("was made before snapshots recorded their place in the journal, so it can't be shown to be from "
+                "before the cut")
+    if record["taken_seq"] is None:
+        return "can't be shown to be from before the cut: its place in the journal isn't known"
+    if record["taken_seq"] > cut:
+        return f"was taken at journal entry {record['taken_seq']}, after the cut at entry {cut}"
+    return None
+
+
+def pick_snapshot(records: list[dict], realm: str, name: str | None, readable: int,
+                  cut: int | None = None) -> tuple[dict, list[str]]:
     """(the snapshot record, lines naming the newer snapshots passed over): `name` (the file
-    as `identity restore <realm>` lists it), or the newest pre-upgrade snapshot the running
-    identity service can read when `name` is None. `readable` is that service's store schema:
+    as `identity restore <realm>` lists it), or the newest pre-upgrade snapshot that fits
+    when `name` is None. `readable` is the running identity service's store schema:
     a snapshot with a newer one would come back store_too_new, so it is never picked. A
     switch back to an older image normally snapshots the realm first, so the newest pre-upgrade
-    snapshot can hold data the older image can't read; the one before it is the restore point."""
+    snapshot can hold data the older image can't read; the one before it is the restore point.
+    With `cut` (--incident-cut) the snapshot must have been taken at or before that entry:
+    finalise refuses any other, and the realm would stay paused."""
     if name is None:
         pre = [r for r in records if r["kind"] == "pre-upgrade"]
         if not pre:
             raise SourceRefused(f"Realm {realm} has no pre-upgrade snapshot on this box or off-box. List its "
                                 f"snapshots with: sudo boxmunge-server identity restore {realm}")
-        usable = [r for r in pre if r["store_schema"] <= readable]
+        usable = [r for r in pre if _unfit(r, readable, cut) is None]
         if not usable:
-            raise SourceRefused(f"Every pre-upgrade snapshot of realm {realm} holds data newer than this "
-                                f"identity service reads (store schema {readable}). {_instead(records, realm, readable)}")
+            instead = _instead(records, realm, readable, cut)
+            if all(r["store_schema"] > readable for r in pre):
+                raise SourceRefused(f"Every pre-upgrade snapshot of realm {realm} holds data newer than this "
+                                    f"identity service reads (store schema {readable}). {instead}")
+            raise SourceRefused(f"No pre-upgrade snapshot of realm {realm} can be restored with --incident-cut "
+                                f"{cut}: {pre[-1]['file']}, the newest, {_unfit(pre[-1], readable, cut)}. {instead}")
         record = usable[-1]
-        passed = [f"Passed over {r['file']} (taken {r['taken_at']}): it holds store schema {r['store_schema']}, "
-                  f"newer than this identity service reads ({readable})." for r in pre[pre.index(record) + 1:]]
+        passed = [f"Passed over {r['file']} (taken {r['taken_at']}): it {_unfit(r, readable, cut)}."
+                  for r in pre[pre.index(record) + 1:]]
         return record, passed
     for record in records:
         if name in (record["file"], record["file"] + ".age"):
-            if record["store_schema"] > readable:
-                raise SourceRefused(f"Snapshot {record['file']} holds store schema {record['store_schema']}, "
-                                    f"newer than this identity service reads ({readable}), so the realm would "
-                                    f"stay paused after restoring it. {_instead(records, realm, readable)}")
+            why = _unfit(record, readable, cut)
+            if why is not None:
+                raise SourceRefused(f"Snapshot {record['file']} {why}, so the realm would stay paused after "
+                                    f"restoring it. {_instead(records, realm, readable, cut)}")
             return record, []
     raise SourceRefused(f"Realm {realm} has no snapshot {name}. List its snapshots with: sudo boxmunge-server "
                         f"identity restore {realm}")
 
 
-def _instead(records: list[dict], realm: str, readable: int) -> str:
-    """What to restore instead: the newest snapshot the running identity service reads."""
-    usable = [r for r in records if r["store_schema"] <= readable]
-    if not usable:
+def _instead(records: list[dict], realm: str, readable: int, cut: int | None) -> str:
+    """What to restore instead: the newest snapshot that fits."""
+    read = [r for r in records if r["store_schema"] <= readable]
+    if not read:
         return (f"No snapshot of realm {realm} is old enough for it. Upgrade boxmunge so the identity service "
                 f"reads the realm's data again.")
-    r = usable[-1]
-    return (f"The newest snapshot it reads is {r['file']} ({r['kind']}, taken {r['taken_at']}): sudo "
-            f"boxmunge-server identity restore {realm} {r['file']}")
+    usable = [r for r in read if _unfit(r, readable, cut) is None]
+    if usable:
+        r = usable[-1]
+        which = "The newest snapshot it reads" if cut is None else "The newest snapshot that fits the cut"
+        option = "" if cut is None else f" --incident-cut {cut}"
+        return (f"{which} is {r['file']} ({r['kind']}, taken {r['taken_at']}): sudo "
+                f"boxmunge-server identity restore {realm} {r['file']}{option}")
+    places = [r["taken_seq"] for r in read if r.get("taken_seq") is not None]
+    lowest = f" The lowest cut any of them allows is {min(places)}." if places else ""
+    return (f"No snapshot of realm {realm} can be restored with that cut.{lowest} A restore without "
+            f"--incident-cut replays everything journaled since the snapshot.")
 
 
 def _lowest_cut(record: dict) -> str:
