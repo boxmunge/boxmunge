@@ -10,7 +10,7 @@ owner's explicit step and never runs unattended:
    record signed by a key this box doesn't trust is used only once the owner
    types the first 8 characters of its fingerprint;
 3. the identity service writes every staged journal entry (restore_flush); entries
-   it can't write would be lost with the old store, so the owner types the realm
+   it can't write, or can't vouch for, would be lost with the old store, so the owner types the realm
    name to go on, never with --yes;
    then, under the realm lock: stop the three containers, place the snapshot, and
    the newest journal copies: on a rebuilt box (no journal for the realm),
@@ -202,15 +202,17 @@ class Restore:
         """Nothing staged is left in the store the restore replaces, or the owner accepts it."""
         left, refused = flush(self.paths, self.idp, args.realm)
         why = f" The identity service refused to write them: {refused}" if refused else ""
+        if left == 0:
+            return
         if left is None:
-            self.out(f"The identity service can't say whether journal entries of realm {args.realm} are still "
-                     f"unwritten.{why} Finalise checks the journal for a gap.")
-        elif left:
+            message = (f"The identity service can't say whether every journal entry of realm {args.realm} is "
+                       f"written, and replacing its store loses any that isn't.{why}")
+        else:
             message = (f"{left} journal entries of realm {args.realm} are not written to its journal yet, and "
                        f"replacing its store loses them.{why}")
-            self.out(f"{message} They can be revocations (disabled users, removed passkeys, ended sessions), "
-                     f"which then can't be re-applied. Check free disk space and boxmunge health first.")
-            self._accept(args, message, "to restore without them", "Nothing was restored.")
+        self.out(f"{message} They can be revocations (disabled users, removed passkeys, ended sessions), "
+                 f"which then can't be re-applied. Check free disk space and boxmunge health first.")
+        self._accept(args, message, "to restore without them", "Nothing was restored.")
 
     def _finalise(self, args: Args, journal_placed: bool | None, head: dict | None,
                   behind: dict | None) -> dict:

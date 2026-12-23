@@ -66,12 +66,14 @@ def test_the_owner_can_restore_without_the_unwritten_entries(shop, monkeypatch):
     assert "to restore without them" in run.asked[1]
 
 
-def test_a_store_that_cannot_be_checked_does_not_block_its_own_restore(shop, monkeypatch):
+def test_a_store_that_cannot_be_checked_is_replaced_only_with_the_owners_consent(shop, monkeypatch):
     snap = _snapshot(shop)
     _pending(shop, monkeypatch, None)
-    run = Run(shop)
-    assert run("shop", snap, "--yes") == 0
-    assert "Finalise checks the journal for a gap." in run.text()
+    scripted = Run(shop)
+    with pytest.raises(Refused, match="can't say whether.*--yes stops here. Nothing was restored"):
+        scripted("shop", snap, "--yes")
+    assert scripted.runtime.calls == []
+    assert Run(shop, answers=["shop", "shop"])("shop", snap) == 0
 
 
 def test_a_line_staged_meanwhile_is_waited_for(shop, monkeypatch):
