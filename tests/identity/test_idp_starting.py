@@ -83,7 +83,7 @@ def test_a_restore_waits_for_the_start_up_work_after_placing_the_snapshot(box, m
 
 def test_a_restore_that_outwaits_its_deadline_says_it_has_not_failed(box, monkeypatch):
     box.fake.start_up_work(monkeypatch, 1000)
-    with pytest.raises(IdpRuntimeError, match="still finishing its start-up work after 60 s.*has not failed.*"
+    with pytest.raises(IdpRuntimeError, match="still finishing its start-up work after 180 s.*has not failed.*"
                                               "boxmunge health.*run the same restore again"):
         wait_for_realm(AdminClient(box.fake), "shop")
 

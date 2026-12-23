@@ -15,10 +15,10 @@ from typing import Protocol
 
 from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
-from boxmunge.identity.idp_starting import LOOK, StillStarting, once_started
+from boxmunge.identity.idp_starting import LOOK, START_UP_WAIT, StillStarting, once_started
 from boxmunge.identity.root_dir import RootDir, RootDirError
 
-READY_WAIT_SECONDS = 60
+READY_WAIT_SECONDS = START_UP_WAIT
 
 
 class IdpRuntimeError(Exception):
