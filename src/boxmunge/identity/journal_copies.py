@@ -35,6 +35,7 @@ class Parsed:
     last_seq: int
     last_hash: str
     first: dict | None              # {event, superseded_last_seq, superseded_last_hash}
+    realm_ids: frozenset[str]       # every realm a line names
 
 
 def parse(data: bytes, what: str) -> Parsed:
@@ -42,6 +43,7 @@ def parse(data: bytes, what: str) -> Parsed:
     hashes: dict[int, str] = {}
     first = None
     previous = None
+    realm_ids = set()
     for number, raw in enumerate(data.splitlines(), start=1):
         try:
             line = json.loads(raw.decode("utf-8"))
@@ -63,10 +65,12 @@ def parse(data: bytes, what: str) -> Parsed:
             first = {"event": event, "superseded_last_seq": subject.get("superseded_last_seq"),
                      "superseded_last_hash": subject.get("superseded_last_hash")}
         hashes[seq] = digest
+        if isinstance(line.get("realm_id"), str):
+            realm_ids.add(line["realm_id"])
         previous = seq
     if previous is None:
-        return Parsed({}, 0, ZERO_HASH, None)
-    return Parsed(hashes, previous, hashes[previous], first)
+        return Parsed({}, 0, ZERO_HASH, None, frozenset())
+    return Parsed(hashes, previous, hashes[previous], first, frozenset(realm_ids))
 
 
 class Verdict(enum.Enum):

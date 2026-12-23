@@ -56,18 +56,17 @@ from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefi
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
 from boxmunge.identity.restore_finalise import (
-    INSTANCE_HEAD, Refused, finalise, head_arg, instance_loss, loss_notice)
+    INSTANCE_HEAD, Refused, finalise, head_arg, loss_notice)
 from boxmunge.identity.restore_flush import CopiesNotCleared, flush
+from boxmunge.identity.restore_instance import INSTANCE_JOURNAL, START_OVER, head_to_check
 from boxmunge.identity.restore_source import (
-    SourceRefused, View, apply, candidates, checked_plain, extends, holds, listing, newest_journal, pick_snapshot,
-    survey)
+    SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot, survey)
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.lock_file import RootLockDirError
 from boxmunge.state import StateError
 
 USAGE = ("sudo boxmunge-server identity restore <realm> (<snapshot> | --pre-upgrade) "
          "[--incident-cut <seq>] [--yes]")
-INSTANCE_JOURNAL = "instance.jsonl"
 
 
 @dataclass(frozen=True)
@@ -179,8 +178,9 @@ class Restore:
         if local and off and local["seq"] == off["seq"] and local["hash"] != off["hash"]:
             raise Refused(f"The instance journal head on this box and off-box are both at entry {local['seq']} but "
                           f"differ, so neither can be trusted to check the restore.",
-                          "Find out which was changed (compare the box's backups with the off-box store) "
-                          "before restoring.")
+                          f"If this box was rebuilt and a realm was created on it since, {START_OVER}. Otherwise "
+                          f"find out which was changed (compare the box's backups with the off-box store) before "
+                          f"restoring.")
 
     def _head(self, args: Args, view: View) -> tuple[dict | None, dict | None]:
         """(the head finalise is checked against: the newer of the box's and the off-box one;
@@ -259,7 +259,7 @@ class Restore:
             call["replay_until_seq"] = args.incident_cut
         return finalise(self.idp, call, behind, partial(self._accept, args), self.out)
 
-    def _place(self, args: Args, record: dict) -> tuple[bool | None, dict | None]:
+    def _place(self, args: Args, view: View, record: dict) -> tuple[bool | None, dict | None]:
         """Place the snapshot, and the newest journal copies where the box has none (a rebuilt
         box) or where the box's journal is older and the copy extends it (a rolled-back box).
         (None when the box kept its journal, else whether a copy was placed; the instance
@@ -286,42 +286,14 @@ class Restore:
                 self.out(f"This box has no journal for realm {args.realm}: placing the newest copies "
                          f"({', '.join(n for n, _, _ in journals) or 'none found'}).")
                 placed = any(n == realm_journal for n, _, _ in journals)
-            instance = self._instance_head(args, {n: fd for n, fd, _ in journals}.get(INSTANCE_JOURNAL))
+            copy = {n: fd for n, fd, _ in journals}.get(INSTANCE_JOURNAL)
+            instance = head_to_check(self.store, self.runtime, view, args.realm, realm_id, copy,
+                                     partial(self._accept, args), self.out)
             self._swap(args, realm_id, plain, journals, record["file"])
         finally:
             for fd in [plain] + [fd for _, fd, _ in journals]:
                 os.close(fd)
         return placed, instance
-
-    def _instance_head(self, args: Args, copy: int | None) -> dict | None:
-        """The newest instance-journal head known, for finalise to check. When the journal the
-        box will have (`copy`, or its own) can't hold it, finalise would refuse with the
-        service already restarted, so the owner is asked now; None once they went on."""
-        head = self.store.head(INSTANCE)
-        if head is None or head["seq"] == 0:
-            return None
-        if self.store.loss_accepted(head["seq"], head["hash"]) \
-                and (copy is None or not holds(copy, (head["seq"], head["hash"]))):
-            self.out(f"Instance journal entry {head['seq']} was already accepted as lost, so it isn't checked.")
-            return None
-        if copy is not None:
-            missing = not holds(copy, (head["seq"], head["hash"]))
-        elif self.runtime.has_journal(INSTANCE_JOURNAL):
-            try:
-                seq, digest = self.runtime.journal_head(INSTANCE_JOURNAL)
-            except JournalCopyError:
-                return head     # the identity service reads it itself, and says what is wrong with it
-            missing = seq < head["seq"] or (seq == head["seq"] and digest != head["hash"])
-        else:
-            missing = True
-        if not missing:
-            return head
-        message = (f"Neither this box nor its newest copy has an instance journal with entry {head['seq']}, the "
-                   f"newest one recorded.")
-        self.out(message)
-        self.out(instance_loss(head))
-        self._accept(args, message, "to go on without that record", "Nothing was restored.")
-        return None
 
     def _settle_instance_loss(self, *, gone_on: bool) -> None:
         """Finalise succeeded without the newest instance-journal entry recorded, as the owner
@@ -340,10 +312,11 @@ class Restore:
         if copy is None or not self.runtime.has_journal(name):
             return None
         try:
-            here = self.runtime.journal_head(name)
+            own = self.runtime.read_journal(name)
         except JournalCopyError as exc:
             self.out(f"journal/{name} on this box can't be read as a journal ({exc}); it is left alone.")
             return None
+        here = (own.last_seq, own.last_hash)
         if copy[1]["last_seq"] <= here[0]:
             return None
         fd = checked_plain(self.store, *copy)
@@ -471,7 +444,7 @@ class Restore:
     def _restore_locked(self, args: Args, view: View, record: dict, members, head: dict | None,
                         behind: dict | None) -> int:
         with realm_lock(self.paths, args.realm, "identity restore"):
-            journal_placed, instance = self._place(args, record)
+            journal_placed, instance = self._place(args, view, record)
             status = wait_for_realm(self.idp, args.realm)
             if status["state"] != "awaiting_finalise":
                 raise Refused(f"Realm {args.realm} is {status['state']} after the snapshot was placed, not "

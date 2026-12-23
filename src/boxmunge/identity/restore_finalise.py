@@ -53,6 +53,12 @@ def instance_loss(head: dict) -> str:
             f"no retired realm is back: boxmunge identity realms")
 
 
+def health_keeps(realm: str) -> str:
+    """What stays after the owner didn't accept a missing instance-journal entry, or left before the end."""
+    return (f"boxmunge health keeps reporting the missing instance journal entry until a restore finishes or you "
+            f"accept its loss with: sudo boxmunge-server identity offbox-adopt {realm}")
+
+
 def loss_notice(head: dict) -> str:
     """The audited line that keeps an accepted loss traceable."""
     return (f"The owner accepted that the identity instance journal lacks entry {head['seq']} (hash {head['hash']}), "
@@ -101,6 +107,7 @@ def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable
             out(f"The identity service says: {exc.message}")
             if exc.field == INSTANCE_HEAD:
                 out(instance_loss(call.pop("expected_instance_head")))
+                stays = f"{stays} {health_keeps(realm)}"
                 prompt = "to go on without that record"
             elif exc.field == JOURNAL_HEAD:
                 out(_head_loss(call.pop("expected_journal_head"), behind))

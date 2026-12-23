@@ -16,6 +16,7 @@ from typing import Protocol
 from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.idp_starting import LOOK, START_UP_WAIT, StillStarting, once_started
+from boxmunge.identity.journal_copies import Parsed, parse
 from boxmunge.identity.root_dir import RootDir, RootDirError
 
 READY_WAIT_SECONDS = START_UP_WAIT
@@ -38,7 +39,7 @@ class Runtime(Protocol):
     def start(self) -> None: ...
     def resume_unit(self) -> str | None: ...
     def has_journal(self, name: str) -> bool: ...
-    def journal_head(self, name: str) -> tuple[int, str]: ...
+    def read_journal(self, name: str) -> Parsed: ...
     def place_snapshot(self, realm_id: str, plain_fd: int) -> None: ...
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None: ...
 
@@ -117,12 +118,10 @@ class HostRuntime:
             raise PlaceError(f"the old store's -wal, -shm or -journal file in {stores.path} could not be removed: {exc}",
                              intact=False) from exc
 
-    def journal_head(self, name: str) -> tuple[int, str]:
-        """(last seq, last hash) of the journal at journal/<name>; JournalCopyError if it isn't one."""
+    def read_journal(self, name: str) -> Parsed:
+        """The journal at journal/<name>; JournalCopyError if it isn't one."""
         from boxmunge.identity.backup_state import JOURNAL_LIMIT
-        from boxmunge.identity.journal_copies import parse
-        parsed = parse(self._journals().read(name, JOURNAL_LIMIT), f"journal/{name}")
-        return parsed.last_seq, parsed.last_hash
+        return parse(self._journals().read(name, JOURNAL_LIMIT), f"journal/{name}")
 
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None:
         """A journal copy at journal/<name>: where none is (a rebuilt box, §9.2.3), or with

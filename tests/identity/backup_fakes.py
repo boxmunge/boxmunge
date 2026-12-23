@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 
+from boxmunge.identity.journal_copies import Parsed, parse
 from tests.identity.fake_idp import FakeIdp, Refuse, line_hash
 
 ZERO = "0" * 64
@@ -190,12 +191,12 @@ class FakeRuntime:
         body = _read(plain_fd)
         self.placed = next(f for f, b in self.fake.bodies.items() if b == body)
 
-    def journal_head(self, name: str) -> tuple[int, str]:
+    def read_journal(self, name: str) -> Parsed:
         if name == "instance.jsonl":
             lines = self.fake._instance_lines()
         else:
             lines = next(r.journal for r in self.fake.realms.values() if f"{r.realm_id}.jsonl" == name)
-        return (lines[-1]["seq"], lines[-1]["hash"]) if lines else (0, ZERO)
+        return parse("".join(json.dumps(x) + "\n" for x in lines).encode(), name)
 
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None:
         assert replace == (name in self.journals), f"{name}: replace={replace}"

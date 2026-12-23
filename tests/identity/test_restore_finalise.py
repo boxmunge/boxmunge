@@ -7,6 +7,7 @@ import pytest
 from boxmunge.identity import restore_finalise
 from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup_store import INSTANCE
+from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.journal_ship import tick
 from boxmunge.identity.restore_finalise import INSTANCE_HEAD, JOURNAL_GAP, JOURNAL_HEAD, Refused
 from tests.identity.backup_box import IdentityBox
@@ -116,6 +117,18 @@ def test_a_loss_that_is_not_accepted_ends_it():
     assert len(service.calls) == 1
 
 
+def test_leaving_before_the_end_says_that_health_keeps_the_missing_instance_entry():
+    for refusals, accept in (([refusal(INSTANCE_HEAD)], False),
+                             ([refusal(INSTANCE_HEAD), refusal(None, "internal", "Stopped.")], True)):
+        go, _, _ = run(Service(*refusals), accept=accept)
+        with pytest.raises(Refused, match="stays paused.*health keeps reporting.*offbox-adopt shop"):
+            go()
+    go, _, _ = run(Service(refusal(JOURNAL_GAP)), accept=False)
+    with pytest.raises(Refused) as no:
+        go()
+    assert "health keeps" not in str(no.value)
+
+
 # ---- the restore command ---------------------------------------------------------------
 
 @pytest.fixture
@@ -134,7 +147,8 @@ def lost(tmp_path, monkeypatch):
 def test_a_lost_instance_entry_is_asked_about_before_anything_stops(lost):
     ibox, snap = lost
     run = Run(ibox, answers=["shop"])
-    with pytest.raises(Refused, match="wasn't accepted. Nothing was restored"):
+    with pytest.raises(Refused, match="wasn't accepted. Nothing was restored. boxmunge health keeps reporting .*"
+                                      "identity offbox-adopt shop"):
         run("shop", snap)
     assert run.runtime.calls == [] and _finalise_args(ibox) == []
     yes = Run(ibox)
@@ -153,8 +167,12 @@ def test_an_accepted_lost_instance_entry_is_not_asked_about_again(lost):
     assert ibox.store.head(INSTANCE)["seq"] == 1        # the record itself is kept
 
 
-def test_an_instance_journal_the_box_cannot_judge_is_asked_about_at_finalise(lost):
+def test_an_instance_journal_the_box_cannot_judge_is_asked_about_at_finalise(lost, monkeypatch):
     ibox, snap = lost
+
+    def unreadable(self, name):
+        raise JournalCopyError(f"{name} line 1 is not JSON")
+    monkeypatch.setattr(FakeRuntime, "read_journal", unreadable)
     ibox.fake.instance_journal[:] = [
         {"event": "realm.tombstoned", "realm": r, "realm_id": "rlm_other", "at": "2026-01-01T00:00:00Z"}
         for r in ("other", "more")]                     # longer than the kept head, another history
