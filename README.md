@@ -32,11 +32,23 @@ That's the real promise — not just "easy hosting," but one less tool you have 
 
 **Minimum box size.** 2 GB of RAM is the realistic minimum: it runs the platform with two to four small projects, with swap on and builds one at a time. 1 GB is not viable (the platform alone takes about 0.85 to 0.95 GB, and a single build goes beyond that). 4 GB is comfortable for the dashboard and about a dozen small containers.
 
-You need a fresh Debian 13 VPS (x86_64 or arm64) with a public IP. Download the latest self-extracting installer, copy it to the server, and run it as root with your hostname and SSH public key:
+You need a fresh Debian 13 VPS (x86_64 or arm64) with a public IP. Download the latest self-extracting installer, check its signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), copy it to the server, and run it as root with your hostname and SSH public key:
 
 ```bash
-# Locally — fetch the installer and capture your SSH public key
-curl -fsSLO https://github.com/boxmunge/boxmunge/releases/latest/download/boxmunge-install.sh
+# Locally — fetch the installer with its signature and certificate
+for f in sh sig cert; do
+  curl -fsSLO "https://github.com/boxmunge/boxmunge/releases/latest/download/boxmunge-install.$f"
+done
+
+# Go on only if this prints "Verified OK"
+cosign verify-blob \
+  --signature boxmunge-install.sig \
+  --certificate boxmunge-install.cert \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$' \
+  boxmunge-install.sh
+
+# Copy it to the server and capture your SSH public key
 scp boxmunge-install.sh root@your-server.example.com:
 SSH_KEY="$(cat ~/.ssh/id_ed25519.pub)"
 
