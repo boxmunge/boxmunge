@@ -1,6 +1,6 @@
 # niobiumm contract v2
 
-Status: Contract 2.4. Additive schema changes and store schema 4 (see "Changes in 2.3" and "Changes in 2.4"). Every file in this directory is frozen: `contract/FROZEN.sha256` holds each file's SHA-256, and a test fails on any difference. Any change is a new contract version.
+Status: Contract 2.5. Additive schema changes and store schema 4 (see "Changes in 2.3" and "Changes in 2.4"). Every file in this directory is frozen: `contract/FROZEN.sha256` holds each file's SHA-256, and a test fails on any difference. Any change is a new contract version.
 
 Contract 2.1: an additive erratum to contract 2 (see "Changes in 2.1"). It changes no schema; the image label and `health.contract` stay `2`.
 
@@ -9,6 +9,8 @@ Contract 2.2: a rename plus the resource budget, with no semantic change (see "C
 Contract 2.3: a clarification of the cookie-strip vector 9 and the text rule, and changes to what revocation, rotation and enrolment leave behind, a journal quota and a journal free-space floor, restore refinements, and a per-client count for `/revoke` (see "Changes in 2.3"). Schema and store changes: additive schema changes (the health warning codes, the `journal_quota_mib` limit key and the `journal.export` result members); store schema 4, migrated forward automatically when `admin` starts, with an older binary refusing the newer store as `store_too_new` without changing it; the journal and witness formats are unchanged. The image label and `health.contract` stay `2`.
 
 Contract 2.4: restore refinements; gate cookies hidden by quoting, enrolment cancel and replacement, `max_age` at completion, and client-authentication counters (see "Changes in 2.4"). Schema changes are additive: `export.snapshot` gains `taken_seq`, `realm.tombstone` gains `instance_journal_head`, and `restore.finalise` gains the optional argument `expected_instance_head`. The store, journal and witness formats are unchanged. The image label and `health.contract` stay `2`.
+
+Contract 2.5: the store check behind `starting` and the realm warning `store_unsettled` (see "Changes in 2.5"). Additive; the image label and `health.contract` stay `2`.
 
 ## Changes from contract 1
 
@@ -977,6 +979,7 @@ Journaled as a detection-only `keys.rotated` entry.
   - `brand_asset_missing`: the brand names an image that isn't stored. Pages render without it until the control plane puts it again (§6.22).
   - `journal_near_quota`: the realm journal holds three quarters or more of its quota (`journal_quota_mib`, §6.5; 1 GiB by default);
   - `journal_over_quota`: the realm journal is over its quota. Changes that grant access (sign-up, enabling a member, adding a passkey, assigning a role, granting realm admin) are refused with `503` until it is under; changes that remove access, and every admin-socket op, still work. A journal never shrinks, so the remedy is to raise `journal_quota_mib` with `realm.apply`, after checking what grew it (`journal.export`).
+  - `store_unsettled`: `admin` could not check the realm's store (its main file could not be read steadily), so the realm is also `starting` and its ops are refused with `admin_starting` until a check succeeds; the message gives the reason.
 
   The list may be empty. Unknown codes are a contract change.
 - The top-level `warnings` list carries instance-level conditions with the same shape. It may be empty. The codes are:
@@ -1323,3 +1326,10 @@ The rules a schema can't express (also listed under `x-prose-only-rules` in `sch
 - The admin socket `v` is `1` in contract 2 as well. `health.contract` is `2`. Discovery, endpoint and cookie shapes are part of this contract.
 - Any change to this document, or to any schema, is a new contract version. Boxmunge vendors a byte-identical copy and pins its sha256 to the IdP image it pins.
 - The IdP refuses `v` values it does not implement.
+
+## Changes in 2.5
+
+Contract 2.5 adds to 2.4 and removes no field or shape.
+
+- §6.16, §9.1: `admin` reads a store's main file to check that a `-wal` with frames beside it is the store's own (§9.2 step 3) at start-up, in `restore.finalise`, and whenever the store file or its witness generation has changed since its last successful check in this process; routine ops on a checked realm do not read it again. Until a check succeeds (the main file can't be read steadily, for example while `front` checkpoints), the realm reports `starting` and its ops are refused with the retryable `admin_starting`. Only a main file that doesn't carry the witness generation makes the realm `awaiting_finalise`.
+- §6.16: a realm that is `starting` because `admin` could not check its store carries the new realm warning `store_unsettled`, whose message gives the reason (the file and the error).

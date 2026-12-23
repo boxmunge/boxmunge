@@ -465,6 +465,9 @@ class FakeIdp:
                 warnings.append({"code": "no_signable_admin", "message": f"Realm {r.slug} has no admin who can sign in."})
             if brand_images(r.brand) - set(r.assets):
                 warnings.append({"code": "brand_asset_missing", "message": f"Realm {r.slug} misses a brand image."})
+            if r.state == "starting" and not self.starting:
+                warnings.append({"code": "store_unsettled", "message": "The realm's store could not be checked: its main "
+                                 f"file {r.realm_id}.sqlite could not be read steadily for 500 ms."})
             last = r.journal[-1] if r.journal else None
             rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": "starting" if self.starting else r.state,
                          "store_schema": self.store_schema if ready else None, "active_kid": r.keys["active_kid"] if ready else None,

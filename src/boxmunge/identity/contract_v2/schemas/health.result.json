@@ -141,7 +141,8 @@
                     "no_signable_admin",
                     "brand_asset_missing",
                     "journal_near_quota",
-                    "journal_over_quota"
+                    "journal_over_quota",
+                    "store_unsettled"
                   ]
                 },
                 "message": {

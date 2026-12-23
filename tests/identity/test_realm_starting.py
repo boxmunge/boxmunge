@@ -108,7 +108,7 @@ def test_health_notes_it_once_and_warns_when_it_lasts(tmp_path, monkeypatch):
     root_health.write_record(paths, [first], now=root_check.NOW - timedelta(minutes=5))
     second = root_check.run(paths, fake)
     assert second.status == "warn" and "could not at the last check either" in second.detail
-    assert "start-up work" not in second.detail
+    assert "start-up work" not in second.detail and "could not be read steadily for 500 ms" in second.detail
     root_health.write_record(paths, [second], now=root_check.NOW - timedelta(minutes=5))
     assert root_check.run(paths, fake).status == "warn"
     fake.set_state("community", "ready")

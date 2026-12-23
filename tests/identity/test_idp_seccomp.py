@@ -37,9 +37,9 @@ def _profiles(directory, machine="x86_64"):
 
 # deploy/seccomp/<role>.json at the niobiumm commit image_source.json pins.
 VENDORED_SHA256 = {
-    "signer": "4f2079bc5fa352474c6cf5ca99dbdd8bacece5240472b7cad9182662773ad84a",
-    "admin": "48ede4432fa55eae6a93f56e1706e4ab29d8b91f4a2008f08cd8401c573bbda8",
-    "front": "621c306909f5de60fa86391f20d3a603b3228c3032e3537917adafd25bb9b03b",
+    "signer": "00e3ffadb5f0a08208b0db43817974ffeddf72a2cf9a4811bf64377ee1eae99e",
+    "admin": "ac56f96f2b260c1450e8374acbca2f96cf6b6e4a37b487f98025fe467b6e0288",
+    "front": "dd7cf4efb67f4250196f47957e96e699087356b539112b9e4af345ae9d3f9caa",
 }
 
 

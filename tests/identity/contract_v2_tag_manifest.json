@@ -1,8 +1,8 @@
 {
- "tag": "contract-v2.4",
- "commit": "a2ccc12d4601f4e8b701e6884603998868a2d538",
+ "tag": "contract-v2.5",
+ "commit": "ea1695bc76e6b26e95bf443f751440f6823dc952",
  "sha256": {
-  "CONTRACT.md": "afdbac292d760a4d70447166c589bb9ec887ac280014d337948583d495acc2bc",
+  "CONTRACT.md": "a9899e2c99da39bc2e58c331e04c73d09b5f2f1ecca0b689584f1df3ac6b195f",
   "resource-budget.json": "3f75a722fa24c48f6826eb1701b93732ed0c5f29191b11eee3062729552726f5",
   "resource-budget.schema.json": "a839da57494dcb272dc9fae6598afbd0afcc5886fedf1c8e27701fa987cd5e68",
   "schemas/asset.put.args.json": "9adadb5036506f021dc3e89bc8f5d52206900c86f4304a3021680a96de1de7dc",
@@ -17,7 +17,7 @@
   "schemas/export.snapshot.args.json": "6311d5806fa4b114a86564c038184da477db3208fe77a9c5c5ef60894d13999f",
   "schemas/export.snapshot.result.json": "ab887df60b737bed558d0b6899cadaf3fda42d65e2d4615387800eb8dff08b7a",
   "schemas/health.args.json": "9bc2e81e0627ac8733c94b5f0c93baacc014e13ec3b3a3dbf34fa5be814dc376",
-  "schemas/health.result.json": "da950be1117811835162a607c8f35ac873e0afed8bcd4e5fbbe4a4e78fe595ac",
+  "schemas/health.result.json": "e9ecd9f7bbd4bed2090da9c54487496c4ba5c5dd69f355deb68a880a3404cd2c",
   "schemas/index.json": "46af91c84e41d639e5420fe24e5758b55a3b55ed882ae6da44a55358edb22095",
   "schemas/invite.create.args.json": "c47f3e1d0c0bc5cf71b9458be3b12d6ba99eaa997b59adcca12c40278dc56a13",
   "schemas/invite.create.result.json": "c4af7d0cb46a08c79e9a12006975af1919305a3f013948b8bb0362ae7a9c8aea",
