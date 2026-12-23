@@ -290,7 +290,7 @@ Day to day, the realm admin page handles invites. These commands cover the rest;
 | `identity realms` | Each realm: state, auth host, user count, member projects. |
 | `identity status <project>` | The project's realm, state, roles, OIDC clients and brand, with contrast advice for the brand's colours. |
 | `identity invite <realm> [--role R]... [--realm-admin] [--ttl SECONDS]` | A one-time enrolment link, printed once with its `#` fragment, its expiry and roles. It is not stored. |
-| `identity members <realm>` | Users (by opaque id) and pending invites. |
+| `identity members <realm>` | Users (by opaque id) and pending invites. In a realm with thousands of members the list can be too large to show; it then says so. |
 | `identity disable <realm> <user-id>` / `enable` | Stop or allow a user's sign-in; disabling ends their sessions and refresh tokens. `<user-id>` is the id `members` shows, never an email. |
 | `identity reinvite <realm> <user-id> [--ttl SECONDS]` | A lost authenticator: removes the user's passkeys and sessions and prints a new enrolment link. |
 | `identity rotate-secret <project> [--staging] [--revoke-previous] [--revoke-sessions]` | A new client secret, written to `identity.env` (`identity-staging.env` with `--staging`) and never shown. `--revoke-previous` stops the old secret at once and also voids the enrolments that client started and nobody finished. |

@@ -318,7 +318,7 @@ class FakeIdp:
         for u in r.users:
             if u["user_id"] == uid:
                 return u
-        raise Refuse("conflict", "/args/user_id", "No such user in this realm.", "List members first.")
+        raise Refuse("invalid_value", "/args/user_id", f"Realm {r.slug} has no user {uid}.", "List members first.")
 
     def op_member_disable(self, args):
         r = self.ready_realm(args["realm"])

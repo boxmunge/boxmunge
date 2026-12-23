@@ -238,7 +238,39 @@ def test_unknown_project_and_realm_are_missing(box, capsys):
     assert box.run("status", "forum") == 66
     box.deploy("shop", manifest("shop"))
     assert box.run("members", "nosuch") == 66
-    assert box.run("disable", "shop", USER) == 66
+
+
+@pytest.mark.parametrize("verb", ["disable", "enable", "reinvite"])
+def test_a_change_to_an_unknown_user_or_realm_is_missing(box, capsys, verb):
+    """The op itself says so: no member list is read first."""
+    box.deploy("shop", manifest("shop"))
+    capsys.readouterr()
+    assert box.run(verb, "shop", USER) == 66
+    err = capsys.readouterr().err
+    assert f"Realm shop has no user {USER}." in err and "boxmunge identity members shop" in err
+    assert box.run(verb, "nosuch", USER) == 66
+    assert "nosuch" in capsys.readouterr().err
+    assert "member.list" not in [op for op, _ in box.fake.calls]
+
+
+@pytest.mark.parametrize("code, field", [("invalid_value", "/args/realm"), ("invalid_value", None),
+                                         ("conflict", "/args/user_id")])
+def test_another_refusal_of_a_member_change_stands_as_it_is(box, capsys, code, field):
+    box.deploy("shop", manifest("shop"))
+    capsys.readouterr()
+    box.fake.refuse_next["member.disable"] = (code, field, "Something else is wrong.", "Do that.")
+    assert box.run("disable", "shop", USER) == 65
+    err = capsys.readouterr().err
+    assert "Something else is wrong." in err and "has no user" not in err
+
+
+def test_a_member_list_too_large_to_show_says_so(box, capsys):
+    box.deploy("shop", manifest("shop"))
+    capsys.readouterr()
+    box.fake.refuse_next["member.list"] = ("cap_exceeded", None, "The answer is over 523,264 bytes.", "None.")
+    assert box.run("members", "shop") == 65
+    captured = capsys.readouterr()
+    assert captured.out == "" and "too large to show" in captured.err
 
 
 def test_rotate_writes_new_secret_and_returns_none(box, capsys):
