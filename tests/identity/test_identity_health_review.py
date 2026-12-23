@@ -73,7 +73,7 @@ def test_a_release_pin_other_than_the_verified_record_is_caught(box, monkeypatch
     monkeypatch.setattr("boxmunge.identity.service.box_pin", lambda: pin)
     monkeypatch.setattr("boxmunge.identity.image_check.box_pin", lambda: pin)
     docker = FakeDocker({n: f"ghcr.io/boxmunge/niobiumm@{OLD}" for n in host_paths.CONTAINERS})
-    state = identity_box.health_state(paths, docker, lambda: True, lambda: True, lambda p: 0)
+    state = identity_box.health_state(paths, docker, lambda: "active", lambda: True, lambda p: 0)
     assert state["digest"] == DIGEST and state["version"] is None
     assert set(docker.timeouts) == {identity_box.PROBE_TIMEOUT}
     probes(service=state)
@@ -215,7 +215,7 @@ def test_the_unit_probe_has_a_short_timeout(monkeypatch):
     monkeypatch.setattr(check.subprocess, "run", fake_run)
     from boxmunge.identity.service import ServiceError
     with pytest.raises(ServiceError, match="did not say within 10 s"):
-        check._unit_active()
+        check._unit_state()
     assert seen["timeout"] == identity_box.PROBE_TIMEOUT == 10
 
 

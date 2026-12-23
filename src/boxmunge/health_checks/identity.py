@@ -52,11 +52,12 @@ def _restore(realm: str, *flags: str) -> str:
     return as_root(" ".join(["boxmunge-server identity restore", realm, *flags]))
 
 
-def _unit_active() -> bool:
-    argv = ["systemctl", "is-active", "--quiet", identity_box.UNIT]
+def _unit_state() -> str:
+    """systemd's word for the unit: active, activating, failed, inactive, ..."""
+    argv = ["systemctl", "is-active", identity_box.UNIT]
     try:
         return subprocess.run(argv, capture_output=True, text=True, timeout=identity_box.PROBE_TIMEOUT,
-                              check=False).returncode == 0
+                              check=False).stdout.strip()
     except subprocess.TimeoutExpired:
         raise ServiceError(f"systemctl did not say within {identity_box.PROBE_TIMEOUT} s whether "
                            f"{identity_box.UNIT} runs") from None
@@ -74,7 +75,7 @@ def _unit_enabled() -> bool:
 
 def _service_state(paths: BoxPaths) -> dict:
     from boxmunge.identity.service import Docker
-    return identity_box.health_state(paths, Docker(), _unit_active, _unit_enabled)
+    return identity_box.health_state(paths, Docker(), _unit_state, _unit_enabled)
 
 
 def _ship_state(paths: BoxPaths) -> dict:
