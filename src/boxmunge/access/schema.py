@@ -7,21 +7,24 @@ access-tombstones.jsonl (tombstones.py) says what was revoked. The access file
 records the newest tombstone hash it knows (the head). An AccessView is the two
 together, and is what callers ask.
 
-An unknown field inside a row is an error that names it. An unknown top-level
-key is kept as parsed and written back, never interpreted.
+What a later release added is kept as parsed and written back, never interpreted:
+an unknown top-level key, and a row with an unknown principal type, preset or
+field, or one that belongs to such a row. That is an InertRow: never in force,
+and named in the notices. The owner's rows are strict, and so is every value of
+a known field: there an unknown field or a wrong value is an error that names it.
 """
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, fields, is_dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any, Callable, ClassVar, Mapping
 
 import yaml
 
 from boxmunge.access.ids import (
-    ACCESS_FILE, KEY_KINDS, AccessFileError, IdKind, check_id, data_name, hash_text, id_of, nonce_text,
+    ACCESS_FILE, KEY_KINDS, AccessFileError, IdKind, check_id, data_name, format_time, hash_text, id_of, nonce_text,
     nonempty, nullable, one_of, parse_public_key, parse_time, plugin_name, text, time_text, true_or_false,
     unique_list,
 )
@@ -34,6 +37,7 @@ VERSION = 2
 ACCESS_MAX_BYTES = 256 * 1024
 TOMBSTONES_NAME = "access-tombstones"          # the pointer in access.yml
 ALL_PROJECTS = "*"
+CLOCK_ALLOWANCE = timedelta(minutes=5)         # how far the clock may be behind an expiring row's own date
 # A read in a plugin grant, and the operation it opens.
 READS: Mapping[str, str] = MappingProxyType({"logs": "project.logs", "security": "security.project"})
 TIERS = ("observe", "operate", "manage")
@@ -162,6 +166,15 @@ class Pairing:
     expires_at: str | None
 
 
+@dataclass(frozen=True)
+class InertRow:
+    """A row this release cannot use: kept and written back as read, never in force."""
+    section: str
+    key: str                     # its id; a project's name, a flag's principal
+    raw: Mapping[Any, Any]
+    reason: str
+
+
 _PRINCIPAL_ID, _PROJECT_ID = id_of(IdKind.PRINCIPAL), id_of(IdKind.PROJECT)
 _RECEIPT = id_of(IdKind.RECEIPT)
 _LABELLED = {"label": text, "created_at": time_text}
@@ -190,6 +203,7 @@ _CHECKS[Pairing] = {
     "provider": lambda value, path: _row(PairingProvider, value, path), "data": unique_list(data_name),
     "events": true_or_false, "approved_by": _PRINCIPAL_ID, "receipt": _RECEIPT, "created_at": time_text,
     "expires_at": nullable(time_text)}
+_NESTED = {Pairing: {"consumer": PairingConsumer, "provider": PairingProvider}}
 _PRINCIPAL_TYPES = {cls.TYPE: cls for cls in (OwnerPrincipal, AgentPrincipal, PluginPrincipal, WorkloadPrincipal)}
 
 
@@ -198,6 +212,20 @@ def _row(cls, value, path, extra=()):
     optional = {"approvals"} & set(checks)
     check_fields(value, path, (set(checks) | set(extra)) - optional, optional)
     return cls(**{name: check(value[name], f"{path}.{name}") for name, check in checks.items() if name in value})
+
+
+def _known(cls, value, path, extra=()):
+    """(*value* without the fields this release does not know, why they make the row inert or None)"""
+    known, reason = {}, None
+    for name, item in _mapped(value, path).items():
+        if name not in _CHECKS[cls] and name not in extra:
+            reason = reason or f"it has a field this release does not know (`{shown(name)}`)"
+            continue
+        if name in _NESTED.get(cls, {}):
+            item, nested = _known(_NESTED[cls][name], item, f"{path}.{name}")
+            reason = reason or nested
+        known[name] = item
+    return known, reason
 
 
 @dataclass(frozen=True)
@@ -210,13 +238,18 @@ class AccessFile:
     flags: Mapping[str, Flags]                 # by plugin principal
     pairings: tuple[Pairing, ...]
     head: str                                  # the newest tombstone hash known here
+    inert: tuple[InertRow, ...] = ()
     extra: Mapping[Any, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def notices(self) -> tuple[str, ...]:
-        return tuple(f"{grant.id}: approvals: envelope needs 0.14.4; treated as confirm until then"
-                     for grant in self.grants
-                     if isinstance(grant, PluginGrant) and grant.approvals == "envelope")
+        envelopes = (f"{grant.id}: approvals: envelope needs 0.14.4; treated as confirm until then"
+                     for grant in self.grants if isinstance(grant, PluginGrant) and grant.approvals == "envelope")
+        return (*envelopes, *(f"{row.section}: {row.key} is kept but not in force: {row.reason}"
+                              for row in self.inert))
+
+    def inert_in(self, section: str) -> tuple[InertRow, ...]:
+        return tuple(row for row in self.inert if row.section == section)
 
 
 # --- parsing ----------------------------------------------------------------
@@ -281,32 +314,72 @@ def _access(raw) -> AccessFile:
     missing = [name for name in _KNOWN if name not in raw]
     if missing:
         raise ValueError(f"Missing required section {', '.join(missing)}.")
+    owner = check_id(IdKind.PRINCIPAL, raw["owner"], "owner")
+    inert, unused = [], set()                  # unused: the ids of inert projects and principals
+
+    def in_force(section, key, value, reason, *belongs_to) -> bool:
+        held = next((id for id in belongs_to if id in unused), None)
+        reason = reason or (held and f"it belongs to {held}, which is not in force")
+        if reason:
+            inert.append(InertRow(section, key, MappingProxyType(value), reason))
+        return not reason
+
     projects = {}
-    for name, row in _mapped(raw["projects"], "projects").items():
+    for name, value in _mapped(raw["projects"], "projects").items():
         validate_storage_project_name(name)
-        projects[name] = _row(Project, row, f"projects.{name}")
-    _unique([row.id for row in projects.values()], "projects", "id")
+        known, reason = _known(Project, value, f"projects.{name}")
+        row = _row(Project, known, f"projects.{name}")
+        if in_force("projects", name, value, reason):
+            projects[name] = row
+        else:
+            unused.add(row.id)
     principals = {}
-    for key, row in _mapped(raw["principals"], "principals").items():
+    for key, value in _mapped(raw["principals"], "principals").items():
         path = f"principals.{check_id(IdKind.PRINCIPAL, key, f'principals key {shown(key)}')}"
-        cls = _PRINCIPAL_TYPES[one_of(tuple(_PRINCIPAL_TYPES))(_mapped(row, path).get("type"), f"{path}.type")]
-        principals[key] = _row(cls, row, path, ("type",))
+        kind = text(_mapped(value, path).get("type"), f"{path}.type")
+        cls, row, reason = _PRINCIPAL_TYPES.get(kind), None, f"this release does not know principal type `{shown(kind)}`"
+        if cls:
+            known, reason = (value, None) if cls is OwnerPrincipal else _known(cls, value, path, ("type",))
+            row = _row(cls, known, path, ("type",))
+        if in_force("principals", key, value, reason, getattr(row, "project", None)):
+            principals[key] = row
+        else:
+            unused.add(key)
     credentials = {}
-    for key, row in _mapped(raw["credentials"], "credentials").items():
+    for key, value in _mapped(raw["credentials"], "credentials").items():
         path = f"credentials.{check_id(IdKind.CREDENTIAL, key, f'credentials key {shown(key)}')}"
-        credentials[key] = _credential(_row(Credential, row, path), path)
-    flags = {key: _row(Flags, row, f"flags.{shown(key)}") for key, row in _mapped(raw["flags"], "flags").items()}
-    grants = tuple(_grant(row, f"grants[{n}]", principals) for n, row in enumerate(_list(raw["grants"], "grants")))
-    pairings = tuple(_row(Pairing, row, f"pairings[{n}]")
-                     for n, row in enumerate(_list(raw["pairings"], "pairings")))
+        of_owner = _mapped(value, path).get("principal") == owner
+        known, reason = (value, None) if of_owner else _known(Credential, value, path)
+        row = _credential(_row(Credential, known, path), path)
+        if in_force("credentials", key, value, reason, row.principal):
+            credentials[key] = row
+    grants = []
+    for n, value in enumerate(_list(raw["grants"], "grants")):
+        row, reason = _grant(value, f"grants[{n}]", principals, unused)
+        if in_force("grants", value["id"], value, reason, value["principal"], getattr(row, "project", None)):
+            grants.append(row)
+    flags = {}
+    for key, value in _mapped(raw["flags"], "flags").items():
+        path = f"flags.{check_id(IdKind.PRINCIPAL, key, f'flags key {shown(key)}')}"
+        known, reason = _known(Flags, value, path)
+        row = _row(Flags, known, path)
+        if in_force("flags", key, value, reason, key):
+            flags[key] = row
+    pairings = []
+    for n, value in enumerate(_list(raw["pairings"], "pairings")):
+        known, reason = _known(Pairing, value, f"pairings[{n}]")
+        row = _row(Pairing, known, f"pairings[{n}]")
+        if in_force("pairings", row.id, value, reason, row.consumer.project, row.consumer.principal,
+                    row.provider.project):
+            pairings.append(row)
     pointer = raw["tombstones"]
     check_fields(pointer, "tombstones", ("file", "head"))
     if pointer["file"] != TOMBSTONES_NAME:
         raise ValueError(f"tombstones.file must be {TOMBSTONES_NAME}.")
     access = AccessFile(
-        check_id(IdKind.PRINCIPAL, raw["owner"], "owner"), MappingProxyType(projects),
-        MappingProxyType(principals), MappingProxyType(credentials), grants, MappingProxyType(flags), pairings,
-        hash_text(pointer["head"], "tombstones.head"),
+        owner, MappingProxyType(projects), MappingProxyType(principals), MappingProxyType(credentials),
+        tuple(grants), MappingProxyType(flags), tuple(pairings), hash_text(pointer["head"], "tombstones.head"),
+        tuple(inert),
         MappingProxyType({key: value for key, value in raw.items() if key not in _KNOWN}))
     _check_references(access)
     return access
@@ -342,18 +415,30 @@ def _credential(row: Credential, path: str) -> Credential:
     return row
 
 
-def _grant(value, path, principals) -> Grant:
-    holder = principals.get(check_id(IdKind.PRINCIPAL, _mapped(value, path).get("principal"), f"{path}.principal"))
-    if isinstance(holder, AgentPrincipal):
-        return _row(PresetGrant, value, path)
-    if not isinstance(holder, PluginPrincipal):
+def _grant(value, path, principals, unused) -> tuple[Grant | None, str | None]:
+    """(the grant, None), or (None, why it is inert), or (None, None) when its holder is."""
+    holder = check_id(IdKind.PRINCIPAL, _mapped(value, path).get("principal"), f"{path}.principal")
+    check_id(IdKind.GRANT, value.get("id"), f"{path}.id")
+    if holder in unused:
+        return None, None
+    cls = {AgentPrincipal: PresetGrant, PluginPrincipal: PluginGrant}.get(type(principals.get(holder)))
+    if cls is None:
         raise ValueError(f"{path}.principal must be a project-agent or plugin principal in this file.")
-    grant = _row(PluginGrant, value, path)
+    known, reason = _known(cls, value, path)
+    if cls is PresetGrant and "preset" in known and text(known["preset"], f"{path}.preset") not in PRESETS:
+        reason = f"this release does not know preset `{shown(known.pop('preset'))}`"
+    if reason:                       # a shape of a later release: it may lack fields too
+        for name, item in known.items():
+            _CHECKS[cls][name](item, f"{path}.{name}")
+        return None, reason
+    grant = _row(cls, value, path)
+    if cls is PresetGrant:
+        return grant, None
     if grant.project == ALL_PROJECTS and grant.reads:
         raise ValueError(f'{path}.reads must be empty on project "*".')
     if grant.tier is None and not grant.reads:
         raise ValueError(f"{path}.tier may be null only when reads names something.")
-    return grant
+    return grant, None
 
 
 def _check_references(access: AccessFile) -> None:
@@ -367,6 +452,12 @@ def _check_references(access: AccessFile) -> None:
         if value not in projects:
             raise ValueError(f"{path} names a project that is not enrolled in this file.")
 
+    def unique(rows, section, name):
+        """An inert row counts too: a later release will use it again."""
+        _unique([*(getattr(row, name) for row in rows), *(row.raw[name] for row in access.inert_in(section))],
+                section, name)
+
+    unique(access.projects.values(), "projects", "id")
     principal(access.owner, "owner", OwnerPrincipal)
     if sum(isinstance(row, OwnerPrincipal) for row in kinds.values()) != 1:
         raise ValueError("principals must hold exactly one owner.")
@@ -376,15 +467,15 @@ def _check_references(access: AccessFile) -> None:
             project(row.project, f"principals.{key}.project")
     for key, row in access.credentials.items():
         principal(row.principal, f"credentials.{key}.principal", OwnerPrincipal, AgentPrincipal)
-    _unique([row.fingerprint for row in access.credentials.values()], "credentials", "fingerprint")
-    _unique([grant.id for grant in access.grants], "grants", "id")
+    unique(access.credentials.values(), "credentials", "fingerprint")
+    unique(access.grants, "grants", "id")
     _unique([f"{grant.principal} on {grant.project}" for grant in access.grants], "grants", "principal")
     for n, grant in enumerate(access.grants):
         if grant.project != ALL_PROJECTS:
             project(grant.project, f"grants[{n}].project")
     for key in access.flags:
-        principal(key, f"flags.{shown(key)}", PluginPrincipal)
-    _unique([row.id for row in access.pairings], "pairings", "id")
+        principal(key, f"flags.{key}", PluginPrincipal)
+    unique(access.pairings, "pairings", "id")
     for n, row in enumerate(access.pairings):
         path = f"pairings[{n}]"
         project(row.consumer.project, f"{path}.consumer.project")
@@ -400,13 +491,14 @@ def _check_references(access: AccessFile) -> None:
 
 # --- rendering --------------------------------------------------------------
 
-def _plain(value):
+def plain(value):
+    """A row, or any part of one, as it is written."""
     if is_dataclass(value):
         kind = {"type": value.TYPE} if hasattr(value, "TYPE") else {}
-        return kind | {item.name: _plain(getattr(value, item.name)) for item in fields(value)}
+        return kind | {item.name: plain(getattr(value, item.name)) for item in fields(value)}
     if isinstance(value, Mapping):
-        return {key: _plain(item) for key, item in value.items()}
-    return [_plain(item) for item in value] if isinstance(value, tuple) else value
+        return {key: plain(item) for key, item in value.items()}
+    return [plain(item) for item in value] if isinstance(value, tuple) else value
 
 
 def _same(left, right) -> bool:
@@ -421,13 +513,26 @@ def _same(left, right) -> bool:
     return repr(left) == repr(right) if isinstance(left, (float, datetime)) else left == right
 
 
+def _opaque(access: AccessFile) -> list:
+    """What this release does not interpret, to compare as plain data."""
+    return [dict(access.extra), [[row.section, row.key, dict(row.raw)] for row in access.inert]]
+
+
 def render_access(access: AccessFile) -> bytes:
     """The bytes to write, read back and compared before they are returned."""
     clash = [name for name in _KNOWN if name in access.extra]
     if clash:
         raise AccessFileError(f"{ACCESS_FILE} cannot be written: {clash[0]} is not an unknown key.")
     document = {"version": VERSION, "owner": access.owner}
-    document |= {name: _plain(getattr(access, name)) for name in _KNOWN[2:-1]}
+    document |= {name: plain(getattr(access, name)) for name in _KNOWN[2:-1]}
+    for row in access.inert:
+        section = document[row.section]
+        if isinstance(section, list):
+            section.append(dict(row.raw))
+        elif row.key in section:
+            raise AccessFileError(f"{ACCESS_FILE} cannot be written: {row.section} has {row.key} twice.")
+        else:
+            section[row.key] = dict(row.raw)
     document["tombstones"] = {"file": TOMBSTONES_NAME, "head": access.head}
     try:
         dumped = yaml.dump(document | dict(access.extra), Dumper=_Dumper, sort_keys=False, width=float("inf"))
@@ -435,7 +540,7 @@ def render_access(access: AccessFile) -> bytes:
     except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise AccessFileError(f"{ACCESS_FILE} cannot be written: {exc}") from exc
     back = _parse(data)
-    if replace(back, extra=access.extra) != access or not _same(dict(back.extra), dict(access.extra)):
+    if replace(back, extra=access.extra, inert=access.inert) != access or not _same(_opaque(back), _opaque(access)):
         raise AccessFileError(f"{ACCESS_FILE} cannot be written: a value would change when read back.")
     return data
 
@@ -456,8 +561,10 @@ class AccessView:
         return next((entry for entry in reversed(self.ledger.entries) if entry.fingerprint == fingerprint), None)
 
     def credential_for_key(self, fingerprint: str) -> str | None:
-        """The credential id holding this key, active or not."""
-        return next((key for key, row in self.access.credentials.items() if row.fingerprint == fingerprint), None)
+        """The credential id holding this key, active or not; credential_refusal says why not."""
+        held = {row.fingerprint: key for key, row in self.access.credentials.items()}
+        held |= {row.raw["fingerprint"]: row.key for row in self.access.inert_in("credentials")}
+        return held.get(fingerprint)
 
     def project_name(self, project_id: str) -> str | None:
         return next((name for name, row in self.access.projects.items()
@@ -467,7 +574,9 @@ class AccessView:
         """Why this credential may not be used now, or None."""
         row = self.access.credentials.get(credential_id)
         if row is None:
-            return f"{credential_id} is not an enrolled key."
+            kept = next((row for row in self.access.inert_in("credentials") if row.key == credential_id), None)
+            return (f"{credential_id} is enrolled but not in force: {kept.reason}." if kept
+                    else f"{credential_id} is not an enrolled key.")
         owner = row.principal == self.access.owner
         if self.ledger.fault and not owner:
             return f"Project keys are refused: {self.ledger.fault}"
@@ -484,11 +593,15 @@ class AccessView:
             hashes = {entry.hash for entry in self.ledger.entries}
             if not (self.ledger.fault and row.reinstates not in hashes):
                 return f"{credential_id} was reinstated against a revocation that is not the newest for its key."
-        return _expired(credential_id, row.expires_at, now)
+        return (None if owner else _clock_behind(credential_id, row.added_at, row.expires_at, now)) \
+            or _expired(credential_id, row.expires_at, now)
 
     def grant_refusal(self, grant: Grant, now: datetime) -> str | None:
         """Why this grant is not in force now, or None."""
-        return self._refusal((grant.id, grant.principal, grant.project), getattr(grant, "expires_at", None), now)
+        refusal = self._refusal((grant.id, grant.principal, grant.project), getattr(grant, "expires_at", None), now)
+        if refusal or not isinstance(grant, PresetGrant):
+            return refusal
+        return _clock_behind(grant.id, grant.granted_at, grant.expires_at, now)
 
     def grants_for(self, principal_id: str, now: datetime) -> tuple[Grant, ...]:
         """The grants in force; empty for the owner, whose authority is implicit."""
@@ -520,6 +633,14 @@ class AccessView:
 
 def _revoked(what: str, entry: Tombstone) -> str:
     return f"{what} was revoked at {entry.revoked_at}: {entry.reason}"
+
+
+def _clock_behind(what: str, since: str, expires_at: str | None, now: datetime) -> str | None:
+    """An expiry means nothing while the clock is before the day the row was made."""
+    if expires_at is None or parse_time(since) - now <= CLOCK_ALLOWANCE:
+        return None
+    return (f"The box's clock is behind: it says {format_time(now)}, but {what} was added at {since}. Correct the "
+            f"clock; if {what} was added while the clock was ahead, revoke it and add it again.")
 
 
 def _expired(what: str, expires_at: str | None, now: datetime) -> str | None:

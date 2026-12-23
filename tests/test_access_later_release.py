@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What a later release may leave in the access files: kept, reported, never in force."""
+from __future__ import annotations
+
+import logging
+
+import pytest
+import yaml
+
+from boxmunge.access.ids import AccessFileError
+from boxmunge.access.schema import AccessView, parse_access, render_access, replace
+from boxmunge.access.tombstones import GENESIS, next_tombstone, read_ledger
+from tests.access_helpers import (
+    AGENT, AGENT_GRANT, AGENT_KEY, BLOG, BOX_GRANT, NOW, OWNER, OWNER_KEY, PAIRING, PLUGIN, PLUGIN_GRANT, SHOP,
+    WORKLOAD, changed, credential_row, document_bytes, later_chain, make_document, make_id, make_key, make_view,
+    parse_document,
+)
+
+ODD = {"deep": [1, 2.5, None, {"when": "2026-01-31"}], "on": "yes", "n": 10 ** 30}
+
+
+def _inert(access):
+    return {(row.section, row.key) for row in access.inert}
+
+
+def _kept(document):
+    """The parsed file, after checking that a rewrite keeps every key and value."""
+    access = parse_document(document)
+    written = yaml.safe_load(render_access(access))
+    for section in ("grants", "pairings"):
+        written[section].sort(key=lambda row: row["id"])
+        document[section].sort(key=lambda row: row["id"])
+    assert repr(_sorted(written)) == repr(_sorted(document))
+    again = parse_access(render_access(access))
+    assert again.inert == access.inert and render_access(again) == render_access(access)
+    return access
+
+
+def _sorted(document):
+    """Rows in key order; what is inside a row keeps its own order."""
+    return {name: dict(sorted(value.items())) if name in ("projects", "principals", "credentials", "flags") else value
+            for name, value in document.items()}
+
+
+@pytest.mark.parametrize("path, inert", [
+    (["projects", "shop"], {("projects", "shop"), ("principals", WORKLOAD), ("grants", AGENT_GRANT),
+                            ("grants", PLUGIN_GRANT), ("pairings", PAIRING)}),
+    (["principals", AGENT], {("principals", AGENT), ("credentials", AGENT_KEY), ("grants", AGENT_GRANT)}),
+    (["principals", PLUGIN], {("principals", PLUGIN), ("grants", PLUGIN_GRANT), ("grants", BOX_GRANT),
+                              ("flags", PLUGIN)}),
+    (["principals", WORKLOAD], {("principals", WORKLOAD), ("pairings", PAIRING)}),
+    (["credentials", AGENT_KEY], {("credentials", AGENT_KEY)}),
+    (["grants", 0], {("grants", AGENT_GRANT)}), (["grants", 1], {("grants", PLUGIN_GRANT)}),
+    (["flags", PLUGIN], {("flags", PLUGIN)}), (["pairings", 0], {("pairings", PAIRING)}),
+    (["pairings", 0, "consumer"], {("pairings", PAIRING)}), (["pairings", 0, "provider"], {("pairings", PAIRING)}),
+])
+def test_a_row_with_an_unknown_field_is_kept_and_not_in_force(path, inert, caplog):
+    with caplog.at_level(logging.WARNING, logger="boxmunge"):
+        access = _kept(changed([*path, "colour"], ODD))
+    assert _inert(access) == inert and len(access.notices) == len(inert)
+    assert "(`colour`)" in access.notices[0] and access.notices[0] in caplog.text
+    view = AccessView(access, read_ledger(None, GENESIS))
+    assert view.credential_refusal(OWNER_KEY, NOW) is None
+    in_force = {("grants", grant.id) for id in (AGENT, PLUGIN) for grant in view.grants_for(id, NOW)}
+    assert not in_force & inert
+    assert view.security_view(PLUGIN) == (("flags", PLUGIN) not in inert)
+
+
+@pytest.mark.parametrize("path, value, message", [
+    (["principals", AGENT, "label"], "", "label must be"), (["credentials", AGENT_KEY, "added_at"], "now", "added_at"),
+    (["credentials", AGENT_KEY, "fingerprint"], "SHA256:x", "fingerprint does not match"),
+    (["grants", 0, "granted_at"], 5, "granted_at"), (["grants", 0, "preset"], None, "preset"),
+    (["grants", 1, "tier"], "owner", "tier must be"), (["pairings", 0, "events"], "yes", "events must be"),
+    (["projects", "shop", "id"], "shop", "projects.shop.id"), (["flags", PLUGIN, "security_view"], 1, "true or false"),
+])
+def test_a_wrong_value_in_a_known_field_is_still_refused(path, value, message):
+    document = changed(path, value)
+    row = document
+    for step in path[:-1]:
+        row = row[step]
+    row["colour"] = "red"
+    with pytest.raises(AccessFileError, match=message):
+        parse_document(document)
+
+
+def test_an_unknown_principal_type_takes_its_keys_and_grants_with_it():
+    document = make_document()
+    document["principals"][AGENT] = {"type": "operator", "team": ODD}
+    document["grants"][0] = {"id": AGENT_GRANT, "principal": AGENT, "over": ["shop", "blog"]}
+    access = _kept(document)
+    assert _inert(access) == {("principals", AGENT), ("credentials", AGENT_KEY), ("grants", AGENT_GRANT)}
+    view = AccessView(access, read_ledger(None, GENESIS))
+    # Refused by name, never a project key that merely has no grants.
+    refusal = view.credential_refusal(AGENT_KEY, NOW)
+    assert view.credential_for_key(make_key(2).fingerprint) == AGENT_KEY
+    assert f"{AGENT_KEY} is enrolled but not in force: it belongs to {AGENT}" in refusal
+    assert view.grants_for(AGENT, NOW) == ()
+
+
+def test_an_unknown_preset_or_grant_shape_is_kept_and_not_in_force():
+    access = _kept(changed(["grants", 0, "preset"], "admin"))
+    assert access.notices == (f"grants: {AGENT_GRANT} is kept but not in force: this release does not know preset "
+                              "`admin`",)
+    for row in ({"preset": "admin", "colour": 1}, {"preset": "maintain", "approvals": "confirm"}, {"over": ["shop"]}):
+        document = make_document()
+        document["grants"][0] = {"id": AGENT_GRANT, "principal": AGENT} | row
+        assert _inert(_kept(document)) == {("grants", AGENT_GRANT)}
+
+
+def test_a_row_that_names_nothing_in_the_file_is_still_refused():
+    for path in (["credentials", AGENT_KEY, "principal"], ["grants", 0, "principal"]):
+        with pytest.raises(AccessFileError, match="principal"):
+            parse_document(changed(path, make_id("pr", 9)))
+
+
+def test_the_key_and_ids_of_an_inert_row_stay_taken():
+    document = changed(["principals", AGENT, "type"], "operator")
+    document["credentials"][make_id("cr", 7)] = credential_row(OWNER, 2)
+    with pytest.raises(AccessFileError, match="credentials has fingerprint .* twice"):
+        parse_document(document)
+    document = changed(["grants", 0, "colour"], 1)
+    document["grants"][1]["id"] = AGENT_GRANT
+    with pytest.raises(AccessFileError, match="grants has id .* twice"):
+        parse_document(document)
+    document = changed(["projects", "shop", "colour"], 1)
+    document["projects"]["blog"]["id"] = SHOP
+    with pytest.raises(AccessFileError, match="projects has id .* twice"):
+        parse_document(document)
+
+
+def test_an_inert_row_that_would_change_is_not_written():
+    access = parse_document(changed(["grants", 0, "colour"], 1))
+    row = access.inert[0]
+    for raw in (dict(row.raw) | {"colour": (1, 2)}, dict(row.raw) | {"colour": object()},
+                {name: value for name, value in row.raw.items() if name != "colour"}):
+        with pytest.raises(AccessFileError, match="cannot be written"):
+            render_access(replace(access, inert=(replace(row, raw=raw),)))
+    ordered = document_bytes(make_document()).replace(b"tier: manage", b"tier: manage\n  steps: !!omap [a: 1]")
+    with pytest.raises(AccessFileError, match="cannot be written"):
+        render_access(parse_access(ordered))
+
+
+# --- tombstones -------------------------------------------------------------
+
+def test_an_unknown_kind_revokes_by_its_id_and_by_its_fingerprint():
+    data, head = later_chain({"kind": "device", "id": AGENT_KEY, "colour": ODD})
+    view = make_view(data, head)
+    assert view.ledger.fault is None and view.ledger.entries[0].line == data
+    assert f"{AGENT_KEY} was revoked" in view.credential_refusal(AGENT_KEY, NOW)
+    data, head = later_chain({"kind": "device", "id": "dv_1", "fingerprint": make_key(2).fingerprint})
+    assert "this key was revoked" in make_view(data, head).credential_refusal(AGENT_KEY, NOW)
+    data, head = later_chain({"kind": "device", "id": BLOG})
+    assert make_view(data, head).project_name(BLOG) is None
+
+
+@pytest.mark.parametrize("fields", [{"colour": ODD}, {"extra": {"a": 1}}, {"fingerprint": None}, {"fingerprint": [1]},
+                                    {"by": "svc:portal"}])
+def test_fields_a_later_release_added_are_kept_in_the_chain(fields):
+    data, head = later_chain({"id": PLUGIN_GRANT} | fields, {})
+    ledger = read_ledger(data, head)
+    assert ledger.fault is None and b"".join(entry.line for entry in ledger.entries) == data
+    assert [grant.id for grant in make_view(data, head).grants_for(PLUGIN, NOW)] == [BOX_GRANT]
+    after = next_tombstone(ledger, kind="grant", id=AGENT_GRANT, by=OWNER, reason="x", revoked_at=NOW)
+    assert read_ledger(data + after.line, after.hash).fault is None
+
+
+@pytest.mark.parametrize("fields", [{"id": 5}, {"kind": ""}, {"revoked_at": "now"}, {"by": "root"}, {"reason": None},
+                                    {"kind": "credential", "id": AGENT_KEY}, {"kind": "grant", "id": "dv_1"}])
+def test_a_wrong_value_that_every_line_has_is_a_fault(fields):
+    data, head = later_chain(fields)
+    assert "corrupt at line 1" in read_ledger(data, head).fault
+
+
+def test_this_release_writes_only_the_kinds_and_services_it_knows():
+    ledger = read_ledger(None, GENESIS)
+    with pytest.raises(ValueError, match="kind must be"):
+        next_tombstone(ledger, kind="device", id="dv_1", by=OWNER, reason="x", revoked_at=NOW)
+    with pytest.raises(ValueError, match="by must be"):
+        next_tombstone(ledger, kind="grant", id=AGENT_GRANT, by="svc:portal", reason="x", revoked_at=NOW)

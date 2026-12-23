@@ -5,19 +5,24 @@ Each line is one revocation and carries the hash of the line before it. The
 access file records the newest hash it knows (the head), so a file that was cut
 short or changed is noticed. Pure functions over bytes; the store does the
 opening, locking and writing.
+
+A line written by a later release may have a kind or fields unknown here. It
+still counts, by its id and by its fingerprint if it has one, and is kept.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
+from typing import Any, Mapping
 
 from boxmunge.access.ids import (
     ACCESS_FILE, FINGERPRINT_RE, AccessFileError, IdKind, check_id, format_time, is_id, is_service_id, one_of,
     text, time_text,
 )
-from boxmunge.closed_manifest import check_fields, shown
+from boxmunge.closed_manifest import shown
 
 TOMBSTONES_FILE = "/var/lib/boxmunge/access/access-tombstones.jsonl"
 TOMBSTONES_MAX_BYTES = 4 * 1024 * 1024
@@ -26,6 +31,8 @@ REPAIR_COMMAND = "sudo boxmunge-server access verify --repair"
 
 _TOMBSTONE_KINDS = {kind.name.lower(): kind for kind in (
     IdKind.CREDENTIAL, IdKind.GRANT, IdKind.PRINCIPAL, IdKind.PROJECT, IdKind.PAIRING)}
+_BY = "by must be a principal id or a platform service."
+_REQUIRED = ("seq", "kind", "id", "revoked_at", "by", "reason", "prev")
 
 
 def _canonical(record: dict) -> bytes:
@@ -43,30 +50,39 @@ class Tombstone:
     reason: str
     prev: str
     hash: str
+    extra: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))   # what a later release wrote
 
     @property
     def line(self) -> bytes:
         """The whole line to append, newline included."""
-        return _canonical({key: value for key, value in vars(self).items() if value is not None}) + b"\n"
+        known = {key: value for key, value in vars(self).items() if key != "extra" and value is not None}
+        return _canonical(known | dict(self.extra)) + b"\n"
 
 
 def _tombstone(record: dict, seq: int, prev: str) -> Tombstone:
     """*record*, without its hash, checked as entry *seq* after *prev*."""
-    kind = one_of(tuple(_TOMBSTONE_KINDS))(record.get("kind"), "kind")
-    names = ["seq", "kind", "id", "revoked_at", "by", "reason", "prev"]
-    check_fields(record, "tombstone", names + (["fingerprint"] if kind == "credential" else []))
+    missing = [name for name in _REQUIRED if name not in record]
+    if missing:
+        raise ValueError(f"it has no {missing[0]}")
     if type(record["seq"]) is not int or record["seq"] != seq or record["prev"] != prev:
         raise ValueError("it does not follow the line before it")
-    check_id(_TOMBSTONE_KINDS[kind], record["id"], "id")
+    kind = text(record["kind"], "kind")
+    if kind in _TOMBSTONE_KINDS:
+        check_id(_TOMBSTONE_KINDS[kind], record["id"], "id")
+    text(record["id"], "id")
     time_text(record["revoked_at"], "revoked_at")
     text(record["reason"], "reason")
-    if not is_id(IdKind.PRINCIPAL, record["by"]) and not is_service_id(record["by"]):
-        raise ValueError("by must be a principal id or a platform service.")
+    # Any service counts here: a later release may have more of them.
+    if not is_id(IdKind.PRINCIPAL, record["by"]) and not text(record["by"], "by").startswith("svc:"):
+        raise ValueError(_BY)
     fingerprint = record.get("fingerprint")
     if kind == "credential" and (not isinstance(fingerprint, str) or not FINGERPRINT_RE.fullmatch(fingerprint)):
         raise ValueError("fingerprint must be a SHA256 key fingerprint.")
     digest = "sha256:" + hashlib.sha256(_canonical(record)).hexdigest()
-    return Tombstone(**{"fingerprint": None, **record}, hash=digest)
+    known = {name: record[name] for name in _REQUIRED}
+    known["fingerprint"] = fingerprint if isinstance(fingerprint, str) else None
+    kept = {name: value for name, value in record.items() if known.get(name) is None}
+    return Tombstone(**known, hash=digest, extra=MappingProxyType(kept))
 
 
 @dataclass(frozen=True)
@@ -122,6 +138,10 @@ def next_tombstone(ledger: Ledger, *, kind: str, id: str, by: str, reason: str, 
     """The entry that follows *ledger*; its hash is the head to record."""
     if ledger.fault:
         raise AccessFileError(f"Nothing was revoked. {ledger.fault}")
+    if one_of(tuple(_TOMBSTONE_KINDS))(kind, "kind") != "credential" and fingerprint is not None:
+        raise ValueError("fingerprint belongs to a credential only.")
+    if not is_id(IdKind.PRINCIPAL, by) and not is_service_id(by):
+        raise ValueError(_BY)
     if any(entry.id == id for entry in ledger.entries):
         raise AccessFileError(f"{id} is already revoked.")
     seq = len(ledger.entries) + 1
