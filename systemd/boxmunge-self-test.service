@@ -14,5 +14,6 @@ StandardError=journal
 # TEARDOWN_LIMIT), ten minutes apart, fit in this; with the stop below it ends before the 16:00 auto-update.
 TimeoutStartSec=80min
 # SIGTERM: the run itself removes its containers, network and volume before
-# it exits. What a killed run leaves, the next health tick removes.
+# it exits. What a killed run leaves, the next health tick removes. An upgrade
+# the owner starts waits 90 seconds of this, then kills the run (selftest.sh).
 TimeoutStopSec=5min

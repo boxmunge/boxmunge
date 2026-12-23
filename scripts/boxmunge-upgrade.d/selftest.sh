@@ -9,9 +9,9 @@ SELF_TEST_SERVICE="boxmunge-self-test.service"
 # The start of the service (systemd's invocation id) a run here stopped. The
 # self-test reads it (boxmunge.self_test_stop), and records a skip, not a failure.
 SELF_TEST_STOPPED_FILE="$UPGRADE_ROOT_DIR/self-test-stopped"
-# The service removes its containers when stopped, within its TimeoutStopSec
-# (5 minutes); systemd kills what is left of it then.
-SELF_TEST_STOP_SECS=330
+# How long the owner waits for a stopped run to remove its containers and let
+# go of the lock, then, once the whole service is killed, for the kernel to.
+SELF_TEST_STOP_SECS=90
 SELF_TEST_LOCK_SECS=30
 # Test knob only, as JOBS_GATE_WAIT_SECS is (locks.sh).
 SELF_TEST_PROC="${SELF_TEST_PROC:-/proc}"
@@ -45,15 +45,30 @@ sys.exit(0 if any(holds(fd) for fd in fds) else 1)' "$LOCK_FILE" "$SELF_TEST_PRO
 }
 
 # stop_self_test_for_upgrade: upgrade.lock (fd 9) is held. If the weekly
-# self-test holds it, stop that and take the lock; otherwise return 1.
+# self-test holds it, stop that and take the lock; otherwise return 1. A run
+# that does not let go in time is killed, every process of the service with
+# it, but only while it is still the holder. The next health tick or
+# self-test removes what a killed run leaves (boxmunge.self_test_schedule).
 stop_self_test_for_upgrade() {
     local invocation
     invocation="$(self_test_invocation)" || return 1
-    log "Stopping the weekly self-test, which is running, to go ahead; it runs again next week"
+    log "Stopping the weekly self-test, which is running, to go ahead; this can take a minute or two, and it runs again next week"
     bm_log info upgrade "Stopping the weekly self-test to go ahead"
     write_root_file "$SELF_TEST_STOPPED_FILE" "$invocation"
-    timeout "$SELF_TEST_STOP_SECS" systemctl stop "$SELF_TEST_SERVICE" \
-        || log "WARN: systemctl stop $SELF_TEST_SERVICE failed or took over $SELF_TEST_STOP_SECS s"
-    flock -w "$SELF_TEST_LOCK_SECS" 9 \
-        || die_logged "upgrade.lock is still held after the weekly self-test was stopped, so nothing was changed. Find the holder as supervisor: sudo lslocks | grep upgrade.lock"
+    timeout "$SELF_TEST_LOCK_SECS" systemctl stop --no-block "$SELF_TEST_SERVICE" \
+        || log "WARN: systemctl stop $SELF_TEST_SERVICE failed"
+    ! flock -w "$SELF_TEST_STOP_SECS" 9 || return 0
+    [[ "$(self_test_invocation)" == "$invocation" ]] || die_lock_taken
+    log "The self-test did not stop within $SELF_TEST_STOP_SECS seconds; killing it"
+    bm_log warn upgrade "The weekly self-test did not stop within $SELF_TEST_STOP_SECS seconds; killing it"
+    # Without a --kill-whom, the signal goes to every process of the unit.
+    timeout "$SELF_TEST_LOCK_SECS" systemctl kill --signal=SIGKILL "$SELF_TEST_SERVICE" \
+        || log "WARN: systemctl kill $SELF_TEST_SERVICE failed"
+    ! flock -w "$SELF_TEST_LOCK_SECS" 9 || return 0
+    [[ "$(self_test_invocation)" == "$invocation" ]] || die_lock_taken
+    die_logged "The weekly self-test still holds upgrade.lock after it was killed, so nothing was changed. See it as supervisor: systemctl status $SELF_TEST_SERVICE"
+}
+
+die_lock_taken() {
+    die_logged "The weekly self-test was stopped, but another process holds upgrade.lock now (an upgrade that was waiting for it, perhaps), so nothing was changed. Try again when that has finished. Find the holder as supervisor: sudo lslocks | grep upgrade.lock"
 }

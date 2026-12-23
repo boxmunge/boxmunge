@@ -12,7 +12,9 @@ STOPPING="Stopping the weekly self-test"
 HOLDER=""
 
 # A systemctl that knows the self-test service: MainPID from $BOXMUNGE_ROOT/main-pid,
-# and a stop that ends that process ($STUBBORN: one that does not).
+# a stop that
+# ends that process ($STUBBORN: one that does not; $TAKEN: the holder is then no
+# longer the service), and a kill that does ($UNKILLABLE: one that does not).
 SELFTEST_SYSTEMCTL="$(mktemp -d)"
 cat > "$SELFTEST_SYSTEMCTL/systemctl" <<STUB
 #!/usr/bin/env bash
@@ -22,11 +24,23 @@ pid="\$(cat "\$BOXMUNGE_ROOT/main-pid")"
 case "\$1" in
     show) printf 'MainPID=%s\nInvocationID=%s\n' "\$pid" "$INVOCATION" ;;
     stop) cp "\$BOXMUNGE_ROOT/upgrade-root/self-test-stopped" "\$BOXMUNGE_ROOT/marker-at-stop"
+          [[ -z "\${TAKEN:-}" ]] || echo 0 > "\$BOXMUNGE_ROOT/main-pid"
           [[ -n "\${STUBBORN:-}" ]] || kill "\$pid" ;;
+    kill) [[ -n "\${UNKILLABLE:-}" ]] || kill -9 "\$pid" ;;
 esac
 STUB
 chmod +x "$SELFTEST_SYSTEMCTL/systemctl"
 export PATH="$SELFTEST_SYSTEMCTL:$PATH"
+
+# IMPATIENT: prepend to PATH for a flock that notes how long it was to wait and waits a second.
+IMPATIENT="$(mktemp -d)"
+cat > "$IMPATIENT/flock" <<STUB
+#!/usr/bin/env bash
+echo "flock \$*" >> "\$BOXMUNGE_ROOT/calls"
+[[ "\$1" != -w ]] || set -- -w 1 "\$3"
+exec "$(command -v flock)" "\$@"
+STUB
+chmod +x "$IMPATIENT/flock"
 
 # hold: another process takes upgrade.lock, and shows in a /proc as it does on Linux.
 hold() {
@@ -50,13 +64,15 @@ time.sleep(120)' "$lock" "$BOXMUNGE_ROOT/held" &
 }
 let_go() { kill "$HOLDER" 2>/dev/null || true; wait "$HOLDER" 2>/dev/null || true; drop_root; }
 calls() { cat "$BOXMUNGE_ROOT/calls" 2>/dev/null || true; }
-stopped() { [[ "$(calls)" == *"systemctl stop boxmunge-self-test.service"* ]]; }
+killed() { [[ "$(calls)" == *"systemctl kill --signal=SIGKILL boxmunge-self-test.service"* ]]; }
+stopped() { [[ "$(calls)" == *"systemctl stop --no-block boxmunge-self-test.service"* ]]; }
 
 # expect_stopped <what>: the last run stopped the self-test, after recording which.
 expect_stopped() {
     [[ "$(grep -c "$STOPPING" <<< "$OUT")" == 1 ]] && pass "$1 says so in one line" || fail "$1 said: $OUT"
     stopped && [[ "$(cat "$BOXMUNGE_ROOT/marker-at-stop")" == "$INVOCATION" ]] \
         && pass "$1 records the run it stops first" || fail "$1: $(calls)"
+    [[ "$OUT" == *"can take a minute or two"* ]] && pass "$1 says how long it can take" || fail "$1 said: $OUT"
 }
 
 # --- an attempt holds the lock: the owner's run goes ahead -------------------
@@ -69,6 +85,7 @@ for verb in "target 1.2.3" "force-target 0.12.5"; do
     PATH="$FAILVISUDO:$PATH" run_shim $verb
     expect 1 "failed visudo" "$verb goes ahead while a self-test runs"
     expect_stopped "$verb"
+    killed && fail "$verb killed a self-test that stopped" || pass "$verb kills nothing that stops"
     let_go
 done
 
@@ -130,16 +147,38 @@ expect 0 "the probation check waits for its next turn (1 in a row)" "check-proba
 stopped && fail "check-probation stopped the self-test" || pass "check-probation leaves the self-test alone"
 let_go
 
-# A self-test that will not let go ends the run, which has changed nothing.
-new_root a
-mark_remapped
-hold; echo "$HOLDER" > "$BOXMUNGE_ROOT/main-pid"
-no_lock="$(mktemp -d)"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$no_lock/flock"; chmod +x "$no_lock/flock"
-STUBBORN=1 PATH="$no_lock:$FAILVISUDO:$PATH" run_shim target 1.2.3
-expect 1 "still held after the weekly self-test was stopped" "a lock still held after the stop is a plain refusal"
-rm -rf "$no_lock"
+# --- a self-test that does not let go ----------------------------------------
+# stubborn [VAR]: an owner's upgrade while such a self-test holds the lock,
+# with that variable set for the stub.
+stubborn() {
+    new_root a
+    mark_remapped
+    hold; echo "$HOLDER" > "$BOXMUNGE_ROOT/main-pid"
+    (export STUBBORN=1 "${1:-STUBBORN}=1"; PATH="$IMPATIENT:$FAILVISUDO:$PATH" run_shim target 1.2.3
+     printf '%s' "$RC" > "$BOXMUNGE_ROOT/rc"; printf '%s' "$OUT" > "$BOXMUNGE_ROOT/out")
+    RC="$(cat "$BOXMUNGE_ROOT/rc")"; OUT="$(cat "$BOXMUNGE_ROOT/out")"
+}
+
+stubborn
+expect 1 "failed visudo" "an upgrade goes ahead after it killed the self-test"
+expect_stopped "an upgrade that has to kill"
+killed && [[ "$(grep -c "killing it" <<< "$OUT")" == 1 ]] \
+    && pass "it kills the whole service, and says so in one line" || fail "no kill: $OUT $(calls)"
+[[ "$(calls | grep -E 'flock -w|systemctl (stop|kill)' | cut -d' ' -f1-3)" == \
+   $'systemctl stop --no-block\nflock -w 90\nsystemctl kill --signal=SIGKILL\nflock -w 30' ]] \
+    && pass "it waits 90 seconds before the kill and 30 after" || fail "order: $(calls)"
 let_go
 
-rm -rf "$SELFTEST_SYSTEMCTL"
+# Another command took the lock when the self-test let go of it.
+stubborn TAKEN
+expect 1 "another process holds upgrade.lock now" "a lock another command took is a refusal that says so"
+killed && fail "killed when the self-test no longer held the lock" || pass "nothing is killed for another holder"
+let_go
+
+stubborn UNKILLABLE
+expect 1 "still holds upgrade.lock after it was killed" "a lock held after the kill is a plain refusal"
+[[ "$OUT" != *visudo* ]] && pass "and nothing was changed" || fail "went on: $OUT"
+let_go
+
+rm -rf "$SELFTEST_SYSTEMCTL" "$IMPATIENT"
 finish

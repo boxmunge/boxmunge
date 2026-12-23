@@ -4529,14 +4529,16 @@ notice. `self-test --json` has the result as `outcome`; the last one is kept in
 
 The weekly run is skipped, with the reason kept for `health`, while an upgrade is running or in
 probation, while a user-namespace migration is open, or when a reboot is due within 90 minutes. A
-`boxmunge upgrade` or rollback you start does not wait for it: it stops the weekly run, says so,
-and goes on, and that week's run counts as skipped. The auto-update timer waits instead. A week
-missed because the box was off is not made up at boot. A run that was killed is cleared up by the
-next health tick, within about five minutes. A weekly attempt is stopped after 10 minutes and
-counts as one that could not run. A weekly run still going after 80 minutes, or one the box ran
-out of memory for, is stopped, and that tick alerts that the self-test could not run (again at
-each tick until a channel takes it); one stopped with `systemctl stop` or by a shutdown sends no
-alert.
+`boxmunge upgrade` or rollback you start does not wait for it: it stops the weekly run, says so, and
+goes on, and that week's run counts as skipped. Stopping it usually takes seconds; a run that has
+not stopped after 90 seconds is killed, so the wait is about two minutes at most, and the next
+health tick or self-test removes what it left. `repair-deps` and the user-namespace commands of
+`boxmunge-upgrade` do the same. The auto-update timer waits instead. A week missed because the box
+was off is not made up at boot. A run that was killed is cleared up by the next health tick, within
+about five minutes. A weekly attempt is stopped after 10 minutes and counts as one that could not
+run. A weekly run still going after 80 minutes, or one the box ran out of memory for, is stopped,
+and that tick alerts that the self-test could not run (again at each tick until a channel takes it,
+for 24 hours); one stopped with `systemctl stop` or by a shutdown sends no alert.
 
 To turn the weekly run off, the supervisor user adds this to `/opt/boxmunge/config/boxmunge.yml`:
 
