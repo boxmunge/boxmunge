@@ -40,7 +40,9 @@ from dataclasses import dataclass
 
 from boxmunge import log
 from boxmunge.identity import image_switch
-from boxmunge.identity.backup import STOPS, Backups, pre_upgrade, read_switches, snapshot_before
+from boxmunge.identity.backup import Backups
+from boxmunge.identity.pre_upgrade import STOPS, pre_upgrade
+from boxmunge.identity.switch_records import read_switches, snapshot_before
 from boxmunge.release_version import ReleaseVersionError, precedence
 from boxmunge.version import FALLBACK_VERSION
 

@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from boxmunge.identity.backup import LONE_PAYLOAD_GRACE
+from boxmunge.identity.backup_retention import LONE_PAYLOAD_GRACE
 from boxmunge.identity.backup_store import INSTANCE
 from boxmunge.identity.journal_ship import read_state, tick
 from boxmunge.identity.offbox import OffboxError
@@ -164,7 +164,7 @@ class NoDeletes(FakeOffbox):
 
 
 def test_a_refused_delete_is_a_warning_and_never_holds_a_copy_back(ibox):
-    from boxmunge.identity.backup import DAILY_KEEP
+    from boxmunge.identity.backup_retention import DAILY_KEEP
     locked = NoDeletes()
     locked.files = ibox.offbox.files
     for _ in range(DAILY_KEEP + 1):

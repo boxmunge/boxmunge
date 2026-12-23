@@ -17,7 +17,8 @@ from boxmunge.commands import identity_ensure as helper
 from boxmunge.commands.identity_restore import Refused
 from boxmunge.identity import host_paths, maintenance, service
 from boxmunge.identity.admin_client import AdminClient
-from boxmunge.identity.backup import UnnamedJournals, pre_upgrade
+from boxmunge.identity.backup_state import UnnamedJournals
+from boxmunge.identity.pre_upgrade import pre_upgrade
 from boxmunge.identity.backup_store import INSTANCE
 from boxmunge.identity.idp_runtime import HostRuntime
 from boxmunge.identity.journal_ship import read_state, tick

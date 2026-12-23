@@ -23,8 +23,9 @@ from datetime import datetime, timedelta, timezone
 
 from boxmunge.backup import BackupError
 from boxmunge.identity.admin_client import IdentityRefusal
-from boxmunge.identity.backup import (
-    NOT_READY, STATE, Backups, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
+from boxmunge.identity.backup import Backups
+from boxmunge.identity.backup_state import (
+    NOT_READY, STATE, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
 from boxmunge.identity.backup_store import BackupsBusy
 from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.root_dir import RootDirError

@@ -7,7 +7,7 @@ import pytest
 from boxmunge.commands.identity_restore import Refused, Restore, parse
 from boxmunge.identity import auth_host_list, env_files, provision, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
-from boxmunge.identity.backup import pre_upgrade
+from boxmunge.identity.pre_upgrade import pre_upgrade
 from boxmunge.identity.journal_ship import tick
 from boxmunge.identity.offbox import NoOffbox
 from boxmunge.identity.project_restore import realm_lines

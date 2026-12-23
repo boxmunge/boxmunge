@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from boxmunge.identity.backup import LOCK_WAIT, STATE, empty_state
+from boxmunge.identity.backup_state import LOCK_WAIT, STATE, empty_state
 from boxmunge.identity.backup_store import INSTANCE, Store
 from boxmunge.identity.restore_source import View
 

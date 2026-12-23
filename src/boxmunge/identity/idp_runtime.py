@@ -119,7 +119,7 @@ class HostRuntime:
 
     def journal_head(self, name: str) -> tuple[int, str]:
         """(last seq, last hash) of the journal at journal/<name>; JournalCopyError if it isn't one."""
-        from boxmunge.identity.backup import JOURNAL_LIMIT
+        from boxmunge.identity.backup_state import JOURNAL_LIMIT
         from boxmunge.identity.journal_copies import parse
         parsed = parse(self._journals().read(name, JOURNAL_LIMIT), f"journal/{name}")
         return parsed.last_seq, parsed.last_hash

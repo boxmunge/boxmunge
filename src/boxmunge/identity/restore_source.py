@@ -197,7 +197,7 @@ def latest_journal(store: Store, owner: str) -> dict | None:
 def extends(plain_fd: int, head: tuple[int, str]) -> int | None:
     """The copy's last seq when the decrypted journal copy holds `head` (seq, hash) and goes
     past it; else None. Read from the start, left at offset 0."""
-    from boxmunge.identity.backup import JOURNAL_LIMIT
+    from boxmunge.identity.backup_state import JOURNAL_LIMIT
     from boxmunge.identity.journal_copies import JournalCopyError, parse
     chunks, size = [], 0
     while chunk := os.read(plain_fd, 1 << 20):

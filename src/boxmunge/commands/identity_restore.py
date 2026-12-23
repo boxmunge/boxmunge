@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 
 from boxmunge.identity import maintenance, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
-from boxmunge.identity.backup import LOCK_WAIT
+from boxmunge.identity.backup_state import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
 from boxmunge.identity.offbox import Offbox, OffboxError

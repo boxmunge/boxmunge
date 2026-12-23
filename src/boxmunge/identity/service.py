@@ -59,7 +59,7 @@ def start_errors() -> tuple[type[BaseException], ...]:
     from boxmunge.config import ConfigError
     from boxmunge.docker_run import DockerError
     from boxmunge.identity.admin_client import IdentityRefusal
-    from boxmunge.identity.backup import CollectError
+    from boxmunge.identity.backup_state import CollectError
     from boxmunge.identity.backup_store import BackupsBusy
     from boxmunge.identity.host_setup import HostSetupError
     from boxmunge.identity.image_switch import SwitchFailed
@@ -319,7 +319,7 @@ def _forward_snapshots(paths, docker: Docker, backups, from_digest: str, progres
 
 
 def offline_snapshots(backups, running_pin, realm_ids, progress):
-    from boxmunge.identity.backup import pre_upgrade_offline
+    from boxmunge.identity.pre_upgrade import pre_upgrade_offline
     return pre_upgrade_offline(backups, running_pin, realm_ids, progress)
 
 

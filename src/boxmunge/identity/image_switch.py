@@ -4,11 +4,11 @@
 A switch is the same in both directions: an upgrade to a newer pin, or a
 rollback (probation or a slot switch) to an older one. Contract §9.4:
 
-1. backup.pre_upgrade: `export.snapshot` of every realm, then `journal.export`,
+1. pre_upgrade: `export.snapshot` of every realm, then `journal.export`,
    then the heads off-box, one progress line per realm. A realm whose start-up
    migration failed (`store_not_migrated`) is unchanged since the snapshot
    taken before the switch that failed, so that snapshot is reused.
-2. backup.record_switch, `pending` until the new image runs. Once it is
+2. switch_records.record_switch, `pending` until the new image runs. Once it is
    `done` the previous pin's pre-upgrade snapshots start their retention
    clock; reused ones, and those from a switch this one undoes, are kept with
    the new pin.
@@ -26,7 +26,7 @@ other switch stops at step 1 with the old image serving.
 When the running image isn't healthy (a switch killed part-way) and the box
 moves on to another image, nothing can be snapshotted through it, so every
 realm reuses its snapshot from the switch to that image
-(backup.pre_upgrade_offline, the store_not_migrated rule).
+(pre_upgrade_offline, the store_not_migrated rule).
 
 After the switch each realm is judged on its own, from `health.realms[]`
 (migrations are atomic per store, not per upgrade). A realm at the old schema,
@@ -41,7 +41,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from boxmunge.identity.backup import Backups, finish_switch, pre_upgrade, record_switch
+from boxmunge.identity.backup import Backups
+from boxmunge.identity.pre_upgrade import pre_upgrade
+from boxmunge.identity.switch_records import finish_switch, record_switch
 
 TITLE = "Identity realm paused after an identity service switch"
 

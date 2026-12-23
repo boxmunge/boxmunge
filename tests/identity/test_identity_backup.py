@@ -9,8 +9,10 @@ from datetime import timedelta
 
 from boxmunge.identity import backup_store
 from boxmunge.identity.admin_client import AdminClient
-from boxmunge.identity.backup import (
-    DAILY_KEEP, PRE_UPGRADE_GRACE, CollectError, pre_upgrade, record_switch)
+from boxmunge.identity.backup_retention import DAILY_KEEP, PRE_UPGRADE_GRACE
+from boxmunge.identity.backup_state import CollectError
+from boxmunge.identity.pre_upgrade import pre_upgrade
+from boxmunge.identity.switch_records import record_switch
 from boxmunge.identity.backup_store import INSTANCE, AgeCipher
 from boxmunge.identity.journal_ship import NO_OFFBOX_WARNING, read_state, tick
 from boxmunge.identity.offbox import NoOffbox
@@ -474,7 +476,7 @@ def test_reuse_goes_ahead_when_the_exported_journal_extends_the_snapshot_head(ib
 
 @pytest.mark.parametrize("state, reuses", [("pending", True), ("failed", True), ("done", False)])
 def test_an_offline_switch_reuses_only_a_switch_that_never_served(ibox, state, reuses):
-    from boxmunge.identity.backup import pre_upgrade_offline
+    from boxmunge.identity.pre_upgrade import pre_upgrade_offline
     ibox.deploy("shop", manifest("shop"))
     [taken] = pre_upgrade(ibox.backups(), PIN_B, progress=lambda _t: None)
     record_switch(ibox.store, PIN_A, PIN_B, ibox.fake.clock, state=state)

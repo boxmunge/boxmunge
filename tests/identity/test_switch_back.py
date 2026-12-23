@@ -13,9 +13,10 @@ from boxmunge import platform_services
 from boxmunge.backup import BackupError
 from boxmunge.identity import host_paths, image_switch, service, switch_back
 from boxmunge.identity.admin_client import IdentityRefusal
-from boxmunge.identity.backup import (
-    PRE_UPGRADE_GRACE, STATE, SWITCHES, CollectError, empty_state, finish_switch, pins_covered, read_switches,
-    record_switch, superseded_pins)
+from boxmunge.identity.backup_retention import PRE_UPGRADE_GRACE
+from boxmunge.identity.backup_state import STATE, CollectError, empty_state
+from boxmunge.identity.switch_records import (
+    SWITCHES, finish_switch, pins_covered, read_switches, record_switch, superseded_pins)
 from boxmunge.identity.image_check import Verified
 from boxmunge.identity.journal_ship import tick
 from boxmunge.identity.offbox import OffboxError
