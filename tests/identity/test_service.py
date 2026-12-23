@@ -471,6 +471,16 @@ def test_identity_timers_run_nothing_unless_the_service_is_enabled(unit):
             in text.splitlines())
 
 
+@pytest.mark.parametrize("unit", ["boxmunge-identity-journal.service", "boxmunge-identity-probe.service"])
+def test_identity_jobs_wait_for_a_service_that_is_still_starting(unit):
+    """At boot the timers fire while the service starts. Ordering only: with Requires= or
+    Requisite= a service that is down would skip the job, and nothing would record a failure."""
+    lines = (UNITS / unit).read_text().splitlines()
+    [after] = [line for line in lines if line.startswith("After=")]
+    assert host_paths.UNIT in after.removeprefix("After=").split()
+    assert not [line for line in lines if line.startswith(("Requires=", "Requisite=", "BindsTo="))]
+
+
 @pytest.mark.parametrize("unit", ["boxmunge-apid-worker.service", "boxmunge-apid@.service",
                                   "boxmunge-apid-gate.service"])
 def test_no_plugin_api_unit_can_reach_the_admin_socket_or_identity_data(unit):
