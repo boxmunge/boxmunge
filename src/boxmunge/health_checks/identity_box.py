@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.health_checks.identity_findings import Findings, as_root, logs
 from boxmunge.identity import host_paths
+from boxmunge.identity.idp_starting import ADMIN_STARTING
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -71,16 +72,18 @@ def container_started(docker, name: str) -> datetime:
     return datetime.fromisoformat(result.stdout.strip())
 
 
-def starting_findings(started_at: datetime, now: datetime, found: Findings) -> None:
+def starting_findings(started_at: datetime, now: datetime, warnings: list[dict], found: Findings) -> None:
     """The start-up work after a start: normally seconds, so a note, and a warning once it
-    has taken START_UP_SLOW_AFTER (never an error: nothing failed, and a rollback in
-    probation would only start it over)."""
+    has taken START_UP_SLOW_AFTER, with what the service says about it (why its last try
+    failed, say: it tries again by itself). Never an error: a rollback in probation would
+    only start it over."""
     if now - started_at < START_UP_SLOW_AFTER:
         found.notes.append("The identity service is finishing its start-up work; sign-in resumes when it is done.")
         return
+    said = "".join(f" It says: {w['message']}" for w in warnings if w["code"] == ADMIN_STARTING)
     found.add("warn", f"The identity service has been at its start-up work for "
                       f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds; sign-in is paused "
-                      f"until it is done.",
+                      f"until it is done.{said}",
               f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')} shows what it is doing; if it makes no "
               f"progress, {RESTART}")
 

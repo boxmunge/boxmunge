@@ -353,7 +353,7 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
     listed = {r["realm"]: r for r in listing["realms"]}
     _service(health, found)
     if is_starting("health", health):
-        identity_box.starting_findings(_admin_started(), now, found)
+        identity_box.starting_findings(_admin_started(), now, health["warnings"], found)
     before = _earlier_pending(paths, now)
     for name, entry in sorted(live.items()):
         tombstoned = name not in listed and _tombstoned(idp, name)

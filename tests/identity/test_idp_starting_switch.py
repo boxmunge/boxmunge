@@ -167,8 +167,9 @@ def test_health_notes_the_start_up_work_and_warns_when_it_takes_long(tmp_path, m
     fake.starting = 1
     monkeypatch.setattr(check, "_admin_started", lambda: root_check.NOW - timedelta(minutes=minutes))
     got = root_check.run(paths, fake)
-    assert (got.status, got.detail.count("start-up work")) == (status, 1)
+    assert (got.status, got.detail.count("its start-up work")) == (status, 1)
     assert words in got.detail and "starting" in got.detail
+    assert ("It says: The start-up work isn't finished." in got.detail) == (status == "warn")   # its own reason
 
 
 def test_a_container_start_is_read_with_dockers_nanoseconds():
