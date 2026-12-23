@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 
+from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_state import BROKEN_COPY, LOCK_WAIT, STATE, CollectError, empty_state, read_all
 from boxmunge.identity.journal_copies import parse
@@ -154,7 +155,12 @@ def _snapshot_all(backups: Backups, listed: list[dict], heads: dict[str, bool | 
                      f"{record['taken_at']}; reusing it")
         else:
             progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
-            record = backups.snapshot(row["realm"], "pre-upgrade", for_pin)
+            try:
+                record = backups.snapshot(row["realm"], "pre-upgrade", for_pin)
+            except IdentityRefusal as exc:
+                if row["state"] != "awaiting_finalise" or exc.code != "realm_not_ready":
+                    raise
+                raise _unfinished(backups, row["realm"]) from exc
             taken.append(record)
         records.append(record)
     exported = backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
@@ -164,6 +170,23 @@ def _snapshot_all(backups: Backups, listed: list[dict], heads: dict[str, bool | 
         why.update({e["realm"]: e["message"] for e in backups.errors if e["realm"] in why})
         raise CollectError(f"{' '.join(why.values())} {STOPS}")
     return records
+
+
+def _unfinished(backups: Backups, realm: str) -> CollectError:
+    """Why a realm the identity service won't snapshot before its restore is finished stops the
+    switch, with the command: from the newest snapshot kept here whose place in the journal is
+    known, else the newest."""
+    records = backups.store.snapshot_records(realm)
+    command = f"sudo boxmunge-server identity restore {realm}"
+    if records:
+        best = ([r for r in records if r.get("taken_seq") is not None] or records)[-1]
+        fix = (f"Finish it with: {command} {best['file']} (the newest snapshot that fits; if you were restoring "
+               f"another one, name that instead).")
+    else:
+        fix = (f"No snapshot of it is kept on this box; {command} lists the off-box ones. Restore the realm from "
+               f"one of them.")
+    return CollectError(f"Realm {realm} is paused until a restore of it is finished, so it can't be snapshotted. "
+                        f"{STOPS} {fix}")
 
 
 def _discard(backups: Backups, taken: list[dict]) -> None:

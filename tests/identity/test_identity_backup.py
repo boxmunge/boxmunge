@@ -8,7 +8,7 @@ import json
 from datetime import timedelta
 
 from boxmunge.identity import backup_store
-from boxmunge.identity.admin_client import AdminClient
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_retention import DAILY_KEEP, PRE_UPGRADE_GRACE
 from boxmunge.identity.backup_state import CollectError
 from boxmunge.identity.pre_upgrade import pre_upgrade
@@ -374,6 +374,51 @@ def test_pre_upgrade_stops_for_a_realm_that_cannot_be_snapshotted(ibox, state):
     assert seen == [f"Realm shop: data unchanged since the pre-upgrade snapshot of {taken['taken_at']}; "
                     f"reusing it"]
     assert [r["kind"] for r in ibox.store.snapshot_records("shop")].count("pre-upgrade") == 1
+
+
+def _awaiting(ibox, code="realm_not_ready"):
+    ibox.fake.set_state("shop", "awaiting_finalise")
+    ibox.fake.refuse_next["export.snapshot"] = (code, "/args/realm", "The realm is awaiting_finalise.",
+                                                "Finish the restore.")
+
+
+def test_a_realm_awaiting_finalise_stops_the_switch_with_the_restore_command(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    tick(ibox.backups())
+    [attested] = ibox.store.snapshot_records("shop")
+    ibox.later(hours=1)
+    ibox.fake.set_state("shop", "awaiting_finalise")
+    ibox.backups().snapshot("shop", "daily")                    # newer, but attests nothing
+    _awaiting(ibox)
+    with pytest.raises(CollectError) as stopped:
+        pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+    text = str(stopped.value)
+    assert text.startswith("Realm shop is paused until a restore of it is finished")
+    assert f"sudo boxmunge-server identity restore shop {attested['file']}" in text
+    assert "nothing was switched" in text and "--pre-upgrade" not in text
+
+
+def test_a_realm_awaiting_finalise_without_a_snapshot_here_names_the_listing(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    _awaiting(ibox)
+    with pytest.raises(CollectError, match="nothing was switched.*No snapshot of it is kept on this box.*"
+                                           "identity restore shop lists"):
+        pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+
+
+def test_another_refusal_of_a_realm_awaiting_finalise_stands_as_it_is(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    _awaiting(ibox, "internal")
+    with pytest.raises(IdentityRefusal) as refused:
+        pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+    assert refused.value.code == "internal"
+
+
+def test_a_realm_awaiting_finalise_whose_copy_attests_nothing_does_not_stop_the_switch(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    ibox.fake.set_state("shop", "awaiting_finalise")
+    [record] = pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+    assert record["taken_seq"] is None
 
 
 def test_reuse_is_refused_without_a_snapshot_from_the_last_switch(ibox):

@@ -412,6 +412,18 @@ def _schema_null(box, m):
     box.fake.set_state("shop", "awaiting_finalise")
 
 
+def test_a_realm_awaiting_finalise_does_not_stop_the_way_back(upgraded):
+    """Its fresh snapshot is refused: the ones from before the upgrade stand in, and the alert says which realm."""
+    upgraded.fake.set_state("shop", "awaiting_finalise")
+    upgraded.fake.refuse_next["export.snapshot"] = ("realm_not_ready", "/args/realm",
+                                                    "The realm is awaiting_finalise.", "Finish the restore.")
+    upgraded.to(A)
+    assert upgraded.runs == A
+    [(_title, text)] = upgraded.alerts
+    assert "Realm shop is paused until a restore of it is finished" in text and "nothing was switched" not in text
+    assert "sudo boxmunge-server identity restore shop" in text
+
+
 @pytest.mark.parametrize("cause", [_no_schemas_saved, _schema_null, _health_refused])
 @pytest.mark.parametrize("fresh", [True, False])
 def test_a_schema_that_cannot_be_compared_is_said_and_does_not_stop_the_way_back(upgraded, monkeypatch, cause, fresh):
