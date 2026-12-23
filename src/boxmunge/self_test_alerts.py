@@ -11,6 +11,8 @@ import sys
 from collections.abc import Callable
 
 from boxmunge import self_test_record as rec
+from boxmunge.alert_channels import channels
+from boxmunge.config import load_config
 from boxmunge.log import log_error
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
@@ -43,15 +45,23 @@ def report_record_problem(paths: BoxPaths, e: Exception) -> None:
     log_error(COMPONENT, message, paths)
 
 
-def alert_failure(paths: BoxPaths, outcome: str, step: str, reason: str) -> None:
+def alert_failure(paths: BoxPaths, outcome: str, step: str, reason: str) -> bool:
+    """Send the alert; whether a channel delivered it."""
     known = _known(paths)
     again = known.get("outcome") == outcome
     since = f" It has failed this way since {known['since'][:10]}." if again else ""
     title = (_AGAIN if again else _FIRST)[outcome]
     body = (f"Step {step}: {line(reason, rec.REASON_LIMIT)}.{since} {_ABOUT} "
             f"Run `boxmunge self-test` to try again now.")
-    if notify(paths, title, body, component=COMPONENT, priority=1):
+    delivered = notify(paths, title, body, component=COMPONENT, priority=1)
+    if delivered:
         keep(paths, lambda: rec.alerted(paths, outcome))
+    return delivered
+
+
+def has_channel(paths: BoxPaths) -> bool:
+    """Whether an undelivered alert is worth sending again. Raises ConfigError."""
+    return bool(channels(load_config(paths))[0])
 
 
 def announce_recovery(paths: BoxPaths) -> None:

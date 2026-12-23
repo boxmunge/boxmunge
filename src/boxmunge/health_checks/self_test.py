@@ -50,10 +50,12 @@ def _last_result(paths: BoxPaths, now: datetime) -> HealthCheck:
     passed = _passed(record, now)
     result = record.get("result", {})
     if "restore_failure" in record:
-        return _row("warn", f"backup or restore failed on {_failed(record['restore_failure'])}; "
+        return _row("warn", f"backup or restore of the built-in test project failed on "
+                            f"{_failed(record['restore_failure'])}; "
                             f"{passed}; {_RETRY}")
     if record.get("not_run_count", 0) >= REPEATED:
-        return _row("warn", f"could not run {record['not_run_count']} times in a row, last on "
+        return _row("warn", f"the built-in test project could not be tested "
+                            f"{record['not_run_count']} times in a row, last on "
                             f"{_failed(result)}; {passed}; {_RETRY}")
     try:
         weekly = weekly_self_test_enabled(read_config(paths)[0])
@@ -65,14 +67,15 @@ def _last_result(paths: BoxPaths, now: datetime) -> HealthCheck:
     if counted_from is not None and now - rec.when(counted_from) > NO_PASS_AFTER:
         skip = record.get("skipped")
         why = f"; last skipped {skip['at'][:10]}: {skip['reason']}" if skip else ""
-        return _row("warn", f"no pass in {NO_PASS_AFTER.days} days: {passed}{why}; {_RETRY}")
+        return _row("warn", f"no pass of the built-in test project in {NO_PASS_AFTER.days} "
+                            f"days: {passed}{why}; {_RETRY}")
     if result.get("outcome") == rec.COULD_NOT_RUN:
         return _row("ok", f"{passed}; the last run could not finish ({_failed(result)})")
     return _row("ok", passed)
 
 
 def _failed(result: dict[str, Any]) -> str:
-    return f"{result['at'][:10]}, step {result.get('step')}: {line(str(result.get('reason')))}"
+    return f"{result['at'][:10]}, step {result['step']}: {line(result['reason'])}"
 
 
 def _passed(record: dict[str, Any], now: datetime) -> str:

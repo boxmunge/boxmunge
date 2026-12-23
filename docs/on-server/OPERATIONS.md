@@ -3443,7 +3443,7 @@ without a new error clears it.
 | `platform-files` | something root runs is no longer root's alone: `/opt/boxmunge` itself, `bin/` or anything under it, or anything in the venv slots `env-a` and `env-b` (walked without following links) is owned by another user or writable by group or other; `env-active` is not root's link to `env-a` or `env-b`; or deploy's sudo rule, `/etc/sudoers.d/boxmunge-deploy`, is missing, a link, not root's mode 0440, or lacks its `Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path=...` line (warning, never an error, so it cannot roll an upgrade back; deploy's own `health` skips it, since only root can read the sudo rule) | boxmunge never makes these writable to anyone but root, so first find out what did. Then the supervisor user puts it back as the detail says: `sudo chown -R root:root <path>` and `sudo chmod -R go-w <path>` (for a single file, without `-R`), `sudo chmod 0440` for the sudo rule, or `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` to rewrite the rule |
 | `backup-signing` | the backup signer cannot sign, deploy's sudo rule lacks its entry, snapshots still wait to be adopted after an upgrade, or a project's newest snapshot has no signature file (a warning only, never an upgrade rollback; skipped in the deploy shell) | the detail names the fix; see "Health check: `backup-signing`" under [Signed backups](#signed-backups) |
 | `docker-userns` | During the soak, ok with its deadline and automatic commit if healthy; past 48 hours, warns with the reason automatic commit is blocked. Docker does not remap user namespaces yet, remaps them with another identity, or a source cannot be read on a box boxmunge has not remapped (warning; deploys go on); or the record or `daemon.json` claims boxmunge's remap and a source disagrees, or a remapped box's `caddy/Caddyfile` is not a world-readable regular file (error, alerted once a day) | see [User-namespace remapping](#user-namespace-remapping) |
-| `self-test` | shows when the self-test last passed. Warns (never an error) when the last backup or restore of the built-in project went wrong and no run has passed since; when it could not run three times in a row; when none has passed for 21 days while the weekly run is on; when its stored result, `state/self-test.json`, cannot be read; or when an interrupted run left its marker (`projects/boxmunge-selftest/.self-test-canary`) more than 30 minutes ago. A box that has not reached its first weekly run is ok | run `boxmunge self-test`: it clears what an interrupted run left, then runs as usual and stores a new result. For a result that cannot be read, remove the file the detail names. See [Proving Backup/Restore Works](#proving-backuprestore-works) |
+| `self-test` | shows when the self-test last passed. Warns (never an error) when the last backup or restore of the built-in test project went wrong and no run has passed since; when it could not run three times in a row; when none has passed for 21 days while the weekly run is on; when its stored result, `state/self-test.json`, cannot be read; or when an interrupted run left its marker (`projects/boxmunge-selftest/.self-test-canary`) more than 30 minutes ago. A box that has not reached its first weekly run is ok | run `boxmunge self-test`: it clears what an interrupted run left, then runs as usual and stores a new result. For a result that cannot be read, remove the file the detail names. See [Proving Backup/Restore Works](#proving-backuprestore-works) |
 | `security-profiles` | a service runs with `profile: off` | review the reason in its manifest |
 | `service-users` | a deployed project's services have no recorded user yet (its next deploy decides them, and refuses an undeclared root registry image) | `doctor` lists the lines to add; see [Service Users After an Upgrade](#service-users-after-an-upgrade) |
 | `registry` | a registered project's directory is gone but its deploy, scan or health state is not (a removal that did not finish); a name never deployed is ok | the supervisor user runs `sudo boxmunge-server project-forget <project>` |
@@ -4513,24 +4513,30 @@ It runs by itself every week, on Tuesday between 13:30 and 14:30 (server time), 
 self-test
 ```
 
-One run goes at a time; a second says one is already running. Each run ends in one of three ways:
+One run goes at a time; a second says one is already running. An upgrade whose own self-test
+cannot start because another has run for 15 minutes says so and goes on: that says nothing about
+the new release. Each run ends in one of three ways:
 
 | Result | Meaning | What you get |
 |---|---|---|
 | passed | the rows came back | `health` shows the date |
 | the backup or restore went wrong (`restore_failed`) | the backup or the restore step failed, or rows were missing | `health` warns until a run passes; a weekly run alerts at once |
-| the test could not run (`could_not_run`) | something before or around them failed: the backup signer, disk space (1 GB is needed), port 19876, pulling or building the images, starting the project, the clean-up | a weekly run tries three times, ten minutes apart, then alerts; `health` warns after three in a row |
+| the test could not run (`could_not_run`) | something before or around them failed: the backup signer, disk space (1 GB is needed), port 19876, pulling or building the images, starting the project, a disk that filled up during the backup, another self-test still running, the clean-up | a weekly run tries three times, ten minutes apart, then alerts; `health` warns after three in a row |
 
 An alert for the same failure a week later says it is still failing, and the next pass sends one
 notice. `self-test --json` has the result as `outcome`; the last one is kept in
 `state/self-test.json`.
 
 The weekly run is skipped, with the reason kept for `health`, while an upgrade is running or in
-probation, while a user-namespace migration is open, while another self-test is running, or when
-a reboot is due within 90 minutes. A week missed because the box was off is not made up at boot.
-A run that was killed is cleared up by the next health tick, within about five minutes. A weekly
-run still going after 80 minutes is stopped, and that tick alerts that the self-test could not
-run; one stopped with `systemctl stop` or by a shutdown sends no alert.
+probation, while a user-namespace migration is open, or when a reboot is due within 90 minutes. A
+`boxmunge upgrade` or rollback you start does not wait for it: it stops the weekly run, says so,
+and goes on, and that week's run counts as skipped. The auto-update timer waits instead. A week
+missed because the box was off is not made up at boot. A run that was killed is cleared up by the
+next health tick, within about five minutes. A weekly attempt is stopped after 10 minutes and
+counts as one that could not run. A weekly run still going after 80 minutes, or one the box ran
+out of memory for, is stopped, and that tick alerts that the self-test could not run (again at
+each tick until a channel takes it); one stopped with `systemctl stop` or by a shutdown sends no
+alert.
 
 To turn the weekly run off, the supervisor user adds this to `/opt/boxmunge/config/boxmunge.yml`:
 

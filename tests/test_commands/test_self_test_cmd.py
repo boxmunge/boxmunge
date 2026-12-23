@@ -175,6 +175,7 @@ def test_teardown_removes_volumes_and_orphans_through_the_stop_helper(tmp_path, 
     monkeypatch.setattr(st, "compose_down", down)
     project_dir = tmp_path / "canary"
     project_dir.mkdir()
+    (project_dir / st.CANARY_MARKER).touch()
     (project_dir / "compose.yml").write_text("services: {}\n")
     st._teardown_canary(project_dir)
     assert calls == [(project_dir, {"project_name": st.CANARY_PROJECT,

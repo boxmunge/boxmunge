@@ -75,24 +75,24 @@ def _result(outcome: str, days: float = 1) -> dict:
 @pytest.mark.parametrize("record, status, says", [
     ({"first_at": _ago(1)}, "ok", ["not run yet"]),
     ({"first_at": _ago(20)}, "ok", ["not run yet"]),
-    ({"first_at": _ago(22)}, "warn", ["no pass in 21 days", "not run yet"]),
+    ({"first_at": _ago(22)}, "warn", ["no pass of the built-in test project in 21 days", "not run yet"]),
     ({"first_at": _ago(90), "last_pass": _ago(3), "result": _result("passed", 3)},
      "ok", ["last passed 2026-12-07 (3 days ago)"]),
     ({"last_pass": _ago(22), "skipped": {"at": _ago(1), "reason": "an upgrade is in probation"}},
-     "warn", ["no pass in 21 days", "last skipped 2026-12-09: an upgrade is in probation"]),
+     "warn", ["no pass of the built-in test project in 21 days", "last skipped 2026-12-09: an upgrade is in probation"]),
     ({"last_pass": _ago(8), "result": _result("restore_failed"),
       "restore_failure": _result("restore_failed")},
-     "warn", ["backup or restore failed on 2026-12-09, step somewhere: because", "last passed"]),
+     "warn", ["backup or restore of the built-in test project failed on 2026-12-09, step somewhere: because", "last passed"]),
     # A later run that could not start does not hide a failed restore.
     ({"result": _result("could_not_run"), "restore_failure": _result("restore_failed", 2),
-      "not_run_count": 1}, "warn", ["backup or restore failed on 2026-12-08"]),
+      "not_run_count": 1}, "warn", ["backup or restore of the built-in test project failed on 2026-12-08"]),
     ({"last_pass": _ago(8), "result": _result("could_not_run"), "not_run_count": 2},
      "ok", ["last passed", "the last run could not finish"]),
     ({"last_pass": _ago(8), "result": _result("could_not_run"), "not_run_count": 3},
-     "warn", ["could not run 3 times in a row"]),
+     "warn", ["the built-in test project could not be tested 3 times in a row"]),
     ({"last_pass": _ago(1), "a_later_release": {"kept": 1}}, "ok", ["1 day ago"]),
     ({"last_pass": "yesterday"}, "warn", ["is not a self-test record", "Remove the file"]),
-    ({"result": {"at": _ago(1), "outcome": "exploded"}}, "warn", ["unknown outcome"]),
+    ({"result": {**_result("passed"), "outcome": "exploded"}}, "warn", ["unknown outcome"]),
 ])
 def test_last_result(paths, record, status, says):
     write_state(paths.self_test_state, record)

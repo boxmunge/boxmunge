@@ -337,7 +337,7 @@ Recurring operations run via systemd timers:
 | `boxmunge-auto-update.timer` | Every 4 hours (up to 30 min jitter) | `auto-update` |
 | `boxmunge-audit-rotate.timer` | Monthly, 00:15 on the 1st | `_audit-rotate` (as root: rotates the append-only audit log) |
 | `boxmunge-log-retention.timer` | Daily at 04:30 | `retention-apply` (as root: bounds the box's logs by `logging.max_age`; nothing while it is unset) |
-| `boxmunge-self-test.timer` | Tuesdays at 13:30 (up to 1 hour jitter) | `self-test --scheduled` (as root: backs up, wipes and restores a built-in project; nothing with `self_test: {weekly: false}`) |
+| `boxmunge-self-test.timer` | Tuesdays at 13:30 (up to 1 hour jitter) | `self-test --scheduled` (as root: backs up, wipes and restores a built-in test project; nothing with `self_test: {weekly: false}`) |
 
 Two units have no timer. `boxmunge-autofix.service` (`security autofix-queue`) patches the urgent known-exploited findings a scan queued. The nightly scan, the KEV watch and a supervisor's single-project scan start it when they queue a patch, without waiting for it. It runs as root with a 6-hour limit, outside the scans' own units, and takes no lock beyond each project's own.
 

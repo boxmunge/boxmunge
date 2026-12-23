@@ -195,6 +195,8 @@ class BoxPaths:
         # journal lives there too.
         self.upgrade_root = root / "upgrade-root"
         self.upgrade_lock = self.upgrade_root / "upgrade.lock"
+        # The start of the weekly self-test the shim last stopped (self_test_stop).
+        self.self_test_stopped = self.upgrade_root / "self-test-stopped"
         self.userns_journal = self.upgrade_root / "userns-migration.json"
         # Root's record of each version an upgrade blocklisted, and of the
         # last alert about a release auto-update skips for being blocklisted

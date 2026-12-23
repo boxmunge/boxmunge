@@ -1,5 +1,5 @@
 [Unit]
-Description=boxmunge weekly self-test (backs up and restores a built-in project)
+Description=boxmunge weekly self-test (backs up and restores a built-in test project)
 After=docker.service network-online.target
 Wants=network-online.target
 
@@ -10,8 +10,9 @@ User=root
 ExecStart=/opt/boxmunge/bin/boxmunge self-test --scheduled
 StandardOutput=journal
 StandardError=journal
-# Three attempts of up to a quarter of an hour, ten minutes apart, fit in
-# this; with the stop below it ends before the 16:00 auto-update.
+# Three attempts of up to 14 minutes (self_test_cmd.STEPS_LIMIT and
+# TEARDOWN_LIMIT), ten minutes apart, fit in this; with the stop below it ends before the 16:00 auto-update.
 TimeoutStartSec=80min
-# A stopped run removes its containers, network and volume first.
+# SIGTERM: the run itself removes its containers, network and volume before
+# it exits. What a killed run leaves, the next health tick removes.
 TimeoutStopSec=5min

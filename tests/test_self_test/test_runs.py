@@ -12,73 +12,13 @@ import pytest
 
 from boxmunge import self_test_alerts, self_test_schedule as sched
 from boxmunge import self_test_record as rec
-from boxmunge.commands import backup_cmd, restore
 from boxmunge.commands import self_test_cmd as st
-from boxmunge.docker_run import DockerError
+from boxmunge.commands.backup_cmd import BackupResult
 from boxmunge.state import StateError, read_state, write_state
 from boxmunge.upgrade_state import UpgradeInProgress, UpgradeStateError
+from tests.test_self_test.conftest import Stopped
 
 REAL_PREFLIGHT = st._step_preflight
-
-
-class Box:
-    """The world a run sees: every part works until a test breaks one."""
-
-    def __init__(self) -> None:
-        self.docker_fails = self.down_fails = None   # words of the command that fails
-        self.healthy = [True, True]                  # at the start, after the restore
-        self.backup = self.restore = 0
-        self.rows = [3, 0, 3]                        # inserted, wiped, restored
-        self.commands, self.downs = [], []
-
-
-@pytest.fixture
-def box(paths, monkeypatch):
-    box = Box()
-
-    def docker(cmd, **kwargs):
-        box.commands.append((cmd, kwargs))
-        if box.docker_fails and box.docker_fails in cmd:
-            raise DockerError(f"{box.docker_fails} failed: registry said no")
-
-    def down(*args, **kwargs):
-        box.downs.append(args)
-        if box.down_fails:
-            raise DockerError(box.down_fails)
-    monkeypatch.setattr(st, "docker_run", docker)
-    monkeypatch.setattr(st, "compose_down", down)
-    monkeypatch.setattr(st, "_step_preflight", lambda *_a: True)
-    monkeypatch.setattr(st, "_wait_for_health", lambda *_a, **_k: box.healthy.pop(0))
-    monkeypatch.setattr(st, "_http_post", lambda *_a, **_k: {})
-    monkeypatch.setattr(st, "_http_get_json", lambda *_a, **_k: {"count": box.rows.pop(0)})
-    monkeypatch.setattr(st.subprocess, "run", lambda *_a, **_k: None)
-    monkeypatch.setattr(backup_cmd, "run_backup", lambda *_a, **_k: box.backup)
-    monkeypatch.setattr(restore, "run_restore", lambda *_a, **_k: box.restore)
-    return box
-
-
-@pytest.fixture
-def sent(monkeypatch):
-    sent = []
-
-    def notify(_paths, title, body, **kwargs):
-        sent.append((title, body, kwargs))
-        return True
-    monkeypatch.setattr(self_test_alerts, "notify", notify)
-    return sent
-
-
-@pytest.fixture
-def root(paths, monkeypatch, sent):
-    @contextmanager
-    def lock(_paths):
-        yield
-    paths.config_file.parent.mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: box.example.com\n")
-    monkeypatch.setattr(sched, "running_as_root", lambda: True)
-    monkeypatch.setattr(sched, "upgrade_lock", lock)
-    monkeypatch.setattr(sched, "migration_in_progress", lambda _paths: None)
-    monkeypatch.setattr(sched, "SCHEDULED_SHUTDOWN", paths.state / "no-shutdown")
 
 
 def _scheduled(paths) -> tuple[int, list]:
@@ -95,7 +35,7 @@ def _scheduled(paths) -> tuple[int, list]:
     ({"docker_fails": "up"}, "could_not_run", "start"),
     ({"healthy": [False]}, "could_not_run", "start"),
     ({"rows": [1]}, "could_not_run", "insert-data"),
-    ({"backup": 1}, "restore_failed", "backup"),
+    ({"backup": BackupResult(1, cause="no key")}, "restore_failed", "backup"),
     ({"rows": [3, 2]}, "could_not_run", "wipe"),
     ({"restore": 1}, "restore_failed", "restore"),
     ({"healthy": [True, False]}, "restore_failed", "restore"),
@@ -221,10 +161,6 @@ def test_an_upgrade_waits_for_a_running_test(paths, box, monkeypatch):
 
 
 # -- an interrupted run ------------------------------------------------------------
-
-class Stopped(BaseException):
-    pass
-
 
 def test_a_stopped_run_tidies_up_and_says_it_was_stopped(paths, box, monkeypatch):
     def stopped(*_a):
@@ -364,10 +300,10 @@ def _in(minutes: int) -> str:
     return f"USEC={int(at.timestamp() * 1e6)}\nWARN_WALL=1\nMODE=reboot\n"
 
 
-@pytest.mark.parametrize("why", ["upgrade", "probation", "migration", "reboot", "odd", "other"])
+@pytest.mark.parametrize("why", ["upgrade", "probation", "migration", "reboot", "odd"])
 def test_a_skip_is_recorded_and_quiet(paths, box, root, sent, monkeypatch, why):
     says = {"upgrade": "in progress", "probation": "in probation", "migration": "migration",
-            "reboot": "is due at", "odd": "does not say when", "other": "another self-test"}[why]
+            "reboot": "is due at", "odd": "does not say when"}[why]
     if why == "upgrade":
         monkeypatch.setattr(sched, "upgrade_lock", _raising(UpgradeInProgress("an upgrade is in progress")))
     elif why == "probation":
@@ -377,11 +313,7 @@ def test_a_skip_is_recorded_and_quiet(paths, box, root, sent, monkeypatch, why):
         monkeypatch.setattr(sched, "migration_in_progress", lambda _paths: {})
     elif why in ("reboot", "odd"):
         _shutdown(paths, _in(60) if why == "reboot" else "MODE=reboot\n")
-    if why == "other":
-        with rec.run_lock(paths):
-            assert _scheduled(paths) == (0, [])
-    else:
-        assert _scheduled(paths) == (0, [])
+    assert _scheduled(paths) == (0, [])
     record = rec.load(paths)
     assert says in record["skipped"]["reason"]
     assert "result" not in record and box.commands == [] and sent == []
@@ -438,98 +370,3 @@ def test_the_scheduled_run_is_roots(paths, box, monkeypatch, capsys):
     assert _scheduled(paths)[0] == 1
     assert "Run `boxmunge self-test` instead" in capsys.readouterr().err
     assert read_state(paths.self_test_state) == {}
-
-
-# -- a run stopped on the way ------------------------------------------------------
-
-@pytest.fixture
-def unit(monkeypatch):
-    """What systemd says of the service; the run's own invocation is "one"."""
-    monkeypatch.setenv("INVOCATION_ID", "one")
-    unit = {"ActiveState": "failed", "InvocationID": "one", "Result": "timeout"}
-
-    def show(cmd, **_kwargs):
-        assert cmd[:3] == ["systemctl", "show", "boxmunge-self-test.service"]
-        return SimpleNamespace(returncode=0, stderr="",
-                               stdout="".join(f"{k}={v}\n" for k, v in unit.items()))
-    monkeypatch.setattr(sched, "subprocess", SimpleNamespace(run=show))
-    return unit
-
-
-def _stopped_run(paths, box, monkeypatch, where="attempt") -> None:
-    def stop(*_a):
-        raise Stopped
-    box.healthy, box.rows = [True, True], [3, 0, 3]
-    with monkeypatch.context() as m:
-        if where == "attempt":
-            m.setattr(st, "_step_backup", stop)
-        else:
-            box.docker_fails = "pull"
-        with pytest.raises(Stopped):
-            sched.run_scheduled(paths, sleep=stop)
-
-
-@pytest.mark.parametrize("where", ["attempt", "between attempts"])
-def test_a_run_stopped_by_its_time_limit_alerts_once(paths, box, root, sent, unit, monkeypatch,
-                                                     where):
-    _stopped_run(paths, box, monkeypatch, where)
-    assert sent == []
-    for _ in range(2):
-        sched.alert_time_limit(paths)
-    (title, body, _), = sent
-    assert title == "Self-test could not run" and "Step time-limit" in body
-    assert rec.load(paths)["alerted"]["outcome"] == "could_not_run"
-
-
-def test_the_time_limit_again_says_still(paths, box, root, sent, unit, monkeypatch):
-    for _ in range(2):
-        _stopped_run(paths, box, monkeypatch)
-        sched.alert_time_limit(paths)
-    assert [title for title, *_ in sent] == ["Self-test could not run",
-                                             "Self-test still cannot run"]
-
-
-@pytest.mark.parametrize("state", [
-    pytest.param({"Result": "exit-code"}, id="owner's stop"),
-    pytest.param({"Result": "success", "ActiveState": "inactive"}, id="owner's stop, by signal"),
-    pytest.param({"Result": "success", "ActiveState": "inactive", "InvocationID": ""},
-                 id="shutdown"),
-    pytest.param({"InvocationID": "two"}, id="another start"),
-])
-def test_a_stop_by_the_owner_or_a_shutdown_is_quiet(paths, box, root, sent, unit, monkeypatch,
-                                                    state):
-    _stopped_run(paths, box, monkeypatch)
-    unit.update(state)
-    sched.alert_time_limit(paths)
-    assert sent == [] and "scheduled" not in rec.load(paths)
-
-
-def test_a_run_still_cleaning_up_is_judged_when_it_ends(paths, box, root, sent, unit, monkeypatch):
-    _stopped_run(paths, box, monkeypatch)
-    unit["ActiveState"] = "deactivating"
-    sched.alert_time_limit(paths)
-    assert sent == []
-    unit["ActiveState"] = "failed"
-    sched.alert_time_limit(paths)
-    assert len(sent) == 1
-
-
-def test_no_answer_from_systemd_is_an_error_and_asked_again(paths, box, root, sent, unit,
-                                                            monkeypatch):
-    _stopped_run(paths, box, monkeypatch)
-    del unit["Result"]
-    with pytest.raises(RuntimeError, match="did not report"):
-        sched.alert_time_limit(paths)
-    assert sent == [] and "scheduled" in rec.load(paths)
-
-
-@pytest.mark.parametrize("end", ["pass", "fail", "skip"])
-def test_a_run_that_reached_its_end_leaves_nothing_to_judge(paths, box, root, sent, unit, end):
-    box.restore = int(end == "fail")
-    if end == "skip":
-        _shutdown(paths, _in(60))
-    _scheduled(paths)
-    assert "scheduled" not in rec.load(paths)
-    alerts = len(sent)
-    sched.alert_time_limit(paths)
-    assert len(sent) == alerts == int(end == "fail")

@@ -45,7 +45,10 @@ SCHEDULED, MANUAL, UPGRADE = "scheduled", "manual", "upgrade"
 
 REASON_LIMIT = 800
 _TIMES = ("last_pass", "first_at")
-_DATED = ("result", "restore_failure", "skipped", "running", "scheduled")
+# The dated entries, each an object with `at` and these texts.
+_RESULT = ("outcome", "step", "reason", "trigger")
+_DATED = {"result": _RESULT, "restore_failure": _RESULT, "skipped": ("reason",),
+          "running": ("trigger",), "scheduled": ("invocation",)}
 
 
 class AlreadyRunning(Exception):
@@ -80,7 +83,7 @@ def load(paths: BoxPaths) -> dict[str, Any]:
     data = read_state(paths.self_test_state)
     try:
         _check(data)
-    except (KeyError, TypeError, ValueError) as e:
+    except (TypeError, ValueError) as e:
         raise StateError(f"State file {paths.self_test_state} is not a self-test record "
                          f"({type(e).__name__}: {e})") from e
     return data
@@ -90,18 +93,24 @@ def _check(data: dict[str, Any]) -> None:
     for key in _TIMES:
         if key in data:
             when(data[key])
-    for key in _DATED:
+    for key, texts in _DATED.items():
         if key in data:
-            when(data[key]["at"])
-    if "scheduled" in data:
-        data["scheduled"]["invocation"]
-    if "result" in data and data["result"]["outcome"] not in OUTCOMES:
-        raise ValueError(f"unknown outcome {data['result']['outcome']!r}")
+            _check_entry(key, data[key], "at", texts)
     if "alerted" in data:
-        when(data["alerted"]["since"])
-        data["alerted"]["outcome"]
+        _check_entry("alerted", data["alerted"], "since", ("outcome",))
     if not isinstance(data.get("not_run_count", 0), int):
         raise TypeError("not_run_count is not a number")
+
+
+def _check_entry(key: str, entry: Any, time_name: str, texts: tuple[str, ...]) -> None:
+    if not isinstance(entry, dict):
+        raise TypeError(f"{key} is not an object")
+    for name in (time_name, *texts):
+        if not isinstance(entry.get(name), str):
+            raise TypeError(f"{key}.{name} is not text")
+        if name == "outcome" and entry[name] not in OUTCOMES:
+            raise ValueError(f"unknown outcome {entry[name]!r}")
+    when(entry[time_name])
 
 
 def when(value: Any) -> datetime:
@@ -132,10 +141,14 @@ def started(paths: BoxPaths, trigger: str) -> None:
         running={"at": stamp(now_utc()), "trigger": trigger}))
 
 
-def finished(paths: BoxPaths, outcome: str, step: str, reason: str, trigger: str) -> None:
+def finished(paths: BoxPaths, outcome: str, step: str, reason: str, trigger: str,
+             *, ran: bool = True) -> None:
+    """Keep a result. With ran=False the run never started, so a `running`
+    entry is another run's and stays."""
     def change(data: dict[str, Any]) -> None:
         at = stamp(now_utc())
-        data.pop("running", None)
+        if ran:
+            data.pop("running", None)
         data["result"] = {"outcome": outcome, "at": at, "step": step,
                           "reason": line(reason, REASON_LIMIT), "trigger": trigger}
         data["not_run_count"] = (data.get("not_run_count", 0) + 1
@@ -152,6 +165,17 @@ def skipped(paths: BoxPaths, reason: str) -> None:
     """A skip leaves the last result and the last pass as they were."""
     _update(paths, lambda data: data.update(
         skipped={"at": stamp(now_utc()), "reason": line(reason, REASON_LIMIT)}))
+
+
+def stopped_for_upgrade(paths: BoxPaths) -> None:
+    """The scheduled run made way for an upgrade: a skip, not a result."""
+    def change(data: dict[str, Any]) -> None:
+        data["skipped"] = {"at": stamp(now_utc()),
+                           "reason": "stopped because an upgrade or rollback started"}
+        data.pop("scheduled", None)
+        if data.get("running", {}).get("trigger") == SCHEDULED:
+            del data["running"]
+    _update(paths, change)
 
 
 def scheduled_began(paths: BoxPaths, invocation: str) -> None:

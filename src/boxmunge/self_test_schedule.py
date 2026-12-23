@@ -3,15 +3,17 @@
 tidy-up after a run that was killed.
 
 Each attempt holds upgrade.lock, so no upgrade starts under it: auto-update
-waits for it, and a manual upgrade says one is in progress. The lock is let
-go between attempts. The run is skipped, and the reason recorded, while an
+waits for it (longer than an attempt may take), and an upgrade or rollback
+the owner starts stops the run (self_test_stop), which is then a skip. The
+lock is let go between attempts. The run is skipped, and the reason recorded, while an
 upgrade holds the lock or is in probation (a restore ends probation, which
 is not this run's to do), while a user-namespace migration is open, and
 when a shutdown is scheduled within the time a run can take.
 
-Only a run that could not get as far as judging the backup is tried again.
+Only a run that could not get as far as judging the backup is tried again,
+one that found another self-test running included.
 
-A run the service's time limit stopped cannot tell that from `systemctl stop`
+A run that systemd stopped (the service's time limit, memory) cannot tell that from `systemctl stop`
 or a shutdown: each is a SIGTERM. The health tick sends its alert, from
 systemd's result for that start of the service.
 """
@@ -33,8 +35,9 @@ from boxmunge.config import ConfigError, weekly_self_test_enabled
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.fs_walk import running_as_root
 from boxmunge.host_config_alert import load_for_job
-from boxmunge.log import log_error, log_operation
+from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.paths import BoxPaths
+from boxmunge.self_test_stop import stopped_for_upgrade
 from boxmunge.state import StateError
 from boxmunge.upgrade_state import UpgradeInProgress, UpgradeStateError, upgrade_lock
 from boxmunge.userns.marker import migration_in_progress
@@ -50,6 +53,12 @@ SCHEDULED_SHUTDOWN = Path("/run/systemd/shutdown/scheduled")
 SERVICE = "boxmunge-self-test.service"
 SHOW = ["systemctl", "show", SERVICE, "-p", "ActiveState", "-p", "InvocationID", "-p", "Result"]
 SHOW_TIMEOUT = 10
+# The results that say the box ended the run, not its owner: the step to name
+# and what happened.
+ENDED_BY_BOX = {
+    "timeout": ("time-limit", f"was still going at the time limit of {SERVICE}, and was stopped"),
+    "oom-kill": ("out-of-memory", "was stopped because the box ran out of memory"),
+}
 
 
 def _shutdown_due(now: datetime) -> str | None:
@@ -101,10 +110,20 @@ def run_scheduled(paths: BoxPaths, *, sleep: Callable[[float], None] = time.slee
     invocation = os.environ.get("INVOCATION_ID")   # systemd's; none when run by hand
     if invocation:
         alerts.keep(paths, lambda: rec.scheduled_began(paths, invocation))
-    code = _run_attempts(paths, sleep)
+    try:
+        code = _run_attempts(paths, sleep)
+    except BaseException:
+        if stopped_for_upgrade(paths, invocation):
+            _made_way(paths)
+        raise
     if invocation:
         alerts.keep(paths, lambda: rec.scheduled_over(paths, invocation))
     return code
+
+
+def _made_way(paths: BoxPaths) -> None:
+    log_operation(COMPONENT, "Weekly self-test skipped: an upgrade or rollback started", paths)
+    alerts.keep(paths, lambda: rec.stopped_for_upgrade(paths))
 
 
 def _run_attempts(paths: BoxPaths, sleep: Callable[[float], None]) -> int:
@@ -121,8 +140,8 @@ def _run_attempts(paths: BoxPaths, sleep: Callable[[float], None]) -> int:
                 report = self_test_cmd.attempt(paths, rec.SCHEDULED)
         except UpgradeInProgress as e:
             return _skip(paths, str(e))
-        except rec.AlreadyRunning:
-            return _skip(paths, "another self-test is running")
+        except rec.AlreadyRunning as e:
+            report = self_test_cmd.not_started(paths, "run-lock", str(e), rec.SCHEDULED)
         except UpgradeStateError as e:
             report = self_test_cmd.not_started(paths, "upgrade-lock", str(e), rec.SCHEDULED)
         self_test_cmd.show(report, paths, as_json=False)
@@ -155,13 +174,24 @@ def tick(paths: BoxPaths) -> None:
 
 
 def _clear_dead_run(paths: BoxPaths) -> None:
-    self_test_cmd.clear_canary(paths)
-    log_operation(COMPONENT, "Cleared what an interrupted self-test left behind", paths)
-    running = rec.load(paths).get("running")
-    if running is not None:
+    record = rec.load(paths)
+    running = record.get("running")
+    foreign = None
+    try:
+        self_test_cmd.clear_canary(paths)
+    except self_test_cmd.NotTheSelfTests as e:
+        foreign = e
+    else:
+        log_operation(COMPONENT, "Cleared what an interrupted self-test left behind", paths)
+    if (running is not None and running["trigger"] == rec.SCHEDULED
+            and stopped_for_upgrade(paths, record.get("scheduled", {}).get("invocation"))):
+        _made_way(paths)
+    elif running is not None:
         rec.finished(paths, rec.COULD_NOT_RUN, "interrupted",
                      f"the run started at {running['at']} was stopped before it finished",
                      running["trigger"])
+    if foreign is not None:   # with no `running` left, the next tick has nothing to clear
+        log_error(COMPONENT, f"An interrupted self-test was not cleared up: {foreign}", paths)
 
 
 def _service_state() -> dict[str, str]:
@@ -175,9 +205,11 @@ def _service_state() -> dict[str, str]:
 
 
 def alert_time_limit(paths: BoxPaths) -> None:
-    """Root's health tick: alert, once, for a scheduled run its service's time
-    limit stopped. One the owner or a shutdown stopped is forgotten quietly;
-    after a reboot systemd no longer knows the run's invocation."""
+    """Root's health tick: alert, once, for a scheduled run the box itself
+    ended (ENDED_BY_BOX). One the owner, an upgrade or a shutdown stopped is
+    forgotten quietly; after a reboot systemd no longer knows the run's
+    invocation. An alert no channel took is sent again at the next tick,
+    unless there is no channel to take it."""
     stopped = rec.load(paths).get("scheduled")
     if stopped is None:
         return
@@ -185,11 +217,17 @@ def alert_time_limit(paths: BoxPaths) -> None:
     same = state["InvocationID"] == stopped["invocation"]
     if same and state["ActiveState"] not in ("inactive", "failed"):
         return   # still running, or still cleaning up
-    # Forgotten first: a record that cannot be written must not repeat the
-    # alert at every tick.
-    rec.scheduled_over(paths, stopped["invocation"])
-    if same and state["Result"] == "timeout":
-        why = (f"the run started at {stopped['at']} was still going at the time limit of "
-               f"{SERVICE}, and was stopped")
+    if stopped_for_upgrade(paths, stopped["invocation"]):
+        _made_way(paths)
+        return
+    if same and state["Result"] in ENDED_BY_BOX:
+        step, ended = ENDED_BY_BOX[state["Result"]]
+        why = f"the run started at {stopped['at']} {ended}"
+        if (not alerts.alert_failure(paths, rec.COULD_NOT_RUN, step, why)
+                and alerts.has_channel(paths)):
+            log_warning(COMPONENT, f"Alert not delivered ({why}); retrying on the next tick", paths)
+            return
         log_error(COMPONENT, f"Weekly self-test not finished: {why}", paths)
-        alerts.alert_failure(paths, rec.COULD_NOT_RUN, "time-limit", why)
+    # Last: an alert that went out and a record that then cannot be written
+    # is said again, and the failed write is reported by the tick.
+    rec.scheduled_over(paths, stopped["invocation"])

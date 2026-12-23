@@ -57,15 +57,20 @@ class ScrubSourceError(Exception):
     """A secret source cannot be read or parsed; no record may be written."""
 
 
-def scrub(detail: str, secrets: frozenset[str]) -> str:
-    """`detail` as one line of plain text of at most MAX_DETAIL characters,
-    with every known secret value and every secret-shaped run replaced."""
+def redact(detail: str, secrets: frozenset[str]) -> str:
+    """`detail` as one line of plain text, with every known secret value and
+    every secret-shaped run replaced."""
     detail = _CONTROL.sub(" ", detail)
     for value in sorted(secrets, key=len, reverse=True):
         detail = detail.replace(value, REDACTED)
     for shape, replacement in _SHAPES:
         detail = shape.sub(replacement, detail)
-    detail = " ".join(detail.split())
+    return " ".join(detail.split())
+
+
+def scrub(detail: str, secrets: frozenset[str]) -> str:
+    """`redact`, cut to at most MAX_DETAIL characters."""
+    detail = redact(detail, secrets)
     return detail if len(detail) <= MAX_DETAIL else detail[:MAX_DETAIL - 1] + "…"
 
 
