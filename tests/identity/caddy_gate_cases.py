@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 import boxmunge.identity as identity_pkg
+from boxmunge.identity.caddy_gate import FRONT_UPSTREAM
 
 PROJECT = "shop"
 HOSTS = ["shop.example.com", "www.shop.example.com"]
@@ -31,6 +32,38 @@ _VECTORS = json.loads((Path(identity_pkg.__file__).parent / "contract_v2" / "vec
 STRIP_NAMES = _VECTORS["strip_names"]
 REQUEST_VECTORS = _VECTORS["request"]
 RESPONSE_VECTORS = _VECTORS["response"]
+
+
+# Cookie lines a client sends -> exactly the lines front gets. The unit test
+# and the real-Caddy test run the same table.
+FRONT_COOKIE_CASES: dict[str, tuple[list[str], list[str]]] = {
+    "only app cookies": (["a=1; b=2;c=3"], [""]),
+    "allowed first": (["__Host-bm-gate=g; a=1; b=2"], ["__Host-bm-gate=g"]),
+    "allowed middle": (["a=1; b=2; __Host-bm-gate=g; c=3; d=4"], ["__Host-bm-gate=g"]),
+    "allowed last": (["a=1; b=2;__Host-nbm-s-shop=s"], ["__Host-nbm-s-shop=s"]),
+    "allowed among adjacent": (["__Host-bm-gate=g; a=1; b=2; __Host-bm-gate-txn=t; c=3; __Host-nbm-pre=p"],
+                               ["__Host-bm-gate=g; __Host-bm-gate-txn=t; __Host-nbm-pre=p"]),
+    "every name front reads": (["__Host-nbm-s-shop=s; __Host-nbm-pre=p; __Host-nbm-authz-shop=a; "
+                                "__Host-bm-gate=g; __Host-bm-gate-txn=t"],
+                               ["__Host-nbm-s-shop=s; __Host-nbm-pre=p; __Host-nbm-authz-shop=a; "
+                                "__Host-bm-gate=g; __Host-bm-gate-txn=t"]),
+    "repeated allowed": (["__Host-bm-gate=1; a=1; __Host-bm-gate=2"], ["__Host-bm-gate=1; __Host-bm-gate=2"]),
+    "other host-prefixed names": (["__Host-a=1; __Host-bm-gat=2; __Host-nbm=3; __Host-bm-gate=g; __Secure-x=4"],
+                                  ["__Host-bm-gate=g"]),
+    "case variants": (["__host-bm-gate=1; __HOST-NBM-pre=2; __Host-bm-gate=g"], ["__Host-bm-gate=g"]),
+    "truncated name with a value": (["__Ho=1; __Host-bm-gate=g; __Host- =2"], ["__Host-bm-gate=g"]),
+    "truncated name alone": (["__Ho; __Host-bm-gate=g; a=1; __Host-"], ["__Ho; __Host-bm-gate=g; __Host-"]),
+    "no equals sign": (["bare; __Host-bm-gate=g; bare"], ["__Host-bm-gate=g"]),
+    "no name": (["=x; __Host-bm-gate=g; ="], ["__Host-bm-gate=g"]),
+    "empty pairs": ([";; ;a=1;;__Host-bm-gate=g;; ;b=2;"], ["__Host-bm-gate=g;; ;"]),
+    "blanks around the name": (["a=1; \t __Host-bm-gate =g ;  b=2"], ["__Host-bm-gate =g "]),
+    "quoted app value with ;": (['a="x; y"; __Host-bm-gate=g; b="z'], ["__Host-bm-gate=g"]),
+    "allowed name inside quotes": (['a="x;__Host-bm-gate=g;z"; b=2'], ["__Host-bm-gate=g"]),
+    "allowed value holding = and an app name": (["__Host-bm-gate=a=1.b=2, c=3; a=1"], ["__Host-bm-gate=a=1.b=2, c=3"]),
+    "app value holding an allowed name": (["a=__Host-bm-gate=x; b __Host-bm-gate=y"], [""]),
+    "several lines": (["a=1; __Host-bm-gate=g", "b=2", "__Host-bm-gate-txn=t; c=3"],
+                      ["__Host-bm-gate=g", "", "__Host-bm-gate-txn=t"]),
+}
 
 
 # --- the site, as Caddy would read it -------------------------------------
@@ -65,6 +98,15 @@ def rewrites(block: str) -> list[tuple[str, str, str, str]]:
         if m:
             found.append((m.group(1), m.group(2), m.group(3), m.group(4)))
     return found
+
+
+def front_rewrites(block: str) -> list[tuple[str, str, str, str]]:
+    """The regex header_up ops of the one proxy to front in `block`, in order."""
+    lines = block.split("\n")
+    (start,) = [i for i, line in enumerate(lines) if line.endswith(f" {FRONT_UPSTREAM} {{")]
+    indent = lines[start][:len(lines[start]) - len(lines[start].lstrip())]
+    ops = [_OP.match(line) for line in lines[start:lines.index(indent + "}", start)]]
+    return [(m.group(1), m.group(2), m.group(3), m.group(4)) for m in ops if m]
 
 
 def apply(ops, direction: str, field: str, values: list[str]) -> list[str]:

@@ -48,7 +48,8 @@ from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import read_bytes_nofollow
 from boxmunge.identity import gate_probe_sandbox as sandbox_mod
 from boxmunge.identity.gate_probe_checks import (
-    AuthTarget, GateTarget, Problem, cookie_steps, live_steps, run_steps, stub_steps,
+    AuthTarget, GateTarget, Problem, cookie_steps, front_cookie_steps, live_steps, run_steps,
+    stub_steps,
 )
 from boxmunge.identity.gate_probe_http import Request, Response, send_all
 from boxmunge.identity.membership import gate_route_id, site_hosts
@@ -252,7 +253,8 @@ def _throwaway_problems(paths: BoxPaths, image: str, gate: list[GateTarget],
                         auth: list[AuthTarget], sandbox: sandbox_mod.Sandbox | None) -> list[Problem]:
     token = sandbox_mod.new_token()
     steps = (stub_steps([sandbox_mod.PROBE_TARGET, *gate], [sandbox_mod.PROBE_AUTH, *auth], token)
-             + cookie_steps(sandbox_mod.PROBE_TARGET))
+             + cookie_steps(sandbox_mod.PROBE_TARGET)
+             + front_cookie_steps(sandbox_mod.PROBE_TARGET, sandbox_mod.PROBE_AUTH))
     try:
         with (sandbox or sandbox_mod.throwaway)(paths, image, token) as transport:
             return run_steps(transport, steps)

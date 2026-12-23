@@ -16,6 +16,8 @@ Checks (names as recorded):
   stub echo app through the gate: no gate cookie reaches it, the case
   variants and the app's own cookies do, and no parsable gate cookie the
   app sets reaches the browser, while the app's own does (stub only);
+- front-cookie: front gets the cookies it reads and not the app's own, on
+  the gate check, the gate's own paths and the auth host (stub only);
 - x-forwarded-for: front gets exactly one X-Forwarded-For entry when the
   client sent two (stub only; live, front's own refusal shows it);
 - file-placeholder: the X-Idp-Proxy header front gets is the token file's
@@ -33,19 +35,23 @@ from boxmunge.identity.gate_probe_http import Request, Response
 from boxmunge.identity.model import GATE_COOKIES
 
 GATE_ANSWER, ISSUER, COOKIE_STRIP = "gate-answer", "issuer", "cookie-strip"
+FRONT_COOKIE = "front-cookie"
 XFF, FILE_PLACEHOLDER = "x-forwarded-for", "file-placeholder"
-CHECKS = (GATE_ANSWER, ISSUER, COOKIE_STRIP, XFF, FILE_PLACEHOLDER)
+CHECKS = (GATE_ANSWER, ISSUER, COOKIE_STRIP, FRONT_COOKIE, XFF, FILE_PLACEHOLDER)
 
 # What the probe sends as the client's own X-Forwarded-For: two entries.
 CLIENT_XFF = "1.2.3.4, 5.6.7.8"
 NAVIGATION = (("Accept", "text/html"), ("Sec-Fetch-Mode", "navigate"))
 FETCH = (("Accept", "application/json"), ("Sec-Fetch-Mode", "cors"))
 # The stubs (gate_probe_sandbox) answer with what front received in these.
-STUB_XFF, STUB_TOKEN = "X-Probe-Xff", "X-Probe-Token"
+STUB_XFF, STUB_TOKEN, STUB_COOKIE = "X-Probe-Xff", "X-Probe-Token", "X-Probe-Cookie"
 # The stub front lets a request with this header through (200), so it
 # reaches the stub echo app. Only the throwaway's stub front reads it.
 STUB_PASS = ("X-Gate-Probe", "pass")
 APP_COOKIE = "app_probe"
+# Cookies front reads, sent among an app's own (one with a stray quote).
+FRONT_COOKIES = (("__Host-bm-gate", "g"), ("__Host-nbm-s-probe", "s"))
+MIXED_COOKIES = f'{APP_COOKIE}=1; __Host-bm-gate=g; {APP_COOKIE}_2="x; bare; __Host-nbm-s-probe=s; z=2'
 # The realm the throwaway's stub front redirects every navigation to.
 STUB_ISSUER = "https://auth-probe.boxmunge.invalid/r/gate-probe"
 SIGN_IN_REQUIRED = "sign_in_required"
@@ -396,4 +402,35 @@ def _cookie_judge(target: GateTarget, number: int, expected: tuple[tuple[str, st
             problems.append(_strip_fault(where, f"the app's own Set-Cookie ({APP_COOKIE}) did not "
                                                 f"reach the browser", leak=False))
         return problems
+    return judge
+
+
+# Cookies to front (stub only).
+
+def front_cookie_steps(gate: GateTarget, auth: AuthTarget) -> list[Step]:
+    """Front's cookies among an app's own, on each of the three ways a
+    request reaches the stub front, which reflects the Cookie it got."""
+    steps: list[Step] = []
+    for host, path in ((gate.host, gate.path), (gate.host, "/__boxmunge/gate/probe"),
+                       (auth.auth_host, f"/r/{auth.realm}/.well-known/openid-configuration")):
+        steps.append((Request(host, path, (*FETCH, ("Cookie", MIXED_COOKIES))),
+                      _front_cookie_judge(f"https://{host}{path}")))
+    return steps
+
+
+def _front_cookie_judge(where: str) -> Judge:
+    def judge(resp: Response) -> list[Problem]:
+        if resp.error:
+            return [_no_answer(FRONT_COOKIE, where, resp)]
+        value = resp.header(STUB_COOKIE)
+        if value is None:
+            return [Problem(FRONT_COOKIE, f"{FRONT_COOKIE} check ({where}): the request did not reach the "
+                                          f"stub identity service ({resp.status}), so the cookies it "
+                                          f"gets could not be checked; {REVERT_HINT}.")]
+        if cookie_pairs(value) != list(FRONT_COOKIES):
+            want = "; ".join(f"{n}={v}" for n, v in FRONT_COOKIES)
+            return [Problem(FRONT_COOKIE, f"{FRONT_COOKIE} check ({where}): Caddy sent the identity "
+                                          f"service the cookies {value!r}, not exactly {want!r}; "
+                                          f"{REVERT_HINT}.")]
+        return []
     return judge
