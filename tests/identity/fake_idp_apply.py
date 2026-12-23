@@ -86,11 +86,17 @@ _REFUSED_TEXT = frozenset("\u061c\u200b\u200e\u200f\u2028\u2029\u202a\u202b\u202
                           "\u2066\u2067\u2068\u2069\ufeff\ufff9\ufffa\ufffb")
 
 
+_BLANK_TEXT = frozenset(map(chr, [
+    0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), *range(0x200B, 0x2010),
+    *range(0x202A, 0x202F), *range(0x2060, 0x2070), 0x2800, 0x3164, *range(0xFE00, 0xFE10), 0xFEFF, 0xFFA0,
+    *range(0xFFF0, 0xFFF9), *range(0x1BCA0, 0x1BCA4), *range(0x1D173, 0x1D17B), *range(0xE0000, 0xE1000)]))
+
+
 def _text_rule(value: str, limit: int, ptr: str) -> None:
     norm = unicodedata.normalize("NFC", value)
     if not 1 <= len(norm) <= limit or any(
-            unicodedata.category(c) == "Cc" or c in _REFUSED_TEXT for c in norm) or not norm.replace(
-            "\u200c", "").replace("\u200d", "").strip():
+            unicodedata.category(c) == "Cc" or c in _REFUSED_TEXT for c in norm) or all(
+            c in _BLANK_TEXT or c.isspace() for c in norm):
         raise Refuse("invalid_value", ptr, f"Text must be 1-{limit} characters with a visible one and no control or invisible ones.",
                      "Shorten the text or remove those characters.")
 
@@ -249,7 +255,8 @@ def _apply_spec(fake, new: Realm, current: Realm | None, spec: dict) -> dict:
         if new.roles.get(name, {}).get("state") == "active":
             new.roles[name] = {"state": "disabled", "disabled_at": fake.now()}
             diff["roles_retired"].append({"name": name, "assigned_users": fake.assigned(new, name)})
-    _check_routes(fake, new)
+    _check_hosts(fake, new, spec)
+    _check_routes(new)
     return diff
 
 
@@ -323,6 +330,8 @@ def _upsert_clients(fake, new: Realm, spec: dict, diff: dict) -> None:
         fields = [f for f in CLIENT_FIELDS if getattr(client, f) != entry[f]]
         for f in fields:
             setattr(client, f, copy.deepcopy(entry[f]))
+        if not client.redirect_uris:       # gate-only now: it has no use for a secret
+            client.secret = client.previous_secret = client.previous_valid_until = client.rotated_at = None
         if fields:
             diff["clients_updated"].append({"label": client.label, "client_id": client.client_id, "fields": fields})
     if len(new.clients) > CLIENT_CAP:
@@ -330,7 +339,32 @@ def _upsert_clients(fake, new: Realm, spec: dict, diff: dict) -> None:
                      "Remove clients you no longer use.")
 
 
-def _check_routes(fake, new: Realm) -> None:
+def _gate_hosts(realm: Realm) -> set[str]:
+    return {route["host"] for client in realm.clients.values() for route in client.gate_routes}
+
+
+def _check_hosts(fake, new: Realm, spec: dict) -> None:
+    """A gate host belongs to one realm and is no realm's auth host."""
+    others = [r for r in fake.realms.values() if r.slug != new.slug]
+    for other in others:
+        if new.auth_host in _gate_hosts(other):
+            raise Refuse("conflict", "/args/spec/auth_host",
+                         f"Host {new.auth_host} already has gate routes in realm {other.slug}.",
+                         "Use another auth host.")
+    for i, entry in enumerate(spec.get("clients", [])):
+        for j, route in enumerate(entry["gate_routes"]):
+            host, where = route["host"], f"/args/spec/clients/{i}/gate_routes/{j}/host"
+            for realm in (new, *others):
+                if host == realm.auth_host:
+                    raise Refuse("conflict", where, f"Host {host} is the auth host of realm {realm.slug}.",
+                                 "Gate another host.")
+            for other in others:
+                if host in _gate_hosts(other):
+                    raise Refuse("conflict", where, f"Host {host} already has gate routes in realm {other.slug}.",
+                                 "A gate host belongs to one realm; use another host.")
+
+
+def _check_routes(new: Realm) -> None:
     seen = set()
     for client in new.clients.values():
         for route in client.gate_routes:
@@ -339,12 +373,6 @@ def _check_routes(fake, new: Realm) -> None:
                 raise Refuse("conflict", "/args/spec/clients", f"Gate route {key[1]} on {key[0]} is declared twice.",
                              "Give each route on a host its own id.")
             seen.add(key)
-            for other in fake.realms.values():
-                if other.slug != new.slug and any(r["host"] == route["host"] for c in other.clients.values()
-                                                  for r in c.gate_routes):
-                    raise Refuse("conflict", "/args/spec/clients",
-                                 f"Host {route['host']} already has gate routes in realm {other.slug}.",
-                                 "A gate host belongs to one realm; use another host.")
     if len(seen) > ROUTE_CAP:
         raise Refuse("cap_exceeded", "/args/spec/clients", f"Realm would have {len(seen)} gate routes; the cap is 256.",
                      "Declare fewer gated routes.")

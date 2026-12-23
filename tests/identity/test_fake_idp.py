@@ -159,3 +159,42 @@ def test_duplicate_redirect_uri_is_refused():
     args["spec"]["clients"][0]["redirect_uris"] = [uri, uri]
     error = _send(fake, "realm.apply", args)["error"]   # the schema's uniqueItems, or the fake's own check
     assert error["code"] == "invalid_value" and error["field"].startswith("/args/spec/clients/0/redirect_uris")
+
+
+def _second_realm(fake: FakeIdp, auth_host: str, gate_host: str) -> dict:
+    args = apply_args(expected=0, with_brand=False)
+    args["realm"] = "other"
+    args["spec"]["auth_host"] = auth_host
+    args["spec"]["clients"][0]["gate_routes"][0]["host"] = gate_host
+    return _send(fake, "realm.apply", args)
+
+
+@pytest.mark.parametrize("which, pointer", [
+    ("gate on another realm's gate host", "/args/spec/clients/0/gate_routes/0/host"),
+    ("gate on another realm's auth host", "/args/spec/clients/0/gate_routes/0/host"),
+    ("gate on its own auth host", "/args/spec/clients/0/gate_routes/0/host"),
+    ("auth host another realm gates", "/args/spec/auth_host"),
+])
+def test_a_gate_host_belongs_to_one_realm_and_is_no_auth_host(which, pointer):
+    fake = FakeIdp()
+    first = apply_args(expected=0, with_brand=False)
+    assert _send(fake, "realm.apply", first)["ok"]
+    auth, gate = first["spec"]["auth_host"], first["spec"]["clients"][0]["gate_routes"][0]["host"]
+    hosts = {"gate on another realm's gate host": ("auth.other.example", gate),
+             "gate on another realm's auth host": ("auth.other.example", auth),
+             "gate on its own auth host": ("auth.other.example", "auth.other.example"),
+             "auth host another realm gates": (gate, "app.other.example")}
+    error = _second_realm(fake, *hosts[which])["error"]
+    assert (error["code"], error["field"]) == ("conflict", pointer)
+    assert _second_realm(fake, "auth.other.example", "app.other.example")["ok"]
+
+
+def test_a_client_left_gate_only_loses_its_secret():
+    fake = FakeIdp()
+    assert _send(fake, "realm.apply", apply_args(expected=0, with_brand=False))["ok"]
+    assert fake.realms["shop"].clients["shop"].secret
+    args = apply_args(expected=1, with_brand=False, mint=False)
+    args["spec"]["clients"][0].update(redirect_uris=[], post_logout_redirect_uris=[])
+    assert _send(fake, "realm.apply", args)["ok"]
+    client = fake.realms["shop"].clients["shop"]
+    assert (client.secret, client.previous_secret, client.rotated_at) == (None, None, None)

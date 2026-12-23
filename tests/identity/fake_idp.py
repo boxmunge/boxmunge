@@ -58,7 +58,7 @@ class FakeIdp:
         self.exports: dict[str, dict] = {}       # export file name -> payload
         self.snapshots: dict[str, Realm] = {}    # snapshot file -> realm copy
         self.signer = "ok"
-        self.store_schema = 2                    # the schema this image writes (an upgrade raises it)
+        self.store_schema = 4                    # the schema this image writes (an upgrade raises it)
         self.corrupt: dict = {}
         self.refuse_next: dict = {}
         self.before: dict = {}
