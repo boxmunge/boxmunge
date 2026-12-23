@@ -137,6 +137,10 @@ def _instance_warning(w: dict, found: _Findings) -> None:
         found.add("warn", f"The disk holding the identity journals is low on space, so {_GRANTS_REFUSED} in every "
                           f"realm ({w['message']})",
                   "free space on that disk or grow it; the identity service then resumes by itself")
+    elif code == "signer_audit_counts_only":
+        found.add("warn", "The identity service's signing log is full, so it records hourly totals instead of each "
+                          f"signature. Sign-in keeps working ({w['message']})",
+                  "nothing to do: full detail resumes by itself once the oldest records are 7 days old")
     else:
         raise ValueError(f"unknown identity service warning code {code!r}")
 

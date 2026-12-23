@@ -288,3 +288,11 @@ def test_a_journal_limit_warns_and_never_errors(box, monkeypatch, fault, words):
     assert got.status == "warn" and all(w in got.detail for w in words), got.detail
     assert "are refused" in got.detail and "removing access still works" in got.detail
     assert "move aside" not in got.detail
+
+
+def test_a_signing_log_reduced_to_totals_warns_and_says_sign_in_works(box, monkeypatch):
+    allow(monkeypatch)
+    paths, fake = box
+    top(fake, warnings=[{"code": "signer_audit_counts_only", "message": "x."}])
+    got = run(paths, fake)
+    assert got.status == "warn" and "Sign-in keeps working" in got.detail and "nothing to do" in got.detail
