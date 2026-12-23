@@ -8,7 +8,7 @@ import json
 from datetime import timedelta
 
 from boxmunge.identity import backup_store
-from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
+from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.backup_retention import DAILY_KEEP, PRE_UPGRADE_GRACE
 from boxmunge.identity.backup_state import CollectError
 from boxmunge.identity.pre_upgrade import pre_upgrade
