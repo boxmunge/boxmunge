@@ -99,7 +99,7 @@ def test_missing_with_ui(paths, docker, signal):
     assert [cmd[1] for cmd, _ in calls] == ["inspect"]
     assert "does not exist" in check.detail
     assert "sudo systemctl restart boxmunge-gate.service" in check.detail
-    assert "sudo boxmunge-server ui setup" in check.detail
+    assert "sudo boxmunge-server plugin heal" in check.detail
 
 
 def test_the_unit_the_missing_row_names_is_shipped():

@@ -33,7 +33,7 @@ def check_gate(paths):
             f"The passkey gate container {gate_health.CONTAINER} does not exist, so UI sign-in may answer 502. "
             "Stopping Docker and starting it again by hand can cause this. Start the gate: "
             f"sudo systemctl restart {gate_health.UNIT}. If it is still missing, see why with "
-            f"sudo journalctl -u {gate_health.UNIT}, then run sudo boxmunge-server ui setup."))
+            f"sudo journalctl -u {gate_health.UNIT}, then run sudo boxmunge-server plugin heal."))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return HealthCheck(NAME, "error", gate_health.failure(
             paths, f"could not be checked by docker inspect ({exc})"))
