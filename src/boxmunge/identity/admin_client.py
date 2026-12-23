@@ -86,8 +86,7 @@ class UnixSocketTransport:
                 raise IdentityRefusal(
                     "connect", "internal", None,
                     f"Can't reach the identity service at {self.path} ({exc.strerror or exc}).",
-                    ("Check boxmunge health: root's health check restarts the identity service on its own, "
-                     "and if it has stopped trying, health names the fix."),
+                    "Check boxmunge health: it names what is wrong with the identity service and the fix.",
                 ) from exc
             sock.settimeout(remaining())
             sock.sendall(line)

@@ -12,7 +12,7 @@ VERSION = "0.1.0"   # what fake_idp reports
 
 
 def service(**over) -> dict:
-    return {"active": True, "starting": False, "enabled": True, "digest": DIGEST, "version": VERSION,
+    return {"active": True, "starting": False, "stopping": False, "enabled": True, "digest": DIGEST, "version": VERSION,
             "containers": {n: f"ghcr.io/boxmunge/niobiumm@{DIGEST}" for n in host_paths.CONTAINERS},
             "states": {n: "running" for n in host_paths.CONTAINERS}, "heal_tries": 0,
             "maintenance": False, "left_stopped": None} | over
