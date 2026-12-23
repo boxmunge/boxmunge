@@ -60,8 +60,9 @@ def _tombstone_failed(idp: AdminClient, realm: str, exc: IdentityRefusal) -> Hel
     what = ("The identity service retired the realm but did not finish its own clean-up"
             if landed else "It is not known whether the identity service retired the realm")
     return HelperError(EXIT_TRANSPORT, f"{what} ({exc.message}). Nothing on this box was changed yet.",
-                       f"Restart the identity service so it repeats its clean-up (sudo systemctl restart "
-                       f"{host_paths.UNIT}), then run {again} to finish the retire on this box.")
+                       f"The identity service repeats its clean-up by itself, at its next tick and whenever it starts. "
+                       f"Run {again} to finish the retire on this box. If the clean-up still fails, restart the "
+                       f"service: sudo systemctl restart {host_paths.UNIT}")
 
 
 def run_retire(paths, idp: AdminClient, realm: str, actor: str,

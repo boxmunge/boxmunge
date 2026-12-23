@@ -74,6 +74,8 @@ def test_store_too_new_stops_a_switch_before_anything_stops(ibox):
 @pytest.mark.parametrize("state, words", [
     ("store_not_migrated", "data upgrade failed at start-up (migration_failed)"),
     ("journal_too_new", "its journal was written by a newer identity service"),
+    ("awaiting_finalise", "it waits for a restore to be finished. Finish it with: sudo boxmunge-server identity "
+                          "restore shop <snapshot> (without a name it lists them)."),
 ])
 def test_other_paused_states_are_named_with_their_way_out(state, words):
     health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": state}]}

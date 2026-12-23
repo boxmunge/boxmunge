@@ -30,7 +30,8 @@ realm reuses its snapshot from the switch to that image
 
 After the switch each realm is judged on its own, from `health.realms[]`
 (migrations are atomic per store, not per upgrade). A realm at the old schema,
-including one whose migration failed or never ran, simply serves. A realm
+including one whose migration never ran, simply serves. One that was waiting for
+a restore to be finished still is: it serves nothing, and the owner is told. A realm
 whose store a newer image migrated is `store_too_new`: it fails closed, and
 the owner gets one alert naming the exact restore command. Nothing here ever
 restores a realm: a restore ends sessions and rotates every app secret, so
@@ -59,7 +60,7 @@ def realm_lines(health: dict) -> tuple[list[str], list[str]]:
     version = health["version"]
     for row in health["realms"]:
         realm, state = row["realm"], row["state"]
-        if state in ("ready", "awaiting_finalise"):
+        if state == "ready":
             lines.append(f"Realm {realm}: serving on identity service {version}.")
             continue
         if state == "store_too_new":
@@ -67,6 +68,9 @@ def realm_lines(health: dict) -> tuple[list[str], list[str]]:
                     f"and this box now runs {version}. To roll the realm back to its pre-upgrade snapshot "
                     f"(ends sessions since the upgrade, rotates every app secret, restarts its apps): "
                     f"{restore_command(realm)}. Restore it before any further identity image switch.")
+        elif state == "awaiting_finalise":
+            text = (f"Sign-in for realm {realm} is paused: it waits for a restore to be finished. Finish it with: "
+                    f"sudo boxmunge-server identity restore {realm} <snapshot> (without a name it lists them).")
         elif state == "store_not_migrated":
             text = (f"Sign-in for realm {realm} is paused: its data upgrade failed at start-up "
                     f"(migration_failed); identity service {version} tries again at every start. Roll the "

@@ -412,6 +412,14 @@ def _schema_null(box, m):
     box.fake.set_state("shop", "awaiting_finalise")
 
 
+def _paused(box) -> list[str]:
+    """The alert each switch gives for shop while it waits for a restore to be finished."""
+    if box.fake.realms["shop"].state != "awaiting_finalise":
+        return []
+    return ["Sign-in for realm shop is paused: it waits for a restore to be finished. Finish it with: sudo "
+            "boxmunge-server identity restore shop <snapshot> (without a name it lists them)."]
+
+
 def test_a_realm_awaiting_finalise_does_not_stop_the_way_back(upgraded):
     """Its fresh snapshot is refused: the ones from before the upgrade stand in, and the alert says which realm."""
     upgraded.fake.set_state("shop", "awaiting_finalise")
@@ -419,7 +427,8 @@ def test_a_realm_awaiting_finalise_does_not_stop_the_way_back(upgraded):
                                                     "The realm is awaiting_finalise.", "Finish the restore.")
     upgraded.to(A)
     assert upgraded.runs == A
-    [(_title, text)] = upgraded.alerts
+    [text, *paused] = [text for _title, text in upgraded.alerts]
+    assert paused == _paused(upgraded) != []
     assert "Realm shop is paused until a restore of it is finished" in text and "nothing was switched" not in text
     assert "sudo boxmunge-server identity restore shop" in text
 
@@ -434,10 +443,12 @@ def test_a_schema_that_cannot_be_compared_is_said_and_does_not_stop_the_way_back
         upgraded.to(A)
     assert upgraded.runs == A
     if fresh:
-        assert upgraded.alerts == [] and upgraded.warned[-1] == UNCHECKED
+        assert [text for _title, text in upgraded.alerts] == _paused(upgraded)
+        assert upgraded.warned[-1] == UNCHECKED
     else:
-        [(_title, text)] = upgraded.alerts
-        assert text.endswith(UNCHECKED) and upgraded.lines.count(text) == 1 and upgraded.logged == [text]
+        [text, *paused] = [text for _title, text in upgraded.alerts]
+        assert paused == _paused(upgraded)
+        assert text.endswith(UNCHECKED) and upgraded.lines.count(text) == 1 and upgraded.logged == [text, *paused]
 
 
 def test_an_image_that_is_down_is_said_with_the_check_it_prevented(upgraded, monkeypatch):

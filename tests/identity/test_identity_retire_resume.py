@@ -59,6 +59,7 @@ def test_the_rehearsal_sequence_ends_retired_with_a_working_fix_at_each_step(box
     assert "retired the realm but did not finish its own clean-up" in err
     assert "Nothing on this box was changed yet." in err
     assert "sudo systemctl restart boxmunge-idp.service" in err and "identity retire shop" in err
+    assert err.index("repeats its clean-up by itself") < err.index("identity retire shop") < err.index("systemctl restart")
     assert "shop" in box.fake.tombstones and realms.load(box.paths)["realms"]["shop"]["state"] == "ready"
     assert stops == []
 
