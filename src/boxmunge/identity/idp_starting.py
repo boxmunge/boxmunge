@@ -17,8 +17,11 @@ from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 
 STARTING = "starting"               # the realm state
 ADMIN_STARTING = "admin_starting"   # the error code, and health's warning
-# Normally it takes seconds. An image switch may wait before and after, and both have to fit in
-# boxmunge-idp.service's TimeoutStartSec (15 min).
+# Normally it takes seconds. An image switch waits up to this long twice, before and after, besides
+# up to 90 s per container for its health check each time, and the stops. The worst case of all of
+# them is about 990 s, past boxmunge-idp.service's TimeoutStartSec (15 min): systemd then ends the
+# start, the switch's record stays `pending`, and the journal tick or the next start finishes it
+# (switch_finish).
 START_UP_WAIT = 180
 LOOK = "boxmunge health shows when it is done; docker logs boxmunge-idp-admin (needs root) shows what it is doing."
 
