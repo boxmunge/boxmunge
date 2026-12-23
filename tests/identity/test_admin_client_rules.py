@@ -148,6 +148,22 @@ def test_a_slow_answer_is_an_internal_refusal_naming_the_op(server, monkeypatch)
     assert caught.value.code == "internal" and "didn't answer ping" in str(caught.value)
 
 
+@pytest.mark.parametrize("op, args, seconds", [
+    ("ping", {}, 10.0),
+    ("export.snapshot", {"realm": "shop"}, 45.0),
+    ("restore.finalise", {"realm": "shop"}, 45.0),
+])
+def test_ops_that_work_through_a_whole_store_get_longer(op, args, seconds):
+    class Silent:
+        def exchange(self, line, timeout):
+            self.timeout = timeout
+            raise socket.timeout
+    silent = Silent()
+    with pytest.raises(IdentityRefusal, match=f"didn't answer {op} within {seconds:g} seconds"):
+        AdminClient(silent).call(op, args)
+    assert silent.timeout == seconds
+
+
 def test_a_connection_that_breaks_is_an_internal_refusal_saying_the_op_may_have_run():
     class Broken:
         def exchange(self, line, timeout):
