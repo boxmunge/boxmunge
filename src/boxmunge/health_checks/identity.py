@@ -138,7 +138,7 @@ def _instance_warning(w: dict, found: _Findings) -> None:
                           f"realm ({w['message']})",
                   "free space on that disk or grow it; the identity service then resumes by itself")
     elif code == "signer_audit_counts_only":
-        found.add("warn", "The identity service's signing log is full, so it records hourly totals instead of each "
+        found.add("warn", "The identity service's signing log is full, so it records totals instead of each "
                           f"signature. Sign-in keeps working ({w['message']})",
                   "nothing to do: full detail resumes by itself once the oldest records are 7 days old")
     else:
