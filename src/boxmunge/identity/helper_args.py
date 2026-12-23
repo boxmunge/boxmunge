@@ -23,7 +23,7 @@ EXIT_BUSY = 75
 
 PROJECT_VERBS = ("ensure", "commit", "revert", "leave", "membership", "status", "rotate")
 REALM_VERBS = ("invite", "members", "disable", "enable", "reinvite")
-ROOT_VERBS = ("reconcile", "retire", "prune", "offbox-adopt", "keys-rotate", "brand-clear")
+ROOT_VERBS = ("reconcile", "retire", "prune", "offbox-adopt", "keys-rotate", "brand-clear", "journal-quota")
 # Root verbs that ask the owner to type the realm name (they keep stdin).
 TYPED_VERBS = ("retire", "offbox-adopt")
 # The owner's gate probe of the running Caddy (writes the record identity deploys need).
@@ -38,6 +38,7 @@ USER_ID_RE = re.compile(r"[0-7][0-9a-hjkmnp-tv-z]{25}")
 ROLE_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 TTL_MIN, TTL_MAX = 600, 1_209_600
 NAME_HINT_MAX = 64
+JOURNAL_QUOTA_MIN, JOURNAL_QUOTA_MAX = 64, 65_536      # MiB, contract §6.5
 
 _FLAGS = {
     "ensure": {"--staging"},
@@ -59,6 +60,7 @@ _USAGE = {
     "reconcile": "reconcile <realm>", "retire": "retire <realm>", "prune": "prune <realm>",
     "offbox-adopt": "offbox-adopt <realm>",
     "keys-rotate": "keys-rotate <realm> [--retire-previous-now]", "brand-clear": "brand-clear <realm>",
+    "journal-quota": "journal-quota <realm> <MiB>",
 }
 
 
@@ -91,6 +93,7 @@ class Request:
     realm_admin: bool = False
     roles: tuple[str, ...] = ()
     ttl: int | None = None
+    journal_quota_mib: int | None = None
     name_hint_stdin: bool = False
     name_hint: str | None = None      # read from stdin by the helper, never parsed from argv
 
@@ -113,6 +116,13 @@ def _realm(value: str, verb: str) -> str:
 def _ttl(value: str, verb: str) -> int:
     if not value.isascii() or not value.isdigit() or not TTL_MIN <= int(value) <= TTL_MAX:
         raise usage(f"--ttl {value!r} must be a whole number of seconds from {TTL_MIN} to {TTL_MAX}", verb)
+    return int(value)
+
+
+def _journal_quota(value: str, verb: str) -> int:
+    if not value.isascii() or not value.isdigit() or not JOURNAL_QUOTA_MIN <= int(value) <= JOURNAL_QUOTA_MAX:
+        raise usage(f"the journal quota {value!r} must be a whole number of MiB from {JOURNAL_QUOTA_MIN} to "
+                    f"{JOURNAL_QUOTA_MAX}", verb)
     return int(value)
 
 
@@ -184,6 +194,10 @@ def parse_argv(argv: list[str]) -> Request:
         if not rest or not USER_ID_RE.fullmatch(rest[0]):
             raise usage("a user id (26 characters, as identity members lists it) is required", verb)
         fields["user_id"], rest = rest[0], rest[1:]
+    if verb == "journal-quota":
+        if not rest:
+            raise usage("journal-quota needs the new quota in MiB", verb)
+        fields["journal_quota_mib"], rest = _journal_quota(rest[0], verb), rest[1:]
     fields.update(_options(verb, rest))
     if verb in PROJECT_VERBS:
         fields["project"] = _project(first, verb)

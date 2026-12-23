@@ -19,7 +19,7 @@
 # The identity entry (bootstrap/identity-ensure.sh) takes any words: its
 # wrapper accepts only the identity helper's verbs and refuses the owner's
 # (retire, reconcile, prune, offbox-adopt, restore, brand-clear, keys-rotate,
-# probe) for deploy, and the helper refuses them for deploy again and
+# journal-quota, probe) for deploy, and the helper refuses them for deploy again and
 # validates every argument.
 # The ui entries accept only `enable` and one auth host, `theme install` and
 # one absolute package path, or `theme remove` and one theme id, which the

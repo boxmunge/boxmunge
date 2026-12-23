@@ -81,7 +81,8 @@ ALLOWED_COMMANDS: set[str] = {
     # accept-drift and --host are refused by operator_only_reason below.
     "supply-chain",
     # Application identity: the deploy-side verbs; the owner's steps (reconcile,
-    # retire, prune, restore, offbox-adopt, keys-rotate, brand clear) are
+    # retire, prune, restore, offbox-adopt, keys-rotate, brand clear,
+    # journal-quota) are
     # refused by operator_only_reason below.
     "identity",
     # Self-test

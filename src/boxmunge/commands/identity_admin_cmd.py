@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Root-only identity verbs, reached through the root identity helper:
-`reconcile`, `retire`, `prune`, `offbox-adopt`, `keys-rotate` and `brand-clear`.
+`reconcile`, `retire`, `prune`, `offbox-adopt`, `keys-rotate`, `brand-clear` and
+`journal-quota`.
 
 They are the owner's explicit steps (brief §4.1). The helper refuses them
 when the deploy user asks. `retire` is the only way a realm is tombstoned: it
@@ -193,5 +194,38 @@ def run_brand_clear(paths, idp: AdminClient, realm: str, actor: str) -> tuple[li
     return lines, [f"The look of realm {realm} was reset to the built-in look by the owner."]
 
 
+def run_journal_quota(paths, idp: AdminClient, realm: str, actor: str, *,
+                      journal_quota_mib: int) -> tuple[list[str], list[str]]:
+    """Set how large `realm`'s journal may grow (`spec.limits`, contract §6.5); (lines, notices).
+
+    `limits` is replaced whole when sent and kept when omitted, and boxmunge sets no other
+    limit, so later deploys keep this quota. Code that ever sends another limit must send
+    the quota with it, or the quota falls back to its default."""
+    with realm_lock(paths, realm, "journal-quota"):
+        status = idp.call("realm.status", {"realm": realm})
+        if status["state"] != "ready":
+            raise HelperError(EXIT_REFUSED, f"Realm {realm} is {status['state']}, so its journal quota can't be "
+                              f"changed now. Nothing was changed.",
+                              "Follow boxmunge health's fix for the realm, then retry.")
+        result = idp.call("realm.apply", {"realm": realm, "expected_revision": status["revision"],
+                                          "spec": {"auth_host": status["auth_host"],
+                                                   "display_name": status["display_name"],
+                                                   "limits": {"journal_quota_mib": journal_quota_mib}}})
+        data = realms.load(paths)
+        entry = (data or realms.empty())["realms"].get(realm)
+        if entry is not None:
+            entry["revision"] = result["revision"]
+            realms.save_realm(paths, realm, entry)
+    change = result["diff"]["realm"].get("limits")
+    if change is None:
+        return [f"Realm {realm}'s journal quota is already {journal_quota_mib} MiB; nothing was changed."], []
+    before = change["from"].get("journal_quota_mib")
+    was = "the default" if before is None else f"{before} MiB"
+    return ([f"Realm {realm}'s journal may now grow to {journal_quota_mib} MiB (it was {was}). "
+             f"Later deploys keep this."],
+            [f"The journal quota of realm {realm} was set to {journal_quota_mib} MiB by the owner."])
+
+
 ROOT = {"reconcile": run_reconcile, "retire": run_retire, "prune": run_prune, "offbox-adopt": run_offbox_adopt,
-        "keys-rotate": run_keys_rotate, "brand-clear": run_brand_clear}
+        "keys-rotate": run_keys_rotate, "brand-clear": run_brand_clear,
+        "journal-quota": run_journal_quota}

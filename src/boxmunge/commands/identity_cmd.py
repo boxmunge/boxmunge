@@ -6,7 +6,7 @@ disable, enable, reinvite, rotate-secret. Each runs its identity action
 (action_call), which reaches the identity service through the root helper.
 
 Owner's steps (reconcile, retire, prune, restore, offbox-adopt, keys-rotate,
-brand clear) run as root, as `sudo boxmunge-server identity ...`: they go
+brand clear, journal-quota) run as root, as `sudo boxmunge-server identity ...`: they go
 straight to the helper's code (identity_ensure) or the restore
 (identity_restore). Usage is USAGE["identity"] in commands.usage.
 """
@@ -23,7 +23,8 @@ from boxmunge.fs_walk import running_as_root
 from boxmunge.paths import BoxPaths
 
 # The owner's steps; `brand` is `brand clear`. The deploy shell refuses these.
-ROOT_SUBCOMMANDS = ("reconcile", "retire", "prune", "restore", "offbox-adopt", "keys-rotate", "brand")
+ROOT_SUBCOMMANDS = ("reconcile", "retire", "prune", "restore", "offbox-adopt", "keys-rotate", "brand",
+                    "journal-quota")
 TTL = "--ttl"
 
 

@@ -34,6 +34,7 @@ PROBE_STALE_AFTER = timedelta(hours=36)   # the probe runs daily
 COMPARE_WITHIN = timedelta(minutes=12)    # the tick runs every 5 minutes: the last one, with slack for a slow one
 INTENT_STALE_AFTER = timedelta(minutes=15)   # a deploy holds an intent for seconds
 _FROM_SIGNER = ("signer_throttled",)   # reported once, from `signer`
+_GRANTS_REFUSED = "sign-ups, new passkeys and new roles are refused (removing access still works)"
 _RESTART = identity_box.RESTART
 PENDING_TEXT = "journal entries not yet written"   # a realm's line in a tick; the next tick looks for it
 
@@ -122,8 +123,21 @@ def _service(health: dict, found: _Findings) -> None:
         found.add("error", "The identity service cannot write its journal, so changes are not being recorded.",
                   f"check free disk space and the identity data volume, then {_RESTART}")
     for w in health["warnings"]:
+        _instance_warning(w, found)
+
+
+def _instance_warning(w: dict, found: _Findings) -> None:
+    code = w["code"]
+    if code == "unknown_store":
         found.add("warn", f"The identity service reports: {w['message']}",
                   "list its data directory and move aside, after a backup, the store files that belong to no realm")
+    elif code == "journal_space_low":
+        # warn, not error: a new error in probation rolls the upgrade back, which frees no disk.
+        found.add("warn", f"The disk holding the identity journals is low on space, so {_GRANTS_REFUSED} in every "
+                          f"realm ({w['message']})",
+                  "free space on that disk or grow it; the identity service then resumes by itself")
+    else:
+        raise ValueError(f"unknown identity service warning code {code!r}")
 
 
 def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | None) -> None:
@@ -162,6 +176,11 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
         _warning(name, w, found, state)
 
 
+def _raise_quota(name: str) -> str:
+    return (f"check that the realm's activity is expected, then raise the quota (a journal never shrinks): "
+            f"{as_root(f'boxmunge-server identity journal-quota {name} <MiB>')}")
+
+
 def _warning(name: str, w: dict, found: _Findings, state: str) -> None:
     code = w["code"]
     if code == "store_schema_tampered":
@@ -176,6 +195,13 @@ def _warning(name: str, w: dict, found: _Findings, state: str) -> None:
     elif code == "brand_asset_missing":
         found.add("warn", f"Realm {name}'s sign-in pages are missing a brand image ({w['message']})",
                   f"redeploy a project in realm {name} that declares the brand")
+    elif code == "journal_near_quota":
+        found.add("warn", f"Realm {name}'s journal is close to its quota; at the quota, {_GRANTS_REFUSED} "
+                          f"({w['message']})", _raise_quota(name))
+    elif code == "journal_over_quota":
+        # warn, not error: a new error in probation rolls the upgrade back, which shrinks no journal.
+        found.add("warn", f"Realm {name}'s journal is over its quota, so {_GRANTS_REFUSED} ({w['message']})",
+                  _raise_quota(name))
     elif code == "migration_failed" and state == "store_not_migrated":
         return   # reported with the realm's state in _realm_problems
     elif code == "migration_failed":

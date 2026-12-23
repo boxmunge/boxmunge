@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The owner's `keys-rotate` and `brand-clear` steps, against the fake identity service."""
+"""The owner's `keys-rotate`, `brand-clear` and `journal-quota` steps, against the fake identity service."""
 import pytest
 
-from boxmunge.commands.identity_admin_cmd import run_brand_clear, run_keys_rotate
+from boxmunge.commands.identity_admin_cmd import run_brand_clear, run_journal_quota, run_keys_rotate
 from boxmunge.commands.identity_ensure import main
 from boxmunge.identity import realms
 from boxmunge.identity.admin_client import AdminClient
@@ -11,6 +11,7 @@ from boxmunge.identity.provision import Provisioner
 from boxmunge.paths import BoxPaths
 from tests.identity.fake_idp import FakeIdp
 from tests.identity.idp_fixtures import PNG
+from tests.identity.journal_quota_2_3 import allow
 from tests.identity.test_ensure import block, deploy
 
 
@@ -89,3 +90,67 @@ def test_the_helper_runs_the_new_verbs_as_root(box, monkeypatch, capsys) -> None
     assert "dropped at once" in capsys.readouterr().out
     assert main(["brand-clear", "shop"], paths=paths, idp_factory=lambda: AdminClient(fake)) == 0
     assert "built-in look again" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args", [[], ["63"], ["65537"], ["-1"], ["1e3"], ["\u0661\u0662\u0668"], ["128", "extra"]])
+def test_journal_quota_takes_one_whole_number_in_range(args) -> None:
+    with pytest.raises(HelperError, match="journal-quota <realm> <MiB>"):
+        parse_argv(["journal-quota", "shop", *args])
+
+
+@pytest.mark.parametrize("mib", [64, 65536])
+def test_journal_quota_accepts_the_ends_of_the_range(mib) -> None:
+    assert parse_argv(["journal-quota", "shop", str(mib)]).journal_quota_mib == mib
+
+
+def test_journal_quota_changes_only_the_quota_and_a_later_deploy_keeps_it(box, monkeypatch) -> None:
+    allow(monkeypatch)
+    paths, fake, prov = box
+    deploy(prov, "shop", block("shop", brand=True))
+    fake.realms["shop"].display_name = "The Shop"
+    before = dict(fake.realms["shop"].brand)
+    lines, notices = run_journal_quota(paths, AdminClient(fake), "shop", "operator:ssh", journal_quota_mib=2048)
+    realm = fake.realms["shop"]
+    assert realm.limits == {"journal_quota_mib": 2048}
+    assert realm.display_name == "The Shop" and realm.brand == before and set(realm.clients) == {"shop"}
+    assert realms.load(paths)["realms"]["shop"]["revision"] == realm.revision
+    assert "2048 MiB (it was the default)" in lines[0]
+    assert notices == ["The journal quota of realm shop was set to 2048 MiB by the owner."]
+    deploy(prov, "shop", block("shop"))
+    assert fake.realms["shop"].limits == {"journal_quota_mib": 2048}
+    lines, _ = run_journal_quota(paths, AdminClient(fake), "shop", "operator:ssh", journal_quota_mib=4096)
+    assert "it was 2048 MiB" in lines[0]
+
+
+def test_journal_quota_already_set_changes_nothing(box, monkeypatch) -> None:
+    allow(monkeypatch)
+    paths, fake, prov = box
+    deploy(prov, "shop", block("shop"))
+    run_journal_quota(paths, AdminClient(fake), "shop", "operator:ssh", journal_quota_mib=2048)
+    revision = fake.realms["shop"].revision
+    lines, notices = run_journal_quota(paths, AdminClient(fake), "shop", "operator:ssh", journal_quota_mib=2048)
+    assert "already 2048 MiB" in lines[0] and notices == [] and fake.realms["shop"].revision == revision
+
+
+def test_journal_quota_refuses_a_realm_that_is_not_ready(box) -> None:
+    paths, fake, prov = box
+    deploy(prov, "shop", block("shop"))
+    fake.set_state("shop", "awaiting_finalise")
+    with pytest.raises(HelperError, match="Nothing was changed"):
+        run_journal_quota(paths, AdminClient(fake), "shop", "operator:ssh", journal_quota_mib=2048)
+
+
+def test_journal_quota_through_the_helper(box, monkeypatch, capsys) -> None:
+    allow(monkeypatch)
+    paths, fake, prov = box
+    deploy(prov, "shop", block("shop"))
+    monkeypatch.setattr("boxmunge.commands.identity_ensure._euid", lambda: 0)
+    monkeypatch.setattr("boxmunge.commands.identity_ensure.repair_auth_host_list", lambda p: None)
+    monkeypatch.setattr("boxmunge.identity.notices.deliver", lambda *a, **k: None)
+    monkeypatch.delenv("SUDO_USER", raising=False)
+    argv, factory = ["journal-quota", "shop", "2048"], lambda: AdminClient(fake)
+    assert main(argv, paths=paths, idp_factory=factory) == 0
+    assert "2048 MiB" in capsys.readouterr().out
+    monkeypatch.setenv("SUDO_USER", "deploy")
+    assert main(argv, paths=paths, idp_factory=factory) == 64
+    assert "sudo boxmunge-server identity journal-quota shop 2048" in capsys.readouterr().err

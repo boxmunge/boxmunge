@@ -3,8 +3,8 @@
 # Root's identity entry, refreshed with the other helpers on install and upgrade.
 # The wrapper checks the verb and the shape of its first argument; the Python
 # helper validates every argument again. Root-only verbs (and the gate probe)
-# are refused for the deploy user; restore, brand-clear and keys-rotate are the
-# owner's too (the helper itself checks their arguments). Only retire and offbox-adopt (the typed realm
+# are refused for the deploy user; restore, brand-clear, keys-rotate and
+# journal-quota are the owner's too (the helper itself checks their arguments). Only retire and offbox-adopt (the typed realm
 # name) and invite (an optional name hint, kept off argv) keep stdin; every
 # other verb runs with stdin closed.
 set -euo pipefail
@@ -32,7 +32,12 @@ case "$1" in
             || die "keys-rotate is the owner's step; as the supervisor run: sudo boxmunge-server identity keys-rotate <realm> [--retire-previous-now]"
         [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --retire-previous-now ]; } \
             || die 'usage: keys-rotate <realm> [--retire-previous-now]' ;;
-    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune offbox-adopt restore brand-clear keys-rotate" ;;
+    journal-quota)
+        [ "${SUDO_USER:-}" != deploy ] \
+            || die "journal-quota is the owner's step; as the supervisor run: sudo boxmunge-server identity journal-quota <realm> <MiB>"
+        [ "$#" -eq 3 ] || die 'usage: journal-quota <realm> <MiB>'
+        case "$3" in ''|*[!0-9]*) die 'usage: journal-quota <realm> <MiB>' ;; esac ;;
+    *) die "unknown verb: use one of realms probe ensure commit revert leave membership status rotate invite members disable enable reinvite reconcile retire prune offbox-adopt restore brand-clear keys-rotate journal-quota" ;;
 esac
 if [ "$1" != realms ] && [ "$1" != probe ]; then
     [ "$#" -ge 2 ] || die "$1 needs a project or realm name"

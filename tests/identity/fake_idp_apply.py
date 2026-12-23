@@ -60,6 +60,7 @@ class Realm:
     created_at: str
     session: dict = field(default_factory=lambda: dict(DEFAULT_SESSION))
     brand: dict = field(default_factory=dict)
+    limits: dict = field(default_factory=dict)     # only the keys the owner gave
     roles: dict = field(default_factory=dict)      # name -> {"state", "disabled_at"}
     clients: dict = field(default_factory=dict)    # label -> Client
     revision: int = 0
@@ -210,6 +211,10 @@ def _apply_spec(fake, new: Realm, current: Realm | None, spec: dict) -> dict:
         if current and spec["session"] != current.session:
             diff["realm"]["session"] = {"from": dict(current.session), "to": dict(spec["session"])}
         new.session = dict(spec["session"])
+    if "limits" in spec:
+        if current and spec["limits"] != current.limits:
+            diff["realm"]["limits"] = {"from": dict(current.limits), "to": dict(spec["limits"])}
+        new.limits = dict(spec["limits"])
     if "brand" in spec:
         changed = _brand_changed(new.brand, spec["brand"])
         if changed and current:

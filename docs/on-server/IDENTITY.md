@@ -310,6 +310,9 @@ The owner's steps run as root (`sudo boxmunge-server identity ...`); the deploy 
 | `identity offbox-adopt <realm>` | Make the realm's off-box records this box's own after a rebuild or a rollback. You type the realm name. |
 | `identity keys-rotate <realm> [--retire-previous-now]` | A new signing key at once. The old key stays valid for 24 hours unless `--retire-previous-now`. |
 | `identity brand clear <realm>` | Return the realm to the built-in look. A member project whose manifest still declares `brand` puts it back at its next deploy; remove `brand` there to keep it cleared. |
+| `identity journal-quota <realm> <MiB>` | How large the realm's journal may grow, 64 to 65536 MiB (1024 unless set). Later deploys keep it. |
+
+**Journal size and disk space.** Every change in a realm is written to its journal, which never shrinks. `boxmunge health` warns when a journal reaches three quarters of its quota, and again when it is over. Over the quota, the identity service refuses new access in that realm (sign-ups, enabling a user, new passkeys, new roles) with `503`; removing access still works. Check that the realm's activity is expected, then raise the quota. The same refusals apply to every realm while the disk holding the journals has under 1 GiB free; free some space or grow the disk, and the service resumes by itself.
 
 `rollback <project> --leave-realm` lets a rollback to a release without `identity:` take the project out of its realm; a rollback never changes a project's realm otherwise.
 
