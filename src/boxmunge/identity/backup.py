@@ -77,7 +77,7 @@ class Backups(JournalCollecting, Retention, Shipping):
         record = {"file": name, "realm": realm, "realm_id": result["realm_id"], "kind": kind,
                   "taken_at": result["taken_at"], "sha256": result["sha256"], "bytes": result["bytes"],
                   "store_schema": result["store_schema"], "journal_head": result["journal_head"],
-                  "for_pin": for_pin}
+                  "taken_seq": result.get("taken_seq"), "for_pin": for_pin}
         self.store.write_snapshot_record(record)
         self.unshipped += [f"copy {realm}/snapshots/{name}.age", f"copy {realm}/snapshots/{name}.json"]
         return record

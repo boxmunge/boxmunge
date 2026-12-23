@@ -36,6 +36,9 @@ JOURNAL_ROLES = ("latest", "pre_anchor", "unverified")
 RECORD_LIMIT = 256 * 1024
 _SNAPSHOT_KEYS = {"file", "realm", "realm_id", "kind", "taken_at", "sha256", "bytes", "store_schema",
                   "journal_head", "for_pin"}
+# The seq of the copy's own journal entry (contract 2.4), null when the identity service gave
+# none. Records from 0.14 release candidates lack the key: their place is unknown.
+_TAKEN_SEQ = "taken_seq"
 _JOURNAL_KEYS = {"file", "journal", "realm", "last_seq", "last_hash", "sha256", "bytes", "taken_at", "first",
                  "role", "anchor_at"}
 _HEAD_KEYS = {"realm", "realm_id", "seq", "hash", "at"}
@@ -83,8 +86,9 @@ def _owner_ok(value: object) -> bool:
 
 def _check(record: object, keys: set[str], where: str) -> dict:
     """The record's keys, every field later used as a name or path component, and a
-    snapshot's store_schema (restore_source.pick_snapshot compares it)."""
-    if not isinstance(record, dict) or set(record) != keys:
+    snapshot's store_schema and taken_seq (restore_source.pick_snapshot compares them)."""
+    optional = {_TAKEN_SEQ} if keys == _SNAPSHOT_KEYS else set()
+    if not isinstance(record, dict) or set(record) - optional != keys:
         raise _refuse(where, f"keys {sorted(keys)}")
     if keys == _HEAD_KEYS:
         names = {"realm": _owner_ok(record["realm"]) and record["realm"] != INSTANCE,
@@ -101,6 +105,9 @@ def _check(record: object, keys: set[str], where: str) -> dict:
     if keys == _SNAPSHOT_KEYS and not (type(record["store_schema"]) is int and record["store_schema"] >= 0):
         # A restore compares it with the identity service's schema to pick a snapshot it can read.
         raise _refuse(where, "its store_schema is not a whole number")
+    taken_seq = record.get(_TAKEN_SEQ)
+    if _TAKEN_SEQ in record and taken_seq is not None and not (type(taken_seq) is int and taken_seq >= 0):
+        raise _refuse(where, "its taken_seq is neither null nor a whole number")
     return record
 
 

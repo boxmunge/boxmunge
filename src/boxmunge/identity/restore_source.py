@@ -168,9 +168,17 @@ def _instead(records: list[dict], realm: str, readable: int) -> str:
             f"boxmunge-server identity restore {realm} {r['file']}")
 
 
+def _lowest_cut(record: dict) -> str:
+    if "taken_seq" not in record:
+        return "no --incident-cut: made before snapshots recorded their place in the journal"
+    if record["taken_seq"] is None:
+        return "no --incident-cut: its place in the journal isn't known"
+    return f"lowest --incident-cut {record['taken_seq']}"
+
+
 def listing(records: list[dict]) -> list[str]:
     return [f"  {r['file']}  ({r['kind']}, taken {r['taken_at']}, journal entry {r['journal_head']['seq']}, "
-            f"store schema {r['store_schema']})" for r in reversed(records)]
+            f"{_lowest_cut(r)}, store schema {r['store_schema']})" for r in reversed(records)]
 
 
 def checked_plain(store: Store, where: RootDir, record: dict) -> int:

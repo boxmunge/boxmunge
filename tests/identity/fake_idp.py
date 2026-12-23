@@ -368,12 +368,14 @@ class FakeIdp:
         file = f"{r.realm_id}-{self.clock.strftime('%Y%m%dT%H%M%SZ')}.sqlite"
         self.snapshots[file] = copy.deepcopy(r)
         body = os.urandom(32)
+        result = {"file": file, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
+                  "realm_id": r.realm_id, "realm": r.slug, "store_schema": self.store_schema, "taken_at": self.now()}
+        if r.state == "awaiting_finalise":      # the copy attests nothing, and nothing is journaled
+            return {**result, "journal_head": {"seq": 0, "hash": "0" * 64}}
         head = r.journal[-1] if r.journal else {"seq": 0, "hash": "0" * 64}
-        self.journal(r, "snapshot.taken", {"generation_sha256": hashlib.sha256(body).hexdigest(),
-                                               "head": {"seq": head["seq"], "hash": head["hash"]}})
-        return {"file": file, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
-                "realm_id": r.realm_id, "realm": r.slug, "store_schema": self.store_schema,
-                "journal_head": {"seq": head["seq"], "hash": head["hash"]}, "taken_at": self.now()}
+        entry = self.journal(r, "snapshot.taken", {"generation_sha256": hashlib.sha256(body).hexdigest(),
+                                                   "head": {"seq": head["seq"], "hash": head["hash"]}})
+        return {**result, "journal_head": {"seq": head["seq"], "hash": head["hash"]}, "taken_seq": entry["seq"]}
 
     def op_journal_export(self, args):
         stamp = self.clock.strftime("%Y%m%dT%H%M%SZ")
