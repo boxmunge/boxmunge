@@ -16,6 +16,10 @@ from boxmunge.identity.root_dir import RootDir
 SETTLE_SECONDS = 10     # the realm still serves, so a new line can be staged for a moment
 
 
+class CopiesNotCleared(Exception):
+    """The journal copies the flush exported could not be deleted."""
+
+
 def _pending(idp: AdminClient, realm: str) -> int | None:
     for row in idp.call("health", {})["realms"]:
         if row["realm"] == realm:
@@ -33,8 +37,11 @@ def flush(paths, idp: AdminClient, realm: str, *, sleep=time.sleep,
     except IdentityRefusal as exc:
         return _pending(idp, realm), str(exc)       # nothing was flushed, so there is nothing to wait for
     export = RootDir(host_paths.export_dir(paths), private=False)
-    for f in files:
-        export.remove_name(f["file"], missing_ok=True)
+    try:
+        for f in files:
+            export.remove_name(f["file"], missing_ok=True)
+    except OSError as exc:
+        raise CopiesNotCleared(str(exc)) from exc
     deadline = clock() + SETTLE_SECONDS
     while (left := _pending(idp, realm)) and clock() < deadline:
         sleep(1)

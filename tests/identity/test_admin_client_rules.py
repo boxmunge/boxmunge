@@ -146,3 +146,12 @@ def test_a_slow_answer_is_an_internal_refusal_naming_the_op(server, monkeypatch)
     with pytest.raises(IdentityRefusal) as caught:
         AdminClient(transport).call("ping", {})
     assert caught.value.code == "internal" and "didn't answer ping" in str(caught.value)
+
+
+def test_a_connection_that_breaks_is_an_internal_refusal_saying_the_op_may_have_run():
+    class Broken:
+        def exchange(self, line, timeout):
+            raise ConnectionResetError(54, "Connection reset by peer")
+    with pytest.raises(IdentityRefusal, match="broke before it answered ping.*may or may not") as caught:
+        AdminClient(Broken()).call("ping", {})
+    assert caught.value.code == "internal"

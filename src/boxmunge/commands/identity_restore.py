@@ -51,7 +51,7 @@ from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefix, untrusted_notice
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
-from boxmunge.identity.restore_flush import flush
+from boxmunge.identity.restore_flush import CopiesNotCleared, flush
 from boxmunge.identity.restore_source import (
     SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot,
     survey)
@@ -203,7 +203,7 @@ class Restore:
         """Nothing staged is left in the store the restore replaces, or the owner accepts it."""
         try:
             left, refused = flush(self.paths, self.idp, args.realm)
-        except OSError as exc:
+        except CopiesNotCleared as exc:
             raise Refused(f"The identity service's exported journal copies could not be cleared: {exc}. "
                           f"Nothing was restored.", "Fix what it names, then run the restore again.") from exc
         why = f" The identity service refused to write them: {refused}" if refused else ""

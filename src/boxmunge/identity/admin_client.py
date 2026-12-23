@@ -131,6 +131,11 @@ class AdminClient:
             raise IdentityRefusal(op, "internal", None,
                                   f"The identity service didn't answer {op} within {timeout:g} seconds.",
                                   "Check boxmunge health; retry once the identity service is healthy.") from exc
+        except OSError as exc:      # the service went away mid-exchange
+            raise IdentityRefusal(op, "internal", None,
+                                  f"The connection to the identity service broke before it answered {op} "
+                                  f"({exc.strerror or exc}), so {op} may or may not have been carried out.",
+                                  "Check boxmunge health; retry once the identity service is healthy.") from exc
         return self._parse(op, request["id"], raw)
 
     def _parse(self, op: str, req_id: str, raw: bytes) -> dict:
