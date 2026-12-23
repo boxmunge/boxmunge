@@ -33,7 +33,8 @@
             "enum": [
               "unknown_store",
               "journal_space_low",
-              "signer_audit_counts_only"
+              "signer_audit_counts_only",
+              "admin_starting"
             ]
           },
           "message": {

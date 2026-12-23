@@ -1,8 +1,8 @@
 {
  "tag": "contract-v2.4 (provisional, not tagged yet)",
- "commit": "52f061a89b167934a72a90ef84c6bfab285b6ff6",
+ "commit": "b0558ee6411387805c6fc9f732d4211ea61fae6f",
  "sha256": {
-  "CONTRACT.md": "0a8570d5d634456d92de55d82849b4a1a80e66a6b2c2454447a4a932087a112c",
+  "CONTRACT.md": "e54b94d427b6f7115fe93f454f09eb65aa17f9e29a04f703b03c7b21859216c0",
   "resource-budget.json": "3f75a722fa24c48f6826eb1701b93732ed0c5f29191b11eee3062729552726f5",
   "resource-budget.schema.json": "a839da57494dcb272dc9fae6598afbd0afcc5886fedf1c8e27701fa987cd5e68",
   "schemas/asset.put.args.json": "9adadb5036506f021dc3e89bc8f5d52206900c86f4304a3021680a96de1de7dc",
@@ -11,13 +11,13 @@
   "schemas/audit.export.result.json": "ebe6548acd9b0d9fe478fa9460e85dd22636c7a7f51ecfe45dc2bb0b8a377c59",
   "schemas/client.rotate.args.json": "be89e31a8a6f9e8f66b2b29853b2631a6c557c6c66217a663fe5e9c13afde82e",
   "schemas/client.rotate.result.json": "1af892d7093a94a5790b51d9e0217b50450a52e5b3c378001b6f6c7adf516f1d",
-  "schemas/common.json": "23c9dc25db5e7abf5521e5498b185e9ebb614ce68d65842d3c4508a3df8cd5c3",
+  "schemas/common.json": "a5bf400eaa28bbb60ca5fc06dbd52d8711910e3acf97006822c2979d5f4e8caa",
   "schemas/envelope.request.json": "87e5b33fec0d6fc1d062f2e3545736d8b2f8d4d2768a7c1fe4c45c72f5178a4e",
   "schemas/envelope.response.json": "dd0ef070c76b23324cbf947c29cb310a36c9691b5daf4e273765ef95ef35442f",
   "schemas/export.snapshot.args.json": "6311d5806fa4b114a86564c038184da477db3208fe77a9c5c5ef60894d13999f",
   "schemas/export.snapshot.result.json": "ff141b94f854a24ed90b5a09719776a1d29ef80771cf0ebfd5902b31ae67c53d",
   "schemas/health.args.json": "9bc2e81e0627ac8733c94b5f0c93baacc014e13ec3b3a3dbf34fa5be814dc376",
-  "schemas/health.result.json": "be5401feec5ac05768eada6a73e44c249ada96120b34ba96cdbdc1a61044a5b0",
+  "schemas/health.result.json": "da950be1117811835162a607c8f35ac873e0afed8bcd4e5fbbe4a4e78fe595ac",
   "schemas/index.json": "46af91c84e41d639e5420fe24e5758b55a3b55ed882ae6da44a55358edb22095",
   "schemas/invite.create.args.json": "c47f3e1d0c0bc5cf71b9458be3b12d6ba99eaa997b59adcca12c40278dc56a13",
   "schemas/invite.create.result.json": "c4af7d0cb46a08c79e9a12006975af1919305a3f013948b8bb0362ae7a9c8aea",
@@ -48,7 +48,7 @@
   "schemas/realm.status.result.json": "fad413faff099338444b4262f5acc3b984272506989fee7a992577c7c05c4954",
   "schemas/realm.tombstone.args.json": "66bf09c27caeca2184df2cb695a15ca09614e973986c0c3dda45c462c9454580",
   "schemas/realm.tombstone.result.json": "29aef7e321dfe2c38ab1e4bc90e003983012b0c7649ef3a87ae97e0da393695c",
-  "schemas/restore.finalise.args.json": "a5923427e8ec940a6c2192747eacdd2431876067e13e7d57e82075e4b43091e4",
+  "schemas/restore.finalise.args.json": "86e5e7a8552798c8ce49bb2d0bf42cfcdc7cd77fa7e136ec1b1da45be4e63766",
   "schemas/restore.finalise.result.json": "4134b63e357a702d03ea233e1bdd97f7e13857448730dd3151272438ab785741",
   "vectors/cookie-strip.json": "79645f803251e6248fcfb50977ad881c30f96bee5adc0ffca7bdf3d3c9b9ed08"
  }

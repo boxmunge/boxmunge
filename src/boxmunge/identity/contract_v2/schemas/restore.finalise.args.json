@@ -55,7 +55,7 @@
           "type": "null"
         }
       ],
-      "description": "Optional (default null, meaning no cut). For incident recovery after a suspected compromise of `front`, used with a snapshot from before the incident. Entries after this `seq` are still replayed, except entries whose origin is `front` and which grant access: `user.created`, `user.enabled`, `credential.added`, `role.assigned` and `realm_admin.granted`; those are recorded as rejected. Everything `admin` wrote, and every reduction of access, is always replayed. Minimum 1 because a cut at 0 would mean before the realm existed. The snapshot must be an attested `export.snapshot` whose `snapshot.taken` entry (its `taken_seq`) is at or before this seq; otherwise `conflict` at `/args/replay_until_seq`."
+      "description": "Optional (default null, meaning no cut). For recovery after a suspected incident involving `front`, used with a snapshot from before the incident. Entries after this `seq` are still replayed, except entries whose origin is `front` and which grant access: `user.created`, `user.enabled`, `credential.added`, `role.assigned` and `realm_admin.granted`; those are recorded as rejected. Everything `admin` wrote, and every reduction of access, is always replayed. Minimum 1 because a cut at 0 would mean before the realm existed. The snapshot must be an attested `export.snapshot` whose `snapshot.taken` entry (its `taken_seq`) is at or before this seq; otherwise `conflict` at `/args/replay_until_seq`."
     }
   },
   "required": [

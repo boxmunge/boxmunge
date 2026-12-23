@@ -72,7 +72,8 @@
         "awaiting_finalise",
         "store_too_new",
         "store_not_migrated",
-        "journal_too_new"
+        "journal_too_new",
+        "starting"
       ]
     },
     "client_secret": {
@@ -102,7 +103,8 @@
             "revision_conflict",
             "cap_exceeded",
             "conflict",
-            "internal"
+            "internal",
+            "admin_starting"
           ]
         },
         "field": {
