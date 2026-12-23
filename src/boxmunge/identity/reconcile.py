@@ -107,7 +107,7 @@ def reconcile(paths, idp: AdminClient, realm: str, *,
                         f"{other}. Nothing was changed.",
                         f"Reconcile realm {other} first; if {project} belongs to {realm}, remove identity: "
                         f"from {project}, deploy, and report the stray client.")
-            data["realms"][realm] = entry
+            realms.put_entry(data, realm, entry)
             realms.save(paths, data)
         if after_save is not None:
             after_save()

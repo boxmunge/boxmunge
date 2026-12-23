@@ -27,7 +27,7 @@ RUN_ROOT = Path("/run/boxmunge-idp")
 # container uids 64100-64103, mapped through the userns remap on the host.
 GROUP, FRONT, SIGNER, ADMIN = 64100, 64101, 64102, 64103
 SERVICE_DIRS = {
-    "data": (ADMIN, GROUP, 0o2770),
+    "data": (ADMIN, GROUP, 0o3770),   # sticky, as admin sets it at start-up (contract §2.3)
     "config": (ADMIN, GROUP, 0o2750),
     "witness": (ADMIN, GROUP, 0o2750),
     "journal": (ADMIN, ADMIN, 0o700),

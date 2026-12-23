@@ -79,7 +79,7 @@ def test_a_rolled_back_box_finalises_once_the_owner_types_the_realm(ibox):
     run = Run(ibox, answers=["shop", "shop"])
     assert run("shop", snap) == 0
     retry = _finalise_args(ibox)[-1]
-    assert retry["accept_journal_gap"] is True
+    assert "accept_journal_gap" not in retry             # a gap is asked about on its own
     assert retry["expected_journal_head"] == {"seq": old_head["seq"], "hash": old_head["hash"]}
     assert "can't be re-applied" in run.text() and ibox.fake.realms["shop"].state == "ready"
 
@@ -269,6 +269,27 @@ def test_host_runtime_renames_the_snapshot_in_before_removing_wal_and_shm(ibox):
         os.close(src)
     assert (stores / "rlm_x.sqlite").read_bytes() == b"snapshot"
     assert sorted(p.name for p in stores.iterdir()) == ["new", "rlm_x.sqlite"]
+
+
+def test_host_runtime_gives_the_snapshot_the_directory_s_owner_in_a_sticky_directory(ibox, monkeypatch):
+    """The service opens a store only when its own user owns it (contract §2.3, §9.2)."""
+    stores = host_paths.realm_stores_dir(ibox.paths)
+    stores.chmod(0o3770)
+    (stores / ".admin-work.0123456789abcdef").mkdir()                    # the service's own, left alone
+    (stores / "rlm_x.sqlite").write_bytes(b"old")
+    (stores / "rlm_x.sqlite-wal").write_bytes(b"w")
+    owners, fchown = [], os.fchown
+    monkeypatch.setattr(os, "fchown", lambda fd, *owner: (owners.append(owner), fchown(fd, *owner)))
+    src = os.open(ibox.paths.root / "new", os.O_RDWR | os.O_CREAT, 0o600)
+    os.write(src, b"snapshot")
+    try:
+        HostRuntime(ibox.paths).place_snapshot("rlm_x", src)
+    finally:
+        os.close(src)
+    placed, there = (stores / "rlm_x.sqlite").stat(), stores.stat()
+    assert (stores / "rlm_x.sqlite").read_bytes() == b"snapshot" and placed.st_mode & 0o7777 == 0o660
+    assert owners == [(there.st_uid, there.st_gid)] and (placed.st_uid, placed.st_gid) == owners[0]
+    assert sorted(p.name for p in stores.iterdir()) == [".admin-work.0123456789abcdef", "rlm_x.sqlite"]
 
 
 # ---- names ------------------------------------------------------------------------------

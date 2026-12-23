@@ -15,7 +15,8 @@ import json
 import os
 from pathlib import Path
 
-from tests.identity.fake_idp import FakeIdp, line_hash
+from boxmunge.identity.journal_copies import Parsed, parse
+from tests.identity.fake_idp import FakeIdp, Refuse, line_hash
 
 ZERO = "0" * 64
 
@@ -54,6 +55,23 @@ class ExportingIdp(FakeIdp):
             out.append(line)
         return out
 
+    def instance_head(self) -> dict:
+        lines = self._instance_lines()
+        return {"seq": lines[-1]["seq"], "hash": lines[-1]["hash"]} if lines else {"seq": 0, "hash": ZERO}
+
+    def op_realm_tombstone(self, args):
+        result = super().op_realm_tombstone(args)
+        return result if self.contract_23 else {**result, "instance_journal_head": self.instance_head()}
+
+    def _check_instance_head(self, head: dict | None) -> None:
+        if head and head["seq"] and not any((x["seq"], x["hash"]) == (head["seq"], head["hash"])
+                                            for x in self._instance_lines()):
+            raise Refuse("conflict", "/args/expected_instance_head",
+                         f"The instance journal doesn't hold entry {head['seq']} that the control plane last saw, so "
+                         f"a realm tombstoned or created since may be missing from it.",
+                         "Put back the newest off-box copy of instance.jsonl, which holds that entry, restart the "
+                         "identity service, then run finalise again.")
+
     def op_journal_export(self, args):
         stamp = self.clock.strftime("%Y%m%dT%H%M%SZ")
         journals = [("instance", self._instance_lines())] + [
@@ -72,6 +90,7 @@ class ExportingIdp(FakeIdp):
     def op_restore_finalise(self, args):
         r = self.realm_or_refuse(args["realm"])
         if r.state == "awaiting_finalise":
+            self._check_instance_head(args.get("expected_instance_head"))
             configs = [self.applied[(r.realm_id, e["seq"])] for e in r.journal
                        if e["event"] == "realm.applied" and (r.realm_id, e["seq"]) in self.applied]
             if configs:
@@ -155,6 +174,10 @@ class FakeRuntime:
         lines = self.placed_journals.get(f"{snap.realm_id}.jsonl")
         if lines is not None:
             self.fake.realms[snap.slug].journal = lines
+        lines = self.placed_journals.get("instance.jsonl")
+        if lines is not None:
+            self.fake.instance_journal = [{"event": x["event"], "realm": x["subject"]["slug"],
+                                           "realm_id": x["realm_id"], "at": x["at"]} for x in lines]
 
     def resume_unit(self) -> str | None:
         self.calls.append("resume_unit")
@@ -168,12 +191,12 @@ class FakeRuntime:
         body = _read(plain_fd)
         self.placed = next(f for f, b in self.fake.bodies.items() if b == body)
 
-    def journal_head(self, name: str) -> tuple[int, str]:
+    def read_journal(self, name: str) -> Parsed:
         if name == "instance.jsonl":
             lines = self.fake._instance_lines()
         else:
             lines = next(r.journal for r in self.fake.realms.values() if f"{r.realm_id}.jsonl" == name)
-        return (lines[-1]["seq"], lines[-1]["hash"]) if lines else (0, ZERO)
+        return parse("".join(json.dumps(x) + "\n" for x in lines).encode(), name)
 
     def place_journal(self, name: str, plain_fd: int, *, replace: bool = False) -> None:
         assert replace == (name in self.journals), f"{name}: replace={replace}"

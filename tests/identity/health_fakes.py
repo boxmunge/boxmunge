@@ -5,14 +5,14 @@ from __future__ import annotations
 from boxmunge.cert_probe import CertProbe, VALID
 from boxmunge.dns_preflight import DnsReport
 from boxmunge.identity import host_paths, realms
-from boxmunge.identity.backup import empty_state
+from boxmunge.identity.backup_state import empty_state
 
 DIGEST = "sha256:" + "c" * 64
 VERSION = "0.1.0"   # what fake_idp reports
 
 
 def service(**over) -> dict:
-    return {"active": True, "starting": False, "enabled": True, "digest": DIGEST, "version": VERSION,
+    return {"active": True, "starting": False, "stopping": False, "enabled": True, "digest": DIGEST, "version": VERSION,
             "containers": {n: f"ghcr.io/boxmunge/niobiumm@{DIGEST}" for n in host_paths.CONTAINERS},
             "states": {n: "running" for n in host_paths.CONTAINERS}, "heal_tries": 0,
             "maintenance": False, "left_stopped": None} | over

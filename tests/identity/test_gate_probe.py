@@ -19,8 +19,8 @@ import pytest
 
 from boxmunge.identity import gate_probe, gate_probe_sandbox as sandbox_mod
 from boxmunge.identity.gate_probe_checks import (
-    COOKIE_STRIP, FILE_PLACEHOLDER, GATE_ANSWER, ISSUER, STUB_ISSUER, STUB_PASS, STUB_TOKEN, STUB_XFF, XFF,
-    AuthTarget, GateTarget, cookie_pairs, cookie_steps, live_steps, run_steps, set_cookie_name,
+    COOKIE_STRIP, FILE_PLACEHOLDER, FRONT_COOKIE, GATE_ANSWER, ISSUER, STUB_COOKIE, STUB_ISSUER, STUB_PASS,
+    STUB_TOKEN, STUB_XFF, XFF, AuthTarget, GateTarget, cookie_pairs, cookie_steps, front_cookie_steps, live_steps, run_steps, set_cookie_name,
     stub_steps,
 )
 from boxmunge.identity.gate_probe_http import Request, Response
@@ -55,6 +55,7 @@ class FakeCaddy:
     xff: str | None = None            # what front gets; None = the connecting address
     sent_token: str | None = None     # what front gets; None = the token
     strip_cookie: bool = True
+    front_keeps: tuple[str, ...] = ("__Host-nbm-", "__Host-bm-gate")   # names front gets
     strip_set_cookie: bool = True
     strip_case_variants: bool = False
     front_answer: tuple[int, str] | None = None   # front's (status, body) for the gate check
@@ -64,12 +65,14 @@ class FakeCaddy:
     def __call__(self, reqs: list[Request]) -> list[Response]:
         return [self.answer(r) for r in reqs]
 
-    def _reflect(self) -> tuple[tuple[str, str], ...]:
+    def _reflect(self, req: Request) -> tuple[tuple[str, str], ...]:
         if not self.stub:
             return ()
         xff = "172.18.0.1" if self.xff is None else self.xff
         token = self.token if self.sent_token is None else self.sent_token
-        return ((STUB_XFF, xff), (STUB_TOKEN, token))
+        sent = "; ".join(v for n, v in req.headers if n.lower() == "cookie").split(";")
+        cookies = "; ".join(p.strip() for p in sent if p.strip().startswith(self.front_keeps))
+        return ((STUB_XFF, xff), (STUB_TOKEN, token), (STUB_COOKIE, cookies))
 
     def answer(self, req: Request) -> Response:
         if not self.reachable:
@@ -78,20 +81,20 @@ class FakeCaddy:
         if req.path.startswith("/r/"):
             realm = req.path.split("/")[2]
             issuer = self.issuer or f"https://{req.host}/r/{realm}"
-            return Response(200, self._reflect(), json.dumps({"issuer": issuer}))
+            return Response(200, self._reflect(req), json.dumps({"issuer": issuer}))
         if req.path.startswith("/__boxmunge/gate/"):
-            return Response(401, self._reflect(), "")
+            return Response(401, self._reflect(req), "")
         if self.stub and headers.get(STUB_PASS[0].lower()) == STUB_PASS[1]:
             return self._echo(req)
         if self.front_answer is not None:
             status, body = self.front_answer
-            return Response(status, self._reflect(), body)
+            return Response(status, self._reflect(req), body)
         if headers.get("sec-fetch-mode") == "navigate":
             issuer = STUB_ISSUER if self.stub else "https://auth.example.com/r/shop"
             callback = quote(f"https://{req.host}/__boxmunge/gate/callback", safe="")
             location = f"{issuer}/authorize?client_id=gate&redirect_uri={callback}&state=s"
-            return Response(302, (("Location", location), *self._reflect()), "")
-        return Response(401, self._reflect(), '{"error":"sign_in_required"}')
+            return Response(302, (("Location", location), *self._reflect(req)), "")
+        return Response(401, self._reflect(req), '{"error":"sign_in_required"}')
 
     def _echo(self, req: Request) -> Response:
         lines = []
@@ -119,7 +122,7 @@ GATE = GateTarget("shop.example.com", "/admin", gate_route_id("web", "/admin*"),
 
 
 def stub_problems(fake: FakeCaddy):
-    steps = stub_steps([GATE], [AUTH], fake.token) + cookie_steps(GATE)
+    steps = stub_steps([GATE], [AUTH], fake.token) + cookie_steps(GATE) + front_cookie_steps(GATE, AUTH)
     return run_steps(fake, steps)
 
 
@@ -202,6 +205,20 @@ def test_set_cookie_parsing_follows_rfc6265() -> None:
     assert set_cookie_name("novalue; Path=/") is None
     assert set_cookie_name("=x") is None
     assert cookie_pairs("a=1; ;b=2 ,__host-bm-gate=1") == [("a", "1"), ("b", "2"), ("__host-bm-gate", "1")]
+
+
+# Front gets its own cookies only.
+
+@pytest.mark.parametrize("keeps", [("",), ("__Host-nbm-",), ("__Host-bm-gate",), ("none",)])
+def test_front_must_get_exactly_its_own_cookies(keeps) -> None:
+    problems = stub_problems(FakeCaddy(front_keeps=keeps))
+    assert checks_of(problems) == {FRONT_COOKIE} and len(problems) == 3   # gate check, gate paths, auth host
+    assert "not exactly '__Host-bm-gate=g; __Host-nbm-s-probe=s'" in text(problems)
+
+
+def test_an_answer_not_from_the_stub_front_fails_the_front_cookie_check() -> None:
+    problems = run_steps(FakeCaddy(stub=False), front_cookie_steps(GATE, AUTH))
+    assert checks_of(problems) == {FRONT_COOKIE} and "did not reach the stub" in text(problems)
 
 
 # Check 4: X-Forwarded-For.
@@ -385,12 +402,14 @@ def test_probe_caddyfile_and_stubs() -> None:
     assert cf.index("/etc/caddy/ui-sites") < cf.index("/etc/caddy/sites/")
     stubs = sandbox_mod.stub_sites()
     assert "{http.request.header.X-Idp-Proxy}" in stubs and "{http.request.header.X-Forwarded-For}" in stubs
+    assert f'header {STUB_COOKIE} "{{http.request.header.Cookie}}"' in stubs
     assert stubs.count("+Set-Cookie") == 4
 
 
 def test_synthetic_sites_use_the_gate_generator() -> None:
     caddy_gate = pytest.importorskip("boxmunge.identity.caddy_gate")
     sites = sandbox_mod.synthetic_sites()
+    assert sites.count(caddy_gate.FRONT_COOKIE_DROP) == 3   # gate paths, gate check, auth host
     assert caddy_gate.COOKIE_STRIP in sites and caddy_gate.SET_COOKIE_STRIP in sites
     assert f"route={sandbox_mod.PROBE_TARGET.route_id}" in sites
 

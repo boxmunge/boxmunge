@@ -10,7 +10,7 @@ client secret never appears here at all: `rotate` writes it into the env file.
 from __future__ import annotations
 
 from boxmunge.identity import env_files, realms
-from boxmunge.identity.admin_client import AdminClient
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.helper_args import EXIT_MISSING, EXIT_REFUSED, HelperError, Request
 from boxmunge.identity.manifest import parse
 from boxmunge.identity.membership import client_label
@@ -131,7 +131,14 @@ def realms_list(paths, idp: AdminClient, req: Request) -> dict:
 
 
 def members(paths, idp: AdminClient, req: Request) -> dict:
-    return idp.call("member.list", {"realm": req.realm})
+    try:
+        return idp.call("member.list", {"realm": req.realm})
+    except IdentityRefusal as exc:
+        if exc.code != "cap_exceeded":
+            raise
+        raise HelperError(EXIT_REFUSED, f"The member list of realm {req.realm} is too large to show.",
+                          "Open invites leave it as they expire. A change to one member still works with their "
+                          "user id.") from exc
 
 
 def invite(paths, idp: AdminClient, req: Request) -> dict:
@@ -144,25 +151,28 @@ def invite(paths, idp: AdminClient, req: Request) -> dict:
     return {"invite_id": result["invite_id"], "url": result["url"], "expires_at": result["expires_at"]}
 
 
-def _require_user(idp: AdminClient, realm: str, user_id: str) -> None:
-    listed = idp.call("member.list", {"realm": realm})["members"]
-    if not any(m["user_id"] == user_id for m in listed):
-        raise _missing(f"Realm {realm} has no user {user_id}.",
-                       f"List the realm's users with: boxmunge identity members {realm}")
+def _member_call(idp: AdminClient, op: str, args: dict) -> dict:
+    """A `member.*` op on one user; a user the realm doesn't have (`invalid_value` at
+    /args/user_id: helper_args already checked the id's form) is said as missing."""
+    try:
+        return idp.call(op, args)
+    except IdentityRefusal as exc:
+        if (exc.code, exc.field) != ("invalid_value", "/args/user_id"):
+            raise
+        raise _missing(f"Realm {args['realm']} has no user {args['user_id']}.",
+                       f"List the realm's users with: boxmunge identity members {args['realm']}") from exc
 
 
 def member_change(paths, idp: AdminClient, req: Request) -> dict:
-    _require_user(idp, req.realm, req.user_id)
-    result = idp.call(f"member.{req.verb}", {"realm": req.realm, "user_id": req.user_id})
+    result = _member_call(idp, f"member.{req.verb}", {"realm": req.realm, "user_id": req.user_id})
     return {k: result[k] for k in ("state", "sessions_ended", "families_revoked", "invites_voided")}
 
 
 def reinvite(paths, idp: AdminClient, req: Request) -> dict:
-    _require_user(idp, req.realm, req.user_id)
     args = {"realm": req.realm, "user_id": req.user_id}
     if req.ttl is not None:
         args["ttl_seconds"] = req.ttl
-    result = idp.call("member.reinvite", args)
+    result = _member_call(idp, "member.reinvite", args)
     return {k: result[k] for k in ("invite_id", "url", "expires_at", "passkeys_removed", "sessions_ended",
                                    "families_revoked")}
 

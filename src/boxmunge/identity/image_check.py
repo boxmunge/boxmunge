@@ -39,7 +39,7 @@ REHEARSAL_MARKER = Path("/etc/boxmunge-rehearsal-vm")
 CONTRACT_LABEL, VERSION_LABEL = "niobiumm.contract", "org.opencontainers.image.version"
 PULL_TIMEOUT = 300
 VERIFIED_KEEP = 4     # a rollback to a recent pin needs no network
-_STATE_KEYS = {"digest", "version", "local_build", "verified_at"}
+_ROW = {"digest": str, "version": str, "local_build": bool, "verified_at": str}
 
 
 class ImageRefused(Exception):
@@ -146,26 +146,26 @@ def _signature(pin: IdpPin, release: str) -> None:
 
 def read_verified(paths) -> list[Verified]:
     """The last VERIFIED_KEEP images that passed every check here, oldest first."""
-    return [v for v, _at in _rows(paths)]
+    return [Verified(row["digest"], row["version"], row["local_build"]) for row in _load(paths)["verified"]]
 
 
-def _rows(paths) -> list[tuple[Verified, str]]:
+def _load(paths) -> dict:
+    """The record: {"verified": [row, ...]}, oldest first, with any keys a later release added."""
     path = host_paths.service_state_file(paths)
     try:
         raw = path.read_bytes()   # root's 0600 file in root's 0711 identity/
     except FileNotFoundError:
-        return []
+        return {"verified": []}
     try:
         doc = json.loads(raw)
-        if set(doc) != {"verified"} or not isinstance(doc["verified"], list):
-            raise ValueError(f"keys {sorted(doc)}")
-        out = []
+        if not isinstance(doc, dict) or not isinstance(doc.get("verified"), list):
+            raise ValueError("it needs a list named verified")
         for row in doc["verified"]:
-            if set(row) != _STATE_KEYS:
-                raise ValueError(f"record keys {sorted(row)}")
-            out.append((Verified(row["digest"], row["version"], row["local_build"]), row["verified_at"]))
-        return out
-    except (ValueError, TypeError, AttributeError) as exc:
+            wrong = [k for k, kind in _ROW.items() if not isinstance(row, dict) or type(row.get(k)) is not kind]
+            if wrong:
+                raise ValueError(f"an entry's {', '.join(wrong)} is missing or malformed")
+        return doc
+    except ValueError as exc:
         raise ImageRefused(f"{path} is not the record this release writes ({exc}). Remove it as root; the next "
                            f"start checks the image again.") from exc
 
@@ -178,10 +178,12 @@ def verified_for(paths, digest: str) -> Verified | None:
 def _record(paths, verified: Verified) -> None:
     from boxmunge.fileutil import atomic_write_bytes
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    kept = [(v, at) for v, at in _rows(paths) if v.digest != verified.digest] + [(verified, now)]
-    rows = [{"digest": v.digest, "version": v.version, "local_build": v.local_build, "verified_at": at}
-            for v, at in kept[-VERIFIED_KEEP:]]
-    atomic_write_bytes(host_paths.service_state_file(paths), (json.dumps({"verified": rows}, indent=1) + "\n").encode(),
+    doc = _load(paths)
+    rows = [row for row in doc["verified"] if row["digest"] != verified.digest]
+    rows.append({"digest": verified.digest, "version": verified.version, "local_build": verified.local_build,
+                 "verified_at": now})
+    doc["verified"] = rows[-VERIFIED_KEEP:]
+    atomic_write_bytes(host_paths.service_state_file(paths), (json.dumps(doc, indent=1) + "\n").encode(),
                        0o600, (os.geteuid(), os.getegid()), refuse_link=True)
 
 

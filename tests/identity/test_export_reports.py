@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from boxmunge.identity.backup import CollectError, pre_upgrade, record_switch
+from boxmunge.identity.backup_state import CollectError
+from boxmunge.identity.pre_upgrade import pre_upgrade
+from boxmunge.identity.switch_records import record_switch
 from boxmunge.identity.journal_ship import read_state, tick
 from tests.identity.backup_box import IdentityBox
 from tests.identity.export_faults import report

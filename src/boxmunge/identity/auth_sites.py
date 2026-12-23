@@ -13,7 +13,9 @@ wildcard. Every function here runs under caddy_config_lock; `sync` takes it.
 ensure (commands.identity_ensure.serve_auth_hosts), before the gate probe
 and again once a new realm is in realms.json, so a deploy's own probe finds
 its auth host served. It derives the sites from realms.json, so a later
-deploy finds them unchanged and leaves the file alone.
+deploy finds them unchanged and leaves the file alone. An upgrade's apply
+runs it too (`sync_after_upgrade`), so the sites take the form the applied
+release writes; a rollback's re-apply does the same for its own release.
 """
 from __future__ import annotations
 
@@ -75,8 +77,8 @@ def sync(paths) -> bool:
     short. Raises RealmsFileError, ValueError, OSError or DockerError
     (CaddyConfigRejected with the file put back)."""
     from boxmunge.identity import realms
-    hosts = live_hosts(realms.load(paths))
     with caddy_config_lock(paths.state):
+        hosts = live_hosts(realms.load(paths))  # under the lock: the last writer has every saved realm
         if not hosts:
             return remove(paths)
         content = generate(hosts)
@@ -84,6 +86,25 @@ def sync(paths) -> bool:
             return False
         publish(paths, content)
         return True
+
+
+def sync_after_upgrade(paths) -> None:
+    """`sync` on the release just applied. Without realms.json there is nothing
+    to do: no identity here, or a lost file, which only `identity reconcile`
+    may act on. A failure leaves the sites as Caddy last accepted them, is
+    printed, logged and alerted, and never fails the upgrade (as the UI's
+    sites, plugin_report.republish_after_upgrade)."""
+    from boxmunge.identity import realms
+    try:
+        if realms.load(paths) is not None and sync(paths):
+            print("  Identity sign-in sites updated to this release's form.")
+    except Exception as exc:  # noqa: BLE001 -- sites that still serve must never roll back an upgrade
+        from boxmunge.plugin_report import report
+        report(paths, [
+            f"The identity sign-in sites could not be updated: {type(exc).__name__}: {str(exc).rstrip('.')}. "
+            "The platform upgrade continues; fix the cause, then run sudo boxmunge-server identity "
+            "reconcile <realm> over SSH, or deploy a project with an identity: block.",
+        ], component="identity-sites", title="boxmunge: identity sign-in sites need attention")
 
 
 def publish(paths, content: str) -> None:

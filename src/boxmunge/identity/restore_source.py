@@ -11,7 +11,7 @@ checks them without the store lock (a bad snapshot record is skipped with a
 warning; a bad head or journal copy refuses), the restore asks the owner its
 questions, and only then, under the lock, `apply` downloads the payloads
 (each checked against the signed hash). Nothing on the box is overwritten: missing
-snapshots, head and journals land in the store, and a journal copy newer
+snapshots, heads and journals land in the store, and a journal copy newer
 than the box's own lands beside it in `<owner>/fetched/`.
 """
 from __future__ import annotations
@@ -36,11 +36,12 @@ class View:
     """The checked off-box records for one realm's restore."""
     snapshots: list[Opened] = field(default_factory=list)   # only those the box lacks
     head: Opened | None = None
+    instance_head: Opened | None = None     # the instance journal's
     journals: dict[str, Opened] = field(default_factory=dict)   # owner -> latest.jsonl's record
     warnings: list[str] = field(default_factory=list)          # snapshot records skipped
 
     def untrusted(self) -> set[tuple[str, str]]:
-        every = self.snapshots + list(self.journals.values()) + ([self.head] if self.head else [])
+        every = self.snapshots + list(self.journals.values()) + [h for h in (self.head, self.instance_head) if h]
         return {(o.signer, o.box) for o in every if not o.trusted}
 
 
@@ -48,7 +49,7 @@ def _open(offbox: Offbox, sealer: Sealer, rel: str, kind: str, owner: str) -> Op
     opened = sealer.unseal(download_bytes(offbox, rel, ENVELOPE_LIMIT), rel)
     record = check_record(kind, opened.record, f"The off-box record {rel}")
     name = rel.rpartition("/")[2].removesuffix(".json")
-    if record["realm"] != owner or (kind != "head" and (record["file"] != name or opened.payload is None)):
+    if record["realm"] != owner or (not kind.endswith("head") and (record["file"] != name or opened.payload is None)):
         raise SealRefused(f"The off-box record {rel} names {record['realm']}/{record.get('file', 'head')}, not "
                           f"itself, so it is not used. Find out what changed it.")
     return opened
@@ -71,6 +72,8 @@ def survey(store: Store, offbox: Offbox, sealer: Sealer, realm: str, *, snapshot
                     view.warnings.append(f"Skipped the off-box snapshot record {name}: {exc}")
     if "head.json" in offbox.names(realm):
         view.head = _open(offbox, sealer, f"{realm}/head.json", "head", realm)
+    if "head.json" in offbox.names(INSTANCE):
+        view.instance_head = _open(offbox, sealer, f"{INSTANCE}/head.json", "instance-head", INSTANCE)
     for owner in (realm, INSTANCE):
         rel = f"{owner}/journal/{LATEST}"
         if LATEST + ".json" not in offbox.names(f"{owner}/journal"):
@@ -104,6 +107,10 @@ def apply(store: Store, offbox: Offbox, view: View, realm: str) -> list[str]:
     if view.head is not None and store.head(realm) is None:
         store.set_head(view.head.record)
         fetched.append(f"{realm}/head.json")
+    if view.instance_head is not None:
+        off = view.instance_head.record
+        if store.raise_instance_head(off["seq"], off["hash"], off["at"]):
+            fetched.append(f"{INSTANCE}/head.json")
     for owner, opened in view.journals.items():
         local = latest_journal(store, owner)
         rel = f"{owner}/journal/{LATEST}"
@@ -126,51 +133,85 @@ def candidates(store: Store, view: View, realm: str) -> list[dict]:
                   key=lambda r: (r["taken_at"], r["file"]))
 
 
-def pick_snapshot(records: list[dict], realm: str, name: str | None, readable: int) -> tuple[dict, list[str]]:
+def _unfit(record: dict, readable: int, cut: int | None) -> str | None:
+    """Why this restore can't use the snapshot, as a clause after its name; None when it can."""
+    if record["store_schema"] > readable:
+        return f"holds store schema {record['store_schema']}, newer than this identity service reads ({readable})"
+    if cut is None:
+        return None
+    if "taken_seq" not in record:
+        return "can't be shown to be from before the cut: its place in the journal isn't known"
+    if record["taken_seq"] > cut:
+        return f"was taken at journal entry {record['taken_seq']}, after the cut at entry {cut}"
+    return None
+
+
+def pick_snapshot(records: list[dict], realm: str, name: str | None, readable: int,
+                  cut: int | None = None) -> tuple[dict, list[str]]:
     """(the snapshot record, lines naming the newer snapshots passed over): `name` (the file
-    as `identity restore <realm>` lists it), or the newest pre-upgrade snapshot the running
-    identity service can read when `name` is None. `readable` is that service's store schema:
+    as `identity restore <realm>` lists it), or the newest pre-upgrade snapshot that fits
+    when `name` is None. `readable` is the running identity service's store schema:
     a snapshot with a newer one would come back store_too_new, so it is never picked. A
-    switch back to an older image snapshots the realm first, so the newest pre-upgrade
-    snapshot can hold data the older image can't read; the one before it is the restore point."""
+    switch back to an older image normally snapshots the realm first, so the newest pre-upgrade
+    snapshot can hold data the older image can't read; the one before it is the restore point.
+    With `cut` (--incident-cut) the snapshot must have been taken at or before that entry:
+    finalise refuses any other, and the realm would stay paused."""
     if name is None:
         pre = [r for r in records if r["kind"] == "pre-upgrade"]
         if not pre:
             raise SourceRefused(f"Realm {realm} has no pre-upgrade snapshot on this box or off-box. List its "
                                 f"snapshots with: sudo boxmunge-server identity restore {realm}")
-        usable = [r for r in pre if r["store_schema"] <= readable]
+        usable = [r for r in pre if _unfit(r, readable, cut) is None]
         if not usable:
-            raise SourceRefused(f"Every pre-upgrade snapshot of realm {realm} holds data newer than this "
-                                f"identity service reads (store schema {readable}). {_instead(records, realm, readable)}")
+            instead = _instead(records, realm, readable, cut)
+            if all(r["store_schema"] > readable for r in pre):
+                raise SourceRefused(f"Every pre-upgrade snapshot of realm {realm} holds data newer than this "
+                                    f"identity service reads (store schema {readable}). {instead}")
+            raise SourceRefused(f"No pre-upgrade snapshot of realm {realm} can be restored with --incident-cut "
+                                f"{cut}: {pre[-1]['file']}, the newest, {_unfit(pre[-1], readable, cut)}. {instead}")
         record = usable[-1]
-        passed = [f"Passed over {r['file']} (taken {r['taken_at']}): it holds store schema {r['store_schema']}, "
-                  f"newer than this identity service reads ({readable})." for r in pre[pre.index(record) + 1:]]
+        passed = [f"Passed over {r['file']} (taken {r['taken_at']}): it {_unfit(r, readable, cut)}."
+                  for r in pre[pre.index(record) + 1:]]
         return record, passed
     for record in records:
         if name in (record["file"], record["file"] + ".age"):
-            if record["store_schema"] > readable:
-                raise SourceRefused(f"Snapshot {record['file']} holds store schema {record['store_schema']}, "
-                                    f"newer than this identity service reads ({readable}), so the realm would "
-                                    f"stay paused after restoring it. {_instead(records, realm, readable)}")
+            why = _unfit(record, readable, cut)
+            if why is not None:
+                raise SourceRefused(f"Snapshot {record['file']} {why}, so the realm would stay paused after "
+                                    f"restoring it. {_instead(records, realm, readable, cut)}")
             return record, []
     raise SourceRefused(f"Realm {realm} has no snapshot {name}. List its snapshots with: sudo boxmunge-server "
                         f"identity restore {realm}")
 
 
-def _instead(records: list[dict], realm: str, readable: int) -> str:
-    """What to restore instead: the newest snapshot the running identity service reads."""
-    usable = [r for r in records if r["store_schema"] <= readable]
-    if not usable:
+def _instead(records: list[dict], realm: str, readable: int, cut: int | None) -> str:
+    """What to restore instead: the newest snapshot that fits."""
+    read = [r for r in records if r["store_schema"] <= readable]
+    if not read:
         return (f"No snapshot of realm {realm} is old enough for it. Upgrade boxmunge so the identity service "
                 f"reads the realm's data again.")
-    r = usable[-1]
-    return (f"The newest snapshot it reads is {r['file']} ({r['kind']}, taken {r['taken_at']}): sudo "
-            f"boxmunge-server identity restore {realm} {r['file']}")
+    usable = [r for r in read if _unfit(r, readable, cut) is None]
+    if usable:
+        r = usable[-1]
+        which = "The newest snapshot it reads" if cut is None else "The newest snapshot that fits the cut"
+        option = "" if cut is None else f" --incident-cut {cut}"
+        return (f"{which} is {r['file']} ({r['kind']}, taken {r['taken_at']}): sudo "
+                f"boxmunge-server identity restore {realm} {r['file']}{option}")
+    places = [r["taken_seq"] for r in read if "taken_seq" in r]
+    lowest = f" The lowest cut any of them allows is {min(places)}." if places else ""
+    return (f"No snapshot of realm {realm} can be restored with that cut.{lowest} A restore without "
+            f"--incident-cut replays everything journaled since the snapshot.")
+
+
+def _lowest_cut(record: dict) -> str:
+    if "taken_seq" not in record:
+        return "no --incident-cut: its place in the journal isn't known"
+    return f"lowest --incident-cut {record['taken_seq']}"
 
 
 def listing(records: list[dict]) -> list[str]:
     return [f"  {r['file']}  ({r['kind']}, taken {r['taken_at']}, journal entry {r['journal_head']['seq']}, "
-            f"store schema {r['store_schema']})" for r in reversed(records)]
+            f"{_lowest_cut(r)}, store schema {r['store_schema']})" for r in reversed(records)]
 
 
 def checked_plain(store: Store, where: RootDir, record: dict) -> int:
@@ -194,10 +235,9 @@ def latest_journal(store: Store, owner: str) -> dict | None:
     return latest[-1] if latest else None
 
 
-def extends(plain_fd: int, head: tuple[int, str]) -> int | None:
-    """The copy's last seq when the decrypted journal copy holds `head` (seq, hash) and goes
-    past it; else None. Read from the start, left at offset 0."""
-    from boxmunge.identity.backup import JOURNAL_LIMIT
+def _parsed(plain_fd: int):
+    """The decrypted journal copy, parsed from the start and left at offset 0; None when it isn't one."""
+    from boxmunge.identity.backup_state import JOURNAL_LIMIT
     from boxmunge.identity.journal_copies import JournalCopyError, parse
     chunks, size = [], 0
     while chunk := os.read(plain_fd, 1 << 20):
@@ -207,13 +247,23 @@ def extends(plain_fd: int, head: tuple[int, str]) -> int | None:
             return None
     os.lseek(plain_fd, 0, os.SEEK_SET)
     try:
-        parsed = parse(b"".join(chunks), "journal copy")
+        return parse(b"".join(chunks), "journal copy")
     except JournalCopyError:
         return None
-    seq, digest = head
-    if parsed.last_seq > seq and (seq == 0 or parsed.hashes.get(seq) == digest):
-        return parsed.last_seq
-    return None
+
+
+def holds(plain_fd: int, head: tuple[int, str]) -> bool:
+    """The decrypted journal copy holds the entry `head` (seq, hash)."""
+    parsed = _parsed(plain_fd)
+    return parsed is not None and (head[0] == 0 or parsed.hashes.get(head[0]) == head[1])
+
+
+def extends(plain_fd: int, head: tuple[int, str]) -> int | None:
+    """The copy's last seq when it holds `head` (seq, hash) and goes past it; else None."""
+    parsed = _parsed(plain_fd)
+    if parsed is None or parsed.last_seq <= head[0]:
+        return None
+    return parsed.last_seq if head[0] == 0 or parsed.hashes.get(head[0]) == head[1] else None
 
 
 def newest_journal(store: Store, owner: str) -> tuple[RootDir, dict] | None:

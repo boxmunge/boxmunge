@@ -56,7 +56,9 @@ def _apply_identity_pin(paths):
     image switch, snapshots first (identity.service.start); Caddy is never
     restarted for it. A failure leaves the service on the image it runs, is
     logged and printed, and health reports the digest it should run; it does
-    not fail the apply."""
+    not fail the apply. After a rollback, slots.sh finds the printed line by
+    its opening words (identity_left_behind) and tells the owner the reason,
+    which is what stands before "To try again:"."""
     from boxmunge.identity.host_paths import UNIT
     if _systemctl("is-enabled", "--quiet", UNIT).returncode:
         return
@@ -66,7 +68,10 @@ def _apply_identity_pin(paths):
         for line in start(paths, progress=lambda text: print(f"  {text}")):
             print(f"  {line}")
     except start_errors() + (StateError,) as exc:
-        _fail(paths, f"The identity service was not moved to this release's image: {exc}")
+        _fail(paths, f"The identity service was not moved to this release's image: {exc} "
+                     f"To try again: do what is named above first, then run sudo systemctl restart {UNIT}. "
+                     f"The platform itself is on this release already; until then identity keeps running its "
+                     f"previous image.")
 
 
 def restart(paths, *, tolerate_ui_failure=False):
@@ -88,6 +93,8 @@ def restart(paths, *, tolerate_ui_failure=False):
     if tolerate_ui_failure:
         from boxmunge.plugin_report import republish_after_upgrade
         republish_after_upgrade(paths)
+        from boxmunge.identity.auth_sites import sync_after_upgrade
+        sync_after_upgrade(paths)
     else:
         from boxmunge.plugin_host import republish_ui_sites
         republish_ui_sites(paths)

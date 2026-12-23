@@ -59,6 +59,8 @@ class FakeIdp:
         self.snapshots: dict[str, Realm] = {}    # snapshot file -> realm copy
         self.signer = "ok"
         self.store_schema = 4                    # the schema this image writes (an upgrade raises it)
+        self.contract_23 = False                 # answers as a contract 2.3 image does
+        self.starting = 0                        # seconds of start-up work left after the socket answers
         self.corrupt: dict = {}
         self.refuse_next: dict = {}
         self.before: dict = {}
@@ -144,6 +146,19 @@ class FakeIdp:
         self.journal(realm, "user.created", {"user_id": uid})
         return uid
 
+    def start_up_work(self, monkeypatch, seconds: int) -> list[float]:
+        """The service answers, with `seconds` of start-up work left; what waits for it passes
+        them at once (returned: each sleep)."""
+        from boxmunge.identity import idp_starting
+        self.starting, slept = seconds, []
+
+        def sleep(s):
+            slept.append(s)
+            self.starting = max(0, self.starting - s)
+        monkeypatch.setattr(idp_starting, "sleep", sleep)
+        monkeypatch.setattr(idp_starting, "clock", lambda: float(sum(slept)))
+        return slept
+
     def set_state(self, slug: str, state: str) -> None:
         self.realms[slug].state = state
 
@@ -180,6 +195,9 @@ class FakeIdp:
             v = bad[0]
             return self._refusal(req_id, cs.refusal_code(v), v.pointer, f"{v.pointer} {v.message}.",
                                  "Correct the request to match contract v2.")
+        if self.contract_23 and op == "restore.finalise" and "expected_instance_head" in request["args"]:
+            return self._refusal(req_id, "unknown_field", "/args/expected_instance_head",
+                                 "expected_instance_head isn't a field of restore.finalise.", "Remove it.")
         return self._run(req_id, op, request["args"])
 
     def _run(self, req_id: str, op: str, args: dict) -> dict:
@@ -189,6 +207,13 @@ class FakeIdp:
         if op in self.refuse_next:
             code, field, message, fix = self.refuse_next.pop(op)
             return self._refusal(req_id, code, field, message, fix)
+        if self.starting and op not in ("ping", "health", "realm.status", "realm.list"):
+            return self._refusal(req_id, "admin_starting", None, "The service is finishing its start-up work. "
+                                 "Nothing was changed.", "Retry once the realms no longer report starting.")
+        alone = self.realms.get(args.get("realm"))
+        if alone is not None and alone.state == "starting" and op != "realm.status":
+            return self._refusal(req_id, "admin_starting", "/args/realm", f"Realm {alone.slug}'s store could not be "
+                                 "checked. Nothing was changed.", "Retry in a moment.")
         saved = copy.deepcopy((self.realms, self.tombstones))
         try:
             result = getattr(self, "op_" + op.replace(".", "_"))(args)
@@ -226,7 +251,7 @@ class FakeIdp:
     def op_realm_status(self, args):
         r = self.realm_or_refuse(args["realm"])
         base = {"realm_id": r.realm_id, "realm": r.slug, "issuer": f"https://{r.auth_host}/r/{r.slug}",
-                "auth_host": r.auth_host, "state": r.state}
+                "auth_host": r.auth_host, "state": "starting" if self.starting else r.state}
         admins = [u for u in r.users if u["realm_admin"] and u["state"] == "active"]
         return {**base, "display_name": r.display_name, "revision": r.revision, "session": dict(r.session),
                 "brand": copy.deepcopy(r.brand),
@@ -247,7 +272,8 @@ class FakeIdp:
 
     def op_realm_list(self, args):
         return {"realms": [{"realm_id": r.realm_id, "realm": r.slug, "auth_host": r.auth_host,
-                            "display_name": r.display_name, "state": r.state, "revision": r.revision,
+                            "display_name": r.display_name, "state": "starting" if self.starting else r.state,
+                            "revision": r.revision,
                             "clients": len(r.clients), "users_active": sum(u["state"] == "active" for u in r.users)}
                            for r in sorted(self.realms.values(), key=lambda r: r.slug)]}
 
@@ -318,7 +344,7 @@ class FakeIdp:
         for u in r.users:
             if u["user_id"] == uid:
                 return u
-        raise Refuse("conflict", "/args/user_id", "No such user in this realm.", "List members first.")
+        raise Refuse("invalid_value", "/args/user_id", f"Realm {r.slug} has no user {uid}.", "List members first.")
 
     def op_member_disable(self, args):
         r = self.ready_realm(args["realm"])
@@ -368,12 +394,15 @@ class FakeIdp:
         file = f"{r.realm_id}-{self.clock.strftime('%Y%m%dT%H%M%SZ')}.sqlite"
         self.snapshots[file] = copy.deepcopy(r)
         body = os.urandom(32)
+        result = {"file": file, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
+                  "realm_id": r.realm_id, "realm": r.slug, "store_schema": self.store_schema, "taken_at": self.now()}
+        if r.state == "awaiting_finalise":      # the copy attests nothing, and nothing is journaled
+            return {**result, "journal_head": {"seq": 0, "hash": "0" * 64}}
         head = r.journal[-1] if r.journal else {"seq": 0, "hash": "0" * 64}
-        self.journal(r, "snapshot.taken", {"generation_sha256": hashlib.sha256(body).hexdigest(),
-                                               "head": {"seq": head["seq"], "hash": head["hash"]}})
-        return {"file": file, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
-                "realm_id": r.realm_id, "realm": r.slug, "store_schema": self.store_schema,
-                "journal_head": {"seq": head["seq"], "hash": head["hash"]}, "taken_at": self.now()}
+        entry = self.journal(r, "snapshot.taken", {"generation_sha256": hashlib.sha256(body).hexdigest(),
+                                                   "head": {"seq": head["seq"], "hash": head["hash"]}})
+        result["journal_head"] = {"seq": head["seq"], "hash": head["hash"]}
+        return result if self.contract_23 else {**result, "taken_seq": entry["seq"]}
 
     def op_journal_export(self, args):
         stamp = self.clock.strftime("%Y%m%dT%H%M%SZ")
@@ -433,20 +462,25 @@ class FakeIdp:
     def op_health(self, args):
         rows = []
         for r in sorted(self.realms.values(), key=lambda r: r.slug):
-            ready = r.state == "ready"
+            ready = r.state == "ready" and not self.starting
+            counted = r.state in ("ready", "awaiting_finalise")   # the service read the store, so it can count
             warnings = []
             if ready and not any(u["realm_admin"] and u["state"] == "active" and u["passkeys"] for u in r.users):
                 warnings.append({"code": "no_signable_admin", "message": f"Realm {r.slug} has no admin who can sign in."})
             if brand_images(r.brand) - set(r.assets):
                 warnings.append({"code": "brand_asset_missing", "message": f"Realm {r.slug} misses a brand image."})
+            if r.state == "starting" and not self.starting:
+                warnings.append({"code": "store_unsettled", "message": "The realm's store could not be checked: its main "
+                                 f"file {r.realm_id}.sqlite could not be read steadily for 500 ms."})
             last = r.journal[-1] if r.journal else None
-            rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": r.state,
+            rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": "starting" if self.starting else r.state,
                          "store_schema": self.store_schema if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
                          "journal_last_seq": last["seq"] if last else 0, "journal_last_at": _iso(last["at"]) if last else None,
-                         "journal_pending": 0, "journal_head_ok": True, "keys_consistent": True,
+                         "journal_pending": 0 if counted else None, "journal_head_ok": True, "keys_consistent": True,
                          "warnings": warnings, "key_rotation_due_at": self.later(86400 * 90) if ready else None})
         return {"version": VERSION, "contract": 2, "store_schema": self.store_schema, "signer": self.signer,
-                "journal_writable": True, "warnings": [], "realms": rows}
+                "journal_writable": True, "realms": rows, "warnings": [{
+                    "code": "admin_starting", "message": "The start-up work isn't finished."}] if self.starting else []}
 
 
 def line_hash(prev: str, line: dict) -> str:
