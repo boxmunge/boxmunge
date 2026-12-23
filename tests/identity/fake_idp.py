@@ -210,6 +210,10 @@ class FakeIdp:
         if self.starting and op not in ("ping", "health", "realm.status", "realm.list"):
             return self._refusal(req_id, "admin_starting", None, "The service is finishing its start-up work. "
                                  "Nothing was changed.", "Retry once the realms no longer report starting.")
+        alone = self.realms.get(args.get("realm"))
+        if alone is not None and alone.state == "starting" and op != "realm.status":
+            return self._refusal(req_id, "admin_starting", "/args/realm", f"Realm {alone.slug}'s store could not be "
+                                 "checked. Nothing was changed.", "Retry in a moment.")
         saved = copy.deepcopy((self.realms, self.tombstones))
         try:
             result = getattr(self, "op_" + op.replace(".", "_"))(args)

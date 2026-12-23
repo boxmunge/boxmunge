@@ -310,10 +310,10 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
     return lines
 
 
-def _start_running_image(docker: Docker, idp) -> None:
+def _start_running_image(docker: Docker, idp, realm_wait: float = idp_starting.REALM_WAIT) -> None:
     """The image that runs now, healthy and done with its start-up work, so it can be asked for snapshots."""
     start_idp_in_order(docker)
-    idp_starting.wait_until_started(idp)
+    idp_starting.wait_until_started(idp, realm_wait=realm_wait)
 
 
 def _start_up_done(idp, progress, later: str = "The new image runs, and the switch is recorded as finished once "
@@ -329,9 +329,10 @@ def _start_up_done(idp, progress, later: str = "The new image runs, and the swit
 
 
 def _forward_snapshots(paths, docker: Docker, backups, from_digest: str, progress):
-    """None (the running image serves the snapshots), or what stands in for them when it isn't healthy."""
+    """None (the running image serves the snapshots), or what stands in for them when it isn't healthy.
+    A realm still `starting` by itself after the wait stops pre_upgrade, which names it."""
     try:
-        _start_running_image(docker, backups.idp)
+        _start_running_image(docker, backups.idp, realm_wait=idp_starting.START_UP_WAIT)
     except idp_starting.StillStarting as exc:
         raise ServiceError(f"{exc.message} It can't be snapshotted yet, so nothing was switched and it goes on "
                            f"running. {idp_starting.LOOK} Then run: sudo boxmunge-server upgrade --apply") from exc

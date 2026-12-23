@@ -13,7 +13,7 @@ from boxmunge.commands.identity_restore import Refused
 from boxmunge.health_checks import identity as check
 from boxmunge.health_checks import identity_box
 from boxmunge.identity import idp_starting
-from boxmunge.identity.admin_client import AdminClient
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.idp_starting import StartedClient, wait_until_started
 from boxmunge.identity.image_switch import realm_lines
 from boxmunge.identity.journal_ship import tick
@@ -65,6 +65,27 @@ def test_another_realm_is_worked_on_meanwhile(box, monkeypatch):
     client = StartedClient(AdminClient(box.fake))
     assert {r["realm"] for r in client.call("realm.list", {})["realms"]} == {"shop", "forum"}
     assert client.call("member.list", {"realm": "forum"})["members"] == []
+
+
+def test_only_an_op_about_the_realm_waits_for_it(box, monkeypatch):
+    slept = box.fake.start_up_work(monkeypatch, 0)
+    box.fake.set_state("shop", "starting")
+    client = StartedClient(AdminClient(box.fake))
+    client.call("realm.list", {})
+    client.call("health", {})
+    client.call("realm.status", {"realm": "forum"})
+    assert slept == []
+    assert client.call("realm.status", {"realm": "shop"})["state"] == "starting"
+    assert len(slept) == idp_starting.REALM_WAIT
+    with pytest.raises(IdentityRefusal) as refused:
+        client.call("member.list", {"realm": "shop"})
+    assert refused.value.code == "admin_starting" and len(slept) == 2 * idp_starting.REALM_WAIT
+
+
+def test_a_list_still_waits_for_the_services_own_start_up(box, monkeypatch):
+    slept = box.fake.start_up_work(monkeypatch, 5)
+    listed = StartedClient(AdminClient(box.fake)).call("realm.list", {})["realms"]
+    assert len(slept) == 5 and {r["state"] for r in listed} == {"ready"}
 
 
 def test_the_tick_leaves_only_that_realms_snapshot_to_a_later_run(box):

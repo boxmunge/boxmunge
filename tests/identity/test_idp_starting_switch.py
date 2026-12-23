@@ -10,13 +10,15 @@ import pytest
 
 from boxmunge.health_checks import identity as check
 from boxmunge.health_checks import identity_box
-from boxmunge.identity import host_paths, image_switch, maintenance, service
+from boxmunge.identity import host_paths, idp_starting, image_switch, maintenance, service
 from boxmunge.identity.admin_client import NoAnswer
+from boxmunge.identity.backup_state import CollectError
 from boxmunge.identity.journal_ship import _finish_switch, tick
 from boxmunge.identity.switch_finish import finish_pending
 from boxmunge.identity.switch_records import read_switches
 from tests.identity import test_identity_root_check as root_check
 from tests.identity.health_fakes import install
+from tests.identity.test_reconcile import manifest
 from tests.identity.test_switch_back import A, B, SwitchBox
 
 LONG = 100_000
@@ -86,6 +88,39 @@ def test_an_upgrade_stops_with_nothing_switched_while_the_running_image_is_start
     with pytest.raises(service.ServiceError, match="nothing was switched.*upgrade --apply"):
         box.to(B)
     assert (box.runs, _states(box), box.snapshots()) == (A, [], [])
+
+
+def test_an_upgrade_waits_for_a_realm_that_is_starting_by_itself(box, monkeypatch):
+    slept = box.fake.start_up_work(monkeypatch, 0)
+    box.fake.set_state("shop", "starting")
+
+    def sleep(s):
+        slept.append(s)
+        if len(slept) == 100:
+            box.fake.set_state("shop", "ready")
+    monkeypatch.setattr(idp_starting, "sleep", sleep)
+    box.to(B)
+    assert (box.runs, _states(box), len(slept)) == (B, [(B, "done")], 100)
+
+
+def test_an_upgrade_stops_with_nothing_switched_when_the_realm_stays_so(box, monkeypatch):
+    box.deploy("forum", manifest("forum"))
+    slept = box.fake.start_up_work(monkeypatch, 0)
+    box.fake.set_state("shop", "starting")
+    with pytest.raises(CollectError, match="realm shop's data.*nothing was switched.*upgrade --apply"):
+        box.to(B)
+    assert (box.runs, _states(box), len(slept)) == (A, [], idp_starting.START_UP_WAIT)
+    assert box.snapshots("shop") == box.snapshots("forum") == []
+
+
+def test_going_back_gives_the_realm_a_moment_and_then_goes_on(box, monkeypatch):
+    box.to(B)
+    slept = box.fake.start_up_work(monkeypatch, 0)
+    box.fake.set_state("shop", "starting")
+    box.to(A)
+    assert (box.runs, _states(box)[-1]) == (A, (A, "done"))
+    assert len(slept) <= 2 * idp_starting.REALM_WAIT
+    assert "can't check realm shop's data" in box.alerts[0][1]
 
 
 def test_going_back_does_not_depend_on_the_image_it_leaves_being_done(box, monkeypatch):

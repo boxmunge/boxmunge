@@ -11,11 +11,14 @@ and no extra call.
 Later, one realm can be `starting` by itself, without the instance warning `admin_starting`:
 the service could not read its store steadily, and tries again at the next op (§6.16).
 Normally that passes at once. If it lasts, it must not hold up the other realms, or the
-restore that repairs this one: it is waited for only briefly.
+restore that repairs this one: it is waited for only briefly, and by a client's op only
+when the op is about that realm. A forward image switch needs every realm's snapshot, so
+it alone waits as long for a realm as for the service.
 """
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
@@ -102,18 +105,22 @@ def once_started(idp: AdminClient, op: str, args: dict, *, wait: float, containe
         sleep(1)
 
 
-def wait_until_started(idp: AdminClient, wait: float = START_UP_WAIT) -> None:
+def wait_until_started(idp: AdminClient, wait: float = START_UP_WAIT, *, realm_wait: float = REALM_WAIT,
+                       about: Callable[[str], bool] = lambda realm: True) -> None:
     """Return once `health` doesn't say `starting`. Raises StillStarting (the service's own
     start-up work) or StartUpStopped. A realm that stays `starting` by itself is waited for up
-    to REALM_WAIT; an op on it is then refused by the service. A `health` that can't be had
-    for another reason says nothing about starting: the caller's own next op reports it."""
+    to `realm_wait`, within `wait`, and only when it is one the caller is `about`; an op on it
+    is then refused by the service. A `health` that can't be had for another reason says
+    nothing about starting: the caller's own next op reports it."""
+    def waits(_op: str, health: dict) -> bool:
+        return service_starting(health) or any(r["state"] == STARTING and about(r["realm"]) for r in health["realms"])
     until = clock() + wait
     try:
         health = once_started(idp, "health", {}, wait=wait, starting=lambda _, result: service_starting(result))
-        if not is_starting("health", health):
+        if not waits("health", health):
             return
         try:
-            once_started(idp, "health", {}, wait=min(REALM_WAIT, max(0.0, until - clock())))
+            once_started(idp, "health", {}, wait=min(realm_wait, max(0.0, until - clock())), starting=waits)
         except StillStarting:
             return
     except (StillStarting, StartUpStopped):
@@ -125,8 +132,9 @@ def wait_until_started(idp: AdminClient, wait: float = START_UP_WAIT) -> None:
 @dataclass
 class StartedClient:
     """An AdminClient whose ops wait for the start-up work: one that was refused with
-    `admin_starting` changed nothing, so it is sent again once the work is done. Waits end
-    at `until` (on this module's clock) when it is given."""
+    `admin_starting` changed nothing, so it is sent again once the work is done. A realm that
+    is `starting` by itself holds up only the ops about it. Waits end at `until` (on this
+    module's clock) when it is given."""
     idp: AdminClient
     until: float | None = None
 
@@ -139,5 +147,6 @@ class StartedClient:
         else:
             if not is_starting(op, result):
                 return result
-        wait_until_started(self.idp, START_UP_WAIT if self.until is None else max(0.0, self.until - clock()))
+        wait_until_started(self.idp, START_UP_WAIT if self.until is None else max(0.0, self.until - clock()),
+                           about=lambda realm: realm == args.get("realm"))
         return self.idp.call(op, args)

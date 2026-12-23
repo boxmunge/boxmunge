@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 
+from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_state import BROKEN_COPY, LOCK_WAIT, STATE, CollectError, empty_state, read_all
+from boxmunge.identity.idp_starting import ADMIN_STARTING
 from boxmunge.identity.journal_copies import parse
 from boxmunge.identity.offbox import OffboxError
 from boxmunge.identity.switch_records import stand_in
@@ -158,7 +160,15 @@ def _snapshot_all(backups: Backups, listed: list[dict], heads: dict[str, bool | 
                      f"{record['taken_at']}; reusing it")
         else:
             progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
-            record = backups.snapshot(row["realm"], "pre-upgrade", for_pin)
+            try:
+                record = backups.snapshot(row["realm"], "pre-upgrade", for_pin)
+            except IdentityRefusal as exc:
+                if exc.code != ADMIN_STARTING:
+                    raise
+                raise CollectError(f"The identity service can't check realm {row['realm']}'s data at the moment, so "
+                                   f"it can't be snapshotted. {STOPS} The service keeps trying, and boxmunge health "
+                                   f"shows the reason. Once it no longer reports the realm, run: sudo "
+                                   f"boxmunge-server upgrade --apply") from exc
             taken.append(record)
         records.append(record)
     exported = backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
