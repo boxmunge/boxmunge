@@ -1,0 +1,17 @@
+[Unit]
+Description=boxmunge weekly self-test (backs up and restores a built-in project)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Root, as every job that takes upgrade.lock: no upgrade runs beside a self-test.
+User=root
+ExecStart=/opt/boxmunge/bin/boxmunge self-test --scheduled
+StandardOutput=journal
+StandardError=journal
+# Three attempts of up to a quarter of an hour, ten minutes apart, fit in
+# this; with the stop below it ends before the 16:00 auto-update.
+TimeoutStartSec=80min
+# A stopped run removes its containers, network and volume first.
+TimeoutStopSec=5min

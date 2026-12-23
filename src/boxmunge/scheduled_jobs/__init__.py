@@ -37,6 +37,7 @@ JOBS = (
     _ours("auto-update", "boxmunge security updates"),
     _ours("docker-patch", "Docker updates"),
     _ours("log-retention", "Log clean-up"),
+    _ours("self-test", "Weekly backup and restore self-test"),
     _ours("audit-rotate", "Audit log rotation"),
     _ours("userns-commit", "Container isolation switch-over"),
     _ours("identity-journal", "Sign-in service journal and realm backups"),

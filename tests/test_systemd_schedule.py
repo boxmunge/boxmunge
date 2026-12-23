@@ -165,3 +165,22 @@ def test_every_shipped_timer_can_schedule_after_activation_without_a_reboot():
     for path in UNITS.glob("*.timer"):
         triggers = _unit(path.name)["Timer"]
         assert triggers.get("OnCalendar") or triggers.get("OnActiveSec"), path.name
+
+
+def _span(value: str) -> timedelta:
+    number, unit = int(value.rstrip("minh")), value.lstrip("0123456789")
+    return timedelta(**{{"min": "minutes", "h": "hours"}[unit]: number})
+
+
+def test_weekly_self_test_ends_before_the_next_auto_update() -> None:
+    timer = _unit("boxmunge-self-test.timer")["Timer"]
+    assert timer["OnCalendar"] == "Tue *-*-* 13:30:00"
+    assert _unit("boxmunge-auto-update.timer")["Timer"]["OnCalendar"] == "*-*-* 0/4:00:00"
+    service = _unit("boxmunge-self-test.service")["Service"]
+    latest = (timedelta(hours=13, minutes=30) + _span(timer["RandomizedDelaySec"])
+              + _span(service["TimeoutStartSec"]) + _span(service["TimeoutStopSec"]))
+    assert latest < timedelta(hours=16)
+
+
+def test_a_missed_self_test_is_not_replayed_at_boot() -> None:
+    assert "Persistent" not in _unit("boxmunge-self-test.timer")["Timer"]
