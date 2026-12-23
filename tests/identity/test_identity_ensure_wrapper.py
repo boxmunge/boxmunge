@@ -387,7 +387,7 @@ def test_invite_name_hint_comes_from_stdin_never_argv(box, monkeypatch, capsys):
     assert box.run("invite", "shop", "--name-hint", "Sam") == 64           # argv form is gone
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"x" * 65 + b"\n")))
     assert box.run("invite", "shop", "--name-hint-stdin") == 64
-    assert "1 to 64 printable" in capsys.readouterr().err
+    assert "1 to 64 characters" in capsys.readouterr().err
 
 
 def test_probe_verb_runs_the_probe_and_is_the_owners(box, monkeypatch, capsys):

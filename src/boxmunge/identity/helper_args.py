@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 
 from boxmunge.identity.manifest import realm_name_problem
+from boxmunge.identity.text_rule import normalise, refused_character
 from boxmunge.paths import InvalidProjectName, validate_project_name
 
 EXIT_USAGE = 64
@@ -117,15 +118,18 @@ def _ttl(value: str, verb: str) -> int:
 
 def read_name_hint(stream) -> str:
     """The invite's name hint from stdin (--name-hint-stdin): one line, its
-    newline dropped, 1 to NAME_HINT_MAX printable characters."""
+    newline dropped, 1 to NAME_HINT_MAX characters under the contract's text rule."""
     raw = stream.buffer.read(NAME_HINT_MAX * 4 + 2) if hasattr(stream, "buffer") else stream.read().encode()
     try:
         value = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise usage("the name hint on stdin is not UTF-8", "invite") from None
     value = value[:-1] if value.endswith("\n") else value
-    if not 1 <= len(value) <= NAME_HINT_MAX or not value.isprintable():
-        raise usage(f"the name hint on stdin must be 1 to {NAME_HINT_MAX} printable characters", "invite")
+    value = normalise(value)
+    if not 1 <= len(value) <= NAME_HINT_MAX:
+        raise usage(f"the name hint on stdin must be 1 to {NAME_HINT_MAX} characters", "invite")
+    if (refused := refused_character(value)) is not None:
+        raise usage(f"the name hint on stdin contains {refused}", "invite")
     return value
 
 

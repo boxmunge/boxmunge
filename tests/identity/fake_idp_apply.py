@@ -80,11 +80,17 @@ def slug_rule(value: str, ptr: str, reserved: bool) -> None:
         raise Refuse("invalid_value", ptr, f"{value} is a reserved realm name.", "Choose another realm name.")
 
 
+# Contract 2.3's list, written out here so it checks the code under test independently.
+_REFUSED_TEXT = frozenset("\u200b\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2060\u2061\u2062\u2063\u2064"
+                          "\u2066\u2067\u2068\u2069\ufeff\ufff9\ufffa\ufffb")
+
+
 def _text_rule(value: str, limit: int, ptr: str) -> None:
     norm = unicodedata.normalize("NFC", value)
-    if not 1 <= len(norm) <= limit or any(unicodedata.category(c) == "Cc" for c in norm):
-        raise Refuse("invalid_value", ptr, f"Text must be 1-{limit} characters with no control characters.",
-                     "Shorten the text or remove control characters.")
+    if not 1 <= len(norm) <= limit or any(
+            unicodedata.category(c) == "Cc" or c in _REFUSED_TEXT for c in norm):
+        raise Refuse("invalid_value", ptr, f"Text must be 1-{limit} characters with no control or invisible ones.",
+                     "Shorten the text or remove those characters.")
 
 
 def _luminance(hex_colour: str) -> float:
