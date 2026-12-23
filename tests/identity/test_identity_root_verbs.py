@@ -92,10 +92,15 @@ def test_the_helper_runs_the_new_verbs_as_root(box, monkeypatch, capsys) -> None
     assert "built-in look again" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("args", [[], ["63"], ["65537"], ["-1"], ["1e3"], ["\u0661\u0662\u0668"], ["128", "extra"]])
+@pytest.mark.parametrize("args", [[], ["63"], ["65537"], ["-1"], ["1e3"], ["\u0661\u0662\u0668"], ["128", "extra"], ["9" * 5000]])
 def test_journal_quota_takes_one_whole_number_in_range(args) -> None:
     with pytest.raises(HelperError, match="journal-quota <realm> <MiB>"):
         parse_argv(["journal-quota", "shop", *args])
+
+
+def test_a_ttl_of_thousands_of_digits_is_a_usage_refusal() -> None:
+    with pytest.raises(HelperError, match="--ttl"):
+        parse_argv(["invite", "shop", "--ttl", "9" * 5000])
 
 
 @pytest.mark.parametrize("mib", [64, 65536])

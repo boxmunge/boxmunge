@@ -45,10 +45,10 @@ def _user(arg: str) -> str:
 
 
 def _ttl(value: str | None) -> dict[str, int]:
-    from boxmunge.identity.helper_args import TTL_MAX, TTL_MIN
+    from boxmunge.identity.helper_args import TTL_MAX, TTL_MIN, whole_number_in
     if value is None:
         return {}
-    if not value.isascii() or not value.isdigit() or not TTL_MIN <= int(value) <= TTL_MAX:
+    if not whole_number_in(value, TTL_MIN, TTL_MAX):
         usage_error("identity", f"--ttl must be a whole number of seconds from {TTL_MIN} to {TTL_MAX}")
     return {"ttl_seconds": int(value)}
 

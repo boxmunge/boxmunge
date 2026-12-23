@@ -113,14 +113,20 @@ def _realm(value: str, verb: str) -> str:
     return value
 
 
+def whole_number_in(value: str, low: int, high: int) -> bool:
+    """Plain digits within range. The length goes first: int() raises on thousands of digits."""
+    return (len(value) <= len(str(high)) and value.isascii() and value.isdigit()
+            and low <= int(value) <= high)
+
+
 def _ttl(value: str, verb: str) -> int:
-    if not value.isascii() or not value.isdigit() or not TTL_MIN <= int(value) <= TTL_MAX:
+    if not whole_number_in(value, TTL_MIN, TTL_MAX):
         raise usage(f"--ttl {value!r} must be a whole number of seconds from {TTL_MIN} to {TTL_MAX}", verb)
     return int(value)
 
 
 def _journal_quota(value: str, verb: str) -> int:
-    if not value.isascii() or not value.isdigit() or not JOURNAL_QUOTA_MIN <= int(value) <= JOURNAL_QUOTA_MAX:
+    if not whole_number_in(value, JOURNAL_QUOTA_MIN, JOURNAL_QUOTA_MAX):
         raise usage(f"the journal quota {value!r} must be a whole number of MiB from {JOURNAL_QUOTA_MIN} to "
                     f"{JOURNAL_QUOTA_MAX}", verb)
     return int(value)
