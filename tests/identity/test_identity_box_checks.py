@@ -23,6 +23,7 @@ from tests.identity.health_fakes import install, service, ship
 from tests.identity.test_identity_root_check import NOW, corrupt_health, make_box, run, top
 
 FRESH = "2026-12-20T09:58:00Z"
+DOWN = {n: ("exited" if n == host_paths.CONTAINERS[2] else "running") for n in host_paths.CONTAINERS}
 
 
 @pytest.fixture
@@ -41,7 +42,8 @@ def probes(monkeypatch):
 
 
 @pytest.mark.parametrize("state, words", [
-    (service(active=False), "is not running"),
+    (service(active=False, states=DOWN), "is not running"),
+    (service(active=False), "last start did not finish"),
     (service(containers={**service()["containers"], host_paths.CONTAINERS[1]: None}), "admin container is missing"),
     (service(containers={**service()["containers"], host_paths.CONTAINERS[2]: "x@sha256:" + "d" * 64}),
      "front container runs another image"),
@@ -53,7 +55,7 @@ def test_service_state_faults(box, probes, state, words):
 
 
 def test_a_stopped_service_is_reported_once_without_asking_it(box, probes):
-    probes(service=service(active=False))
+    probes(service=service(active=False, states=DOWN))
     got = run(*box)
     assert got.detail.count("Fix:") == 1 and "restarts the identity service on its own" in got.detail
     assert "sudo" not in got.detail                       # root's heal is still trying (idp_heal)
@@ -88,9 +90,63 @@ def test_the_units_state_is_read_from_systemd(box, monkeypatch, unit, active, st
 
 
 def test_a_stopped_service_that_is_not_enabled_names_the_enable(box, probes):
-    probes(service=service(active=False, enabled=False))
+    probes(service=service(active=False, enabled=False, states=DOWN))
     got = run(*box)
     assert "run sudo systemctl enable --now boxmunge-idp.service (needs root)" in got.detail
+
+
+def _one_row(box, probes, **over):
+    probes(service=service(active=False, **over))
+    got = run(*box)
+    return got, next(r for r in got.detail.split(" | ") if "identity service" in r)   # the service row comes first
+
+
+def test_a_failed_unit_with_running_containers_says_sign_in_works_and_promises_no_restart(box, probes):
+    got, row = _one_row(box, probes)
+    assert got.status == "error" and "running and people can sign in" in row
+    assert "last start did not finish" in row and "image switch" in row
+    assert "journalctl -u boxmunge-idp.service" in row and "fix what it names, then run sudo systemctl restart" in row
+    assert "not running" not in got.detail and "nobody can sign in" not in got.detail
+    assert "on its own" not in got.detail and "tries" not in got.detail
+
+
+def test_a_failed_unit_with_running_containers_still_runs_the_later_checks(box, probes):
+    got, _ = _one_row(box, probes, version="9.9.9")
+    assert "reports version 0.1.0, not the 9.9.9" in got.detail          # the service was asked
+    got, _ = _one_row(box, probes, containers={n: "x@sha256:" + "d" * 64 for n in host_paths.CONTAINERS})
+    assert "runs another image than this release's" in got.detail
+
+
+def test_a_failed_start_that_never_checked_the_image_says_it_once(box, probes):
+    got, _ = _one_row(box, probes, version=None)
+    assert "has not been checked on this box yet" not in got.detail
+    assert got.detail.count("last start did not finish") == 1
+
+
+def test_a_failed_unit_with_a_container_down_is_unchanged(box, probes):
+    got, row = _one_row(box, probes, states=DOWN)
+    assert "is not running, so nobody can sign in" in row and "restarts the identity service on its own" in row
+    assert "last start did not finish" not in got.detail
+
+
+def test_a_disabled_unit_with_running_containers_says_it_will_not_start_at_boot(box, probes):
+    got, row = _one_row(box, probes, enabled=False)
+    assert got.status == "error" and "people can sign in" in row and "will not start when the box boots" in row
+    assert "systemctl enable --now boxmunge-idp.service" in row and "not running" not in got.detail
+
+
+def test_maintenance_with_running_containers_does_not_say_sign_in_is_down(box, probes):
+    got, row = _one_row(box, probes, maintenance=True)
+    assert "people can sign in" in row and "restore or an image switch holds" in row
+    assert "nobody can sign in" not in got.detail and "sudo" not in got.detail
+    assert got.detail.count("Fix:") == 1                                # the later checks did not run
+
+
+def test_left_stopped_with_running_containers_keeps_its_own_recovery(box, probes):
+    left = {"by": "restore", "why": "Placing failed.", "fix": "Run the restore again.", "at": "2026-12-22T10:00:00Z"}
+    got, row = _one_row(box, probes, left_stopped=left)
+    assert "left stopped on purpose" in row and "people can sign in" in row
+    assert "Placing failed. Run the restore again." in got.detail and "nobody can sign in" not in got.detail
 
 
 def test_a_version_other_than_the_pin_is_an_error(box, probes):
