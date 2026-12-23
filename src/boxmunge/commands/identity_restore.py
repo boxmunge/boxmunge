@@ -48,6 +48,7 @@ from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.backup_state import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
+from boxmunge.identity.idp_starting import StartUpStopped, StillStarting, wait_until_started
 from boxmunge.identity.offbox import Offbox, OffboxError
 from boxmunge.identity.offbox_adopt import baseline
 from boxmunge.identity.journal_copies import JournalCopyError
@@ -212,6 +213,12 @@ class Restore:
 
     def _flush(self, args: Args) -> None:
         """Nothing staged is left in the store the restore replaces, or the owner accepts it."""
+        try:
+            wait_until_started(self.idp)
+        except StillStarting as exc:
+            raise Refused(f"{exc.message} Nothing was restored.", exc.fix) from exc
+        except StartUpStopped as exc:
+            self.out(f"WARNING: {exc.message}")     # a service that is down: the flush says what that means
         try:
             flushed = flush(self.paths, self.idp, args.realm)
         except CopiesNotCleared as exc:

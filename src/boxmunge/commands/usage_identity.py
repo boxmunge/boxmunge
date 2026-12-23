@@ -34,7 +34,9 @@ realms lists each realm: its state, auth host, users and member projects.
 status shows one project's realm, state, roles, OIDC clients and brand,
 with any contrast advice for the brand's colours. A realm that is not
 ready (awaiting_finalise, store_too_new, store_not_migrated,
-journal_too_new) serves no sign-in; status says why and what to do.
+journal_too_new) serves no sign-in; status says why and what to do. A
+realm that is starting waits for the identity service to finish its
+start-up work, normally for seconds.
 invite prints a one-time enrolment link, with its # fragment, its expiry
 and roles. The link is a bearer credential: it is shown once and never
 stored. --realm-admin makes the invitee a realm admin; --ttl is 600 to

@@ -59,6 +59,7 @@ class FakeIdp:
         self.snapshots: dict[str, Realm] = {}    # snapshot file -> realm copy
         self.signer = "ok"
         self.store_schema = 4                    # the schema this image writes (an upgrade raises it)
+        self.starting = 0                        # seconds of start-up work left after the socket answers
         self.corrupt: dict = {}
         self.refuse_next: dict = {}
         self.before: dict = {}
@@ -144,6 +145,19 @@ class FakeIdp:
         self.journal(realm, "user.created", {"user_id": uid})
         return uid
 
+    def start_up_work(self, monkeypatch, seconds: int) -> list[float]:
+        """The service answers, with `seconds` of start-up work left; what waits for it passes
+        them at once (returned: each sleep)."""
+        from boxmunge.identity import idp_starting
+        self.starting, slept = seconds, []
+
+        def sleep(s):
+            slept.append(s)
+            self.starting = max(0, self.starting - s)
+        monkeypatch.setattr(idp_starting, "sleep", sleep)
+        monkeypatch.setattr(idp_starting, "clock", lambda: float(sum(slept)))
+        return slept
+
     def set_state(self, slug: str, state: str) -> None:
         self.realms[slug].state = state
 
@@ -189,6 +203,9 @@ class FakeIdp:
         if op in self.refuse_next:
             code, field, message, fix = self.refuse_next.pop(op)
             return self._refusal(req_id, code, field, message, fix)
+        if self.starting and op not in ("ping", "health", "realm.status", "realm.list"):
+            return self._refusal(req_id, "admin_starting", None, "The service is finishing its start-up work. "
+                                 "Nothing was changed.", "Retry once the realms no longer report starting.")
         saved = copy.deepcopy((self.realms, self.tombstones))
         try:
             result = getattr(self, "op_" + op.replace(".", "_"))(args)
@@ -226,7 +243,7 @@ class FakeIdp:
     def op_realm_status(self, args):
         r = self.realm_or_refuse(args["realm"])
         base = {"realm_id": r.realm_id, "realm": r.slug, "issuer": f"https://{r.auth_host}/r/{r.slug}",
-                "auth_host": r.auth_host, "state": r.state}
+                "auth_host": r.auth_host, "state": "starting" if self.starting else r.state}
         admins = [u for u in r.users if u["realm_admin"] and u["state"] == "active"]
         return {**base, "display_name": r.display_name, "revision": r.revision, "session": dict(r.session),
                 "brand": copy.deepcopy(r.brand),
@@ -247,7 +264,8 @@ class FakeIdp:
 
     def op_realm_list(self, args):
         return {"realms": [{"realm_id": r.realm_id, "realm": r.slug, "auth_host": r.auth_host,
-                            "display_name": r.display_name, "state": r.state, "revision": r.revision,
+                            "display_name": r.display_name, "state": "starting" if self.starting else r.state,
+                            "revision": r.revision,
                             "clients": len(r.clients), "users_active": sum(u["state"] == "active" for u in r.users)}
                            for r in sorted(self.realms.values(), key=lambda r: r.slug)]}
 
@@ -435,20 +453,21 @@ class FakeIdp:
     def op_health(self, args):
         rows = []
         for r in sorted(self.realms.values(), key=lambda r: r.slug):
-            ready = r.state == "ready"
+            ready = r.state == "ready" and not self.starting
             warnings = []
             if ready and not any(u["realm_admin"] and u["state"] == "active" and u["passkeys"] for u in r.users):
                 warnings.append({"code": "no_signable_admin", "message": f"Realm {r.slug} has no admin who can sign in."})
             if brand_images(r.brand) - set(r.assets):
                 warnings.append({"code": "brand_asset_missing", "message": f"Realm {r.slug} misses a brand image."})
             last = r.journal[-1] if r.journal else None
-            rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": r.state,
+            rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": "starting" if self.starting else r.state,
                          "store_schema": self.store_schema if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
                          "journal_last_seq": last["seq"] if last else 0, "journal_last_at": _iso(last["at"]) if last else None,
                          "journal_pending": 0, "journal_head_ok": True, "keys_consistent": True,
                          "warnings": warnings, "key_rotation_due_at": self.later(86400 * 90) if ready else None})
         return {"version": VERSION, "contract": 2, "store_schema": self.store_schema, "signer": self.signer,
-                "journal_writable": True, "warnings": [], "realms": rows}
+                "journal_writable": True, "realms": rows, "warnings": [{
+                    "code": "admin_starting", "message": "The start-up work isn't finished."}] if self.starting else []}
 
 
 def line_hash(prev: str, line: dict) -> str:

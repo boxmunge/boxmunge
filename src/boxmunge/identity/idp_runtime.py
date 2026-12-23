@@ -10,12 +10,12 @@ takes the owner and group of the directory it lands in.
 from __future__ import annotations
 
 import os
-import time
 from dataclasses import dataclass
 from typing import Protocol
 
 from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
+from boxmunge.identity.idp_starting import LOOK, StillStarting, once_started
 from boxmunge.identity.root_dir import RootDir, RootDirError
 
 READY_WAIT_SECONDS = 60
@@ -132,18 +132,18 @@ class HostRuntime:
             _copy(plain_fd, fd)
 
 
-def wait_for_realm(idp: AdminClient, realm: str, *, wait: float = READY_WAIT_SECONDS,
-                   sleep=time.sleep, clock=time.monotonic) -> dict:
-    """realm.status once the admin socket answers again after a start."""
-    deadline = clock() + wait
-    while True:
-        try:
-            return idp.call("realm.status", {"realm": realm})
-        except IdentityRefusal as exc:
-            if exc.op not in ("connect", "exchange") and exc.code != "internal":
-                raise
-            if clock() >= deadline:
-                raise IdpRuntimeError(f"The identity service didn't answer within {wait:g} s of starting "
-                                    f"({exc.message}). Check boxmunge health; the realm stays paused until "
-                                    f"the restore is finalised.") from exc
-        sleep(1)
+def wait_for_realm(idp: AdminClient, realm: str, *, wait: float = READY_WAIT_SECONDS) -> dict:
+    """realm.status once the containers just started answer and their start-up work is done."""
+    try:
+        return once_started(idp, "realm.status", {"realm": realm}, wait=wait, containers_starting=True)
+    except StillStarting as exc:
+        raise IdpRuntimeError(f"The snapshot is in place, but the identity service is still finishing its start-up "
+                              f"work after {wait:g} s, so the restore of realm {realm} waits to be finished (it "
+                              f"has not failed). {LOOK} Once health no longer says it is starting, run the same "
+                              f"restore again to finish it.") from exc
+    except IdentityRefusal as exc:
+        if exc.op not in ("connect", "exchange") and exc.code != "internal":
+            raise
+        raise IdpRuntimeError(f"The identity service didn't answer within {wait:g} s of starting "
+                              f"({exc.message}). Check boxmunge health; the realm stays paused until "
+                              f"the restore is finalised.") from exc

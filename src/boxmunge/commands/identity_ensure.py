@@ -21,14 +21,16 @@ import json
 import os
 import socket
 import sys
+import time
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from boxmunge.identity import realms
+from boxmunge.identity import idp_starting, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal, UnixSocketTransport
 from boxmunge.identity.helper_args import (
     DATA_VERBS, DEPLOY_USER, EXIT_BUSY, EXIT_MISSING, EXIT_REFUSED, EXIT_TRANSPORT, EXIT_USAGE, OWNER_VERBS,
     PROBE_VERB, ROOT_VERBS, TYPED_VERBS, HelperError, Request, parse_argv, read_name_hint)
+from boxmunge.identity.idp_starting import ADMIN_STARTING, StartedClient
 from boxmunge.identity.provision import Outcome, ProvisionRefused, Provisioner, staging_before_production
 from boxmunge.identity.reconcile import ReconcileRefused
 from boxmunge.identity.release_source import (
@@ -111,13 +113,14 @@ def as_helper_error(exc: BaseException) -> HelperError:
     if isinstance(exc, LockBusy):
         return HelperError(EXIT_BUSY, "A realm lock stayed busy.", "Retry in a minute.")
     if isinstance(exc, IdentityRefusal):
-        code = {"internal": EXIT_TRANSPORT, "realm_not_found": EXIT_MISSING}.get(exc.code, EXIT_REFUSED)
+        code = {"internal": EXIT_TRANSPORT, ADMIN_STARTING: EXIT_TRANSPORT,
+                "realm_not_found": EXIT_MISSING}.get(exc.code, EXIT_REFUSED)
         return HelperError(code, str(exc).rpartition(" Fix: ")[0], exc.fix)
     if isinstance(exc, ProvisionRefused):
         if isinstance(exc.__context__, LockBusy):
             return HelperError(EXIT_BUSY, *_split(str(exc)))
         cause = exc.__cause__
-        if isinstance(cause, IdentityRefusal) and cause.code == "internal":
+        if isinstance(cause, IdentityRefusal) and cause.code in ("internal", ADMIN_STARTING):
             return HelperError(EXIT_TRANSPORT, *_split(str(exc)))
         return HelperError(EXIT_REFUSED, *_split(str(exc)))
     if isinstance(exc, InvalidProjectName):
@@ -151,8 +154,6 @@ SETUP_SECONDS = 40
 def start_service(paths) -> list[str]:
     """The identity service's start hook: start it (identity.service.ensure_running),
     then the gate probe it needs before any identity deploy (ensure_probed). Tests replace it."""
-    import time
-
     from boxmunge.identity.service import ServiceError, ensure_probed, ensure_running
     deadline = time.monotonic() + SETUP_SECONDS
     try:
@@ -258,6 +259,9 @@ def membership(paths, req: Request) -> dict:
     return {"realm": None}
 
 
+# The verbs that only show a realm's state: `starting` is shown, not waited for.
+DISPLAYS = ("status", "realms")
+
 DEPLOY = {"ensure": ensure, "commit": commit, "revert": revert, "leave": leave}
 
 
@@ -285,10 +289,19 @@ def repair_auth_host_list(paths) -> None:
             auth_host_list.write(paths, data)
 
 
+def _started_factory(req: Request, factory):
+    """Clients that wait while the identity service finishes its start-up work: within the
+    helper's own budget, or as long as an owner's typed verb can (those have no alarm)."""
+    if req.verb in DISPLAYS:
+        return factory
+    until = None if req.verb in TYPED_VERBS else idp_starting.clock() + SETUP_SECONDS
+    return lambda: StartedClient(factory(), until)
+
+
 def run(paths, req: Request, *, idp_factory=None, ask=_ask_tty) -> int:
     who = actor()
     repair_auth_host_list(paths)
-    idp_factory = idp_factory or (lambda: admin_client(who))
+    idp_factory = _started_factory(req, idp_factory or (lambda: admin_client(who)))
     from boxmunge.identity.notices import deliver
     if req.verb == PROBE_VERB:
         from boxmunge.identity.gate_probe_cmd import run as run_probe
