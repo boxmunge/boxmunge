@@ -202,18 +202,22 @@ class Restore:
     def _flush(self, args: Args) -> None:
         """Nothing staged is left in the store the restore replaces, or the owner accepts it."""
         try:
-            left, refused = flush(self.paths, self.idp, args.realm)
+            flushed = flush(self.paths, self.idp, args.realm)
         except CopiesNotCleared as exc:
             raise Refused(f"The identity service's exported journal copies could not be cleared: {exc}. "
                           f"Nothing was restored.", "Fix what it names, then run the restore again.") from exc
-        why = f" The identity service refused to write them: {refused}" if refused else ""
-        if left == 0:
+        if flushed.nothing_lost:
             return
-        if left is None:
+        why = ""
+        if flushed.refused:
+            why = f" The identity service refused to write them: {flushed.refused}"
+        elif flushed.unwritten:
+            why = f" The identity service says: {flushed.unwritten}"
+        if not flushed.left:        # it can't tell, or says nothing waits but couldn't flush the realm
             message = (f"The identity service can't say whether every journal entry of realm {args.realm} is "
                        f"written, and replacing its store loses any that isn't.{why}")
         else:
-            message = (f"{left} journal entries of realm {args.realm} are not written to its journal yet, and "
+            message = (f"{flushed.left} journal entries of realm {args.realm} are not written to its journal yet, and "
                        f"replacing its store loses them.{why}")
         self.out(f"{message} They can be revocations (disabled users, removed passkeys, ended sessions), "
                  f"which then can't be re-applied. Check free disk space and boxmunge health first.")

@@ -182,7 +182,9 @@ class Backups(Shipping):
         A retired realm keeps its journal and the service keeps exporting it (contract
         §6.9), but neither lists it: its name comes from the box's records and the
         instance journal (known_names). Every journal that can be named is stored; one
-        that can't raises UnnamedJournals afterwards, with what was stored."""
+        that can't raises UnnamedJournals afterwards, with what was stored. A realm whose
+        journal the service couldn't copy or flush (contract 2.3 reports each) is added to
+        `errors`; one it couldn't copy is not in the result."""
         result = self.idp.call("journal.export", {})
         exported: dict[str, dict] = {}
         try:
@@ -198,6 +200,15 @@ class Backups(Shipping):
                     continue
                 self._collect_journal(owner, f)
                 exported[owner] = {"seq": f["last_seq"], "hash": f["last_hash"]}
+                if f.get("flush") == "failed":      # not_ready is the realm's state, which health reports
+                    self.errors.append({"realm": owner, "seq": f["last_seq"], "message": (
+                        f"Realm {owner}: the identity service couldn't write its waiting journal entries, so "
+                        f"this copy may lack them: {f.get('flush_message', 'no reason given')}")})
+            for row in result.get("not_copied", []):
+                owner = names.get(row["journal"], row["journal"])
+                self.errors.append({"realm": owner, "seq": None, "message": (
+                    f"Realm {owner}: its journal couldn't be copied, so its newest entries are not off the box: "
+                    f"{row['message']} Fix: {row['fix']}")})
         finally:
             for f in result["files"]:
                 self.export.remove_name(f["file"], missing_ok=True)
@@ -556,7 +567,10 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
                 continue
             progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
             records.append(backups.snapshot(row["realm"], "pre-upgrade", for_pin))
-        backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
+        exported = backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
+        if any(r["realm"] not in exported for r in listed):
+            raise CollectError(" ".join(e["message"] for e in backups.errors)
+                               + " The identity image switch stops here; nothing was switched.")
         problem = backups.ship()
         backups.dump(state)
         state.update(sync_error=problem, sync_warnings=backups.warnings, errors=state["errors"] + backups.errors)

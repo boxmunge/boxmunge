@@ -8,6 +8,7 @@ A restore replaces the store, so anything still staged would go with it:
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 
 from boxmunge.identity import host_paths
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
@@ -20,29 +21,55 @@ class CopiesNotCleared(Exception):
     """The journal copies the flush exported could not be deleted."""
 
 
-def _pending(idp: AdminClient, realm: str) -> int | None:
-    for row in idp.call("health", {})["realms"]:
-        if row["realm"] == realm:
-            return row["journal_pending"]
-    return 0        # not on this box (a rebuilt one): no store to lose anything from
+@dataclass(frozen=True)
+class Flushed:
+    left: int | None            # entries of the realm still staged; None when the service can't tell
+    refused: str | None = None  # why the whole flush was refused
+    unwritten: str | None = None    # why this realm's own entries weren't written, or its journal not read
+
+    @property
+    def nothing_lost(self) -> bool:
+        """A refused flush with nothing staged loses nothing; a realm the export names always asks."""
+        return self.left == 0 and self.unwritten is None
 
 
-def flush(paths, idp: AdminClient, realm: str, *, sleep=time.sleep,
-          clock=time.monotonic) -> tuple[int | None, str | None]:
-    """(entries of `realm` still staged after a flush, None when the service can't tell;
-    why the flush was refused, if it was). The copies the flush writes are removed: the
-    journals stay on the box, and the shipping tick exports them again."""
+def _row(idp: AdminClient, realm: str) -> dict | None:
+    return next((r for r in idp.call("health", {})["realms"] if r["realm"] == realm), None)
+
+
+def _pending(row: dict | None) -> int | None:
+    return 0 if row is None else row["journal_pending"]     # not on this box (a rebuilt one): nothing to lose
+
+
+def _unwritten(result: dict, realm_id: str) -> str | None:
+    """What the export says about this realm. `flush` and `not_copied` are new in contract
+    2.3: an older service reports neither, and `journal_pending` alone decides."""
+    for row in result.get("not_copied", []):
+        if row["journal"] == realm_id:
+            return f"{row['message']} {row['fix']}"
+    for f in result["files"]:
+        if f["journal"] == realm_id and f.get("flush", "done") != "done":
+            return f.get("flush_message", f"flush {f['flush']}")
+    return None
+
+
+def flush(paths, idp: AdminClient, realm: str, *, sleep=time.sleep, clock=time.monotonic) -> Flushed:
+    """Have the service write what is staged, then say what is left of `realm`. The copies the
+    flush writes are removed: the journals stay on the box, and the shipping tick exports them again."""
     try:
-        files = idp.call("journal.export", {})["files"]
+        result = idp.call("journal.export", {})
     except IdentityRefusal as exc:
-        return _pending(idp, realm), str(exc)       # nothing was flushed, so there is nothing to wait for
+        return Flushed(_pending(_row(idp, realm)), refused=str(exc))   # nothing was flushed: no wait
     export = RootDir(host_paths.export_dir(paths), private=False)
     try:
-        for f in files:
+        for f in result["files"]:
             export.remove_name(f["file"], missing_ok=True)
     except OSError as exc:
         raise CopiesNotCleared(str(exc)) from exc
     deadline = clock() + SETTLE_SECONDS
-    while (left := _pending(idp, realm)) and clock() < deadline:
+    row = _row(idp, realm)
+    unwritten = _unwritten(result, row["realm_id"]) if row is not None else None
+    while unwritten is None and _pending(row) and clock() < deadline:
         sleep(1)
-    return left, None
+        row = _row(idp, realm)
+    return Flushed(_pending(row), unwritten=unwritten)

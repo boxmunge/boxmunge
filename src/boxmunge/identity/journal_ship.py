@@ -132,7 +132,7 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
                          exported_at=rfc3339(now))
     for realm in retired:
         del known[realm]        # its tombstone is in the instance copy just exported
-    why = advanced + [f"{realm} retired" for realm in retired]
+    why = [r for r in advanced if r in exported] + [f"{realm} retired" for realm in retired]
     lines.append(f"Exported the identity journals ({', '.join(why) or 'daily copy'}).")
 
 

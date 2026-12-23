@@ -7,7 +7,9 @@ import pytest
 from boxmunge.commands.identity_restore import Refused
 from boxmunge.identity import restore_flush
 from boxmunge.identity.admin_client import AdminClient
+from boxmunge.identity.restore_flush import Flushed
 from tests.identity.backup_box import IdentityBox
+from tests.identity.export_2_3 import report
 from tests.identity.fake_idp_apply import Refuse
 from tests.identity.test_identity_restore import Run, _snapshot
 from tests.identity.test_reconcile import manifest
@@ -83,7 +85,7 @@ def test_a_line_staged_meanwhile_is_waited_for(shop, monkeypatch):
     shop.fake.op_health({})         # stands in for run()'s first call
     slept = []
     assert restore_flush.flush(shop.paths, AdminClient(shop.fake), "shop", sleep=slept.append,
-                               clock=lambda: 0.0) == (0, None)
+                               clock=lambda: 0.0) == Flushed(0)
     assert slept == [1, 1]
 
 
@@ -97,9 +99,9 @@ def test_a_refused_flush_asks_at_once_and_says_why(shop, monkeypatch):
     monkeypatch.setattr(shop.fake, "op_journal_export", refuse)
     with pytest.raises(Refused, match="2 journal entries.*refused to write them.*the journal disk is full"):
         Run(shop)("shop", snap, "--yes")
-    left, why = restore_flush.flush(shop.paths, AdminClient(shop.fake), "shop",
-                                    sleep=lambda _s: pytest.fail("waited"))
-    assert left == 2 and "the journal disk is full" in why
+    flushed = restore_flush.flush(shop.paths, AdminClient(shop.fake), "shop",
+                                  sleep=lambda _s: pytest.fail("waited"))
+    assert flushed.left == 2 and "the journal disk is full" in flushed.refused
 
 
 def test_copies_that_cannot_be_cleared_stop_the_restore_with_a_reason(shop, monkeypatch):
@@ -115,4 +117,31 @@ def test_copies_that_cannot_be_cleared_stop_the_restore_with_a_reason(shop, monk
 
 
 def test_a_realm_not_on_this_box_has_nothing_to_flush(shop):
-    assert restore_flush.flush(shop.paths, AdminClient(shop.fake), "blog") == (0, None)
+    assert restore_flush.flush(shop.paths, AdminClient(shop.fake), "blog") == Flushed(0)
+
+
+@pytest.mark.parametrize("copied", [True, False])
+def test_a_realm_the_export_reports_needs_the_owner_even_with_nothing_waiting(shop, monkeypatch, copied):
+    snap = _snapshot(shop)
+    report(monkeypatch, shop.fake, "shop", copied=copied)
+    scripted = Run(shop)
+    with pytest.raises(Refused, match="can't say whether.*the store is locked.*Nothing was restored"):
+        scripted("shop", snap, "--yes")
+    assert scripted.runtime.calls == []
+    assert Run(shop, answers=["shop", "shop"])("shop", snap) == 0
+
+
+def test_another_realm_the_export_reports_does_not_stop_this_one(shop, monkeypatch):
+    shop.deploy("blog", manifest("blog"))
+    snap = _snapshot(shop)
+    report(monkeypatch, shop.fake, "blog", copied=False)
+    assert Run(shop)("shop", snap, "--yes") == 0
+
+
+def test_a_refused_flush_with_nothing_waiting_goes_on(shop, monkeypatch):
+    snap = _snapshot(shop)
+
+    def refuse(args):
+        raise Refuse("internal", None, "the export directory is full", "Free disk space.")
+    monkeypatch.setattr(shop.fake, "op_journal_export", refuse)
+    assert Run(shop)("shop", snap, "--yes") == 0
