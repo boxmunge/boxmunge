@@ -11,16 +11,22 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from boxmunge import safe_text
 from boxmunge.health_checks.identity_findings import Findings, as_root, logs
 from boxmunge.identity import host_paths
+from boxmunge.identity.idp_starting import ADMIN_STARTING
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 UNIT = host_paths.UNIT
+STORE_UNSETTLED = "store_unsettled"   # a realm's warning: why it is `starting` by itself
+UNSETTLED_TEXT = "could not be checked just now"   # a realm's line in a run; the next run looks for it
+START_UP_SLOW_AFTER = timedelta(minutes=10)   # past any wait for it (idp_starting), and normally it takes seconds
 PROBE_TIMEOUT = 10   # seconds for each systemctl and docker inspect of the health tick
 ROLLBACK = ("roll the box back to the previous release, whose identity service still reads the data, "
             "with `upgrade --target <previous version>` (if that is refused, "
@@ -58,6 +64,49 @@ def container_status(docker, name: str) -> str | None:
     if "no such" in (result.stderr or "").lower():
         return None
     raise ServiceError(f"docker could not inspect {name}: {(result.stderr or '').strip()[-300:]}")
+
+
+def container_started(docker, name: str) -> datetime:
+    """When the container last started. Raises ServiceError when Docker doesn't say."""
+    from boxmunge.identity.service import ServiceError
+    result = docker.run("container", "inspect", "--format", "{{.State.StartedAt}}", name, timeout=PROBE_TIMEOUT)
+    if result.returncode != 0:
+        raise ServiceError(f"docker could not inspect {name}: {(result.stderr or '').strip()[-300:]}")
+    return datetime.fromisoformat(result.stdout.strip())
+
+
+def starting_findings(started_at: datetime, now: datetime, warnings: list[dict], found: Findings) -> None:
+    """The start-up work after a start: normally seconds, so a note, and a warning once it
+    has taken START_UP_SLOW_AFTER, with what the service says about it (why its last try
+    failed, say: it tries again by itself). Never an error: a rollback in probation would
+    only start it over."""
+    if now - started_at < START_UP_SLOW_AFTER:
+        found.notes.append("The identity service is finishing its start-up work; sign-in resumes when it is done.")
+        return
+    said = "".join(f" It says: {safe_text.line(w['message'])}" for w in warnings if w["code"] == ADMIN_STARTING)
+    found.add("warn", f"The identity service has been at its start-up work for "
+                      f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds; sign-in is paused "
+                      f"until it is done.{said}",
+              f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')} shows what it is doing; if it makes no "
+              f"progress, {RESTART}")
+
+
+def unsettled_findings(row: dict, before: str | None, found: Findings) -> None:
+    """A realm `starting` by itself: the service could not check its data and tries again at
+    every op. Normally that passes at once, so a note, and a warning when the last health run
+    (`before`, its detail) said it too. Never an error, as for starting_findings."""
+    name = row["realm"]
+    text = f"Realm {name}'s data {UNSETTLED_TEXT}"
+    if before is None or text not in before:
+        found.notes.append(f"{text}; the identity service tries again by itself.")
+        return
+    said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == STORE_UNSETTLED)
+    found.add("warn", f"{text}, and could not at the last check either. Until it can, deploys and admin changes "
+                      f"in this realm are refused and it gets no new snapshot. Sign-ins go on for now, but may stop "
+                      f"with a maintenance page.{said}",
+              f"check the disk that holds the identity data ({as_root('dmesg')} shows disk errors) and "
+              f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')}; if the data is damaged, "
+              f"{as_root(f'boxmunge-server identity restore {name}')}")
 
 
 def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=None) -> dict:

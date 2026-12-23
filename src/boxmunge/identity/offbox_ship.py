@@ -11,7 +11,7 @@ append-only or object-lock credential they fail harmlessly.
 
     copy <rel>              a uniquely named file; a `.json` record goes signed
     latest <owner> <name>   the one `<owner>/journal/latest.jsonl` (see _ship_latest)
-    head <realm>            the one `<realm>/head.json` (see _ship_head)
+    head <owner>            the one `<owner>/head.json` (see _ship_head)
     delete <rel>            one pruned here, and only if this box uploaded it
 
 `latest.jsonl` and `head.json` are overwritten only while the off-box object
@@ -228,16 +228,18 @@ class Shipping:
         self._upload_sealed(f"{rel}.json", {**record, "file": LATEST}, {"sha256": new["sha256"], "bytes": new["bytes"]})
         self.offbox_latest[owner] = new
 
-    def _ship_head(self, realm: str) -> None:
-        """The one off-box `<realm>/head.json`: overwritten only while it is the head this
+    def _ship_head(self, owner: str) -> None:
+        """The one off-box `<owner>/head.json`: overwritten only while it is the head this
         box last wrote, and never with a lower seq (unless the local journal re-anchored
-        from exactly that head). Otherwise the head goes under its own name, with an error."""
-        head = self.store.head(realm)
+        from exactly that head, or the owner accepted that the instance journal lost it).
+        What was accepted stays on this box. Otherwise the head goes under its own name, with an error."""
+        head = self.store.head(owner)
         if head is None:
             return
+        record = {k: v for k, v in head.items() if k != "accepted"}
         new = {"seq": head["seq"], "hash": head["hash"]}
-        expected = self.offbox_head.get(realm)
-        found = self._offbox_opened(f"{realm}/head.json")
+        expected = self.offbox_head.get(owner)
+        found = self._offbox_opened(f"{owner}/head.json")
         why = None
         if isinstance(found, str):
             why = found
@@ -247,21 +249,23 @@ class Shipping:
                 pass
             elif seen != expected:
                 why = "it isn't the head this box last wrote"
-            elif new["seq"] < seen["seq"] and not self._reanchored_from(realm, seen):
+            elif new["seq"] < seen["seq"] and not self._reanchored_from(owner, seen) \
+                    and not (owner == INSTANCE and self.store.loss_accepted(seen["seq"], seen["hash"])):
                 why = f"it is at entry {seen['seq']}, and this box's head is lower ({new['seq']})"
         elif expected is not None:
             why = "it is missing, though this box wrote one"
         if why is None:
-            self._upload_sealed(f"{realm}/head.json", head, None)
-            self.offbox_head[realm] = new
+            self._upload_sealed(f"{owner}/head.json", record, None)
+            self.offbox_head[owner] = new
             return
-        stem = f"{realm}/head-{head['seq']}-{head['hash'][:12]}"
-        self._upload_sealed(f"{stem}.json", head, None)
-        self._extra(f"{realm}/head", stem)
-        self.errors.append({"realm": realm, "seq": head["seq"], "message": (
-            f"The off-box journal head of realm {realm} wasn't overwritten ({why}); this box's head (entry "
+        stem = f"{owner}/head-{head['seq']}-{head['hash'][:12]}"
+        self._upload_sealed(f"{stem}.json", record, None)
+        self._extra(f"{owner}/head", stem)
+        whose = "the instance journal" if owner == INSTANCE else f"realm {owner}"
+        self.errors.append({"realm": owner, "seq": head["seq"], "message": (
+            f"The off-box journal head of {whose} wasn't overwritten ({why}); this box's head (entry "
             f"{head['seq']}) was stored off-box as {stem.rpartition('/')[2]}.json. Find out what changed it. "
-            f"{adopt_fix(realm)}")})
+            f"{adopt_fix(owner)}")})
 
     def _reanchored_from(self, realm: str, seen: dict) -> bool:
         latest = [r for r in self.store.journal_records(realm) if r["role"] == "latest"]

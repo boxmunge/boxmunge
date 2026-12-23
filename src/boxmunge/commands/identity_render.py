@@ -18,9 +18,9 @@ def state_note(realm: str, state: str) -> str | None:
     """Why a realm that is not ready serves no sign-in, and what to do; None when ready."""
     check = cmd_hint("identity realms")
     notes = {
-        "awaiting_finalise": f"Sign-in for realm {realm} is paused: it was restored and the restore is not "
-                             f"finished. Finish it with: sudo boxmunge-server identity restore {realm} "
-                             f"<snapshot>, or see boxmunge health.",
+        "awaiting_finalise": f"Sign-in for realm {realm} is paused: its data was restored and the restore is "
+                             f"not finished, or its data doesn't match its journal. Finish or restore it with: "
+                             f"sudo boxmunge-server identity restore {realm} <snapshot>, or see boxmunge health.",
         "store_too_new": f"Sign-in for realm {realm} is paused: its data is newer than this identity service "
                          f"understands. Upgrade boxmunge, or roll the realm back with: "
                          f"{ROOT_FIX.format(realm=realm)}",
@@ -28,6 +28,8 @@ def state_note(realm: str, state: str) -> str | None:
                               f"(migration_failed). The identity service retries at every start. Check "
                               f"`{check}`; if it persists, roll the realm back with: "
                               f"{ROOT_FIX.format(realm=realm)}, or upgrade again.",
+        "starting": f"Realm {realm} is starting: the identity service is finishing its start-up work or checking the realm's data, normally in "
+                    f"seconds. Nothing to do; if `{check}` still says so after 10 minutes, boxmunge health says why.",
         "journal_too_new": f"Sign-in for realm {realm} is paused: its journal is newer than this identity "
                            f"service understands. Upgrade boxmunge; see boxmunge health.",
     }

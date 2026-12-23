@@ -9,6 +9,23 @@
     },
     "tombstoned_at": {
       "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
+    },
+    "instance_journal_head": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+        },
+        "hash": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
+        }
+      },
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "additionalProperties": false,
+      "description": "The instance journal's head after the tombstone: its own entry. The control plane keeps the newest instance head it has seen off-box and passes it as `expected_instance_head` to `restore.finalise`."
     }
   },
   "required": [

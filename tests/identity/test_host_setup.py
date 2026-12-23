@@ -51,6 +51,7 @@ def test_directories_take_the_contract_owner_and_mode_through_the_offset(paths, 
         assert chowns.of(run / name) == (OFFSET + owner, OFFSET + group)
         assert stat.S_IMODE((run / name).stat().st_mode) == mode
     assert chowns.of(root / "data") == (OFFSET + 64103, OFFSET + 64100)
+    assert stat.S_IMODE((root / "data").stat().st_mode) == 0o3770       # sticky: contract §2.3
     assert chowns.of(run / "signer") == (OFFSET + 64102, OFFSET + 64100)
 
 

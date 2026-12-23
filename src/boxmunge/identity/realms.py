@@ -11,7 +11,7 @@ stale or truncated file never leads to a removal.
 Shape: {"schema_version": 1, "realms": {realm: Entry}}, where Entry is
 {id, auth_host, brand_digest, brand_assets, state, revision, members, intent}
 and members maps project -> {client_id, staging_client_id, deployed, pending,
-state}. `deployed` and `pending` are identity blocks (`membership.block_for`)
+state}. Every key is required; keys a later release added are kept at each level. `deployed` and `pending` are identity blocks (`membership.block_for`)
 taken from root-held releases, or null.
 """
 from __future__ import annotations
@@ -34,6 +34,9 @@ _ENTRY_KEYS = {"id", "auth_host", "brand_digest", "brand_assets", "state", "revi
 _MEMBER_KEYS = {"client_id", "staging_client_id", "deployed", "pending", "state"}
 _MEMBER_STATES = ("active", "adopted")
 _INTENT_KEYS = {"op", "project", "block_digest", "started", "release", "created_clients"}
+# A release must read a new op one release before any release writes it: a box that goes back with
+# such an intent open would otherwise find its realms.json unreadable.
+_INTENT_OPS = ("join", "update", "leave")
 _REALM_STATES = ("ready", "retired")
 _READ_LIMIT = 4 * 1024 * 1024
 FILE_LOCK_NAME = "identity-realms-file.lock"
@@ -118,24 +121,25 @@ def empty() -> dict:
 
 
 def shape_problem(data) -> str | None:
-    if not isinstance(data, dict) or set(data) != {"schema_version", "realms"}:
-        return "top level must be exactly {schema_version, realms}"
+    if not isinstance(data, dict) or not {"schema_version", "realms"} <= set(data):
+        return "top level needs {schema_version, realms}"
     if data["schema_version"] != SCHEMA_VERSION or isinstance(data["schema_version"], bool):
         return f"schema_version {data['schema_version']!r} is not {SCHEMA_VERSION}"
     if not isinstance(data["realms"], dict):
         return "realms must be a mapping"
     for name, entry in data["realms"].items():
-        if not isinstance(entry, dict) or set(entry) != _ENTRY_KEYS:
-            return f"realm {name} must have exactly {sorted(_ENTRY_KEYS)}"
+        if not isinstance(entry, dict) or not _ENTRY_KEYS <= set(entry):
+            return f"realm {name} needs the keys {sorted(_ENTRY_KEYS)}"
         if entry["state"] not in _REALM_STATES or not isinstance(entry["revision"], int):
             return f"realm {name} has an unknown state or a non-integer revision"
         if not isinstance(entry["brand_assets"], list) or not isinstance(entry["members"], dict):
             return f"realm {name} has malformed brand_assets or members"
         if entry["intent"] is not None and (not isinstance(entry["intent"], dict)
-                                            or set(entry["intent"]) != _INTENT_KEYS):
+                                            or not _INTENT_KEYS <= set(entry["intent"])
+                                            or entry["intent"]["op"] not in _INTENT_OPS):
             return f"realm {name} has a malformed intent"
         for project, member in entry["members"].items():
-            if not isinstance(member, dict) or set(member) != _MEMBER_KEYS or member["state"] not in _MEMBER_STATES:
+            if not isinstance(member, dict) or not _MEMBER_KEYS <= set(member) or member["state"] not in _MEMBER_STATES:
                 return f"realm {name} member {project} is malformed"
             for key in ("deployed", "pending"):
                 if member[key] is not None and not isinstance(member[key], dict):
@@ -194,6 +198,25 @@ def file_lock(paths) -> Iterator[None]:
                               f"identity change. Nothing was changed. Retry in a minute.") from None
 
 
+def put_entry(data: dict, realm: str, entry: dict) -> None:
+    """Make `entry` the realm's, keeping the keys a later release added to the one it replaces
+    and to the members both have. Only for the same realm, and a member's only with the same
+    client: another one under that name is new."""
+    before = data["realms"].get(realm)
+    if before is not None and before["id"] == entry["id"]:
+        _keep_later(entry, before, _ENTRY_KEYS)
+        for project in entry["members"].keys() & before["members"].keys():
+            member, was = entry["members"][project], before["members"][project]
+            if member["client_id"] == was["client_id"]:
+                _keep_later(member, was, _MEMBER_KEYS)
+    data["realms"][realm] = entry
+
+
+def _keep_later(new: dict, before: dict, known: set[str]) -> None:
+    for key in before.keys() - known:
+        new.setdefault(key, before[key])
+
+
 def save_realm(paths, realm: str, entry: dict | None) -> None:
     """Save one realm's entry (None: drop it) into the file as it is now.
 
@@ -207,7 +230,7 @@ def save_realm(paths, realm: str, entry: dict | None) -> None:
         if entry is None:
             data["realms"].pop(realm, None)
         else:
-            data["realms"][realm] = entry
+            put_entry(data, realm, entry)
         save(paths, data)
 
 

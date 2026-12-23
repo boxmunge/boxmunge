@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from boxmunge.identity.backup import pre_upgrade
+from boxmunge.identity.pre_upgrade import pre_upgrade
 from boxmunge.identity.journal_ship import tick
 from boxmunge.identity.restore_source import SourceRefused
 from tests.identity.backup_box import IdentityBox

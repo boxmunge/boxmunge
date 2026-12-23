@@ -107,6 +107,8 @@ def left_stopped(paths) -> dict | None:
     except (OSError, ValueError) as e:
         raise StateError(f"{path} can't be read ({e}); the identity service stays stopped until it can. Fix "
                          f"the file, or remove it once the service is fine to start.") from e
+    # Exact on purpose, unlike root's other identity records: a key a later release added may
+    # mark a pause this one can't judge safe to end, so the service stays stopped.
     if (not isinstance(doc, dict) or set(doc) != {"by", "why", "fix", "at", "realm", "store_schema"}
             or doc["by"] not in BY or not all(isinstance(doc[k], str) for k in ("why", "fix", "at"))
             or (doc["by"] == "restore") != (isinstance(doc["realm"], str) and type(doc["store_schema"]) is int)):

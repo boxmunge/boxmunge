@@ -6,14 +6,16 @@ Each tick reads `health` and:
   followed by `journal.export`, A1);
 - runs `journal.export` when any realm's `journal_last_seq` has moved past
   the last exported value, a realm was retired since (its tombstone is in the
-  instance journal), or 24 h have passed since the last export, so a
+  instance journal, whose head the retire kept), or 24 h have passed since the last export, so a
   revocation is off the box within the 15-minute bound;
 - applies the local retention rules, then copies everything new off-box.
 
 What it did is in the state record (backup_store `state.json`), which root's
 health check reads: the last export, each realm's exported head and last
 snapshot, retention errors, failed snapshots, and an off-box copy that
-failed. Health itself never exports. The systemd unit runs only while the
+failed. Health itself never exports. While the identity service is finishing its
+start-up work a run leaves snapshots and the export to the next one. After each run an
+image switch left pending by that work is finished (switch_finish). The systemd unit runs only while the
 identity service is enabled (its ConditionPathExists names the enablement link).
 """
 from __future__ import annotations
@@ -23,10 +25,13 @@ from datetime import datetime, timedelta, timezone
 
 from boxmunge.backup import BackupError
 from boxmunge.identity.admin_client import IdentityRefusal
-from boxmunge.identity.backup import (
-    NOT_READY, STATE, Backups, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
-from boxmunge.identity.backup_store import BackupsBusy
+from boxmunge.identity.backup import Backups
+from boxmunge.identity.backup_state import (
+    NOT_READY, STATE, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
+from boxmunge.identity.backup_store import INSTANCE, BackupsBusy
+from boxmunge.identity.idp_starting import STARTING, service_starting
 from boxmunge.identity.journal_copies import JournalCopyError
+from boxmunge.identity.restore_source import latest_journal
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.system_container import SystemContainerError
 
@@ -59,7 +64,8 @@ def tick(backups: Backups) -> tuple[dict | None, list[str]]:
             return _tick(backups)
     except BackupsBusy as exc:
         skipped = backups.store.read_json(SKIPPED, {"since": None, "reason": None})
-        backups.store.write_json(SKIPPED, {"since": skipped["since"] or rfc3339(backups.now()), "reason": str(exc)})
+        skipped.update(since=skipped["since"] or rfc3339(backups.now()), reason=str(exc))
+        backups.store.write_json(SKIPPED, skipped)
         return None, [f"Skipped: {exc}"]
 
 
@@ -86,15 +92,30 @@ def _tick(backups: Backups) -> tuple[dict, list[str]]:
     return state, lines
 
 
+def _instance_behind(backups: Backups, state: dict) -> bool:
+    """A retire kept an instance-journal head no kept copy reaches yet. Once an export found
+    the journal without it (an error in `state`), the daily export checks again; a loss the
+    owner accepted since is followed at once."""
+    if backups.store.loss_unsettled():
+        return True
+    head, copy = backups.store.head(INSTANCE), latest_journal(backups.store, INSTANCE)
+    return head is not None and head["seq"] > (copy["last_seq"] if copy else 0) \
+        and not any(e["realm"] == INSTANCE for e in state["errors"])
+
+
 def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], failures: list[dict]) -> None:
     health = backups.idp.call("health", {})
+    if service_starting(health):
+        lines.append("The identity service is still finishing its start-up work: the next run takes what is due.")
+        return
     by_id = {r["realm_id"]: r["realm"] for r in health["realms"]}
     known = state["realms"]
     snapped = False
     for row in health["realms"]:
         entry = known.setdefault(row["realm"], {"realm_id": row["realm_id"], "exported_seq": None,
                                                 "exported_hash": None, "exported_at": None, "snapshot_at": None})
-        if row["state"] in NOT_READY or not _due(entry["snapshot_at"], now, SNAPSHOT_EVERY):
+        # A realm `starting` by itself (idp_starting) is snapshotted by the next run that finds it ready.
+        if row["state"] in (*NOT_READY, STARTING) or not _due(entry["snapshot_at"], now, SNAPSHOT_EVERY):
             continue
         try:
             record = backups.snapshot(row["realm"], "daily")
@@ -108,7 +129,8 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
     # A realm health no longer lists was retired: its tombstone is a new line in the
     # instance journal, which health doesn't report, so the export is due now.
     retired = sorted(set(known) - {r["realm"] for r in health["realms"]})
-    if not (snapped or advanced or retired or _due(state["last_export_at"], now, EXPORT_EVERY)):
+    if not (snapped or advanced or retired or _instance_behind(backups, state)
+            or _due(state["last_export_at"], now, EXPORT_EVERY)):
         if state["unnamed"]:        # still unnamed: said at every run until an export names them
             failures.append({"realm": None, "message": state["unnamed"]["message"]})
         return
@@ -152,6 +174,18 @@ def read_state(store) -> dict:
     return state
 
 
+def _finish_switch(backups: Backups) -> list[str]:
+    """finish_pending, its lines printed; what stopped it, if anything did."""
+    from boxmunge.identity import service
+    from boxmunge.identity.switch_finish import finish_pending
+    try:
+        for text in finish_pending(backups, service.Docker()):
+            print(text)
+    except service.start_errors() as exc:
+        return [f"The last identity image switch could not be recorded as finished: {exc}"]
+    return []
+
+
 def main() -> int:
     import os
 
@@ -187,7 +221,8 @@ def main() -> int:
         return 0
     for warning in state["sync_warnings"]:
         print(f"WARNING: {warning}", file=sys.stderr)
-    problems = [f["message"] for f in state["failures"]] + [e["message"] for e in state["errors"]]
+    unfinished = _finish_switch(backups)
+    problems = unfinished + [f["message"] for f in state["failures"]] + [e["message"] for e in state["errors"]]
     if state["sync_error"]:
         problems.append(state["sync_error"])
     for problem in problems:

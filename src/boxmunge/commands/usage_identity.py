@@ -34,7 +34,9 @@ realms lists each realm: its state, auth host, users and member projects.
 status shows one project's realm, state, roles, OIDC clients and brand,
 with any contrast advice for the brand's colours. A realm that is not
 ready (awaiting_finalise, store_too_new, store_not_migrated,
-journal_too_new) serves no sign-in; status says why and what to do.
+journal_too_new) serves no sign-in; status says why and what to do. A
+realm that is starting waits for the identity service to finish its
+start-up work, normally for seconds.
 invite prints a one-time enrolment link, with its # fragment, its expiry
 and roles. The link is a bearer credential: it is shown once and never
 stored. --realm-admin makes the invitee a realm admin; --ttl is 600 to
@@ -57,8 +59,9 @@ never be used again. prune purges the realm's disabled roles and their
 assignments. restore puts a realm back from a snapshot (or from just
 before the last upgrade with --pre-upgrade) and finishes it; it pauses
 every realm while the identity service restarts. offbox-adopt makes the
-realm's off-box records this box's own after a rebuild or a rollback: type
-the realm name to confirm. keys-rotate starts a new signing key for a
+realm's off-box records this box's own after a rebuild or a rollback, and
+accepts the loss of instance-journal entries health reports: type the realm
+name to confirm. keys-rotate starts a new signing key for a
 realm; --retire-previous-now also drops the old one at once, for a
 suspected key leak. brand clear returns a realm to the built-in look; a
 project whose manifest still declares brand puts it back on its next

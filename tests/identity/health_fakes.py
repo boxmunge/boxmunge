@@ -5,7 +5,7 @@ from __future__ import annotations
 from boxmunge.cert_probe import CertProbe, VALID
 from boxmunge.dns_preflight import DnsReport
 from boxmunge.identity import host_paths, realms
-from boxmunge.identity.backup import empty_state
+from boxmunge.identity.backup_state import empty_state
 
 DIGEST = "sha256:" + "c" * 64
 VERSION = "0.1.0"   # what fake_idp reports

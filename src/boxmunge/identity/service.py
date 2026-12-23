@@ -18,7 +18,8 @@ enables any of it. Restarting it never restarts Caddy.
 host directories and the proxy token (host_setup), renders compose.yml and
 brings the containers up. When they run another digest, it is an image
 switch (image_switch): snapshots first, then the swap, then a per-realm
-report. Going back on the latest switch doesn't depend on the snapshots
+report. The running and the new image each get idp_starting.START_UP_WAIT to finish
+their start-up work. Going back on the latest switch doesn't depend on the snapshots
 (switch_back). platform_services calls `start` after every slot apply, so an
 upgrade or a rollback to another pin switches the image on that release's code.
 
@@ -37,7 +38,7 @@ from dataclasses import dataclass
 from importlib import resources
 
 from boxmunge.health_checks.hardening import IDENTITY_TIMERS
-from boxmunge.identity import host_paths
+from boxmunge.identity import host_paths, idp_starting
 from boxmunge.identity.image_check import ImageRefused, Verified, box_pin, ensure_image, verified_for
 
 INGRESS = "boxmunge-idp-ingress"
@@ -59,7 +60,7 @@ def start_errors() -> tuple[type[BaseException], ...]:
     from boxmunge.config import ConfigError
     from boxmunge.docker_run import DockerError
     from boxmunge.identity.admin_client import IdentityRefusal
-    from boxmunge.identity.backup import CollectError
+    from boxmunge.identity.backup_state import CollectError
     from boxmunge.identity.backup_store import BackupsBusy
     from boxmunge.identity.host_setup import HostSetupError
     from boxmunge.identity.image_switch import SwitchFailed
@@ -281,7 +282,7 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
     from_digest = _digest_of(running)
     backups = backups_factory(paths)
     back = switch_back.plan(backups, from_digest, verified.digest, release, lambda: _realm_ids(paths),
-                            lambda: start_idp_in_order(docker))
+                            lambda: _start_running_image(docker, backups.idp))
     if back is None:
         snapshots = _forward_snapshots(paths, docker, backups, from_digest, progress)
         schemas = switch_back.read_schemas(backups)
@@ -293,10 +294,12 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
                             start=lambda: _up(paths, verified.reference, docker, exists=False, protect=from_digest),
                             fallback=lambda: _up(paths, running, docker, exists=False,
                                                  profiles=seccomp_record.recall(paths, from_digest), protect=from_digest),
+                            started=lambda: _start_up_done(backups.idp, progress),
                             snapshots=snapshots, kept=back.kept if back else None, progress=progress)
     except image_switch.SwitchFailed as failed:
         if failed.old_runs:
             # A realm the new image migrated before it failed is store_too_new on the old one: alert it.
+            _start_up_done(backups.idp, progress, "The old image runs; health reports each realm once it is done.")
             lines, alerts = image_switch.realm_lines(backups.idp.call("health", {}))
             image_switch.alert(paths, alerts)
             for line in lines:
@@ -307,11 +310,33 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
     return lines
 
 
-def _forward_snapshots(paths, docker: Docker, backups, from_digest: str, progress):
-    """None (the running image serves the snapshots), or what stands in for them when it isn't healthy."""
+def _start_running_image(docker: Docker, idp, realm_wait: float = idp_starting.REALM_WAIT) -> None:
+    """The image that runs now, healthy and done with its start-up work, so it can be asked for snapshots."""
+    start_idp_in_order(docker)
+    idp_starting.wait_until_started(idp, realm_wait=realm_wait)
+
+
+def _start_up_done(idp, progress, later: str = "The new image runs, and the switch is recorded as finished once "
+                                               "it is done.") -> bool:
+    """Whether the image just started finished its start-up work in time; False, after saying
+    so, when it is still at it. Raises StartUpStopped when it stopped answering."""
     try:
-        start_idp_in_order(docker)
-    except ServiceError as exc:
+        idp_starting.wait_until_started(idp)
+    except idp_starting.StillStarting as exc:
+        progress(f"{exc.message} {later} {idp_starting.LOOK}")
+        return False
+    return True
+
+
+def _forward_snapshots(paths, docker: Docker, backups, from_digest: str, progress):
+    """None (the running image serves the snapshots), or what stands in for them when it isn't healthy.
+    A realm still `starting` by itself after the wait stops pre_upgrade, which names it."""
+    try:
+        _start_running_image(docker, backups.idp, realm_wait=idp_starting.START_UP_WAIT)
+    except idp_starting.StillStarting as exc:
+        raise ServiceError(f"{exc.message} It can't be snapshotted yet, so nothing was switched and it goes on "
+                           f"running. {idp_starting.LOOK} Then run: sudo boxmunge-server upgrade --apply") from exc
+    except (ServiceError, idp_starting.StartUpStopped) as exc:
         progress(f"The running identity service isn't healthy ({exc}); switching away from it without "
                  f"snapshots through it.")
         return lambda: offline_snapshots(backups, from_digest, _realm_ids(paths), progress)
@@ -319,7 +344,7 @@ def _forward_snapshots(paths, docker: Docker, backups, from_digest: str, progres
 
 
 def offline_snapshots(backups, running_pin, realm_ids, progress):
-    from boxmunge.identity.backup import pre_upgrade_offline
+    from boxmunge.identity.pre_upgrade import pre_upgrade_offline
     return pre_upgrade_offline(backups, running_pin, realm_ids, progress)
 
 

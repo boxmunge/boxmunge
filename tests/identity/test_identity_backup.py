@@ -9,8 +9,10 @@ from datetime import timedelta
 
 from boxmunge.identity import backup_store
 from boxmunge.identity.admin_client import AdminClient
-from boxmunge.identity.backup import (
-    DAILY_KEEP, PRE_UPGRADE_GRACE, CollectError, pre_upgrade, record_switch)
+from boxmunge.identity.backup_retention import DAILY_KEEP, PRE_UPGRADE_GRACE
+from boxmunge.identity.backup_state import CollectError
+from boxmunge.identity.pre_upgrade import pre_upgrade
+from boxmunge.identity.switch_records import record_switch
 from boxmunge.identity.backup_store import INSTANCE, AgeCipher
 from boxmunge.identity.journal_ship import NO_OFFBOX_WARNING, read_state, tick
 from boxmunge.identity.offbox import NoOffbox
@@ -374,6 +376,61 @@ def test_pre_upgrade_stops_for_a_realm_that_cannot_be_snapshotted(ibox, state):
     assert [r["kind"] for r in ibox.store.snapshot_records("shop")].count("pre-upgrade") == 1
 
 
+def _waiting_realm(ibox) -> dict:
+    """shop with one good daily snapshot, then put back and not finished; the snapshot's record."""
+    ibox.deploy("shop", manifest("shop"))
+    tick(ibox.backups())
+    ibox.later(hours=25)
+    ibox.fake.set_state("shop", "awaiting_finalise")
+    return ibox.store.snapshot_records("shop")[0]
+
+
+def _copies(ibox) -> int:
+    return [op for op, _ in ibox.fake.calls].count("export.snapshot")
+
+
+def test_a_realm_awaiting_finalise_stops_the_switch_with_the_restore_command(ibox):
+    """The identity service would answer with a copy that has no place in the journal: it isn't asked."""
+    attested = _waiting_realm(ibox)
+    asked = _copies(ibox)
+    with pytest.raises(CollectError) as stopped:
+        pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+    text = str(stopped.value)
+    assert text.startswith("Realm shop is paused until a restore of it is finished")
+    assert f"sudo boxmunge-server identity restore shop {attested['file']}" in text
+    assert "nothing was switched" in text and "--pre-upgrade" not in text
+    assert _copies(ibox) == asked and ibox.store.snapshot_records("shop") == [attested]
+
+
+def test_a_realm_awaiting_finalise_without_a_snapshot_here_names_the_listing(ibox):
+    ibox.deploy("shop", manifest("shop"))
+    ibox.fake.set_state("shop", "awaiting_finalise")
+    with pytest.raises(CollectError, match="nothing was switched.*No snapshot of it is kept on this box.*"
+                                           "identity restore shop lists"):
+        pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
+
+
+def test_the_daily_snapshot_waits_for_a_realm_to_be_finished(ibox):
+    """No failure row beside health's own, no copy that could rotate a good one out, and one soon after."""
+    attested = _waiting_realm(ibox)
+    asked = _copies(ibox)
+    for _ in range(9):
+        state, _lines = tick(ibox.backups())
+        assert state["failures"] == [] and state["errors"] == []
+        ibox.later(hours=25)
+    assert _copies(ibox) == asked and ibox.store.snapshot_records("shop") == [attested]
+    ibox.fake.set_state("shop", "ready")
+    tick(ibox.backups())
+    assert len(ibox.store.snapshot_records("shop")) == 2
+
+
+def test_a_copy_with_no_place_in_the_journal_is_never_stored(ibox):
+    attested = _waiting_realm(ibox)
+    with pytest.raises(CollectError, match="can't be tied to its journal, so it was not kept.*identity restore shop"):
+        ibox.backups().snapshot("shop", "pre-upgrade", PIN_A)
+    assert ibox.store.snapshot_records("shop") == [attested] and ibox.backups().export.names() == []
+
+
 def test_reuse_is_refused_without_a_snapshot_from_the_last_switch(ibox):
     ibox.deploy("shop", manifest("shop"))
     pre_upgrade(ibox.backups(), PIN_B, progress=lambda _t: None)
@@ -474,7 +531,7 @@ def test_reuse_goes_ahead_when_the_exported_journal_extends_the_snapshot_head(ib
 
 @pytest.mark.parametrize("state, reuses", [("pending", True), ("failed", True), ("done", False)])
 def test_an_offline_switch_reuses_only_a_switch_that_never_served(ibox, state, reuses):
-    from boxmunge.identity.backup import pre_upgrade_offline
+    from boxmunge.identity.pre_upgrade import pre_upgrade_offline
     ibox.deploy("shop", manifest("shop"))
     [taken] = pre_upgrade(ibox.backups(), PIN_B, progress=lambda _t: None)
     record_switch(ibox.store, PIN_A, PIN_B, ibox.fake.clock, state=state)

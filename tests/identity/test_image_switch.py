@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from boxmunge.identity import image_switch
-from boxmunge.identity.backup import SWITCHES
+from boxmunge.identity.switch_records import SWITCHES
 from tests.identity.backup_box import IdentityBox
 from tests.identity.test_reconcile import manifest
 
@@ -62,7 +62,7 @@ def test_a_rollback_lets_an_unmigrated_realm_serve_and_pauses_only_the_migrated_
 
 
 def test_store_too_new_stops_a_switch_before_anything_stops(ibox):
-    from boxmunge.identity.backup import CollectError
+    from boxmunge.identity.backup_state import CollectError
     ibox.fake.set_state("shop", "store_too_new")
     events = []
     with pytest.raises(CollectError, match="nothing was switched"):
@@ -74,6 +74,8 @@ def test_store_too_new_stops_a_switch_before_anything_stops(ibox):
 @pytest.mark.parametrize("state, words", [
     ("store_not_migrated", "data upgrade failed at start-up (migration_failed)"),
     ("journal_too_new", "its journal was written by a newer identity service"),
+    ("awaiting_finalise", "it waits for a restore to be finished. Finish it with: sudo boxmunge-server identity "
+                          "restore shop <snapshot> (without a name it lists them)."),
 ])
 def test_other_paused_states_are_named_with_their_way_out(state, words):
     health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": state}]}
@@ -83,7 +85,7 @@ def test_other_paused_states_are_named_with_their_way_out(state, words):
 
 def test_a_switch_that_fails_midway_leaves_the_old_pin_unsuperseded(ibox):
     """Recorded pending before the stop and failed after: the old pin's snapshots keep their exemption."""
-    from boxmunge.identity.backup import superseded_pins
+    from boxmunge.identity.switch_records import superseded_pins
     from boxmunge.identity.image_switch import SwitchFailed
     events = []
 
@@ -100,7 +102,8 @@ def test_a_switch_that_fails_midway_leaves_the_old_pin_unsuperseded(ibox):
 
 def test_a_killed_switch_is_switched_away_from_on_its_own_snapshots(ibox):
     """A pending switch A -> B whose B never came up healthy: the rollback reuses B's snapshots."""
-    from boxmunge.identity.backup import pre_upgrade, pre_upgrade_offline, record_switch
+    from boxmunge.identity.pre_upgrade import pre_upgrade, pre_upgrade_offline
+    from boxmunge.identity.switch_records import record_switch
     taken = pre_upgrade(ibox.backups(), PIN_B, progress=lambda t: None)
     record_switch(ibox.store, PIN_A, PIN_B, ibox.fake.clock, state="pending")
     ids = {r["realm"]: r["realm_id"] for r in taken}

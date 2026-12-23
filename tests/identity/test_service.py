@@ -268,7 +268,7 @@ def switching(monkeypatch):
     return events
 
 
-HEALTH = {"version": "0.1.0", "realms": [{"realm": "shop", "realm_id": "rlm_shop", "state": "ready", "store_schema": 4}]}
+HEALTH = {"version": "0.1.0", "warnings": [], "realms": [{"realm": "shop", "realm_id": "rlm_shop", "state": "ready", "store_schema": 4}]}
 
 
 def test_another_digest_is_a_switch_snapshots_before_the_stop(started, switching):
@@ -508,8 +508,8 @@ def test_after_a_failed_switch_the_old_images_paused_realms_are_alerted(started,
     from boxmunge.identity.image_switch import SwitchFailed
     _recorded(started, OLD)
     docker = FailingNew(image="ghcr.io/boxmunge/niobiumm@" + OLD)
-    health = {"version": "0.1.0", "realms": [{"realm": "shop", "realm_id": "rlm_shop", "state": "store_too_new",
-                                               "store_schema": None}]}
+    health = {"version": "0.1.0", "warnings": [], "realms": [{"realm": "shop", "realm_id": "rlm_shop",
+                                                              "state": "store_too_new", "store_schema": None}]}
     seen = []
     with pytest.raises(SwitchFailed):
         service.start(started, docker=docker, prepare_host=lambda p: None,

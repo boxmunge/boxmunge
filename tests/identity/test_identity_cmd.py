@@ -145,6 +145,12 @@ def test_every_state_that_is_not_ready_has_a_note(state) -> None:
     assert identity_render.state_note("shop", "ready") is None
 
 
+def test_the_note_for_a_waiting_realm_gives_both_causes_and_the_command() -> None:
+    note = identity_render.state_note("shop", "awaiting_finalise")
+    assert "the restore is not finished, or its data doesn't match its journal" in note
+    assert "sudo boxmunge-server identity restore shop <snapshot>" in note
+
+
 # ---- owner steps ------------------------------------------------------------
 
 @pytest.mark.parametrize("sub", OWNER)

@@ -34,3 +34,9 @@ def test_mem_limit_is_the_recommended_value(role):
 def test_front_has_a_fixed_open_file_limit():
     """Its own connection cap is sized for this one; dockerd's default varies by host."""
     assert SERVICES["front"]["ulimits"] == {"nofile": {"soft": 1024, "hard": 1024}}
+
+
+def test_signer_has_a_fixed_open_file_limit_and_no_swap():
+    signer = SERVICES["signer"]
+    assert signer["ulimits"] == {"nofile": {"soft": 1024, "hard": 1024}}
+    assert signer["memswap_limit"] == signer["mem_limit"]

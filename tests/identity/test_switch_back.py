@@ -13,9 +13,10 @@ from boxmunge import platform_services
 from boxmunge.backup import BackupError
 from boxmunge.identity import host_paths, image_switch, service, switch_back
 from boxmunge.identity.admin_client import IdentityRefusal
-from boxmunge.identity.backup import (
-    PRE_UPGRADE_GRACE, STATE, SWITCHES, CollectError, empty_state, finish_switch, pins_covered, read_switches,
-    record_switch, superseded_pins)
+from boxmunge.identity.backup_retention import PRE_UPGRADE_GRACE
+from boxmunge.identity.backup_state import STATE, CollectError, empty_state
+from boxmunge.identity.switch_records import (
+    SWITCHES, finish_switch, pins_covered, read_switches, record_switch, superseded_pins)
 from boxmunge.identity.image_check import Verified
 from boxmunge.identity.journal_ship import tick
 from boxmunge.identity.offbox import OffboxError
@@ -129,7 +130,7 @@ def _health_refused(box, m):
 
     def refused(args):
         if box.runs == image:
-            raise RuntimeError("no answer")
+            raise IdentityRefusal("health", "internal", None, "no answer", "Look.")
         return health(args)
     m.setattr(box.fake, "op_health", refused)
 
@@ -411,8 +412,28 @@ def _schema_null(box, m):
     box.fake.set_state("shop", "awaiting_finalise")
 
 
-@pytest.mark.parametrize("cause", [_no_schemas_saved, _schema_null, _health_refused])
-@pytest.mark.parametrize("fresh", [True, False])
+def _paused(box) -> list[str]:
+    """The alert each switch gives for shop while it waits for a restore to be finished."""
+    if box.fake.realms["shop"].state != "awaiting_finalise":
+        return []
+    return ["Sign-in for realm shop is paused: it waits for a restore to be finished. Finish it with: sudo "
+            "boxmunge-server identity restore shop <snapshot> (without a name it lists them)."]
+
+
+def test_a_realm_awaiting_finalise_does_not_stop_the_way_back(upgraded):
+    """No fresh snapshot is taken: the ones from before the upgrade stand in, and the alert says which realm."""
+    upgraded.fake.set_state("shop", "awaiting_finalise")
+    upgraded.to(A)
+    assert upgraded.runs == A
+    [text, *paused] = [text for _title, text in upgraded.alerts]
+    assert paused == _paused(upgraded) != []
+    assert "Realm shop is paused until a restore of it is finished" in text and "nothing was switched" not in text
+    assert "sudo boxmunge-server identity restore shop" in text
+
+
+@pytest.mark.parametrize("cause, fresh", [(_no_schemas_saved, True), (_no_schemas_saved, False),
+                                          (_health_refused, True), (_health_refused, False),
+                                          (_schema_null, False)])      # a waiting realm has no fresh one
 def test_a_schema_that_cannot_be_compared_is_said_and_does_not_stop_the_way_back(upgraded, monkeypatch, cause, fresh):
     with monkeypatch.context() as m:
         cause(upgraded, m)
@@ -421,10 +442,12 @@ def test_a_schema_that_cannot_be_compared_is_said_and_does_not_stop_the_way_back
         upgraded.to(A)
     assert upgraded.runs == A
     if fresh:
-        assert upgraded.alerts == [] and upgraded.warned[-1] == UNCHECKED
+        assert [text for _title, text in upgraded.alerts] == _paused(upgraded)
+        assert upgraded.warned[-1] == UNCHECKED
     else:
-        [(_title, text)] = upgraded.alerts
-        assert text.endswith(UNCHECKED) and upgraded.lines.count(text) == 1 and upgraded.logged == [text]
+        [text, *paused] = [text for _title, text in upgraded.alerts]
+        assert paused == _paused(upgraded)
+        assert text.endswith(UNCHECKED) and upgraded.lines.count(text) == 1 and upgraded.logged == [text, *paused]
 
 
 def test_an_image_that_is_down_is_said_with_the_check_it_prevented(upgraded, monkeypatch):

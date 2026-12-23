@@ -7,7 +7,7 @@ import pytest
 from boxmunge.commands.identity_restore import Refused, Restore, parse
 from boxmunge.identity import auth_host_list, env_files, provision, realms
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
-from boxmunge.identity.backup import pre_upgrade
+from boxmunge.identity.pre_upgrade import pre_upgrade
 from boxmunge.identity.journal_ship import tick
 from boxmunge.identity.offbox import NoOffbox
 from boxmunge.identity.project_restore import realm_lines
@@ -110,8 +110,9 @@ def test_a_rejected_finalise_leaves_the_realm_paused_and_serving_nothing(two):
 
 def test_incident_cut_is_passed_as_replay_until_seq(two):
     snap = _snapshot(two)
-    Run(two)("shop", snap, "--yes", "--incident-cut", "3")
-    assert _finalise_args(two)[0]["replay_until_seq"] == 3
+    cut = two.store.snapshot_records("shop")[-1]["taken_seq"]
+    Run(two)("shop", snap, "--yes", "--incident-cut", str(cut))
+    assert _finalise_args(two)[0]["replay_until_seq"] == cut
 
 
 def test_a_user_disabled_after_the_backup_stays_disabled(two):

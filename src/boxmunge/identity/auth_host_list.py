@@ -49,6 +49,30 @@ def _body(hosts: dict[str, str]) -> bytes:
     return (json.dumps(doc, indent=2) + "\n").encode()
 
 
+def _parse(raw: bytes) -> dict[str, str]:
+    """The hosts in the file's bytes; ValueError for anything but this
+    release's shape (keys a later release added are fine)."""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("is not valid JSON") from None
+    hosts = doc.get("auth_hosts") if isinstance(doc, dict) else None
+    if (not isinstance(hosts, dict) or doc.get("schema_version") != SCHEMA_VERSION
+            or isinstance(doc["schema_version"], bool)
+            or not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in hosts.items())):
+        raise ValueError(f"is not {{schema_version: {SCHEMA_VERSION}, auth_hosts: {{host: realm}}}}")
+    return hosts
+
+
+def _lists(raw: bytes, hosts: dict[str, str]) -> bool:
+    """True when the file already lists exactly `hosts`; one this release
+    can't read doesn't, and is derived again."""
+    try:
+        return _parse(raw) == hosts
+    except ValueError:
+        return False
+
+
 def _owner() -> tuple[int, int] | None:
     """(0, deploy's gid) as root; None off a box (the writer keeps it)."""
     if not running_as_root():
@@ -61,9 +85,10 @@ def _owner() -> tuple[int, int] | None:
 
 
 def write(paths: BoxPaths, data: dict) -> None:
-    """Rewrite the list from realms.json's data when it differs. The caller
-    holds the realms-file lock (realms.save runs under it)."""
-    body = _body(from_realms(data))
+    """Rewrite the list from realms.json's data when its hosts differ (an
+    unchanged list keeps what a later release added to it). The caller holds the realms-file lock
+    (realms.save runs under it)."""
+    hosts = from_realms(data)
     try:
         current = read_bytes_nofollow(path(paths), limit=_READ_LIMIT)
     except FileNotFoundError:
@@ -71,8 +96,8 @@ def write(paths: BoxPaths, data: dict) -> None:
     except OSError as e:
         raise StateError(f"{path(paths)} cannot be read ({e.strerror}); it is rewritten from "
                          f"realms.json by: sudo boxmunge-server identity reconcile <realm>") from e
-    if current != body:
-        atomic_write_bytes(path(paths), body, MODE, _owner(), refuse_link=True)
+    if current is None or not _lists(current, hosts):
+        atomic_write_bytes(path(paths), _body(hosts), MODE, _owner(), refuse_link=True)
 
 
 def read(paths: BoxPaths) -> dict[str, str]:
@@ -87,13 +112,6 @@ def read(paths: BoxPaths) -> dict[str, str]:
     except OSError as e:
         raise StateError(f"{where} cannot be read ({e.strerror or e}). {fix}") from e
     try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise StateError(f"{where} is not valid JSON. {fix}") from None
-    hosts = doc.get("auth_hosts") if isinstance(doc, dict) else None
-    if (not isinstance(doc, dict) or set(doc) != {"schema_version", "auth_hosts"}
-            or doc["schema_version"] != SCHEMA_VERSION or isinstance(doc["schema_version"], bool)
-            or not isinstance(hosts, dict)
-            or not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in hosts.items())):
-        raise StateError(f"{where} is not {{schema_version: {SCHEMA_VERSION}, auth_hosts: {{host: realm}}}}. {fix}")
-    return dict(hosts)
+        return _parse(raw)
+    except ValueError as e:
+        raise StateError(f"{where} {e}. {fix}") from None

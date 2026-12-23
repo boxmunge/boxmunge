@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from boxmunge.identity import host_paths, realms, retire
+from boxmunge.identity import host_paths, realms, retire, retire_ship
 from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
 from boxmunge.identity.helper_args import EXIT_REFUSED, EXIT_TRANSPORT, HelperError
 from boxmunge.identity.provision import realm_lock
@@ -44,7 +44,7 @@ def _finish_retire(paths, realm: str) -> tuple[list[str], list[str]]:
         lines, finished = retire.unfinished(paths, realm)
         serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
     notices = [f"The retire of realm {realm} was finished on this box by the owner."] if finished else []
-    return lines + stop_service(paths), notices
+    return lines + ship_retirement(paths) + stop_service(paths), notices
 
 
 def _tombstone_failed(idp: AdminClient, realm: str, exc: IdentityRefusal) -> HelperError | None:
@@ -60,8 +60,9 @@ def _tombstone_failed(idp: AdminClient, realm: str, exc: IdentityRefusal) -> Hel
     what = ("The identity service retired the realm but did not finish its own clean-up"
             if landed else "It is not known whether the identity service retired the realm")
     return HelperError(EXIT_TRANSPORT, f"{what} ({exc.message}). Nothing on this box was changed yet.",
-                       f"Restart the identity service so it repeats its clean-up (sudo systemctl restart "
-                       f"{host_paths.UNIT}), then run {again} to finish the retire on this box.")
+                       f"The identity service repeats its clean-up by itself, at its next tick and whenever it starts. "
+                       f"Run {again} to finish the retire on this box. If the clean-up still fails, restart the "
+                       f"service: sudo systemctl restart {host_paths.UNIT}")
 
 
 def run_retire(paths, idp: AdminClient, realm: str, actor: str,
@@ -98,12 +99,19 @@ def run_retire(paths, idp: AdminClient, realm: str, actor: str,
             entry = realms.new_entry(result["realm_id"], status["auth_host"], status["revision"] or 0)
         lines, projects = retire.finish(paths, realm, entry, projects)
         serve_auth_hosts(paths, f"run sudo boxmunge-server identity retire {realm} again to finish it")
+    if "instance_journal_head" in result:
+        lines += retire_ship.keep_head(paths, result["instance_journal_head"], result["tombstoned_at"])
     lines.append(f"Realm {realm} was retired at {result['tombstoned_at']}.")
     lines += retire.member_lines(projects)
     notices = [f"Realm {realm} was retired by the owner"
                + (f" (member projects: {', '.join(projects)})." if projects else ".")]
-    lines += stop_service(paths)
+    lines += ship_retirement(paths) + stop_service(paths)
     return lines, notices
+
+
+def ship_retirement(paths) -> list[str]:
+    """Copy the tombstone off the box at once (retire_ship.ship_now, which tests replace)."""
+    return retire_ship.ship_now(paths)
 
 
 def stop_service(paths) -> list[str]:
@@ -133,7 +141,8 @@ def run_prune(paths, idp: AdminClient, realm: str, actor: str) -> tuple[list[str
 
 def run_offbox_adopt(paths, idp: AdminClient, realm: str, actor: str,
                      ask: Callable[[str], str]) -> tuple[list[str], list[str]]:
-    """Adopt the realm's checked off-box records once the owner has typed its name; (lines, notices)."""
+    """Adopt the realm's checked off-box records, and accept an instance-journal loss, once the
+    owner has typed its name; (lines, notices)."""
     from boxmunge.config import ConfigError
     from boxmunge.identity.backup_store import AgeCipher, BackupsBusy, Store
     from boxmunge.identity.offbox import OffboxError, from_config
@@ -141,13 +150,12 @@ def run_offbox_adopt(paths, idp: AdminClient, realm: str, actor: str,
     from boxmunge.identity.offbox_seal import Sealer, SealRefused
     from boxmunge.identity.root_dir import RootDirError
     try:
-        lines = adopt(Store(paths, AgeCipher(paths)), from_config(paths), Sealer(paths), realm, ask)
+        return adopt(Store(paths, AgeCipher(paths)), from_config(paths), Sealer(paths), realm, ask)
     except AdoptRefused as exc:
         raise HelperError(EXIT_REFUSED, exc.message, exc.fix) from exc
     except (SealRefused, OffboxError, BackupsBusy, RootDirError, ConfigError) as exc:
         raise HelperError(EXIT_REFUSED, f"{exc} Nothing was adopted.",
                           f"Fix what it names, then run: sudo boxmunge-server identity offbox-adopt {realm}") from exc
-    return lines, [f"The off-box identity records of realm {realm} were adopted as this box's own by the owner."]
 
 
 def run_keys_rotate(paths, idp: AdminClient, realm: str, actor: str, *,
