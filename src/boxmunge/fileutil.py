@@ -13,6 +13,9 @@ To rule out deadlock, a process only ever acquires them in this order
    and UI commands). Root's alone (lock_file.root_lock).
 2. ``upgrade-root/container-update.lock``: one ``container-update`` run at
    a time. Root's alone (lock_file.open_root_lock), as only root runs it.
+   ``state/.self-test.lock`` (``self_test_record.run_lock``) comes next: one
+   self-test run at a time, root's or deploy's, held across the canary's own
+   project lock.
 3. ``state/<project>.lock`` (``project_lock``): every mutation of one
    project's compose, Caddy, or lifecycle state: deploy, stage, promote,
    unstage, rollback, restore, backup, pause, resume, recover,
@@ -24,7 +27,8 @@ To rule out deadlock, a process only ever acquires them in this order
    (``registry_lock``), ``state/.caddy.lock`` (inside ``caddy_reload``),
    ``state/secrets-locks/*.lock`` (one per
    secrets file, around every write of it), and ``state/jobs/<id>.lock``
-   (one per job, around each write or read of its record). None of them is held while
+   (one per job, around each write or read of its record), and
+   ``state/.self-test-record.lock`` (each write of the last result). None of them is held while
    acquiring any other lock, and none is held across slow work.
 5. The user-namespace migration (``boxmunge-server userns migrate|rollback``,
    root, run by the upgrade shim under ``upgrade.lock``) holds every project

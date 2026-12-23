@@ -289,6 +289,11 @@ class BoxPaths:
         # one cooldown for the box, as the reload is box-wide (certs_retry).
         self.certs_retry_state = self.state / "certs-retry.json"
         self.certs_retry_lock = self.state / ".certs-retry.lock"
+        # The self-test's last result, the lock on a whole run, and the short
+        # lock around each write of the result (self_test_record).
+        self.self_test_state = self.state / "self-test.json"
+        self.self_test_lock = self.state / ".self-test.lock"
+        self.self_test_record_lock = self.state / ".self-test-record.lock"
         # When notify() last logged that no alert channel is configured.
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
         # Each alert channel's last attempt (alert_channels.status).

@@ -20,6 +20,7 @@ from boxmunge.state import StateError
 from boxmunge.backup_adopt import adopt_at_upgrade
 from boxmunge.commands.health_cmd import run_health
 from boxmunge.commands.self_test_cmd import run_self_test
+from boxmunge.self_test_record import UPGRADE
 from boxmunge.commands.upgrade_report import check_upgrade
 from boxmunge.commands.upgrade_steps import (
     ManifestMigration,
@@ -367,7 +368,7 @@ def _run_full(
         pass   # said why: a signing problem never fails an upgrade
     else:
         print("\nRunning self-test...")
-        if run_self_test(paths) != 0:
+        if run_self_test(paths, trigger=UPGRADE) != 0:
             return _gate_failed(paths, UpgradeGateError("self-test failed"))
 
     print("\nRunning health check...")

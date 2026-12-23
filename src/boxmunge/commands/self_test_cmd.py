@@ -10,27 +10,50 @@ project-delete removes) is self-test's own. It is cleared before a run,
 so a record an old run left (a health monitor's critical_stopped, which
 keeps a restore from starting the app) cannot fail this one, and again at
 teardown. Only the canary's name is ever touched.
+
+One run at a time, whoever starts it (self_test_record.run_lock); each
+result is stored (self_test_record). self_test_schedule is the weekly run.
 """
 
 import json
+import os
+import shutil
+import socket
 import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from boxmunge import self_test_alerts, signer_client
+from boxmunge import self_test_record as rec
 from boxmunge.compose_stop import compose_down
 from boxmunge.docker_run import DockerError, docker_env
+from boxmunge.docker_run import run as docker_run
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_tree import copytree_nofollow, rmtree_nofollow
+from boxmunge.fs_nofollow import copy_entry_nofollow
+from boxmunge.fs_tree import mkdir_nofollow, remove_nofollow, rmtree_nofollow
+from boxmunge.fs_walk import open_dir_path
 from boxmunge.log import log_operation, log_error
 from boxmunge.paths import SELF_TEST_PROJECT, BoxPaths
+from boxmunge.state import StateError
 
 
 CANARY_PROJECT = SELF_TEST_PROJECT
 CANARY_PORT = 19876
 CANARY_MARKER = ".self-test-canary"
+DOCKER_DATA = Path("/var/lib/docker")
+MIN_FREE_BYTES = 10**9
+BUILD_TIMEOUT = 600   # seconds for the pull and the build together
+START_TIMEOUT = 120
+UPGRADE_WAIT = 900    # an upgrade's self-test waits this long for a running one
+# The steps that judge the backup system. A failure of any other means the
+# test did not get that far.
+JUDGING_STEPS = frozenset({"backup", "restore"})
+OUTCOME_TEXT = {rec.RESTORE_FAILED: "the backup or restore went wrong",
+                rec.COULD_NOT_RUN: "the test could not run"}
 
 
 @dataclass
@@ -49,6 +72,18 @@ class SelfTestReport:
         return all(s.passed for s in self.steps)
 
     @property
+    def first_failure(self) -> SelfTestStep | None:
+        return next((s for s in self.steps if not s.passed), None)
+
+    @property
+    def outcome(self) -> str:
+        """What the run says, from the step that failed first."""
+        failed = self.first_failure
+        if failed is None:
+            return rec.PASSED
+        return rec.RESTORE_FAILED if failed.name in JUDGING_STEPS else rec.COULD_NOT_RUN
+
+    @property
     def exit_code(self) -> int:
         return 0 if self.success else 1
 
@@ -61,12 +96,14 @@ class SelfTestReport:
                 line += f" -- {step.detail}"
             lines.append(line)
         lines.append("")
-        lines.append("RESULT: ALL PASSED" if self.success else "RESULT: FAILED")
+        lines.append("RESULT: ALL PASSED" if self.success
+                     else f"RESULT: FAILED ({OUTCOME_TEXT[self.outcome]})")
         return "\n".join(lines)
 
     def format_json(self) -> str:
         return json.dumps({
             "success": self.success,
+            "outcome": self.outcome,
             "steps": [
                 {"name": s.name, "passed": s.passed, "detail": s.detail}
                 for s in self.steps
@@ -104,31 +141,73 @@ def _http_post(url: str, data: str = "canary-test") -> int:
     return resp.status
 
 
-def _step_deploy(
-    report: SelfTestReport, project_dir: Path,
-) -> bool:
-    """Step 1: Deploy canary via docker compose."""
-    print("  [1/6] Deploying canary project...")
+def _step_preflight(report: SelfTestReport, paths: BoxPaths, trigger: str) -> bool:
+    """What a run needs before it starts: the backup signer, disk space, the
+    port. An upgrade, which fails with its self-test, checked its own space."""
+    print("  [1/8] Checking the signer, disk space and port...")
     try:
-        subprocess.run(
-            ["docker", "compose", "-f", "compose.yml",
-             "-p", CANARY_PROJECT, "up", "-d", "--build"],
-            cwd=project_dir, check=True, capture_output=True, text=True, timeout=120,
-            env=docker_env(),
-        )
-        if not _wait_for_health(CANARY_PORT):
-            report.steps.append(SelfTestStep("deploy", False, "Health check timeout"))
-            return False
-        report.steps.append(SelfTestStep("deploy", True, ""))
-        return True
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        report.steps.append(SelfTestStep("deploy", False, str(e)))
+        signer_client.check(paths)
+    except signer_client.SignerError as e:
+        report.steps.append(SelfTestStep(
+            "preflight", False, f"the backup signer cannot sign: {e.cause}. Fix: {e.fix}"))
         return False
+    try:
+        free, where = min((shutil.disk_usage(p).free, p)
+                          for p in (paths.root, DOCKER_DATA) if p.exists())
+        if free < MIN_FREE_BYTES and trigger != rec.UPGRADE:
+            report.steps.append(SelfTestStep(
+                "preflight", False, f"{free / 10**9:.1f} GB free at {where}, "
+                                    f"{MIN_FREE_BYTES / 10**9:.0f} GB needed"))
+            return False
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", CANARY_PORT))
+    except OSError as e:
+        report.steps.append(SelfTestStep(
+            "preflight", False, f"disk space or 127.0.0.1:{CANARY_PORT} is not usable: {e}"))
+        return False
+    report.steps.append(SelfTestStep("preflight", True, ""))
+    return True
+
+
+def _compose(*args: str) -> list[str]:
+    return ["docker", "compose", "-f", "compose.yml", "-p", CANARY_PROJECT, *args]
+
+
+def _step_build(report: SelfTestReport, project_dir: Path) -> bool:
+    """Pull and build the canary's images, within a limit of their own: a
+    slow registry is not a slow start."""
+    print("  [2/8] Pulling and building the canary's images...")
+    deadline = time.monotonic() + BUILD_TIMEOUT
+    try:
+        for args in (("pull", "--ignore-buildable", "--policy", "missing"), ("build",)):
+            left = max(1, int(deadline - time.monotonic()))
+            docker_run(_compose(*args), cwd=project_dir, capture=True, timeout=left)
+    except DockerError as e:
+        report.steps.append(SelfTestStep("build", False, str(e)))
+        return False
+    report.steps.append(SelfTestStep("build", True, ""))
+    return True
+
+
+def _step_start(report: SelfTestReport, project_dir: Path) -> bool:
+    print("  [3/8] Starting the canary project...")
+    try:
+        docker_run(_compose("up", "-d", "--no-build", "--pull", "never"),
+                   cwd=project_dir, capture=True, timeout=START_TIMEOUT)
+    except DockerError as e:
+        report.steps.append(SelfTestStep("start", False, str(e)))
+        return False
+    if not _wait_for_health(CANARY_PORT):
+        report.steps.append(SelfTestStep("start", False, "Health check timeout"))
+        return False
+    report.steps.append(SelfTestStep("start", True, ""))
+    return True
 
 
 def _step_insert_data(report: SelfTestReport) -> bool:
-    """Step 2: Insert test data via HTTP."""
-    print("  [2/6] Inserting test data...")
+    """Insert test data via HTTP."""
+    print("  [4/8] Inserting test data...")
     try:
         for i in range(3):
             _http_post(f"http://127.0.0.1:{CANARY_PORT}/data", f"canary-{i}")
@@ -146,8 +225,8 @@ def _step_insert_data(report: SelfTestReport) -> bool:
 
 
 def _step_backup(report: SelfTestReport, paths: BoxPaths) -> bool:
-    """Step 3: Run backup."""
-    print("  [3/6] Running backup...")
+    """Run backup."""
+    print("  [5/8] Running backup...")
     try:
         from boxmunge.commands.backup_cmd import run_backup
         result = run_backup(CANARY_PROJECT, paths)
@@ -162,8 +241,8 @@ def _step_backup(report: SelfTestReport, paths: BoxPaths) -> bool:
 
 
 def _step_wipe(report: SelfTestReport, project_dir: Path) -> bool:
-    """Step 4: Wipe the database to simulate data loss."""
-    print("  [4/6] Wiping database...")
+    """Wipe the database to simulate data loss."""
+    print("  [6/8] Wiping database...")
     try:
         subprocess.run(
             ["docker", "compose", "-f", "compose.yml",
@@ -189,8 +268,8 @@ def _step_wipe(report: SelfTestReport, project_dir: Path) -> bool:
 
 
 def _step_restore(report: SelfTestReport, paths: BoxPaths) -> bool:
-    """Step 5: Restore from backup and verify data recovered."""
-    print("  [5/6] Restoring from backup...")
+    """Restore from backup and verify data recovered."""
+    print("  [7/8] Restoring from backup...")
     try:
         from boxmunge.commands.restore import run_restore
         result = run_restore(CANARY_PROJECT, paths, yes=True, canary=True)
@@ -215,12 +294,59 @@ def _step_restore(report: SelfTestReport, paths: BoxPaths) -> bool:
         return False
 
 
+def _install_canary(src: Path, project_dir: Path) -> None:
+    """Copy the canary in, its marker first: a run killed at any point
+    leaves a directory the next one knows is the self-test's."""
+    mkdir_nofollow(project_dir, 0o755)
+    atomic_write_text(project_dir / CANARY_MARKER, "", 0o644)
+    src_fd = open_dir_path(src)
+    try:
+        dest_fd = open_dir_path(project_dir)
+        try:
+            for name in sorted(os.listdir(src_fd)):
+                copy_entry_nofollow(src_fd, name, dest_fd)
+        finally:
+            os.close(dest_fd)
+    finally:
+        os.close(src_fd)
+    atomic_write_text(project_dir / ".env", f"CANARY_PORT={CANARY_PORT}\n", 0o644)
+
+
 def _teardown_canary(project_dir: Path) -> None:
-    """Tear down canary containers and clean up."""
-    if project_dir.exists():
+    """Remove the canary's containers, networks and volumes, then its
+    directory, the marker last. Without a compose.yml nothing was started,
+    or a teardown got past this step already."""
+    if not project_dir.exists():
+        return
+    if (project_dir / "compose.yml").exists():
         compose_down(project_dir, project_name=CANARY_PROJECT,
                      remove_volumes=True, remove_orphans=True)
-        rmtree_nofollow(project_dir, missing_ok=True)
+        remove_nofollow(project_dir / "compose.yml")
+    for name in sorted(os.listdir(project_dir)):
+        if name != CANARY_MARKER:
+            remove_nofollow(project_dir / name)
+    rmtree_nofollow(project_dir, missing_ok=True)
+
+
+def left_over(paths: BoxPaths) -> bool:
+    """Whether a self-test's directory is there (a live run's included)."""
+    return (paths.project_dir(CANARY_PROJECT) / CANARY_MARKER).exists()
+
+
+def _foreign(project_dir: Path) -> bool:
+    """A directory under the canary's name the self-test did not make. An
+    empty one is a run's that was killed before it wrote its marker."""
+    return (project_dir.exists() and not (project_dir / CANARY_MARKER).exists()
+            and bool(os.listdir(project_dir)))
+
+
+def clear_canary(paths: BoxPaths) -> None:
+    """Remove everything of the canary's (the caller holds the run lock).
+    Raises DockerError or OSError."""
+    _teardown_canary(paths.project_dir(CANARY_PROJECT))
+    problem = _reset_canary_state(paths)
+    if problem:
+        raise OSError(problem)
 
 
 def _reset_canary_state(paths: BoxPaths) -> str | None:
@@ -236,62 +362,89 @@ def _reset_canary_state(paths: BoxPaths) -> str | None:
     return None
 
 
-def _finish(report: SelfTestReport, paths: BoxPaths, as_json: bool) -> int:
-    """Print results, log, and return exit code."""
-    if as_json:
-        print(report.format_json())
-    else:
-        print(report.format_text())
-
-    if report.success:
+def show(report: SelfTestReport, paths: BoxPaths, *, as_json: bool) -> None:
+    """Print and log a finished run."""
+    print(report.format_json() if as_json else report.format_text())
+    failed = report.first_failure
+    if failed is None:
         log_operation("self-test", "Self-test passed", paths)
     else:
-        failed = [s for s in report.steps if not s.passed]
-        log_error(
-            "self-test",
-            f"Self-test failed: {failed[0].name} -- {failed[0].detail}",
-            paths,
-        )
-
-    return report.exit_code
+        log_error("self-test", f"Self-test failed ({OUTCOME_TEXT[report.outcome]}): "
+                               f"{failed.name} -- {failed.detail}", paths)
 
 
-def run_self_test(paths: BoxPaths, as_json: bool = False) -> int:
-    """Run the full self-test lifecycle. Returns 0 on success."""
-    from boxmunge.lifecycle import migration_refusal
-    refusal = migration_refusal("self-test", paths)
-    if refusal:
-        print(f"ERROR: {refusal}", file=sys.stderr)
-        return 1
+def _record(paths: BoxPaths, write: Callable[[], None]) -> None:
+    """Keep a result. A record that cannot be written never changes what the
+    run found: it is reported here, and health warns until it is mended."""
+    try:
+        write()
+    except (StateError, OSError) as e:
+        self_test_alerts.report_record_problem(paths, e)
+
+
+def not_started(paths: BoxPaths, step: str, reason: str, trigger: str) -> SelfTestReport:
+    """The report, recorded, of a run stopped before its first step."""
+    report = SelfTestReport([SelfTestStep(step, False, reason)])
+    _record(paths, lambda: rec.finished(paths, report.outcome, step, reason, trigger))
+    return report
+
+
+def attempt(paths: BoxPaths, trigger: str, *, wait: float = 0) -> SelfTestReport:
+    """One whole run under the run lock, its result recorded. Raises
+    AlreadyRunning, recording nothing, when another run holds the lock."""
+    with rec.run_lock(paths, wait=wait):
+        _record(paths, lambda: rec.started(paths, trigger))
+        try:
+            report = _run(paths, trigger)
+        except BaseException as e:   # stopped by a signal: recorded, then raised again
+            why = f"the run was stopped before it finished ({type(e).__name__})"
+            _record(paths, lambda: rec.finished(paths, rec.COULD_NOT_RUN, "interrupted",
+                                                why, trigger))
+            raise
+        failed = report.first_failure or SelfTestStep("", True, "")
+        _record(paths, lambda: rec.finished(paths, report.outcome, failed.name,
+                                            failed.detail, trigger))
+        return report
+
+
+def _refusal(src: Path, project_dir: Path) -> str | None:
+    """Why the run may not touch the canary's directory, or has no canary."""
+    if _foreign(project_dir):
+        return (f"{project_dir} already exists and was not created by the self-test. The "
+                f"self-test deletes the {CANARY_PROJECT!r} project, so it will not run. Move "
+                f"or remove that directory (and rename the project if it is yours), then re-run")
+    if not (src / "manifest.yml").exists():
+        return "Canary project not found. Is boxmunge installed correctly?"
+    return None
+
+
+def _run(paths: BoxPaths, trigger: str) -> SelfTestReport:
     report = SelfTestReport()
-    if paths.project_dir(CANARY_PROJECT).exists() and not (paths.project_dir(CANARY_PROJECT) / CANARY_MARKER).exists():
-        print(f"ERROR: {paths.project_dir(CANARY_PROJECT)} already exists and was not "
-              f"created by the self-test. The self-test deletes the {CANARY_PROJECT!r} "
-              f"project, so it will not run. Move or remove that directory (and "
-              f"rename the project if it is yours), then re-run.", file=sys.stderr)
-        return 1
     canary_src = _canary_project_path()
     project_dir = paths.project_dir(CANARY_PROJECT)
-
-    if not canary_src.exists() or not (canary_src / "manifest.yml").exists():
-        print("ERROR: Canary project not found. Is boxmunge installed correctly?", file=sys.stderr)
-        return 1
-
-    problem = _reset_canary_state(paths)
+    problem = _refusal(canary_src, project_dir)
     if problem:
-        report.steps.append(SelfTestStep("reset", False, problem))
-        return _finish(report, paths, as_json)
+        print(f"ERROR: {problem}", file=sys.stderr)
+        report.steps.append(SelfTestStep("setup", False, problem))
+        return report
+    try:
+        clear_canary(paths)
+    except (DockerError, OSError) as e:
+        report.steps.append(SelfTestStep("reset", False, str(e)))
+        return report
+    if not _step_preflight(report, paths, trigger):
+        return report
 
     passed = False
     try:
-        # Setup: copy canary to project dir
-        rmtree_nofollow(project_dir, missing_ok=True)
-        copytree_nofollow(canary_src, project_dir)
-        atomic_write_text(project_dir / CANARY_MARKER, "", 0o644)
-        atomic_write_text(project_dir / ".env", f"CANARY_PORT={CANARY_PORT}\n", 0o644)
-
+        try:
+            _install_canary(canary_src, project_dir)
+        except OSError as e:
+            report.steps.append(SelfTestStep("setup", False, str(e)))
+            return report
         steps = [
-            lambda: _step_deploy(report, project_dir),
+            lambda: _step_build(report, project_dir),
+            lambda: _step_start(report, project_dir),
             lambda: _step_insert_data(report),
             lambda: _step_backup(report, paths),
             lambda: _step_wipe(report, project_dir),
@@ -299,26 +452,47 @@ def run_self_test(paths: BoxPaths, as_json: bool = False) -> int:
         ]
         passed = all(step() for step in steps)
         if passed:
-            print("  [6/6] Tearing down canary...")
+            print("  [8/8] Tearing down canary...")
     finally:
-        problem = None
+        problems = []
         try:
             _teardown_canary(project_dir)
         except (DockerError, OSError) as e:
-            problem = str(e)
+            problems.append(str(e))
         state_problem = _reset_canary_state(paths)
-        problem = "; ".join(p for p in (problem, state_problem) if p) or None
+        if state_problem:
+            problems.append(state_problem)
+        if problems:
+            report.steps.append(SelfTestStep("teardown", False, "; ".join(problems)))
+        elif passed:
+            report.steps.append(SelfTestStep("teardown", True, ""))
+    return report
 
-    if problem:
-        report.steps.append(SelfTestStep("teardown", False, problem))
-    elif passed:
-        report.steps.append(SelfTestStep("teardown", True, ""))
-    return _finish(report, paths, as_json)
+
+def run_self_test(paths: BoxPaths, as_json: bool = False, *, trigger: str = rec.MANUAL) -> int:
+    """Run the full self-test lifecycle. Returns 0 on success."""
+    from boxmunge.lifecycle import migration_refusal
+    refusal = migration_refusal("self-test", paths)
+    if refusal:
+        print(f"ERROR: {refusal}", file=sys.stderr)
+        return 1
+    try:
+        report = attempt(paths, trigger, wait=UPGRADE_WAIT if trigger == rec.UPGRADE else 0)
+    except rec.AlreadyRunning as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    show(report, paths, as_json=as_json)
+    if report.success:
+        self_test_alerts.announce_recovery(paths)
+    return report.exit_code
 
 
 def cmd_self_test(args: list[str]) -> None:
     """CLI entry point for self-test command."""
     from boxmunge.commands.argv import parse_args
-    as_json = parse_args("self-test", args, flags={"--json"}).has("--json")
+    parsed = parse_args("self-test", args, flags={"--json", "--scheduled"})
     paths = BoxPaths()
-    sys.exit(run_self_test(paths, as_json=as_json))
+    if parsed.has("--scheduled"):
+        from boxmunge.self_test_schedule import run_scheduled
+        sys.exit(run_scheduled(paths))
+    sys.exit(run_self_test(paths, as_json=parsed.has("--json")))
