@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 UNIT = host_paths.UNIT
+START_UP_SLOW_AFTER = timedelta(minutes=10)   # past any wait for it (idp_starting), and normally it takes seconds
 PROBE_TIMEOUT = 10   # seconds for each systemctl and docker inspect of the health tick
 ROLLBACK = ("roll the box back to the previous release, whose identity service still reads the data, "
             "with `upgrade --target <previous version>` (if that is refused, "
@@ -58,6 +60,29 @@ def container_status(docker, name: str) -> str | None:
     if "no such" in (result.stderr or "").lower():
         return None
     raise ServiceError(f"docker could not inspect {name}: {(result.stderr or '').strip()[-300:]}")
+
+
+def container_started(docker, name: str) -> datetime:
+    """When the container last started. Raises ServiceError when Docker doesn't say."""
+    from boxmunge.identity.service import ServiceError
+    result = docker.run("container", "inspect", "--format", "{{.State.StartedAt}}", name, timeout=PROBE_TIMEOUT)
+    if result.returncode != 0:
+        raise ServiceError(f"docker could not inspect {name}: {(result.stderr or '').strip()[-300:]}")
+    return datetime.fromisoformat(result.stdout.strip())
+
+
+def starting_findings(started_at: datetime, now: datetime, found: Findings) -> None:
+    """The start-up work after a start: normally seconds, so a note, and a warning once it
+    has taken START_UP_SLOW_AFTER (never an error: nothing failed, and a rollback in
+    probation would only start it over)."""
+    if now - started_at < START_UP_SLOW_AFTER:
+        found.notes.append("The identity service is finishing its start-up work; sign-in resumes when it is done.")
+        return
+    found.add("warn", f"The identity service has been at its start-up work for "
+                      f"{int((now - started_at).total_seconds() // 60)} minutes, normally seconds; sign-in is paused "
+                      f"until it is done.",
+              f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')} shows what it is doing; if it makes no "
+              f"progress, {RESTART}")
 
 
 def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=None) -> dict:

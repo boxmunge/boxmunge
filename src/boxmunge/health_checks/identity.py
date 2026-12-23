@@ -19,8 +19,9 @@ from typing import TYPE_CHECKING
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.health_checks import identity_box, identity_journal
 from boxmunge.health_checks.identity_findings import Findings as _Findings, as_root, utc as _utc
-from boxmunge.identity import gate_probe, realms
+from boxmunge.identity import gate_probe, host_paths, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal
+from boxmunge.identity.idp_starting import ADMIN_STARTING, STARTING, is_starting
 from boxmunge.identity.image_check import ImageRefused
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.identity.service import ServiceError
@@ -78,6 +79,11 @@ def _service_state(paths: BoxPaths) -> dict:
     return identity_box.health_state(paths, Docker(), _unit_state, _unit_enabled)
 
 
+def _admin_started() -> datetime:
+    from boxmunge.identity.service import Docker
+    return identity_box.container_started(Docker(), host_paths.CONTAINERS[1])
+
+
 def _ship_state(paths: BoxPaths) -> dict:
     from boxmunge.identity.backup_store import AgeCipher, Store
     from boxmunge.identity.journal_ship import read_state
@@ -129,6 +135,8 @@ def _service(health: dict, found: _Findings) -> None:
 
 def _instance_warning(w: dict, found: _Findings) -> None:
     code = w["code"]
+    if code == ADMIN_STARTING:
+        return   # judged by how long it takes (identity_box.starting_findings)
     if code == "unknown_store":
         found.add("warn", f"The identity service reports: {w['message']}",
                   "list its data directory and move aside, after a backup, the store files that belong to no realm")
@@ -155,7 +163,7 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
         found.add("error", f"Sign-in for realm {name} is paused: its data upgrade failed at start-up. "
                            f"The identity service tries again at every start. {why}".rstrip(),
                   identity_box.ROLLBACK)
-    elif state != "ready":
+    elif state not in ("ready", STARTING):   # starting: said once, for the service
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   _restore(name, "--pre-upgrade") if state == "journal_too_new" else _restore(name))
     if row["journal_head_ok"] is False:
@@ -344,6 +352,8 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
     rows = {r["realm"]: r for r in health["realms"]}
     listed = {r["realm"]: r for r in listing["realms"]}
     _service(health, found)
+    if is_starting("health", health):
+        identity_box.starting_findings(_admin_started(), now, found)
     before = _earlier_pending(paths, now)
     for name, entry in sorted(live.items()):
         tombstoned = name not in listed and _tombstoned(idp, name)
