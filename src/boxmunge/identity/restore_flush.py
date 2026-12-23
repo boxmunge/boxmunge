@@ -28,16 +28,14 @@ def flush(paths, idp: AdminClient, realm: str, *, sleep=time.sleep,
     """(entries of `realm` still staged after a flush, None when the service can't tell;
     why the flush was refused, if it was). The copies the flush writes are removed: the
     journals stay on the box, and the shipping tick exports them again."""
-    refused = None
     try:
         files = idp.call("journal.export", {})["files"]
     except IdentityRefusal as exc:
-        refused = str(exc)
-    else:
-        export = RootDir(host_paths.export_dir(paths), private=False)
-        for f in files:
-            export.remove_name(f["file"], missing_ok=True)
+        return _pending(idp, realm), str(exc)       # nothing was flushed, so there is nothing to wait for
+    export = RootDir(host_paths.export_dir(paths), private=False)
+    for f in files:
+        export.remove_name(f["file"], missing_ok=True)
     deadline = clock() + SETTLE_SECONDS
     while (left := _pending(idp, realm)) and clock() < deadline:
         sleep(1)
-    return left, refused
+    return left, None

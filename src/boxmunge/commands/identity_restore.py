@@ -10,8 +10,8 @@ owner's explicit step and never runs unattended:
    record signed by a key this box doesn't trust is used only once the owner
    types the first 8 characters of its fingerprint;
 3. the identity service writes every staged journal entry (restore_flush); entries
-   it can't write, or can't vouch for, would be lost with the old store, so the owner types the realm
-   name to go on, never with --yes;
+   it can't write, or can't vouch for, would be lost with the old store, so the
+   owner types the realm name to go on, never with --yes;
    then, under the realm lock: stop the three containers, place the snapshot, and
    the newest journal copies: on a rebuilt box (no journal for the realm),
    and over a rolled-back journal when the newer copy extends it;
@@ -30,7 +30,8 @@ owner's explicit step and never runs unattended:
 
 Every question that doesn't depend on the work is asked first; only then is the
 identity backup lock taken, for the work (the shipping tick skips meanwhile and
-records since when).
+records since when). The questions of steps 3 and 4 depend on it, so they are
+asked with the lock held.
 """
 from __future__ import annotations
 
@@ -200,7 +201,11 @@ class Restore:
 
     def _flush(self, args: Args) -> None:
         """Nothing staged is left in the store the restore replaces, or the owner accepts it."""
-        left, refused = flush(self.paths, self.idp, args.realm)
+        try:
+            left, refused = flush(self.paths, self.idp, args.realm)
+        except OSError as exc:
+            raise Refused(f"The identity service's exported journal copies could not be cleared: {exc}. "
+                          f"Nothing was restored.", "Fix what it names, then run the restore again.") from exc
         why = f" The identity service refused to write them: {refused}" if refused else ""
         if left == 0:
             return
@@ -363,8 +368,8 @@ class Restore:
                               "put back the previous box's signing key and record first.")
 
     def run(self, args: Args) -> int:
-        """Read and check everything, ask every question, then hold the store lock only for
-        the work (the shipping tick skips meanwhile and records that it did)."""
+        """Read and check everything, ask every question that doesn't depend on the work, then
+        hold the store lock for the work (the shipping tick skips meanwhile and records it)."""
         stopped = self._left_stopped(args.realm)
         entry = self._check_realm(args.realm, stopped)
         view = survey(self.store, self.offbox, self.sealer, args.realm)

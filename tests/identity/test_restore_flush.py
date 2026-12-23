@@ -8,6 +8,7 @@ from boxmunge.commands.identity_restore import Refused
 from boxmunge.identity import restore_flush
 from boxmunge.identity.admin_client import AdminClient
 from tests.identity.backup_box import IdentityBox
+from tests.identity.fake_idp_apply import Refuse
 from tests.identity.test_identity_restore import Run, _snapshot
 from tests.identity.test_reconcile import manifest
 
@@ -84,6 +85,33 @@ def test_a_line_staged_meanwhile_is_waited_for(shop, monkeypatch):
     assert restore_flush.flush(shop.paths, AdminClient(shop.fake), "shop", sleep=slept.append,
                                clock=lambda: 0.0) == (0, None)
     assert slept == [1, 1]
+
+
+def test_a_refused_flush_asks_at_once_and_says_why(shop, monkeypatch):
+    monkeypatch.setattr(restore_flush, "SETTLE_SECONDS", 10)
+    snap = _snapshot(shop)
+    _pending(shop, monkeypatch, 2)
+
+    def refuse(args):
+        raise Refuse("internal", None, "the journal disk is full", "Free disk space.")
+    monkeypatch.setattr(shop.fake, "op_journal_export", refuse)
+    with pytest.raises(Refused, match="2 journal entries.*refused to write them.*the journal disk is full"):
+        Run(shop)("shop", snap, "--yes")
+    left, why = restore_flush.flush(shop.paths, AdminClient(shop.fake), "shop",
+                                    sleep=lambda _s: pytest.fail("waited"))
+    assert left == 2 and "the journal disk is full" in why
+
+
+def test_copies_that_cannot_be_cleared_stop_the_restore_with_a_reason(shop, monkeypatch):
+    snap = _snapshot(shop)
+
+    def fail(*_a, **_k):
+        raise PermissionError("export: permission denied")
+    monkeypatch.setattr(restore_flush.RootDir, "remove_name", fail)
+    run = Run(shop)
+    with pytest.raises(Refused, match="could not be cleared.*permission denied.*Nothing was restored"):
+        run("shop", snap, "--yes")
+    assert run.runtime.calls == []
 
 
 def test_a_realm_not_on_this_box_has_nothing_to_flush(shop):
