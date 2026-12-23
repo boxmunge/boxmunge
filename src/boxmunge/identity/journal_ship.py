@@ -13,7 +13,9 @@ Each tick reads `health` and:
 What it did is in the state record (backup_store `state.json`), which root's
 health check reads: the last export, each realm's exported head and last
 snapshot, retention errors, failed snapshots, and an off-box copy that
-failed. Health itself never exports. The systemd unit runs only while the
+failed. Health itself never exports. While the identity service is finishing its
+start-up work a run leaves snapshots and the export to the next one. After each run an
+image switch left pending by that work is finished (switch_finish). The systemd unit runs only while the
 identity service is enabled (its ConditionPathExists names the enablement link).
 """
 from __future__ import annotations
@@ -27,6 +29,7 @@ from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_state import (
     NOT_READY, STATE, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy
+from boxmunge.identity.idp_starting import is_starting
 from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.restore_source import latest_journal
 from boxmunge.identity.root_dir import RootDirError
@@ -101,6 +104,9 @@ def _instance_behind(backups: Backups, state: dict) -> bool:
 
 def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], failures: list[dict]) -> None:
     health = backups.idp.call("health", {})
+    if is_starting("health", health):
+        lines.append("The identity service is still finishing its start-up work: the next run takes what is due.")
+        return
     by_id = {r["realm_id"]: r["realm"] for r in health["realms"]}
     known = state["realms"]
     snapped = False
@@ -166,6 +172,18 @@ def read_state(store) -> dict:
     return state
 
 
+def _finish_switch(backups: Backups) -> list[str]:
+    """finish_pending, its lines printed; what stopped it, if anything did."""
+    from boxmunge.identity import service
+    from boxmunge.identity.switch_finish import finish_pending
+    try:
+        for text in finish_pending(backups, service.Docker()):
+            print(text)
+    except service.start_errors() as exc:
+        return [f"The last identity image switch could not be recorded as finished: {exc}"]
+    return []
+
+
 def main() -> int:
     import os
 
@@ -201,7 +219,8 @@ def main() -> int:
         return 0
     for warning in state["sync_warnings"]:
         print(f"WARNING: {warning}", file=sys.stderr)
-    problems = [f["message"] for f in state["failures"]] + [e["message"] for e in state["errors"]]
+    unfinished = _finish_switch(backups)
+    problems = unfinished + [f["message"] for f in state["failures"]] + [e["message"] for e in state["errors"]]
     if state["sync_error"]:
         problems.append(state["sync_error"])
     for problem in problems:

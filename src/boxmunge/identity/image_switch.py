@@ -15,7 +15,9 @@ rollback (probation or a slot switch) to an older one. Contract §9.4:
 3. Stop front, then admin, then signer (nothing is staged after admin's final
    journal flush), and start the new image: signer, admin, front. A new image
    that doesn't start is stopped and the old one brought back (the switch is
-   `failed`); an old image that reports a realm store_too_new is the defined
+   `failed`). One still finishing its start-up work when the wait ends keeps running
+   and the switch stays `pending`; the journal tick finishes it (switch_finish).
+   An old image that reports a realm store_too_new is the defined
    fail-closed result.
 
 Going back to an image that served here before (switch_back: an older release
@@ -63,6 +65,9 @@ def realm_lines(health: dict) -> tuple[list[str], list[str]]:
         if state == "ready":
             lines.append(f"Realm {realm}: serving on identity service {version}.")
             continue
+        if state == "starting":     # not a failure: health follows it from here
+            lines.append(f"Realm {realm}: identity service {version} is still finishing its start-up work.")
+            continue
         if state == "store_too_new":
             text = (f"Sign-in for realm {realm} is paused: its data was upgraded by a newer identity service "
                     f"and this box now runs {version}. To roll the realm back to its pre-upgrade snapshot "
@@ -94,13 +99,16 @@ class SwitchFailed(Exception):
 def switch(backups: Backups, from_digest: str, to_digest: str, *, release: str,
            schemas: dict[str, int | None] | None, stop: Callable[[], None],
            start: Callable[[], None], fallback: Callable[[], None],
+           started: Callable[[], bool] = lambda: True,
            snapshots: Callable[[], list[dict]] | None = None, kept: dict[str, str] | None = None,
            progress: Callable[[str], None] = print,
            now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
     """Steps 1-3. Anything before the stop raises with the old image still serving.
     The switch is recorded `pending` before the stop and finished after: a new
     image that doesn't start is stopped and the old one brought back (`fallback`),
-    the record is `failed`, and SwitchFailed says so. `snapshots` defaults to
+    the record is `failed`, and SwitchFailed says so. `started` waits for the new image's
+    start-up work: False leaves the record `pending`, for finish_pending (switch_finish) to
+    finish; raising counts as an image that didn't start. `snapshots` defaults to
     pre_upgrade through the running service; `kept`, `release` and
     `schemas` are record_switch's."""
     records = snapshots() if snapshots else pre_upgrade(backups, to_digest, progress)
@@ -111,6 +119,7 @@ def switch(backups: Backups, from_digest: str, to_digest: str, *, release: str,
     stop()
     try:
         start()
+        done = started()
     except Exception as exc:  # noqa: BLE001 -- any failure here: put the old image back, then raise it
         try:
             stop()
@@ -125,7 +134,8 @@ def switch(backups: Backups, from_digest: str, to_digest: str, *, release: str,
         raise SwitchFailed(f"The new identity service image {to_digest[:19]}… did not start ({exc}); the old one "
                            f"({from_digest[:19]}…) runs again. Report it; the next upgrade tries again.",
                            old_runs=True) from exc
-    finish_switch(backups.store, "done", now())
+    if done:
+        finish_switch(backups.store, "done", now())
 
 
 def alert(paths, alerts: list[str], title: str = TITLE) -> None:

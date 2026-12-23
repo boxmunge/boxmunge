@@ -130,7 +130,7 @@ def _health_refused(box, m):
 
     def refused(args):
         if box.runs == image:
-            raise RuntimeError("no answer")
+            raise IdentityRefusal("health", "internal", None, "no answer", "Look.")
         return health(args)
     m.setattr(box.fake, "op_health", refused)
 
