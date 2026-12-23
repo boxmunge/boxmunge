@@ -64,7 +64,8 @@ def tick(backups: Backups) -> tuple[dict | None, list[str]]:
             return _tick(backups)
     except BackupsBusy as exc:
         skipped = backups.store.read_json(SKIPPED, {"since": None, "reason": None})
-        backups.store.write_json(SKIPPED, {"since": skipped["since"] or rfc3339(backups.now()), "reason": str(exc)})
+        skipped.update(since=skipped["since"] or rfc3339(backups.now()), reason=str(exc))
+        backups.store.write_json(SKIPPED, skipped)
         return None, [f"Skipped: {exc}"]
 
 

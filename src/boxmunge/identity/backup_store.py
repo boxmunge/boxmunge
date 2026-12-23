@@ -15,6 +15,11 @@ Layout under `<root>/identity/backups/` (root 0700, host_paths.backups_dir):
 Each `.age` file has a plaintext record beside it naming what it holds
 (hashes, journal heads, times): never a secret. The off-box copy mirrors
 this layout under `<backup_remote>/_identity/`.
+
+A record may hold keys this release doesn't know: a later release wrote it, and the box
+went back. Every key known here must be there and is checked; the others are ignored, and
+kept when a record is rewritten in place. So a later release may add a key, but may not
+change what a known one means.
 """
 from __future__ import annotations
 
@@ -38,8 +43,8 @@ JOURNAL_ROLES = ("latest", "pre_anchor", "unverified")
 RECORD_LIMIT = 256 * 1024
 _SNAPSHOT_KEYS = {"file", "realm", "realm_id", "kind", "taken_at", "sha256", "bytes", "store_schema",
                   "journal_head", "for_pin"}
-# The seq of the copy's own journal entry (contract 2.4), null when the identity service gave
-# none. Records from 0.14 release candidates lack the key: their place is unknown.
+# The seq of the copy's own journal entry (contract 2.4). Absent when the identity service
+# gave none: the copy's place in the journal isn't known.
 _TAKEN_SEQ = "taken_seq"
 _JOURNAL_KEYS = {"file", "journal", "realm", "last_seq", "last_hash", "sha256", "bytes", "taken_at", "first",
                  "role", "anchor_at"}
@@ -100,9 +105,8 @@ def _is_place(entry: dict) -> bool:
 def _check(record: object, keys: set[str], where: str) -> dict:
     """The record's keys, every field later used as a name or path component, and a
     snapshot's store_schema and taken_seq (restore_source.pick_snapshot compares them)."""
-    optional = {_TAKEN_SEQ} if keys == _SNAPSHOT_KEYS else {_ACCEPTED} if keys == _INSTANCE_HEAD_KEYS else set()
-    if not isinstance(record, dict) or set(record) - optional != keys:
-        raise _refuse(where, f"keys {sorted(keys)}")
+    if not isinstance(record, dict) or not keys <= set(record):
+        raise _refuse(where, f"it needs the keys {sorted(keys)}")
     if keys == _HEAD_KEYS:
         names = {"realm": _owner_ok(record["realm"]) and record["realm"] != INSTANCE,
                  "realm_id": isinstance(record["realm_id"], str) and bool(REALM_ID.fullmatch(record["realm_id"]))}
@@ -110,7 +114,7 @@ def _check(record: object, keys: set[str], where: str) -> dict:
         names = {"realm": record["realm"] == INSTANCE}
         accepted = record.get(_ACCEPTED, [])
         if not (_is_place(record) and isinstance(accepted, list) and all(
-                isinstance(e, dict) and set(e) == {"seq", "hash", "settled"} and _is_place(e)
+                isinstance(e, dict) and {"seq", "hash", "settled"} <= set(e) and _is_place(e)
                 and type(e["settled"]) is bool for e in accepted)):
             raise _refuse(where, "its seq and hash are not a journal entry's")
     else:
@@ -125,9 +129,9 @@ def _check(record: object, keys: set[str], where: str) -> dict:
     if keys == _SNAPSHOT_KEYS and not (type(record["store_schema"]) is int and record["store_schema"] >= 0):
         # A restore compares it with the identity service's schema to pick a snapshot it can read.
         raise _refuse(where, "its store_schema is not a whole number")
-    taken_seq = record.get(_TAKEN_SEQ)
-    if _TAKEN_SEQ in record and taken_seq is not None and not (type(taken_seq) is int and taken_seq >= 0):
-        raise _refuse(where, "its taken_seq is neither null nor a whole number")
+    if keys == _SNAPSHOT_KEYS and _TAKEN_SEQ in record and not (
+            type(record[_TAKEN_SEQ]) is int and record[_TAKEN_SEQ] >= 0):
+        raise _refuse(where, "its taken_seq is not a whole number")
     return record
 
 
@@ -284,7 +288,8 @@ class Store:
         return True
 
     def _write_instance_head(self, seq: int, digest: str, at: str, accepted: list[dict]) -> None:
-        head = {"realm": INSTANCE, "seq": seq, "hash": digest, "at": at, **({_ACCEPTED: accepted} if accepted else {})}
+        more = {k: v for k, v in (self.head(INSTANCE) or {}).items() if k not in _INSTANCE_HEAD_KEYS | {_ACCEPTED}}
+        head = {**more, "realm": INSTANCE, "seq": seq, "hash": digest, "at": at, **({_ACCEPTED: accepted} if accepted else {})}
         self._write(self.root.child(INSTANCE), "head.json", _check(head, _INSTANCE_HEAD_KEYS, "instance journal head"))
 
     def _accepted(self) -> list[dict]:
@@ -330,7 +335,7 @@ class Store:
         if not self.root.has(name):
             return default
         data = self._read(self.root, name)
-        if not isinstance(data, dict) or set(data) != set(default):
+        if not isinstance(data, dict) or not set(default) <= set(data):
             raise RootDirError(f"{self.root.path / name} is not a record this release wrote. Remove it; the "
                                f"next run writes it again.")
         return data

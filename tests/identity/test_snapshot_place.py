@@ -33,25 +33,15 @@ def test_a_snapshot_records_its_own_journal_entry(ibox):
     assert f"lowest --incident-cut {entry['seq']}, store schema" in listing([record_of(ibox)])[0]
 
 
-def test_a_snapshot_the_service_gave_no_place_is_recorded_so(ibox, monkeypatch):
+def test_a_snapshot_the_service_gave_no_place_has_none_in_its_record(ibox):
     """An identity service from before contract 2.4 answers without `taken_seq`."""
-    backups, call = ibox.backups(), ibox.fake.op_export_snapshot
-    monkeypatch.setattr(ibox.fake, "op_export_snapshot",
-                        lambda args: {k: v for k, v in call(args).items() if k != "taken_seq"})
-    record = backups.snapshot("shop", "daily")
-    assert record["taken_seq"] is None and record_of(ibox)["taken_seq"] is None
+    ibox.fake.contract_23 = True
+    record = ibox.backups().snapshot("shop", "daily")
+    assert "taken_seq" not in record and record_of(ibox) == record
     assert "no --incident-cut: its place in the journal isn't known" in listing([record])[0]
 
 
-def test_a_record_without_the_key_is_still_read_and_written(ibox):
-    tick(ibox.backups())
-    old = {k: v for k, v in record_of(ibox).items() if k != "taken_seq"}
-    ibox.store.write_snapshot_record(old)
-    assert record_of(ibox) == old
-    assert "no --incident-cut: made before snapshots recorded" in listing([old])[0]
-
-
-@pytest.mark.parametrize("wrong", [-1, "3", True, 1.5])
+@pytest.mark.parametrize("wrong", [-1, "3", True, 1.5, None])
 def test_a_place_that_is_no_entry_number_is_refused(ibox, wrong):
     tick(ibox.backups())
     with pytest.raises(RootDirError, match="taken_seq"):
@@ -97,16 +87,11 @@ def test_with_no_snapshot_before_the_cut_the_lowest_possible_cut_is_named(ibox):
     assert f"The lowest cut any of them allows is {early['taken_seq']}" in text
 
 
-@pytest.mark.parametrize("known, why", [(True, "its place in the journal isn't known"),
-                                        (False, "made before snapshots recorded their place")])
-def test_a_snapshot_with_no_known_place_is_refused_with_a_cut_only(ibox, known, why):
+def test_a_snapshot_with_no_known_place_is_refused_with_a_cut_only(ibox):
     _, late = _two_snapshots(ibox)
-    record = {**late, "taken_seq": None}
-    if not known:
-        del record["taken_seq"]
-    ibox.store.write_snapshot_record(record)
+    ibox.store.write_snapshot_record({k: v for k, v in late.items() if k != "taken_seq"})
     text = _refused(ibox, late["file"], "--incident-cut", "999")
-    assert why in text and "can't be shown to be from before the cut" in text
+    assert "its place in the journal isn't known" in text and "can't be shown to be from before the cut" in text
     assert Run(ibox)("shop", late["file"], "--yes") == 0
 
 

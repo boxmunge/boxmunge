@@ -177,7 +177,7 @@ def _unfinished(backups: Backups, realm: str) -> CollectError:
     records = backups.store.snapshot_records(realm)
     command = f"sudo boxmunge-server identity restore {realm}"
     if records:
-        best = ([r for r in records if r.get("taken_seq") is not None] or records)[-1]
+        best = ([r for r in records if "taken_seq" in r] or records)[-1]
         fix = (f"Finish it with: {command} {best['file']} (the newest snapshot that fits; if you were restoring "
                f"another one, name that instead).")
     else:

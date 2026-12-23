@@ -140,9 +140,6 @@ def _unfit(record: dict, readable: int, cut: int | None) -> str | None:
     if cut is None:
         return None
     if "taken_seq" not in record:
-        return ("was made before snapshots recorded their place in the journal, so it can't be shown to be from "
-                "before the cut")
-    if record["taken_seq"] is None:
         return "can't be shown to be from before the cut: its place in the journal isn't known"
     if record["taken_seq"] > cut:
         return f"was taken at journal entry {record['taken_seq']}, after the cut at entry {cut}"
@@ -200,7 +197,7 @@ def _instead(records: list[dict], realm: str, readable: int, cut: int | None) ->
         option = "" if cut is None else f" --incident-cut {cut}"
         return (f"{which} is {r['file']} ({r['kind']}, taken {r['taken_at']}): sudo "
                 f"boxmunge-server identity restore {realm} {r['file']}{option}")
-    places = [r["taken_seq"] for r in read if r.get("taken_seq") is not None]
+    places = [r["taken_seq"] for r in read if "taken_seq" in r]
     lowest = f" The lowest cut any of them allows is {min(places)}." if places else ""
     return (f"No snapshot of realm {realm} can be restored with that cut.{lowest} A restore without "
             f"--incident-cut replays everything journaled since the snapshot.")
@@ -208,8 +205,6 @@ def _instead(records: list[dict], realm: str, readable: int, cut: int | None) ->
 
 def _lowest_cut(record: dict) -> str:
     if "taken_seq" not in record:
-        return "no --incident-cut: made before snapshots recorded their place in the journal"
-    if record["taken_seq"] is None:
         return "no --incident-cut: its place in the journal isn't known"
     return f"lowest --incident-cut {record['taken_seq']}"
 
