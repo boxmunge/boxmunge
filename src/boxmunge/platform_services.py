@@ -56,7 +56,8 @@ def _apply_identity_pin(paths):
     image switch, snapshots first (identity.service.start); Caddy is never
     restarted for it. A failure leaves the service on the image it runs, is
     logged and printed, and health reports the digest it should run; it does
-    not fail the apply."""
+    not fail the apply. After a rollback, slots.sh finds the printed line by
+    its opening words (identity_left_behind) and tells the owner."""
     from boxmunge.identity.host_paths import UNIT
     if _systemctl("is-enabled", "--quiet", UNIT).returncode:
         return
@@ -66,7 +67,8 @@ def _apply_identity_pin(paths):
         for line in start(paths, progress=lambda text: print(f"  {text}")):
             print(f"  {line}")
     except start_errors() + (StateError,) as exc:
-        _fail(paths, f"The identity service was not moved to this release's image: {exc}")
+        _fail(paths, f"The identity service was not moved to this release's image: {exc} "
+                     f"To try again: sudo systemctl restart {UNIT}")
 
 
 def restart(paths, *, tolerate_ui_failure=False):

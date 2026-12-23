@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -246,7 +247,8 @@ def test_without_the_ingress_network_nothing_starts(started):
 
 class SwitchBackups:
     def __init__(self, health):
-        self.health, self.idp, self.store = health, self, object()
+        self.health, self.idp = health, self
+        self.store = SimpleNamespace(read_json=lambda name, default: default)      # no switch recorded yet
 
     def call(self, op, args):
         assert op == "health"
@@ -260,7 +262,7 @@ def switching(monkeypatch):
     monkeypatch.setattr(image_switch, "pre_upgrade",
                         lambda backups, pin, progress: events.append(("snapshots", pin)) or [])
     monkeypatch.setattr(image_switch, "record_switch",
-                        lambda store, a, b, at, reused, state: events.append(("record", a, b, reused, state)))
+                        lambda store, a, b, at, reused, state, kept: events.append(("record", a, b, reused, state)))
     monkeypatch.setattr(image_switch, "finish_switch", lambda store, state, at: events.append(("finish", state)))
     monkeypatch.setattr(image_switch, "alert", lambda paths, alerts: events.append(("alert", alerts)))
     return events
@@ -311,9 +313,10 @@ def test_a_new_image_that_goes_unhealthy_is_stopped_and_the_old_one_serves_again
     assert OLD in host_paths.compose_file(started).read_text()
 
 
-def test_a_release_rollback_switches_away_from_unhealthy_new_image_containers(started, switching, monkeypatch):
-    """The containers run the new image and never got healthy; the rollback's pin is the old one.
-    Nothing can be snapshotted through them, so the switch-to-them's snapshots stand in."""
+def test_unhealthy_containers_are_switched_away_from_without_asking_them(started, switching, monkeypatch):
+    """The containers run another image and never got healthy, and no recorded switch is undone
+    (test_switch_back has those): nothing can be snapshotted through them, so
+    pre_upgrade_offline decides what stands in."""
     monkeypatch.setattr(service, "ensure_image", lambda paths, pin, release: _verified(OLD))
     offline = []
     monkeypatch.setattr(service, "offline_snapshots",

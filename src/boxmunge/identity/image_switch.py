@@ -10,16 +10,22 @@ rollback (probation or a slot switch) to an older one. Contract §9.4:
    taken before the switch that failed, so that snapshot is reused.
 2. backup.record_switch, `pending` until the new image runs. Once it is
    `done` the previous pin's pre-upgrade snapshots start their retention
-   clock; reused ones are kept with the new pin.
+   clock; reused ones, and those from a switch this one undoes, are kept with
+   the new pin.
 3. Stop front, then admin, then signer (nothing is staged after admin's final
    journal flush), and start the new image: signer, admin, front. A new image
    that doesn't start is stopped and the old one brought back (the switch is
    `failed`); an old image that reports a realm store_too_new is the defined
    fail-closed result.
 
-When the running image isn't healthy (a switch killed part-way, or a release
-rollback away from a new image that never came up), nothing can be snapshotted
-through it, so every realm reuses its snapshot from the switch to that image
+Going back on the latest switch (switch_back: a release rollback, above all)
+goes ahead even when step 1 fails: the snapshots taken before the switch it
+undoes stand in, and the owner gets one line and one alert. Any other switch
+stops at step 1 with the old image serving.
+
+When the running image isn't healthy (a switch killed part-way) and the box
+moves on to another image, nothing can be snapshotted through it, so every
+realm reuses its snapshot from the switch to that image
 (backup.pre_upgrade_offline, the store_not_migrated rule).
 
 After the switch each realm is judged on its own, from `health.realms[]`
@@ -81,16 +87,17 @@ class SwitchFailed(Exception):
 
 def switch(backups: Backups, from_digest: str, to_digest: str, *, stop: Callable[[], None],
            start: Callable[[], None], fallback: Callable[[], None],
-           snapshots: Callable[[], list[dict]] | None = None, progress: Callable[[str], None] = print,
+           snapshots: Callable[[], list[dict]] | None = None, kept: dict[str, str] | None = None,
+           progress: Callable[[str], None] = print,
            now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
     """Steps 1-3. Anything before the stop raises with the old image still serving.
     The switch is recorded `pending` before the stop and finished after: a new
     image that doesn't start is stopped and the old one brought back (`fallback`),
     the record is `failed`, and SwitchFailed says so. `snapshots` defaults to
-    pre_upgrade through the running service."""
+    pre_upgrade through the running service; `kept` is record_switch's."""
     records = snapshots() if snapshots else pre_upgrade(backups, to_digest, progress)
     reused = {r["realm"]: r["file"] for r in records if r["for_pin"] != to_digest}
-    record_switch(backups.store, from_digest, to_digest, now(), reused=reused, state="pending")
+    record_switch(backups.store, from_digest, to_digest, now(), reused=reused, state="pending", kept=kept)
     progress(f"Switching the identity service to {to_digest[:19]}…; every realm pauses for a few seconds.")
     stop()
     try:
@@ -112,10 +119,10 @@ def switch(backups: Backups, from_digest: str, to_digest: str, *, stop: Callable
     finish_switch(backups.store, "done", now())
 
 
-def alert(paths, alerts: list[str]) -> None:
-    """One priority-1 alert per paused realm, and the operational log."""
+def alert(paths, alerts: list[str], title: str = TITLE) -> None:
+    """One priority-1 alert per text (a paused realm each, by default), and the operational log."""
     from boxmunge.log import log_error
     from boxmunge.notify import notify
     for text in alerts:
         log_error("identity", text, paths)
-        notify(paths, TITLE, text, component="identity", priority=1)
+        notify(paths, title, text, component="identity", priority=1)

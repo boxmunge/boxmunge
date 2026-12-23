@@ -28,7 +28,7 @@ from boxmunge.identity.journal_copies import (
 from boxmunge.identity.offbox import Offbox, OffboxError
 from boxmunge.identity.offbox_seal import Sealer
 from boxmunge.identity.offbox_ship import Shipping
-from boxmunge.identity.root_dir import RootDir
+from boxmunge.identity.root_dir import RootDir, RootDirError
 
 DAILY_KEEP = 7
 PRE_UPGRADE_GRACE = timedelta(days=14)
@@ -40,6 +40,7 @@ NOT_READY = ("store_too_new", "store_not_migrated", "journal_too_new")
 # Not-ready states that stop an image switch (store_not_migrated reuses its last snapshot).
 BLOCKERS = ("store_too_new", "journal_too_new")
 LOCK_WAIT = 15 * 60         # a shipping tick that is copying off-box finishes well inside this
+STOPS = "The identity image switch stops here; nothing was switched."
 
 
 def empty_state() -> dict:
@@ -350,7 +351,7 @@ class Backups(Shipping):
         off-box store is bounded like the local one. Returns what was removed."""
         removed: list[str] = []
         superseded = superseded_pins(self.store)
-        switches = self.store.read_json(SWITCHES, {"switches": []})["switches"]
+        switches = read_switches(self.store)
         now = self.now()
         times: list[str] = []
         for realm in self.store.realms():
@@ -411,13 +412,25 @@ class Backups(Shipping):
                      offbox_head=self.offbox_head, offbox_extra=self.offbox_extra, offbox=self.offbox.configured)
 
 
+def read_switches(store: Store) -> list[dict]:
+    """The image switch records, oldest first. Raises RootDirError when one isn't in the shape record_switch writes."""
+    rows = store.read_json(SWITCHES, {"switches": []})["switches"]
+    if not isinstance(rows, list) or not all(
+            isinstance(s, dict) and all(isinstance(s.get(k), str) for k in ("from", "to", "at"))
+            and all(isinstance(s.get(k, {}), dict) for k in ("reused", "kept")) for s in rows):
+        raise RootDirError(f"{store.root.path / SWITCHES} holds a switch record this release did not write. Correct "
+                           f"it as root, or remove the file (the pre-upgrade snapshots are then all kept, and "
+                           f"none can stand in for a realm until the next switch).")
+    return rows
+
+
 def superseded_pins(store: Store) -> dict[str, datetime]:
     """Identity image pin -> when the box last moved off it, for every pin it
     doesn't run now. Only switches that finished count (a pending or failed one
     left the old pin running). A pin a rollback went back to is live again, so
     its pre-upgrade snapshots are not superseded until the box moves off it again."""
     out: dict[str, datetime] = {}
-    for switch in store.read_json(SWITCHES, {"switches": []})["switches"]:
+    for switch in read_switches(store):
         if switch.get("state", "done") != "done":
             continue
         out[switch["from"]] = parse_time(switch["at"])
@@ -426,43 +439,52 @@ def superseded_pins(store: Store) -> dict[str, datetime]:
 
 
 def record_switch(store: Store, from_pin: str, to_pin: str, at: datetime,
-                  reused: dict[str, str] | None = None, state: str = "done") -> None:
+                  reused: dict[str, str] | None = None, state: str = "done",
+                  kept: dict[str, str] | None = None) -> None:
     """P3's image switch records each switch as `pending` before it stops the old
     image and finishes it (finish_switch) once the new one runs or the old one is
     back. `reused` maps a realm to the earlier pre-upgrade snapshot file that stands
     in for it on this switch (pre_upgrade's store_not_migrated rule): kept while
-    `to_pin` is."""
-    data = store.read_json(SWITCHES, {"switches": []})
-    data["switches"].append({"from": from_pin, "to": to_pin, "at": rfc3339(at), "reused": dict(reused or {}),
-                             "state": state})
-    store.write_json(SWITCHES, data)
+    `to_pin` is. `kept` maps a realm to the snapshot from the switch this one undoes
+    (switch_back): kept while `to_pin` is too, but the realm was served since, so
+    unlike a reused one it never stands in for the realm on a later switch."""
+    switches = read_switches(store)
+    switches.append({"from": from_pin, "to": to_pin, "at": rfc3339(at), "reused": dict(reused or {}),
+                     "kept": dict(kept or {}), "state": state})
+    store.write_json(SWITCHES, {"switches": switches})
 
 
 def finish_switch(store: Store, state: str, at: datetime) -> None:
     """The latest switch is `done` (the new image runs) or `failed` (the old one runs again)."""
-    data = store.read_json(SWITCHES, {"switches": []})
-    if not data["switches"] or data["switches"][-1].get("state") != "pending":
+    switches = read_switches(store)
+    if not switches or switches[-1].get("state") != "pending":
         raise CollectError("The identity image switch record has no pending switch to finish. Check "
                            "identity/backups/image-switches.json as root.")
-    data["switches"][-1].update(state=state, at=rfc3339(at))
-    store.write_json(SWITCHES, data)
+    switches[-1].update(state=state, at=rfc3339(at))
+    store.write_json(SWITCHES, {"switches": switches})
 
 
 def pins_covered(switches: list[dict], record: dict) -> set[str]:
     """The pins a pre-upgrade snapshot is the restore point for: the one it was
-    taken for, and each switch it was reused on."""
-    return {record["for_pin"]} | {s["to"] for s in switches
-                                  if s.get("reused", {}).get(record["realm"]) == record["file"]}
+    taken for, and each switch it was reused on or kept across."""
+    return {record["for_pin"]} | {s["to"] for s in switches for key in ("reused", "kept")
+                                  if s.get(key, {}).get(record["realm"]) == record["file"]}
+
+
+def snapshot_before(store: Store, switch: dict, realm: str, realm_id: str) -> dict | None:
+    """The newest pre-upgrade snapshot of `realm_id` taken for `switch`, or reused on it."""
+    found = [r for r in store.snapshot_records(realm)
+             if r["kind"] == "pre-upgrade" and r["realm_id"] == realm_id
+             and (r["for_pin"] == switch["to"] or switch.get("reused", {}).get(realm) == r["file"])]
+    return found[-1] if found else None
 
 
 def _stand_in(store: Store, realm: str, realm_id: str) -> tuple[dict | None, dict | None]:
-    """(the latest switch record, the newest pre-upgrade snapshot of `realm_id` it covers)."""
-    switches = store.read_json(SWITCHES, {"switches": []})["switches"]
-    latest = switches[-1] if switches else None
-    found = [r for r in store.snapshot_records(realm)
-             if latest is not None and r["kind"] == "pre-upgrade" and r["realm_id"] == realm_id
-             and latest["to"] in pins_covered([latest], r)]
-    return latest, (found[-1] if found else None)
+    """(the latest switch record, its snapshot_before of the realm)."""
+    switches = read_switches(store)
+    if not switches:
+        return None, None
+    return switches[-1], snapshot_before(store, switches[-1], realm, realm_id)
 
 
 def _reusable(backups: Backups, row: dict, head_ok: bool | None) -> dict:
@@ -479,13 +501,13 @@ def _reusable(backups: Backups, row: dict, head_ok: bool | None) -> dict:
     _latest, record = _stand_in(backups.store, realm, row["realm_id"])
     if record is None:
         raise CollectError(f"Realm {realm} (store_not_migrated) has no pre-upgrade snapshot from the last identity "
-                           f"image switch to stand in for it, so the image switch stops here; nothing was "
-                           f"switched. Restore the realm first: sudo boxmunge-server identity restore {realm} "
+                           f"image switch to stand in for it. {STOPS} "
+                           f"Restore the realm first: sudo boxmunge-server identity restore {realm} "
                            f"<snapshot>, or roll the box back to the release it ran before.")
     if head_ok is not True:
         raise CollectError(f"Realm {realm} (store_not_migrated) reports journal_head_ok {head_ok!r}, not true: its "
-                           f"journal can't be shown intact, so the image switch stops here; nothing was "
-                           f"switched. Treat it as a security signal; see boxmunge health for the fix.")
+                           f"journal can't be shown intact. {STOPS} "
+                           f"Treat it as a security signal; see boxmunge health for the fix.")
     return record
 
 
@@ -511,14 +533,15 @@ def _check_extends(backups: Backups, record: dict) -> None:
                        f"{head['hash'][:12]}…)")
     if problem:
         raise CollectError(f"Realm {realm} (store_not_migrated): {problem}, so its pre-upgrade snapshot of "
-                           f"{record['taken_at']} can't stand in for it. The image switch stops here; nothing was "
-                           f"switched. See boxmunge health for the fix.")
+                           f"{record['taken_at']} can't stand in for it. {STOPS} "
+                           f"See boxmunge health for the fix.")
 
 
 def pre_upgrade_offline(backups: Backups, running_pin: str, realm_ids: dict[str, str],
                         progress: Callable[[str], None] = print) -> list[dict]:
-    """The switch away from an identity service image that doesn't come up healthy
-    (a switch killed part-way, or a new image that never started): nothing can be
+    """The switch on to another release's image from one that doesn't come up healthy
+    (a switch killed part-way, or a new image that never started; undoing the switch
+    to it is switch_back's, which goes ahead regardless): nothing can be
     snapshotted through it, and nothing was served by it, so every realm reuses its
     snapshot from the switch to it, by the store_not_migrated rule. Only while that
     switch is `pending` or `failed`: an image whose switch finished has served, and
@@ -549,42 +572,76 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
     realm, then `journal.export` at once, then the heads off-box. A
     `store_not_migrated` realm reuses its snapshot from the last switch
     (_reusable); `store_too_new` and `journal_too_new` stop it in either direction. Any
-    failure raises: the switch must not go ahead without every realm covered."""
+    failure raises: the switch must not go ahead without every realm covered (the one
+    exception is switch_back). Snapshots without the journal copy that follows them are
+    removed again before it raises, and what the run queued for the off-box store is
+    kept in state.json for the next one."""
     listed = backups.idp.call("realm.list", {})["realms"]
     blocked = [f"{r['realm']} ({r['state']})" for r in listed if r["state"] in BLOCKERS]
     if blocked:
-        raise CollectError(f"Realm {', '.join(blocked)} can't be snapshotted, so the identity image switch "
-                           f"stops here; nothing was switched. See boxmunge health for the fix.")
+        raise CollectError(f"Realm {', '.join(blocked)} can't be snapshotted. {STOPS} See boxmunge health for the fix.")
     heads = {}
     if any(r["state"] == "store_not_migrated" for r in listed):
         heads = {r["realm_id"]: r["journal_head_ok"] for r in backups.idp.call("health", {})["realms"]}
     with backups.store.lock(LOCK_WAIT, "the pre-upgrade identity snapshots"):
         state = backups.store.read_json(STATE, empty_state())
+        earlier = state["errors"]
         backups.load(state)
-        records = []
-        for i, row in enumerate(listed, start=1):
-            if row["state"] == "store_not_migrated":
-                record = _reusable(backups, row, heads[row["realm_id"]])
-                progress(f"Realm {row['realm']}: data unchanged since the pre-upgrade snapshot of "
-                         f"{record['taken_at']}; reusing it")
-                records.append(record)
-                continue
-            progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
-            records.append(backups.snapshot(row["realm"], "pre-upgrade", for_pin))
-        exported = backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
-        missing = [r["realm"] for r in listed if r["realm"] not in exported]
-        if missing:
-            why = {realm: f"Realm {realm}'s journal was not in the export." for realm in missing}
-            why.update({e["realm"]: e["message"] for e in backups.errors if e["realm"] in why})
-            raise CollectError(" ".join(why.values())
-                               + " The identity image switch stops here; nothing was switched.")
+
+        def save(**fields) -> None:
+            backups.dump(state)
+            state.update(errors=earlier + backups.errors, **fields)
+            backups.store.write_json(STATE, state)
+
+        taken: list[dict] = []
+        try:
+            records = _snapshot_all(backups, listed, heads, for_pin, progress, taken)
+        except Exception as exc:  # noqa: BLE001 -- raised again, once nothing half-done is left
+            try:
+                _discard(backups, taken)
+                save()
+            except Exception as again:  # noqa: BLE001
+                raise CollectError(f"{exc} Clearing what the unfinished snapshots left failed too: {again}") from exc
+            raise
+        save()      # the off-box queue, before a copy that may be cut off
         problem = backups.ship()
-        backups.dump(state)
-        state.update(sync_error=problem, sync_warnings=backups.warnings, errors=state["errors"] + backups.errors)
-        backups.store.write_json(STATE, state)
+        save(sync_error=problem, sync_warnings=backups.warnings)
         for i, row in enumerate(listed):
             if row["state"] == "store_not_migrated":
                 _check_extends(backups, records[i])
     if problem:
-        raise OffboxError(problem + " The identity image switch stops here; nothing was switched.")
+        raise OffboxError(f"{problem} {STOPS}")
     return records
+
+
+def _snapshot_all(backups: Backups, listed: list[dict], heads: dict[str, bool | None], for_pin: str,
+                  progress: Callable[[str], None], taken: list[dict]) -> list[dict]:
+    """pre_upgrade's record of each `listed` realm, in order, then every journal; the ones made here go in `taken`."""
+    records = []
+    for i, row in enumerate(listed, start=1):
+        if row["state"] == "store_not_migrated":
+            record = _reusable(backups, row, heads[row["realm_id"]])
+            progress(f"Realm {row['realm']}: data unchanged since the pre-upgrade snapshot of "
+                     f"{record['taken_at']}; reusing it")
+        else:
+            progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
+            record = backups.snapshot(row["realm"], "pre-upgrade", for_pin)
+            taken.append(record)
+        records.append(record)
+    exported = backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
+    missing = [r["realm"] for r in listed if r["realm"] not in exported]
+    if missing:
+        why = {realm: f"Realm {realm}'s journal was not in the export." for realm in missing}
+        why.update({e["realm"]: e["message"] for e in backups.errors if e["realm"] in why})
+        raise CollectError(f"{' '.join(why.values())} {STOPS}")
+    return records
+
+
+def _discard(backups: Backups, taken: list[dict]) -> None:
+    """Remove `taken` (no journal copy as new follows them) and what the identity service
+    left in the export directory: files named in an answer that was refused are collected
+    by nobody. Only under the store's lock, which every user of that directory holds."""
+    for record in taken:
+        backups.store.remove(backups.store.snapshots(record["realm"]), record["file"])
+    for name in backups.export.names():
+        backups.export.remove_name(name, missing_ok=True)

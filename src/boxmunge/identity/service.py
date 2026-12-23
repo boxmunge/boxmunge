@@ -18,8 +18,9 @@ enables any of it. Restarting it never restarts Caddy.
 host directories and the proxy token (host_setup), renders compose.yml and
 brings the containers up. When they run another digest, it is an image
 switch (image_switch): snapshots first, then the swap, then a per-realm
-report. platform_services calls `start` after every slot apply, so an upgrade
-or a rollback to another pin switches the image on that release's code.
+report. Going back on the latest switch doesn't depend on the snapshots
+(switch_back). platform_services calls `start` after every slot apply, so an
+upgrade or a rollback to another pin switches the image on that release's code.
 
     python -I -m boxmunge.identity.service start      # boxmunge-idp.service
     python -I -m boxmunge.identity.service prepare    # install.sh: pull and check the pin
@@ -53,17 +54,24 @@ class ServiceError(Exception):
 
 
 def start_errors() -> tuple[type[BaseException], ...]:
+    """Everything `start` raises for a step that failed, its snapshots' encryption and Docker included."""
+    from boxmunge.backup import BackupError
     from boxmunge.config import ConfigError
+    from boxmunge.docker_run import DockerError
     from boxmunge.identity.admin_client import IdentityRefusal
     from boxmunge.identity.backup import CollectError
     from boxmunge.identity.backup_store import BackupsBusy
     from boxmunge.identity.host_setup import HostSetupError
-    from boxmunge.identity.offbox import OffboxError
-    from boxmunge.identity.root_dir import RootDirError
-    from boxmunge.userns.offset import RemapError
     from boxmunge.identity.image_switch import SwitchFailed
+    from boxmunge.identity.journal_copies import JournalCopyError
+    from boxmunge.identity.offbox import OffboxError
+    from boxmunge.identity.realms import RealmsFileError
+    from boxmunge.identity.root_dir import RootDirError
+    from boxmunge.system_container import SystemContainerError
+    from boxmunge.userns.offset import RemapError
     return (ServiceError, SwitchFailed, ImageRefused, HostSetupError, RemapError, CollectError, OffboxError, BackupsBusy,
-            IdentityRefusal, RootDirError, ConfigError, OSError, ValueError)
+            IdentityRefusal, RootDirError, JournalCopyError, RealmsFileError, BackupError, SystemContainerError,
+            DockerError, ConfigError, OSError, ValueError)
 
 
 @dataclass
@@ -259,7 +267,7 @@ def start(paths, *, docker: Docker | None = None, progress: Callable[[str], None
 
 
 def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> list[str]:
-    from boxmunge.identity import image_switch, seccomp_record
+    from boxmunge.identity import image_switch, seccomp_record, switch_back
     verified = ensure_image(paths, box_pin(), _release())
     if not docker.network_exists(INGRESS):
         raise ServiceError(f"The {INGRESS} network does not exist, so front would have no way to Caddy. Start "
@@ -271,19 +279,17 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
         return []
     from_digest = _digest_of(running)
     backups = backups_factory(paths)
-    try:
-        start_idp_in_order(docker)      # the old image serves the snapshots
-        snapshots = None
-    except ServiceError as exc:
-        progress(f"The running identity service isn't healthy ({exc}); switching away from it without "
-                 f"snapshots through it.")
-        snapshots = lambda: offline_snapshots(backups, from_digest, _realm_ids(paths), progress)  # noqa: E731
+    back = switch_back.plan(backups, from_digest, verified.digest, lambda: _realm_ids(paths))
+    if back is None:
+        snapshots = _forward_snapshots(paths, docker, backups, from_digest, progress)
+    else:
+        snapshots = lambda: back.snapshots(lambda: start_idp_in_order(docker), progress)  # noqa: E731
     try:
         image_switch.switch(backups, from_digest, verified.digest, stop=lambda: stop_containers(docker),
                             start=lambda: _up(paths, verified.reference, docker, exists=False, protect=from_digest),
                             fallback=lambda: _up(paths, running, docker, exists=False,
                                                  profiles=seccomp_record.recall(paths, from_digest), protect=from_digest),
-                            snapshots=snapshots, progress=progress)
+                            snapshots=snapshots, kept=back.kept if back else None, progress=progress)
     except image_switch.SwitchFailed as failed:
         if failed.old_runs:
             # A realm the new image migrated before it failed is store_too_new on the old one: alert it.
@@ -295,6 +301,17 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
     lines, alerts = image_switch.realm_lines(backups.idp.call("health", {}))
     image_switch.alert(paths, alerts)
     return lines
+
+
+def _forward_snapshots(paths, docker: Docker, backups, from_digest: str, progress):
+    """None (the running image serves the snapshots), or what stands in for them when it isn't healthy."""
+    try:
+        start_idp_in_order(docker)
+    except ServiceError as exc:
+        progress(f"The running identity service isn't healthy ({exc}); switching away from it without "
+                 f"snapshots through it.")
+        return lambda: offline_snapshots(backups, from_digest, _realm_ids(paths), progress)
+    return None
 
 
 def offline_snapshots(backups, running_pin, realm_ids, progress):
