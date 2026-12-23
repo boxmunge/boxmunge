@@ -41,7 +41,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from boxmunge.identity import maintenance, realms
-from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
 from boxmunge.identity.backup import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
@@ -223,6 +223,18 @@ class Restore:
                  f"which then can't be re-applied. Check free disk space and boxmunge health first.")
         self._accept(args, message, "to restore without them", "Nothing was restored.")
 
+    def _call_finalise(self, args: Args, call: dict) -> dict:
+        """Finalise ends every member's OIDC secret, and the steps after it deliver new ones, so
+        without an answer the restore has to run again even when finalise itself completed."""
+        try:
+            return self.idp.call("restore.finalise", call)
+        except NoAnswer as exc:
+            raise Refused(f"{exc.message} It may still be finishing the restore, or have finished it, so realm "
+                          f"{args.realm} may be paused or already serving. Its member apps haven't been given "
+                          f"their new OIDC secrets yet, so sign-in to them fails.",
+                          "Wait a minute and check boxmunge health, then run the restore again, even if the realm "
+                          "is already serving.") from exc
+
     def _finalise(self, args: Args, journal_placed: bool | None, head: dict | None,
                   behind: dict | None) -> dict:
         """`journal_placed`: None when the box kept its journal; else whether a copy was placed."""
@@ -239,7 +251,7 @@ class Restore:
         if args.incident_cut is not None:
             call["replay_until_seq"] = args.incident_cut
         try:
-            return self.idp.call("restore.finalise", call)
+            return self._call_finalise(args, call)
         except IdentityRefusal as exc:
             gap = exc.code == "conflict" and "accept_journal_gap" in exc.fix
             rolled_back = behind is not None and exc.code == "conflict" and exc.field == "/args/expected_journal_head"
@@ -257,7 +269,11 @@ class Restore:
                 self.out("Finalising anyway accepts that revocations missing from the journal (disabled users, "
                          "removed passkeys, ended sessions) can't be re-applied.")
             self._accept(args, exc.message, "to accept the gap", stays)
-            return self.idp.call("restore.finalise", {**call, "accept_journal_gap": True})
+        try:
+            return self._call_finalise(args, {**call, "accept_journal_gap": True})
+        except IdentityRefusal as exc:
+            raise Refused(f"{exc} {stays}", "Fix what the identity service names, then run the restore "
+                                            "again.") from exc
 
     def _place(self, args: Args, record: dict) -> bool | None:
         """Place the snapshot, and the newest journal copies where the box has none (a rebuilt

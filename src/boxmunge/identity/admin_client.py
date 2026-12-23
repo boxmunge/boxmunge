@@ -43,6 +43,10 @@ class IdentityRefusal(Exception):
         super().__init__(f"Identity service refused {op}{where}: {message} Fix: {fix}")
 
 
+class NoAnswer(IdentityRefusal):
+    """No whole answer came back, so the op may have been carried out, or still be running."""
+
+
 def _contract_breach(op: str, field: str, what: str) -> IdentityRefusal:
     return IdentityRefusal(
         op, "internal", field,
@@ -130,19 +134,20 @@ class AdminClient:
         try:
             raw = self.transport.exchange(line, timeout)
         except socket.timeout as exc:
-            raise IdentityRefusal(op, "internal", None,
-                                  f"The identity service didn't answer {op} within {timeout:g} seconds.",
-                                  "Check boxmunge health; retry once the identity service is healthy.") from exc
+            raise NoAnswer(op, "internal", None,
+                           f"The identity service didn't answer {op} within {timeout:g} seconds.",
+                           "Check boxmunge health; retry once the identity service is healthy.") from exc
         except OSError as exc:      # the service went away mid-exchange
-            raise IdentityRefusal(op, "internal", None,
-                                  f"The connection to the identity service broke before it answered {op} "
-                                  f"({exc.strerror or exc}), so {op} may or may not have been carried out.",
-                                  "Check boxmunge health; retry once the identity service is healthy.") from exc
+            raise NoAnswer(op, "internal", None,
+                           f"The connection to the identity service broke before it answered {op} "
+                           f"({exc.strerror or exc}), so {op} may or may not have been carried out.",
+                           "Check boxmunge health; retry once the identity service is healthy.") from exc
         return self._parse(op, request["id"], raw)
 
     def _parse(self, op: str, req_id: str, raw: bytes) -> dict:
         if not raw.endswith(b"\n"):
-            raise _contract_breach(op, "", "is not a complete line")
+            breach = _contract_breach(op, "", "is not a complete line")
+            raise NoAnswer(op, breach.code, breach.field, breach.message, breach.fix)
         try:
             response = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):

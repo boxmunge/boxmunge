@@ -6,7 +6,7 @@ import pytest
 
 from boxmunge.commands.identity_restore import Refused, Restore, parse
 from boxmunge.identity import auth_host_list, env_files, provision, realms
-from boxmunge.identity.admin_client import AdminClient
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
 from boxmunge.identity.backup import pre_upgrade
 from boxmunge.identity.journal_ship import tick
 from boxmunge.identity.offbox import NoOffbox
@@ -190,6 +190,48 @@ def test_a_journal_gap_needs_the_typed_name_and_yes_refuses_it(two):
         run("shop", snap, "--yes")
     assert two.fake.realms["shop"].state == "awaiting_finalise"
     assert "accept_journal_gap" not in _finalise_args(two)[-1]
+
+
+def _finalise_fails(run, monkeypatch, exc, *, on_call: int):
+    """The identity service carries finalise out, but call number `on_call` ends in `exc`."""
+    real, seen = run.restore.idp.call, []
+
+    def call(op, args):
+        if op != "restore.finalise":
+            return real(op, args)
+        seen.append(args)
+        if len(seen) != on_call:
+            return real(op, args)
+        if isinstance(exc, NoAnswer):
+            real(op, args)
+        raise exc
+    monkeypatch.setattr(run.restore.idp, "call", call)
+
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_no_answer_to_finalise_says_the_realm_may_serve_and_a_second_restore_completes_it(two, monkeypatch, gap):
+    snap = _snapshot(two)
+    old = _secret(two, "shop")
+    runtime = _rebuilt(two, keep_journals=False) if gap else None
+    run = Run(two, answers=["shop", "shop"], runtime=runtime)
+    lost = NoAnswer("restore.finalise", "internal", None, "The identity service didn't answer.", "Retry.")
+    _finalise_fails(run, monkeypatch, lost, on_call=2 if gap else 1)
+    with pytest.raises(Refused, match="may be paused or already serving") as caught:
+        run("shop", snap)
+    assert "stays paused" not in str(caught.value) and "even if the realm is already serving" in caught.value.fix
+    assert two.fake.realms["shop"].state == "ready" and _secret(two, "shop") == old
+    if not gap:
+        assert Run(two)("shop", snap, "--yes") == 0
+        assert _secret(two, "shop") == two.fake.realms["shop"].clients["shop"].secret != old
+
+
+def test_a_refusal_after_the_gap_is_accepted_says_the_realm_stays_paused(two, monkeypatch):
+    snap = _snapshot(two)
+    run = Run(two, answers=["shop", "shop"], runtime=_rebuilt(two, keep_journals=False))
+    full = IdentityRefusal("restore.finalise", "internal", None, "The disk is full.", "Free space.")
+    _finalise_fails(run, monkeypatch, full, on_call=2)
+    with pytest.raises(Refused, match="The disk is full.*stays paused"):
+        run("shop", snap)
 
 
 def test_an_accepted_gap_rebuilds_the_spec_images_first_then_one_full_apply(ibox, monkeypatch):
