@@ -45,6 +45,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from boxmunge.identity.backup import Backups
+from boxmunge.identity.idp_starting import service_starting
 from boxmunge.identity.pre_upgrade import pre_upgrade
 from boxmunge.identity.switch_records import finish_switch, record_switch
 
@@ -66,7 +67,8 @@ def realm_lines(health: dict) -> tuple[list[str], list[str]]:
             lines.append(f"Realm {realm}: serving on identity service {version}.")
             continue
         if state == "starting":     # not a failure: health follows it from here
-            lines.append(f"Realm {realm}: identity service {version} is still finishing its start-up work.")
+            what = "finishing its start-up work" if service_starting(health) else "checking this realm's data"
+            lines.append(f"Realm {realm}: identity service {version} is still {what}.")
             continue
         if state == "store_too_new":
             text = (f"Sign-in for realm {realm} is paused: its data was upgraded by a newer identity service "

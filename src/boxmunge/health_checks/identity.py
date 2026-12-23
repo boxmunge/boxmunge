@@ -21,7 +21,7 @@ from boxmunge.health_checks import identity_box, identity_journal
 from boxmunge.health_checks.identity_findings import Findings as _Findings, as_root, utc as _utc
 from boxmunge.identity import gate_probe, host_paths, realms
 from boxmunge.identity.admin_client import ADMIN_SOCKET, AdminClient, IdentityRefusal
-from boxmunge.identity.idp_starting import ADMIN_STARTING, STARTING, is_starting
+from boxmunge.identity.idp_starting import ADMIN_STARTING, STARTING, service_starting
 from boxmunge.identity.image_check import ImageRefused
 from boxmunge.identity.root_dir import RootDirError
 from boxmunge.identity.service import ServiceError
@@ -163,7 +163,7 @@ def _realm_problems(row: dict, found: _Findings, now: datetime, before: str | No
         found.add("error", f"Sign-in for realm {name} is paused: its data upgrade failed at start-up. "
                            f"The identity service tries again at every start. {why}".rstrip(),
                   identity_box.ROLLBACK)
-    elif state not in ("ready", STARTING):   # starting: said once, for the service
+    elif state not in ("ready", STARTING):   # starting: see _admin_findings
         found.add("error", f"Realm {name} is {state.replace('_', ' ')} and is not serving sign-ins.",
                   _restore(name, "--pre-upgrade") if state == "journal_too_new" else _restore(name))
     if row["journal_head_ok"] is False:
@@ -220,6 +220,8 @@ def _warning(name: str, w: dict, found: _Findings, state: str) -> None:
     elif code == "migration_failed":
         found.add("warn", f"Realm {name} reports a failed data upgrade ({w['message']}) but is {state.replace('_', ' ')}.",
                   "roll the box back or upgrade again as for a paused realm, then check this row again")
+    elif code == identity_box.STORE_UNSETTLED:
+        return   # judged by whether it lasts (identity_box.unsettled_findings)
     elif code == "intent_open":
         return   # a deploy resumes it; boxmunge's own intent age is judged in _members
     elif code not in _FROM_SIGNER:
@@ -352,7 +354,8 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
     rows = {r["realm"]: r for r in health["realms"]}
     listed = {r["realm"]: r for r in listing["realms"]}
     _service(health, found)
-    if is_starting("health", health):
+    at_start_up = service_starting(health)
+    if at_start_up:
         identity_box.starting_findings(_admin_started(), now, health["warnings"], found)
     before = _earlier_pending(paths, now)
     for name, entry in sorted(live.items()):
@@ -367,6 +370,8 @@ def _admin_findings(paths: BoxPaths, idp: AdminClient, live: dict, retired: set[
                       _reconcile(name))
         if name in rows:
             _realm_problems(rows[name], found, now, before)
+            if rows[name]["state"] == STARTING and not at_start_up:
+                identity_box.unsettled_findings(rows[name], before, found)
             if rows[name]["state"] == "ready":
                 identity_journal.purge_findings(name, idp.call("realm.status", {"realm": name}),
                                                 rows[name]["journal_last_at"], now, found)

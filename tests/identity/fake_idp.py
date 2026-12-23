@@ -459,6 +459,7 @@ class FakeIdp:
         rows = []
         for r in sorted(self.realms.values(), key=lambda r: r.slug):
             ready = r.state == "ready" and not self.starting
+            counted = r.state in ("ready", "awaiting_finalise")   # the service read the store, so it can count
             warnings = []
             if ready and not any(u["realm_admin"] and u["state"] == "active" and u["passkeys"] for u in r.users):
                 warnings.append({"code": "no_signable_admin", "message": f"Realm {r.slug} has no admin who can sign in."})
@@ -468,7 +469,7 @@ class FakeIdp:
             rows.append({"realm": r.slug, "realm_id": r.realm_id, "state": "starting" if self.starting else r.state,
                          "store_schema": self.store_schema if ready else None, "active_kid": r.keys["active_kid"] if ready else None,
                          "journal_last_seq": last["seq"] if last else 0, "journal_last_at": _iso(last["at"]) if last else None,
-                         "journal_pending": 0, "journal_head_ok": True, "keys_consistent": True,
+                         "journal_pending": 0 if counted else None, "journal_head_ok": True, "keys_consistent": True,
                          "warnings": warnings, "key_rotation_due_at": self.later(86400 * 90) if ready else None})
         return {"version": VERSION, "contract": 2, "store_schema": self.store_schema, "signer": self.signer,
                 "journal_writable": True, "realms": rows, "warnings": [{

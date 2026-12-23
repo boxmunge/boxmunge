@@ -29,7 +29,7 @@ from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_state import (
     NOT_READY, STATE, CollectError, UnnamedJournals, empty_state, parse_time, rfc3339)
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy
-from boxmunge.identity.idp_starting import is_starting
+from boxmunge.identity.idp_starting import STARTING, service_starting
 from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.restore_source import latest_journal
 from boxmunge.identity.root_dir import RootDirError
@@ -105,7 +105,7 @@ def _instance_behind(backups: Backups, state: dict) -> bool:
 
 def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], failures: list[dict]) -> None:
     health = backups.idp.call("health", {})
-    if is_starting("health", health):
+    if service_starting(health):
         lines.append("The identity service is still finishing its start-up work: the next run takes what is due.")
         return
     by_id = {r["realm_id"]: r["realm"] for r in health["realms"]}
@@ -114,7 +114,8 @@ def _collect(backups: Backups, state: dict, now: datetime, lines: list[str], fai
     for row in health["realms"]:
         entry = known.setdefault(row["realm"], {"realm_id": row["realm_id"], "exported_seq": None,
                                                 "exported_hash": None, "exported_at": None, "snapshot_at": None})
-        if row["state"] in NOT_READY or not _due(entry["snapshot_at"], now, SNAPSHOT_EVERY):
+        # A realm `starting` by itself (idp_starting) is snapshotted by the next run that finds it ready.
+        if row["state"] in (*NOT_READY, STARTING) or not _due(entry["snapshot_at"], now, SNAPSHOT_EVERY):
             continue
         try:
             record = backups.snapshot(row["realm"], "daily")

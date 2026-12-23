@@ -97,7 +97,8 @@ def test_going_back_does_not_depend_on_the_image_it_leaves_being_done(box, monke
 
 
 def test_a_starting_realm_is_reported_without_an_alert():
-    lines, alerts = image_switch.realm_lines({"version": "0.1.0", "realms": [{"realm": "shop", "state": "starting"}]})
+    lines, alerts = image_switch.realm_lines({"version": "0.1.0", "realms": [{"realm": "shop", "state": "starting"}],
+                                              "warnings": [{"code": "admin_starting", "message": "Not finished."}]})
     assert alerts == [] and "still finishing its start-up work" in lines[0]
 
 

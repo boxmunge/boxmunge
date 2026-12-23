@@ -3,15 +3,15 @@
 
 Its record stayed `pending`. Left like that, a later switch would take the realms for
 not served since their pre-upgrade snapshots, and reuse those (pre_upgrade_offline). So
-the journal tick finishes it once the new image runs and its realms are out of
-`starting`, with the report and the alerts the switch itself would have given. A switch
+the journal tick finishes it once the new image runs and its start-up work is done,
+with the report and the alerts the switch itself would have given. A switch
 that was killed after its new image came up is finished the same way.
 """
 from __future__ import annotations
 
 from boxmunge.identity import host_paths, image_switch, maintenance
 from boxmunge.identity.backup import Backups
-from boxmunge.identity.idp_starting import is_starting
+from boxmunge.identity.idp_starting import service_starting
 from boxmunge.identity.switch_records import finish_switch, read_switches
 
 
@@ -33,7 +33,7 @@ def finish_pending(backups: Backups, docker) -> list[str]:
         if image is None or image.rpartition("@")[2] != switch["to"]:
             return []
         health = backups.idp.call("health", {})
-        if is_starting("health", health):
+        if service_starting(health):
             return []
         finish_switch(backups.store, "done", backups.now())
         lines, alerts = image_switch.realm_lines(health)

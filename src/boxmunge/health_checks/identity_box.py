@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 UNIT = host_paths.UNIT
+STORE_UNSETTLED = "store_unsettled"   # a realm's warning: why it is `starting` by itself
+UNSETTLED_TEXT = "could not be checked just now"   # a realm's line in a run; the next run looks for it
 START_UP_SLOW_AFTER = timedelta(minutes=10)   # past any wait for it (idp_starting), and normally it takes seconds
 PROBE_TIMEOUT = 10   # seconds for each systemctl and docker inspect of the health tick
 ROLLBACK = ("roll the box back to the previous release, whose identity service still reads the data, "
@@ -87,6 +89,23 @@ def starting_findings(started_at: datetime, now: datetime, warnings: list[dict],
                       f"until it is done.{said}",
               f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')} shows what it is doing; if it makes no "
               f"progress, {RESTART}")
+
+
+def unsettled_findings(row: dict, before: str | None, found: Findings) -> None:
+    """A realm `starting` by itself: the service could not check its data and tries again at
+    every op. Normally that passes at once, so a note, and a warning when the last health run
+    (`before`, its detail) said it too. Never an error, as for starting_findings."""
+    name = row["realm"]
+    text = f"Realm {name}'s data {UNSETTLED_TEXT}"
+    if before is None or text not in before:
+        found.notes.append(f"{text}; the identity service tries again by itself.")
+        return
+    said = "".join(f" It says: {safe_text.line(w['message'])}" for w in row["warnings"] if w["code"] == STORE_UNSETTLED)
+    found.add("warn", f"{text}, and could not at the last check either. Until it can, sign-ups, deploys and other "
+                      f"changes in this realm are refused, and it gets no new snapshot.{said}",
+              f"check the disk that holds the identity data ({as_root('dmesg')} shows disk errors) and "
+              f"{as_root(f'docker logs {host_paths.CONTAINERS[1]}')}; if the data is damaged, "
+              f"{as_root(f'boxmunge-server identity restore {name}')}")
 
 
 def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=None) -> dict:

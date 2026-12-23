@@ -7,6 +7,11 @@ op that needs a store is refused with `admin_starting`, having changed nothing. 
 answer from the socket doesn't mean the service is ready: everything that acts on it soon
 after a start waits here. An identity service that never says `starting` costs no wait
 and no extra call.
+
+Later, one realm can be `starting` by itself, without the instance warning `admin_starting`:
+the service could not read its store steadily, and tries again at the next op (§6.16).
+Normally that passes at once. If it lasts, it must not hold up the other realms, or the
+restore that repairs this one: it is waited for only briefly.
 """
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ ADMIN_STARTING = "admin_starting"   # the error code, and health's warning
 # start, the switch's record stays `pending`, and the journal tick or the next start finishes it
 # (switch_finish).
 START_UP_WAIT = 180
+REALM_WAIT = 15         # for one realm that is `starting` by itself
 LOOK = "boxmunge health shows when it is done; docker logs boxmunge-idp-admin (needs root) shows what it is doing."
 
 sleep = time.sleep          # tests replace these two
@@ -53,21 +59,27 @@ class StartUpStopped(IdentityRefusal):
         return f"{self.message} Fix: {self.fix}"
 
 
+def service_starting(health: dict) -> bool:
+    """Whether the service itself is at its start-up work (every realm waits), from `health`."""
+    return any(w["code"] == ADMIN_STARTING for w in health["warnings"])
+
+
 def is_starting(op: str, result: dict) -> bool:
-    """Whether this answer says the start-up work isn't done."""
+    """Whether this answer says the start-up work isn't done, for the service or for a realm in it."""
     if op == "realm.status":
         return result["state"] == STARTING
     if op not in ("realm.list", "health"):
         return False
     return (any(row["state"] == STARTING for row in result["realms"])
-            or op == "health" and any(w["code"] == ADMIN_STARTING for w in result["warnings"]))
+            or op == "health" and service_starting(result))
 
 
 def _no_answer(exc: IdentityRefusal) -> bool:
     return exc.op in ("connect", "exchange") or exc.code == "internal"
 
 
-def once_started(idp: AdminClient, op: str, args: dict, *, wait: float, containers_starting: bool = False) -> dict:
+def once_started(idp: AdminClient, op: str, args: dict, *, wait: float, containers_starting: bool = False,
+                 starting=is_starting) -> dict:
     """The answer to `op` (one that only reads) once it doesn't say `starting`. Raises StillStarting or StartUpStopped
     after `wait` seconds, and any other refusal at once. No answer is waited out too, but only
     after one that said `starting`, or when the containers were started just now."""
@@ -76,7 +88,7 @@ def once_started(idp: AdminClient, op: str, args: dict, *, wait: float, containe
         silent = None
         try:
             result = idp.call(op, args)
-            if not is_starting(op, result):
+            if not starting(op, result):
                 return result
             seen = True
         except IdentityRefusal as exc:
@@ -91,11 +103,19 @@ def once_started(idp: AdminClient, op: str, args: dict, *, wait: float, containe
 
 
 def wait_until_started(idp: AdminClient, wait: float = START_UP_WAIT) -> None:
-    """Return once `health` doesn't say `starting`. Raises StillStarting or StartUpStopped. A
-    `health` that can't be had for another reason says nothing about starting: the caller's
-    own next op reports it."""
+    """Return once `health` doesn't say `starting`. Raises StillStarting (the service's own
+    start-up work) or StartUpStopped. A realm that stays `starting` by itself is waited for up
+    to REALM_WAIT; an op on it is then refused by the service. A `health` that can't be had
+    for another reason says nothing about starting: the caller's own next op reports it."""
+    until = clock() + wait
     try:
-        once_started(idp, "health", {}, wait=wait)
+        health = once_started(idp, "health", {}, wait=wait, starting=lambda _, result: service_starting(result))
+        if not is_starting("health", health):
+            return
+        try:
+            once_started(idp, "health", {}, wait=min(REALM_WAIT, max(0.0, until - clock())))
+        except StillStarting:
+            return
     except (StillStarting, StartUpStopped):
         raise
     except IdentityRefusal:

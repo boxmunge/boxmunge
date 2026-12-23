@@ -28,8 +28,8 @@ def state_note(realm: str, state: str) -> str | None:
                               f"(migration_failed). The identity service retries at every start. Check "
                               f"`{check}`; if it persists, roll the realm back with: "
                               f"{ROOT_FIX.format(realm=realm)}, or upgrade again.",
-        "starting": f"Realm {realm} is starting: the identity service is finishing its start-up work, normally in "
-                    f"seconds. Nothing to do; if `{check}` still says so after 10 minutes, see boxmunge health.",
+        "starting": f"Realm {realm} is starting: the identity service is finishing its start-up work or checking the realm's data, normally in "
+                    f"seconds. Nothing to do; if `{check}` still says so after 10 minutes, boxmunge health says why.",
         "journal_too_new": f"Sign-in for realm {realm} is paused: its journal is newer than this identity "
                            f"service understands. Upgrade boxmunge; see boxmunge health.",
     }
