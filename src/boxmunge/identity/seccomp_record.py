@@ -16,6 +16,9 @@ one and the one before it); an interrupted switch leaves both recorded.
 The image being switched away from is never evicted (`protect`), so a later
 release's render can't push out the entry its fallback needs.
 
+Keys a later release added are kept: a top-level one that is not a digest is not
+an image, and one inside an entry stays as long as the entry's files do.
+
 `remember` never blocks a start: a damaged record is replaced by a fresh one with a
 warning. `recall` is strict and fails with a SeccompError when the digest has no record or a file is
 missing or changed: the old image is never started on another image's profiles,
@@ -63,10 +66,15 @@ def remember(paths, digest: str, profiles: dict[str, bytes], protect: str | None
         log_warning("identity", f"{exc} Starting a fresh record: rolling back to an earlier identity service "
                                 f"image is unprotected until that image has been started again.", paths)
         doc = {}
-    doc.pop(digest, None)
-    doc[digest] = {role: host_file(root, role, content).name for role, content in profiles.items()}
-    while len(doc) > KEEP:
-        del doc[next(d for d in doc if d not in (digest, protect))]
+    before = doc.pop(digest, None)
+    files = {role: host_file(root, role, content).name for role, content in profiles.items()}
+    same = isinstance(before, dict) and {r: before[r] for r in ROLES if r in before} == files
+    doc[digest] = before if same else files
+    images = [d for d in doc if d.startswith("sha256:")]
+    while len(images) > KEEP:
+        oldest = next(d for d in images if d not in (digest, protect))
+        images.remove(oldest)
+        del doc[oldest]
     atomic_write_text(_path(paths), json.dumps(doc, indent=1) + "\n", 0o600, refuse_link=True)
 
 
@@ -78,11 +86,12 @@ def recall(paths, digest: str) -> dict[str, bytes]:
         raise SeccompError(f"No record of the seccomp profiles identity service image {digest[:19]}… ran with "
                            f"({_path(paths)}), so it can't be started again with them. {REINSTALL}")
     names = doc[digest]
-    if not isinstance(names, dict) or (names and set(names) != set(ROLES)):
+    if not isinstance(names, dict) or (names and not set(ROLES) <= set(names)):
         raise SeccompError(f"{_path(paths)}: the profiles recorded for {digest[:19]}… are not one file per role. "
                            f"{REINSTALL}")
     out = {}
-    for role, name in names.items():
+    for role in ROLES if names else ():
+        name = names[role]
         try:
             content = (root / name).read_bytes()
         except OSError as exc:

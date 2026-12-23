@@ -165,7 +165,8 @@ def record(paths: BoxPaths, digest: str, problems: list[Problem], now: datetime 
 
 def last_result(paths: BoxPaths) -> dict | None:
     """The last recorded result, or None when the probe never recorded one.
-    Raises StateError for a record that is unreadable or not this shape."""
+    Raises StateError for a record that is unreadable or not this shape (keys
+    a later release added are fine)."""
     path = state_path(paths)
     try:
         raw = read_bytes_nofollow(path, limit=256 * 1024)
@@ -177,8 +178,10 @@ def last_result(paths: BoxPaths) -> dict | None:
         doc = json.loads(raw)
     except ValueError as e:
         raise StateError(f"the gate probe's record {path} is not JSON ({e})") from e
-    if (not isinstance(doc, dict) or set(doc) != _KEYS or not isinstance(doc["ok"], bool)
-            or not isinstance(doc["digest"], str) or not isinstance(doc["problems"], list)):
+    if (not isinstance(doc, dict) or not _KEYS <= set(doc) or not isinstance(doc["ok"], bool)
+            or not isinstance(doc["digest"], str) or not isinstance(doc["at"], str)
+            or not isinstance(doc["failed_check"], str | None) or not isinstance(doc["problems"], list)
+            or not all(isinstance(p, str) for p in doc["problems"])):
         raise StateError(f"the gate probe's record {path} is not in the shape this release writes. "
                          f"Fix: remove it; the next probe writes it again.")
     return doc
