@@ -16,6 +16,7 @@ one and the one before it); an interrupted switch leaves both recorded.
 The image being switched away from is never evicted (`protect`), so a later
 release's render can't push out the entry its fallback needs.
 
+Every image's key is a sha256 digest, a rehearsal build's too (its image ID).
 Keys a later release added are kept: a top-level one that is not a digest is not
 an image, and one inside an entry stays as long as the entry's files do.
 

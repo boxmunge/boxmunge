@@ -8,7 +8,7 @@ import json
 import pytest
 
 from boxmunge.identity import (auth_host_list, gate_probe, host_paths, image_check, maintenance, realms,
-                               seccomp_record)
+                               seccomp_record, service)
 from boxmunge.identity.admin_client import AdminClient
 from boxmunge.identity.backup_state import STATE, empty_state
 from boxmunge.identity.backup_store import INSTANCE, check_record
@@ -224,6 +224,20 @@ def test_a_realm_rebuilt_from_the_service_keeps_later_keys(ibox):
     assert _read(path)["realms"]["shop"] == other and _read(path)["later"] == 1
 
 
+def test_a_members_later_keys_stay_only_with_the_same_client(ibox):
+    path = realms.realms_path(ibox.paths)
+    doc = _read(path)
+    _set(doc, (*REALM, "members", "shop", "later"), 1)
+    path.write_text(json.dumps(doc))
+    for client, kept in [(doc["realms"]["shop"]["members"]["shop"]["client_id"], True), ("another", False)]:
+        entry = json.loads(json.dumps(doc["realms"]["shop"]))
+        del entry["members"]["shop"]["later"]
+        entry["members"]["shop"]["client_id"] = client
+        data = json.loads(json.dumps(doc))
+        realms.put_entry(data, "shop", entry)
+        assert ("later" in data["realms"]["shop"]["members"]["shop"]) is kept
+
+
 def test_the_auth_host_list_is_left_alone_until_its_hosts_change(box):
     _save_realms(box)
     path = auth_host_list.path(box)
@@ -283,6 +297,16 @@ def test_the_seccomp_record_keeps_later_keys(box):
     path.write_text(json.dumps({A: {**doc[A], "later": 1}}))
     seccomp_record.remember(box, A, _profiles(box, b"[]"))   # other files: a new entry
     assert "later" not in _read(path)[A]
+
+
+def test_a_rehearsal_builds_seccomp_entry_is_evicted_like_any_other(box):
+    """It runs by image ID, which is a sha256 digest too, so its entry counts as an image's."""
+    path = host_paths.identity_root(box) / seccomp_record.RECORD
+    path.write_text(json.dumps({"later": {}}))
+    for digest in (A, B, C):
+        local = image_check.Verified(digest, "0.1.0", True)
+        seccomp_record.remember(box, service._digest_of(local.reference), {})
+    assert set(_read(path)) == {"later", B, C}
 
 
 def test_a_seccomp_entry_with_only_later_keys_is_not_dockers_default(box):

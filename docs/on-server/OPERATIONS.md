@@ -2170,7 +2170,7 @@ On a box with identity in use, root's identity backups go to `<backup_remote>/_i
 
   Then restore each realm, choosing a snapshot from before the rebuild, and deploy the projects with `identity:` again. Restores then read the off-box copies. An off-box run in between may report that the `_instance` journal copy or `head.json` wasn't overwritten; the restore adopts the off-box records, which clears that. Delete `identity.set-aside` once every realm works.
 
-  Without an off-box store, first copy in the previous box's `backups/<realm>/` directories and `backups/_instance/`. Root opens only directories that are root's own with mode 0700, and `backups/` may not exist yet. As root, with the copies in `/root/previous-backups/`:
+  Without an off-box store, first copy in the previous box's `backups/<realm>/` directories and `backups/_instance/`. Copy only those directories, not the files beside them (`state.json`, `image-switches.json`, `tick-skipped.json`): they describe the previous box's uploads, image switches and backup runs. Root opens only directories that are root's own with mode 0700, and `backups/` may not exist yet. As root, with the copies in `/root/previous-backups/`:
 
   ```
   install -d -m 0700 -o root -g root /opt/boxmunge/identity/backups &&
@@ -2180,25 +2180,30 @@ On a box with identity in use, root's identity backups go to `<backup_remote>/_i
   ```
 
   Either way you need the previous box's age key (`config/backup.key`), which decrypts the copies, and its signing key (`config/signing/` and `config/backup-signing.pub`), which vouches for the off-box records.
-- **Undo a set-aside, or finish one that stopped half-way.** This puts back whatever `identity.set-aside` holds, `identity/` and `realms.json`, and starts the service. Anything created in their place since then is moved to a new `identity.unused.*` directory, not overwritten. It can be run again if it stops part-way. As root, as one command:
+- **Undo a set-aside, or finish one that stopped half-way.** This puts back whatever `identity.set-aside` holds, `identity/` and `realms.json`, and starts the service. Anything created in their place since then is moved to a new `identity.unused.*` directory, not overwritten. It can be run again if it stops part-way, and with nothing set aside it only starts the service. Other files in `identity.set-aside` are left there, and it says so. As root, as one command:
 
   ```
   ( set -e
     cd /opt/boxmunge
-    unused=$(mktemp -d identity.unused.XXXXXX)
-    systemctl disable --now boxmunge-idp.service
-    for place in identity config/identity/realms.json; do
-      kept=identity.set-aside/${place##*/}
-      if [ -e "$kept" ]; then
-        if [ -e "$place" ]; then mv "$place" "$unused/"; fi
-        mv "$kept" "$place"
-      fi
-    done
-    rmdir identity.set-aside
+    if [ -e identity.set-aside/identity ] || [ -e identity.set-aside/realms.json ]; then
+      unused=$(mktemp -d identity.unused.XXXXXX)
+      systemctl disable --now boxmunge-idp.service
+      for place in identity config/identity/realms.json; do
+        kept=identity.set-aside/${place##*/}
+        if [ -e "$kept" ]; then
+          if [ -e "$place" ]; then mv "$place" "$unused/"; fi
+          mv "$kept" "$place"
+        fi
+      done
+      rmdir "$unused" 2>/dev/null || true
+    fi
+    if [ -d identity.set-aside ]; then
+      rmdir identity.set-aside || echo "identity.set-aside still holds other files; look at them" >&2
+    fi
     systemctl enable --now boxmunge-idp.service )
   ```
 
-  Then run `sudo boxmunge-server identity reconcile <realm>` for each realm, and delete `identity.unused.*` once sign-in works. To set the data aside after all, run the set-aside command again.
+  Then run `sudo boxmunge-server identity reconcile <realm>` for each realm, and delete any `identity.unused.*` once sign-in works. To set the data aside after all, run the set-aside command again.
 - **When the instance journal really lost entries** (a box put back from an old VM image, say), health shows an error at every run until you accept it: by typing the realm name when a restore asks, which counts once that restore finishes, or with `sudo boxmunge-server identity offbox-adopt <realm>` (any realm on the box) when nothing needs restoring. It says which entry is lost. From the next five-minute run the recorded newest entry follows the journal the service has now, here and off the box. The entry given up stays in the log and in `/opt/boxmunge/identity/backups/_instance/head.json`, which root can read. A later loss is a new error.
 - **A rebuilt box leaves the previous box's off-box objects in place**, because its upload ledger starts empty. Remove them by hand, or let the remote's lifecycle rule expire them.
 - **The records aren't encrypted.** They show realm names, realm IDs, journal entry counts and times, but no user data or secrets.

@@ -34,6 +34,8 @@ _ENTRY_KEYS = {"id", "auth_host", "brand_digest", "brand_assets", "state", "revi
 _MEMBER_KEYS = {"client_id", "staging_client_id", "deployed", "pending", "state"}
 _MEMBER_STATES = ("active", "adopted")
 _INTENT_KEYS = {"op", "project", "block_digest", "started", "release", "created_clients"}
+# A release must read a new op one release before any release writes it: a box that goes back with
+# such an intent open would otherwise find its realms.json unreadable.
 _INTENT_OPS = ("join", "update", "leave")
 _REALM_STATES = ("ready", "retired")
 _READ_LIMIT = 4 * 1024 * 1024
@@ -198,12 +200,15 @@ def file_lock(paths) -> Iterator[None]:
 
 def put_entry(data: dict, realm: str, entry: dict) -> None:
     """Make `entry` the realm's, keeping the keys a later release added to the one it replaces
-    and to the members both have. Only for the same realm: another one under that name is new."""
+    and to the members both have. Only for the same realm, and a member's only with the same
+    client: another one under that name is new."""
     before = data["realms"].get(realm)
     if before is not None and before["id"] == entry["id"]:
         _keep_later(entry, before, _ENTRY_KEYS)
         for project in entry["members"].keys() & before["members"].keys():
-            _keep_later(entry["members"][project], before["members"][project], _MEMBER_KEYS)
+            member, was = entry["members"][project], before["members"][project]
+            if member["client_id"] == was["client_id"]:
+                _keep_later(member, was, _MEMBER_KEYS)
     data["realms"][realm] = entry
 
 
