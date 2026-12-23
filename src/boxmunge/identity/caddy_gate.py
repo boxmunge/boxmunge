@@ -15,7 +15,9 @@ Every request to front carries the proxy token read by Caddy from a
 root-only mount at request time (`{file.*}`), so the token never sits in a
 deploy-readable site file, plus exactly one `X-Forwarded-For` address
 (Caddy's `{client_ip}`, which honours the trusted-CDN setting) and
-`X-Forwarded-Proto https`, each overwriting any client copy.
+`X-Forwarded-Proto https`, each overwriting any client copy. Its `Cookie`
+holds only the cookies front reads (FRONT_COOKIE_PREFIXES): the app's own
+are left out of the copy front gets, and the app still receives them.
 
 If front cannot be reached, a gated route answers 503 and never reaches the
 app: the route marks the gate check pending until forward_auth lets the
@@ -25,6 +27,7 @@ which front refuses (403): fail closed.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from boxmunge.identity.membership import gate_route_id as route_id
@@ -70,6 +73,36 @@ COOKIE_TIDY = r"^[ \t;,]+"
 # header_down on a WebSocket 101, which would let an app plant a gate cookie
 # on an upgrade; a deferred op runs when any response, 101 included, is written.
 SET_COOKIE_STRIP = f"^[^{_TCHAR}]*{_NAMES}([^{_TCHAR}].*)?$"
+
+
+# The start of every cookie name front reads (contract §7).
+FRONT_COOKIE_PREFIXES = ("__Host-nbm-", "__Host-bm-gate")
+assert all(n.startswith(FRONT_COOKIE_PREFIXES) for n in GATE_COOKIES), "front reads the gate cookies"
+
+
+def cookie_drop_pattern(prefixes: tuple[str, ...]) -> str:
+    """A regex for each `Cookie` pair whose name starts with none of `prefixes`.
+
+    RE2 has no lookahead, so the pattern spells the mismatch out: some
+    beginning of a prefix, then a character no prefix has there. The match
+    takes the ';' before the pair and stops before the one after it, so
+    neighbouring pairs each match and a kept pair keeps its own ';'. Names are
+    split on every ';' whatever the quoting, as front splits them. A pair that
+    is just the beginning of a prefix (`__Ho`, no '=') is left: it names nothing.
+    """
+    starts = sorted({p[:i] for p in prefixes for i in range(len(p))})
+    mismatches = []
+    for start in starts:
+        if start.startswith(prefixes):   # already a whole (shorter) prefix: kept
+            continue
+        following = sorted({p[len(start)] for p in prefixes if p.startswith(start)})
+        blank = "" if start else " \\t"   # the blanks before a name are not its first character
+        mismatches.append(f"{re.escape(start)}[^{blank};{re.escape(''.join(following))}]")
+    return f"(^|;)[ \\t]*({'|'.join(mismatches)})[^;]*"
+
+
+# Request `Cookie` to front (per header line); COOKIE_TIDY follows it.
+FRONT_COOKIE_DROP = cookie_drop_pattern(FRONT_COOKIE_PREFIXES)
 
 
 def front_name_problem(name: str) -> str | None:
@@ -164,12 +197,15 @@ def gated_routes(spec: IdentitySpec | None, project: str) -> dict[tuple[str, str
 
 def front_headers(pad: str, *, gate_host: bool) -> list[str]:
     """header_up lines for every request Caddy sends to front. On a gate host
-    the client's Authorization (staging basic auth, say) is not front's."""
+    the client's Authorization (staging basic auth, say) is not front's. The
+    Cookie lines run in this order, on Caddy's copy of the request for front."""
     lines = [f"{pad}header_up Host {{host}}",
              f"{pad}header_up {TOKEN_HEADER} {{file.{TOKEN_MOUNT}}}",
              f"{pad}header_up X-Forwarded-For {{client_ip}}",
              f"{pad}header_up X-Forwarded-Proto https",
-             f"{pad}header_up X-Forwarded-Host {{host}}"]
+             f"{pad}header_up X-Forwarded-Host {{host}}",
+             f'{pad}header_up Cookie "{FRONT_COOKIE_DROP}" ""',
+             f'{pad}header_up Cookie "{COOKIE_TIDY}" ""']
     return lines + ([f"{pad}header_up -Authorization"] if gate_host else [])
 
 

@@ -16,16 +16,16 @@ def republish_after_upgrade(paths):
         ])
 
 
-def report(paths, problems):
+def report(paths, problems, *, component="plugin-heal", title="boxmunge: plugin repair needs attention"):
     text = "\n".join(problems)
     print("WARNING: " + text, file=sys.stderr)
     try:
         from boxmunge.log import log_error
-        log_error("plugin-heal", text, paths)
+        log_error(component, text, paths)
     except Exception as exc:
-        print(f"WARNING: plugin repair log failed: {exc}", file=sys.stderr)
+        print(f"WARNING: {component} log failed: {exc}", file=sys.stderr)
     try:
         from boxmunge.notify import notify
-        notify(paths, "boxmunge: plugin repair needs attention", text, component="plugin-heal", priority=1)
+        notify(paths, title, text, component=component, priority=1)
     except Exception as exc:
-        print(f"WARNING: plugin repair alert failed: {exc}", file=sys.stderr)
+        print(f"WARNING: {component} alert failed: {exc}", file=sys.stderr)

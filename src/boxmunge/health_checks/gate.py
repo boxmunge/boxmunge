@@ -22,11 +22,19 @@ def check_gate(paths):
         return HealthCheck(NAME, "skip", "UI is not set up")
     try:
         state = gate_health.inspect_state()
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        if isinstance(exc, gate_health.GateMissing) and 0 <= boot_elapsed() < BOOT_GRACE_SECONDS:
+    except gate_health.GateMissing:
+        if 0 <= boot_elapsed() < BOOT_GRACE_SECONDS:
             return HealthCheck(NAME, 'skip',
                                f'boxmunge-gate starting during boot; allow up to {BOOT_GRACE_SECONDS} seconds '
                                'after boot, then run health again.')
+        # Stopping Docker by hand also stops the gate's unit and removes its
+        # container; starting Docker again does not start the unit.
+        return HealthCheck(NAME, "error", (
+            f"The passkey gate container {gate_health.CONTAINER} does not exist, so UI sign-in may answer 502. "
+            "Stopping Docker and starting it again by hand can cause this. Start the gate: "
+            f"sudo systemctl restart {gate_health.UNIT}. If it is still missing, see why with "
+            f"sudo journalctl -u {gate_health.UNIT}, then run sudo boxmunge-server plugin heal."))
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return HealthCheck(NAME, "error", gate_health.failure(
             paths, f"could not be checked by docker inspect ({exc})"))
     if state.restarting or state.status != "running":

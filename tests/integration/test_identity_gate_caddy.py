@@ -179,6 +179,23 @@ def test_cookie_vectors(stack, host, path):
             assert all(n != vector["never_parsable"] for n, _ in c.request_cookies(got)), (vector["id"], got)
 
 
+@pytest.mark.parametrize("host,path", [*ROUTES, (PROD, "/__boxmunge/gate/x"), (AUTH, "/r/shop/x")])
+def test_front_gets_only_its_cookies_and_the_app_keeps_its_own(stack, host, path):
+    _seen(stack)
+    cases = c.FRONT_COOKIE_CASES
+    resps = _send(stack, [_req(host, path, [("Cookie", line) for line in sent]) for sent, _ in cases.values()])
+    seen = _seen(stack)
+    assert len(seen) == len(cases)
+    for (case, (sent, want)), record, resp in zip(cases.items(), seen, resps):
+        # HTTP drops the blanks at the end of a header value.
+        assert _header_values(record, "Cookie") == [v.rstrip() for v in want], case
+        if (host, path) in ROUTES:
+            app = [p for p in c.app_pairs(sent) if p.partition("=")[0].strip() not in (GATE, TXN)]
+            got = c.app_pairs(_header_values(_echo(resp), "Cookie"))
+            if case != "app value holding an allowed name":   # the app-side strip counts blanks too
+                assert got == app, case
+
+
 @pytest.mark.parametrize("host,path", ROUTES)
 @pytest.mark.parametrize("which,kept", [(str(v["id"]), v["browser_receives"]) for v in c.RESPONSE_VECTORS]
                          + [("nameless", ["keep=1"])])
