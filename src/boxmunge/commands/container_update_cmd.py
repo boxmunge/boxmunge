@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from boxmunge.base_pulls import remove_unused
 from boxmunge.commands.autofix_nightly import (
     after_update, describe, nightly_digest, send_digest_after_error, window_end,
 )
@@ -133,7 +134,8 @@ def _tidy(paths: BoxPaths) -> None:
     """Free disk space earlier releases left in use, container updates on or
     off. A failure is logged and printed, changes nothing about the run, and
     is tried again next night."""
-    for what, step in (("old build cache", prune_old_build_cache),):
+    for what, step in (("old build cache", prune_old_build_cache),
+                       ("unused base images", remove_unused)):
         try:
             said = step(paths)
         except Exception as e:  # noqa: BLE001 - reported, then the run goes on

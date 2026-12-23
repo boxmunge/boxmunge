@@ -4,7 +4,7 @@
  "when": "after",
  "kind": "fact",
  "title": "Base images boxmunge pulled are removed when nothing needs them",
- "change": "boxmunge records each base image it pulls for a build that the box did not have. The nightly maintenance run removes a recorded one when no build has used it for 7 days, no container uses it, running or stopped, and no deployed, earlier or staged release, autofix, plugin or platform record names it. Images pulled before 0.14.1, and images you pulled or tagged, are never removed. A base needed again later is pulled again.",
+ "change": "boxmunge records each base image it pulls for a build that the box did not have. The nightly maintenance run removes a recorded one when no build has used it for 7 days, no container uses it, running or stopped, and no deployed, earlier or staged release, autofix, plugin or platform record names it. Images already on the box, and images with a tag, are never removed; to keep one boxmunge pulled, give it a tag. A base needed again later is pulled again.",
  "verify": "The nightly run's output (journalctl -u boxmunge-maintenance.service) names each image removed and its size.",
  "files": [],
  "superseded_by": null,

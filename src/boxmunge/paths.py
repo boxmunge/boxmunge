@@ -297,6 +297,8 @@ class BoxPaths:
         # approved and seen digests, the operator's decisions, the locks
         # their writers hold, and the trust notices not yet sent.
         self.supply_chain_dir = self.state / "supply-chain"
+        # The base images boxmunge itself pulled for builds (base_pulls).
+        self.base_pulls = self.state / "base-pulls"
         self.supply_chain_govern_dir = self.supply_chain_dir / "locks"
 
     def job_lock(self, job_id: str) -> Path:

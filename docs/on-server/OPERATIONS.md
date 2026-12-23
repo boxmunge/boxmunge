@@ -4264,11 +4264,19 @@ Each project's build cache is cut back to 5 GB after every build on its own.
 Before 0.12.6 projects were built with Docker's own builder, which kept up to tens of GB of cache
 they no longer use. In the week after an upgrade to 0.14.1, the nightly maintenance run clears what
 nothing has used for 7 days from it, then never again. It prints and logs what it freed; a night
-that fails is logged and tried again the next. The cache of a `docker build` you run by hand is in the same builder, so anything
-of yours that is older than that goes too, and your next such build takes longer.
+that fails is logged and tried again the next. The cache of a `docker build` you run by hand is in
+the same builder, so anything of yours unused for that long goes too, and your next such build takes
+longer.
 
-If none of this is
-enough, the disk is too small for what the box runs: ask your provider for a larger one.
+The base images builds need are pulled by boxmunge, by digest. From 0.14.1 it records each one it
+pulls that the box did not have (`state/base-pulls/`), and the nightly maintenance run removes a
+recorded one when no build has used it for 7 days, no container uses it, running or stopped, and
+no deployed, earlier or staged release, autofix, plugin or platform record names it. Each removal is
+printed and logged. An image that was already on the box, or that has a tag, is never removed. To
+keep one boxmunge pulled, give it a tag (`docker tag`). A base needed again later is pulled again.
+
+If none of this is enough, the disk is too small for what the box runs: ask your provider for a
+larger one.
 
 ### Swap
 
