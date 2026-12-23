@@ -59,6 +59,7 @@ class FakeIdp:
         self.snapshots: dict[str, Realm] = {}    # snapshot file -> realm copy
         self.signer = "ok"
         self.store_schema = 4                    # the schema this image writes (an upgrade raises it)
+        self.contract_23 = False                 # answers as a contract 2.3 image does
         self.starting = 0                        # seconds of start-up work left after the socket answers
         self.corrupt: dict = {}
         self.refuse_next: dict = {}
@@ -194,6 +195,9 @@ class FakeIdp:
             v = bad[0]
             return self._refusal(req_id, cs.refusal_code(v), v.pointer, f"{v.pointer} {v.message}.",
                                  "Correct the request to match contract v2.")
+        if self.contract_23 and op == "restore.finalise" and "expected_instance_head" in request["args"]:
+            return self._refusal(req_id, "unknown_field", "/args/expected_instance_head",
+                                 "expected_instance_head isn't a field of restore.finalise.", "Remove it.")
         return self._run(req_id, op, request["args"])
 
     def _run(self, req_id: str, op: str, args: dict) -> dict:
@@ -393,7 +397,8 @@ class FakeIdp:
         head = r.journal[-1] if r.journal else {"seq": 0, "hash": "0" * 64}
         entry = self.journal(r, "snapshot.taken", {"generation_sha256": hashlib.sha256(body).hexdigest(),
                                                    "head": {"seq": head["seq"], "hash": head["hash"]}})
-        return {**result, "journal_head": {"seq": head["seq"], "hash": head["hash"]}, "taken_seq": entry["seq"]}
+        result["journal_head"] = {"seq": head["seq"], "hash": head["hash"]}
+        return result if self.contract_23 else {**result, "taken_seq": entry["seq"]}
 
     def op_journal_export(self, args):
         stamp = self.clock.strftime("%Y%m%dT%H%M%SZ")

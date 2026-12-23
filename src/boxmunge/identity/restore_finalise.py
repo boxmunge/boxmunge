@@ -16,6 +16,11 @@ An acceptance covers only what it was asked about and holds for the calls after 
 refusal is recognised by its code and field alone. The same one again after it was
 accepted, or any other refusal (a cut the snapshot doesn't fit, say), ends the restore
 with the identity service's own message.
+
+An identity image from before contract 2.4 (one kept by a switch that was refused, say)
+doesn't know `expected_instance_head`, the one request field 2.4 added, and answers
+`unknown_field` at exactly that field. The realm already waits for its finalise then, and
+no switch starts until it has one, so finalise goes on without the check and says so.
 """
 from __future__ import annotations
 
@@ -65,6 +70,9 @@ def _head_loss(head: dict, behind: dict | None) -> str:
             f"can't be re-applied.")
 
 
+HEAD_UNCHECKED = ("This identity image can't check the instance journal head (it is from before contract 2.4), so "
+                  "the realm is finalised without that check. boxmunge health keeps comparing the instance journal "
+                  "with the newest entry recorded.")
 GAP_LOSS = ("Finalising anyway accepts that revocations missing from the journal (disabled users, removed passkeys, "
             "ended sessions) can't be re-applied.")
 
@@ -81,6 +89,10 @@ def finalise(idp: AdminClient, call: dict, behind: dict | None, accept: Callable
         try:
             return _call(idp, call), accepted
         except IdentityRefusal as exc:
+            if exc.code == "unknown_field" and exc.field == INSTANCE_HEAD and "expected_instance_head" in call:
+                del call["expected_instance_head"]
+                out(HEAD_UNCHECKED)
+                continue
             if exc.code != "conflict" or exc.field not in (INSTANCE_HEAD, JOURNAL_HEAD, JOURNAL_GAP) \
                     or exc.field in accepted:
                 raise Refused(f"{exc} {stays}", "Fix what the identity service names, then run the restore "

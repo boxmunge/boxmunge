@@ -81,13 +81,31 @@ def test_the_same_refusal_twice_ends_it_with_the_services_message(field):
 
 @pytest.mark.parametrize("field, code", [
     ("/args/replay_until_seq", "conflict"), ("/args/realm", "conflict"), (None, "conflict"),
-    (INSTANCE_HEAD, "internal"), (JOURNAL_GAP, "realm_not_ready")])
+    (INSTANCE_HEAD, "internal"), (JOURNAL_GAP, "realm_not_ready"),
+    (JOURNAL_HEAD, "unknown_field"), (JOURNAL_GAP, "unknown_field"), ("/args/realm", "unknown_field"),
+    (INSTANCE_HEAD + "/seq", "unknown_field"), (None, "unknown_field")])
 def test_no_other_refusal_is_offered_an_acceptance(field, code):
     service = Service(refusal(field, code, "No."))
     go, asked, _ = run(service, behind=OWN)
     with pytest.raises(Refused, match="No.*stays paused"):
         go()
     assert asked == [] and len(service.calls) == 1
+
+
+def test_an_image_that_does_not_know_the_instance_head_is_asked_once_more_without_it():
+    service = Service(refusal(INSTANCE_HEAD, "unknown_field"), refusal(JOURNAL_HEAD))
+    go, asked, out = run(service, behind=OWN)
+    assert go() == ({"done": True}, {JOURNAL_HEAD})
+    assert service.calls[1] == {"realm": "shop", "expected_journal_head": HEAD} and len(service.calls) == 3
+    assert "can't check the instance journal head" in "\n".join(out) and len(asked) == 1
+
+
+def test_it_goes_without_the_instance_head_only_once():
+    service = Service(refusal(INSTANCE_HEAD, "unknown_field"), refusal(INSTANCE_HEAD, "unknown_field", "Still."))
+    go, asked, _ = run(service)
+    with pytest.raises(Refused, match="Still.*stays paused"):
+        go()
+    assert asked == [] and len(service.calls) == 2
 
 
 def test_a_loss_that_is_not_accepted_ends_it():

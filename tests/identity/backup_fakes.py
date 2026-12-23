@@ -59,7 +59,8 @@ class ExportingIdp(FakeIdp):
         return {"seq": lines[-1]["seq"], "hash": lines[-1]["hash"]} if lines else {"seq": 0, "hash": ZERO}
 
     def op_realm_tombstone(self, args):
-        return {**super().op_realm_tombstone(args), "instance_journal_head": self.instance_head()}
+        result = super().op_realm_tombstone(args)
+        return result if self.contract_23 else {**result, "instance_journal_head": self.instance_head()}
 
     def _check_instance_head(self, head: dict | None) -> None:
         if head and head["seq"] and not any((x["seq"], x["hash"]) == (head["seq"], head["hash"])

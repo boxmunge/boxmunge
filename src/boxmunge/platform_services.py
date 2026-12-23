@@ -57,7 +57,8 @@ def _apply_identity_pin(paths):
     restarted for it. A failure leaves the service on the image it runs, is
     logged and printed, and health reports the digest it should run; it does
     not fail the apply. After a rollback, slots.sh finds the printed line by
-    its opening words (identity_left_behind) and tells the owner."""
+    its opening words (identity_left_behind) and tells the owner the reason,
+    which is what stands before "To try again:"."""
     from boxmunge.identity.host_paths import UNIT
     if _systemctl("is-enabled", "--quiet", UNIT).returncode:
         return
@@ -68,7 +69,9 @@ def _apply_identity_pin(paths):
             print(f"  {line}")
     except start_errors() + (StateError,) as exc:
         _fail(paths, f"The identity service was not moved to this release's image: {exc} "
-                     f"To try again: sudo systemctl restart {UNIT}")
+                     f"To try again: do what is named above first, then run sudo systemctl restart {UNIT}. "
+                     f"The platform itself is on this release already; until then identity keeps running its "
+                     f"previous image.")
 
 
 def restart(paths, *, tolerate_ui_failure=False):
