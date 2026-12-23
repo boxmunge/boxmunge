@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 
 from boxmunge.identity.manifest import realm_name_problem
-from boxmunge.identity.text_rule import normalise, refused_character
+from boxmunge.identity.text_rule import normalise, text_problem
 from boxmunge.paths import InvalidProjectName, validate_project_name
 
 EXIT_USAGE = 64
@@ -144,8 +144,8 @@ def read_name_hint(stream) -> str:
     value = normalise(value)
     if not 1 <= len(value) <= NAME_HINT_MAX:
         raise usage(f"the name hint on stdin must be 1 to {NAME_HINT_MAX} characters", "invite")
-    if (refused := refused_character(value)) is not None:
-        raise usage(f"the name hint on stdin contains {refused}", "invite")
+    if (problem := text_problem(value)) is not None:
+        raise usage(f"the name hint on stdin {problem}", "invite")
     return value
 
 

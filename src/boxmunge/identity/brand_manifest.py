@@ -16,7 +16,7 @@ from boxmunge.identity.model import (
     BRAND_COLOR_KEYS, BRAND_FONTS, BRAND_IMAGE_MAX_BYTES, BRAND_RADII, BRAND_TEXT_LIMITS,
     BrandImage, BrandSpec,
 )
-from boxmunge.identity.text_rule import normalise, refused_character
+from boxmunge.identity.text_rule import normalise, text_problem
 
 _BRAND_KEYS = ("colors", "colors_dark", "font", "radius", "logo", "favicon", "text")
 _HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")
@@ -68,8 +68,8 @@ def _text(block: object) -> tuple[dict[str, dict[str, str]] | None, list[str]]:
         limit = BRAND_TEXT_LIMITS[slot]
         if text is None or not 1 <= len(text) <= limit:
             errs.append(f"{field} must be text of 1 to {limit} characters.")
-        elif (refused := refused_character(text)) is not None:
-            errs.append(f"{field} contains {refused}. Remove it or retype the text.")
+        elif (problem := text_problem(text)) is not None:
+            errs.append(f"{field} {problem}. Retype the text.")
         else:
             out[slot] = text
     return (None, errs) if errs else ({lang: out}, [])
@@ -101,8 +101,8 @@ def _image(block: object, field: str, *, logo: bool) -> tuple[BrandImage | None,
         alt = normalise(alt) if isinstance(alt, str) else None
         if alt is None or not 1 <= len(alt) <= _ALT_MAX:
             errs.append(f"{field}.alt must be plain text of 1 to {_ALT_MAX} characters.")
-        elif (refused := refused_character(alt)) is not None:
-            errs.append(f"{field}.alt contains {refused}. Remove it or retype the text.")
+        elif (problem := text_problem(alt)) is not None:
+            errs.append(f"{field}.alt {problem}. Retype the text.")
     return (None, errs) if errs else (BrandImage(path, alt), [])
 
 

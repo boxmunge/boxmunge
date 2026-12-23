@@ -82,15 +82,16 @@ def slug_rule(value: str, ptr: str, reserved: bool) -> None:
 
 
 # Contract 2.3's list, written out here so it checks the code under test independently.
-_REFUSED_TEXT = frozenset("\u200b\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2060\u2061\u2062\u2063\u2064"
+_REFUSED_TEXT = frozenset("\u061c\u200b\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2060\u2061\u2062\u2063\u2064"
                           "\u2066\u2067\u2068\u2069\ufeff\ufff9\ufffa\ufffb")
 
 
 def _text_rule(value: str, limit: int, ptr: str) -> None:
     norm = unicodedata.normalize("NFC", value)
     if not 1 <= len(norm) <= limit or any(
-            unicodedata.category(c) == "Cc" or c in _REFUSED_TEXT for c in norm):
-        raise Refuse("invalid_value", ptr, f"Text must be 1-{limit} characters with no control or invisible ones.",
+            unicodedata.category(c) == "Cc" or c in _REFUSED_TEXT for c in norm) or not norm.replace(
+            "\u200c", "").replace("\u200d", "").strip():
+        raise Refuse("invalid_value", ptr, f"Text must be 1-{limit} characters with a visible one and no control or invisible ones.",
                      "Shorten the text or remove those characters.")
 
 
