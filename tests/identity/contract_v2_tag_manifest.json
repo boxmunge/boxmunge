@@ -1,8 +1,8 @@
 {
- "tag": "contract-v2.3",
- "commit": "f27fa935f7a0c2fd1a94fb56dd05461758ac15ee",
+ "tag": "contract-v2.4 (provisional, not tagged yet)",
+ "commit": "52f061a89b167934a72a90ef84c6bfab285b6ff6",
  "sha256": {
-  "CONTRACT.md": "89d73a86ee2a8c9ebed2bd2dfd8807362f078ef952f42a2d438238458382767e",
+  "CONTRACT.md": "0a8570d5d634456d92de55d82849b4a1a80e66a6b2c2454447a4a932087a112c",
   "resource-budget.json": "3f75a722fa24c48f6826eb1701b93732ed0c5f29191b11eee3062729552726f5",
   "resource-budget.schema.json": "a839da57494dcb272dc9fae6598afbd0afcc5886fedf1c8e27701fa987cd5e68",
   "schemas/asset.put.args.json": "9adadb5036506f021dc3e89bc8f5d52206900c86f4304a3021680a96de1de7dc",
@@ -15,7 +15,7 @@
   "schemas/envelope.request.json": "87e5b33fec0d6fc1d062f2e3545736d8b2f8d4d2768a7c1fe4c45c72f5178a4e",
   "schemas/envelope.response.json": "dd0ef070c76b23324cbf947c29cb310a36c9691b5daf4e273765ef95ef35442f",
   "schemas/export.snapshot.args.json": "6311d5806fa4b114a86564c038184da477db3208fe77a9c5c5ef60894d13999f",
-  "schemas/export.snapshot.result.json": "b4a884b532f5b30699e5a242f8c4db2f11425b63db5c40e08fa1de1fb8cfbced",
+  "schemas/export.snapshot.result.json": "ff141b94f854a24ed90b5a09719776a1d29ef80771cf0ebfd5902b31ae67c53d",
   "schemas/health.args.json": "9bc2e81e0627ac8733c94b5f0c93baacc014e13ec3b3a3dbf34fa5be814dc376",
   "schemas/health.result.json": "be5401feec5ac05768eada6a73e44c249ada96120b34ba96cdbdc1a61044a5b0",
   "schemas/index.json": "46af91c84e41d639e5420fe24e5758b55a3b55ed882ae6da44a55358edb22095",
@@ -47,8 +47,8 @@
   "schemas/realm.status.args.json": "f220422e8a27b9fbcca2b517412007a6661cf94155c117cb0e7c80c2bca0d62a",
   "schemas/realm.status.result.json": "fad413faff099338444b4262f5acc3b984272506989fee7a992577c7c05c4954",
   "schemas/realm.tombstone.args.json": "66bf09c27caeca2184df2cb695a15ca09614e973986c0c3dda45c462c9454580",
-  "schemas/realm.tombstone.result.json": "d556f0984f9d19581577b31f2a55bd7c5c3e2625076daa06b015d16636dd0acf",
-  "schemas/restore.finalise.args.json": "47cfa65c88968317cb362fd364821832124e9688aabd52acf9151fa885753eca",
+  "schemas/realm.tombstone.result.json": "29aef7e321dfe2c38ab1e4bc90e003983012b0c7649ef3a87ae97e0da393695c",
+  "schemas/restore.finalise.args.json": "a5923427e8ec940a6c2192747eacdd2431876067e13e7d57e82075e4b43091e4",
   "schemas/restore.finalise.result.json": "4134b63e357a702d03ea233e1bdd97f7e13857448730dd3151272438ab785741",
   "vectors/cookie-strip.json": "79645f803251e6248fcfb50977ad881c30f96bee5adc0ffca7bdf3d3c9b9ed08"
  }

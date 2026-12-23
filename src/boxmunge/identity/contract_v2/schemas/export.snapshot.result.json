@@ -43,6 +43,10 @@
     },
     "taken_at": {
       "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/time"
+    },
+    "taken_seq": {
+      "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count",
+      "description": "Present when the copy attests a journal head: the seq of its `snapshot.taken` entry, which places the copy in the journal. `restore.finalise` compares it with `replay_until_seq` and earlier cuts. Absent for a copy of a realm awaiting finalise, which attests nothing (`journal_head` is seq 0 with a hash of 64 zeros)."
     }
   },
   "required": [

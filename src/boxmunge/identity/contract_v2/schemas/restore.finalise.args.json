@@ -24,9 +24,26 @@
       "additionalProperties": false,
       "description": "Optional. The (last_seq, last_hash) from the latest journal.export of this realm. When given, the local journal must contain exactly that entry at that seq, otherwise `conflict`."
     },
+    "expected_instance_head": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+        },
+        "hash": {
+          "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/sha256"
+        }
+      },
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "additionalProperties": false,
+      "description": "Optional. The newest instance-journal head the control plane holds: the instance entry's (last_seq, last_hash) from its latest `journal.export`, or the `instance_journal_head` of a later `realm.tombstone`. When given, `instance.jsonl` must contain exactly that entry at that seq, otherwise `conflict` at `/args/expected_instance_head`. Not part of the arguments a resumed finalise must repeat."
+    },
     "accept_journal_gap": {
       "type": "boolean",
-      "description": "Optional (default false). Without it, finalise is refused with `conflict` for: a missing journal; a snapshot with no attested journal head, or one without a matching `snapshot.taken` entry (a raw copy, not an export.snapshot); a journal that doesn't contain the attested head's line with that hash; or an attested head that lies in a superseded file. Each of these is a gap. Set only after explicit operator confirmation."
+      "description": "Optional (default false). Without it, finalise is refused with `conflict` for: a missing journal; a snapshot with no attested journal head, or one without a matching `snapshot.taken` entry (a raw copy, not an export.snapshot); a journal that doesn't contain the attested head's line with that hash; an attested head that lies in a superseded file; or a journal with entries but no witness head while the realm's generation witness or configuration file is still on the box. Each of these is a gap. Accepting a gap never waives a cut: a store whose place in the journal can't be verified is refused with `replay_until_seq`, and refused after an earlier cut unless it carries the generation the witness recorded at the latest seal. Set only after explicit operator confirmation."
     },
     "replay_until_seq": {
       "anyOf": [
@@ -38,7 +55,7 @@
           "type": "null"
         }
       ],
-      "description": "Optional (default null, meaning no cut). For incident recovery after a suspected compromise of `front`, used with a snapshot from before the incident. Entries after this `seq` are still replayed, except entries whose origin is `front` and which grant access: `user.created`, `user.enabled`, `credential.added`, `role.assigned` and `realm_admin.granted`; those are recorded as rejected. Everything `admin` wrote, and every reduction of access, is always replayed. Minimum 1 because a cut at 0 would mean before the realm existed."
+      "description": "Optional (default null, meaning no cut). For incident recovery after a suspected compromise of `front`, used with a snapshot from before the incident. Entries after this `seq` are still replayed, except entries whose origin is `front` and which grant access: `user.created`, `user.enabled`, `credential.added`, `role.assigned` and `realm_admin.granted`; those are recorded as rejected. Everything `admin` wrote, and every reduction of access, is always replayed. Minimum 1 because a cut at 0 would mean before the realm existed. The snapshot must be an attested `export.snapshot` whose `snapshot.taken` entry (its `taken_seq`) is at or before this seq; otherwise `conflict` at `/args/replay_until_seq`."
     }
   },
   "required": [
