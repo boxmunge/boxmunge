@@ -66,6 +66,10 @@ class Backups(JournalCollecting, Retention, Shipping):
         """export.snapshot of one realm, stored and encrypted; journal.export is the caller's next step."""
         result = self.idp.call("export.snapshot", {"realm": realm})
         try:
+            if result["journal_head"]["seq"] == 0:
+                raise CollectError(f"The snapshot of realm {realm} can't be tied to its journal, so it was not kept. "
+                                   f"The realm's data was put back and that restore isn't finished: finish it with: "
+                                   f"sudo boxmunge-server identity restore {realm} <snapshot>.")
             fd = self._checked_fd(result["file"], result["sha256"], result["bytes"])
             try:
                 name = result["file"].removesuffix(".sqlite") + f"-{result['sha256'][:12]}-{kind}.sqlite"

@@ -421,10 +421,8 @@ def _paused(box) -> list[str]:
 
 
 def test_a_realm_awaiting_finalise_does_not_stop_the_way_back(upgraded):
-    """Its fresh snapshot is refused: the ones from before the upgrade stand in, and the alert says which realm."""
+    """No fresh snapshot is taken: the ones from before the upgrade stand in, and the alert says which realm."""
     upgraded.fake.set_state("shop", "awaiting_finalise")
-    upgraded.fake.refuse_next["export.snapshot"] = ("realm_not_ready", "/args/realm",
-                                                    "The realm is awaiting_finalise.", "Finish the restore.")
     upgraded.to(A)
     assert upgraded.runs == A
     [text, *paused] = [text for _title, text in upgraded.alerts]
@@ -433,8 +431,9 @@ def test_a_realm_awaiting_finalise_does_not_stop_the_way_back(upgraded):
     assert "sudo boxmunge-server identity restore shop" in text
 
 
-@pytest.mark.parametrize("cause", [_no_schemas_saved, _schema_null, _health_refused])
-@pytest.mark.parametrize("fresh", [True, False])
+@pytest.mark.parametrize("cause, fresh", [(_no_schemas_saved, True), (_no_schemas_saved, False),
+                                          (_health_refused, True), (_health_refused, False),
+                                          (_schema_null, False)])      # a waiting realm has no fresh one
 def test_a_schema_that_cannot_be_compared_is_said_and_does_not_stop_the_way_back(upgraded, monkeypatch, cause, fresh):
     with monkeypatch.context() as m:
         cause(upgraded, m)

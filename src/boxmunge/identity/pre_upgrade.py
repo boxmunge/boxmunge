@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 
-from boxmunge.identity.admin_client import IdentityRefusal
 from boxmunge.identity.backup import Backups
 from boxmunge.identity.backup_state import BROKEN_COPY, LOCK_WAIT, STATE, CollectError, empty_state, read_all
 from boxmunge.identity.journal_copies import parse
@@ -101,7 +100,8 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
     """Before an identity image switch (contract §9.4): `export.snapshot` of every
     realm, then `journal.export` at once, then the heads off-box. A
     `store_not_migrated` realm reuses its snapshot from the last switch
-    (_reusable); `store_too_new` and `journal_too_new` stop it in either direction. Any
+    (_reusable); `store_too_new` and `journal_too_new` stop it in either direction, and so
+    does a realm awaiting finalise, whose copy has no place in its journal. Any
     failure raises: the switch must not go ahead without every realm covered (the one
     exception is switch_back). Snapshots without the journal copy that follows them are
     removed again before it raises, and what the run queued for the off-box store is
@@ -110,6 +110,9 @@ def pre_upgrade(backups: Backups, for_pin: str, progress: Callable[[str], None] 
     blocked = [f"{r['realm']} ({r['state']})" for r in listed if r["state"] in BLOCKERS]
     if blocked:
         raise CollectError(f"Realm {', '.join(blocked)} can't be snapshotted. {STOPS} See boxmunge health for the fix.")
+    waiting = [r["realm"] for r in listed if r["state"] == "awaiting_finalise"]
+    if waiting:
+        raise _unfinished(backups, waiting[0])
     heads = {}
     if any(r["state"] == "store_not_migrated" for r in listed):
         heads = {r["realm_id"]: r["journal_head_ok"] for r in backups.idp.call("health", {})["realms"]}
@@ -155,12 +158,7 @@ def _snapshot_all(backups: Backups, listed: list[dict], heads: dict[str, bool | 
                      f"{record['taken_at']}; reusing it")
         else:
             progress(f"Snapshotting realm {i} of {len(listed)}: {row['realm']}…")
-            try:
-                record = backups.snapshot(row["realm"], "pre-upgrade", for_pin)
-            except IdentityRefusal as exc:
-                if row["state"] != "awaiting_finalise" or exc.code != "realm_not_ready":
-                    raise
-                raise _unfinished(backups, row["realm"]) from exc
+            record = backups.snapshot(row["realm"], "pre-upgrade", for_pin)
             taken.append(record)
         records.append(record)
     exported = backups.export_journals({r["realm_id"]: r["realm"] for r in listed})
@@ -173,9 +171,9 @@ def _snapshot_all(backups: Backups, listed: list[dict], heads: dict[str, bool | 
 
 
 def _unfinished(backups: Backups, realm: str) -> CollectError:
-    """Why a realm the identity service won't snapshot before its restore is finished stops the
-    switch, with the command: from the newest snapshot kept here whose place in the journal is
-    known, else the newest."""
+    """Why a realm whose restore isn't finished stops the switch (no copy of it is a restore
+    point), with the command: from the newest snapshot kept here whose place in the journal
+    is known, else the newest."""
     records = backups.store.snapshot_records(realm)
     command = f"sudo boxmunge-server identity restore {realm}"
     if records:

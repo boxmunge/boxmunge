@@ -376,49 +376,59 @@ def test_pre_upgrade_stops_for_a_realm_that_cannot_be_snapshotted(ibox, state):
     assert [r["kind"] for r in ibox.store.snapshot_records("shop")].count("pre-upgrade") == 1
 
 
-def _awaiting(ibox, code="realm_not_ready"):
+def _waiting_realm(ibox) -> dict:
+    """shop with one good daily snapshot, then put back and not finished; the snapshot's record."""
+    ibox.deploy("shop", manifest("shop"))
+    tick(ibox.backups())
+    ibox.later(hours=25)
     ibox.fake.set_state("shop", "awaiting_finalise")
-    ibox.fake.refuse_next["export.snapshot"] = (code, "/args/realm", "The realm is awaiting_finalise.",
-                                                "Finish the restore.")
+    return ibox.store.snapshot_records("shop")[0]
+
+
+def _copies(ibox) -> int:
+    return [op for op, _ in ibox.fake.calls].count("export.snapshot")
 
 
 def test_a_realm_awaiting_finalise_stops_the_switch_with_the_restore_command(ibox):
-    ibox.deploy("shop", manifest("shop"))
-    tick(ibox.backups())
-    [attested] = ibox.store.snapshot_records("shop")
-    ibox.later(hours=1)
-    ibox.fake.set_state("shop", "awaiting_finalise")
-    ibox.backups().snapshot("shop", "daily")                    # newer, but attests nothing
-    _awaiting(ibox)
+    """The identity service would answer with a copy that has no place in the journal: it isn't asked."""
+    attested = _waiting_realm(ibox)
+    asked = _copies(ibox)
     with pytest.raises(CollectError) as stopped:
         pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
     text = str(stopped.value)
     assert text.startswith("Realm shop is paused until a restore of it is finished")
     assert f"sudo boxmunge-server identity restore shop {attested['file']}" in text
     assert "nothing was switched" in text and "--pre-upgrade" not in text
+    assert _copies(ibox) == asked and ibox.store.snapshot_records("shop") == [attested]
 
 
 def test_a_realm_awaiting_finalise_without_a_snapshot_here_names_the_listing(ibox):
     ibox.deploy("shop", manifest("shop"))
-    _awaiting(ibox)
+    ibox.fake.set_state("shop", "awaiting_finalise")
     with pytest.raises(CollectError, match="nothing was switched.*No snapshot of it is kept on this box.*"
                                            "identity restore shop lists"):
         pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
 
 
-def test_another_refusal_of_a_realm_awaiting_finalise_stands_as_it_is(ibox):
-    ibox.deploy("shop", manifest("shop"))
-    _awaiting(ibox, "internal")
-    with pytest.raises(IdentityRefusal) as refused:
-        pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
-    assert refused.value.code == "internal"
+def test_the_daily_snapshot_waits_for_a_realm_to_be_finished(ibox):
+    """No failure row beside health's own, no copy that could rotate a good one out, and one soon after."""
+    attested = _waiting_realm(ibox)
+    asked = _copies(ibox)
+    for _ in range(9):
+        state, _lines = tick(ibox.backups())
+        assert state["failures"] == [] and state["errors"] == []
+        ibox.later(hours=25)
+    assert _copies(ibox) == asked and ibox.store.snapshot_records("shop") == [attested]
+    ibox.fake.set_state("shop", "ready")
+    tick(ibox.backups())
+    assert len(ibox.store.snapshot_records("shop")) == 2
 
 
-def test_a_realm_awaiting_finalise_whose_copy_attests_nothing_does_not_stop_the_switch(ibox):
-    ibox.deploy("shop", manifest("shop"))
-    ibox.fake.set_state("shop", "awaiting_finalise")
-    [record] = pre_upgrade(ibox.backups(), PIN_A, progress=lambda _t: None)
-    assert record["taken_seq"] is None
+def test_a_copy_with_no_place_in_the_journal_is_never_stored(ibox):
+    attested = _waiting_realm(ibox)
+    with pytest.raises(CollectError, match="can't be tied to its journal, so it was not kept.*identity restore shop"):
+        ibox.backups().snapshot("shop", "pre-upgrade", PIN_A)
+    assert ibox.store.snapshot_records("shop") == [attested] and ibox.backups().export.names() == []
 
 
 def test_reuse_is_refused_without_a_snapshot_from_the_last_switch(ibox):

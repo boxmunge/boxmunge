@@ -33,9 +33,12 @@ def test_a_snapshot_records_its_own_journal_entry(ibox):
     assert f"lowest --incident-cut {entry['seq']}, store schema" in listing([record_of(ibox)])[0]
 
 
-def test_a_copy_that_attests_nothing_is_recorded_with_no_place(ibox):
-    ibox.fake.set_state("shop", "awaiting_finalise")
-    record = ibox.backups().snapshot("shop", "daily")
+def test_a_snapshot_the_service_gave_no_place_is_recorded_so(ibox, monkeypatch):
+    """An identity service from before contract 2.4 answers without `taken_seq`."""
+    backups, call = ibox.backups(), ibox.fake.op_export_snapshot
+    monkeypatch.setattr(ibox.fake, "op_export_snapshot",
+                        lambda args: {k: v for k, v in call(args).items() if k != "taken_seq"})
+    record = backups.snapshot("shop", "daily")
     assert record["taken_seq"] is None and record_of(ibox)["taken_seq"] is None
     assert "no --incident-cut: its place in the journal isn't known" in listing([record])[0]
 
