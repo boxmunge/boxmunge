@@ -26,6 +26,7 @@ from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.lock_file import open_root_lock
 from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.notify import notify
+from boxmunge.old_build_cache import prune_old_build_cache
 from boxmunge.pause import pause_incomplete
 from boxmunge.paths import BoxPaths
 from boxmunge.plugin_overlay import PLUGIN_SERVICE
@@ -126,6 +127,23 @@ def _send_trust_notices(paths: BoxPaths) -> None:
                 f"{e}); they stay pending and are sent again next run")
         log_error("container-update", f"Trust notice: {text}", paths)
         print(f"ERROR: {text}", file=sys.stderr)
+
+
+def _tidy(paths: BoxPaths) -> None:
+    """Free disk space earlier releases left in use, container updates on or
+    off. A failure is logged and printed, changes nothing about the run, and
+    is tried again next night."""
+    for what, step in (("old build cache", prune_old_build_cache),):
+        try:
+            said = step(paths)
+        except Exception as e:  # noqa: BLE001 - reported, then the run goes on
+            text = f"Tidying the {what} failed; it is tried again next night: {e}"
+            log_error("container-update", text, paths)
+            print(f"ERROR: {text}", file=sys.stderr)
+        else:
+            if said:
+                log_operation("container-update", said, paths)
+                print(said)
 
 
 def _update_one(paths: BoxPaths, target: UpdateTarget, dry_run: bool) -> dict[str, Any]:
@@ -336,6 +354,8 @@ def run_container_update(
 
         if not dry_run:
             _send_trust_notices(paths)
+            if only is None:
+                _tidy(paths)
         run = _Run()
         try:
             rc = _update_all(paths, run, only=only, dry_run=dry_run,

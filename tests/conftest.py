@@ -116,6 +116,14 @@ def _roomy_disks(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_old_build_cache(monkeypatch):
+    """A nightly container update finds the one-time build cache clean-up
+    done; test_old_build_cache.py runs it on a faked docker."""
+    monkeypatch.setattr("boxmunge.commands.container_update_cmd.prune_old_build_cache",
+                        lambda paths: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_writable_diagnostic_logs(request, monkeypatch):
     """Outside the integration tier the writable diagnostics' default log
     fetch (after a deploy, on a smoke failure) finds no logs, as on a box

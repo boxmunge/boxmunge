@@ -4259,7 +4259,15 @@ What to do in the deploy shell, most useful first:
 3. Lower `backup.retention` in the manifest of a project with large local backups; the older
    copies go after its next backup.
 
-Each project's build cache is cut back to 5 GB after every build on its own. If none of this is
+Each project's build cache is cut back to 5 GB after every build on its own.
+
+Before 0.12.6 projects were built with Docker's own builder, which kept up to tens of GB of cache
+they no longer use. In the week after an upgrade to 0.14.1, the nightly maintenance run clears what
+nothing has used for 7 days from it, then never again. It prints and logs what it freed; a night
+that fails is logged and tried again the next. The cache of a `docker build` you run by hand is in the same builder, so anything
+of yours that is older than that goes too, and your next such build takes longer.
+
+If none of this is
 enough, the disk is too small for what the box runs: ask your provider for a larger one.
 
 ### Swap
