@@ -242,7 +242,7 @@ def test_daily_snapshots_are_thinned_and_pre_upgrade_ones_kept_until_superseded(
 
 
 def test_prune_keeps_the_newest_pre_upgrade_snapshot_of_each_store_schema(ibox):
-    """After a rollback (v3 -> A), the readable restore point (schema 2) is for a superseded
+    """After a rollback (v3 -> A), the readable restore point (schema 4) is for a superseded
     pin; it survives the grace period, so --pre-upgrade always has a target A can read."""
     ibox.deploy("shop", manifest("shop"))
     pin_a, pin_v3, pin_c = ("sha256:" + c * 64 for c in "a3c")
@@ -250,7 +250,7 @@ def test_prune_keeps_the_newest_pre_upgrade_snapshot_of_each_store_schema(ibox):
     ibox.later(minutes=1)
     [new2] = pre_upgrade(ibox.backups(), pin_v3, progress=lambda _t: None)
     record_switch(ibox.store, pin_a, pin_v3, ibox.fake.clock)
-    ibox.fake.store_schema = 3
+    ibox.fake.store_schema = 5
     ibox.later(minutes=1)
     [new3] = pre_upgrade(ibox.backups(), pin_a, progress=lambda _t: None)
     record_switch(ibox.store, pin_v3, pin_a, ibox.fake.clock)
@@ -423,7 +423,7 @@ def test_a_reused_snapshot_is_kept_while_the_pin_it_stands_in_for_is_live(ibox):
     ibox.backups().prune()
     assert taken["file"] in {r["file"] for r in ibox.store.snapshot_records("shop")}   # A is live: kept
     ibox.fake.set_state("shop", "ready")
-    [newer] = pre_upgrade(ibox.backups(), PIN_C, progress=lambda _t: None)   # the newest of schema 2 now
+    [newer] = pre_upgrade(ibox.backups(), PIN_C, progress=lambda _t: None)   # the newest of schema 4 now
     record_switch(ibox.store, PIN_A, PIN_C, ibox.fake.clock)                    # A superseded too
     ibox.later(days=15)
     ibox.backups().prune()

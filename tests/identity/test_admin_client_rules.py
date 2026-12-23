@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge.identity import admin_client
-from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, UnixSocketTransport
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer, UnixSocketTransport
 from tests.identity.fake_idp import FakeIdp
 from tests.identity.idp_fixtures import apply_args
 from tests.identity.test_null_counts import Tampering
@@ -146,3 +146,37 @@ def test_a_slow_answer_is_an_internal_refusal_naming_the_op(server, monkeypatch)
     with pytest.raises(IdentityRefusal) as caught:
         AdminClient(transport).call("ping", {})
     assert caught.value.code == "internal" and "didn't answer ping" in str(caught.value)
+
+
+@pytest.mark.parametrize("op, args, seconds", [
+    ("ping", {}, 10.0),
+    ("export.snapshot", {"realm": "shop"}, 45.0),
+    ("restore.finalise", {"realm": "shop"}, 45.0),
+])
+def test_ops_that_work_through_a_whole_store_get_longer(op, args, seconds):
+    class Silent:
+        def exchange(self, line, timeout):
+            self.timeout = timeout
+            raise socket.timeout
+    silent = Silent()
+    with pytest.raises(NoAnswer, match=f"didn't answer {op} within {seconds:g} seconds"):
+        AdminClient(silent).call(op, args)
+    assert silent.timeout == seconds
+
+
+def test_a_connection_that_breaks_is_an_internal_refusal_saying_the_op_may_have_run():
+    class Broken:
+        def exchange(self, line, timeout):
+            raise ConnectionResetError(54, "Connection reset by peer")
+    with pytest.raises(NoAnswer, match="broke before it answered ping.*may or may not") as caught:
+        AdminClient(Broken()).call("ping", {})
+    assert caught.value.code == "internal"
+
+
+@pytest.mark.parametrize("raw", [b"", b'{"v":1,"ok":tr'])
+def test_an_answer_cut_short_is_no_answer(raw):
+    class Cut:
+        def exchange(self, line, timeout):
+            return raw
+    with pytest.raises(NoAnswer, match="is not a complete line"):
+        AdminClient(Cut()).call("ping", {})

@@ -269,3 +269,27 @@ def test_a_probe_record_with_a_bad_time_is_an_error_not_a_crash(box):
     path.write_text(json.dumps(doc))
     got = run(paths, fake)
     assert got.status == "error" and "malformed" in got.detail
+
+
+@pytest.mark.parametrize("fault, words", [
+    (lambda f: top(f, warnings=[{"code": "journal_space_low", "message": "x."}]), ("every realm", "free space")),
+    (lambda f: corrupt_health(f, warnings=[{"code": "journal_near_quota", "message": "x."}]),
+     ("close to its quota", "identity journal-quota community <MiB>")),
+    (lambda f: corrupt_health(f, warnings=[{"code": "journal_over_quota", "message": "x."}]),
+     ("over its quota", "identity journal-quota community <MiB>")),
+])
+def test_a_journal_limit_warns_and_never_errors(box, fault, words):
+    """A new error in probation rolls the upgrade back, which gives no journal more room."""
+    paths, fake = box
+    fault(fake)
+    got = run(paths, fake)
+    assert got.status == "warn" and all(w in got.detail for w in words), got.detail
+    assert "are refused" in got.detail and "removing access still works" in got.detail
+    assert "move aside" not in got.detail
+
+
+def test_a_signing_log_reduced_to_totals_warns_and_says_sign_in_works(box):
+    paths, fake = box
+    top(fake, warnings=[{"code": "signer_audit_counts_only", "message": "x."}])
+    got = run(paths, fake)
+    assert got.status == "warn" and "Sign-in keeps working" in got.detail and "nothing to do" in got.detail

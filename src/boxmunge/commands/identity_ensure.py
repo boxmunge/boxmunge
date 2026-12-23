@@ -301,7 +301,8 @@ def run(paths, req: Request, *, idp_factory=None, ask=_ask_tty) -> int:
         from boxmunge.commands.identity_admin_cmd import ROOT
         idp = idp_factory()
         args = (paths, idp, req.realm, who) + ((ask,) if req.verb in TYPED_VERBS else ())
-        options = {"retire_previous_now": req.retire_previous_now} if req.verb == "keys-rotate" else {}
+        options = {"keys-rotate": {"retire_previous_now": req.retire_previous_now},
+                   "journal-quota": {"journal_quota_mib": req.journal_quota_mib}}.get(req.verb, {})
         lines, notices = ROOT[req.verb](*args, **options)
         for text in lines:
             print(text)
@@ -332,6 +333,8 @@ def main(argv: list[str] | None = None, *, paths=None, idp_factory=None, ask=_as
             shown = "brand clear" if req.verb == "brand-clear" else req.verb
             what = f"sudo {(paths or BoxPaths()).bin / 'boxmunge-identity'} probe" if req.verb == PROBE_VERB \
                 else f"sudo boxmunge-server identity {shown} {req.realm}"
+            if req.verb == "journal-quota":
+                what += f" {req.journal_quota_mib}"
             raise HelperError(EXIT_USAGE, f"{req.verb} is the owner's step and can't be run by the deploy user.",
                               f"As the supervisor: {what}")
         return run(paths or BoxPaths(), req, idp_factory=idp_factory, ask=ask)

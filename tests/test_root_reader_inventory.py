@@ -165,6 +165,7 @@ RAW_READS: dict[str, int] = {
     "identity/contract_schema.py": 1,  # the vendored contract schemas: package data in the installed code
     "identity/image_pin.py": 2,  # image_source.json and image_pin.json: package data in the installed code
     "identity/seccomp.py": 2,  # the vendored seccomp profiles.json and profiles: package data in the installed code
+    "identity/seccomp_record.py": 2,  # identity/seccomp-by-image.json and the profile copies: root's 0600 files in root's 0711 identity/
     "identity/image_check.py": 1,  # identity/service.json: root's 0600 record in root's 0711 identity/
     # identity/compose.yml: the package template, and root's 0600 render in root's 0711 identity/
     "identity/service.py": 2,

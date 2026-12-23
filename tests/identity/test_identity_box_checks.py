@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,6 +15,7 @@ from boxmunge.cert_probe import CertProbe, MISSING
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.dns_preflight import DnsReport
 from boxmunge.health_checks import identity as check
+from boxmunge.health_checks import identity_box
 from boxmunge.health_checks.identity_findings import utc
 from boxmunge.identity import host_paths
 from boxmunge.caddy_site_guard import Unchecked
@@ -54,6 +57,34 @@ def test_a_stopped_service_is_reported_once_without_asking_it(box, probes):
     got = run(*box)
     assert got.detail.count("Fix:") == 1 and "restarts the identity service on its own" in got.detail
     assert "sudo" not in got.detail                       # root's heal is still trying (idp_heal)
+
+
+def test_a_service_on_its_first_start_is_a_warning(box, probes):
+    """A slow boot or image fetch must not count as a fault: two errors in a row roll an upgrade back."""
+    probes(service=service(active=False, starting=True))
+    got = run(*box)
+    assert got.status == "warn" and "still starting" in got.detail and got.detail.count("Fix:") == 1
+
+
+def test_a_service_restarting_after_a_failure_is_still_an_error(box, probes):
+    probes(service=service(active=False, starting=True, heal_tries=1))
+    got = run(*box)
+    assert got.status == "error" and "is not running" in got.detail
+
+
+@pytest.mark.parametrize("unit, active, starting", [
+    ("active", True, False), ("activating", False, True), ("failed", False, False), ("", False, False)])
+def test_the_units_state_is_read_from_systemd(box, monkeypatch, unit, active, starting):
+    paths, _ = box
+    monkeypatch.setattr(check.subprocess, "run",
+                        lambda argv, **_kw: subprocess.CompletedProcess(argv, 0 if active else 3, unit + "\n", ""))
+    pin = SimpleNamespace(digest="sha256:" + "a" * 64)
+    monkeypatch.setattr("boxmunge.identity.service.box_pin", lambda: pin)
+    monkeypatch.setattr("boxmunge.identity.image_check.box_pin", lambda: pin)
+    monkeypatch.setattr(identity_box, "container_image", lambda docker, name: None)
+    monkeypatch.setattr(identity_box, "container_status", lambda docker, name: None)
+    state = identity_box.health_state(paths, None, check._unit_state, lambda: True, lambda p: 0)
+    assert (state["active"], state["starting"]) == (active, starting)
 
 
 def test_a_stopped_service_that_is_not_enabled_names_the_enable(box, probes):
@@ -145,16 +176,17 @@ def test_shipping_late_warns_and_nothing_for_a_day_is_an_error(box, probes):
 
 
 def test_journal_copy_errors_failures_and_sync_problems(box, probes):
-    probes(ship=ship(FRESH, errors=[{"realm": "community", "seq": 12, "message": "it was truncated."}],
+    probes(ship=ship(FRESH, errors=[{"realm": "community", "seq": 12, "message": "it was truncated."},
+                                    {"realm": "shop", "seq": None, "message": "Realm shop: no copy. Fix: Restore it."}],
                      failures=[{"realm": None, "message": "journal.export failed: no."}],
                      sync_error="remote said no", sync_warnings=["The pruned backup x could not be deleted off-box."],
                      offbox_extra={"community/journal": ["a"]}))
     got = run(*box)
     assert got.status == "error"
     for words in ("community at entry 12: it was truncated.", "journal.export failed: no.",
-                  "remote said no", "could not be deleted off-box", "Extra off-box copies of community"):
+                  "Realm shop: no copy.", "Restore it.", "remote said no", "could not be deleted off-box", "Extra off-box copies of community"):
         assert words in got.detail
-    assert "Fix:" in got.detail
+    assert "Fix:" in got.detail and "entry None" not in got.detail
 
 
 def test_an_off_box_head_beyond_the_local_journal_is_an_error(box, probes):

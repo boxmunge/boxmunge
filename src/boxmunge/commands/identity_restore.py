@@ -9,7 +9,10 @@ owner's explicit step and never runs unattended:
    always read and checked against their signatures (restore_source); a
    record signed by a key this box doesn't trust is used only once the owner
    types the first 8 characters of its fingerprint;
-3. under the realm lock: stop the three containers, place the snapshot, and
+3. the identity service writes every staged journal entry (restore_flush); entries
+   it can't write, or can't vouch for, would be lost with the old store, so the
+   owner types the realm name to go on, never with --yes;
+   then, under the realm lock: stop the three containers, place the snapshot, and
    the newest journal copies: on a rebuilt box (no journal for the realm),
    and over a rolled-back journal when the newer copy extends it;
    start; the realm is then `awaiting_finalise` and serves nothing. A place
@@ -25,9 +28,10 @@ owner's explicit step and never runs unattended:
 6. names the step that recreates each member's OIDC service, which reads
    its new secret only when its container is created (a redeploy).
 
-Every question before the place is asked first; only then is the identity
-backup lock taken, for the work (the shipping tick skips meanwhile and
-records since when).
+Every question that doesn't depend on the work is asked first; only then is the
+identity backup lock taken, for the work (the shipping tick skips meanwhile and
+records since when). The questions of steps 3 and 4 depend on it, so they are
+asked with the lock held.
 """
 from __future__ import annotations
 
@@ -37,7 +41,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from boxmunge.identity import maintenance, realms
-from boxmunge.identity.admin_client import AdminClient, IdentityRefusal
+from boxmunge.identity.admin_client import AdminClient, IdentityRefusal, NoAnswer
 from boxmunge.identity.backup import LOCK_WAIT
 from boxmunge.identity.backup_store import INSTANCE, BackupsBusy, Store
 from boxmunge.identity.idp_runtime import IdpRuntimeError, PlaceError, Runtime, wait_for_realm
@@ -47,6 +51,7 @@ from boxmunge.identity.journal_copies import JournalCopyError
 from boxmunge.identity.offbox_seal import Sealer, SealRefused, fingerprint_prefix, untrusted_notice
 from boxmunge.identity.provision import ProvisionRefused, realm_lock
 from boxmunge.identity.restore_apply import AfterFinalise, RestoreError, members_of
+from boxmunge.identity.restore_flush import CopiesNotCleared, flush
 from boxmunge.identity.restore_source import (
     SourceRefused, View, apply, candidates, checked_plain, extends, listing, newest_journal, pick_snapshot,
     survey)
@@ -194,6 +199,42 @@ class Restore:
             raise Refused(f"It wasn't accepted. {stays}", f"Run the restore again and type {args.realm} at the "
                                                           f"prompt, or put back what is missing first.")
 
+    def _flush(self, args: Args) -> None:
+        """Nothing staged is left in the store the restore replaces, or the owner accepts it."""
+        try:
+            flushed = flush(self.paths, self.idp, args.realm)
+        except CopiesNotCleared as exc:
+            raise Refused(f"The identity service's exported journal copies could not be cleared: {exc}. "
+                          f"Nothing was restored.", "Fix what it names, then run the restore again.") from exc
+        if flushed.nothing_lost:
+            return
+        why = ""
+        if flushed.refused:
+            why = f" The identity service refused to write them: {flushed.refused}"
+        elif flushed.unwritten:
+            why = f" The identity service says: {flushed.unwritten}"
+        if not flushed.left:        # it can't tell, or says nothing waits but couldn't flush the realm
+            message = (f"The identity service can't say whether every journal entry of realm {args.realm} is "
+                       f"written, and replacing its store loses any that isn't.{why}")
+        else:
+            message = (f"{flushed.left} journal entries of realm {args.realm} are not written to its journal yet, and "
+                       f"replacing its store loses them.{why}")
+        self.out(f"{message} They can be revocations (disabled users, removed passkeys, ended sessions), "
+                 f"which then can't be re-applied. Check free disk space and boxmunge health first.")
+        self._accept(args, message, "to restore without them", "Nothing was restored.")
+
+    def _call_finalise(self, args: Args, call: dict) -> dict:
+        """Finalise ends every member's OIDC secret, and the steps after it deliver new ones, so
+        without an answer the restore has to run again even when finalise itself completed."""
+        try:
+            return self.idp.call("restore.finalise", call)
+        except NoAnswer as exc:
+            raise Refused(f"{exc.message} It may still be finishing the restore, or have finished it, so realm "
+                          f"{args.realm} may be paused or already serving. Its member apps haven't been given "
+                          f"their new OIDC secrets yet, so sign-in to them fails.",
+                          "Wait a minute and check boxmunge health, then run the restore again, even if the realm "
+                          "is already serving.") from exc
+
     def _finalise(self, args: Args, journal_placed: bool | None, head: dict | None,
                   behind: dict | None) -> dict:
         """`journal_placed`: None when the box kept its journal; else whether a copy was placed."""
@@ -210,7 +251,7 @@ class Restore:
         if args.incident_cut is not None:
             call["replay_until_seq"] = args.incident_cut
         try:
-            return self.idp.call("restore.finalise", call)
+            return self._call_finalise(args, call)
         except IdentityRefusal as exc:
             gap = exc.code == "conflict" and "accept_journal_gap" in exc.fix
             rolled_back = behind is not None and exc.code == "conflict" and exc.field == "/args/expected_journal_head"
@@ -228,7 +269,11 @@ class Restore:
                 self.out("Finalising anyway accepts that revocations missing from the journal (disabled users, "
                          "removed passkeys, ended sessions) can't be re-applied.")
             self._accept(args, exc.message, "to accept the gap", stays)
-            return self.idp.call("restore.finalise", {**call, "accept_journal_gap": True})
+        try:
+            return self._call_finalise(args, {**call, "accept_journal_gap": True})
+        except IdentityRefusal as exc:
+            raise Refused(f"{exc} {stays}", "Fix what the identity service names, then run the restore "
+                                            "again.") from exc
 
     def _place(self, args: Args, record: dict) -> bool | None:
         """Place the snapshot, and the newest journal copies where the box has none (a rebuilt
@@ -343,8 +388,8 @@ class Restore:
                               "put back the previous box's signing key and record first.")
 
     def run(self, args: Args) -> int:
-        """Read and check everything, ask every question, then hold the store lock only for
-        the work (the shipping tick skips meanwhile and records that it did)."""
+        """Read and check everything, ask every question that doesn't depend on the work, then
+        hold the store lock for the work (the shipping tick skips meanwhile and records it)."""
         stopped = self._left_stopped(args.realm)
         entry = self._check_realm(args.realm, stopped)
         view = survey(self.store, self.offbox, self.sealer, args.realm)
@@ -369,6 +414,8 @@ class Restore:
         with self.store.lock(LOCK_WAIT, "identity restore"):
             for rel in apply(self.store, self.offbox, view, args.realm):
                 self.out(f"Fetched {rel} from the off-box copy.")
+            if stopped is None:
+                self._flush(args)
             return self._restore(args, view, record, members, head, behind)
 
     def _restore(self, args: Args, view: View, record: dict, members, head: dict | None,

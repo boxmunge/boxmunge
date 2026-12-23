@@ -387,7 +387,7 @@ def test_invite_name_hint_comes_from_stdin_never_argv(box, monkeypatch, capsys):
     assert box.run("invite", "shop", "--name-hint", "Sam") == 64           # argv form is gone
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"x" * 65 + b"\n")))
     assert box.run("invite", "shop", "--name-hint-stdin") == 64
-    assert "1 to 64 printable" in capsys.readouterr().err
+    assert "1 to 64 characters" in capsys.readouterr().err
 
 
 def test_probe_verb_runs_the_probe_and_is_the_owners(box, monkeypatch, capsys):
@@ -435,7 +435,8 @@ def test_every_run_recreates_the_auth_host_list(box, monkeypatch):
 
 @pytest.mark.parametrize("args", [["reconcile", "shop"], ["retire", "shop"], ["prune", "shop"],
                                   ["offbox-adopt", "shop"], ["restore", "shop"], ["brand-clear", "shop"],
-                                  ["keys-rotate", "shop"], ["keys-rotate", "shop", "--retire-previous-now"]])
+                                  ["keys-rotate", "shop"], ["keys-rotate", "shop", "--retire-previous-now"],
+                                  ["journal-quota", "shop", "2048"]])
 def test_every_root_only_verb_is_refused_for_deploy(wrapper, args):
     result = _run(wrapper, args)
     assert result.returncode == 64 and result.stdout == "" and "owner's step" in result.stderr
@@ -444,10 +445,17 @@ def test_every_root_only_verb_is_refused_for_deploy(wrapper, args):
 def test_deploy_refusal_names_a_command_the_cli_accepts(wrapper):
     assert "identity brand clear <realm>" in _run(wrapper, ["brand-clear", "shop"]).stderr
     assert "identity keys-rotate <realm>" in _run(wrapper, ["keys-rotate", "shop"]).stderr
+    assert "identity journal-quota <realm> <MiB>" in _run(wrapper, ["journal-quota", "shop", "2048"]).stderr
+
+
+@pytest.mark.parametrize("args", [["shop"], ["shop", "2g"], ["shop", "-5"], ["shop", ""], ["shop", "64", "x"]])
+def test_journal_quota_needs_a_realm_and_a_number(stubbed, args):
+    result = _run(stubbed, ["journal-quota", *args], sudo_user=None)
+    assert result.returncode == 64 and "usage: journal-quota <realm> <MiB>" in result.stderr
 
 
 @pytest.mark.parametrize("args", [["keys-rotate", "shop"], ["keys-rotate", "shop", "--retire-previous-now"], ["restore", "shop"],
-                                  ["brand-clear", "shop"]])
+                                  ["brand-clear", "shop"], ["journal-quota", "shop", "2048"]])
 def test_root_only_verbs_reach_the_helper_for_the_supervisor(stubbed, args):
     result = _run(stubbed, args, sudo_user=None)
     assert result.returncode == 0, result.stderr

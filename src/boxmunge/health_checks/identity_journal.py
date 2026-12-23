@@ -40,6 +40,10 @@ def shipping_findings(state: dict, rows: dict[str, dict], now: datetime, found: 
         else:
             found.add("error", failure["message"], _LOGS)
     for error in state["errors"]:
+        if error["seq"] is None:        # about no one copy: the message names the realm and its own fix
+            message, _, fix = error["message"].rpartition(" Fix: ")
+            found.add("error", message, fix)
+            continue
         found.add("error", f"Journal copy of realm {error['realm']} at entry {error['seq']}: {error['message']}",
                   "keep every copy as it is and follow the steps in the message")
     if state["sync_error"]:

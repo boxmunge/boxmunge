@@ -29,3 +29,8 @@ def test_pids_limit_is_the_recommended_value_and_not_below_the_minimum(role):
 @pytest.mark.parametrize("role", sorted(BUDGET))
 def test_mem_limit_is_the_recommended_value(role):
     assert SERVICES[role]["mem_limit"] == f"{BUDGET[role]['recommended_mem_limit_mib']}m"
+
+
+def test_front_has_a_fixed_open_file_limit():
+    """Its own connection cap is sized for this one; dockerd's default varies by host."""
+    assert SERVICES["front"]["ulimits"] == {"nofile": {"soft": 1024, "hard": 1024}}

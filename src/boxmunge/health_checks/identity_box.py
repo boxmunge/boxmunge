@@ -60,8 +60,8 @@ def container_status(docker, name: str) -> str | None:
     raise ServiceError(f"docker could not inspect {name}: {(result.stderr or '').strip()[-300:]}")
 
 
-def health_state(paths: BoxPaths, docker, unit_active, unit_enabled, heal_tries=None) -> dict:
-    """active and enabled, this release's pinned digest, its version once checked on this box
+def health_state(paths: BoxPaths, docker, unit_state, unit_enabled, heal_tries=None) -> dict:
+    """active, starting and enabled, this release's pinned digest, its version once checked on this box
     (else None), each container's image and state, the heal's tries in a row (idp_heal), and
     whether a restore or switch holds the service or left it stopped (maintenance).
     Raises ImageRefused for an unreadable pin or record."""
@@ -69,7 +69,8 @@ def health_state(paths: BoxPaths, docker, unit_active, unit_enabled, heal_tries=
     from boxmunge.identity.image_check import box_pin
     from boxmunge.identity.service import pinned
     record = pinned(paths)
-    return {"active": unit_active(), "enabled": unit_enabled(), "digest": box_pin().digest,
+    unit = unit_state()
+    return {"active": unit == "active", "starting": unit == "activating", "enabled": unit_enabled(), "digest": box_pin().digest,
             "version": None if record is None else record.version,
             "containers": {n: container_image(docker, n) for n in host_paths.CONTAINERS},
             "states": {n: container_status(docker, n) for n in host_paths.CONTAINERS},
@@ -100,6 +101,13 @@ def _heal_fix(state: dict, names: str) -> str:
 
 def service_findings(state: dict, found: Findings) -> bool:
     """Containers against this release's pin. False when the service is not up at all."""
+    if state["starting"] and state["heal_tries"] == 0:
+        # A first start (a boot, an upgrade's image fetch) is not a fault, and its unit's own
+        # timeout ends it. A restart by the heal follows a failure, so it stays an error.
+        found.add("warn", "The identity service is still starting, so nobody can sign in through it yet.",
+                  f"Nothing to run yet: check boxmunge health again in a few minutes. If it is still starting "
+                  f"then, {logs(UNIT)}")
+        return False
     if not state["active"]:
         found.add("error", "The identity service is not running, so nobody can sign in through it.",
                   _heal_fix(state, "its containers"))

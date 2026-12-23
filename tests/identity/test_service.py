@@ -290,8 +290,15 @@ class FailingNew(FakeDocker):
             raise service.ServiceError("boxmunge-idp-admin is unhealthy")
 
 
+def _recorded(paths, digest):
+    """The old image was started by a release that recorded its (default) seccomp profiles."""
+    from boxmunge.identity import seccomp_record
+    seccomp_record.remember(paths, digest, {})
+
+
 def test_a_new_image_that_goes_unhealthy_is_stopped_and_the_old_one_serves_again(started, switching):
     from boxmunge.identity.image_switch import SwitchFailed
+    _recorded(started, OLD)
     docker = FailingNew(image="ghcr.io/boxmunge/niobiumm@" + OLD)
     with pytest.raises(SwitchFailed, match="did not start .*unhealthy.*the old one .* runs again"):
         service.start(started, docker=docker, prepare_host=lambda p: None,
@@ -464,6 +471,16 @@ def test_identity_timers_run_nothing_unless_the_service_is_enabled(unit):
             in text.splitlines())
 
 
+@pytest.mark.parametrize("unit", ["boxmunge-identity-journal.service", "boxmunge-identity-probe.service"])
+def test_identity_jobs_wait_for_a_service_that_is_still_starting(unit):
+    """At boot the timers fire while the service starts. Ordering only: with Requires= or
+    Requisite= a service that is down would skip the job, and nothing would record a failure."""
+    lines = (UNITS / unit).read_text().splitlines()
+    [after] = [line for line in lines if line.startswith("After=")]
+    assert host_paths.UNIT in after.removeprefix("After=").split()
+    assert not [line for line in lines if line.startswith(("Requires=", "Requisite=", "BindsTo="))]
+
+
 @pytest.mark.parametrize("unit", ["boxmunge-apid-worker.service", "boxmunge-apid@.service",
                                   "boxmunge-apid-gate.service"])
 def test_no_plugin_api_unit_can_reach_the_admin_socket_or_identity_data(unit):
@@ -486,6 +503,7 @@ def test_an_offline_switch_covers_every_realm_that_is_not_retired(paths, monkeyp
 def test_after_a_failed_switch_the_old_images_paused_realms_are_alerted(started, switching):
     """The new image migrated shop before it failed: on the old image shop is store_too_new."""
     from boxmunge.identity.image_switch import SwitchFailed
+    _recorded(started, OLD)
     docker = FailingNew(image="ghcr.io/boxmunge/niobiumm@" + OLD)
     health = {"version": "0.1.0", "realms": [{"realm": "shop", "state": "store_too_new"}]}
     seen = []

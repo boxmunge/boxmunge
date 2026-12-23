@@ -194,6 +194,8 @@ Operator only (as root, not in the deploy shell):
                           key at once, for a suspected leak)
   identity brand clear <realm>
                           Return the realm to the built-in look
+  identity journal-quota <realm> <MiB>
+                          How large the realm's journal may grow
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   stash list | restore --latest

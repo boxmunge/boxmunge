@@ -24,6 +24,7 @@ Owner's steps, as root (sudo boxmunge-server identity ...):
        boxmunge identity offbox-adopt <realm>
        boxmunge identity keys-rotate <realm> [--retire-previous-now]
        boxmunge identity brand clear <realm>
+       boxmunge identity journal-quota <realm> <MiB>
 
 Application identity: the realms (shared sign-in) that projects with an
 identity: block belong to. These run over SSH and reach the identity
@@ -61,6 +62,8 @@ the realm name to confirm. keys-rotate starts a new signing key for a
 realm; --retire-previous-now also drops the old one at once, for a
 suspected key leak. brand clear returns a realm to the built-in look; a
 project whose manifest still declares brand puts it back on its next
-deploy. If the gate probe fails after a Caddy change, revert the Caddy
+deploy. journal-quota sets how large a realm's journal may grow (64 to
+65536 MiB, 1024 unless set); a journal never shrinks, and at its quota new
+sign-ups and other new access are refused. If the gate probe fails after a Caddy change, revert the Caddy
 approval with: {CADDY_APPROVAL_REVERT}.""",
 }

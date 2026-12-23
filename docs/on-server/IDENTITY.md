@@ -293,9 +293,9 @@ Day to day, the realm admin page handles invites. These commands cover the rest;
 | `identity members <realm>` | Users (by opaque id) and pending invites. |
 | `identity disable <realm> <user-id>` / `enable` | Stop or allow a user's sign-in; disabling ends their sessions and refresh tokens. `<user-id>` is the id `members` shows, never an email. |
 | `identity reinvite <realm> <user-id> [--ttl SECONDS]` | A lost authenticator: removes the user's passkeys and sessions and prints a new enrolment link. |
-| `identity rotate-secret <project> [--staging] [--revoke-previous] [--revoke-sessions]` | A new client secret, written to `identity.env` (`identity-staging.env` with `--staging`) and never shown. |
+| `identity rotate-secret <project> [--staging] [--revoke-previous] [--revoke-sessions]` | A new client secret, written to `identity.env` (`identity-staging.env` with `--staging`) and never shown. `--revoke-previous` stops the old secret at once and also voids the enrolments that client started and nobody finished. |
 
-**Leaks.** `rotate-secret --revoke-previous` for a leaked client secret (the old one stops working at once); `--revoke-sessions` also ends every sign-in family of that client, so everyone signs in again; root `keys-rotate --retire-previous-now` for a suspected signing-key leak.
+**Leaks.** `rotate-secret --revoke-previous` for a leaked client secret (the old one stops working at once, and so do the enrolments that client started and nobody finished); `--revoke-sessions` also ends every sign-in family of that client, so everyone signs in again; root `keys-rotate --retire-previous-now` for a suspected signing-key leak.
 
 **A realm that is not ready.** `identity realms` and `identity status` show the realm's state and, for any state but `ready`, say what to do. `store_not_migrated` means a data upgrade failed at start-up: the identity service retries at every start, and if it persists you can roll the realm back with `sudo boxmunge-server identity restore <realm> --pre-upgrade` or upgrade again.
 
@@ -308,8 +308,11 @@ The owner's steps run as root (`sudo boxmunge-server identity ...`); the deploy 
 | `identity prune <realm>` | Purge the realm's disabled roles and their assignments. |
 | `identity restore <realm> (<snapshot> \| --pre-upgrade) [--incident-cut N] [--yes]` | Put a realm back from a snapshot, or from just before the last upgrade, and finish it. Every realm pauses while the identity service restarts. |
 | `identity offbox-adopt <realm>` | Make the realm's off-box records this box's own after a rebuild or a rollback. You type the realm name. |
-| `identity keys-rotate <realm> [--retire-previous-now]` | A new signing key at once. The old key stays valid for 24 hours unless `--retire-previous-now`. |
+| `identity keys-rotate <realm> [--retire-previous-now]` | A new signing key at once. The old key stays valid for 24 hours unless `--retire-previous-now`, which also retires a key still in its 24 hours from an earlier rotation. |
 | `identity brand clear <realm>` | Return the realm to the built-in look. A member project whose manifest still declares `brand` puts it back at its next deploy; remove `brand` there to keep it cleared. |
+| `identity journal-quota <realm> <MiB>` | How large the realm's journal may grow, 64 to 65536 MiB (1024 unless set). Later deploys keep it. |
+
+**Journal size and disk space.** Every change in a realm is written to its journal, which never shrinks. `boxmunge health` warns when a journal reaches three quarters of its quota, and again when it is over. Over the quota, the identity service refuses new access in that realm (sign-ups, enabling a user, new passkeys, new roles) with `503`; removing access still works. Check that the realm's activity is expected, then raise the quota. The same refusals apply to every realm while the disk holding the journals has under 1 GiB free; free some space or grow the disk, and the service resumes by itself.
 
 `rollback <project> --leave-realm` lets a rollback to a release without `identity:` take the project out of its realm; a rollback never changes a project's realm otherwise.
 

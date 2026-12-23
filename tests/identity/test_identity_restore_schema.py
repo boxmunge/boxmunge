@@ -2,8 +2,8 @@
 """`identity restore --pre-upgrade` after a rollback: only a snapshot the running identity
 service can read is picked (0.14.0-rc.1 rehearsal X1).
 
-The rehearsal: A -> v3 migrated the realm to store schema 3; the switch back to A
-snapshotted it first (a pre-upgrade snapshot holding schema 3), and A then showed the
+The rehearsal: A -> v3 migrated the realm to store schema 5; the switch back to A
+snapshotted it first (a pre-upgrade snapshot holding schema 5), and A then showed the
 realm store_too_new. The printed remedy, --pre-upgrade, took that newest snapshot and
 the restore came back store_too_new again.
 """
@@ -33,17 +33,17 @@ def _switch_snapshot(box, pin: str) -> dict:
 
 @pytest.fixture
 def rolled_back(ibox):
-    """A daily (schema 2), the snapshot before A -> v3 (schema 2), v3 migrates the store,
-    the snapshot before v3 -> A (schema 3), and A runs again (reads schema 2)."""
+    """A daily (schema 4), the snapshot before A -> v3 (schema 4), v3 migrates the store,
+    the snapshot before v3 -> A (schema 5), and A runs again (reads schema 4)."""
     ibox.deploy("shop", manifest("shop"))
     tick(ibox.backups())
     ibox.later(minutes=1)
     before_upgrade = _switch_snapshot(ibox, PIN_V3)
-    ibox.fake.store_schema = 3
+    ibox.fake.store_schema = 5
     ibox.later(minutes=5)
     before_rollback = _switch_snapshot(ibox, PIN_A)
-    ibox.fake.store_schema = 2
-    assert (before_upgrade["store_schema"], before_rollback["store_schema"]) == (2, 3)
+    ibox.fake.store_schema = 4
+    assert (before_upgrade["store_schema"], before_rollback["store_schema"]) == (4, 5)
     return ibox, before_upgrade, before_rollback
 
 
@@ -53,7 +53,7 @@ def test_pre_upgrade_passes_over_the_snapshot_the_rollback_switch_took(rolled_ba
     assert run("shop", "--pre-upgrade", "--yes") == 0
     assert f"Restoring realm shop from {before_upgrade['file']}" in run.text()
     assert (f"Passed over {before_rollback['file']} (taken {before_rollback['taken_at']}): it holds store "
-            f"schema 3, newer than this identity service reads (2).") in run.text()
+            f"schema 5, newer than this identity service reads (4).") in run.text()
     assert run.notices == [f"Realm shop was restored from snapshot {before_upgrade['file']} by the owner."]
 
 
@@ -63,7 +63,7 @@ def test_a_named_snapshot_too_new_to_read_is_refused_naming_the_one_to_use(rolle
     with pytest.raises(SourceRefused) as refused:
         run("shop", before_rollback["file"], "--yes")
     text = str(refused.value)
-    assert "holds store schema 3, newer than this identity service reads (2)" in text
+    assert "holds store schema 5, newer than this identity service reads (4)" in text
     assert f"sudo boxmunge-server identity restore shop {before_upgrade['file']}" in text
     assert run.runtime.calls == []                     # refused before anything stopped
 
@@ -72,10 +72,10 @@ def test_with_no_readable_pre_upgrade_snapshot_the_refusal_names_the_newest_read
     ibox.deploy("shop", manifest("shop"))
     tick(ibox.backups())
     daily = ibox.store.snapshot_records("shop")[-1]
-    ibox.fake.store_schema = 3
+    ibox.fake.store_schema = 5
     ibox.later(minutes=5)
     _switch_snapshot(ibox, PIN_A)
-    ibox.fake.store_schema = 2
+    ibox.fake.store_schema = 4
     run = Run(ibox)
     with pytest.raises(SourceRefused, match="Every pre-upgrade snapshot of realm shop holds data newer") as refused:
         run("shop", "--pre-upgrade", "--yes")
@@ -88,4 +88,4 @@ def test_the_listing_shows_each_snapshots_store_schema(rolled_back):
     with pytest.raises(Exception, match="Name the snapshot"):
         run("shop")
     assert f"  {before_rollback['file']}  (pre-upgrade, taken {before_rollback['taken_at']}" in run.text()
-    assert "store schema 3)" in run.text() and "store schema 2)" in run.text()
+    assert "store schema 5)" in run.text() and "store schema 4)" in run.text()

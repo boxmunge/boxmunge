@@ -29,6 +29,19 @@
           },
           "bytes": {
             "$ref": "https://niobiumm.example/contract/v2/common.json#/$defs/count"
+          },
+          "flush": {
+            "type": "string",
+            "enum": [
+              "done",
+              "not_ready",
+              "failed"
+            ],
+            "description": "Realm journals only: whether the realm's staged events were flushed before the copy. `not_ready`: the realm is not ready (or has an unfinished operation), so nothing was flushed. `failed`: the flush was tried and failed."
+          },
+          "flush_message": {
+            "type": "string",
+            "description": "Present when `flush` is not `done`: a plain sentence saying why."
           }
         },
         "required": [
@@ -38,6 +51,44 @@
           "last_hash",
           "sha256",
           "bytes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "not_copied": {
+      "type": "array",
+      "description": "Realm journals that could not be copied. The other journals are still exported.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "journal": {
+            "type": "string",
+            "pattern": "^rlm_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+          },
+          "message": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "flush": {
+            "type": "string",
+            "enum": [
+              "done",
+              "not_ready",
+              "failed"
+            ],
+            "description": "Realm journals only: whether the realm's staged events were flushed before the copy. `not_ready`: the realm is not ready (or has an unfinished operation), so nothing was flushed. `failed`: the flush was tried and failed."
+          },
+          "flush_message": {
+            "type": "string",
+            "description": "Present when `flush` is not `done`: a plain sentence saying why."
+          }
+        },
+        "required": [
+          "journal",
+          "message",
+          "fix"
         ],
         "additionalProperties": false
       }

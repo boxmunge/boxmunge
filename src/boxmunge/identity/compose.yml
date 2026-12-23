@@ -77,6 +77,9 @@ services:
     networks: [ingress]
     mem_limit: 96m
     pids_limit: 64
+    # front takes 256 connections at most, plus three files per open store.
+    ulimits:
+      nofile: {soft: 1024, hard: 1024}
     depends_on:
       signer: {condition: service_healthy}
       admin: {condition: service_healthy}

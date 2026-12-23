@@ -172,13 +172,18 @@ def render_compose(paths, image: str, profiles: dict[str, bytes] | None = None) 
         RUN=str(host_paths.RUN_ROOT), TOKEN_DIR=str(host_paths.token_dir(paths)), **opts)
 
 
-def _write_compose(paths, image: str) -> bool:
-    """Write compose.yml and the seccomp profiles it names; True when it changed (or is new)."""
+def _write_compose(paths, image: str, profiles: dict[str, bytes] | None = None, protect: str | None = None) -> bool:
+    """Write compose.yml and the seccomp profiles it names, recording them for the image's digest
+    (identity.seccomp_record); True when it changed (or is new). `profiles` are this release's
+    unless given: an image put back is given the ones it ran with. `protect` is the digest being
+    switched away from, kept in the record (seccomp_record.remember)."""
     from boxmunge.fileutil import atomic_write_bytes
-    from boxmunge.identity import seccomp
-    profiles = seccomp.role_profiles()
+    from boxmunge.identity import seccomp, seccomp_record
+    root = host_paths.identity_root(paths)
+    profiles = seccomp.role_profiles() if profiles is None else profiles
     path, text = host_paths.compose_file(paths), render_compose(paths, image, profiles).encode()
-    seccomp.install(host_paths.identity_root(paths), profiles)
+    seccomp.install(root, profiles)
+    seccomp_record.remember(paths, _digest_of(image), profiles, protect)
     try:
         if path.read_bytes() == text:   # root's 0600 file in root's 0711 identity/
             return False
@@ -188,13 +193,14 @@ def _write_compose(paths, image: str) -> bool:
     return True
 
 
-def _up(paths, image: str, docker: Docker, *, exists: bool) -> None:
+def _up(paths, image: str, docker: Docker, *, exists: bool, profiles: dict[str, bytes] | None = None,
+        protect: str | None = None) -> None:
     """compose up on `image`. Compose leaves a running container running, so
     whatever runs is stopped first, in order, when the definition changed
     (Compose would recreate signer and admin while front still runs) or when
     only some of the three run (one started outside the unit, say): the unit
-    starts all three, signer first."""
-    changed = _write_compose(paths, image)
+    starts all three, signer first. `profiles` and `protect` as for _write_compose."""
+    changed = _write_compose(paths, image, profiles, protect)
     if exists:
         states = {name: docker.status(name) for name in host_paths.STOP_ORDER}
         running = [name for name, state in states.items() if state == "running"]
@@ -253,7 +259,7 @@ def start(paths, *, docker: Docker | None = None, progress: Callable[[str], None
 
 
 def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> list[str]:
-    from boxmunge.identity import image_switch
+    from boxmunge.identity import image_switch, seccomp_record
     verified = ensure_image(paths, box_pin(), _release())
     if not docker.network_exists(INGRESS):
         raise ServiceError(f"The {INGRESS} network does not exist, so front would have no way to Caddy. Start "
@@ -274,8 +280,9 @@ def _start(paths, docker: Docker, progress, backups_factory, prepare_host) -> li
         snapshots = lambda: offline_snapshots(backups, from_digest, _realm_ids(paths), progress)  # noqa: E731
     try:
         image_switch.switch(backups, from_digest, verified.digest, stop=lambda: stop_containers(docker),
-                            start=lambda: _up(paths, verified.reference, docker, exists=False),
-                            fallback=lambda: _up(paths, running, docker, exists=False),
+                            start=lambda: _up(paths, verified.reference, docker, exists=False, protect=from_digest),
+                            fallback=lambda: _up(paths, running, docker, exists=False,
+                                                 profiles=seccomp_record.recall(paths, from_digest), protect=from_digest),
                             snapshots=snapshots, progress=progress)
     except image_switch.SwitchFailed as failed:
         if failed.old_runs:

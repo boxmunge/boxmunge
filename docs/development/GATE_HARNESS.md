@@ -115,9 +115,9 @@ It needs `gh`, `git`, `cosign`, `docker buildx` and `curl`. Assets and evidence 
 
 | ID | Passes when |
 |---|---|
-| `REL-VIEW` | `gh release view` shows the release is not a draft, the prerelease flag matches the version, and every asset is there (tarball, installer with .sig and .cert, sbom.json, SHA256SUMS with .sig and .cert, upgrade-notes.json). |
+| `REL-VIEW` | `gh release view` shows the release is not a draft, the prerelease flag matches the version, and every asset is there (tarball, installer with .sig and .cert, sbom.json, SHA256SUMS with .sig and .cert, upgrade-notes.json, and from 0.14 the two identity service SBOMs). |
 | `TAG-COMMIT` | The tag exists on GitHub. With `--expect-commit`, its commit starts with that value. |
-| `SHA256SUMS` | SHA256SUMS lists the installer, tarball, upgrade notes and SBOM, and every entry matches the downloaded file. |
+| `SHA256SUMS` | SHA256SUMS lists the installer, tarball, upgrade notes and SBOM (from 0.14 also the two identity service SBOMs), and every entry matches the downloaded file. |
 | `COSIGN-SUMS` | `cosign verify-blob` on SHA256SUMS passes against `release.yml@refs/tags/v<version>`. |
 | `COSIGN-INSTALLER` | The same check on `boxmunge-install.sh`. |
 | `STARTER-PLATFORMS` | `ghcr.io/boxmunge/dashboard-starter:<version>` is an index with linux/amd64 and linux/arm64 (attestations are left out). |

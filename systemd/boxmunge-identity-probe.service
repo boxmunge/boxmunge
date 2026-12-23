@@ -1,6 +1,9 @@
 [Unit]
 Description=boxmunge identity gate probe (the Caddy that runs gates every realm's routes)
-After=docker.service
+# Waits for an identity service that is still starting (at boot, or a restart):
+# the live checks reach it through Caddy. Ordering only: when the service is
+# down, this still runs and records what failed.
+After=docker.service boxmunge-idp.service
 # Runs only while the identity service is enabled: a box without identity, or
 # whose last realm was retired, skips it.
 ConditionPathExists=/etc/systemd/system/multi-user.target.wants/boxmunge-idp.service
