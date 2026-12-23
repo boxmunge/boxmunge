@@ -15,6 +15,7 @@ import time
 from boxmunge.bounded_run import run_bounded
 
 CONTAINER = "boxmunge-gate"
+UNIT = "boxmunge-gate.service"
 TIMEOUT = 20.0
 SETTLE = 4.0
 POLL = 0.5
