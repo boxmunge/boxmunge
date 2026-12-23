@@ -90,6 +90,8 @@ def restart(paths, *, tolerate_ui_failure=False):
     if tolerate_ui_failure:
         from boxmunge.plugin_report import republish_after_upgrade
         republish_after_upgrade(paths)
+        from boxmunge.identity.auth_sites import sync_after_upgrade
+        sync_after_upgrade(paths)
     else:
         from boxmunge.plugin_host import republish_ui_sites
         republish_ui_sites(paths)

@@ -356,6 +356,8 @@ def _run_full(
     restart = _restart(paths, 4, 5, regen.refused, excluded)
     from boxmunge.plugin_report import republish_after_upgrade
     republish_after_upgrade(paths)
+    from boxmunge.identity.auth_sites import sync_after_upgrade
+    sync_after_upgrade(paths)
     prune_stashes(paths, keep=5)
 
     print("\n[5/5] Post-upgrade validation")
