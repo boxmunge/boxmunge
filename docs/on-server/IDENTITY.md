@@ -125,7 +125,7 @@ What the app sees:
 
 - **No identity headers.** The gate is access control only. If the app needs to know who the person is, use OIDC. This keeps the model simple: an app that trusted an identity header would only be safe if nothing else could reach it.
 - Client-sent `X-Original-URL`, `X-Rewrite-URL`, `X-Forwarded-Uri`, `X-Forwarded-Method` and any `X-Boxmunge-*` headers are removed on gated hosts before the check.
-- The gate's own cookies (`__Host-bm-gate` and `__Host-bm-gate-txn`) are removed from the `Cookie` header sent to the app, and an app that tries to set a cookie with either name has it dropped. The app's other cookies are untouched.
+- The gate's own cookies (`__Host-bm-gate` and `__Host-bm-gate-txn`) are removed from the `Cookie` header sent to the app, and an app that tries to set a cookie with either name has it dropped. The app's other cookies are untouched. In the other direction, the identity service gets only the cookies it reads (names starting `__Host-nbm-` or `__Host-bm-gate`), never the app's own.
 - Paths such as `/admin*` also cover case and encoding variants (`/Admin`, `/%61dmin`, `//admin`): they stay gated.
 
 **Staging.** A gated route stays gated on `staging.<host>`. The staging site is registered as its own gated host in the same realm, with its own OIDC client labelled `<project>-staging` and its own secret in `identity-staging.env`. A production secret never sits in staging next to copied production data.

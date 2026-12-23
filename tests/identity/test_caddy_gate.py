@@ -7,12 +7,13 @@ vectors is tests/integration/test_identity_gate_caddy.py.
 """
 from __future__ import annotations
 
+import itertools
 import re
 
 import pytest
 
 from boxmunge import caddy
-from boxmunge.identity import caddy_gate
+from boxmunge.identity import auth_sites, caddy_gate
 from boxmunge.identity.membership import gate_route_id
 from boxmunge.identity.model import GATE_STRIP_HEADERS
 from tests.identity import caddy_gate_cases as c
@@ -80,6 +81,49 @@ def test_no_gate_cookie_survives_odd_spellings(site, path, sent):
     # Parsers that also split on whitespace or commas (Python's SimpleCookie).
     for value in out:
         assert not re.search(rf"(^|[\s;,]){re.escape(GATE)}(-txn)?\s*=", value)
+
+
+# --- the cookies front gets ----------------------------------------------------
+
+def _front_ops() -> dict[str, list]:
+    sites = _sites()
+    ops = {f"{site} {path}": c.front_rewrites(c.handle_block(sites[site], path))
+           for site, path in [*ROUTES, ("production", caddy_gate.GATE_PATH), ("staging", caddy_gate.GATE_PATH)]}
+    ops["auth host"] = c.front_rewrites(c.handle_block(auth_sites.generate(["auth.example.com"]), "/r/*"))
+    return ops
+
+
+def test_every_request_to_front_has_the_cookie_lines_in_order():
+    want = [("up", "Cookie", caddy_gate.FRONT_COOKIE_DROP, ""), ("up", "Cookie", caddy_gate.COOKIE_TIDY, "")]
+    assert all(ops == want for ops in _front_ops().values())
+    # Nothing Caddy would read as a placeholder, a quote or a lookahead.
+    assert not set('{}"`?') & set(caddy_gate.FRONT_COOKIE_DROP)
+
+
+@pytest.mark.parametrize("case", c.FRONT_COOKIE_CASES)
+def test_front_gets_only_the_cookies_it_reads(case):
+    sent, want = c.FRONT_COOKIE_CASES[case]
+    for where, ops in _front_ops().items():
+        assert c.apply(ops, "up", "Cookie", sent) == want, where
+
+
+def test_no_allowed_pair_is_lost_in_any_arrangement():
+    pieces = ["a=1", "__Host-bm-gate=g", " __Host-nbm-pre=p", "", " ", "__Ho", " _", '"', "=", "__Host-x=1"]
+    ops = _front_ops()["auth host"]
+    for sent in itertools.product(pieces, repeat=4):
+        (out,) = c.apply(ops, "up", "Cookie", [";".join(sent)])
+        allowed = [p.strip() for p in sent if p.strip().startswith(caddy_gate.FRONT_COOKIE_PREFIXES)]
+        kept = c.app_pairs([out])
+        assert [p for p in kept if p.startswith(caddy_gate.FRONT_COOKIE_PREFIXES)] == allowed, sent
+        assert set(kept) - set(allowed) <= {"__Ho", "_"}, sent
+
+
+@pytest.mark.parametrize("prefixes", [("ab", "ac"), ("ab", "abc"), ("x-]", "x^"), ("k",)])
+def test_the_pattern_follows_the_prefixes(prefixes):
+    pattern = caddy_gate.cookie_drop_pattern(prefixes)
+    for chars in itertools.product("abckx-]^", repeat=3):
+        name = "".join(chars)
+        assert bool(re.search(pattern, f"{name}=1")) is not name.startswith(prefixes), (prefixes, name)
 
 
 # --- response Set-Cookie: odd spellings ---------------------------------------
