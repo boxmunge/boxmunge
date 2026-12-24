@@ -763,7 +763,7 @@ if [[ "${FROM_UPGRADE_SHIM}" -eq 0 ]]; then
     echo "${INSTALLED_VERSION}" > "${BOXMUNGE_ROOT}/config/version"
 fi
 
-# Last of the steps that change the host: it starts the AIDE database rebuild in
+# Last of the steps that change the host: it starts the AIDE database (re)build in
 # the background, and a file written behind the rebuild's disk walk would be listed
 # as added every day. An install that stops before this point starts no rebuild.
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" \

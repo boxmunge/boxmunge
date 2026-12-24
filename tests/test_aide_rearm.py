@@ -85,13 +85,6 @@ def test_a_job_that_never_reached_a_verdict_is_started_by_the_next_upgrade(tmp_p
     assert result.returncode == 0 and "_aide-rebaseline" in runs
 
 
-def test_a_fresh_install_is_unchanged_and_writes_this_generation(tmp_path) -> None:
-    result, _, runs = _dropin(tmp_path, BOXMUNGE_AIDE_FRESH="1")
-    assert result.returncode == 0 and runs == "" and _marker(tmp_path) == f"{GEN}\n"
-    result, _, runs = _dropin(tmp_path)   # its first upgrade
-    assert result.returncode == 0 and runs == ""
-
-
 def test_a_running_rebaseline_is_not_started_twice_on_a_re_arm(tmp_path) -> None:
     _box(tmp_path, "")
     (tmp_path / "load-state").write_text("loaded\n")

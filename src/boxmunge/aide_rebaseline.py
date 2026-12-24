@@ -23,6 +23,11 @@ database), never to aide.conf's database_out: Debian's daily check
 database_new name that file; every other line, database_in and the
 @@x_include of aide.conf.d included, is kept. No reliance on -A/-B ordering.
 
+A fresh install has no old database to compare with. While its own mark
+(paths.aide_first_build, made by bootstrap/aide.sh only where AIDE had no database)
+says so, the first database is built without a check. A database missing
+without that mark is a failure, never rebuilt.
+
 The record is upgrade-root/aide-rebaseline.json (root_record: root's alone).
 """
 from __future__ import annotations
@@ -57,6 +62,12 @@ CHECK_TIMEOUT = 3 * 3600
 # 2: 0.13.7 (auditd's rules and links, systemctl enable and mask links).
 # 3: 0.14.1 (the owner's keys in /etc/boxmunge, the access record in /var/lib/boxmunge).
 GENERATION = 3
+# Puts back what may have been removed; without the option dpkg leaves a deleted
+# aide.conf (a conffile) deleted.
+PUT_BACK = "sudo apt-get install --reinstall -o Dpkg::Options::=--force-confmiss aide aide-common"
+# A build without them would take in Docker's data and still count as done.
+NO_RULES = (f"boxmunge's rules file {RULES} is missing. Run the installer again, or wait for the next "
+            "upgrade: either writes the file and then builds the database")
 REFUSED = ("AIDE found changes outside boxmunge's paths; its database was not rebuilt. "
            "Review the AIDE report")
 _SECTIONS = ("Added entries:", "Removed entries:", "Changed entries:")
@@ -182,14 +193,59 @@ def _differences(report: subprocess.CompletedProcess[str], root: Path, what: str
         return [], f"the AIDE {what} report could not be read ({e})"
 
 
+def first_build_due(paths: BoxPaths) -> bool:
+    """This box was installed without an AIDE database, and its first is not built yet."""
+    return (root_record.dir_ok(paths, create=False, what="the mark of AIDE's first build")
+            and paths.aide_first_build.exists())
+
+
+def _missing(paths: BoxPaths, what: str, skip: str) -> tuple[str, str]:
+    """AIDE cannot run here. While the first database is due that is a failure, and
+    health says what to put back; on any other box there is nothing to do."""
+    if not first_build_due(paths):
+        raise Skipped(skip)
+    return _done(paths, "failed", f"{what} is missing; first put it back with '{PUT_BACK}'")
+
+
+def _first_build(paths: BoxPaths, db: Path, private_conf: str) -> tuple[str, str]:
+    """Build the first database and move it into place, then drop the mark: from
+    here on this box's database is compared before it is ever replaced."""
+    if not RULES.is_file():
+        return _done(paths, "failed", NO_RULES)
+    db_out = db.with_name(PRIVATE_NAME)
+    conf: Path | None = None
+    try:
+        db_out.unlink(missing_ok=True)
+        conf = _write_config(db.parent, private_conf)
+        init = _run("--init", config=conf)
+        if init.returncode != 0 or not db_out.is_file():
+            return _done(paths, "failed", f"aide --init failed (exit {init.returncode}): "
+                                          f"{(init.stderr or init.stdout).strip()[-300:]}")
+        db_out.chmod(0o600)
+        st = db.parent.stat()   # Debian's daily check runs as the directory's owner
+        os.chown(db_out, st.st_uid, st.st_gid)
+        os.replace(db_out, db)
+    except subprocess.TimeoutExpired:
+        return _done(paths, "failed", f"aide --init did not finish within {CHECK_TIMEOUT // 3600} hours")
+    except OSError as e:
+        return _done(paths, "failed", f"the new database could not be moved into place ({e})")
+    finally:
+        if conf is not None:
+            conf.unlink(missing_ok=True)
+        db_out.unlink(missing_ok=True)
+    paths.aide_first_build.unlink()
+    return _done(paths, "built", "AIDE's first database was built under boxmunge's rules")
+
+
 def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     """Do the check and, when it is safe, the rebuild. Returns (status, message);
-    raises Skipped when AIDE is not there. The record is written for every
-    outcome but a skip. The database is only ever replaced after a second look:
+    raises Skipped when AIDE is not there and no first build is due (_missing). The
+    record is written for every outcome but a skip. The database is only ever replaced after a second look:
     `--init` walks the disk again, so what changed since the check is compared
     (old database against the new) and must pass the same filter."""
     if shutil.which(AIDE) is None or not CONFIG.is_file():
-        raise Skipped("AIDE is not installed on this box")
+        what = "the aide program" if shutil.which(AIDE) is None else f"AIDE's config {CONFIG}"
+        return _missing(paths, what, "AIDE is not installed on this box")
     try:
         main, included = _config_parts()
         db = _database(main, included)
@@ -199,9 +255,13 @@ def rebaseline(paths: BoxPaths, root: Path) -> tuple[str, str]:
     db_out = db.with_name(PRIVATE_NAME)
     if not db.is_file():
         if not db.parent.is_dir():
-            raise Skipped(f"AIDE has no database directory {db.parent}")
+            return _missing(paths, f"AIDE's database directory {db.parent}", f"AIDE has no database directory {db.parent}")
+        if first_build_due(paths):
+            return _first_build(paths, db, private_conf)
         return _done(paths, "failed", f"AIDE's database {db} is missing, so its daily check has nothing to compare with; "
                                      "run aideinit to make one")
+    if first_build_due(paths):
+        paths.aide_first_build.unlink()   # there is a database after all, so it is checked like any other
     try:
         check = _run("--check")
     except subprocess.TimeoutExpired:
@@ -258,6 +318,19 @@ def _done(paths: BoxPaths, status: str, message: str, examples: list[str] | None
 def failed(paths: BoxPaths, message: str) -> tuple[str, str]:
     """Record that no verdict was reached, for health; returns what rebaseline would."""
     return _done(paths, "failed", message)
+
+
+def first_build_row(paths: BoxPaths, running: bool) -> tuple[str, str]:
+    """(status, detail) for the AIDE health row while the first database is due."""
+    if running:
+        return "ok", "AIDE installed; its first database is being built in the background"
+    if CONFIG.is_file() and not RULES.is_file():
+        return "warn", f"AIDE checks nothing yet, because its first database was not built: {NO_RULES}"
+    doc = root_record.read_json(paths, paths.aide_rebaseline, "the AIDE rebaseline record")
+    why = doc.get("message") if doc.get("status") == "failed" else None
+    return "warn", ("AIDE checks nothing yet, because its first database was not built: "
+                    f"{one_line(why, 500) if why else 'the build was cut off'}. "
+                    "Build it with: sudo boxmunge-server _aide-rebaseline")
 
 
 def health_row(paths: BoxPaths) -> tuple[str, str] | None:

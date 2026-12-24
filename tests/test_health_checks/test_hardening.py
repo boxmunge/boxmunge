@@ -1,5 +1,6 @@
 """Tests for hardening health checks (unit tests with mocked subprocess)."""
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 import subprocess
 
@@ -428,3 +429,54 @@ def test_aide_row_stays_ok_when_the_rebaseline_was_refused_and_warns_when_it_fai
     root_record.write_json(paths, paths.aide_rebaseline, {"status": "failed", "message": "aide --init failed (exit 1); the old database was kept"}, "x")
     check = hardening.check_aide_status(paths)
     assert check.status == "warn" and check.detail.startswith("aide --init failed") and "sudo" not in check.detail
+
+
+@pytest.mark.parametrize("due, loaded, failure, status, said", [
+    (True, True, None, "ok", "first database is being built"),
+    (True, True, "aide --init failed (exit 17)", "ok", "first database is being built"),   # a second try runs
+    (True, False, None, "warn", "the build was cut off"),
+    (True, False, "aide --init failed (exit 17)", "warn", "aide --init failed (exit 17)"),
+    (False, True, None, "warn", "database not initialised"),
+    (False, False, None, "warn", "database not initialised"),
+])
+def test_without_a_database_only_a_first_build_that_runs_is_ok(paths, monkeypatch, due, loaded, failure, status, said) -> None:
+    from boxmunge import root_record
+    from boxmunge.health_checks import hardening
+    paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
+    if due:
+        paths.aide_first_build.touch()
+    if failure:
+        root_record.write_json(paths, paths.aide_rebaseline, {"status": "failed", "message": failure}, "x")
+    monkeypatch.setattr(hardening, "_run", lambda argv, **k: MagicMock(
+        returncode=0, stdout="/usr/bin/aide" if argv[0] == "which" else "loaded\n" if loaded else "not-found\n"))
+    real = Path.exists
+    monkeypatch.setattr("pathlib.Path.exists", lambda self: False if str(self).startswith("/var/lib/aide") else real(self))
+    check = hardening.check_aide_status(paths)
+    assert check.status == status and said in check.detail
+    assert ("sudo boxmunge-server _aide-rebaseline" in check.detail) == (due and status == "warn")
+
+
+@pytest.mark.parametrize("due, root, said", [(True, True, "the aide program is missing"),
+                                             (True, False, "AIDE not installed"), (False, True, "AIDE not installed")])
+def test_a_missing_aide_program_names_the_way_out_to_root_while_the_first_build_is_due(
+        paths, monkeypatch, due, root, said) -> None:
+    from boxmunge import root_record
+    from boxmunge.health_checks import hardening
+    paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
+    if due:
+        paths.aide_first_build.touch()
+        root_record.write_json(paths, paths.aide_rebaseline, {"status": "failed", "message": "the aide program is missing"}, "x")
+    monkeypatch.setattr(hardening, "running_as_root", lambda: root)
+    monkeypatch.setattr(hardening, "_run", lambda argv, **k: MagicMock(returncode=1 if argv[0] == "which" else 0, stdout="not-found\n"))
+    check = hardening.check_aide_status(paths)
+    assert check.status == "warn" and said in check.detail
+
+
+def test_a_half_made_first_database_does_not_count_as_one(paths, monkeypatch) -> None:
+    """aideinit run by hand and cut off leaves aide.db.new alone."""
+    from boxmunge.health_checks import hardening
+    paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
+    paths.aide_first_build.touch()
+    monkeypatch.setattr(hardening, "_run", lambda *a, **k: MagicMock(returncode=0, stdout="not-found\n"))
+    monkeypatch.setattr("pathlib.Path.exists", lambda self: self.name in ("aide.db.new", "aide-first-build"))
+    assert hardening.check_aide_status(paths).status == "warn"
