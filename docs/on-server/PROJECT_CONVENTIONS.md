@@ -729,11 +729,17 @@ app before it judges the smoke test:
    again every 3 seconds until about 60 seconds have passed since the wait ended, and reports the
    failure once, if it is still failing then. If every service has a healthcheck and all are healthy,
    the first result is final.
-3. A container that has exited, keeps restarting or reports unhealthy ends the waiting and the
-   retrying at once. The smoke test then runs once and its result decides: a project whose
-   healthcheck is never satisfied but whose smoke test passes still deploys, with a warning that
-   names the service. A failure names it too.
-4. A smoke test that could not be run at all (see below) is not retried.
+3. A container that has exited for good (restart policy `no`) or reports unhealthy ends the
+   waiting and the retrying at once. The smoke test then runs once and its result decides: a
+   project whose healthcheck is never satisfied but whose smoke test passes still deploys, with a
+   warning that names the service. A failure names it too.
+   A container that Docker is bringing back (restarting, or exited with a restart policy that
+   starts it again) counts as still starting, because many apps exit a few times while their
+   database comes up. A service seen restarting for 30 seconds is reported as "keeps restarting",
+   as above; the 30 seconds begin again once it has run without restarting for 10 seconds.
+4. A smoke test that could not be run at all (see below) is not retried, unless a service is
+   restarting or starting, since the script cannot start in a container that is between restarts.
+   A restarting service allows the retries even when every service has a healthcheck.
 
 Declare a `healthcheck` with `start_period` and `start_interval`, so that a fast start is noticed
 within seconds (`templates/project/compose.yml.template` has an example). The periodic check,

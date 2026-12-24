@@ -103,13 +103,6 @@ def test_exited_container_ends_the_wait_at_once():
     assert result.message == "not up yet\n(worker exited with code 1)"
 
 
-def test_restarting_container_ends_the_wait_at_once():
-    w = World([[box("web", restarting=True, policy="always")]], [FAIL])
-    w.go()
-    assert w.now == 0 and w.runs == 1
-    assert "web keeps restarting" in w.lines[0]
-
-
 def test_unhealthy_early_stop_and_no_retries_even_without_healthcheck_elsewhere():
     w = World([[box("web", health="unhealthy"), box("db")]], [FAIL])
     result = w.go()
@@ -128,7 +121,7 @@ def test_failure_found_while_retrying_stops_the_retries():
     crashed = [box("web", running=False, exit_code=137)]
     w = World([[box("web")], [box("web")], crashed], [FAIL])
     result = w.go()
-    assert w.runs == 3
+    assert w.runs == 2
     assert "web exited with code 137" in result.message
 
 
@@ -158,7 +151,7 @@ def test_smoke_that_could_not_run_is_not_retried():
 
 def test_could_not_run_is_retried_only_while_a_container_is_starting():
     # A restart began a healthcheck again: the second look finds it starting.
-    w = World([[box("web")], [box("web", health="starting")], [box("web")]],
+    w = World([[box("web")], [box("web")], [box("web", health="starting")], [box("web")]],
               [FAIL, cannot_run("no running container")])
     assert w.go().could_not_run
     assert w.runs == 3
@@ -194,3 +187,65 @@ def test_replica_unhealthy_names_the_service_once():
     w = World([[box("web", health="healthy"), replace(box("web"), name="p-web-2", health="unhealthy")]],
               [FAIL])
     assert w.go().message.count("web reports unhealthy") == 1
+
+
+RESTARTING = box("web", restarting=True, policy="always")
+BETWEEN = box("web", running=False, exit_code=1, policy="always")   # exited, about to restart
+UP = box("web", health="healthy")
+
+
+def test_restarts_a_few_times_then_comes_up_without_a_warning():
+    w = World([[RESTARTING], [RESTARTING], [BETWEEN], [RESTARTING], [RESTARTING], [RESTARTING],
+               [RESTARTING], [UP]], [OK])
+    assert w.go().status == "ok"
+    assert w.runs == 1
+    assert w.lines == ["  Waiting for web to start...", "  Ready after 14 s"]
+
+
+def test_keeps_restarting_past_30_s_ends_the_wait_with_a_warning():
+    w = World([[RESTARTING]], [OK])
+    assert w.go().status == "ok"
+    assert w.now == 30 and w.runs == 1
+    assert w.lines[-1] == "  WARN: web keeps restarting. Running the smoke test anyway."
+
+
+def test_exited_with_a_restart_policy_is_not_final_but_one_that_never_restarts_is():
+    w = World([[BETWEEN], [UP]], [OK])
+    w.go()
+    assert not any("WARN" in line for line in w.lines)
+    w = World([[box("web", running=False, exit_code=1, policy="no")]], [OK])
+    w.go()
+    assert w.now == 0 and "web exited with code 1" in w.lines[0]
+
+
+def test_restarts_beginning_during_the_retries_then_comes_up():
+    w = World([[box("web")], [box("web")], [RESTARTING], [RESTARTING], [RESTARTING], [box("web")]],
+              [FAIL, FAIL, FAIL, FAIL, OK])
+    assert w.go().status == "ok"
+    assert not any("WARN" in line for line in w.lines)
+
+
+def test_restarts_beginning_during_the_retries_and_never_stopping_end_with_a_warning():
+    w = World([[box("web")], [box("web")], [RESTARTING]], [FAIL])
+    result = w.go()
+    assert "web keeps restarting" in result.message
+    assert w.lines[-1] == "  WARN: web keeps restarting."
+    assert w.now < 60
+
+
+def test_could_not_run_while_restarting_is_retried_even_with_every_healthcheck():
+    restarting = replace(UP, restarting=True, restart_policy="always")
+    w = World([[UP], [restarting], [restarting], [UP]],
+              [cannot_run("no running container"), cannot_run("no running container"), OK])
+    assert w.go().status == "ok"
+    assert w.runs == 3
+
+
+def test_ten_calm_seconds_forget_earlier_restarts_but_six_do_not():
+    starting = box("web", health="starting")
+    w = World([[RESTARTING]] + [[starting]] * 6 + [[RESTARTING]] * 14 + [[UP]], [OK])
+    w.go()
+    assert not any("WARN" in line for line in w.lines)
+    w = World([[RESTARTING]] + [[starting]] * 3 + [[RESTARTING]], [OK])
+    w.go()
+    assert w.lines[-1] == "  WARN: web keeps restarting. Running the smoke test anyway."
