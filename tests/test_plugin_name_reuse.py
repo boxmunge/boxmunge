@@ -85,16 +85,17 @@ def test_project_add_without_entries_prints_no_note(paths, capsys):
     assert "NOTE:" not in output.out + output.err
 
 
-def test_unavailable_access_is_reported_without_undoing_registration(paths, capsys):
+def test_unavailable_access_refuses_the_registration_and_names_the_file(paths, capsys):
+    """Without it, nobody can tell whether the name would take over a deleted project's access."""
     from boxmunge.commands.project_cmd import cmd_project_add
     from boxmunge.project_registry import is_registered
     retained_entries(paths)
     paths.access_file.write_text("{broken")
-    with patch("boxmunge.commands.project_cmd.BoxPaths", return_value=paths):
+    with patch("boxmunge.commands.project_cmd.BoxPaths", return_value=paths), pytest.raises(SystemExit) as refused:
         cmd_project_add(["myapp"])
-    assert is_registered("myapp", paths)
+    assert refused.value.code and not is_registered("myapp", paths)
     err = capsys.readouterr().err
-    assert "NOTE:" in err and "config/access.yml" in err and "plugin access" in err
+    assert "config/access.yml" in err and "sudo boxmunge-server access verify" in err
 
 
 def test_first_deploy_prints_retained_access_only_once(paths, capsys):
