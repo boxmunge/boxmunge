@@ -108,6 +108,8 @@ def write_version1(paths, *, force_target: str = "") -> list[str]:
                 lines = _write(paths, store.load_view(paths), force_target)
             _put_aside(paths)
             crash_point("access-downgrade-put-aside")
+            # Upgrading again makes the access files afresh, so AIDE's database is due again too.
+            unlink_nofollow(paths.aide_rules_written, missing_ok=True)
             unlink_nofollow(paths.access_marker, missing_ok=True)
             crash_point("access-downgrade-unmarked")
         # Without the marker an access file is an unfinished migration's, which starts afresh.

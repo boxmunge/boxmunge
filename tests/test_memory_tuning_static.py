@@ -355,9 +355,9 @@ def _dropin(tmp_path, **env):
                          f'cat {tmp_path}/load-state 2>/dev/null || echo not-found\n')
     systemctl.chmod(0o755)
     env.setdefault("BOXMUNGE_SERVER", "/opt/bm/env-b/bin/boxmunge-server")
-    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(conf), BOXMUNGE_ROOT="/opt/bm", BOXMUNGE_SYSTEMCTL=str(systemctl),
-                  BOXMUNGE_AIDE_MARKER=str(tmp_path / "up" / "marker"), BOXMUNGE_SYSTEMD_RUN=str(run),
-                  BOXMUNGE_AIDE_RECORD=str(tmp_path / "up" / "aide-rebaseline.json"), **env)
+    env.setdefault("BOXMUNGE_ROOT", "/opt/bm")
+    result = _run("aide-dropin.sh", BOXMUNGE_AIDE_CONF_DIR=str(conf), BOXMUNGE_SYSTEMCTL=str(systemctl),
+                  BOXMUNGE_AIDE_MARKER=str(tmp_path / "up" / "marker"), BOXMUNGE_SYSTEMD_RUN=str(run), **env)
     runs = (tmp_path / "runs").read_text() if (tmp_path / "runs").exists() else ""
     return result, conf, runs
 
@@ -373,6 +373,7 @@ def test_aide_rules_file_name_has_no_dot_and_the_old_one_is_removed(tmp_path) ->
 
 
 def test_the_first_time_the_rules_take_effect_a_background_rebaseline_starts_once(tmp_path) -> None:
+    from boxmunge.aide_rebaseline import GENERATION
     result, conf, runs = _dropin(tmp_path)
     assert result.returncode == 0, result.stderr
     assert runs.strip() == ("--unit=boxmunge-aide-rebaseline --collect --property=Nice=19 --property=IOSchedulingClass=idle "
@@ -382,7 +383,7 @@ def test_the_first_time_the_rules_take_effect_a_background_rebaseline_starts_onc
     result, conf, runs = _dropin(tmp_path)
     assert result.returncode == 0 and "_aide-rebaseline" in runs, "a job that never finished runs again"
     (tmp_path / "up").mkdir()
-    (tmp_path / "up" / "marker").touch()
+    (tmp_path / "up" / "marker").write_text(f"{GENERATION}\n")
     (tmp_path / "runs").unlink()
     result, conf, runs = _dropin(tmp_path)
     assert result.returncode == 0 and runs == "", "a later upgrade does not start it once it has finished"

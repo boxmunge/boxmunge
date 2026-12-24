@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Explicit teardown refuses active grants and stops all UI listeners first."""
 from types import SimpleNamespace
+import io
 import os
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
@@ -99,6 +100,29 @@ def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkey
     ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
     assert calls == ["keys", "consent", ("enable", "--now", "boxmunge-apid-worker.socket")]
     assert "Waiting" not in capsys.readouterr().out  # no upgrade held the lock
+
+
+def test_enroll_wait_shows_the_link_before_it_waits_without_a_terminal(paths, monkeypatch):
+    """Standard output to a pipe is buffered: what has reached the pipe at the first poll is what an SSH user sees."""
+    from boxmunge.commands import ui_cmd
+    pipe, seen = io.BytesIO(), []
+
+    class Service:
+        def enrollment(self, principal, label):
+            return {"id": "en_1", "token": "tok"}
+
+        def pending(self, id, kind):
+            seen.append(pipe.getvalue().decode())
+            return {"status": "approved"}
+
+    monkeypatch.setattr(ui_cmd.os, "geteuid", lambda: 1000)   # deploy, through the host API
+    monkeypatch.setattr(ui_cmd, "_owner", lambda paths: None)
+    monkeypatch.setattr(ui_cmd.ui_config, "read", lambda paths: {"auth_host": "auth.example.com"})
+    monkeypatch.setattr("boxmunge.api.local_rpc.Operator", Service)
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BufferedWriter(pipe), encoding="utf-8"))
+    ui_cmd.run(["enroll", "--wait"], paths)
+    assert seen == ["Open https://auth.example.com/enroll/en_1#token=tok\n"
+                    "This link expires in ten minutes and works once. Keep it private.\n"]
 
 
 def test_non_root_setup_refuses_before_waiting_on_the_upgrade_lock(paths, monkeypatch):

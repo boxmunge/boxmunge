@@ -53,7 +53,7 @@ Options:
 | `--exit-code N` | The upgrade or install command's exit status. It feeds `TX-EXIT`. |
 | `--since T` | The UTC start for `TRACEBACK` (`2026-12-22T10:00:00`). The default is the upgrade's apply entry. |
 | `--require-probation-ended` | `UPG-PROBATION` fails while probation is still running. |
-| `--expect-rebaseline` | The upgrade must have run the AIDE rebaseline (a leg built to prove its re-arm): `AIDE-REBASELINE` and `AIDE-DB-KEPT` fail, instead of skipping, when it did not run. |
+| `--expect-rebaseline` | The upgrade must have run the AIDE rebaseline (a first upgrade to a release that raises its generation, or a leg built to prove its re-arm): `AIDE-REBASELINE` and `AIDE-DB-KEPT` fail, instead of skipping, when it did not run. |
 | `--no-http3` | The box sets `http3: {enabled: false}`, so no 443/udp is expected. |
 | `--source-starter` | The gate swapped in a source-built dashboard, so `STARTER-PLATFORM` accepts an image with no ghcr digest. |
 | `--probe-client-ip`, `--probe-host H` | Run `CLIENT-IP` (see below). |

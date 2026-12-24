@@ -551,10 +551,6 @@ bash "${SCRIPT_DIR}/bootstrap/thp.sh" \
     || note_incomplete "transparent huge pages were not set to madvise (see above)"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/journald-caps.sh" \
     || note_incomplete "journald's size caps were not applied (see above)"
-BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" \
-    BOXMUNGE_SERVER="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" \
-    bash "${SCRIPT_DIR}/bootstrap/aide-dropin.sh" \
-    || note_incomplete "boxmunge's AIDE rules were not written, or their database rebuild did not start (see above)"
 bash "${SCRIPT_DIR}/bootstrap/aide-priority.sh" \
     || note_incomplete "the AIDE daily check's priority drop-in was not applied (see above)"
 bash "${SCRIPT_DIR}/bootstrap/fail2ban.sh" \
@@ -766,6 +762,14 @@ INSTALLED_VERSION="$(if [[ "${FROM_UPGRADE_SHIM}" -eq 1 ]]; then
 if [[ "${FROM_UPGRADE_SHIM}" -eq 0 ]]; then
     echo "${INSTALLED_VERSION}" > "${BOXMUNGE_ROOT}/config/version"
 fi
+
+# Last of the steps that change the host: it starts the AIDE database rebuild in
+# the background, and a file written behind the rebuild's disk walk would be listed
+# as added every day. An install that stops before this point starts no rebuild.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" \
+    BOXMUNGE_SERVER="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" \
+    bash "${SCRIPT_DIR}/bootstrap/aide-dropin.sh" \
+    || note_incomplete "boxmunge's AIDE rules were not written, or their database rebuild did not start (see above)"
 
 # A step noted incomplete (note_incomplete): everything else is in place, so a
 # fresh install or an operator's re-run stops here with what to run. Under the
