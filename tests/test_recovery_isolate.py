@@ -196,6 +196,7 @@ def test_a_file_private_to_another_user_says_what_its_owner_can_do(
     said = [bench.refusal()]
     with pytest.raises(Ended) as e:   # looked at first, for the values to leave out
         private.service_values(bench.model, ["web"], "shop")
+    assert e.value.lasting == advised
     said.append(e.value.reason)
     for reason in said:
         assert str(bench.live / "key") in reason and str(error) in reason

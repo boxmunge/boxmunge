@@ -27,7 +27,7 @@ from boxmunge.fs_nofollow import (
     open_regular_nofollow,
 )
 from boxmunge.fs_walk import open_dir_path
-from boxmunge.recovery import SUFFIX, Ended, could_not_run, not_copied, proof
+from boxmunge.recovery import SUFFIX, could_not_run, not_copied, proof, refused
 from boxmunge.recovery.cleanup import LABEL, label
 
 COMPOSE_FILE = "compose.yaml"
@@ -67,8 +67,8 @@ class Copy:
             raise could_not_run("isolation", e) from e
         found = proof.problems(resolved, self.project, label(self.directory), self.directory, live)
         if found:
-            raise could_not_run("isolation", "the copy could not be shown to be separate from "
-                                             "the live project: " + "; ".join(found))
+            raise refused("the copy could not be shown to be separate from the live project: "
+                          + "; ".join(found))
 
     def give_volumes(self, offset: int) -> None:
         """Give each volume that stands for a live directory that
@@ -91,7 +91,7 @@ def wanted_services(manifest: dict[str, Any], backup_service: str,
         if name in wanted:
             continue
         if name not in services:
-            raise could_not_run("isolation", f"production runs no service called {name}")
+            raise refused(f"production runs no service called {name}")
         wanted.append(name)
         queue += services[name].get("depends_on") or {}
     return sorted(wanted)
@@ -105,7 +105,7 @@ def image_ids(model: dict[str, Any], services: list[str]) -> dict[str, str]:
     for name in services:
         ref = model["services"][name].get("image")
         if not ref:
-            raise could_not_run("isolation", f"service {name} names no image")
+            raise refused(f"service {name} names no image")
         try:
             image = local_image(ref)
         except DockerError as e:
@@ -159,17 +159,14 @@ class _Builder:
             json.dump(model, f, indent=1)
         return self.copy
 
-    def _refuse(self, what: str) -> Ended:
-        return could_not_run("isolation", what)
-
     def _service(self, name: str, svc: dict[str, Any]) -> dict[str, Any]:
         handled = {"depends_on", "deploy", "networks", "network_mode", "volumes", "configs",
                    "secrets", "env_file"}
         unknown = sorted(k for k, v in svc.items()
                          if k not in proof.CARRIED | DROPPED | handled and v)
         if unknown:
-            raise self._refuse(f"service {name} uses {', '.join(unknown)}, which a separate "
-                               f"copy cannot have")
+            raise refused(f"service {name} uses {', '.join(unknown)}, which a separate "
+                          f"copy cannot have")
         out = {k: v for k, v in svc.items() if k in proof.CARRIED and v is not None}
         out |= {"labels": {LABEL: self.label}, "restart": "no", "logging": proof.LOGGING,
                 "cpu_shares": 128, "oom_score_adj": 1000}
@@ -177,12 +174,12 @@ class _Builder:
             out["depends_on"] = svc["depends_on"]
         resources = (svc.get("deploy") or {}).get("resources") or {}
         if (resources.get("reservations") or {}).get("devices"):
-            raise self._refuse(f"service {name} reserves a device")
+            raise refused(f"service {name} reserves a device")
         if resources.get("limits"):
             out["deploy"] = {"resources": {"limits": resources["limits"]}}
         if svc.get("network_mode"):
             if svc["network_mode"] != "none":
-                raise self._refuse(f"service {name} uses network_mode {svc['network_mode']}")
+                raise refused(f"service {name} uses network_mode {svc['network_mode']}")
             out["network_mode"] = "none"
         else:
             out["networks"] = self._networks(svc.get("networks") or {})
@@ -228,23 +225,23 @@ class _Builder:
         if kind == "volume":
             return {**mount, "source": self._volume(mount["source"])}
         if kind != "bind":
-            raise self._refuse(f"service {service} mounts {target} from {kind!r}")
+            raise refused(f"service {service} mounts {target} from {kind!r}")
         source = Path(mount["source"])
         if ".." in source.parts or not source.is_relative_to(self.project_dir) \
                 or source == self.project_dir:
-            raise self._refuse(f"service {service} mounts {source}, which is not a file or "
-                               f"directory of the project's own")
+            raise refused(f"service {service} mounts {source}, which is not a file or "
+                          f"directory of the project's own")
         written = self._written_as(source)
         if written is None:
             return {"type": "bind", "source": str(self._copy(source)), "target": target,
                     "read_only": True}
         if written != str(source):
-            raise self._refuse(f"service {service} mounts {source}, inside {written}, which "
-                               f"another mount writes")
+            raise refused(f"service {service} mounts {source}, inside {written}, which "
+                          f"another mount writes")
         st = os.lstat(source)
         if not stat.S_ISDIR(st.st_mode):
-            raise self._refuse(f"service {service} mounts {source}, a single file that a "
-                               f"service writes")
+            raise refused(f"service {service} mounts {source}, a single file that a "
+                          f"service writes")
         key = "dir_" + re.sub(r"[^a-z0-9]+", "_",
                               str(source.relative_to(self.project_dir)).lower()) \
               + f"_{sorted(self.written_dirs).index(written)}"
@@ -266,7 +263,7 @@ class _Builder:
             elif "file" in item:
                 out[key] = {"file": str(self._copy(Path(item["file"])))}
             else:
-                raise self._refuse(f"{section[:-1]} {key} is neither a file nor text")
+                raise refused(f"{section[:-1]} {key} is neither a file nor text")
         return out
 
     def _copy(self, source: Path, *, private: bool = False) -> Path:
@@ -281,11 +278,11 @@ class _Builder:
             try:
                 st = os.stat(source.name, dir_fd=src_dir, follow_symlinks=False)
                 if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) and not private):
-                    raise self._refuse(f"{source} is not a plain file or directory")
+                    raise refused(f"{source} is not a plain file or directory")
                 self.budget -= _size(source)
                 if self.budget < 0:
-                    raise self._refuse(f"the files the services read are more than "
-                                       f"{COPY_LIMIT // 1024 ** 2} MB with {source}")
+                    raise refused(f"the files the services read are more than "
+                                  f"{COPY_LIMIT // 1024 ** 2} MB with {source}")
                 mkdir_p_deploy(holder)
                 chmod_nofollow(holder, 0o700 if private else 0o711)
                 dest_dir = open_dir_path(holder)

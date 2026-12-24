@@ -16,11 +16,12 @@ import pytest
 
 from boxmunge.commands import rehearse_cmd
 from boxmunge.commands.smoke_result import SmokeResult, cannot_run
+from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.recovery import (
     COULD_NOT_RUN, DEFERRED, FAILED, MISSING, PASSED, SKIPPED, Crashed, budget, cleanup, evidence,
-    isolate, run, select,
+    isolate, not_copied, run, select,
 )
 from boxmunge.restore_safety import RestoreError
 from boxmunge.staging_isolation import StagingIsolationError
@@ -354,6 +355,22 @@ def test_a_copy_not_proven_separate_never_starts(world: World, monkeypatch) -> N
     monkeypatch.setattr(run, "production_model", lambda *_a: shared)
     reason = ends(world, COULD_NOT_RUN, "isolation")["reason"]
     assert "privileged" in reason and "`boxmunge rehearse schedule off shop`" in reason
+    assert "create" not in world.events
+
+
+@pytest.mark.parametrize("where", ["production", "copy", "file"])
+def test_a_cause_that_may_pass_is_not_called_lasting(world: World, monkeypatch, where) -> None:  # noqa: F811
+    world.add()
+    error = ComposeResolveError("Compose timed out")
+    if where == "production":
+        monkeypatch.setattr(run, "production_model", fails(error))
+    elif where == "copy":
+        monkeypatch.setattr(isolate, "resolve_deployed_config", fails(error))
+    else:
+        monkeypatch.setattr(isolate, "build", fails(not_copied("key", OSError(5, "I/O error"))))
+    reason = ends(world, COULD_NOT_RUN, "isolation")["reason"]
+    assert ("I/O error" if where == "file" else "timed out") in reason
+    assert "schedule off" not in reason
     assert "create" not in world.events
 
 

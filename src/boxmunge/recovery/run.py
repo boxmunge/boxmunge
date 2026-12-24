@@ -167,9 +167,9 @@ class _Run:
         try:
             manifest, service, copy = self._copy(chosen, directory)
         except Ended as e:
-            if e.cause != "isolation":
+            if not e.lasting:
                 raise
-            raise could_not_run(   # the project's own files or settings: the same next time
+            raise could_not_run(
                 e.cause, f"{e.reason}. {switch.leave_out(self.project)}") from e
         with self._plaintext(directory, chosen) as plaintext:
             self._start_empty(copy, service)

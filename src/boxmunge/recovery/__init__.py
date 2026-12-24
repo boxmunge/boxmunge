@@ -20,11 +20,12 @@ SUFFIX = "-rehearsal"
 
 
 class Ended(Exception):
-    """The run is over before a pass. `cause` is a fixed word for the reason."""
+    """The run is over before a pass. `cause` is a fixed word for the reason;
+    `lasting` when the next run ends the same way unless the project changes."""
 
-    def __init__(self, outcome: str, cause: str, reason: str) -> None:
+    def __init__(self, outcome: str, cause: str, reason: str, *, lasting: bool = False) -> None:
         super().__init__(reason)
-        self.outcome, self.cause, self.reason = outcome, cause, reason
+        self.outcome, self.cause, self.reason, self.lasting = outcome, cause, reason, lasting
 
 
 class Crashed(Exception):
@@ -37,14 +38,19 @@ def could_not_run(cause: str, reason: object) -> Ended:
     return Ended(COULD_NOT_RUN, cause, str(reason))
 
 
+def refused(reason: str) -> Ended:
+    """No separate copy can be made of the project as its files and settings are."""
+    return Ended(COULD_NOT_RUN, "isolation", reason, lasting=True)
+
+
 def not_copied(source: object, e: OSError) -> Ended:
     """A file of the project's that a service reads could not be copied, with
     what its owner can do when it is another user's alone."""
     if not isinstance(e, PermissionError):
         return could_not_run("isolation", f"{source} could not be copied: {e}")
-    return could_not_run("isolation", (
+    return refused(
         f"{source} is another user's, and private to that user, so no copy of it can be made "
         f"({e}). No rehearsal of this project can run until that changes. A password, a key or "
         f"a file that holds one: give the app the value with `secrets set`. Only a file with "
         f"nothing secret in it: ship it in the bundle, readable by everyone. See Recovery "
-        f"rehearsal in OPERATIONS.md"))
+        f"rehearsal in OPERATIONS.md")
