@@ -34,6 +34,7 @@ class Chosen:
     size: int
     remote: str      # the remote's directory for the project's snapshots
     listed: frozenset[str]
+    newest: bool     # no newer one is there, and none that was copied is gone
 
 
 def choose(tools: SystemTools, remote: str, project: str, evidence: Evidence,
@@ -47,26 +48,29 @@ def choose(tools: SystemTools, remote: str, project: str, evidence: Evidence,
     where = remote_join(remote, project, "backups")
     sizes = _listed(tools, where)
     dated = {name: at for name in sizes if (at := snapshot_time(Path(name), project))}
+    newest = max(dated, key=lambda n: (dated[n], n), default=None)
+    # The box says its newest snapshot was copied, so it must be there.
+    gone = (evidence.unsynced_since is None and evidence.snapshot is not None
+            and evidence.snapshot not in dated)
     if snapshot is not None:
         if snapshot not in dated:
             raise Ended(MISSING, "missing", f"{snapshot} is not on the off-site remote ({where})")
         name = snapshot
     else:
-        if not dated:
+        if newest is None:
             raise Ended(MISSING, "missing",
                         f"the off-site remote holds no backup of {project} ({where})")
-        # The box says its newest snapshot was copied, so it must be there.
-        if (evidence.unsynced_since is None and evidence.snapshot is not None
-                and evidence.snapshot not in dated):
+        if gone:
             raise Ended(MISSING, "missing",
                         f"{evidence.snapshot} was copied off-site but is no longer on the "
                         f"remote ({where})")
-        name = max(dated, key=lambda n: (dated[n], n))
+        name = newest
     if sidecar_name(name) not in sizes and (
             records.now() - dated[name] < UPLOAD_GRACE or _sync_running()):
         raise could_not_run("remote", f"{name} has no signature on the off-site remote yet: it "
                                       f"may still be uploading")
-    return Chosen(name, dated[name], sizes[name], where, frozenset(sizes))
+    return Chosen(name, dated[name], sizes[name], where, frozenset(sizes),
+                  newest=name == newest and not gone)
 
 
 def _sync_running() -> bool:

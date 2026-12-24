@@ -552,7 +552,7 @@ def test_a_crash_shows_its_type_and_place_and_not_the_values(
     assert world.last()["cause"] == "unexpected"
 
 
-def test_a_failed_clean_up_keeps_the_result_and_the_directory(world: World) -> None:  # noqa: F811
+def test_a_failed_clean_up_keeps_the_result_and_the_directory(world: World, capsys) -> None:  # noqa: F811
     world.add()
 
     def gone() -> None:
@@ -562,7 +562,14 @@ def test_a_failed_clean_up_keeps_the_result_and_the_directory(world: World) -> N
     assert world.run()["last"]["outcome"] == PASSED
     assert len(list(world.paths.rehearsal_runs.glob("*/*"))) == 1
     # Until it can be cleared no other copy is made.
-    assert world.run()["last"]["cause"] == "clean-up"
+    # What is left can be another project's: the box's log has it, not the result.
+    last = world.run()["last"]
+    assert last["cause"] == "clean-up" and "daemon gone" not in last["reason"]
+    [entry] = [e for e in map(json.loads, world.paths.log_file.read_text().splitlines())
+               if "earlier rehearsal left" in e["msg"]]
+    assert "daemon gone" in entry["msg"] and not entry.get("project")
+    said = capsys.readouterr()
+    assert "daemon gone" not in said.out + said.err
     del world.on["docker"]
     ends(world, PASSED, None)
 

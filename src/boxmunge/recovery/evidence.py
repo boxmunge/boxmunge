@@ -3,8 +3,9 @@
 (state/recovery/<project>.json).
 
 `last` is the latest attempt, whatever it came to. `last_pass` moves on a
-pass and on nothing else, and keeps what that pass covered. `failure` stands
-from a failed or missing result until the next pass. Written only by the
+pass of the newest off-site snapshot and on nothing else, and keeps what that
+pass covered. `failure` stands from a failed or missing result until the next
+such pass: that an older snapshot restores says nothing of the newest. Written only by the
 holder of the run lock. A record that is damaged raises StateError: it never
 reads as "never rehearsed".
 """
@@ -86,7 +87,7 @@ def finish(paths: BoxPaths, project: str, result: dict[str, Any]) -> dict[str, A
     record["last"] = result
     if outcome != SKIPPED:
         record["tried_at"] = result["at"]   # whose turn is next goes by this
-    if outcome == PASSED:
+    if outcome == PASSED and result["snapshot"]["newest"]:
         record["last_pass"] = {k: result[k] for k in ("at", "snapshot", "coverage")}
         record.pop("failure", None)
     elif outcome in (FAILED, MISSING):
@@ -136,15 +137,25 @@ def passed_line(record: dict[str, Any]) -> str | None:
 
 # -- the weekly schedule ------------------------------------------------------
 
-def rotation(paths: BoxPaths) -> list[str]:
+def rotation(paths: BoxPaths, only: tuple[str, ...] | None = None) -> list[str]:
     """The projects the weekly run takes, the one tried longest ago first:
-    those with an off-site backup that are not turned off. Raises StateError."""
+    those with an off-site backup that are not turned off. With *only*, those
+    among them, and no other's record is read. Raises StateError."""
     order = []
     off = switch.load(paths).off
     for project in deployed_projects(paths):
+        if only is not None and project not in only:
+            continue
         if project not in off and project_evidence(paths, project).synced_at is not None:
             order.append((load(paths, project).get("tried_at") or "", project))
     return [project for _tried, project in sorted(order)]
+
+
+def switched_on(paths: BoxPaths) -> int:
+    """How many deployed projects the weekly run is on for, with an off-site
+    backup or not. Raises StateError."""
+    off = switch.load(paths).off
+    return sum(p not in off for p in deployed_projects(paths))
 
 
 def left_out(paths: BoxPaths) -> list[str]:

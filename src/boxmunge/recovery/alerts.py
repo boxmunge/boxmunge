@@ -7,7 +7,7 @@ from typing import Any
 
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
-from boxmunge.recovery import PASSED, evidence, switch
+from boxmunge.recovery import evidence, switch
 
 COMPONENT = "rehearse"
 _NOT_RESTORED = ("Backup could not be restored",
@@ -39,6 +39,6 @@ def tell(paths: BoxPaths, project: str, record: dict[str, Any],
         if notify(paths, f"{title}: {project}", body, component=COMPONENT, project=project,
                   priority=1):
             evidence.alerted(paths, project)
-    elif before and before["alerted"] and record["last"]["outcome"] == PASSED:
+    elif before and before["alerted"] and not failure:   # a pass took it away
         notify(paths, f"Backup rehearsal passes again: {project}",
                f"{project}: {record['last']['reason']}.", component=COMPONENT, project=project)

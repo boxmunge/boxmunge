@@ -29,7 +29,7 @@ from boxmunge.docker_run import DockerError
 from boxmunge.engine_version import engine_version_problem
 from boxmunge.fileutil import LockError, project_lock_wait
 from boxmunge.lock_file import LockFile
-from boxmunge.log import log_operation, log_warning
+from boxmunge.log import log_file_only, log_operation, log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import BoxPaths
 from boxmunge.recovery import (
@@ -60,6 +60,8 @@ EMPTY_DATA = "data the backup does not hold started empty"
 NO_CHECKS = "the app has no smoke test, so nothing beyond the restore was shown"
 NO_ADDRESSES = ("Docker has no free address range for the copy's network; remove networks nothing "
                 "uses, or give Docker more with default-address-pools in /etc/docker/daemon.json")
+NOT_NEWEST = ("whether the newest off-site backup restores: this was an older one, so the last pass "
+              "and a failure that stands are left as they were")
 NO_LOGIN = "the identity realm was not restored, and signing in was not tried"
 
 
@@ -129,8 +131,16 @@ class _Run:
         try:
             cleanup.sweep(self.paths)
         except (DockerError, OSError) as e:
-            raise could_not_run("clean-up", f"what an earlier run left could not be "
-                                            f"removed: {e}") from e
+            self._log_left(f"What an earlier rehearsal left could not be removed: {e}")
+            raise could_not_run("clean-up", "what an earlier run left could not be removed "
+                                            "(the box's log says why)") from e
+
+    def _log_left(self, message: str) -> None:
+        """For the box's log alone, under no project. What is left may be
+        another project's, and a key of this one can read its results, its
+        log entries and what this run prints."""
+        with log_file_only(self.paths):
+            log_warning(COMPONENT, message, self.paths)
 
     def _look_first(self) -> None:
         if os.path.lexists(self.paths.probation):
@@ -157,8 +167,8 @@ class _Run:
             except (DockerError, OSError) as e:
                 # The result stands; the directory left behind is what the
                 # health check reports and the next tick clears.
-                log_warning(COMPONENT, f"The rehearsal's copy is not cleared up yet: {e}",
-                            self.paths, project=self.project)
+                self._log_left(f"A rehearsal's copy is not cleared up yet (after the run for "
+                               f"{self.project}): {e}")
 
     # -- the steps -----------------------------------------------------------
 
@@ -200,8 +210,10 @@ class _Run:
             raise could_not_run("set-up", e) from e
         self.shown["snapshot"] = {
             "name": chosen.name, "at": chosen.at.isoformat(), "bytes": chosen.size,
-            "remote": chosen.remote, "age_hours": round(
+            "remote": chosen.remote, "newest": chosen.newest, "age_hours": round(
                 (evidence.now() - chosen.at).total_seconds() / 3600)}
+        if not chosen.newest:
+            self.shown["limitations"].append(NOT_NEWEST)
         self.echo(f"  {chosen.name} ({chosen.size} bytes) from {chosen.remote}")
         self._tools = tools
         return chosen

@@ -475,6 +475,28 @@ def test_project_list_and_status_name_the_keys_projects_only(box, capsys):
     assert "shop" in out.out and "blog" not in out.out + out.err
 
 
+def test_status_shows_the_rehearsals_of_the_keys_projects_only(box, capsys):
+    """Key 2 holds shop; blog, whose backup failed its rehearsal, is another's."""
+    from boxmunge.backup_evidence import record_snapshot, record_synced
+    from boxmunge.recovery import FAILED, PASSED, evidence
+    from tests.backup_alert_helpers import CONFIG, REMOTE, snapshot_name
+    box.config_file.write_text(CONFIG + REMOTE)
+    for project, outcome, reason in (("shop", PASSED, "fine"), ("blog", FAILED, "no orders table")):
+        (box.project_dir(project)).mkdir(parents=True, exist_ok=True)
+        (box.project_manifest(project)).write_text(f"project: {project}\n")
+        name, at = snapshot_name(project, "2026-01-01T000000"), evidence.now()
+        record_snapshot(box, project, name, now=at)
+        record_synced(box, [project], at, now=at)
+        evidence.finish(box, project, {
+            "outcome": outcome, "cause": None, "reason": reason, "coverage": evidence.WITH_CHECKS,
+            "snapshot": {"name": name, "at": at.isoformat(), "newest": True}})
+    run_command("status", [])
+    out = capsys.readouterr()
+    [line] = [text for text in out.out.splitlines() if text.startswith("Recovery rehearsal:")]
+    assert "shop: restored on" in line and "WARNING" not in line
+    assert "blog" not in out.out + out.err and "no orders table" not in out.out + out.err
+
+
 def test_inbox_and_inbox_clean_touch_the_keys_bundles_only(box, capsys):
     _inbox(box, "shop", "blog")
     assert run_command("inbox", ["--json"]) == 0

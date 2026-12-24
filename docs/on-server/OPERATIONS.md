@@ -2305,8 +2305,9 @@ snapshot is never used in its place.
 If Docker has no free address range, remove networks nothing uses (`docker network ls`), or give it
 more with `default-address-pools` in `/etc/docker/daemon.json`.
 
-Only a pass moves the date of the last pass. A failed or missing result stands until a rehearsal
-passes. Each result also lists what it did not show: the copy has no way out, so nothing the app
+Only a pass of the newest backup off-site moves the date of the last pass, and a failed or missing
+result stands until such a pass: that an older backup restores (`--snapshot <name>`) says nothing
+about the newest. A run with an older one still gives its own result. Each result also lists what it did not show: the copy has no way out, so nothing the app
 does with other services was tried; data the backup does not hold started empty; the version
 running now was used, even for a backup from before the last deploy; signing in through the box's
 identity service was not tried. A smoke test that needs another service, on the internet or in
@@ -2343,7 +2344,8 @@ carries a label of its own, and only what has that label and belongs to `<projec
 removed. What a power cut or a kill
 leaves is removed by the next health check or rehearsal.
 
-`health` reports it under `recovery-rehearsal`, and `status` in one line. It is a warning at most:
+`health` reports it under `recovery-rehearsal`, and `status` in one line; a project key's `status`
+covers its own projects only. It is a warning at most:
 when a project's last rehearsal failed or found the backup missing, when two in a row showed
 nothing, or when no rehearsal has passed for 21 days (a week more for each further project) while
 the weekly run is on. A weekly run that fails also sends one alert for as long as it keeps failing,

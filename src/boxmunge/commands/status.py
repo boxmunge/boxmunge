@@ -279,7 +279,7 @@ def run_status(paths: BoxPaths, as_json: bool = False, projects: tuple[str, ...]
         print(json.dumps(rows, indent=2))
     else:
         _print_table(rows)
-        _print_rehearsals(paths)
+        _print_rehearsals(paths, projects)
 
     # A supply-chain fault leaves the row's state, but is a failure too: a
     # script must not read an unreadable ledger or config as healthy.
@@ -379,9 +379,9 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
     _print_supply_chain_errors(rows)
 
 
-def _print_rehearsals(paths: BoxPaths) -> None:
+def _print_rehearsals(paths: BoxPaths, projects: tuple[str, ...] | None) -> None:
     from boxmunge.health_checks.recovery import summary
-    shown = summary(paths)
+    shown = summary(paths, projects=projects)
     if shown is not None:
         mark = "WARNING: " if shown.status == "warn" else ""
         print(f"\nRecovery rehearsal: {mark}{shown.detail}")

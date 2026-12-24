@@ -31,7 +31,7 @@ def scheduled(world: World):  # noqa: F811
 
 def result(outcome: str, **over):
     return {"outcome": outcome, "cause": None, "reason": "why", "trigger": "manual",
-            "snapshot": {"name": "n", "at": "2026-12-01T00:00:00+00:00"},
+            "snapshot": {"name": "n", "at": "2026-12-01T00:00:00+00:00", "newest": True},
             "coverage": evidence.WITH_CHECKS, **over}
 
 
@@ -104,7 +104,7 @@ def test_a_project_turned_off_never_warns_and_is_said_to_be_off(world: World) ->
     assert good.status == "ok"
     assert "shop: the weekly rehearsal is off for it; last result failed" in good.detail
     stale = row(world, now=later)            # one project left: 21 days, not 28
-    assert "blog: no rehearsal has passed in 21 days" in stale.detail
+    assert f"blog: no rehearsal has passed since {evidence.now():%Y-%m-%d}" in stale.detail
     assert "shop: the weekly rehearsal is off for it" in stale.detail
     switch.set_project(world.paths, "blog", False)
     assert row(world, now=later).status == "ok"
@@ -161,6 +161,39 @@ def test_a_failure_stands_until_a_pass(world: World) -> None:  # noqa: F811
     for outcome in (COULD_NOT_RUN, DEFERRED, SKIPPED):
         assert evidence.finish(world.paths, "shop", result(outcome))["failure"]
     assert "failure" not in evidence.finish(world.paths, "shop", result(PASSED))
+
+
+def test_a_pass_of_an_older_snapshot_is_only_its_own_result(world: World) -> None:  # noqa: F811
+    old = world.add(at=evidence.now() - timedelta(days=2))
+    world.back_up("shop", evidence.now() - timedelta(hours=5))
+    record = world.run(snapshot=old)
+    assert record["last"]["outcome"] == PASSED and "last_pass" not in record
+    assert "older one" in " ".join(record["last"]["limitations"])
+    world.smoke = BAD
+    failure = world.run()["failure"]
+    world.smoke = OK
+    record = world.run(snapshot=old)
+    assert record["last"]["outcome"] == PASSED and record["last"]["snapshot"]["name"] == old
+    assert record["failure"] == failure and "last_pass" not in record
+    assert "no orders table" in row(world).detail and row(world).status == "warn"
+    record = world.run()
+    assert "failure" not in record and record["last_pass"]["snapshot"]["name"] != old
+    good = record["last_pass"]
+    assert world.run(snapshot=old)["last_pass"] == good
+
+
+def test_the_newest_left_does_not_stand_in_for_a_copy_that_is_gone(world: World) -> None:  # noqa: F811
+    old = world.add(at=evidence.now() - timedelta(days=2))
+    gone = world.back_up("shop", evidence.now() - timedelta(hours=5))
+    del world.remote["shop"][gone]
+    assert world.run()["last"]["outcome"] == MISSING
+    record = world.run(snapshot=old)
+    assert record["last"]["outcome"] == PASSED
+    assert record["failure"]["outcome"] == MISSING and "last_pass" not in record
+
+
+def test_the_newest_snapshot_named_counts_as_the_newest(world: World) -> None:  # noqa: F811
+    assert world.run(snapshot=world.add())["last_pass"]
 
 
 def test_a_damaged_record_is_not_a_new_one(world: World) -> None:  # noqa: F811
@@ -261,7 +294,7 @@ def row(world: World, **kw):  # noqa: F811
 
 def test_the_row_through_a_projects_life(world: World) -> None:  # noqa: F811
     world.add()
-    assert row(world).detail == "no backup has been rehearsed yet"
+    assert row(world).detail == "no rehearsal of the newest backup has passed yet"
     world.run()
     good = row(world)
     assert good.status == "ok" and "restored on" in good.detail and "checks passed" in good.detail
@@ -290,7 +323,7 @@ def test_a_pass_grows_stale_only_while_the_schedule_is_on(world: World) -> None:
     world.run()
     now = evidence.now()
     assert row(world, now=now + timedelta(days=20)).status == "ok"
-    assert "in 21 days" in row(world, now=now + timedelta(days=22)).detail
+    assert "no rehearsal has passed since" in row(world, now=now + timedelta(days=22)).detail
     switch.set_box(world.paths, False)
     off = row(world, now=now + timedelta(days=22))
     assert off.status == "ok" and "the weekly rehearsal is off" in off.detail
@@ -302,6 +335,34 @@ def test_a_copy_left_behind_warns_unless_a_run_is_going(world: World) -> None:  
     assert "not cleared up" in row(world).detail
     evidence.begin(world.paths, "shop", evidence.MANUAL)
     assert row(world).status == "ok"
+
+
+def test_the_line_for_some_projects_says_nothing_of_the_others(world: World) -> None:  # noqa: F811
+    for project in ("blog", "shop", "wiki"):
+        world.add(project)
+    world.run("blog")
+    world.smoke = BAD
+    world.run("shop")
+    switch.set_project(world.paths, "wiki", False)
+    cleanup.new_run(world.paths, "shop")
+
+    def line(*projects, **kw):
+        return summary(world.paths, projects=projects, **kw)
+    blog = line("blog")
+    assert blog.status == "ok" and blog.detail.startswith("blog: restored on")
+    assert not any(word in blog.detail for word in ("shop", "wiki", "orders", "not cleared"))
+    assert "no orders table" in line("shop").detail and "blog" not in line("shop").detail
+    assert line("wiki").detail.startswith("wiki: the weekly rehearsal is off for it")
+    # Two projects take turns: the limit is the box's, and gives no number away.
+    now = evidence.now()
+    assert line("blog", now=now + timedelta(days=27)).status == "ok"
+    late = line("blog", now=now + timedelta(days=29))
+    assert late.status == "warn" and "28" not in late.detail.replace(f"{now:%Y-%m-%d}", "")
+    # Another project's damaged records change nothing; its own say no path.
+    world.paths.project_recovery_state("shop").write_text("{")
+    world.paths.project_backup_state("shop").write_text("{")
+    assert line("blog") == blog
+    assert line("shop").status == "warn" and "/" not in line("shop").detail
 
 
 # -- the command --------------------------------------------------------------
