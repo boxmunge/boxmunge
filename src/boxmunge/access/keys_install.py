@@ -27,6 +27,9 @@ def _require_no_other_source(paths, old: Path, run) -> None:
         raise AccessFileError(f"sshd cannot say where deploy's keys are: {result.stderr.strip()} "
                               "Correct its configuration (sudo sshd -t names the line), then try again.")
     settings = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+    if "authorizedkeysfile" not in settings:
+        raise AccessFileError("sshd does not say which files it reads deploy's keys from (AuthorizedKeysFile). This "
+                              f"shows what it says: sudo sshd {' '.join(_ASK[1:])}")
     known = {old, paths.deploy_keys, paths.root / "env-active" / keys_file.PROJECT_KEYS}
     home = old.parent.parent
     for name in settings["authorizedkeysfile"].split():
@@ -39,6 +42,9 @@ def _require_no_other_source(paths, old: Path, run) -> None:
             text = read_bytes_nofollow(file).decode("utf-8", "replace")
         except FileNotFoundError:
             continue
+        except OSError as exc:                # a link, say
+            raise AccessFileError(f"sshd also reads {file} for deploy's keys, and it cannot be checked: {exc}. Move any "
+                                  f"keys in it that you still use to {old}, remove {file}, then try again.") from exc
         if any(line.strip() and not line.lstrip().startswith("#") for line in text.splitlines()):
             raise AccessFileError(f"{file} also holds keys for deploy, and sshd would no longer read it. Move those "
                                   f"you still use to {old}, remove {file}, then try again.")

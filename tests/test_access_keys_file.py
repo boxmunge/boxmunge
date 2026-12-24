@@ -6,7 +6,9 @@ from datetime import timedelta
 import pytest
 
 from boxmunge.access import downgrade, edit, keys_file, migration, repair, store
-from boxmunge.access.ids import AccessFileError, format_time
+from boxmunge.access.ids import AccessFileError, IdKind, format_time, mint
+from boxmunge.access.schema import Credential
+from boxmunge.commands import staging_teardown_cmd
 from tests.access_helpers import make_key
 from tests.test_access_downgrade import project_key
 from tests.test_access_migration import box, keys, revoke_key  # noqa: F401
@@ -73,6 +75,25 @@ def test_a_rollback_with_its_hook_leaves_the_owners_keys(live, keys):  # noqa: F
     assert accepted(live) == {1}
     switch(live, "env-a")
     assert accepted(live) == {1} and keys.read_text().split()[:2] == make_key(1).line.split()
+
+
+def test_a_rollback_leaves_exactly_the_keys_in_force_for_the_older_installer(live, keys, monkeypatch):  # noqa: F811
+    """What the shim runs before every rollback. A later installer of the older release makes
+    sshd read authorized_keys again, so a key revoked here must be out of it."""
+    def add(work):
+        key = make_key(4)
+        work.access = edit.add_credential(work.access, work.ledger, mint(IdKind.CREDENTIAL), Credential(
+            work.access.owner, key.kind, key.fingerprint, key.line, "new", format_time(work.now), None, "test", None))
+    store.change(live, add)
+    revoke_key(live, 1)
+    assert make_key(1).line in keys.read_text()       # nothing has touched it since the upgrade
+    installed = live.root / "env-a/lib/python3.13/site-packages/boxmunge_server-0.14.0.dist-info"
+    installed.mkdir(parents=True)
+    sent = []
+    monkeypatch.setattr(staging_teardown_cmd, "notify", lambda paths, title, body, **_: sent.append(title))
+    assert staging_teardown_cmd.run_staging_teardown_all(live, "platform-rollback") == 0
+    assert keys.read_text() == f"{make_key(4).line} new\n"
+    assert sent == ["boxmunge rollback: project keys removed"]
 
 
 @pytest.mark.parametrize("step", ["access-downgrade-rendered", "access-downgrade-keys", "access-downgrade-put-aside"])
@@ -177,6 +198,21 @@ def test_a_first_move_stops_when_nobody_could_sign_in(box, keys):  # noqa: F811
     with pytest.raises((AccessFileError, RuntimeError), match="no owner key"):
         migration.migrate(box)
     assert not store.migrated(box) and not box.deploy_keys.exists() and len(store.v1_files(box)) == 2
+
+
+def test_a_repair_that_cannot_render_does_not_say_repaired(live, monkeypatch):
+    revoke_key(live, 2)
+    live.access_tombstones.write_bytes(b"damaged\n")
+    live.audit_log.parent.mkdir(parents=True, exist_ok=True)
+    live.audit_log.write_text("")
+    said = []
+
+    def render(*_args):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(keys_file, "render", render)
+    with pytest.raises(OSError, match="No space"):
+        repair.run(live, confirm=lambda: True, show=said.append)
+    assert said and not any(line.startswith("Repaired") for line in said)
 
 
 def test_a_repair_renders(live):

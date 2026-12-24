@@ -63,7 +63,7 @@ ROOT_CHECKS = frozenset({
     "caddy-ingress", "crowdsec-bouncer", "crowdsec-firewall", "crowdsec-online", "dashboard-version",
     "deploy-keys", "disk-space", "docker-patching", "docker-userns", "fail2ban", "identity", "offsite-retention",
     "overlay-regen", "platform-files", "plugin-runner", "retention-bounds",
-    "retention-holds", "sshd-deploy-env", "ufw", "ui-walls",
+    "retention-holds", "sshd-deploy-env", "sshd-hardening", "ufw", "ui-walls",
 })
 
 _SEVERITY = {"skip": -1, "ok": 0, "warn": 1, "error": 2}

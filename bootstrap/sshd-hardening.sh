@@ -28,7 +28,9 @@
 # deploy's keys are read from the files rendered from the access store, not from
 # its home. deploy-keys.sh (init-host.sh on a fresh box) writes them first, and
 # the owner's file is checked before the drop-in goes in: sshd must never be
-# pointed at a file without a key. The project keys' file may be missing.
+# pointed at a file without a key, or one it would not use. It opens the file as
+# deploy, and with StrictModes only if the file and every directory above it are
+# root's and nobody else can write to them. The project keys' file may be missing.
 #
 # Run by sshd.sh on a fresh box and by install.sh (install-ssh.sh) on every
 # install and every upgrade that changes the installer. Idempotent. The result is
@@ -103,11 +105,47 @@ ineffective_settings() {
     fi
 }
 
+# owner_keys_unusable: prints why sshd would not take deploy's keys from
+# OWNER_KEYS, with the command that corrects it, or nothing.
+owner_keys_unusable() {
+    local path need places=()
+    path="$(realpath "${OWNER_KEYS}")"
+    while [[ "${path}" != / ]]; do places=("${path}" "${places[@]}"); path="$(dirname "${path}")"; done
+    for path in / "${places[@]}"; do
+        if [[ "$(stat -c %u "${path}")" != 0 ]]; then
+            echo "${path} is not root's. Correct it with: sudo chown root ${path}"
+            return
+        elif (( 8#$(stat -c %a "${path}") & 8#022 )); then
+            echo "${path} can be written to by others than root. Correct it with: sudo chmod go-w ${path}"
+            return
+        fi
+    done
+    runuser -u deploy -- head -c1 "${OWNER_KEYS}" >/dev/null 2>&1 && return
+    if ! id -u deploy >/dev/null 2>&1; then
+        echo "there is no deploy account. Create it as bootstrap/init-host.sh does"
+        return
+    fi
+    for path in / "${places[@]}"; do
+        if [[ -d "${path}" ]]; then need=x; else need=r; fi
+        runuser -u deploy -- test "-${need}" "${path}" && continue
+        if [[ "${need}" == x ]]; then need=755; else need=644; fi
+        echo "deploy cannot get past ${path}. Correct it with: sudo chmod ${need} ${path}"
+        return
+    done
+    echo "deploy cannot read it. This shows why: sudo runuser -u deploy -- head -c1 ${OWNER_KEYS}"
+}
+
 [[ -f "${SOURCE}" ]] || { echo "ERROR: ${SOURCE} is missing from the release bundle." >&2; exit 1; }
 if [[ -L "${OWNER_KEYS}" || ! -f "${OWNER_KEYS}" || "$(stat -c %u "${OWNER_KEYS}")" != 0 ]] \
     || ! grep -q '^restrict,pty[ ,]' "${OWNER_KEYS}"; then
     echo "ERROR: ${OWNER_KEYS} is not a file of root's with an owner key in it, so sshd was not told to read" \
          "deploy's keys from there. Its configuration is unchanged. Re-run install.sh, which writes that file first." >&2
+    exit 1
+fi
+unusable="$(owner_keys_unusable)"
+if [[ -n "${unusable}" ]]; then
+    echo "ERROR: sshd could not use the owner's keys in ${OWNER_KEYS}: ${unusable}. Its configuration is unchanged." \
+         "Re-run install.sh after that." >&2
     exit 1
 fi
 if cmp -s "${SOURCE}" "${DROPIN}"; then

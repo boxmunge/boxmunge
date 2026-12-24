@@ -16,7 +16,7 @@ def test_sshd_sh_leaves_a_valid_hardened_config_on_trixie() -> None:
         + "apt-get install -y -qq openssh-server >/dev/null\n"
         "ssh-keygen -A >/dev/null\n"
         "set -e\n"
-        "SSH_KEY='ssh-ed25519 AAAA laptop'\n"
+        "useradd deploy; SSH_KEY='ssh-ed25519 AAAA laptop'\n"
         "keys=\"$(sed -n '/^if .*access\\/migrated/,/^fi/p' /bootstrap/init-host.sh)\"\n"
         "eval \"$keys\"; stat -c 'keys %U %a' /etc/boxmunge/ssh/deploy.keys; cat /etc/boxmunge/ssh/deploy.keys\n"
         "SSH_PORT=922 DEPLOY_USER=deploy; . /bootstrap/sshd.sh\n"

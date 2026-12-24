@@ -15,14 +15,14 @@ from boxmunge.access.migration import KEY_ORIGIN
 from boxmunge.access.view import AccessView
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.fs_walk import running_as_root
-from boxmunge.health_checks.sshd import SSHD
+from boxmunge.health_checks.sshd import KEY_FILES, SSHD
 from boxmunge.paths import BoxPaths
 
 NAME = "deploy-keys"
 # What `sshd -T` must report for deploy, as bootstrap/sshd-hardening.sh checks.
 SETTINGS = {
     "exposeauthinfo": "yes",
-    "authorizedkeysfile": "/etc/boxmunge/ssh/deploy.keys /opt/boxmunge/env-active/project.keys",
+    "authorizedkeysfile": KEY_FILES,
     "authorizedkeyscommand": "none",
 }
 

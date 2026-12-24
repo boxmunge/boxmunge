@@ -96,13 +96,16 @@ def _consent_file(paths) -> bool:
     return os.path.lexists(paths.config / version1.CONSENT_FILE)
 
 
-def write_version1(paths) -> list[str]:
-    """Leave the box as a release before the access file expects it. Returns lines to print."""
+def write_version1(paths, *, force_target: str = "") -> list[str]:
+    """Leave the box as a release before the access file expects it. Returns lines to print.
+
+    A rollback leaves this release's login wrapper, which refuses an open connection of a
+    project key. *force_target* is the release whose own wrapper is installed instead."""
     with store.consent_lock(paths, timeout=LOCK_SECONDS):
         lines = []
         if store.migrated(paths):
             if not _consent_file(paths):
-                lines = _write(paths, store.load_view(paths))
+                lines = _write(paths, store.load_view(paths), force_target)
             _put_aside(paths)
             crash_point("access-downgrade-put-aside")
             unlink_nofollow(paths.access_marker, missing_ok=True)
@@ -112,7 +115,7 @@ def write_version1(paths) -> list[str]:
         return lines
 
 
-def _write(paths, view: AccessView) -> list[str]:
+def _write(paths, view: AccessView, force_target: str) -> list[str]:
     keys, file = owner_keys(view), version1.authorized_keys()
     if file is not None:
         # First: the older release's sshd settings may still be this one's (a rollback leaves them).
@@ -129,9 +132,12 @@ def _write(paths, view: AccessView) -> list[str]:
     lines = [f"Access: {len(keys)} owner key{'s' * (len(keys) != 1)} and the plugin access in force were written "
              "for the older release."]
     if removed:
+        still_open = (f"gets the ordinary deploy shell of {force_target}, which has no project limits: every project, "
+                      "every deploy command. Once this downgrade has finished, close" if force_target else
+                      "can stay open until it is closed. To close")
         lines.append(f"WARNING: {removed} project key{'s were' if removed != 1 else ' was'} removed by the "
-                     "downgrade; re-issue them after upgrading again. A connection one of them has open now can stay open "
-                     "until it is closed. To close every connection of deploy: sudo loginctl terminate-user deploy")
+                     f"downgrade; re-issue them after upgrading again. A connection one of them has open now {still_open} "
+                     "every connection of deploy: sudo loginctl terminate-user deploy")
     return lines
 
 
@@ -160,7 +166,7 @@ def main(args: list[str]) -> int:
     if not reads_version1(target):
         return 0
     try:
-        for text in write_version1(paths):
+        for text in write_version1(paths, force_target=target):
             print(text)
     except (OSError, ValueError) as exc:
         raise SystemExit(line(str(exc)))

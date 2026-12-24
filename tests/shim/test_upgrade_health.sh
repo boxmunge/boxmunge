@@ -36,6 +36,7 @@ stub "$FIXTURE/venv/bin/boxmunge-server" 'case "$1" in
     health) eval "$NEW_HEALTH"; exit ;;
     upgrade) [[ ! -e "$BOXMUNGE_APID_HOLD" ]] || echo "apply: held" >> "$BOXMUNGE_ROOT/calls"
         [[ -z "${APPLY_FAILS:-}" || "$2" != --apply ]] || exit 1 ;;
+    staging-teardown-all) echo "1.5.0 $*, live $(readlink "$BOXMUNGE_ROOT/env-active")" >> "$BOXMUNGE_ROOT/calls" ;;
 esac
 exit 0'
 stub "$FIXTURE/venv/bin/python" 'if [[ "$1" == "-" ]]; then cat >/dev/null; exit 0; fi
@@ -70,6 +71,12 @@ exit 0'
 exit 0'
     : > "$BOXMUNGE_ROOT/calls"
 }
+# The release being left does its part of a rollback while it is still live: it
+# writes the access files the older release reads (staging_teardown_cmd.py).
+prepared() {
+    [[ "$(grep -c staging-teardown-all "$BOXMUNGE_ROOT/calls")" == 1 ]] \
+        && grep -qx "1.5.0 staging-teardown-all --reason platform-rollback, live $BOXMUNGE_ROOT/env-b" "$BOXMUNGE_ROOT/calls"
+}
 live() { readlink "$BOXMUNGE_ROOT/env-active" | sed 's|.*/env-||'; }
 baseline() { cat "$BOXMUNGE_ROOT/upgrade-root/health-baseline" 2>/dev/null || true; }
 upgrade() {  # upgrade <old health> <new health>
@@ -94,6 +101,7 @@ expect 1 "Rollback complete" "a new error after the swap rolls back"
     && pass "the rollback names the new error and 1.4.0 is live" || fail "live $(live): $OUT"
 grep -q "report stage=health_immediate detail=new_health_errors: caddy" "$BOXMUNGE_ROOT/calls" \
     && pass "the failure report names the new error" || fail "calls: $(cat "$BOXMUNGE_ROOT/calls")"
+prepared && pass "health_immediate: 1.5.0 prepared the rollback before the swap" || fail "calls: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 
 # With the UI on, the API services whose sockets listen are started on the
@@ -111,6 +119,7 @@ APPLY_FAILS=1 upgrade "health-report 1" "health-report 1"
 expect 1 "Rollback complete" "a held upgrade whose apply fails rolls back"
 [[ "$(cat "$BOXMUNGE_ROOT/calls")" == *"apply: held"* && ! -e "$BOXMUNGE_APID_HOLD" ]] \
     && pass "a rolled-back apply ends the hold" || fail "the hold survived the rollback, or never held"
+prepared && pass "apply: 1.5.0 prepared the rollback before the swap" || fail "calls: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 unset SHIM_API_SOCKETS
 upgrade "health-report 1" "health-report 1"
@@ -148,6 +157,32 @@ PATH="$WARNBIN:$PATH" upgrade "health-report 0" "platform-files-warns"
 expect 0 "probation started" "a platform-files warning after the swap keeps the release"
 [[ "$(live)" == b && "$OUT" != *"Rollback"* && "$OUT" != *"no verdict"* ]] && pass "platform-files warning: 1.5.0 is live, on probation" \
     || fail "live $(live): $OUT"
+drop_root
+
+# An owner's force-target to an older release: what the write of its access
+# files warned of (release.sh access_downgrade) is the last thing said, below
+# the older release's installer, whether the downgrade succeeds or fails.
+# downgrade <install.sh body>: from 1.6.0 to 1.5.0. With a checksum to
+# compare, the shim runs the bundle's install.sh.
+stub "$FIXTURE/bin/sha256sum" 'cat >/dev/null; echo "0123  -"'
+downgrade() {
+    installed
+    echo "1.6.0" > "$BOXMUNGE_ROOT/config/version"
+    stub "$BOXMUNGE_ROOT/env-a/bin/python" 'if [[ "$1" == "-" ]]; then cat >/dev/null; exit 0; fi
+[[ "$*" != *"access.downgrade write"* ]] || printf "Access: written.\\nWARNING: 1 project key was removed.\\n"
+exit 0'
+    stub "$FIXTURE/release/boxmunge/install.sh" "$1"
+    tar czf "$FIXTURE/release/boxmunge-1.5.0.tar.gz" -C "$FIXTURE/release" boxmunge
+    OLD_HEALTH="health-report 0" NEW_HEALTH="health-report 0" run_shim force-target 1.5.0
+}
+last_said() { [[ "$OUT" == *"$1"* && "$(tail -n 1 <<<"$OUT")" == *"boxmunge-upgrade: WARNING: 1 project key was removed." ]]; }
+downgrade 'echo "the older installer"; exit 0'
+expect 0 "probation started" "a downgrade enters probation"
+last_said "the older installer" && pass "what the access write warned of is said last" || fail "out: $OUT"
+drop_root
+downgrade 'echo "the older installer"; exit 1'
+expect 1 "install.sh failed" "a downgrade whose installer fails stops"
+last_said "the older installer" && pass "and is said last there too" || fail "out: $OUT"
 drop_root
 
 rm -rf "$FIXTURE"

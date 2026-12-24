@@ -3454,7 +3454,7 @@ without a new error clears it.
 | `security-profiles` | a service runs with `profile: off` | review the reason in its manifest |
 | `service-users` | a deployed project's services have no recorded user yet (its next deploy decides them, and refuses an undeclared root registry image) | `doctor` lists the lines to add; see [Service Users After an Upgrade](#service-users-after-an-upgrade) |
 | `registry` | a registered project's directory is gone but its deploy, scan or health state is not (a removal that did not finish); a name never deployed is ok | the supervisor user runs `sudo boxmunge-server project-forget <project>` |
-| `sshd-hardening`, `sshd-deploy-env` | `00-boxmunge.conf` is missing or changed, or `sshd -T` shows a later setting widening what deploy accepts, or deploy's sessions not forced through the restricted shell (error; `sshd-deploy-env` needs root); `sshd -T` itself fails or times out (warning) | the supervisor user re-runs the installer, or removes the widening setting; `sudo sshd -t` names a config error |
+| `sshd-hardening`, `sshd-deploy-env` | `00-boxmunge.conf` is missing, or `sshd -T` shows a setting the installer proves not in force, a later setting widening what deploy accepts, or deploy's sessions not forced through the restricted shell (error; `sshd-deploy-env` needs root); the file differs but sshd enforces everything, or sshd reads deploy's keys from another file (warning); `sshd -T` itself fails or times out (warning) | the supervisor user re-runs the installer, or removes the widening setting; `sudo sshd -t` names a config error |
 | `operational-log` | the active log file's first line is not a log entry, which stops all logging | move the file aside (see [Reading Logs](#reading-logs)) |
 | `audit-log` | `logs/audit.jsonl` is missing, a link or not a plain file, or has lost its append-only attribute on a host that supports it, (error: every audited call is refused, or the log can be rewritten); `logs/` left closed by a rotation or seal that was stopped, which it gives back (warning); on a host recorded as unable to set the attribute, a warning naming the reason; while the monthly rotation switches to a new log, a warning (`rotation in progress`) | the supervisor user runs `sudo boxmunge-server _audit-seal`; see [The action audit log](#the-action-audit-log) |
 | `jobs-runner` | the job runner's path unit, `boxmunge-jobs.path`, is not active, so no queued job starts (error: install enables it). The detail gives its result; `unit-start-limit-hit` means the runner failed to start 20 times in 10 minutes and systemd stopped starting it. A warning when a job has been queued for more than 10 minutes without starting, or a record in `state/jobs/queue/` cannot be read | the supervisor user runs `sudo systemctl reset-failed boxmunge-jobs.path boxmunge-jobs.service && sudo systemctl start boxmunge-jobs.path`, then `journalctl -u boxmunge-jobs.service` says why the runner failed |
@@ -4873,7 +4873,10 @@ as soon as the older release is live, even if this step did not finish, and take
 before. If the files cannot be
 written, an alert says so and plugins have no access on the older release until you grant it
 again with `sudo boxmunge-server plugin access add`. `force-target` to such a release does the
-same, but refuses before it starts when the files cannot be written.
+same, but refuses before it starts when the files cannot be written. It also installs the older
+release's own login shell, which knows no project keys: a connection one of them still has open
+then gets the ordinary deploy shell, for every project. The last lines of the downgrade say so and
+give the command that closes deploy's connections: `sudo loginctl terminate-user deploy`.
 
 Before a rollback swaps back, the release being rolled back from also tears down every project's
 staged release (`boxmunge-server staging-teardown-all --reason platform-rollback`, run by the
@@ -5691,7 +5694,8 @@ file as the owner's. To add a key of yours later, add its line to that file and 
   0.14.1 has no such file, so after a rollback to one, only the owner's keys can sign in.
 
 A connection that was open during the upgrade cannot say which key opened it. Close it and
-connect again if boxmunge asks for that. The `deploy-keys` line of `health` warns when sshd's
+connect again if boxmunge asks for that. If you reached deploy with `su` from another account, use
+`sudo -iu deploy` instead. The `deploy-keys` line of `health` warns when sshd's
 settings, these files or `~deploy/.ssh/authorized_keys` no longer match the access file.
 `sudo boxmunge-server access render` writes the files again.
 
