@@ -164,7 +164,7 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
     deploy shell.
     """
     if command == "access" and args[:1] and args[0] in ROOT_VERBS:
-        return f"access {args[0]} writes root's files: sudo boxmunge-server access {args[0]}"
+        return f"access {args[0]} is the supervisor account's step: sudo boxmunge-server access {args[0]}"
     if command == "security" and args[:1] in (["suppress"], ["unsuppress"]) \
             and "--host" in args:
         return (

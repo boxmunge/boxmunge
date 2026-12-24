@@ -117,8 +117,7 @@ OWN_PARSER = {"help", "agent-help", "version", "mcp-serve", "handshake", "valida
 
 
 @pytest.mark.guard
-@pytest.mark.parametrize("form", sorted(form for form, scope in FORMS.items() if scope.kind != OWNERS
-                                        and form not in OWN_PARSER | {"access request", "access requests"}))
+@pytest.mark.parametrize("form", sorted(form for form, scope in FORMS.items() if scope.kind != OWNERS and form not in OWN_PARSER))
 def test_a_form_knows_which_of_its_options_take_a_value(form, monkeypatch, box):
     """An option's value taken for a project, or a project for a value, would
     check another name than the command acts on."""
@@ -573,8 +572,13 @@ def test_an_access_command_is_told_which_file_names_the_key(key, box, ran, capsy
 
 
 def whoami(paths, capsys, *args):
-    from boxmunge.commands.access_whoami_cmd import run_whoami
-    code = run_whoami(list(args), paths)
+    from boxmunge.commands.access_cmd import cmd_access
+    code = 0
+    with patch("boxmunge.commands.access_cmd.BoxPaths", lambda: paths):
+        try:
+            cmd_access(["whoami", *args])
+        except SystemExit as ended:
+            code = ended.code
     out = capsys.readouterr()
     return code, out.out, out.err
 
@@ -584,8 +588,8 @@ def test_whoami_tells_a_project_key_what_it_holds(box, capsys):
     assert code == 0 and AGENT in out and AGENT_KEY in out and "shop: maintain" in out and "blog" not in out
     code, out, _err = whoami(box, capsys, "--json")
     seen = json.loads(out)
-    assert code == 0 and (seen["principal"], seen["credential"], seen["via"]) == (AGENT, AGENT_KEY, "ssh")
-    assert [(row["name"], row["preset"], row["expires_at"]) for row in seen["projects"]] == [("shop", "maintain", None)]
+    assert code == 0 and (seen["principal"], seen["key"], seen["route"]) == (AGENT, AGENT_KEY, "ssh")
+    assert [(row["project"], row["preset"], row["expires_at"]) for row in seen["projects"]] == [("shop", "maintain", None)]
 
 
 def test_whoami_for_the_owner_and_for_a_revoked_key(box, capsys, monkeypatch, tmp_path):
@@ -594,4 +598,4 @@ def test_whoami_for_the_owner_and_for_a_revoked_key(box, capsys, monkeypatch, tm
     assert code == 1 and out == "" and "revoked" in err
     open_with_key(monkeypatch, tmp_path, 1)
     code, out, _err = whoami(box, capsys)
-    assert code == 0 and "owner's" in out
+    assert code == 0 and "You are the owner." in out
