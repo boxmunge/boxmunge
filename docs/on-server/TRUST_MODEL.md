@@ -389,8 +389,9 @@ not group- or other-writable; `health` (`platform-files`) warns if that, or this
 
 Through the consent snapshot helper, deploy can enrol a project that is in the
 box's registry, and can end the access of one the registry no longer names,
-with every grant on it. It cannot give any access: a grant comes only from the
-owner, through `sudo boxmunge-server plugin access`.
+with every grant on it. Deploy maintains that registry, so in effect it can end
+the access of any project. It cannot give any access: a grant comes only from
+the owner, through `sudo boxmunge-server plugin access`.
 
 - `auto` discovers the latest release and upgrades to it.
 - `target <version>` takes exactly one strict-semver argument. It refuses a
