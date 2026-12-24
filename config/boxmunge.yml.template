@@ -83,6 +83,12 @@ host_patching:
 version_check:
   enabled: true
 
+# The weekly self-test: backs up, wipes and restores a small project built
+# into boxmunge, on Tuesday afternoon. Your own projects are not touched.
+# weekly: false turns it off; `boxmunge self-test` still runs it by hand.
+# self_test:
+#   weekly: true
+
 # CISA KEV catalog sources, tried in order before each CVE scan; the first
 # whose catalog passes the sanity checks is cached, and `boxmunge security`
 # shows which one answered. The default is CISA's feed, then CISA's own

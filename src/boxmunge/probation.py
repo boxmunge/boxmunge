@@ -8,7 +8,8 @@ user-caused issues from triggering an automatic rollback to an older
 
 Only operator entry points may call this. A timer-driven backup (backup-all,
 container-update's pre-update backup) must not: it would cut probation short
-and open container-update's probation gate on a barely-tested platform.
+and open container-update's probation gate on a barely-tested platform. Nor
+may a self-test, the one an operator runs included.
 """
 from __future__ import annotations
 
