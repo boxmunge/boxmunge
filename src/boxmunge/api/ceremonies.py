@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.audit import AuditLog, audit_record
+from boxmunge.api import access_approvers
 from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.passkeys import PasskeyStore, _label, _operator
@@ -93,7 +94,7 @@ class Ceremonies:
             quotas = {"approve": 128, "enroll": 32}
             if sum(r["purpose"] == purpose for r in records.values()) >= quotas[purpose]:
                 raise VerificationError("This ceremony capacity is busy; wait two minutes and retry.")
-            if purpose == "approve" and sum(r["purpose"] == "approve" and
+            if payload.get("principal", "").startswith("plugin:") and sum(r["purpose"] == "approve" and
                     r["payload"].get("principal") == payload["principal"] for r in records.values()) >= 4:
                 raise VerificationError("Four approvals are pending for this plugin; finish one or wait two minutes.")
             if before_issue is not None:
@@ -234,6 +235,8 @@ class Ceremonies:
                     principal = record["payload"]["principal"]
                     operator = Principal.operator(principal.partition(":")[2])
                     self.keys.add(operator, key, record["payload"]["label"])
+                    if principal == access_approvers.SUPERVISOR:
+                        access_approvers.allow(self.paths, key.credential_id)
                 else:
                     key = self.keys.verify(response, challenge, self.rp_id)
                 if purpose == "approve":

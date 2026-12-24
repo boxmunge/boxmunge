@@ -124,6 +124,16 @@ def run(args, paths):
             usage_error("ui", "passkeys remove needs one credential id from ui passkeys list")
         (Operator() if remote else PasskeyStore(paths)).remove(principal, parsed.positional[0])
         print("Passkey removed. Its browser sessions and unused approvals are now refused.")
+    elif args[:2] == ["passkeys", "approver"]:
+        parsed = parse_args("ui", args[2:], max_positional=1)
+        if len(parsed.positional) != 1:
+            usage_error("ui", "passkeys approver needs one credential id from ui passkeys list")
+        if os.geteuid() != 0:
+            raise PermissionError("Choosing a passkey that may approve access needs the supervisor account: "
+                                  "sudo boxmunge-server ui passkeys approver ID")
+        from boxmunge.api import access_approvers
+        access_approvers.allow(paths, parsed.positional[0])
+        print("This passkey may now approve requests for access, on the /approvals page of the sign-in host.")
     elif args[0] in {"enroll", "enrollment"}:
         config = ui_config.read(paths)
         service = Operator() if remote else Ceremonies(paths, config["auth_host"], build_registry(),
@@ -150,4 +160,4 @@ def run(args, paths):
             print("Passkey enrolled." if record["status"] == "approved" else
                   "Passkey not enrolled yet. Complete the browser step or run ui enroll again.")
     else:
-        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys list/remove, sessions list/revoke, theme install/list/remove, or auth-host set.")
+        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys list/remove/approver, sessions list/revoke, theme install/list/remove, or auth-host set.")

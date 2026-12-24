@@ -66,7 +66,7 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
         lines = ['                request>uri regexp "^([^?]{0,1000}).*$" "${1}"'
                  if "request>uri regexp" in line else line for line in lines]
         if host == auth_host:
-            lines += ["    @gate path /login /enroll/* /approve/* /api/* " + GATE_ASSET_PATHS,
+            lines += ["    @gate path /login /approvals /enroll/* /approve/* /api/* " + GATE_ASSET_PATHS,
                       "    handle @gate {", "        request_body {", "            max_size 16KB", "        }", "        reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 12)
             lines += ["        }", "    }", '    respond "Open your dashboard to sign in." 404']

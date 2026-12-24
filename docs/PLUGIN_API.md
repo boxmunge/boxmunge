@@ -774,6 +774,21 @@ agent.
 | `identity.enable` | `realm`, `user_id` | the user's state |
 | `identity.reinvite` | `realm`, `user_id`, `ttl_seconds`? | a new enrolment link, once |
 
+## Access actions (keys, not plugins)
+
+A session with a key uses these to see its own access and to ask the owner for
+more (`boxmunge access`). No plugin can be granted any of them. The first three
+are open to agents (MCP). A request changes nothing until the owner approves it,
+at the gate's `/approvals` page with a passkey that may approve access, or with
+`sudo boxmunge-server access approve`.
+
+| Action | Parameters | Returns |
+|---|---|---|
+| `access.whoami` | none | the calling key, its projects and presets, and for the owner every key |
+| `access.requests` | none | the requests this key's holder made and their state; for the owner, all |
+| `access.request` | `change` (`key`, `project` or `plugin`), `values` | the request, its state and the next step |
+| `access.approve` | `id`, `hash`, `revision` | the request's final state; the supervisor account only |
+
 ## Reference dashboards
 
 The [starter and badge](../plugins/README.md) run locally or as reviewed plugin

@@ -92,6 +92,7 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        boxmunge ui enrollment ID
        boxmunge ui passkeys list [--json]
        boxmunge ui passkeys remove ID
+       sudo boxmunge-server ui passkeys approver ID
        sudo boxmunge-server ui walls list [--json]
        sudo boxmunge-server ui walls revoke ID|--all
        sudo boxmunge-server ui walls create PLUGIN --layout ID --label LABEL
@@ -129,7 +130,11 @@ changing support or owner sessions. Creation uses an active credential id from
 ui passkeys list and prints a one-use link that expires in ten minutes.
 Enroll and recover passkeys over SSH. Links expire after ten minutes.
 --wait checks for completion for two minutes. Removing a key revokes its sessions
-and unused approvals. Changing the host requires removing all passkeys first;
+and unused approvals. passkeys approver lets an enrolled passkey approve requests
+for access (see access request) on the sign-in host's /approvals page. A passkey
+enrolled with sudo boxmunge-server ui enroll may do so from the start. Once a
+project key exists on the box, passkeys are enrolled and removed only from the
+supervisor account. Changing the host requires removing all passkeys first;
 enroll them again afterwards. Setup creates keys once and never replaces them.
 theme install and remove run from the deploy shell through root's fixed helper;
 root reads only package files the calling account owns. install - reads a tar of

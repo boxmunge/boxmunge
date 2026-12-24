@@ -4,6 +4,8 @@ from boxmunge.api.admission import canonical
 
 
 def describe(action: str, params: dict, plan: dict) -> str:
+    if action == 'access.approve':
+        return "Access request approved.\n" + plan["text"]
     if action.startswith('walls.'):
         if action == 'walls.create':
             text = (f"New status screen on {params['host']} showing layout {params['layout']!r}, "

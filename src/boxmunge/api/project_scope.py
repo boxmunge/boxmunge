@@ -301,4 +301,8 @@ READERS: Mapping[str, Callable[..., dict[str, Any]]] = {
     "domain.lookup": _domain_lookup, "oplog.query": _oplog,
     "jobs.list": _jobs_list, "job.get": _job, "job.events": _job,
     "security.summary": _security_summary, "supply_chain.summary": _supply_chain_summary,
+    # Each answers for the calling key and its holder alone (access.asking).
+    "access.whoami": lambda call, params, ctx, access: call(params),
+    "access.request": lambda call, params, ctx, access: call(params),
+    "access.requests": lambda call, params, ctx, access: call(params),
 }
