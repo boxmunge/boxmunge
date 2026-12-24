@@ -258,7 +258,9 @@ backup:
   # first error, so `mysqldump -u app db` / `mysql -u app db` need no flags.
   dump_command: "pg_dump --clean --if-exists -U $POSTGRES_USER $POSTGRES_DB"
 
-  # REQUIRED if type != none. Command run inside the container via `sh -c`.
+  # REQUIRED if type != none. Command run inside the container via `sh -c`,
+  # once the service is healthy (if it has a healthcheck) and listens on a port
+  # (if it exposes one). A database may first have to set itself up on empty data.
   restore_command: "psql -v ON_ERROR_STOP=1 --single-transaction -U $POSTGRES_USER $POSTGRES_DB"
 
   # Number of nightly backups to keep (whole number, at least 1). Defaults to 7.
