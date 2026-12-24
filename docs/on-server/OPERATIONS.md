@@ -2275,7 +2275,9 @@ A rehearsal
 2. checks its signature, decrypts it and reads it to the end;
 3. writes a Compose project of its own, `<project>-rehearsal`: new internal networks and new
    volumes, no ports, no fixed container names, no proxy, no way out of the box. Files the services
-   read are copied; a directory a service writes starts empty. What Docker Compose makes of it is
+   read are copied, with their owner and mode; a directory a service writes starts empty. Each
+   service runs the image ID production's tag names at that moment, nothing is pulled or built, and
+   the IDs are in the record. What Docker Compose makes of it is
    compared with production and staging before anything starts;
 4. starts the backup service on empty data, runs the manifest's `restore_command`, then starts the
    services that have a smoke test, and those they depend on, afresh on the restored data;
@@ -2288,7 +2290,14 @@ A rehearsal
 | missing | the remote holds no backup, not the one asked for, or not the newest one this box copied there | 1 |
 | deferred | too little free disk or memory; nothing was started | 75 |
 | skipped | an upgrade is running or in its trial period, a user-namespace migration is open, or nothing has been copied off-site yet | 75 |
-| could not run | nothing was shown either way: the remote could not be reached, an image is gone from the box, the copy could not be made separate, 30 minutes passed, or the run was interrupted | 75 |
+| could not run | nothing was shown either way: the remote could not be reached or the newest snapshot is still being copied to it, an image is gone from the box, Docker has no free address range for the copy, the copy could not be made separate, free disk fell below 2 GB during the run, 30 minutes passed, or the run was interrupted | 75 |
+
+A newest snapshot without its signature on the remote counts as still being copied while
+`backup-sync` runs, and until the snapshot is 6 hours old. After that it is a failure. An older
+snapshot is never used in its place.
+
+If Docker has no free address range, remove networks nothing uses (`docker network ls`), or give it
+more with `default-address-pools` in `/etc/docker/daemon.json`.
 
 Only a pass moves the date of the last pass. A failed or missing result stands until a rehearsal
 passes. Each result also lists what it did not show: the copy has no way out, so nothing the app
@@ -2302,7 +2311,10 @@ host namespaces, devices, `privileged`, a mount from outside the project's direc
 file that a service writes, `network_mode: host`, or more than 256 MB of files to copy. That is
 "could not run", not a failure of the backup.
 
-A rehearsal runs at low priority, one at a time, and makes way for an upgrade within seconds. It
+A rehearsal runs one at a time, and makes way for an upgrade within seconds. Its own process has low
+CPU and disk priority; its containers have a low share of the CPU, but write to disk like any other.
+It starts only with free disk of three times the snapshot plus 3 GB, and is stopped as soon as the
+disk of `/opt/boxmunge` or Docker's data has less than 2 GB free. It
 holds the project's lock only while it copies settings, not while it restores. Everything it makes
 carries a label of its own, and only what has that label is removed. What a power cut or a kill
 leaves is removed by the next health check or rehearsal.
@@ -2311,7 +2323,9 @@ leaves is removed by the next health check or rehearsal.
 when a project's last rehearsal failed or found the backup missing, when two in a row showed
 nothing, or when no rehearsal has passed for 21 days (a week more for each further project) while
 the weekly run is on. A weekly run that fails also sends one alert for as long as it keeps failing,
-and one when it passes again. The records are in `state/recovery/<project>.json`.
+and one when it passes again. The alert says whether the backup could not be restored, or was
+restored and the app's checks then failed in the copy. What the app prints is kept and sent without
+the values of the project's environment and secrets. The records are in `state/recovery/<project>.json`.
 
 ### Restoring
 
