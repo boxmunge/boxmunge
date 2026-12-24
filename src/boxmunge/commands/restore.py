@@ -22,10 +22,8 @@ is stopped again afterwards. ``recover`` then starts it on the restored
 data and runs the smoke test that clears the stop.
 """
 
-import os
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -43,7 +41,6 @@ from boxmunge.compose_guard import (
 )
 from boxmunge.docker import DockerError
 from boxmunge.compose_stop import compose_down
-from boxmunge.docker_run import docker_env
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import refuse_if_blocked
 from boxmunge.log import log_operation, log_error
@@ -54,10 +51,10 @@ from boxmunge.probation import clear_probation_if_active
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.release_txn import load_txn, refuse_if_install_open
 from boxmunge.safe_text import clean
+from boxmunge.restore_core import run_restore_command, wait_ready
 from boxmunge.restore_safety import (
     RestoreError, safety_signer, take_safety_snapshot, verify_plaintext,
 )
-from boxmunge.service_exec import ServiceCommandTimeout, run_in_service
 from boxmunge.snapshot_pairings import prune_unpaired
 from boxmunge.snapshot_trust import (
     SnapshotRefused, TrustOptions, Verified, open_verified, preview, survey,
@@ -65,11 +62,6 @@ from boxmunge.snapshot_trust import (
 
 if TYPE_CHECKING:
     from boxmunge.commands.argv import Args
-
-RESTORE_COMMAND_TIMEOUT = 600  # seconds; matches the backup dump budget
-_READY_ATTEMPTS = 30
-_READY_INTERVAL = 1.0
-_NO_HEALTHCHECK_GRACE = 2.0
 
 
 @dataclass(frozen=True)
@@ -315,7 +307,7 @@ def _safety_snapshot(project_name: str, paths: BoxPaths, dump_command: str,
     compose_files = _compose_files(paths, project_name)
     try:
         _start_service(paths, project_name, compose_files, service, canary, txn)
-        _wait_ready(project_name, service)
+        wait_ready(project_name, service)
         return take_safety_snapshot(project_name, paths, dump_command, service, signer)
     except subprocess.CalledProcessError as e:
         _stop_all(project_dir, compose_files, project_name)
@@ -368,9 +360,9 @@ def _replace_data(
                      project_name=project_name)
         print(f"  Starting {service} for restore...")
         _start_service(paths, project_name, compose_files, service, canary, txn, checked)
-        _wait_ready(project_name, service)
+        wait_ready(project_name, service)
         print("  Restoring data...")
-        _run_restore_command(project_dir, project_name, service, restore_command, plaintext)
+        run_restore_command(project_dir, project_name, service, restore_command, plaintext)
         restored = True
     except (DockerError, RestoreError, OSError,
             subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
@@ -417,51 +409,6 @@ def _start_service(
     """Start one service for the restore, through the start checks (no
     rebuild, so the exact deployed image comes back)."""
     _up(paths, project_name, compose_files, canary, txn, checked, services=[service])
-
-
-def _wait_ready(project_name: str, service: str) -> None:
-    """Wait until the backup service is healthy (or running, without a
-    healthcheck). Raise RestoreError if it never gets there."""
-    container = f"{project_name}-{service}-1"
-    fmt = "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}"
-    last = ""
-    for _ in range(_READY_ATTEMPTS):
-        result = subprocess.run(
-            ["docker", "inspect", "--format", fmt, container],
-            capture_output=True, text=True, check=False, timeout=10,
-            env=docker_env(),
-        )
-        last = result.stdout.strip() or result.stderr.strip()
-        state, _, health = last.partition(" ")
-        if result.returncode == 0 and state == "running":
-            if health == "healthy":
-                return
-            if health == "none":
-                time.sleep(_NO_HEALTHCHECK_GRACE)
-                return
-        time.sleep(_READY_INTERVAL)
-    raise RestoreError(
-        f"{service} did not become ready for restore "
-        f"(last state: {last or 'unknown'})"
-    )
-
-
-def _run_restore_command(
-    project_dir: Path, project_name: str, service: str,
-    restore_command: str, plaintext: int,
-) -> None:
-    """`plaintext`: decrypted_snapshot's descriptor; read from the start."""
-    with os.fdopen(os.dup(plaintext), "rb") as inf:
-        inf.seek(0)
-        try:
-            result = run_in_service(
-                project_dir, project_name, service, restore_command,
-                timeout=RESTORE_COMMAND_TIMEOUT, stdin=inf, capture_output=True, text=True,
-            )
-        except ServiceCommandTimeout as e:
-            raise RestoreError(f"restore_command {e}") from e
-    if result.returncode != 0:
-        raise RestoreError(f"restore_command failed: {clean(result.stderr.strip())}")
 
 
 def _up(paths: BoxPaths, project_name: str, compose_files: list[str], canary: bool,
