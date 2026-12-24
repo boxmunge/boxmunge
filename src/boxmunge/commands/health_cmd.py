@@ -404,6 +404,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("docker-userns", _in("userns", "check_docker_userns", paths)),
         ("sshd-hardening", _in("sshd", "check_sshd_hardening")),
         ("sshd-deploy-env", _in("sshd", "check_sshd_deploy_env")),
+        ("deploy-keys", _in("deploy_keys", "check_deploy_keys", paths)),
         ("security-profiles", _in("security", "check_security_profiles", paths)),
         ("cve-scan", _in("security", "check_cve_scan_freshness", paths)),
         ("kev-watch", _in("security", "check_kev_watch_freshness", paths)),

@@ -16,6 +16,9 @@ def test_sshd_sh_leaves_a_valid_hardened_config_on_trixie() -> None:
         + "apt-get install -y -qq openssh-server >/dev/null\n"
         "ssh-keygen -A >/dev/null\n"
         "set -e\n"
+        "SSH_KEY='ssh-ed25519 AAAA laptop'\n"
+        "keys=\"$(sed -n '/^if .*access\\/migrated/,/^fi/p' /bootstrap/init-host.sh)\"\n"
+        "eval \"$keys\"; stat -c 'keys %U %a' /etc/boxmunge/ssh/deploy.keys; cat /etc/boxmunge/ssh/deploy.keys\n"
         "SSH_PORT=922 DEPLOY_USER=deploy; . /bootstrap/sshd.sh\n"
         "sshd -t && echo valid\n"
         "sshd -T | grep -E '^(port|allowusers|passwordauthentication|permitrootlogin|"
@@ -23,6 +26,7 @@ def test_sshd_sh_leaves_a_valid_hardened_config_on_trixie() -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "valid" in result.stdout
+    assert "keys root 644\nrestrict,pty ssh-ed25519 AAAA laptop\n" in result.stdout
     for line in ("port 922", "allowusers deploy", "allowusers supervisor",
                  "passwordauthentication no", "permitrootlogin no",
                  "allowtcpforwarding no", "x11forwarding no"):

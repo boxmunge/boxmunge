@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import re
 
-from boxmunge.access import store, version1
+from boxmunge.access import keys_file, store, version1
 from boxmunge.access.migration import RELEASE, earlier_copy
 from boxmunge.access.view import AccessView
 from boxmunge.crashpoint import crash_point
@@ -115,7 +115,9 @@ def write_version1(paths) -> list[str]:
 def _write(paths, view: AccessView) -> list[str]:
     keys, file = owner_keys(view), version1.authorized_keys()
     if file is not None:
-        # P2: render the deploy keys file for the older release here, from `keys`.
+        # First: the older release's sshd settings may still be this one's (a rollback leaves them).
+        keys_file.render_for_older(paths, view)
+        crash_point("access-downgrade-rendered")
         version1.write_keys(file, keys)
         crash_point("access-downgrade-keys")
     try:
@@ -128,7 +130,8 @@ def _write(paths, view: AccessView) -> list[str]:
              "for the older release."]
     if removed:
         lines.append(f"WARNING: {removed} project key{'s were' if removed != 1 else ' was'} removed by the "
-                     "downgrade; re-issue them after upgrading again.")
+                     "downgrade; re-issue them after upgrading again. A connection one of them has open now can stay open "
+                     "until it is closed. To close every connection of deploy: sudo loginctl terminate-user deploy")
     return lines
 
 

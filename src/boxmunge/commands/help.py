@@ -167,6 +167,8 @@ Operator only (as root, not in the deploy shell):
                           Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
   unban <ip>              Lift CrowdSec's ban on one address (as root)
+  access import-keys      Enrol the owner's keys from ~deploy/.ssh/authorized_keys
+  access render           Write deploy's SSH keys again from the access file
   retention [--json]      Show each log's bound and its oldest line (read-only)
   backup-remote set       Set up off-site backup: probe the bucket, then write
                           rclone.conf and boxmunge.yml (as root)

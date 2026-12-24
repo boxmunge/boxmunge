@@ -232,12 +232,16 @@ def drop_v1_files(paths) -> None:
 # --- writing ----------------------------------------------------------------
 
 def ensure_state_directory(paths) -> None:
-    """Make root's directory for the tombstones, and the one above it, if missing."""
-    above, uid, group = paths.access_state.parent, *file_owner()
+    ensure_root_directory(paths.access_state, DIRECTORY_MODE, file_owner())
+
+
+def ensure_root_directory(directory, final_mode: int, final_owner: tuple[int, int]) -> None:
+    """Make a directory of root's, and the one above it, if missing."""
+    above = directory.parent
     fd = fs_walk.open_dir_path(above.parent)
     try:
-        for path, mode, owner in ((above, 0o755, (uid, plugin_policy.GROUP)),
-                                  (paths.access_state, DIRECTORY_MODE, (uid, group))):
+        for path, mode, owner in ((above, 0o755, (plugin_policy.OWNER, plugin_policy.GROUP)),
+                                  (directory, final_mode, final_owner)):
             try:
                 os.mkdir(path.name, mode=0o700, dir_fd=fd)
                 made = True
@@ -250,7 +254,7 @@ def ensure_state_directory(paths) -> None:
                 os.fsync(fd)
             os.close(fd)
             fd = child
-        _root_only(fd, paths.access_state, None)
+        _root_only(fd, directory, None)
     finally:
         os.close(fd)
 

@@ -4868,7 +4868,9 @@ itself interrupted is finished by the next health-timer run.
 Before a rollback to a release before 0.14.1 swaps back, the release being rolled back from
 writes that release's files from the access now in force: plugin access, and the owner's keys
 in `~deploy/.ssh/authorized_keys`. What you revoked stays revoked. Project keys are removed and
-one alert says how many; issue them again after the next upgrade. If the files cannot be
+one alert says how many; issue them again after the next upgrade. sshd stops taking project keys
+as soon as the older release is live, even if this step did not finish, and takes the owner's as
+before. If the files cannot be
 written, an alert says so and plugins have no access on the older release until you grant it
 again with `sudo boxmunge-server plugin access add`. `force-target` to such a release does the
 same, but refuses before it starts when the files cannot be written.
@@ -5676,6 +5678,22 @@ If a rollback could not write the older files and you then gave access on 0.14.0
 the next upgrade takes what 0.14.0 has and replaces `access.yml`. It says so when
 the replaced file held more: access and keys that only it held are not carried
 over, so give them again.
+
+#### Which SSH keys deploy accepts
+
+From 0.14.1, sshd reads deploy's keys from files that boxmunge writes from the access file.
+It does not read `~deploy/.ssh/authorized_keys` any more. The upgrade enrols the keys in that
+file as the owner's. To add a key of yours later, add its line to that file and run
+`sudo boxmunge-server access import-keys`. Taking a line out does not end a key that is enrolled.
+
+- The owner's keys are in `/etc/boxmunge/ssh/deploy.keys`.
+- Project keys are in `project.keys` inside the live release's own directory. A release before
+  0.14.1 has no such file, so after a rollback to one, only the owner's keys can sign in.
+
+A connection that was open during the upgrade cannot say which key opened it. Close it and
+connect again if boxmunge asks for that. The `deploy-keys` line of `health` warns when sshd's
+settings, these files or `~deploy/.ssh/authorized_keys` no longer match the access file.
+`sudo boxmunge-server access render` writes the files again.
 
 #### Limiting the addresses deploy signs in from
 

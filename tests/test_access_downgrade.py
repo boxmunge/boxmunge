@@ -15,8 +15,8 @@ from tests.test_access_migration import CONSENT, FLAGS, STEPS, access_of, box, k
 from tests.test_access_version1 import consent_document, write
 from tests.txn_helpers import crash_at
 
-WRITE_STEPS = ["access-downgrade-keys", f"access-v1-written-{FLAGS}", f"access-v1-written-{CONSENT}",
-               "access-downgrade-put-aside", "access-downgrade-unmarked"]
+WRITE_STEPS = ["access-downgrade-rendered", "access-downgrade-keys", f"access-v1-written-{FLAGS}",
+               f"access-v1-written-{CONSENT}", "access-downgrade-put-aside", "access-downgrade-unmarked"]
 
 
 def older(paths):
@@ -68,7 +68,9 @@ def test_what_was_revoked_since_the_upgrade_stays_revoked_there_and_back(box, ke
     assert older(box) == active and "shop" not in older(box)[0].entries
     assert keys.read_text() == f"{make_key(1).line} laptop\n"
     assert lines[1:] == ["WARNING: 1 project key was removed by the downgrade; "
-                         "re-issue them after upgrading again."]
+                         "re-issue them after upgrading again. A connection one of them has open now can stay open "
+                         "until it is closed. To close every connection of deploy: "
+                         "sudo loginctl terminate-user deploy"]
     migration.migrate(box)
     view = store.load_view(box)
     assert access_of(box) == active
