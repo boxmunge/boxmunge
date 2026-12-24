@@ -7,9 +7,11 @@ a sudo command, or an argument of a root helper that names who is calling.
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -108,6 +110,7 @@ def test_a_command_starts_itself_and_nothing_else(form, box, started):
     "exec id", "docker ps", "git clone x", "check shop; sudo id", "$(sudo id)", "`id`", "check $(id)", "X=1 id",
     "scp -t x; id", "/opt/boxmunge/bin/boxmunge-sftp", "upgrade", "docker-patch now", "console",
 ])
+@patch.dict(os.environ)     # the shell marks its process as the deploy shell
 def test_a_line_that_is_no_command_of_the_key_starts_nothing(text, box, started, monkeypatch):
     monkeypatch.setattr("sys.argv", ["boxmunge-shell", "-c", text])
     with pytest.raises(SystemExit) as ended:
