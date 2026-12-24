@@ -96,9 +96,13 @@ MCP still keep their own tables, so adding a command means touching several plac
 2. Register it in `COMMANDS` in `src/boxmunge/cli.py`.
 3. Decide whether the deploy user may run it. Either add it to `ALLOWED_COMMANDS` in
    `src/boxmunge/shell.py`, or add it to `INTENTIONALLY_RESTRICTED` in `tests/test_shell.py` with
-   a comment saying why. A test fails until you choose.
-4. If agents should call it over MCP, add a tool to `_TOOL_DEFS` in `src/boxmunge/mcp_server.py`
-   and a handler in `src/boxmunge/mcp_tools.py`.
+   a comment saying why. A test fails until you choose. A command in `ALLOWED_COMMANDS` also needs
+   its form in `src/boxmunge/access/command_scope.py`, and its flags in
+   `src/boxmunge/access/presets.py` if a project's key may run it. A form no preset lists is the
+   owner's.
+4. If agents should call it over MCP, add a tool to `src/boxmunge/mcp_tool_defs.py`, a handler in
+   `src/boxmunge/mcp_tools.py`, and the shell form it stands for in
+   `src/boxmunge/access/tool_scope.py`.
 5. Add it to `HELP_TEXT` in `src/boxmunge/commands/help.py` (in the operator section if the
    deploy shell does not allow it), give it a usage entry in `USAGE` in
    `src/boxmunge/commands/usage.py` (what `help <command>` prints), and document it in

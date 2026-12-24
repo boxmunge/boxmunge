@@ -5740,8 +5740,9 @@ file as the owner's. To add a key of yours later, add its line to that file and 
   0.14.1 has no such file, so after a rollback to one, only the owner's keys can sign in.
 
 A connection that was open during the upgrade cannot say which key opened it. Close it and
-connect again if boxmunge asks for that. If you reached deploy with `su` from another account, use
-`sudo -iu deploy` instead. The `deploy-keys` line of `health` warns when sshd's
+connect again if boxmunge asks for that. A deploy session needs a key, so
+`su` or `sudo` to deploy from another account opens none: connect over SSH with a deploy key, or
+run the command as root with `sudo boxmunge-server …`. The `deploy-keys` line of `health` warns when sshd's
 settings, these files or `~deploy/.ssh/authorized_keys` no longer match the access file.
 `sudo boxmunge-server access render` writes the files again.
 

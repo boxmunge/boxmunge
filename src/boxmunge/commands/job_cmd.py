@@ -16,10 +16,11 @@ import json
 import re
 import sys
 import time
+from functools import partial
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from boxmunge.access import store
 from boxmunge.commands.argv import parse_args, usage_error
-from boxmunge.fs_walk import running_as_root
 from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
 from boxmunge.state import StateError
 from boxmunge.terminal_text import escape_controls
@@ -64,8 +65,14 @@ def cmd_jobs(args: list[str]) -> None:
     listing = _store(paths).recent(project=project,
                                    limit=None if running else JOBS_LIMIT_DEFAULT)
     jobs = [j for j in listing.jobs if j["state"] in UNFINISHED] if running else listing.jobs
-    if parsed.has("--json"):
-        print(json.dumps({"jobs": jobs, "unreadable": listing.unreadable}, indent=2))
+    show_jobs(jobs, listing.unreadable, running=running, as_json=parsed.has("--json"))
+
+
+def show_jobs(jobs: list[dict[str, Any]], unreadable: list[dict[str, Any]], *, running: bool,
+              as_json: bool) -> None:
+    """Print the listing; exits 1 when a record of it could not be read."""
+    if as_json:
+        print(json.dumps({"jobs": jobs, "unreadable": unreadable}, indent=2))
     elif jobs:
         print(f"{'ID':<26}  {'STATE':<9}  {'ACTION':<24}  {'PROJECT':<20}  CREATED")
         for job in jobs:
@@ -74,22 +81,22 @@ def cmd_jobs(args: list[str]) -> None:
                   f"{escape_controls(str(job['project'] or '-')):<20}  {job['created_at']}{error}")
     else:
         print("No queued or running jobs." if running else "No jobs.")
-    for bad in listing.unreadable:
+    for bad in unreadable:
         print(f"WARNING: job {bad['id']} cannot be read: {bad['problem']}", file=sys.stderr)
-    if listing.unreadable:
+    if unreadable:
         sys.exit(1)
 
 
 def _job_run(args: list[str]) -> None:
     from boxmunge.api.actions import build_registry
-    from boxmunge.api.principal import Principal
+    from boxmunge.commands.action_call import session_principal
     parsed = parse_args("job", args, flags={"--detach"}, min_positional=1, max_positional=2)
     name = parsed.positional[0]
     params = _params(parsed.positional[1] if len(parsed.positional) > 1 else "{}")
     registry = build_registry()
     _require_job_action(registry, name)
-    principal = Principal.operator("supervisor" if running_as_root() else "ssh")
-    sys.exit(invoke_and_follow(name, params, BoxPaths(), principal, registry=registry,
+    paths = BoxPaths()
+    sys.exit(invoke_and_follow(name, params, paths, session_principal(paths), registry=registry,
                                detach=parsed.has("--detach")))
 
 
@@ -108,7 +115,8 @@ def invoke_and_follow(name: str, params: dict[str, Any], paths: BoxPaths,
     from boxmunge.api.result import ActionError
     registry = build_registry() if registry is None else registry
     invoker = Invoker(registry, paths, LiveHost(paths),
-                      AuditLog(paths.audit_log, create=False), jobs=True)
+                      AuditLog(paths.audit_log, create=False), jobs=True,
+                      access=partial(store.load_view, paths))
     try:
         result = invoker.invoke(name, params, principal, command=command)
     except ActionError as e:
@@ -138,22 +146,33 @@ def invoke_and_follow(name: str, params: dict[str, Any], paths: BoxPaths,
         return 1
 
 
-def _job_show(args: list[str]) -> None:
+def parse_job_show(args: list[str]) -> tuple[str, bool, bool]:
+    """`job show`'s id, --events and --json; a usage error exits."""
     from boxmunge.api.jobs import JOB_ID_PATTERN
     parsed = parse_args("job", args, flags={"--events", "--json"},
                         min_positional=1, max_positional=1)
     job_id = parsed.positional[0]
     if not re.fullmatch(JOB_ID_PATTERN, job_id):
         usage_error("job", f"{job_id!r} is not a job id (26 characters, a ULID)")
+    return job_id, parsed.has("--events"), parsed.has("--json")
+
+
+def _job_show(args: list[str]) -> None:
+    job_id, with_events, as_json = parse_job_show(args)
     store = _store(BoxPaths())
     try:
         record = store.get(job_id)
         if record is None:
             _fail(f"no job {job_id}. List recent jobs with: boxmunge jobs")
-        events = store.events(job_id) if parsed.has("--events") else None
+        events = store.events(job_id) if with_events else None
     except StateError as e:
         _fail(str(e))
-    if parsed.has("--json"):
+    show_job(record, events, as_json=as_json)
+
+
+def show_job(record: dict[str, Any], events: list[dict[str, Any]] | None, *, as_json: bool) -> None:
+    """Print one job's record. A project key's record names no principal."""
+    if as_json:
         shown: Any = record if events is None else {"job": record, "events": events}
         print(json.dumps(shown, indent=2))
         return
@@ -161,6 +180,8 @@ def _job_show(args: list[str]) -> None:
     for label, key in (("project", "project"), ("principal", "principal"),
                        ("params", "params"), ("created", "created_at"),
                        ("started", "started_at"), ("finished", "finished_at")):
+        if key not in record:
+            continue
         shown_value = record[key] if record[key] is not None else "-"
         print(f"  {label + ':':<11}{escape_controls(str(shown_value))}")
     if record["error"]:

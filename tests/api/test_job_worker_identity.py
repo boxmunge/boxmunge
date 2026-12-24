@@ -89,7 +89,7 @@ def test_an_identity_job_without_an_access_source_is_refused(box):
     assert _record(box)["error"]["code"] == "forbidden" and not handler.calls
 
 
-def test_an_operators_outcome_line_keeps_its_shape(box):
+def test_an_mcp_agents_outcome_line_keeps_its_shape(box):
     _publish(box)
     _run(box, Handler())
     assert set(_outcomes(box)[0]) == {"ts", "principal", "action", "outcome", "params", "job"}

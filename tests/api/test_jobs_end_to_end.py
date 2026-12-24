@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+from functools import partial
 from pathlib import Path
 
 import pytest
 
+from boxmunge.access import store
 from boxmunge.api import job_failure, job_runner, job_worker
 from boxmunge.api.actions import build_registry
 from boxmunge.api.audit import AuditLog
@@ -22,13 +24,16 @@ from boxmunge.api.registry import Action, Registry
 from boxmunge.api.schema import INTEGER, obj
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.project_registry import add_project
+from tests.access_helpers import OWNER, OWNER_KEY, put_access
 from tests.api.fakes import StubHost, read_audit
 from tests.bundle_helpers import place_bundle
 from tests.stage_helpers import V1, staging_docker_off
 from tests.txn_helpers import crash_at
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 PROJECT = {"type": "string", "pattern": "[a-z0-9][a-z0-9-]{0,62}"}
-OPERATOR = Principal.operator("ssh")
+OPERATOR = Principal.owner(OWNER, "ssh", OWNER_KEY)
 CRASHED = 137
 
 
@@ -49,6 +54,7 @@ def box(paths, monkeypatch):
     counts as alive, so a forked worker that crashed is gone."""
     paths.audit_log.parent.mkdir(parents=True, exist_ok=True)
     paths.audit_log.touch()
+    put_access(paths)
     add_project("myapp", paths)
     paths.project_dir("myapp").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(job_worker, "current",
@@ -68,7 +74,11 @@ def box(paths, monkeypatch):
 
 def _invoker(paths, registry: Registry) -> Invoker:
     return Invoker(registry, paths, StubHost(), AuditLog(paths.audit_log, create=False),
-                   jobs=True)
+                   jobs=True, access=partial(store.load_view, paths))
+
+
+def _run_job(paths, job_id: str, registry: Registry) -> int:
+    return run_job(paths, job_id, registry, StubHost(), access=partial(store.load_view, paths))
 
 
 def _run_runner(paths, registry: Registry) -> list[str]:
@@ -77,7 +87,7 @@ def _run_runner(paths, registry: Registry) -> list[str]:
 
     def spawn(job_id: str) -> _Exited:
         spawned.append(job_id)
-        return _Exited(run_job(paths, job_id, registry, StubHost()))
+        return _Exited(_run_job(paths, job_id, registry))
 
     assert run_runner(paths, spawn=spawn,
                       alive=lambda identity: identity.pid == os.getpid()) == 0
@@ -124,7 +134,7 @@ def test_operator_deploy_job_end_to_end(box) -> None:
         assert _run_runner(box, registry) == [job_id]
     record = _record(box, job_id)
     assert (record["state"], record["error"], record["principal"]) == \
-        ("succeeded", None, "operator:ssh")
+        ("succeeded", None, OWNER)
     assert (box.project_dir("myapp") / "VERSION").read_text() == "v1\n"
     events = _events(box, job_id)
     printed = "\n".join(e["message"] for e in events if e["type"] == "log")
@@ -189,7 +199,7 @@ def test_crash_after_publish_runs_once(box, counted) -> None:
 def test_crash_after_claim_is_lost_not_rerun(box, counted) -> None:
     handler, registry = counted
     job_id = _invoke_backup(box, registry).data["id"]
-    code = crash_at("job.claimed", lambda: run_job(box, job_id, registry, StubHost()))
+    code = crash_at("job.claimed", lambda: _run_job(box, job_id, registry))
     assert code == CRASHED
     queued = json.loads((box.jobs_queue / f"{job_id}.json").read_text())
     assert queued["state"] == "running" and queued["worker"]["pid"] != os.getpid()
@@ -207,7 +217,7 @@ def test_crash_after_claim_is_lost_not_rerun(box, counted) -> None:
 def test_crash_during_finish_completes_the_move(box, counted) -> None:
     handler, registry = counted
     job_id = _invoke_backup(box, registry).data["id"]
-    code = crash_at("job.moving", lambda: run_job(box, job_id, registry, StubHost()))
+    code = crash_at("job.moving", lambda: _run_job(box, job_id, registry))
     assert code == CRASHED
     queued, done = box.jobs_queue / f"{job_id}.json", box.jobs_dir / f"{job_id}.json"
     assert os.path.samefile(queued, done)  # one file under both names
@@ -218,7 +228,7 @@ def test_crash_during_finish_completes_the_move(box, counted) -> None:
     assert _outcomes(box, job_id) == ["accepted", "succeeded"]  # recovered by the runner
     recovered = [r for r in read_audit(box) if r.get("job") == job_id][-1]
     assert (recovered["principal"], recovered["action"], recovered["params"]) == \
-        ("operator:ssh", "project.backup", None)
+        (OWNER, "project.backup", None)
     assert _run_runner(box, registry) == []
     assert _outcomes(box, job_id) == ["accepted", "succeeded"]  # once
     assert _queue_is_empty(box) and box.alerts == []

@@ -171,6 +171,12 @@ def run_log(
     torn lines: each is a WARNING on stderr, after the entries."""
     read = query_log(paths, project=project, component=component,
                      level=level, since=since, tail=tail)
+    return show_log(paths, read, project=project, tail=tail, as_json=as_json, containers=containers)
+
+
+def show_log(paths: BoxPaths, read: LogRead, *, project: str | None, tail: int | None,
+             as_json: bool, containers: bool) -> int:
+    """Print what was read. Returns 0, or 1 when lines of it are torn."""
     filtered = read.entries
 
     if not filtered:
@@ -209,8 +215,8 @@ def run_log(
     return 1 if read.torn else 0
 
 
-def cmd_log(args: list[str]) -> None:
-    """CLI entry point for log command."""
+def parse_log(args: list[str], paths: BoxPaths) -> dict[str, Any]:
+    """run_log's options from the command line; a usage error exits."""
     from boxmunge.commands.argv import (
         parse_args, require_project_name, usage_error,
     )
@@ -221,7 +227,7 @@ def cmd_log(args: list[str]) -> None:
     )
     project = parsed.get("--project")
     if project is not None:
-        require_project_name("log", project, paths=BoxPaths())
+        require_project_name("log", project, paths=paths)
     if parsed.has("--containers") and project is None:
         usage_error("log", "--containers needs --project <name>: it reads that "
                            "project's container logs")
@@ -242,9 +248,12 @@ def cmd_log(args: list[str]) -> None:
     if parsed.has("--all"):
         tail = None
 
+    return {"project": project, "component": parsed.get("--component"), "level": parsed.get("--level"),
+            "since": since, "tail": tail, "as_json": parsed.has("--json"),
+            "containers": parsed.has("--containers")}
+
+
+def cmd_log(args: list[str]) -> None:
+    """CLI entry point for log command."""
     paths = BoxPaths()
-    sys.exit(run_log(
-        paths, project=project, component=parsed.get("--component"),
-        level=parsed.get("--level"), since=since, tail=tail,
-        as_json=parsed.has("--json"), containers=parsed.has("--containers"),
-    ))
+    sys.exit(run_log(paths, **parse_log(args, paths)))

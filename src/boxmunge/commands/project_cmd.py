@@ -51,12 +51,18 @@ def cmd_project_list(args: list[str]) -> None:
     except ProjectRegistryError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
-    if as_json:
-        print(json.dumps({"projects": projects}))
-        return
-    if not projects:
+    if not projects and not as_json:
         print("No projects registered. Use 'project-add <name>' to register one.")
         return
+    if not print_projects(projects, paths, as_json):
+        sys.exit(1)
+
+
+def print_projects(projects: list[str], paths: BoxPaths, as_json: bool) -> bool:
+    """The names as project-list shows them. False when a record was unreadable."""
+    if as_json:
+        print(json.dumps({"projects": projects}))
+        return True
     failed = False
     for name in projects:
         try:
@@ -65,5 +71,4 @@ def cmd_project_list(args: list[str]) -> None:
             print(name)
             print(f"ERROR: {name}: {e}", file=sys.stderr)
             failed = True
-    if failed:
-        sys.exit(1)
+    return not failed

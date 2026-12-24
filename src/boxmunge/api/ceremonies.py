@@ -41,6 +41,15 @@ def binding(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical(payload).encode()).hexdigest()
 
 
+def _enroller(payload: dict[str, Any]) -> Principal:
+    """Who asked for an enrollment, with the route: supervisor, or a session of deploy."""
+    if "via" not in payload:
+        raise VerificationError("This enrollment is from before the last upgrade; run ui enroll over SSH again.")
+    if payload["principal"].startswith("operator:"):
+        return Principal.operator(payload["via"])
+    return Principal.owner(payload["principal"], payload["via"], payload["credential"])
+
+
 class Ceremonies:
     def __init__(self, paths: BoxPaths, rp_id: str, registry: Registry, *,
                  authorize_resource: Callable[[Principal, dict[str, Any]], None],
@@ -119,7 +128,9 @@ class Ceremonies:
         _operator(principal)
         _label(label)
         token = secrets.token_urlsafe(32)
-        record = self._issue("enroll", {"principal": principal.id, "label": label,
+        # The owner's id is the same on every route: the route is kept beside it.
+        record = self._issue("enroll", {"principal": principal.id, "via": principal.name,
+            "credential": principal.credential, "label": label,
             "token_hash": hashlib.sha256(token.encode()).hexdigest()}, 600)
         return {"id": record["id"], "token": token, "publicKey": self.registration_options(record)}
 
@@ -231,9 +242,7 @@ class Ceremonies:
                 challenge = decode(record["challenge"], maximum=32)
                 if purpose == "enroll":
                     key = registration(response, challenge, self.rp_id)
-                    principal = record["payload"]["principal"]
-                    operator = Principal.operator(principal.partition(":")[2])
-                    self.keys.add(operator, key, record["payload"]["label"])
+                    self.keys.add(_enroller(record["payload"]), key, record["payload"]["label"])
                 else:
                     key = self.keys.verify(response, challenge, self.rp_id)
                 if purpose == "approve":

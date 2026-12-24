@@ -21,6 +21,8 @@ from tests.readiness_helpers import tree_state
 from tests.userns_helpers import ready_box
 from tests.test_plugin_lifecycle import Backend
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 HOST = "auth.example.com"
 PIN = ui_enable.StarterPin("registry.example.com/plugins/dashboard", "1.2.3",
                           "https://token.actions.githubusercontent.com", "^publisher$", "example/dashboard")

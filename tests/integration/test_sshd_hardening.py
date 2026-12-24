@@ -39,7 +39,7 @@ def _docker_run(mounts: dict[str, str], script: str) -> subprocess.CompletedProc
 @pytest.fixture(scope="module")
 def probe() -> dict[str, str]:
     result = _docker_run(
-        {str(REPO / "bootstrap"): "/bootstrap", str(REPO / "src"): "/src",
+        {str(REPO / "bootstrap"): "/bootstrap", str(REPO / "src"): "/src", str(REPO / "tests"): "/work/tests",
          str(REPO / "tests/integration/sshd_hardening_probe.sh"): "/probe.sh"},
         "bash /probe.sh",
     )
@@ -159,12 +159,16 @@ def test_project_keys_end_with_the_switch_to_an_older_release(probe: dict[str, s
     said = {name: text for name, text in probe.items() if name.startswith("SAID ")}
     assert verdicts == {
         "project-expired": "refused", "project-live": "allowed", "owner-live": "allowed",
+        "project-names-owner": "allowed",   # as the project's key
         "project-shared-live": "allowed", "project-new-after-rollback": "refused",
         "project-shared-after-rollback": "refused", "owner-new-after-rollback": "allowed",
-        "owner-shared-after-rollback": "allowed", "project-new-after-return": "allowed"}, said
+        "owner-shared-after-rollback": "allowed", "project-new-after-return": "allowed",
+        "project-revoked": "refused", "owner-after-revocation": "allowed"}, said
     for channel in ("project-expired", "project-new-after-rollback"):
         assert "Permission denied (publickey)" in said[f"SAID {channel}"]
     assert "accepts the owner's keys only" in said["SAID project-shared-after-rollback"]
+    # sshd still let this one in: its command is what is refused.
+    assert "was revoked at" in said["SAID project-revoked"]
 
 
 _STUB_LOGGING_SYSTEMCTL = (

@@ -38,6 +38,8 @@ from tests.test_commands.cve_helpers import (
     seed_quarantine,
 )
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 CVE = "CVE-2026-0001"
 CISA = frozenset({ExploitedSource.CISA})
 VULNCHECK = frozenset({ExploitedSource.VULNCHECK})

@@ -11,8 +11,11 @@ from boxmunge.commands import supply_chain_cmd, supply_chain_decide
 from boxmunge.commands.help import HELP_TEXT
 from boxmunge.commands.supply_chain_decide import DECISION_VERBS
 from boxmunge.commands.usage import USAGE
+from tests.access_helpers import OWNER
 from tests.api.fakes import read_audit
 from tests.test_commands.test_job_cmd import _Runner, _use, box  # noqa: F401 (fixture)
+
+pytestmark = pytest.mark.usefixtures("owner_session")
 
 DIGEST = "sha256:" + "a" * 64
 
@@ -32,12 +35,11 @@ def views(monkeypatch):
 
 
 @pytest.fixture
-def decisions(monkeypatch):
+def decisions(root_session, monkeypatch):
     calls = []
     monkeypatch.setattr(supply_chain_decide, "run_decision",
                         lambda name, params, paths, principal, command: calls.append(
                             (name, params, principal.id)) or 0)
-    monkeypatch.setattr(supply_chain_decide, "running_as_root", lambda: True)
     return calls
 
 
@@ -110,7 +112,7 @@ def test_every_verb_has_usage() -> None:
 ])
 def test_each_verb_runs_its_action(decisions, argv, action, params) -> None:
     assert _exit_code(lambda: supply_chain_cmd.cmd_supply_chain(argv)) == 0
-    assert decisions == [(action, params, "operator:supervisor")]
+    assert decisions == [(action, params, OWNER)]
 
 
 @pytest.mark.parametrize("argv, says", [
@@ -143,7 +145,7 @@ def test_verb_usage_errors_exit_2(decisions, argv, says, capsys) -> None:
                                           ("accept-drift", "supply_chain.accept_drift")])
 def test_govern_verbs_outside_root_name_the_sudo_form(box, monkeypatch, capsys,  # noqa: F811
                                                       verb, action) -> None:
-    monkeypatch.setattr(supply_chain_decide, "running_as_root", lambda: False)
+    monkeypatch.setattr("boxmunge.access.caller.running_as_root", lambda: False)
     argv = [verb, "myapp", "--reason", "it is fine"]
     assert _exit_code(lambda: supply_chain_cmd.cmd_supply_chain(argv)) == 1
     assert capsys.readouterr().err == (
@@ -168,7 +170,7 @@ def test_a_verb_queues_its_job_and_follows_it(box, monkeypatch, capsys) -> None:
     registry = _pin_registry(pin)
     _use(monkeypatch, registry)
     _Runner(box, registry, monkeypatch)
-    monkeypatch.setattr(supply_chain_decide, "running_as_root", lambda: False)
+    monkeypatch.setattr("boxmunge.access.caller.running_as_root", lambda: False)
     argv = ["pin", "myapp", "db", "--reason", "hold"]
     assert _exit_code(lambda: supply_chain_cmd.cmd_supply_chain(argv)) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -178,12 +180,12 @@ def test_a_verb_queues_its_job_and_follows_it(box, monkeypatch, capsys) -> None:
     assert lines[-2:] == [f"job {job_id} succeeded", "result: {}"]
     accepted = [r for r in read_audit(box) if r["outcome"] == "accepted"]
     assert [(r["action"], r["principal"]) for r in accepted] == [
-        ("supply_chain.pin", "operator:ssh")]
+        ("supply_chain.pin", OWNER)]
 
 
 def test_a_refused_verb_prints_the_reason_exit_1(box, monkeypatch, capsys) -> None:  # noqa: F811
     _use(monkeypatch, _pin_registry(lambda params, ctx: {}))
-    monkeypatch.setattr(supply_chain_decide, "running_as_root", lambda: False)
+    monkeypatch.setattr("boxmunge.access.caller.running_as_root", lambda: False)
     argv = ["pin", "nope", "db", "--reason", "hold"]
     assert _exit_code(lambda: supply_chain_cmd.cmd_supply_chain(argv)) == 1
     assert capsys.readouterr().err.startswith("ERROR: not_found: ")

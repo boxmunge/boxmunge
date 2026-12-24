@@ -19,6 +19,8 @@ from tests.fake_system_container import FakeSystemContainer, fake_age
 from tests.snapshot_signing_helpers import foreign_key, sign_snapshot
 from tests.test_commands.test_restore_cmd import _setup_project
 
+pytestmark = pytest.mark.usefixtures("owner_session")
+
 P = "myapp"
 SIGNED = "myapp-2026-03-29T020000.tar.gz.age"   # _setup_project's, signed
 UNSIGNED = "myapp-2026-03-30T020000.tar.gz.age"

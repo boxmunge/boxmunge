@@ -92,6 +92,7 @@ HELP_FLAGS = frozenset({"-h", "--help"})
 # By command form; a form that takes no flags is not listed. Where a flag has an
 # action parameter, the parameter's x-tier says the same thing.
 FLAGS: Mapping[str, FormFlags] = MappingProxyType({
+    "access whoami": _flags("--json"),
     "status": _flags("--json"),
     "project-list": _flags("--json"),
     "check": _flags("--json"),

@@ -21,8 +21,11 @@ from boxmunge import caddy_runtime_log, cli, mcp_tools
 from boxmunge.api.principal import Principal
 from boxmunge.paths import BoxPaths
 from boxmunge.tls_log import EMAIL_WITHHELD, URL_WITHHELD, WITHHELD
+from tests.access_helpers import put_access
 from tests.api.fakes import StubHost, make_invoker
 from tests.test_domain_index import deploy
+
+pytestmark = pytest.mark.usefixtures("owner_session")
 
 LOG = (Path(__file__).parent / "fixtures" / "caddy_tls_two_projects.log").read_text()
 LINES = len([line for line in LOG.splitlines() if line.strip()])
@@ -47,6 +50,7 @@ WWW_ENTRIES = [A_ENTRIES[6], A_ENTRIES[7], A_ENTRIES[9]]
 
 @pytest.fixture
 def box(paths: BoxPaths) -> BoxPaths:
+    put_access(paths)
     deploy(paths, "alpha", ["example.com", "www.example.com"])
     deploy(paths, "beta", ["myexample.com", "api.example.com", "example.com.evil.net"])
     return paths
