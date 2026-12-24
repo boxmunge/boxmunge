@@ -722,12 +722,13 @@ userns bring-up) returns as soon as Docker has started the containers, so boxmun
 app before it judges the smoke test:
 
 1. A container that declares a `healthcheck` in `compose.yml` is waited for until it is healthy,
-   at most 90 seconds in all. A container without one is not waited for, and a one-shot service
+   for about 90 seconds at most. A container without one is not waited for, and a one-shot service
    that ran to completion (exited 0, restart policy `no` or `on-failure`) counts as ready. The
    output says `Waiting for web to start...` and then `Ready after 12 s` only when it had to wait.
 2. The smoke test then runs. If it fails and some service has no healthcheck, boxmunge runs it
-   again every 3 seconds until about 60 seconds have passed since the wait ended, and reports the
-   failure once, if it is still failing then. If every service has a healthcheck and all are healthy,
+   again every 3 seconds for about 60 seconds after the wait ended (the last attempt may finish
+   one smoke run, up to 60 seconds, after that), and reports the failure once, if it is still
+   failing then. If every service has a healthcheck and all are healthy,
    the first result is final.
 3. A container that has exited for good (restart policy `no`) or reports unhealthy ends the
    waiting and the retrying at once. The smoke test then runs once and its result decides: a
@@ -740,6 +741,9 @@ app before it judges the smoke test:
 4. A smoke test that could not be run at all (see below) is not retried, unless a service is
    restarting or starting, since the script cannot start in a container that is between restarts.
    A restarting service allows the retries even when every service has a healthcheck.
+
+A smoke script may therefore run many times during one deploy, so it must be safe to repeat: it
+sends no mail and leaves no data behind.
 
 Declare a `healthcheck` with `start_period` and `start_interval`, so that a fast start is noticed
 within seconds (`templates/project/compose.yml.template` has an example). The periodic check,

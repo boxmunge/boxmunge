@@ -23,7 +23,7 @@ def run_smoke(project_name: str, paths: BoxPaths) -> tuple[bool, str]:
     # Imported lazily so the `boxmunge.commands.check` module's heavier
     # subprocess machinery isn't pulled in for callers that never run a
     # smoke check (e.g. `boxmunge security <project>` introspection).
-    from boxmunge.commands.check import run_smoke_in_container
+    from boxmunge.commands.check import smoke_after_start
 
     project_dir = paths.project_dir(project_name)
     manifest = load_manifest(paths.project_manifest(project_name))
@@ -35,8 +35,5 @@ def run_smoke(project_name: str, paths: BoxPaths) -> tuple[bool, str]:
     override = paths.project_compose_override(project_name)
     if override.exists():
         compose_files.append("compose.boxmunge.yml")
-    from boxmunge.smoke_ready import smoke_when_ready
-    result = smoke_when_ready(project_name, lambda: run_smoke_in_container(
-        project_dir, manifest, compose_files, project_name=project_name,
-    ))
+    result = smoke_after_start(project_dir, manifest, compose_files, project_name)
     return result.status == "ok", result.message

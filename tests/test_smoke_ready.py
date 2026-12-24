@@ -249,3 +249,39 @@ def test_ten_calm_seconds_forget_earlier_restarts_but_six_do_not():
     w = World([[RESTARTING]] + [[starting]] * 3 + [[RESTARTING]], [OK])
     w.go()
     assert w.lines[-1] == "  WARN: web keeps restarting. Running the smoke test anyway."
+
+
+def test_one_failed_look_is_asked_again_before_giving_up():
+    w = World([[box("web")]], [OK])
+    calls = {"n": 0}
+
+    def flaky(project):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise DockerError("transient")
+        return w.containers(project)
+    result = smoke_when_ready("proj", w.run_once, containers=flaky, clock=w.clock,
+                              sleep=w.sleep, echo=w.lines.append)
+    assert result.status == "ok" and w.now == 2     # one POLL_SEC pause
+    assert not any("WARN" in line for line in w.lines)
+
+
+def test_two_failed_looks_in_a_row_give_up_with_a_warning():
+    def broken(project):
+        raise DockerError("down")
+    lines: list[str] = []
+    assert smoke_when_ready("proj", lambda: OK, containers=broken, clock=lambda: 0.0,
+                            sleep=lambda s: None, echo=lines.append).status == "ok"
+    assert "WARN" in lines[0]
+
+
+def test_finish_is_applied_once_to_the_returned_result_only():
+    finished: list[SmokeResult] = []
+
+    def finish(result):
+        finished.append(result)
+        return result
+    w = World([[box("web")]], [FAIL, FAIL, OK])
+    smoke_when_ready("proj", w.run_once, containers=w.containers, clock=w.clock,
+                     sleep=w.sleep, echo=w.lines.append, finish=finish)
+    assert w.runs == 3 and finished == [OK]

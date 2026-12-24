@@ -708,7 +708,7 @@ Two behaviour changes in 0.11.0:
   production cannot each have a copy of. Mount the subdirectories the service needs instead.
 
 After `prod-deploy`, `promote`, `rollback`, `stage`, `resume` and `recover`, boxmunge waits for the app
-before it judges the smoke test: up to 90 s for containers that declare a `healthcheck`, then, while the
+before it judges the smoke test: about 90 s at most for containers that declare a `healthcheck`, then, while the
 smoke test fails and some service has none, retries for about 60 s. A container that has exited for good or
 reports unhealthy ends the wait at once, and one that keeps restarting for 30 s does too; the smoke test then runs once, and a passing
 result still passes, with a warning that names the service (PROJECT_CONVENTIONS.md, "When the smoke test

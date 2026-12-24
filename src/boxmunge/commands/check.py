@@ -1,5 +1,6 @@
 """boxmunge check <project> — run health checks."""
 
+import dataclasses
 import json
 import sys
 from collections.abc import Iterable, Iterator
@@ -81,14 +82,22 @@ def _most_severe(results: Iterable[tuple[str, SmokeResult]]) -> tuple[str, Smoke
     """The first critical result, which ends the run: nothing after it can
     change the verdict. Without one, the first warning once every smoke has
     run, so that a warning never hides a critical behind it. None when all
-    passed."""
+    passed. The result's `could_not_run` holds only when no script ran and
+    failed: a warning that a script gave, beside one of a container that
+    could not run it, is a verdict on the app."""
     first_warning = None
+    all_could_not_run = True
     for svc_name, sr in results:
         if sr.status == "critical":
             return svc_name, sr
-        if sr.status != "ok" and first_warning is None:
-            first_warning = (svc_name, sr)
-    return first_warning
+        if sr.status != "ok":
+            all_could_not_run = all_could_not_run and sr.could_not_run
+            if first_warning is None:
+                first_warning = (svc_name, sr)
+    if first_warning is None:
+        return None
+    svc_name, sr = first_warning
+    return svc_name, dataclasses.replace(sr, could_not_run=all_could_not_run)
 
 
 def _logs_through(target: "ComposeTarget | None") -> Callable[[str], str] | None:
@@ -111,6 +120,7 @@ def run_smoke_in_container(
     hint: "Callable[[str], str | None] | None" = None,
     periodic: bool = False,
     tick: "TickListing | None" = None,
+    finish: bool = True,
 ) -> SmokeResult:
     """Execute per-service smoke tests inside their running containers.
 
@@ -135,7 +145,10 @@ def run_smoke_in_container(
     without it the project's own containers are listed.
 
     Returns the most severe result with the message that caused it (see
-    _most_severe), or ok if all pass.
+    _most_severe), or ok if all pass. ``finish=False`` leaves out the log
+    hint and ``hint(service)``, which cost a log read: smoke_after_start
+    runs a smoke several times and finishes the result it returns (see
+    finish_smoke).
     """
     from boxmunge.docker_run import DockerError
 
@@ -162,11 +175,43 @@ def run_smoke_in_container(
     if failed is None:
         return SmokeResult(status="ok", message="")
     svc_name, sr = failed
+    result = dataclasses.replace(sr, service=svc_name)
+    if not finish:
+        return result
+    return finish_smoke(result, project_dir, manifest, logs_target=logs_target, hint=hint)
+
+
+def finish_smoke(result: SmokeResult, project_dir: Path, manifest: dict[str, Any], *,
+                 logs_target: "ComposeTarget | None" = None,
+                 hint: "Callable[[str], str | None] | None" = None) -> SmokeResult:
+    """A failed result with what the failing service's logs say (a writable
+    hint, which reads them) and ``hint(service)`` added to its message. A
+    passing result, or one that is not a service's, is returned as it is."""
+    if result.status == "ok" or result.service is None:
+        return result
     from boxmunge.writable_diagnostics import smoke_failure_message
-    message = smoke_failure_message(sr.message, project_dir, manifest, svc_name,
+    message = smoke_failure_message(result.message, project_dir, manifest, result.service,
                                     _logs_through(logs_target))
-    extra = hint(svc_name) if hint is not None else None
-    return SmokeResult(status=sr.status, message=f"{message}\n{extra}" if extra else message)
+    extra = hint(result.service) if hint is not None else None
+    return dataclasses.replace(result, message=f"{message}\n{extra}" if extra else message)
+
+
+def smoke_after_start(
+    project_dir: Path, manifest: dict[str, Any], compose_files: list[str],
+    project_name: str | None = None, *,
+    logs_target: "ComposeTarget | None" = None,
+    hint: "Callable[[str], str | None] | None" = None,
+) -> SmokeResult:
+    """run_smoke_in_container for a project just started: the smoke runs
+    once its app has had time to come up (smoke_ready), and only the result
+    that is returned is given its log hint."""
+    from boxmunge.smoke_ready import smoke_when_ready
+    compose_project = project_name or manifest.get("project", project_dir.name)
+    return smoke_when_ready(
+        compose_project,
+        lambda: run_smoke_in_container(project_dir, manifest, compose_files, project_name,
+                                       logs_target=logs_target, hint=hint, finish=False),
+        finish=lambda r: finish_smoke(r, project_dir, manifest, logs_target=logs_target, hint=hint))
 
 
 def should_downgrade_smoke_failure(project_name: str, paths: BoxPaths) -> bool:

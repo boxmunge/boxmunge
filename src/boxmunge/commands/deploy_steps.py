@@ -323,12 +323,11 @@ def smoke_ok(
     if not has_smoke:
         return True
     print("  Running smoke tests in containers...")
-    from boxmunge.commands.check import run_smoke_in_container, should_downgrade_smoke_failure
+    from boxmunge.commands.check import should_downgrade_smoke_failure, smoke_after_start
     from boxmunge.run_as import default_user_hint
-    from boxmunge.smoke_ready import smoke_when_ready
-    smoke_result = smoke_when_ready(project_name, lambda: run_smoke_in_container(
-        project_dir, manifest, compose_files,
-        hint=lambda svc: default_user_hint(paths, project_name, svc)))
+    smoke_result = smoke_after_start(
+        project_dir, manifest, compose_files, project_name,
+        hint=lambda svc: default_user_hint(paths, project_name, svc))
     if smoke_result.status == "ok":
         print("  Smoke tests passed.")
         return True

@@ -12,9 +12,10 @@ smoke exactly once, as before.
    container without one is not waited for; a one-shot that ran to
    completion is ready.
 2. Run the smoke. If it fails and a service has no healthcheck, run it
-   again every few seconds until 60 s have passed since the wait ended. With
-   a healthcheck on every service and none restarting, the first verdict is
-   final.
+   again every few seconds until about 60 s have passed since the wait ended
+   (an attempt that starts before then may take its own smoke limit more).
+   With a healthcheck on every service and none restarting, the first
+   verdict is final.
 3. A container Docker is bringing back counts as still starting, until its
    service has been seen restarting for 30 s. That, a container that exited
    for good, or one that reports unhealthy ends the waiting and the
@@ -23,6 +24,9 @@ smoke exactly once, as before.
    satisfied but whose smoke passes still deploys.
 4. A smoke that could not be run is not retried, unless a container is
    starting or restarting.
+
+Docker is asked once more, after a pause, when a look at the containers
+fails, before the wait or the retries are given up.
 """
 from __future__ import annotations
 
@@ -87,15 +91,22 @@ class _Looker:
     """Looks at the project's containers, remembering across looks (the wait
     and the retries) when each service was first seen restarting."""
 
-    def __init__(self, project: str, containers: Containers, clock: Callable[[], float]) -> None:
-        self._project, self._containers, self._clock = project, containers, clock
+    def __init__(self, project: str, containers: Containers, clock: Callable[[], float],
+                 sleep: Callable[[float], None]) -> None:
+        self._project, self._containers = project, containers
+        self._clock, self._sleep = clock, sleep
         self._restarting_since: dict[str, float] = {}
         self._calm_since: dict[str, float] = {}
 
     def look(self) -> _Look:
+        try:
+            listed = self._containers(self._project)
+        except DockerError:
+            self._sleep(POLL_SEC)   # one transient failure is not the end of the wait
+            listed = self._containers(self._project)
         now = self._clock()
         by_service: dict[str, list[ProjectContainer]] = defaultdict(list)
-        for c in managed(self._containers(self._project)):
+        for c in managed(listed):
             if not c.finished_cleanly:
                 by_service[c.service].append(c)
         failed: dict[str, str] = {}
@@ -173,12 +184,20 @@ def smoke_when_ready(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     echo: Callable[[str], None] = print,
+    finish: Callable[[SmokeResult], SmokeResult] = lambda result: result,
 ) -> SmokeResult:
     """The result of `run_once()` (the project's smoke test) after the wait
-    and any retries described above. `project` is the Compose project name
-    (staging's own for a stage); the caller prints and logs a failure, which
-    is final when this returns."""
-    looker = _Looker(project, containers or read_containers, clock)
+    and any retries described above, passed through `finish` once: what a
+    failure costs to explain (its service's logs) is spent on the result
+    that is returned, not on every attempt. `project` is the Compose project
+    name (staging's own for a stage); the caller prints and logs a failure,
+    which is final when this returns."""
+    return finish(_attempts(project, run_once, containers or read_containers, clock, sleep, echo))
+
+
+def _attempts(project: str, run_once: Callable[[], SmokeResult], containers: Containers,
+              clock, sleep, echo) -> SmokeResult:
+    looker = _Looker(project, containers, clock, sleep)
     try:
         look = _wait(looker, clock, sleep, echo)
     except DockerError as e:

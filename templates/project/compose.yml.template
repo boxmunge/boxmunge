@@ -19,7 +19,7 @@ services:
     # security.published_ports (published on 127.0.0.1, with a reason).
     volumes:
       - ./data/frontend:/app/data
-    # Recommended: a healthcheck. After a start, boxmunge waits (up to 90 s)
+    # Recommended: a healthcheck. After a start, boxmunge waits (about 90 s at most)
     # for services that declare one before it runs the smoke test, so a slow
     # start is not reported as a failure. Without one, a failing smoke test
     # is retried for about a minute instead. It runs inside the container and
@@ -33,6 +33,7 @@ services:
     #   retries: 3
     #   start_period: 30s     # failures while the app boots are not counted
     #   start_interval: 2s    # how often it is checked during start_period
+    #                         # (needs Docker Engine 25 or newer)
 
   # backend:
   #   build: ./repo/backend
