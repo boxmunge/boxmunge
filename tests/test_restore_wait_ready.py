@@ -87,10 +87,17 @@ def test_no_port_to_wait_for(monkeypatch) -> None:
     assert app.naps == [restore_core._NO_HEALTHCHECK_GRACE]
 
 
-def test_an_image_without_cat_is_not_waited_for(monkeypatch) -> None:
-    db = Service("running healthy 1", [""], exec_rc=127)
+@pytest.mark.parametrize("code", [126, 127])
+def test_an_image_without_cat_is_not_waited_for(monkeypatch, code) -> None:
+    db = Service("running healthy 1", [""], exec_rc=code)
     db.wait(monkeypatch)
     assert (db.execs, db.said) == (1, [])
+
+
+def test_a_container_that_can_not_answer_yet_is_asked_again(monkeypatch) -> None:
+    db = Service("running healthy 1", ["", "", ANY_V4], exec_rc=1)
+    db.wait(monkeypatch)
+    assert db.execs == 3
 
 
 def test_ipv6_off_still_reads_the_ipv4_table(monkeypatch) -> None:

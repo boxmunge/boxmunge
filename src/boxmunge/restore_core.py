@@ -56,11 +56,14 @@ def _docker(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _not_open_yet(container: str) -> bool:
-    """Whether the container shows its listening ports and none is open to others.
-    An image without `cat` can't show them, and is not waited for. tcp6 is missing
-    where IPv6 is off, so the exit status does not count."""
-    table = _docker("exec", container, "cat", "/proc/net/tcp", "/proc/net/tcp6").stdout
-    return "local_address" in table and not _listens(table)
+    """Whether to go on waiting for the container to open a port to others. An image
+    without `cat` (126 or 127) can't show its ports and is not waited for. tcp6 is
+    missing where IPv6 is off, so `cat` failing with a listing is an answer; without
+    one the container was not up to it, and is asked again."""
+    result = _docker("exec", container, "cat", "/proc/net/tcp", "/proc/net/tcp6")
+    if "local_address" not in result.stdout:
+        return result.returncode not in (126, 127)
+    return not _listens(result.stdout)
 
 
 def wait_ready(project_name: str, service: str, *, echo: Callable[[str], None] = print) -> None:
