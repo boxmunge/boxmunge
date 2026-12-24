@@ -59,7 +59,8 @@ newer release is installed without it). As root, run the shim itself:
 boxmunge-upgrade target VERSION, repair-deps or clear-blocklist VERSION.
   --dry-run         Check migrations and config regeneration; change nothing
   --apply           Migrate/regenerate/restart only (called by the shim)
-  --skip-self-test  Skip the post-upgrade self-test""",
+  --skip-self-test  Skip the self-test, which only a direct run without
+                    --apply makes; an upgrade through the shim runs none""",
     "upgrade-howto": """\
 Usage: boxmunge upgrade-howto [--version X.Y.Z] [--json]
 

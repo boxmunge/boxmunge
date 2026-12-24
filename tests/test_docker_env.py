@@ -103,6 +103,7 @@ NOT_DOCKER = {
     ("identity/service.py", "systemctl", "systemctl"): "starts, stops and asks the fixed identity service and timer units; its Docker calls pass docker_env()",
     ("health_checks/identity.py", "_unit_state", "systemctl"): "systemctl is-active of the fixed identity service unit; never talks to Docker",
     ("health_checks/identity.py", "_unit_enabled", "systemctl"): "systemctl is-enabled of the fixed identity service unit; never talks to Docker",
+    ("self_test_schedule.py", "_service_state", "?"): "systemctl show of the fixed weekly self-test service unit; never talks to Docker",
 }
 
 PARENT_ENVS = [

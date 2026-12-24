@@ -123,9 +123,10 @@ def _final(paths: BoxPaths, j: Journal, results: dict[str, str], *,
     from boxmunge.commands.check_all import run_check_all
     from boxmunge.commands.security_actions import cmd_security_scan
     from boxmunge.commands.self_test_cmd import run_self_test
+    from boxmunge.self_test_record import UPGRADE
     checks = {"cve-scan": cmd_security_scan([], paths),
               "check-all": run_check_all(paths, read_only=False),
-              "self-test": run_self_test(paths)}
+              "self-test": run_self_test(paths, trigger=UPGRADE)}
     exits = [f"{name}: exit {rc}" for name, rc in checks.items()]
     lines = [f"{p}: {status}" for p, status in sorted(results.items())] + exits
     lines += [f"Archived orphan volume: {p}" for p in orphan_paths(j)]
